@@ -1,6 +1,6 @@
 [package]
 name = "memory-server"
-description = "The HTTP and MCP surfaces for Memory: route table, guards, static UI handler, boot and exposure gates."
+description = "The HTTP and MCP surfaces for Memory: route table, guards, boot and exposure gates."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

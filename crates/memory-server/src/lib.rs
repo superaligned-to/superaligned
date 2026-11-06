@@ -8,7 +8,6 @@ pub mod reply;
 pub mod routes;
 pub mod seam;
 pub mod serve;
-pub mod static_ui;
 pub mod transport;
 
 pub use local::LocalGate;

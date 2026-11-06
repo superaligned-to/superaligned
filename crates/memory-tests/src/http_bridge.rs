@@ -170,7 +170,6 @@ pub fn server_cfg(doc: &Value) -> ServerCfg {
     ServerCfg {
         policy: guard_policy_for(&cfg),
         ui_origins: cfg.ui_origins.clone(),
-        ui_dir: None,
     }
 }
 
@@ -195,7 +194,7 @@ pub async fn boot<G: Gate>(
     backend: Arc<dyn Backend<G::Principal>>,
     cfg: ServerCfg,
 ) -> Live {
-    let server = Server::new(gate, backend, cfg).unwrap_or_else(|err| panic!("{err}"));
+    let server = Server::new(gate, backend, cfg);
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap_or_else(|err| panic!("{err}"));

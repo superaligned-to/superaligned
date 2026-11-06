@@ -1,24 +1,21 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::transport::{
-    BrowserGuardInput, GuardPolicy, ParsedUrl, RouteClass, absolute_form_host,
-    browser_guard_refusal, classify_request, host_refusal, hostname_of, is_json_content_type,
+    BrowserGuardInput, GuardPolicy, ParsedUrl, absolute_form_host, browser_guard_refusal,
+    host_refusal, hostname_of, is_api_path, is_json_content_type,
 };
 use http_body_util::{BodyExt as _, Limited};
 use hyper::body::Incoming;
 use memory_core::js_json::JsonValue;
 
 use crate::log;
-use crate::reply::{Reply, err_body, err_reply};
+use crate::reply::{Reply, err_body, err_reply, not_found};
 use crate::routes::{HEALTHZ_PRODUCT, MAX_BODY};
 use crate::seam::{AccessRequest, Backend, Call, Fail, Gate, McpCall, Out};
-use crate::static_ui::{Served, StaticUi, not_found};
 
 pub struct ServerCfg {
     pub policy: GuardPolicy,
     pub ui_origins: Vec<String>,
-    pub ui_dir: Option<PathBuf>,
 }
 
 /// The HTTP/MCP request pipeline; the gate supplies identity and access, the
@@ -28,7 +25,6 @@ pub struct Server<G: Gate> {
     backend: Arc<dyn Backend<G::Principal>>,
     policy: GuardPolicy,
     allowed: Vec<String>,
-    ui: Option<StaticUi>,
 }
 
 pub struct Head {
@@ -36,11 +32,6 @@ pub struct Head {
     pub target: String,
     pub headers: Vec<(String, String)>,
     pub peer_ip: String,
-}
-
-pub enum Handled {
-    Reply(Reply),
-    Abort,
 }
 
 impl Head {
@@ -123,28 +114,17 @@ fn paged_reply(body: &JsonValue, next: Option<&str>, total: u64, limit: u64) -> 
 }
 
 impl<G: Gate> Server<G> {
-    /// # Errors
-    ///
-    /// Fails when the configured UI directory cannot be opened.
-    pub fn new(
-        gate: G,
-        backend: Arc<dyn Backend<G::Principal>>,
-        cfg: ServerCfg,
-    ) -> std::io::Result<Self> {
-        let ui = match &cfg.ui_dir {
-            Some(dir) => Some(StaticUi::new(dir)?),
-            None => None,
-        };
-        Ok(Self {
+    #[must_use]
+    pub fn new(gate: G, backend: Arc<dyn Backend<G::Principal>>, cfg: ServerCfg) -> Self {
+        Self {
             gate,
             backend,
             policy: cfg.policy,
             allowed: cfg.ui_origins,
-            ui,
-        })
+        }
     }
 
-    pub async fn handle(&self, head: Head, body: Incoming) -> Handled {
+    pub async fn handle(&self, head: Head, body: Incoming) -> Reply {
         let method = head.method.clone();
         let target = head.target.clone();
         let host = head.header("host").map(str::to_owned);
@@ -159,11 +139,11 @@ impl<G: Gate> Server<G> {
             _ => host_refusal(host.as_deref(), &self.policy),
         };
         if let Some(msg) = problem {
-            return Handled::Reply(err_reply(400, &msg));
+            return err_reply(400, &msg);
         }
         let host = host.unwrap_or_default();
         let Some(url) = parse_target(&target, &host) else {
-            return Handled::Reply(err_reply(400, "request target is not a valid URL"));
+            return err_reply(400, "request target is not a valid URL");
         };
 
         if url.pathname == "/healthz" && (method == "GET" || method == "HEAD") {
@@ -174,28 +154,19 @@ impl<G: Gate> Server<G> {
                     JsonValue::String(HEALTHZ_PRODUCT.to_owned()),
                 ),
             ]);
-            return Handled::Reply(Reply::json(200, &ok));
+            return Reply::json(200, &ok);
         }
 
         if self.gate.claims(&method, &url.pathname) {
             let bytes = capped_bytes(body).await;
             let reply = self.gate.exempt(&head, &bytes).await;
-            return Handled::Reply(reply.unwrap_or_else(|| {
+            return reply.unwrap_or_else(|| {
                 err_reply(404, &format!("no such route: {method} {}", url.pathname))
-            }));
+            });
         }
 
-        match classify_request(&method, &url.pathname) {
-            RouteClass::Static => {
-                return match &self.ui {
-                    None => Handled::Reply(not_found()),
-                    Some(ui) => match ui.serve(&target, method == "HEAD").await {
-                        Served::Reply(r) => Handled::Reply(r),
-                        Served::Abort => Handled::Abort,
-                    },
-                };
-            }
-            RouteClass::Protected => {}
+        if !is_api_path(&url.pathname) && (method == "GET" || method == "HEAD") {
+            return not_found();
         }
 
         let mut extra: Vec<(String, String)> = Vec::new();
@@ -221,7 +192,7 @@ impl<G: Gate> Server<G> {
             self.protected(&head, &url, body).await
         };
         reply.headers.extend(extra);
-        Handled::Reply(reply)
+        reply
     }
 
     async fn protected(&self, head: &Head, url: &ParsedUrl, body: Incoming) -> Reply {

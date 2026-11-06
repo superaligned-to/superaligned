@@ -16,7 +16,7 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::log;
-use crate::pipeline::{Handled, Head, Server, panic_reply};
+use crate::pipeline::{Head, Server, panic_reply};
 use crate::reply::Reply;
 use crate::seam::Gate;
 
@@ -93,8 +93,7 @@ async fn respond<G: Gate>(
     })
     .await;
     match result {
-        Ok(Handled::Reply(reply)) => Ok(to_response(reply, head_only)),
-        Ok(Handled::Abort) => Err("response aborted".into()),
+        Ok(reply) => Ok(to_response(reply, head_only)),
         Err(payload) => {
             let msg = payload
                 .downcast_ref::<&str>()
@@ -251,9 +250,8 @@ mod tests {
             crate::ServerCfg {
                 policy: crate::transport::guard_policy_for(&cfg),
                 ui_origins: Vec::new(),
-                ui_dir: None,
             },
-        )?);
+        ));
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(serve_bounded(
             listener,

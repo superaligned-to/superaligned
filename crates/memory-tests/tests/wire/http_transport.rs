@@ -5,7 +5,7 @@ use memory_tests::http_bridge::{
 };
 
 #[tokio::test]
-async fn host_content_type_json_and_static_exposure_guards_are_preserved() {
+async fn host_content_type_json_and_non_api_path_guards_are_preserved() {
     let doc = fixture();
     let live = boot(local_gate(), Arc::new(Stub), server_cfg(&doc)).await;
     let host = format!("127.0.0.1:{}", live.port);
@@ -51,12 +51,15 @@ async fn host_content_type_json_and_static_exposure_guards_are_preserved() {
     );
     assert_eq!(denied_json.status, 400);
 
-    let static_path = serde_json::json!({
+    let non_api_path = serde_json::json!({
         "method": "GET",
         "target": "/",
         "headers": [["Host", "{host}"]]
     });
-    let not_exposed = parse(&exchange(live.port, wire(&static_path, &host)).await, &host);
+    let not_exposed = parse(
+        &exchange(live.port, wire(&non_api_path, &host)).await,
+        &host,
+    );
     assert_eq!(not_exposed.status, 404);
     assert_eq!(
         not_exposed

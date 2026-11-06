@@ -48,7 +48,6 @@ const WORKER_STACK: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Default)]
 pub struct BootOpts {
-    pub ui_dir: Option<PathBuf>,
     pub container: bool,
     pub env: Option<Env>,
     pub port: Option<u16>,
@@ -424,18 +423,14 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
         entries,
         port: addr.port(),
     })?;
-    let http = Arc::new(
-        Server::new(
-            gate,
-            backend,
-            ServerCfg {
-                policy: edition.guard_policy(&cfg),
-                ui_origins: cfg.ui_origins.clone(),
-                ui_dir: opts.ui_dir.clone(),
-            },
-        )
-        .map_err(fail)?,
-    );
+    let http = Arc::new(Server::new(
+        gate,
+        backend,
+        ServerCfg {
+            policy: edition.guard_policy(&cfg),
+            ui_origins: cfg.ui_origins.clone(),
+        },
+    ));
     let (stop, rx) = watch::channel(false);
     let mut tasks: Vec<JoinHandle<()>> = Vec::new();
     {

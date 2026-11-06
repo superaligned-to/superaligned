@@ -50,6 +50,23 @@ pub fn err_reply(status: u16, msg: &str) -> Reply {
     Reply::json(status, &err_body(msg))
 }
 
+const HARDENING: [(&str, &str); 3] = [
+    ("content-security-policy", "frame-ancestors 'none'"),
+    ("x-frame-options", "DENY"),
+    ("x-content-type-options", "nosniff"),
+];
+
+/// The reply for a browser navigation to a path the API does not serve.
+#[must_use]
+pub fn not_found() -> Reply {
+    let mut reply = err_reply(404, "not found");
+    let hardening = HARDENING
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()));
+    reply.headers.splice(0..0, hardening);
+    reply
+}
+
 #[cfg(test)]
 mod tests {
     use super::err_reply;
