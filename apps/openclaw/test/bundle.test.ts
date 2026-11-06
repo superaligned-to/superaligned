@@ -20,19 +20,16 @@ test("the embedded plugin is a fresh build of src/index.ts", async () => {
   );
 });
 
-test("the embedded plugin imports only node: builtins", () => {
+test("the embedded plugin bundles aclp-ts and imports only node: builtins", () => {
   const src = readFileSync(asset, "utf8");
   const specs = [...src.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"/gmu)].map((m) => m[1]);
   assert.ok(specs.length > 0);
+  assert.match(src, /memory-openclaw/u);
   assert.deepEqual(
     specs.filter((s) => !s?.startsWith("node:")),
     [],
   );
-  assert.doesNotMatch(src, /\bimport\(\s*["'](?!node:)/u);
-  assert.doesNotMatch(src, /\brequire\(/u);
-});
-
-test("the vendored SDK names its pinned protocol commit", () => {
-  const head = readFileSync(new URL("../vendor/aclp-sdk.mjs", import.meta.url), "utf8").split("\n")[0];
-  assert.match(head ?? "", /context-server-protocol 1389f3f/u);
+  const code = src.replace(/\/\*[\s\S]*?\*\//gu, "");
+  assert.doesNotMatch(code, /\bimport\(\s*["'](?!node:)/u);
+  assert.doesNotMatch(src, /\b(?:createRequire|__require)\b/u);
 });

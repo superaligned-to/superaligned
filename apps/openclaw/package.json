@@ -14,6 +14,7 @@
     "test": "tsx --test \"src/**/*.test.ts\" \"test/*.test.ts\""
   },
   "devDependencies": {
+    "@superaligned-to/aclp": "0.1.0",
     "@types/node": "26.6.6",
     "rolldown": "1.2.14",
     "tsx": "4.23.15",

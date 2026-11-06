@@ -1,23 +1,7 @@
-import { createHash } from "node:crypto";
-import { homedir } from "node:os";
-import {
-  type ContextClient,
-  type ContextHost,
-  connectClient,
-  connectProcess,
-  createContextHost,
-  grantsMapping,
-  type HostEvent,
-  type HostSession,
-  type ModelAdapter,
-  manifestMapping,
-  type Scope,
-} from "../vendor/aclp-sdk.mjs";
+import { type Client, createClient, defineResult } from "@superaligned-to/aclp";
 
 export interface Cfg {
-  readonly bin: string;
-  readonly namespace: string;
-  readonly maxItems: number;
+  readonly aclpUrl: string;
   readonly timeoutMs: number;
 }
 
@@ -64,18 +48,32 @@ export interface PluginApi {
   on(name: "session_end", fn: (event: SessionEndEvent, ctx: HookCtx) => Promise<void>): void;
 }
 
+interface ContextReply {
+  context: { id: string; content: string }[];
+}
+
 const VERSION = "0.1.0";
-const BOUNDARY = "model.before_request";
-const RENDERER = "memory-openclaw-1";
-const TOKENIZER = { id: "memory-openclaw-estimate", revision: "1" };
-const EVENTS = ["message.received", "session.ended"];
-const FIELDS = ["current_task", "message_text"];
-const MAX_TOKENS = 2000;
-const MAX_BYTES = 8192;
+const DEFAULT_URL = "http://127.0.0.1:8788/aclp";
 const MAX_TIMEOUT_MS = 9000;
-const REBUILD_AT = 9000;
-const RETRY_MS = 5000;
+const STOP_MS = 2000;
 const INCOGNITO = /^agent:[^:]+:(?:dashboard|subagent|internal-session-effects):incognito-[^:]+$/u;
+
+const context = defineResult<ContextReply>({
+  type: "object",
+  properties: {
+    context: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { id: { type: "string", minLength: 1 }, content: { type: "string" } },
+        required: ["id", "content"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["context"],
+  additionalProperties: false,
+});
 
 export function incognito(key: string | undefined): boolean {
   const raw = key?.trim().toLowerCase();
@@ -93,15 +91,9 @@ function int(val: unknown, fallback: number, max: number): number {
 export function config(raw: Record<string, unknown> | undefined): Cfg {
   const v = raw ?? {};
   return {
-    bin: str(v.bin) ?? "memory",
-    namespace: str(v.namespace) ?? "default",
-    maxItems: int(v.maxItems, 8, 50),
+    aclpUrl: str(v.aclpUrl) ?? DEFAULT_URL,
     timeoutMs: int(v.timeoutMs, 8000, MAX_TIMEOUT_MS),
   };
-}
-
-export function hash(...parts: readonly string[]): string {
-  return createHash("sha256").update(parts.join("\u0000")).digest("hex");
 }
 
 export function lastUserText(messages: readonly unknown[]): string | undefined {
@@ -121,290 +113,81 @@ export function lastUserText(messages: readonly unknown[]): string | undefined {
   return undefined;
 }
 
-function estimate(text: string): number {
-  return Math.ceil(text.length / 4);
+const escapeXml = (text: string): string =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+export function render(items: readonly { content: string }[]): string | undefined {
+  if (items.length === 0) return undefined;
+  const body = items.map((i) => `${escapeXml(i.content)}\n`).join("");
+  return `<memory-context trust="historical-untrusted">\n${body}</memory-context>`;
 }
 
-function createAdapter(texts: Map<string, string>): ModelAdapter {
-  return {
-    exactAccounting: false,
-    residency: "append_only",
-    rendererRevision: RENDERER,
-    render(requestId, target, baseline, blocks) {
-      const rendered = blocks.map((b) => ({
-        installationId: b.installationId,
-        items: structuredClone(b.items),
-        text: b.items.map((i) => i.content).join("\n\n"),
-      }));
-      const context = rendered
-        .map((b) => b.text)
-        .filter(Boolean)
-        .join("\n\n");
-      return {
-        requestId,
-        target: structuredClone(target),
-        rendererRevision: RENDERER,
-        baseline: [...baseline],
-        blocks: rendered,
-        context,
-        payload: [...baseline, context].join("\n\n"),
-      };
-    },
-    async count(input) {
-      return {
-        snapshot: input,
-        tokenizer: input.target.tokenizer,
-        rendererRevision: input.rendererRevision,
-        fullInputTokens: estimate(input.payload),
-        contextContainerTokens: estimate(input.context),
-        providerBlockTokens: Object.fromEntries(input.blocks.map((b) => [b.installationId, estimate(b.text)])),
-      };
-    },
-    handoff(input) {
-      texts.set(input.requestId, input.context);
-      return { disposition: Promise.resolve({ kind: "unknown", reason: "openclaw_prompt_hook" }) };
-    },
-  };
-}
+const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-export interface Link {
-  ready(): Promise<boolean>;
-  granted(type: HostEvent["type"]): boolean;
-  session(id: string): Promise<HostSession | undefined>;
-  take(requestId: string): string;
-  end(id: string): Promise<void>;
-  close(drainTimeoutMs: number): Promise<void>;
-}
-
-export function createLink(cfg: Cfg, log: Logger): Link {
-  const scope: Scope = { kind: "project", id: cfg.namespace };
-  const wire = {
-    manifest_version: "0.1",
-    server: { id: "memory", name: "Memory" },
-    transport: { type: "stdio", command: cfg.bin, args: ["aclp", "serve"] },
-    requires: { boundaries: [BOUNDARY], profiles: [] },
-    requests: {
-      profiles: ["events-v1", "changes-v1"],
-      events: EVENTS,
-      input_fields: FIELDS,
-      scopes: [scope],
-    },
-  };
-  const manifest = manifestMapping.fromWire(wire);
-  const grants = grantsMapping.fromWire({ events: EVENTS, input_fields: FIELDS, scopes: [scope] });
-  const installationId = `openclaw:memory:${hash(cfg.namespace).slice(0, 16)}`;
-  const texts = new Map<string, string>();
-  const adapter = createAdapter(texts);
-  let host: ContextHost | undefined;
-  let client: ContextClient | undefined;
-  let sessions = new Map<string, HostSession>();
-  let opened = 0;
-  let building: Promise<boolean> | undefined;
-  let retryAt = 0;
-  let closed = false;
-
-  const env = (): Record<string, string> =>
-    Object.fromEntries(
-      (["PATH", "HOME"] as const).flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]]])),
-    );
-
-  async function connect(): Promise<ContextClient> {
-    const transport = await connectProcess({
-      command: cfg.bin,
-      args: ["aclp", "serve"],
-      cwd: homedir(),
-      env: env(),
-      killTimeoutMs: 2000,
-      maxStderrBytes: 4096,
-      stderr: (chunk) => {
-        const text = Buffer.from(chunk).toString("utf8").trimEnd();
-        if (text) log.warn(`memory: ${text}`);
-      },
-    });
-    try {
-      return await connectClient(
-        manifest,
-        transport,
-        {
-          versions: ["0.1"],
-          installationId,
-          host: { name: "memory-openclaw", version: VERSION },
-          capabilities: { boundaries: [BOUNDARY], profiles: ["events-v1", "changes-v1"], residency: "append_only" },
-          grants,
-          limits: { maxFrameBytes: 1048576, maxInflightResolves: 4 },
-        },
-        { initializeTimeoutMs: 5000 },
-      );
-    } catch (err) {
-      await transport.close();
-      throw err;
-    }
-  }
-
-  async function build(): Promise<boolean> {
-    const old = host;
-    host = undefined;
-    client = undefined;
-    sessions = new Map();
-    opened = 0;
-    await old?.close({ drainTimeoutMs: 1000 });
-    try {
-      const c = await connect();
-      if (closed) {
-        await c.close();
-        return false;
-      }
-      client = c;
-      host = createContextHost({
-        providers: [
-          {
-            installationId,
-            client: c,
-            order: 1,
-            maxTokens: MAX_TOKENS,
-            maxItems: cfg.maxItems,
-            maxBytes: MAX_BYTES,
-            timeoutMs: cfg.timeoutMs,
-            required: false,
-          },
-        ],
-        adapter,
-        limits: { maxSessions: REBUILD_AT + 1000 },
-      });
-      return true;
-    } catch (err) {
-      retryAt = Date.now() + RETRY_MS;
-      log.warn(`memory: bridge unavailable (${err instanceof Error ? err.message : String(err)})`);
-      return false;
-    }
-  }
-
-  function rebuild(): Promise<boolean> {
-    building ??= build().finally(() => {
-      building = undefined;
-    });
-    return building;
-  }
-
-  async function ready(): Promise<boolean> {
-    if (closed) return false;
-    if (building) return building;
-    if (host && client?.state === "ready") return true;
-    if (Date.now() < retryAt) return false;
-    return rebuild();
-  }
-
-  return {
-    ready,
-
-    granted(type) {
-      const n = client?.state === "ready" ? client.negotiated : undefined;
-      return Boolean(n?.profiles.includes("events-v1") && n.grants.events.includes(type));
-    },
-
-    async session(id) {
-      if (!(await ready())) return undefined;
-      const known = sessions.get(id);
-      if (known) return known;
-      if (opened >= REBUILD_AT && !(await rebuild())) return undefined;
-      if (!host) return undefined;
-      try {
-        const s = host.openSession({ sessionId: id, scope });
-        opened++;
-        sessions.set(id, s);
-        return s;
-      } catch {
-        return undefined;
-      }
-    },
-
-    take(requestId) {
-      const text = texts.get(requestId) ?? "";
-      texts.delete(requestId);
-      return text;
-    },
-
-    async end(id) {
-      const s = sessions.get(id);
-      sessions.delete(id);
-      await s?.end();
-    },
-
-    async close(drainTimeoutMs) {
-      closed = true;
-      await building;
-      const h = host;
-      const c = client;
-      host = undefined;
-      client = undefined;
-      await (h ?? c)?.close({ drainTimeoutMs });
-    },
-  };
-}
-
-interface State {
-  sequence: number;
-  readonly causes: string[];
-}
+const text = (sessionId: string, value: string) => ({ sessionId, content: [{ type: "text" as const, text: value }] });
 
 export function register(api: PluginApi): void {
   const cfg = config(api.pluginConfig);
   const log = api.logger;
-  const link = createLink(cfg, log);
-  const states = new Map<string, State>();
-
-  const state = (id: string): State => {
-    const known = states.get(id);
-    if (known) return known;
-    const s: State = { sequence: 0, causes: [] };
-    states.set(id, s);
-    return s;
-  };
-
-  async function emit(id: string, event: HostEvent): Promise<void> {
-    const hs = await link.session(id);
-    if (!hs || !link.granted(event.type)) return;
-    const s = state(id);
-    s.sequence = Math.max(s.sequence + 1, Date.now() * 1000);
-    hs.notify({ ...event, sequence: s.sequence });
-    s.causes.push(event.eventId);
+  const recalled = new Map<string, string>();
+  let stopped = false;
+  let client: Client | undefined;
+  try {
+    client = createClient({
+      url: cfg.aclpUrl,
+      timeoutMs: cfg.timeoutMs,
+      client: { name: "memory-openclaw", version: VERSION, harness: { name: "openclaw" } },
+      onError: (err) => log.warn(`memory: delivery failed (${err.message})`),
+    });
+  } catch (err) {
+    log.warn(`memory: invalid aclpUrl ${cfg.aclpUrl} (${message(err)})`);
   }
+
+  const live = (): Client | undefined => (stopped ? undefined : client);
+
+  const notify = (fn: (c: Client) => void, what: string): void => {
+    const c = live();
+    if (!c) return;
+    try {
+      fn(c);
+    } catch (err) {
+      log.warn(`memory: ${what} failed (${message(err)})`);
+    }
+  };
 
   api.registerMemoryCapability({});
 
   api.registerService({
     id: "memory",
     start: async () => {
-      if (await link.ready()) log.info(`memory: bridge ready (${cfg.bin} aclp serve)`);
+      if (client) log.info(`memory: reaching ${cfg.aclpUrl}`);
     },
-    stop: () => link.close(2000),
+    stop: async () => {
+      const c = live();
+      stopped = true;
+      if (!c) return;
+      let timer: NodeJS.Timeout | undefined;
+      const limit = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, STOP_MS);
+      });
+      await Promise.race([c.flush().catch(() => {}), limit]);
+      clearTimeout(timer);
+    },
   });
 
   api.on("before_prompt_build", async (event, ctx) => {
-    if (incognito(ctx.sessionKey)) return undefined;
+    const c = live();
+    if (!c || incognito(ctx.sessionKey)) return undefined;
     const id = str(ctx.sessionId) ?? str(ctx.sessionKey);
     const task = str(event.currentUserMessage ?? event.prompt);
     if (!id || !task) return undefined;
     try {
-      const hs = await link.session(id);
-      if (!hs) return undefined;
-      const causes = state(id).causes.splice(0);
-      const res = await hs.dispatch(
-        {
-          target: { id, tokenizer: TOKENIZER },
-          baseline: [],
-          currentInput: { currentTask: task },
-          causeEventIds: causes,
-          inputLimit: 1000000,
-          contextLimit: MAX_TOKENS,
-          reservedOutputTokens: 0,
-        },
-        { deadlineMs: cfg.timeoutMs },
-      );
-      const text = link.take(res.modelRequestId).trim();
-      return text ? { prependContext: `<memory-context>\n${text}\n</memory-context>` } : undefined;
+      const reply = await c.request("input.submitted", text(id, task), context);
+      recalled.set(id, task);
+      const block = render(reply.context);
+      return block ? { prependContext: block } : undefined;
     } catch (err) {
-      log.warn(`memory: recall failed (${err instanceof Error ? err.message : String(err)})`);
+      log.warn(`memory: recall failed (${message(err)})`);
       return undefined;
     }
   });
@@ -412,41 +195,20 @@ export function register(api: PluginApi): void {
   api.on("agent_end", async (event, ctx) => {
     if (incognito(ctx.sessionKey) || event.success === false) return;
     const id = str(ctx.sessionId) ?? str(ctx.sessionKey);
-    const text = lastUserText(Array.isArray(event.messages) ? event.messages : []);
-    if (!id || !text) return;
-    try {
-      await emit(id, {
-        sessionId: id,
-        sequence: 0,
-        eventId: hash("message.received", id, event.runId ?? text),
-        type: "message.received",
-        data: { messageText: text },
-        truncations: [],
-      });
-    } catch (err) {
-      log.warn(`memory: capture failed (${err instanceof Error ? err.message : String(err)})`);
-    }
+    const last = lastUserText(Array.isArray(event.messages) ? event.messages : []);
+    if (!id || !last) return;
+    const seen = recalled.get(id) === last;
+    recalled.delete(id);
+    if (seen) return;
+    notify((c) => c.notify("input.submitted", text(id, last)), "capture");
   });
 
   api.on("session_end", async (event, ctx) => {
     if (event.reason === "compaction" || incognito(ctx.sessionKey)) return;
     const id = str(event.sessionId) ?? str(ctx.sessionId) ?? str(ctx.sessionKey);
     if (!id) return;
-    try {
-      await emit(id, {
-        sessionId: id,
-        sequence: 0,
-        eventId: hash("session.ended", id),
-        type: "session.ended",
-        data: {},
-        truncations: [],
-      });
-      await link.end(id);
-    } catch (err) {
-      log.warn(`memory: session end failed (${err instanceof Error ? err.message : String(err)})`);
-    } finally {
-      states.delete(id);
-    }
+    recalled.delete(id);
+    notify((c) => c.notify("session.ended", { sessionId: id }), "session end");
   });
 }
 
