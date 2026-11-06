@@ -79,10 +79,6 @@ pub fn hook_config_path(harness: &str, home: &str) -> String {
     }
 }
 
-pub fn legacy_plugin_path(harness: &str, home: &str) -> String {
-    path_join(&[home, ".config", harness, "plugins", "nevermem.ts"])
-}
-
 pub fn entry_id(settings_file: Option<&str>) -> String {
     match settings_file {
         None => SERVER_ID.to_owned(),

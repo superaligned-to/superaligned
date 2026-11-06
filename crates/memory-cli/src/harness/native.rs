@@ -620,13 +620,10 @@ fn inherited_memory_handler(
     allow_selective: bool,
     pending_claude: bool,
 ) -> Result<bool, InstallError> {
-    if super::legacy::is_legacy_handler(hook) {
-        return Ok(true);
-    }
-    if !super::legacy::is_adapter_handler(hook) {
+    if !super::hook_command::is_adapter_handler(hook) {
         return Ok(false);
     }
-    let tokens = super::legacy::tokens_of(hook);
+    let tokens = super::hook_command::tokens_of(hook);
     let registry = tokens
         .windows(2)
         .find(|pair| pair[0] == "--config")
@@ -1078,16 +1075,25 @@ mod coexistence_tests {
         }
     }
 
+    fn unmanaged_capture(home: &Home) -> Value {
+        let registry = home.0.join(".config/aclp/unmanaged.json");
+        home.put(
+            ".config/aclp/unmanaged.json",
+            &json!({"version":1,"servers":[{
+                "id":"memory","manifest":{"server":{"id":"memory"}},"harnesses":["claude-code"]
+            }]}),
+        );
+        json!({"hooks":{"UserPromptSubmit":[{"hooks":[{
+            "type":"command","command":format!("node /opt/aclp-hook.mjs --harness claude-code --config '{}'",
+                registry.display())
+        }]}]}})
+    }
+
     #[tokio::test]
     async fn actual_install_refuses_inherited_capture_before_any_write_or_probe() {
         let home = Home::new();
         home.install("claude-code");
-        home.put(
-            ".claude/settings.json",
-            &json!({"hooks":{"UserPromptSubmit":[{"hooks":[{
-                "type":"command","command":"/opt/nevermem hook user-prompt-recall"
-            }]}]}}),
-        );
+        home.put(".claude/settings.json", &unmanaged_capture(&home));
         let settings = home.0.join(".memory/harness.json");
         let before = std::fs::read(&settings).expect("installed settings should be readable");
         let sys = crate::sys::Sys {
@@ -1139,12 +1145,7 @@ mod coexistence_tests {
     fn explicit_import_disable_is_respected_but_project_reenable_conflicts() {
         let home = Home::new();
         home.install("claude-code");
-        home.put(
-            ".claude/settings.json",
-            &json!({"hooks":{"UserPromptSubmit":[{"hooks":[{
-                "type":"command","command":"/opt/nevermem hook user-prompt-recall"
-            }]}]}}),
-        );
+        home.put(".claude/settings.json", &unmanaged_capture(&home));
         home.put(
             ".config/devin/config.json",
             &json!({"read_config_from":{"claude":false},"theme":"keep"}),
@@ -1185,12 +1186,7 @@ mod coexistence_tests {
         let home = Home::new();
         home.install("cursor");
         assert!(preflight("claude-code", &home.s(), &home.s(), &Env::default()).is_ok());
-        home.put(
-            ".claude.json",
-            &json!({"hooks":{"UserPromptSubmit":[{"hooks":[{
-                "type":"command","command":"/opt/nevermem hook user-prompt-recall"
-            }]}]}}),
-        );
+        home.put(".claude.json", &unmanaged_capture(&home));
         assert!(preflight("claude-code", &home.s(), &home.s(), &Env::default()).is_err());
     }
 
@@ -1332,7 +1328,7 @@ mod coexistence_tests {
                             config
                                 .get("hooks")
                                 .expect("native registration should contain hooks"),
-                            &mut |hook| Ok(super::super::legacy::tokens_of(hook)
+                            &mut |hook| Ok(super::super::hook_command::tokens_of(hook)
                                 .windows(2)
                                 .any(|pair| pair[0] == "--settings-file" && pair[1] == selected))
                         )

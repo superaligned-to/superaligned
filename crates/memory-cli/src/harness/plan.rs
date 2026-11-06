@@ -51,8 +51,6 @@ pub enum Merge {
     JsonMergeNativeHooks,
     JsonMergeAclpRegistry,
     UpgradeManagedAclpHook,
-    RemoveLegacy,
-    Remove,
 }
 
 impl Merge {
@@ -64,8 +62,6 @@ impl Merge {
             Merge::JsonMergeNativeHooks => "json-merge-native-hooks",
             Merge::JsonMergeAclpRegistry => "json-merge-aclp-registry",
             Merge::UpgradeManagedAclpHook => "upgrade-managed-aclp-hook",
-            Merge::RemoveLegacy => "remove-legacy",
-            Merge::Remove => "remove",
         }
     }
 }
@@ -332,10 +328,6 @@ fn notes(items: &[&str]) -> Vec<String> {
     items.iter().map(|n| (*n).to_owned()).collect()
 }
 
-fn remove(path: String, merge: Merge) -> InstallTarget {
-    target(path, String::new(), 0, merge)
-}
-
 fn registry_target(opts: &InstallOpts) -> InstallTarget {
     target(
         aclp::registry_path(&opts.home),
@@ -347,13 +339,6 @@ fn registry_target(opts: &InstallOpts) -> InstallTarget {
         )),
         0o644,
         Merge::JsonMergeAclpRegistry,
-    )
-}
-
-fn cache_target(secret: &InstallTarget) -> InstallTarget {
-    remove(
-        path_join(&[&path_dirname(&secret.path), "harness-cache.json"]),
-        Merge::Remove,
     )
 }
 
@@ -375,14 +360,11 @@ pub fn plan_for_env(
         );
         validate(&resolved)?;
         let secret = secret_target(&resolved);
-        let cache = cache_target(&secret);
         let mut plan = super::native::plan(&resolved, env)?;
         plan.targets.insert(0, secret);
-        plan.targets.insert(1, cache);
         return Ok(plan);
     }
     let secret = secret_target(opts);
-    let cache = cache_target(&secret);
     let home = opts.home.as_str();
     let h = opts.harness.as_str();
     let plan = match h {
@@ -415,7 +397,6 @@ pub fn plan_for_env(
                     Merge::JsonMergeMcp,
                 ));
             }
-            targets.push(cache);
             InstallPlan {
                 harness: h.to_owned(),
                 targets,
@@ -451,11 +432,6 @@ pub fn plan_for_env(
                     0o644,
                     Merge::Replace,
                 ),
-                remove(
-                    aclp::legacy_plugin_path("opencode", home),
-                    Merge::RemoveLegacy,
-                ),
-                cache,
             ];
             InstallPlan {
                 harness: "opencode".to_owned(),

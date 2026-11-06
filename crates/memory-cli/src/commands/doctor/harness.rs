@@ -7,11 +7,10 @@ use memory_core::js_json::JsonValue;
 use memory_service::env_compat::Env;
 
 use crate::harness::aclp::{
-    self, ACLP_HARNESSES, SERVER_ID, hook_adapter_path, hook_config_path, legacy_plugin_path,
-    registry_path,
+    self, ACLP_HARNESSES, SERVER_ID, hook_adapter_path, hook_config_path, registry_path,
 };
+use crate::harness::hook_command::is_adapter_handler;
 use crate::harness::install::strip_jsonc;
-use crate::harness::legacy::{is_adapter_handler, is_legacy_handler, is_legacy_plugin};
 use crate::harness::plan::{HERMES_FILES, path_join};
 use crate::harness::templates::{HOOK_ADAPTER, adapter_version};
 
@@ -197,11 +196,9 @@ pub fn installed(i: &Install) -> Vec<&'static str> {
     for h in ["claude-code", "codex"] {
         let cfg = json((i.read)(&hook_config_path(h, i.home)));
         let hooked = cfg.as_ref().is_some_and(|c| {
-            events(c).iter().any(|e| {
-                handlers(c, e)
-                    .iter()
-                    .any(|x| is_adapter_handler(x) || is_legacy_handler(x))
-            })
+            events(c)
+                .iter()
+                .any(|e| handlers(c, e).iter().any(is_adapter_handler))
         });
         if hooked || entries.iter().any(|e| serves(e, h)) {
             out.push(h);
@@ -209,7 +206,6 @@ pub fn installed(i: &Install) -> Vec<&'static str> {
     }
     if entries.iter().any(|e| serves(e, "opencode"))
         || (i.read)(&aclp::opencode_plugin_path(i.home)).is_some()
-        || (i.read)(&legacy_plugin_path("opencode", i.home)).is_some()
     {
         out.push("opencode");
     }
@@ -303,16 +299,6 @@ fn check_hooks(i: &Install, h: &str, out: &mut Vec<String>, err: &mut Vec<String
         err.push(format!(
             "harness hooks ({h}): {path} does not register the adapter for {}. Run: memory install {h}",
             missing.join(", ")
-        ));
-    }
-    let legacy: Vec<String> = events(&cfg)
-        .into_iter()
-        .filter(|e| handlers(&cfg, e).iter().any(is_legacy_handler))
-        .collect();
-    if !legacy.is_empty() {
-        err.push(format!(
-            "harness hooks ({h}): {path} still runs the removed memory hook on {}. Run: memory install {h}",
-            legacy.join(", ")
         ));
     }
     let ours: Vec<JsonValue> = events(&cfg)
@@ -465,21 +451,6 @@ fn check_registry(i: &Install, hs: &[&str], out: &mut Vec<String>, err: &mut Vec
 }
 
 fn check_plugins(i: &Install, hs: &[&str], out: &mut Vec<String>, err: &mut Vec<String>) {
-    for h in ["opencode"] {
-        let p = legacy_plugin_path(h, i.home);
-        let Some(raw) = (i.read)(&p) else {
-            continue;
-        };
-        if is_legacy_plugin(&raw) {
-            err.push(format!(
-                "legacy plugin: {p} still talks to memory over HTTP. Run: memory install {h}"
-            ));
-        } else {
-            out.push(format!(
-                "warning: {p} was not written by memory; remove it if it still talks to memory"
-            ));
-        }
-    }
     if hs.contains(&"opencode") {
         let p = aclp::opencode_plugin_path(i.home);
         match (i.read)(&p) {

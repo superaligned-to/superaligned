@@ -6,7 +6,7 @@ use std::path::Path;
 use memory_core::js_json::JsonValue;
 
 use super::aclp::SERVER_ID;
-use super::legacy::{is_adapter_handler, is_legacy_handler, is_legacy_plugin};
+use super::hook_command::is_adapter_handler;
 use super::plan::{InstallError, InstallPlan, InstallTarget, Merge, path_dirname};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,45 +208,6 @@ pub fn merge_section(
     Ok(write_path(base, path, JsonValue::Object(merged)))
 }
 
-fn is_old_aclp_mcp_server(entry: &JsonValue) -> bool {
-    let Some(fields) = entry.as_object() else {
-        return false;
-    };
-    let command = field(fields, "command").and_then(JsonValue::as_str);
-    let args = field(fields, "args").and_then(JsonValue::as_array);
-    command.is_some_and(|command| command.rsplit('/').next().unwrap_or(command) == "nevermem")
-        && args.is_some_and(|args| {
-            args.len() == 2 && args[0].as_str() == Some("aclp") && args[1].as_str() == Some("serve")
-        })
-}
-
-fn is_selected_localhost_mcp_identity(name: &str, entry: &JsonValue) -> bool {
-    if name != "nevermem" {
-        return false;
-    }
-    let Some(raw_url) = entry.get("url").and_then(JsonValue::as_str) else {
-        return false;
-    };
-    let Ok(url) = url::Url::parse(raw_url) else {
-        return false;
-    };
-    url.scheme() == "http"
-        && matches!(
-            url.host_str(),
-            Some("127.0.0.1" | "localhost" | "::1" | "[::1]")
-        )
-        && url.port() == Some(8787)
-        && url.path() == "/mcp"
-        && url.query().is_none()
-        && url.fragment().is_none()
-        && url.username().is_empty()
-        && url.password().is_none()
-}
-
-fn is_legacy_mcp_server(name: &str, entry: &JsonValue) -> bool {
-    is_old_aclp_mcp_server(entry) || is_selected_localhost_mcp_identity(name, entry)
-}
-
 fn is_current_mcp_client(entry: &JsonValue) -> bool {
     let Some(fields) = entry.as_object() else {
         return false;
@@ -267,13 +228,7 @@ fn merge_mcp_servers(
     };
     let mut servers: Obj = field(existing.unwrap_or(&[]), "mcpServers")
         .and_then(JsonValue::as_object)
-        .map(|servers| {
-            servers
-                .iter()
-                .filter(|(name, entry)| !is_legacy_mcp_server(name, entry))
-                .cloned()
-                .collect()
-        })
+        .map(|servers| servers.to_vec())
         .unwrap_or_default();
     for (name, entry) in incoming_servers {
         let mut target = name.clone();
@@ -354,7 +309,7 @@ fn filter_group(group: &JsonValue) -> Option<JsonValue> {
     };
     let kept: Vec<JsonValue> = inner
         .iter()
-        .filter(|h| !is_legacy_handler(h) && !is_adapter_handler(h))
+        .filter(|h| !is_adapter_handler(h))
         .cloned()
         .collect();
     if kept.is_empty() {
@@ -506,21 +461,6 @@ pub fn run_command(argv: &[String], home: &str, path: &str) -> Result<String, St
     }
 }
 
-fn remove_target(t: &InstallTarget, notes: &mut Vec<String>) -> Result<bool, InstallError> {
-    let Ok(raw) = fs::read_to_string(&t.path) else {
-        return Ok(false);
-    };
-    if t.merge == Merge::RemoveLegacy && !is_legacy_plugin(&raw) {
-        notes.push(format!(
-            "kept {}: it was not written by memory; remove it by hand if it still talks to memory",
-            t.path
-        ));
-        return Ok(false);
-    }
-    fs::remove_file(&t.path).map_err(|e| io_err(&t.path, e))?;
-    Ok(true)
-}
-
 fn new_installation_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
@@ -528,10 +468,7 @@ fn new_installation_id() -> String {
 fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
     if t.merge == Merge::Replace && t.contents.starts_with("// Managed by memory.\n") {
         match fs::read_to_string(&t.path) {
-            Ok(old)
-                if !old.starts_with("// Managed by memory.\n")
-                    && !old.starts_with("// Managed by nevermem.\n") =>
-            {
+            Ok(old) if !old.starts_with("// Managed by memory.\n") => {
                 return fail(format!(
                     "{} is not a memory-managed loader; move it before installing",
                     t.path
@@ -573,7 +510,7 @@ fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
             merge_registry(existing.as_deref(), &incoming, &new_installation_id)?
         }
         Merge::JsonMergeMcp => merge_mcp_servers(existing.as_deref(), &incoming)?,
-        Merge::Replace | Merge::Remove | Merge::RemoveLegacy | Merge::UpgradeManagedAclpHook => {
+        Merge::Replace | Merge::UpgradeManagedAclpHook => {
             return fail(format!("invalid JSON merge for {}", t.path));
         }
     };
@@ -619,12 +556,6 @@ pub fn apply_with(plan: &InstallPlan, run: Run) -> Result<ApplyResult, InstallEr
                     "kept {}: its shared SDK is locally customized or unrecognized",
                     t.path
                 )),
-            }
-            continue;
-        }
-        if matches!(t.merge, Merge::Remove | Merge::RemoveLegacy) {
-            if remove_target(t, &mut notes)? {
-                written.push(format!("removed {}", t.path));
             }
             continue;
         }
@@ -676,45 +607,12 @@ mod tests {
     }
 
     #[test]
-    fn mcp_merge_removes_only_proven_legacy_local_entries() {
-        let legacy_cli = server_entry("/usr/local/bin/nevermem", &["aclp", "serve"]);
-        let legacy_local = JsonValue::Object(vec![(
-            "url".to_owned(),
-            JsonValue::String("http://127.0.0.1:8787/mcp".to_owned()),
-        )]);
-        let foreign = server_entry("/usr/bin/other-mcp", &["serve"]);
-        let existing = mcp_config(vec![
-            ("nevermem", legacy_cli),
-            ("nevermem-local", legacy_local),
-            ("foreign", foreign.clone()),
-        ]);
-        let current = JsonValue::Object(vec![
-            ("type".to_owned(), JsonValue::String("stdio".to_owned())),
-            ("command".to_owned(), JsonValue::String(BIN.to_owned())),
-            (
-                "args".to_owned(),
-                JsonValue::Array(vec![JsonValue::String("mcp-bridge".to_owned())]),
-            ),
-        ]);
-        let incoming = mcp_config(vec![("memory", current)]);
-        let merged =
-            merge_mcp_servers(Some(&existing), &incoming).unwrap_or_else(|error| panic!("{error}"));
-        let servers = field(&merged, "mcpServers")
-            .and_then(JsonValue::as_object)
-            .unwrap_or_else(|| panic!("merged config has no mcpServers object"));
-        assert!(field(servers, "nevermem").is_none());
-        assert!(field(servers, "nevermem-local").is_some());
-        assert_eq!(field(servers, "foreign"), Some(&foreign));
-        assert!(field(servers, "memory").is_some());
-    }
-
-    #[test]
     fn mcp_merge_preserves_unowned_name_collisions() {
         let foreign = server_entry("/usr/bin/foreign", &["serve"]);
         let foreign_old_key = server_entry("/usr/bin/other", &["mcp"]);
         let existing = mcp_config(vec![
             ("memory", foreign.clone()),
-            ("nevermem", foreign_old_key.clone()),
+            ("other", foreign_old_key.clone()),
         ]);
         let current = JsonValue::Object(vec![
             ("type".to_owned(), JsonValue::String("stdio".to_owned())),
@@ -731,36 +629,10 @@ mod tests {
             .and_then(JsonValue::as_object)
             .unwrap_or_else(|| panic!("merged config has no mcpServers object"));
         assert_eq!(field(servers, "memory"), Some(&foreign));
-        assert_eq!(field(servers, "nevermem"), Some(&foreign_old_key));
+        assert_eq!(field(servers, "other"), Some(&foreign_old_key));
         assert!(field(servers, "memory-local").is_some());
     }
 
-    #[test]
-    fn mcp_merge_removes_the_selected_localhost_identity_only() {
-        let selected = JsonValue::Object(vec![(
-            "url".to_owned(),
-            JsonValue::String("http://localhost:8787/mcp".to_owned()),
-        )]);
-        let unrelated = JsonValue::Object(vec![(
-            "url".to_owned(),
-            JsonValue::String("http://localhost:8788/mcp".to_owned()),
-        )]);
-        let existing = mcp_config(vec![("nevermem", selected), ("other", unrelated.clone())]);
-        let incoming = mcp_config(vec![(
-            "memory",
-            JsonValue::Object(vec![(
-                "command".to_owned(),
-                JsonValue::String(BIN.to_owned()),
-            )]),
-        )]);
-        let merged =
-            merge_mcp_servers(Some(&existing), &incoming).unwrap_or_else(|error| panic!("{error}"));
-        let servers = field(&merged, "mcpServers")
-            .and_then(JsonValue::as_object)
-            .unwrap_or_else(|| panic!("merged config has no mcpServers object"));
-        assert!(field(servers, "nevermem").is_none());
-        assert_eq!(field(servers, "other"), Some(&unrelated));
-    }
     struct Home(PathBuf);
 
     impl Drop for Home {
@@ -902,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn reinstall_keeps_foreign_hooks_drops_legacy_ones_and_is_byte_identical() {
+    fn reinstall_keeps_foreign_hooks_and_is_byte_identical() {
         let h = Home::new();
         let home = h.s();
         h.put(
@@ -910,9 +782,7 @@ mod tests {
             &format!(
                 r#"{{"theme":"dark","hooks":{{
                   "SessionStart":[
-                    {{"matcher":"*","hooks":[{{"type":"command","command":"node","args":["/opt/hooks/nevermem-hook.mjs","session-start"]}}]}},
                     {{"matcher":"*","hooks":[{{"type":"command","command":"/usr/bin/greet"}}]}}],
-                  "SessionEnd":[{{"matcher":"*","hooks":[{{"type":"command","command":"{BIN}","args":["hook","session-end"]}}]}}],
                   "PostToolUse":[{{"matcher":"Bash","hooks":[{{"type":"command","command":"MEMORY_HARNESS_CONFIG='{home}/.memory/x.json' /usr/bin/audit"}}]}}]}}}}"#
             ),
         );
@@ -924,7 +794,6 @@ mod tests {
             handlers(&cfg, "SessionStart"),
             vec![r#"{"type":"command","command":"/usr/bin/greet"}"#.to_owned()]
         );
-        assert!(cfg.get("hooks").and_then(|x| x.get("SessionEnd")).is_none());
         let post = handlers(&cfg, "PostToolUse");
         assert_eq!(post.len(), 2, "{post:?}");
         assert!(post[0].contains(&format!(
@@ -971,30 +840,6 @@ mod tests {
             "{r:?}"
         );
         assert_eq!(fs::read(&p).unwrap_or_default(), raw);
-    }
-
-    #[test]
-    fn generated_legacy_plugins_are_removed_and_foreign_ones_kept() {
-        let h = Home::new();
-        let legacy_path = ".config/opencode/plugins/nevermem.ts";
-        let legacy_file = h.0.join(legacy_path);
-        let ts = include_str!("../../../../fixtures/cli/legacy/in-process-plugin.ts.txt");
-        h.put(legacy_path, ts);
-        let r = h.install("opencode", None);
-        assert!(r.is_ok(), "{r:?}");
-        assert!(!legacy_file.exists());
-        assert!(!h.0.join(".memory/harness-cache.json").exists());
-        assert!(
-            h.read(".config/opencode/plugins/aclp.js")
-                .starts_with("// generated by memory install (")
-        );
-
-        let foreign = "export default { id: \"mine\" };";
-        h.put(legacy_path, foreign);
-        let again = h.install("opencode", None);
-        assert!(again.is_ok(), "{again:?}");
-        assert_eq!(h.read(legacy_path), foreign);
-        assert!(legacy_file.is_file());
     }
 
     #[test]

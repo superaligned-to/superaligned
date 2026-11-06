@@ -127,7 +127,6 @@ fn install_into(files: &mut BTreeMap<String, String>, harness: &str) {
             _ => Vec::new(),
         };
         let body = match t.merge {
-            Merge::Remove | Merge::RemoveLegacy => continue,
             Merge::JsonFilterHooks => {
                 JsonValue::Object(filter_hooks(cur.as_deref(), &inc)).to_json_string()
             }
@@ -270,9 +269,7 @@ async fn native_installs_report_their_environment_selected_registration() {
             .expect("native harness should have an environment-selected configuration path");
         let mut files = BTreeMap::new();
         for target in plan.targets {
-            if !matches!(target.merge, Merge::Remove | Merge::RemoveLegacy) {
-                files.insert(target.path, target.contents);
-            }
+            files.insert(target.path, target.contents);
         }
         files.insert(
             format!("{HOME}/.memory/harness.json"),
@@ -336,9 +333,7 @@ async fn native_doctor_probes_selected_settings_not_the_default_profile() {
     .expect("Cursor install plan with selected settings should be valid");
     let mut files = BTreeMap::new();
     for target in plan.targets {
-        if !matches!(target.merge, Merge::Remove | Merge::RemoveLegacy) {
-            files.insert(target.path, target.contents);
-        }
+        files.insert(target.path, target.contents);
     }
     files.insert(
         selected.to_owned(),
@@ -514,7 +509,6 @@ type Breaker = Box<dyn Fn(&mut BTreeMap<String, String>)>;
 #[tokio::test]
 async fn broken_install_components_are_rejected() {
     let reg = format!("{HOME}/.config/aclp/servers.json");
-    let settings = format!("{HOME}/.claude/settings.json");
     let adapter = format!("{HOME}/.config/aclp/bin/aclp-hook.mjs");
     let cases: Vec<(&str, Breaker)> = vec![
         (
@@ -524,20 +518,6 @@ async fn broken_install_components_are_rejected() {
                 m.insert(
                     reg.clone(),
                     raw.replace("/opt/memory/bin/memory", "/gone/memory"),
-                );
-            }),
-        ),
-        (
-            "legacy handler",
-            Box::new(move |m| {
-                let raw = m.get(&settings).cloned().unwrap_or_default();
-                m.insert(
-                    settings.clone(),
-                    raw.replacen(
-                        "\"hooks\":{",
-                        "\"hooks\":{\"SessionEnd\":[{\"matcher\":\"*\",\"hooks\":[{\"type\":\"command\",\"command\":\"node\",\"args\":[\"/opt/hooks/nevermem-hook.mjs\",\"session-end\"]}]}],",
-                        1,
-                    ),
                 );
             }),
         ),
@@ -569,23 +549,6 @@ async fn a_failed_handshake_shows_the_bridge_stderr() {
             .any(|l| l.contains("aclp handshake (memory)") && l.contains("stderr: boom")),
         "{:?}",
         r.err
-    );
-}
-
-#[tokio::test]
-async fn leftover_opencode_plugins_are_flagged() {
-    let mut files = installed_files();
-    files.insert(
-        format!("{HOME}/.config/opencode/plugins/nevermem.ts"),
-        "const HOOK_MODULE = \"/opt/hooks/nevermem-hook.mjs\";".to_owned(),
-    );
-    let h = probe(files, ok_answer());
-    let r = run_harness_doctor_with(&h).await;
-    assert_eq!(r.exit_code, 1);
-    let errs = r.err.join("\n");
-    assert!(
-        errs.contains("legacy plugin: /home/op/.config/opencode/plugins/nevermem.ts"),
-        "{errs}"
     );
 }
 
