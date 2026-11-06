@@ -3,13 +3,17 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "bin": {
+    "memory-ui": "./bin/memory-ui.mjs"
+  },
   "scripts": {
     "dev": "vite",
     "generate:routes": "node --input-type=module --eval \"await import('@tanstack/router-cli')\" -- tsr generate",
     "check-types": "pnpm generate:routes && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.node.json",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "start": "node bin/memory-ui.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.0",
