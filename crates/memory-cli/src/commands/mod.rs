@@ -19,5 +19,3 @@ pub mod stats;
 pub mod store_write;
 #[cfg(test)]
 pub mod test_http;
-pub mod ui;
-pub mod ui_dir;
