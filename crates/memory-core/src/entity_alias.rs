@@ -259,10 +259,7 @@ mod tests {
         assert_eq!(table.resolve("Project:Orbit"), "orbit");
         assert_eq!(table.resolve("orbit"), "orbit");
         assert!(table.decided("orbit", "project:orbit"));
-        assert!(
-            table.decided("project:orbit", "orbit"),
-            "either direction"
-        );
+        assert!(table.decided("project:orbit", "orbit"), "either direction");
         assert_eq!(table.entries().len(), 1);
 
         let distinct = build_alias_table(&[AliasEntry {
@@ -276,15 +273,8 @@ mod tests {
 
     #[test]
     fn a_later_entry_for_a_pair_supersedes_an_earlier_one() {
-        let table = build_alias_table(&[
-            same("project:orbit", "orbit"),
-            same("orbit", "core"),
-        ]);
-        assert_eq!(
-            table.resolve("project:orbit"),
-            "core",
-            "the chain settles"
-        );
+        let table = build_alias_table(&[same("project:orbit", "orbit"), same("orbit", "core")]);
+        assert_eq!(table.resolve("project:orbit"), "core", "the chain settles");
         let reversed = build_alias_table(&[
             same("orbit", "core"),
             AliasEntry {
@@ -292,11 +282,7 @@ mod tests {
                 ..same("orbit", "core")
             },
         ]);
-        assert_eq!(
-            reversed.resolve("orbit"),
-            "orbit",
-            "the later verdict wins"
-        );
+        assert_eq!(reversed.resolve("orbit"), "orbit", "the later verdict wins");
         assert!(reversed.decided("orbit", "core"));
     }
 

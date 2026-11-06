@@ -315,11 +315,7 @@ mod tests {
     fn an_alias_table_folds_two_spellings_onto_one_entity_node() {
         let mut source = MapSource::new();
         source.push(mem("m1", "team", &[("entityRef", "orbit".into())]));
-        source.push(mem(
-            "m2",
-            "team",
-            &[("entityRef", "project:orbit".into())],
-        ));
+        source.push(mem("m2", "team", &[("entityRef", "project:orbit".into())]));
         let table = crate::entity_alias::build_alias_table(&[crate::entity_alias::AliasEntry {
             from: "project:orbit".to_owned(),
             to: "orbit".to_owned(),
