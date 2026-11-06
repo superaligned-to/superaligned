@@ -19,7 +19,6 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 reqwest = { workspace = true }
 sha2 = { workspace = true }
-ring = { workspace = true }
 # Installing the `ring` provider as the process default before `reqwest` builds
 # a client. `rustls` is already a direct dependency of memory-store, so the
 # runtime count does not move; the reason is the same table entry

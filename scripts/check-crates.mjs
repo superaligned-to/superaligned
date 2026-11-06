@@ -37,37 +37,24 @@ import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The 25 external crates of the original dependency decision, one per declared
-// dependency across the shipped crates (deduplicated).
+// External crates, one per declared dependency across the shipped crates
+// (deduplicated).
 //
-// Raised to 26 (2026-10-16): the Google broker verifies Google's
-// RS256-signed `id_token`, and the original decision named `p256` only (ES256).
-// `ring` is the crate added: it is already in the locked closure as the TLS
-// provider `rustls` pins, so `MAX_LOCK_CRATES` does not move and this entry's
-// build script is already in BUILD_SCRIPT_ALLOWLIST. Rejected: `rsa` (pulls
-// num-bigint-dig and a second big-int stack for one PKCS#1 v1.5 check), a
-// hand-rolled modular exponentiation (unacceptable for a security primitive),
-// and skipping id_token signature verification (a parity break).
+// Lowered from 29 to 25 (2026-11-06): removing client and server
+// authentication orphaned `ring` (Google id_token verification) and `hmac`
+// (refresh-token rotation); `p256` and `subtle` had no remaining caller.
+// The ceiling sits at the measured count, so any new crate is a written raise.
 //
-// Raised to 27 (2026-10-16): the second addition is `hmac`, which the
-// refresh-rotation successor needs (`HMAC(rotationKey, "nevermem-refresh-
-// rotate:<token>")`) so a cross-engine rollback recomputes the same successor.
-// Already in the locked closure via `postgres-protocol`, so `MAX_LOCK_CRATES`
-// stays; both additions are in one written raise rather than two silent ones.
-//
-// Raised to 28 (2026-10-21): `agent-context-lifecycle-protocol` replaces the
-// hand-written protocol code in memory-cli's ACLP bridge, so the wire types
-// and server loop follow the spec and the TypeScript SDK.
-//
-// Raised to 29 (2026-10-21): `rusqlite` with `bundled` gives a single-file,
-// zero-daemon store for installs that want neither embedded PostgreSQL nor a
-// directory tree. SQLite is compiled from the vendored amalgamation by
-// `libsqlite3-sys`'s build script (`cc`), so the static musl release needs no
-// system library. Rejected: `sqlx` (async, ~40 crates and proc macros),
-// `sqlite-vec` (registration needs `unsafe`, which the workspace forbids; the
-// crate is pre-1.0) and `postgresql_embedded` (see the embedded manager). No
-// `cache` feature, so `hashlink`/`hashbrown`/`foldhash` stay out.
-export const MAX_RUNTIME_CRATES = 29;
+// Two earlier raises still stand. `agent-context-lifecycle-protocol` replaces
+// the hand-written protocol code in memory-cli's ACLP bridge, so the wire
+// types and server loop follow the spec and the TypeScript SDK. `rusqlite`
+// with `bundled` gives a single-file, zero-daemon store; SQLite is compiled
+// from the vendored amalgamation by `libsqlite3-sys`'s build script, so the
+// static musl release needs no system library. Rejected: `sqlx` (async, ~40
+// crates and proc macros), `sqlite-vec` (registration needs `unsafe`, which
+// the workspace forbids) and `postgresql_embedded`. No `cache` feature, so
+// `hashlink`/`hashbrown`/`foldhash` stay out.
+export const MAX_RUNTIME_CRATES = 25;
 
 // First measurement: 262 external packages in the normal-edge closure of the
 // five shipped crates. A ceiling on direct deps alone would let the

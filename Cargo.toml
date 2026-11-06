@@ -122,28 +122,8 @@ redis = { version = "1.7", default-features = false, features = [
   "tokio-comp",
   "tokio-rustls-comp",
 ] }
-# ES256 JWS, SHA-256 content hashes, constant-time compares — security-sensitive
-# primitives are the case where a dependency is right.
-p256 = "0.14"
+# SHA-256 content hashes.
 sha2 = "0.11"
-subtle = "2.6"
-# HMAC-SHA256 for the refresh-rotation successor: the successor of a rotation
-# is `HMAC(rotationKey, "nevermem-refresh-rotate:<token>")`, which is what makes
-# a grace replay idempotent without storing a plaintext refresh token. The
-# legacy prefix is retained for persisted-data and cross-engine byte
-# compatibility. Already in the locked closure (via `tokio-postgres`'s
-# `postgres-protocol`), so it adds no package to the lock.
-# Rejected: a hand-rolled HMAC (a security primitive)
-# and a non-HMAC successor derivation (a cross-engine parity break: Node must
-# recompute the same successor after a rollback).
-hmac = { version = "0.13", default-features = false }
-# RS256 verification for the Google broker's id_token. `ring` is already the
-# TLS provider this workspace pins (and already in the locked closure via
-# `rustls`'s `ring` feature), so this adds no package to the lock. Rejected: the `rsa` crate
-# (pulls num-bigint-dig and a second big-int stack for one PKCS#1 v1.5 check),
-# and hand-rolled modular exponentiation (unacceptable for a security
-# primitive).
-ring = { version = "0.17", features = ["std"] }
 # OS randomness (`OsRng`) for keys, ids and lock names; the full `rand`
 # generator suite is not needed.
 getrandom = { version = "0.4", features = ["std"] }

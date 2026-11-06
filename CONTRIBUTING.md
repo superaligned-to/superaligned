@@ -44,7 +44,7 @@ the embedded PostgreSQL tests need outbound HTTPS for the pinned downloads.
 | Ceiling                                  | Guard                            |
 | ---------------------------------------- | -------------------------------- |
 | 1,500 nonblank module lines              | `scripts/check-module-size.mjs`  |
-| 29 direct and 270 locked runtime crates  | `scripts/check-crates.mjs`       |
+| 25 direct and 270 locked runtime crates  | `scripts/check-crates.mjs`       |
 | 9 UI and 0 OpenClaw runtime dependencies | `scripts/check-dependencies.mjs` |
 
 A ceiling raise needs its reason and the rejected alternative beside the
