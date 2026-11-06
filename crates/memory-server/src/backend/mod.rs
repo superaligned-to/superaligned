@@ -1,8 +1,8 @@
 mod admin;
 mod admin_views;
-mod agent;
-mod agent_conv;
-mod agent_search;
+pub mod agent;
+pub mod agent_conv;
+pub mod agent_search;
 mod mcp;
 mod ops;
 

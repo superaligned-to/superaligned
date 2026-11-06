@@ -16,7 +16,7 @@ use super::agent_search::{SearchPageReq, search_page};
 use super::{ServiceBackend, fail_of};
 use crate::seam::{Call, Fail, Out};
 
-pub(super) fn memory_file_json(file: &memory_core::types::MemoryFile) -> JsonValue {
+pub fn memory_file_json(file: &memory_core::types::MemoryFile) -> JsonValue {
     obj(vec![
         ("locator", s(&file.locator)),
         (

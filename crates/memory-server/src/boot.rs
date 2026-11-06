@@ -172,6 +172,8 @@ pub type Serving<G> = (G, Arc<dyn Backend<<G as Gate>::Principal>>);
 pub struct Engine<S: StorageLike + 'static> {
     pub backend: ServiceBackend<S>,
     pub read_namespaces: Vec<String>,
+    /// The stored settings as boot read them, after storage was bound.
+    pub entries: StoreEntries,
     pub port: u16,
 }
 
@@ -419,6 +421,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     let (gate, backend) = edition.serve(Engine {
         backend,
         read_namespaces,
+        entries,
         port: addr.port(),
     })?;
     let http = Arc::new(
