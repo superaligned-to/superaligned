@@ -7,14 +7,14 @@ use url::Url;
 
 use crate::args::read_flag;
 use crate::harness::credential::{
-    CLI_CLIENT_ID, Credential, CredentialRead, DEFAULT_OAUTH_SCOPE, credential_path_for, now_ms,
+    CLI_CLIENT_ID, Credential, CredentialRead, DEFAULT_OAUTH_SCOPE, credential_path_for,
     read_credential_file, write_credential_file,
 };
 use crate::harness::settings::{parse_settings, settings_path};
 use crate::http::{client, failure_text};
 use crate::install_paths::{default_url, normalize_server_url};
 use crate::result::{CommandResult, fail, ok};
-use crate::sys::Sys;
+use crate::sys::{Sys, now_ms};
 
 pub fn auth_usage() -> Vec<String> {
     crate::args::strs(&[

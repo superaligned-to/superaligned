@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use memory_core::js_json::JsonValue;
 use serde::{Deserialize, Serialize};
 
-use crate::harness::credential::write_private;
 use crate::pg_embedded::private_dir;
+use crate::private_file::write_private;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {

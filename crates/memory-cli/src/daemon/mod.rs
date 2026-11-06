@@ -6,8 +6,9 @@ use memory_core::js_json::JsonValue;
 use memory_core::temporal::{iso_instant, parse_instant};
 use memory_service::config::Config;
 
-use crate::harness::credential::{now_ms, write_private};
+use crate::private_file::write_private;
 use crate::result::CommandResult;
+use crate::sys::now_ms;
 
 const POLL_MS: u64 = 100;
 const START_TIMEOUT_MS: f64 = 30_000.0;

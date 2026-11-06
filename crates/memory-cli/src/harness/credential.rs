@@ -2,13 +2,14 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use memory_core::js_json::JsonValue;
 
 use super::plan::{path_dirname, path_join};
 use super::settings::{CREDENTIAL_ERROR_FILE_NAME, CREDENTIAL_FILE_NAME};
+use crate::private_file::write_private;
+use crate::sys::{iso_time, now_ms};
 
 pub const CLI_CLIENT_ID: &str = "memory-cli";
 pub const DEFAULT_OAUTH_SCOPE: &str = "memory";
@@ -201,39 +202,6 @@ pub fn read_credential_file(file: &str) -> CredentialRead {
     }
 }
 
-static TMP_SEQ: AtomicU32 = AtomicU32::new(0);
-
-pub fn tmp_name(target: &str) -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    format!(
-        "{target}.{}.{:08x}.tmp",
-        std::process::id(),
-        nanos ^ seq.rotate_left(16)
-    )
-}
-
-pub fn write_private(target: &str, contents: &str) -> std::io::Result<()> {
-    let tmp = tmp_name(target);
-    let res = (|| {
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        f.write_all(contents.as_bytes())?;
-        drop(f);
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-        fs::rename(&tmp, target)
-    })();
-    if res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    res
-}
-
 pub fn write_credential_file(file: &str, c: &Credential) -> std::io::Result<()> {
     fs::create_dir_all(path_dirname(file))?;
     write_private(file, &c.to_json())
@@ -243,12 +211,6 @@ pub fn is_fresh(c: &Credential, now_ms: f64) -> bool {
     c.str("accessToken").is_some()
         && c.num("accessExpiresAtMs")
             .is_some_and(|e| e - ACCESS_TOKEN_SKEW_MS > now_ms)
-}
-
-pub fn now_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_millis() as f64)
 }
 
 pub async fn with_credential_lock<T>(
@@ -298,12 +260,6 @@ pub fn read_credential_failure(settings_file: &str) -> Option<CredentialFailure>
     let code = v.get("code")?.as_str()?.to_owned();
     let message = v.get("message")?.as_str()?.to_owned();
     Some(CredentialFailure { at, code, message })
-}
-
-pub fn iso_time(ms: f64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms as i64)
-        .map(|d| d.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
-        .unwrap_or_default()
 }
 
 pub fn record_credential_failure(settings_file: &str, code: &str, message: &str, now: f64) -> bool {

@@ -11,9 +11,9 @@ use crate::commands::{
     auth, container, doctor, export, init, install, janitor, journal, maintain, memories,
     migrate_store, postgres, purge, serve, service, stats, ui,
 };
-use crate::harness::credential::write_private;
 use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
+use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::server_guard::{locked, serve_lock_path};
 use crate::sys::Sys;

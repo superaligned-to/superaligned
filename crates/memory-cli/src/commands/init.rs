@@ -604,7 +604,7 @@ fn write_config(target: &str, cfg: &JsonValue) -> std::io::Result<()> {
     }
     let tmp = format!("{target}.memory-{}.tmp", std::process::id());
     let body = format!("{}\n", cfg.to_json_pretty_string());
-    crate::harness::credential::write_private(&tmp, &body)?;
+    crate::private_file::write_private(&tmp, &body)?;
     std::fs::rename(&tmp, target).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })

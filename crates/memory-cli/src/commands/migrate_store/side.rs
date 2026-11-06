@@ -14,7 +14,7 @@ use memory_store::sqlite::open_sqlite;
 use memory_store::vectors::{AnyVectorStore, SpaceHeader, VectorRow};
 
 use crate::backend::Storage;
-use crate::harness::credential::write_private;
+use crate::private_file::write_private;
 
 pub const TOKENS: &str = "state/tokens.json";
 const PAGE: usize = 1000;

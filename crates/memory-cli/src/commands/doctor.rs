@@ -26,10 +26,11 @@ use memory_service::llm::{
 use memory_service::llm::{claude, opencode};
 use url::Url;
 
-use crate::harness::credential::{AccessRequest, AccessResolution, now_ms, resolve_access};
+use crate::harness::credential::{AccessRequest, AccessResolution, resolve_access};
 use crate::harness::settings::{parse_settings, settings_path};
 use crate::result::CommandResult;
 use crate::sys::Sys;
+use crate::sys::now_ms;
 
 pub mod harness;
 pub mod storage;
