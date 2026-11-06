@@ -7,7 +7,7 @@ use aclp::events::{
     ContentBlock, InputSubmittedParams, ObservedToolCall, SessionEndedParams, ToolCompletion,
     ToolFinishedParams,
 };
-use aclp::{Client, ClientError, ClientOptions};
+use aclp::{Client, ClientError, ClientOptions, DiscoverOptions, discover};
 use memory_core::js_json::JsonValue;
 use memory_server::aclp::context_schema;
 use memory_server::boot::{BootOpts, Booted, boot, runtime};
@@ -244,6 +244,34 @@ fn observe_policy_disables_recall_and_unsupported_calls_fail_closed() {
                 matches!(unsupported, Err(ClientError::Callback { code: -32601, .. })),
                 "{unsupported:?}"
             );
+            live.stop().await;
+        });
+}
+
+#[test]
+fn discovery_advertises_the_endpoint_its_events_and_input_submitted_as_a_request() {
+    runtime()
+        .unwrap_or_else(|error| panic!("{error}"))
+        .block_on(async {
+            let dir = temp_dir("memory-aclp-discovery-");
+            let live = start(dir.path(), None).await;
+            let url = format!("http://127.0.0.1:{}/aclp", live.aclp_addr.port());
+            let doc = discover(&url, DiscoverOptions::new())
+                .await
+                .unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(doc.endpoint, url);
+            assert_eq!(doc.name.as_deref(), Some("memory"));
+            assert!(doc.auth.methods.is_empty(), "{doc:?}");
+            assert_eq!(
+                doc.events,
+                [
+                    "input.submitted",
+                    "session.ended",
+                    "session.started",
+                    "tool.finished"
+                ]
+            );
+            assert_eq!(doc.requests, ["input.submitted"]);
             live.stop().await;
         });
 }

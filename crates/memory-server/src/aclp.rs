@@ -7,7 +7,7 @@ use aclp::events::{
     ContentBlock, InputSubmittedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
     ToolFinishedParams,
 };
-use aclp::{CallbackError, Callbacks, ResultSchema, Server, ServerOptions};
+use aclp::{CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
 use memory_core::access::{AccessContext, Capabilities};
 use memory_core::js_json::JsonValue;
 use serde::{Deserialize, Serialize};
@@ -419,9 +419,13 @@ pub async fn serve(
         }
     });
 
-    let opts = ServerOptions::new().on_error(|err: &CallbackError| {
+    let mut opts = ServerOptions::new().on_error(|err: &CallbackError| {
         log::warn(&format!("aclp: {err}"), &[]);
     });
+
+    if let Ok(addr) = listener.local_addr() {
+        opts = opts.discovery(Discovery::new(format!("http://{addr}/aclp")).name("memory"));
+    }
 
     let schema = match context_schema() {
         Ok(schema) => schema,
