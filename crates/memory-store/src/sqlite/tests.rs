@@ -163,3 +163,79 @@ async fn aliases_move_the_projection_revision_and_journals_do_not() {
         .unwrap_or_else(|err| panic!("{err}"));
     assert_ne!(state.projection_revision().await.ok().flatten(), p0);
 }
+
+#[tokio::test]
+async fn state_reads_mixed_text_and_blob_as_one_byte_stream() {
+    let dir = crate::tests_support::temp_dir("nevermem-sqlite-bytes-");
+    let store = open(dir.path());
+    let conn = Connection::open(store.path()).unwrap_or_else(|err| panic!("{err}"));
+    let prefix = " {\"label\":\"é\\u0000\"}\n\0";
+    conn.execute(
+        "insert into documents(key, body) values (?1, ?2)",
+        ("team/mixed", prefix),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    // Decode only after joining rows: the UTF-8 character crosses a BLOB/TEXT boundary.
+    conn.execute(
+        "insert into stream_entries(key, body) values (?1, ?2)",
+        ("team/mixed", &[0xf0_u8, 0x9f][..]),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    conn.execute(
+        "insert into stream_entries(key, body) values ('team/mixed', cast(x'98800A' as text))",
+        [],
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    drop(conn);
+    let state = open(dir.path()).state();
+    let expected = format!("{prefix}\u{1f600}\n");
+    assert_eq!(
+        state
+            .read("team/mixed")
+            .await
+            .unwrap_or_else(|err| panic!("{err}")),
+        Some(expected.clone()),
+    );
+    for want in 1..=expected.len() + 1 {
+        let tail = state
+            .read_tail("team/mixed", want)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+            .unwrap_or_else(|| panic!("resource must exist"));
+        assert_eq!(
+            tail,
+            crate::port::tail_of(expected.as_bytes(), want, expected.len() as i64)
+        );
+    }
+}
+
+#[tokio::test]
+async fn state_rejects_numeric_bodies_in_documents_and_streams() {
+    let dir = crate::tests_support::temp_dir("nevermem-sqlite-types-");
+    let store = open(dir.path());
+    let conn = Connection::open(store.path()).unwrap_or_else(|err| panic!("{err}"));
+    for table in ["documents", "stream_entries"] {
+        for (value, kind) in [("7", "Integer"), ("7.5", "Real")] {
+            let key = format!("team/{table}/{kind}");
+            conn.execute(
+                &format!("insert into {table}(key, body) values (?1, {value})"),
+                [&key],
+            )
+            .unwrap_or_else(|err| panic!("{err}"));
+            for result in [
+                store.state().read(&key).await.map(|_| ()),
+                store.state().read_tail(&key, 10).await.map(|_| ()),
+            ] {
+                let error = result
+                    .err()
+                    .unwrap_or_else(|| panic!("numeric body must fail"));
+                assert!(
+                    error
+                        .to_string()
+                        .contains(&format!("Invalid column type {kind}")),
+                    "{error}",
+                );
+            }
+        }
+    }
+}

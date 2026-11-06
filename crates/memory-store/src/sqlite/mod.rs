@@ -7,6 +7,11 @@
 //! per-key lock: across processes SQLite's own file locking is all there is,
 //! which is as strong as the filesystem backend and weaker than PostgreSQL's
 //! advisory locks.
+//!
+//! State bodies may be SQLite BLOBs (state writes) or TEXT (stats writes and
+//! existing rows). Reads join their raw bytes before UTF-8 decoding; tail
+//! windows count bytes for both representations. Numeric and NULL bodies are
+//! not serialized state and remain type errors.
 
 mod schema;
 mod state;

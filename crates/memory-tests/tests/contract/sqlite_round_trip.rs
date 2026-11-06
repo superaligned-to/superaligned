@@ -125,3 +125,63 @@ async fn everything_lives_in_one_file_and_a_second_connection_sees_it() {
     .unwrap_or_else(|| panic!("the record must exist"));
     assert!(file.locator.starts_with("sqlite:"), "{}", file.locator);
 }
+
+#[tokio::test]
+async fn sqlite_generated_stats_migrate_to_filesystem_byte_for_byte() {
+    use memory_cli::commands::migrate_store::side::Side;
+    use memory_cli::commands::migrate_store::units::{Opts, copy, preflight};
+    use memory_cli::commands::migrate_store::verify::{compare, digest};
+
+    let dir = temp_dir("memory-sqlite-stats-migration-");
+    let file = dir.path().join(DEFAULT_FILE);
+    let stats_key = "stats/default/memories.json";
+    {
+        let store = ok(open_sqlite(&file), "open");
+        let storage = store.storage();
+        ok(storage.write_memory(write("mem-1")).await, "write");
+        ok(
+            storage.rebuild_stats("default", 1_800_000_000_000.0).await,
+            "rebuild",
+        );
+        let stats = ok(storage.read_stats("default").await, "read stats")
+            .unwrap_or_else(|| panic!("rebuilt stats must exist"));
+        ok(storage.write_stats("default", &stats).await, "write stats");
+        ok(
+            storage
+                .record_access("mem-1", "2026-11-06T00:00:00.000Z")
+                .await,
+            "record access",
+        );
+    }
+    let source = Side::sqlite(&file).unwrap_or_else(|err| panic!("reopen source: {err}"));
+    let before = source
+        .read(stats_key)
+        .await
+        .unwrap_or_else(|err| panic!("read generated stats: {err}"))
+        .unwrap_or_else(|| panic!("generated stats must exist"));
+    let expected = digest(&source)
+        .await
+        .unwrap_or_else(|err| panic!("source digest: {err}"));
+    let target_dir = dir.path().join("migrated");
+    let target = Side::filesystem(&target_dir, &dir.path().join("tokens.json"));
+    preflight(&source, &target, false)
+        .await
+        .unwrap_or_else(|err| panic!("preflight: {err}"));
+    copy(&source, &target, Opts::default())
+        .await
+        .unwrap_or_else(|err| panic!("copy: {err}"));
+    assert_eq!(
+        std::fs::read(target_dir.join(stats_key))
+            .unwrap_or_else(|err| panic!("copied stats: {err}")),
+        before.as_bytes(),
+    );
+    assert_eq!(
+        compare(
+            &expected,
+            &digest(&target)
+                .await
+                .unwrap_or_else(|err| panic!("target digest: {err}")),
+        ),
+        None,
+    );
+}

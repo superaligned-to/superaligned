@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use rusqlite::OptionalExtension as _;
+use rusqlite::{OptionalExtension as _, Row, types::ValueRef};
 
 use super::{Bump, Db};
 use crate::filesystem::with_key_lock;
@@ -9,13 +9,29 @@ use crate::port::{StateStore, StateStoreKind, StoreError, TailRead, resource_key
 
 // Rows whose bytes reach into the last `?2` bytes of the resource (the
 // document first, then the stream by sequence), plus the resource's total.
+// TEXT bodies occur in existing stats rows; SQLite's TEXT length counts
+// characters and stops at NUL, so only the length calculation uses BLOB.
 const READ_TAIL: &str = "select body, total from (
-  select seq, body,
-    sum(length(body)) over (order by seq desc rows unbounded preceding) as acc,
-    sum(length(body)) over () as total
-  from (select 0 as seq, body from documents where key = ?1
-        union all select sequence, body from stream_entries where key = ?1)
-) where acc - length(body) < ?2 order by seq";
+  select seq, body, size,
+    sum(size) over (order by seq desc rows unbounded preceding) as acc,
+    sum(size) over () as total
+  from (select 0 as seq, body, length(cast(body as blob)) as size from documents where key = ?1
+        union all select sequence, body, length(cast(body as blob)) from stream_entries where key = ?1)
+) where acc - size < ?2 order by seq";
+
+// Stats writers bind TEXT; StateStore writers bind BLOB. Both hold the same
+// serialized bytes. Borrow them without decoding each row or coercing invalid
+// scalar values, then copy directly into the combined resource buffer.
+fn body_bytes<'r>(row: &'r Row<'_>) -> rusqlite::Result<&'r [u8]> {
+    match row.get_ref(0)? {
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => Ok(bytes),
+        value => Err(rusqlite::Error::InvalidColumnType(
+            0,
+            row.as_ref().column_name(0)?.to_owned(),
+            value.data_type(),
+        )),
+    }
+}
 
 #[derive(Clone)]
 pub struct SqliteStateStore {
@@ -69,19 +85,22 @@ impl StateStore for SqliteStateStore {
                 let tx = conn.transaction()?;
                 let doc: Option<Vec<u8>> = tx
                     .query_row("select body from documents where key = ?1", [&key], |r| {
-                        r.get(0)
+                        Ok(body_bytes(r)?.to_vec())
                     })
                     .optional()?;
                 let mut stmt =
                     tx.prepare("select body from stream_entries where key = ?1 order by sequence")?;
                 let mut rows = stmt.query([&key])?;
-                let mut buf = doc.clone().unwrap_or_default();
                 let mut found = doc.is_some();
+                let mut buf = doc.unwrap_or_default();
                 while let Some(row) = rows.next()? {
                     found = true;
-                    buf.extend_from_slice(&row.get::<_, Vec<u8>>(0)?);
+                    buf.extend_from_slice(body_bytes(row)?);
                 }
-                Ok(found.then(|| String::from_utf8_lossy(&buf).into_owned()))
+                Ok(found.then(|| {
+                    String::from_utf8(buf)
+                        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+                }))
             })
             .await
     }
@@ -159,7 +178,7 @@ impl StateStore for SqliteStateStore {
                 let mut buf = Vec::new();
                 let mut total: Option<i64> = None;
                 while let Some(row) = rows.next()? {
-                    buf.extend_from_slice(&row.get::<_, Vec<u8>>(0)?);
+                    buf.extend_from_slice(body_bytes(row)?);
                     total = Some(row.get(1)?);
                 }
                 Ok(total.map(|t| tail_of(&buf, want, t)))
@@ -186,5 +205,42 @@ impl StateStore for SqliteStateStore {
 
     async fn close(&self) -> Result<(), StoreError> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::body_bytes;
+    use rusqlite::{Connection, Error, types::Value};
+
+    #[test]
+    fn body_boundary_preserves_binary_and_text_bytes_and_rejects_scalar_types() {
+        let conn = Connection::open_in_memory().unwrap_or_else(|err| panic!("{err}"));
+        for value in [
+            Value::Blob(vec![0, 0xff, 0xc3, 0xa9]),
+            Value::Text(" \0é\n".to_owned()),
+        ] {
+            let expected = match &value {
+                Value::Blob(bytes) => bytes.as_slice(),
+                Value::Text(text) => text.as_bytes(),
+                _ => unreachable!(),
+            };
+            let bytes = conn
+                .query_row("select ?1 as body", [&value], |row| {
+                    Ok(body_bytes(row)?.to_vec())
+                })
+                .unwrap_or_else(|err| panic!("{err}"));
+            assert_eq!(bytes, expected);
+        }
+        for value in [Value::Null, Value::Integer(7), Value::Real(7.5)] {
+            let result = conn.query_row("select ?1 as body", [&value], |row| {
+                body_bytes(row).map(|_| ())
+            });
+            assert!(matches!(
+                result,
+                Err(Error::InvalidColumnType(0, name, kind))
+                    if name == "body" && kind == value.data_type()
+            ));
+        }
     }
 }
