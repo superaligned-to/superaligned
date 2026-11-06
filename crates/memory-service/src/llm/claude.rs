@@ -114,24 +114,19 @@ fn read_usage(res: &JsonValue) -> Option<CompletionUsage> {
     })
 }
 
-/// The `--output-format json` result: `structured_output` when the schema
-/// call produced one, the `result` text otherwise; `is_error` or a non-success
-/// subtype is a failure carrying the CLI's own sentence.
+/// The `--output-format json` result is one JSON document, regardless of line
+/// breaks: `structured_output` when the schema call produced one, the `result`
+/// text otherwise; `is_error` or a non-success subtype is a failure carrying
+/// the CLI's own sentence.
 pub fn read_result(stdout: &str, stderr: &str) -> Result<CompletionResult, String> {
-    let res = stdout
-        .lines()
-        .rev()
-        .map(js_trim)
-        .find(|l| l.starts_with('{'))
-        .and_then(|l| JsonValue::from_json_str(l).ok())
-        .ok_or_else(|| {
-            let s = summarize_stderr(stderr);
-            if s.is_empty() {
-                "no result was reported".to_owned()
-            } else {
-                s
-            }
-        })?;
+    let res = JsonValue::from_json_str(js_trim(stdout)).map_err(|_| {
+        let s = summarize_stderr(stderr);
+        if s.is_empty() {
+            "no result was reported".to_owned()
+        } else {
+            s
+        }
+    })?;
     let text = res
         .get("result")
         .and_then(JsonValue::as_str)
