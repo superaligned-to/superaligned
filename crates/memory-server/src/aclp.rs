@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aclp::events::{
-    ContentBlock, InputSubmittedParams, SessionEndedParams, ToolCompletion, ToolFinishedParams,
+    ContentBlock, InputSubmittedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
+    ToolFinishedParams,
 };
 use aclp::{CallbackError, Callbacks, ResultSchema, Server, ServerOptions};
 use memory_core::access::{AccessContext, Capabilities};
@@ -376,6 +377,7 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
 
             async { Ok::<_, Infallible>(()) }
         })
+        .notification(|_: SessionStartedParams| async { Ok::<_, Infallible>(()) })
         .notification(move |params: SessionEndedParams| {
             end.enqueue(Job {
                 session: params.session_id,

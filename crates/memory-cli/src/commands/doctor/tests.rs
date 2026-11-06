@@ -832,3 +832,32 @@ async fn the_cli_check_only_runs_for_the_cli_backends() {
             .is_some_and(|e| e.ends_with("set claudeExecutable to its full path")),
     );
 }
+
+#[tokio::test]
+async fn a_configured_aclp_endpoint_must_admit_a_notification() {
+    let mut files = installed_files();
+    files.insert(
+        format!("{HOME}/.memory/harness.json"),
+        r#"{"version":2,"url":"http://127.0.0.1:8081","namespace":"default","aclpUrl":"http://127.0.0.1:8082/aclp"}"#.to_owned(),
+    );
+    let answer = |aclp: u16| -> Answer {
+        Arc::new(move |url| {
+            if url.ends_with("/aclp") {
+                Ok(ProbeResponse { ok: aclp < 300, status: aclp, json: None })
+            } else if url.contains("/v1/namespaces") {
+                json(true, 200, r#"["default"]"#)
+            } else {
+                json(true, 200, r#"{"memories":[]}"#)
+            }
+        })
+    };
+    let admitted = run_harness_doctor_with(&probe(files.clone(), answer(202))).await;
+    assert!(
+        admitted.out.iter().any(|l| l.contains("aclp endpoint: http://127.0.0.1:8082/aclp admitted")),
+        "{:?}",
+        admitted
+    );
+    let refused = run_harness_doctor_with(&probe(files, answer(400))).await;
+    assert_ne!(refused.exit_code, 0);
+    assert!(refused.err.iter().any(|l| l.contains("answered 400 instead of 202")), "{:?}", refused.err);
+}

@@ -177,6 +177,10 @@ async fn install_inner(
             None => settings.namespace,
         },
     };
+    let aclp = selected_native
+        .then(|| settings.aclp_url.clone())
+        .flatten()
+        .or_else(|| crate::install_paths::aclp_url(&server, cfg));
     let dry = rest.iter().any(|a| a == "--dry-run");
     let path = sys.env.get("PATH").map_or("", String::as_str);
     let hermes = hermes_home(&sys.env);
@@ -195,6 +199,7 @@ async fn install_inner(
                 home: sys.home.clone(),
                 settings_file: settings_file.clone(),
                 hermes_home: hermes.clone(),
+                aclp_url: aclp.clone(),
             },
             &sys.env,
         )

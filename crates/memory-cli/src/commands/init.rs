@@ -614,7 +614,69 @@ fn manual_next_steps() {
     note("memory doctor\nmemory serve", "Then");
 }
 
-async fn auto_start(target: &str, login: Option<LoginStatus>, sys: &Sys) -> CommandResult {
+fn offer_service() -> Ask<bool> {
+    confirm(
+        "Keep memory running in the background, starting at login and after crashes?",
+        true,
+    )
+}
+
+fn offer_linger(sys: &Sys) -> Ask<()> {
+    if cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    let user = sys.env.get("USER").cloned().unwrap_or_default();
+    let shown = super::systemd::exec(
+        "loginctl",
+        &["show-user", &user, "--property=Linger", "--value"],
+    );
+    if user.is_empty() || shown.stdout.trim() == "yes" {
+        return Ok(());
+    }
+    if !confirm(
+        "Also start memory at boot, before you log in? (loginctl enable-linger)",
+        true,
+    )? {
+        return Ok(());
+    }
+    let done = super::systemd::exec("loginctl", &["enable-linger", &user]);
+    if done.status != Some(0) {
+        note(
+            &format!(
+                "loginctl enable-linger {user}
+{}",
+                done.stderr.trim()
+            ),
+            "Could not enable lingering; run this yourself",
+        );
+    }
+    Ok(())
+}
+
+async fn start_service(target: &str, sys: &Sys) -> CommandResult {
+    let cfg = match load_config_file(target, &sys.env, &sys.home, true) {
+        Ok(c) => c,
+        Err(e) => return CommandResult::fail(vec![e.text().to_owned()]),
+    };
+    let installed = super::service::run_service(&cfg, &["install".to_owned()], target, sys).await;
+    if !installed.out.is_empty() {
+        note(&installed.out.join("\n"), "memory service install");
+    }
+    if !installed.err.is_empty() {
+        note(
+            &installed.err.join("\n"),
+            "memory service install: problems",
+        );
+    }
+    installed
+}
+
+async fn auto_start(
+    target: &str,
+    login: Option<LoginStatus>,
+    service: bool,
+    sys: &Sys,
+) -> CommandResult {
     let cfg = match load_config_file(target, &sys.env, &sys.home, true) {
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e.text().to_owned()]),
@@ -629,6 +691,9 @@ async fn auto_start(target: &str, login: Option<LoginStatus>, sys: &Sys) -> Comm
     if !should_auto_start(doctor.exit_code) {
         manual_next_steps();
         return doctor;
+    }
+    if service {
+        return start_service(target, sys).await;
     }
     let daemon = crate::daemon::run_daemon_command(&cfg, "start", target).await;
     if !daemon.out.is_empty() {
@@ -745,13 +810,22 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
     }
     copy_existing_files(&answers, target, sys).await?;
     offer_local_hooks(target)?;
+    let service = offer_service()?;
+    if service {
+        offer_linger(sys)?;
+    }
     if !quick_setup {
+        if service {
+            let installed = start_service(target, sys).await;
+            println!("Server setup complete.");
+            return Ok(installed);
+        }
         manual_next_steps();
         println!("Server setup complete.");
         return Ok(CommandResult::ok(Vec::new()));
     }
     let login = quick.and_then(|q| q.login);
-    let result = auto_start(target, login, sys).await;
+    let result = auto_start(target, login, service, sys).await;
     println!(
         "{}",
         if result.exit_code == 0 {

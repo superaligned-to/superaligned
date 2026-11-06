@@ -250,7 +250,10 @@ async fn check_bridge<F: ProbeFetch>(
             "bridge memories: {memories} answered {} for namespace {}",
             listing_response.status, settings.namespace
         ));
-        return false;
+        return match &settings.aclp_url {
+            Some(aclp) => check_aclp(deps, aclp, out, err).await,
+            None => false,
+        };
     }
     err.push(format!(
         "bridge memories: {}",
@@ -261,6 +264,40 @@ async fn check_bridge<F: ProbeFetch>(
         )
     ));
     true
+}
+
+async fn check_aclp<F: ProbeFetch>(
+    deps: &HarnessProbe<F>,
+    aclp: &str,
+    out: &mut Vec<String>,
+    err: &mut Vec<String>,
+) -> bool {
+    let body =
+        r#"{"jsonrpc":"2.0","method":"session.started","params":{"sessionId":"memory-doctor"}}"#;
+    let req = ProbeRequest {
+        method: Some("POST".to_owned()),
+        headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
+        body: Some(body.to_owned()),
+    };
+    match probe_once(&deps.fetch, aclp, &req, deps.timeout_ms).await {
+        ProbeOutcome::Answered(res) if res.status == 202 => {
+            out.push(format!(
+                "aclp endpoint: {aclp} admitted a session.started notification"
+            ));
+            false
+        }
+        ProbeOutcome::Answered(res) => {
+            err.push(format!(
+                "aclp endpoint: {aclp} answered {} instead of 202, so hooks get no memory; is `memory serve` current?",
+                res.status
+            ));
+            true
+        }
+        ProbeOutcome::Unreachable(m) => {
+            err.push(format!("aclp endpoint: {m}"));
+            true
+        }
+    }
 }
 
 pub async fn run_harness_doctor_with<F: ProbeFetch>(deps: &HarnessProbe<F>) -> CommandResult {

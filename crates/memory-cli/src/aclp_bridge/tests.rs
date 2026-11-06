@@ -63,6 +63,7 @@ fn rpc(id: &str, method: &str, params: Value) -> Value {
 fn settings(url: &str) -> HarnessSettings {
     HarnessSettings {
         url: Some(url.to_owned()),
+        aclp_url: None,
         namespace: String::new(),
         timeout_ms: 1_000,
     }

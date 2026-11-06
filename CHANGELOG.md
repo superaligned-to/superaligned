@@ -35,6 +35,13 @@ The OSS repository is currently private.
   gets one bounded attempt, then uses fresh authorized lexical/BM25+graph
   retrieval with degraded status if time expires. Native hooks opt in using
   remaining work time; unbudgeted calls are unchanged.
+- `memory serve` hosts an ACLP callback endpoint on `127.0.0.1:<listenPort + 1>/aclp`
+  (`aclpListenPort` overrides the port). `input.submitted` requests return recalled
+  context; prompts, mutating tool results and session ends are captured.
+- `memory service` installs a systemd user unit on Linux, and `memory init`
+  offers to install the service (and, on Linux, boot-time lingering).
+  `memory install` records the ACLP endpoint as `aclpUrl` in `harness.json`, and
+  `memory doctor` checks that it admits notifications.
 
 ### Changed
 

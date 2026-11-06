@@ -95,6 +95,7 @@ pub struct InstallOpts {
     pub home: String,
     pub settings_file: Option<String>,
     pub hermes_home: Option<String>,
+    pub aclp_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,11 +234,14 @@ fn pretty(v: &JsonValue) -> String {
 }
 
 pub fn secret_target(opts: &InstallOpts) -> InstallTarget {
-    let entries = vec![
+    let mut entries = vec![
         ("version", JsonValue::from(2_i64)),
         ("url", s(&opts.url)),
         ("namespace", s(&opts.namespace)),
     ];
+    if let Some(aclp) = &opts.aclp_url {
+        entries.push(("aclpUrl", s(aclp)));
+    }
     InstallTarget {
         path: opts
             .settings_file
@@ -502,4 +506,38 @@ pub fn plan_for_env(
         }
     };
     Ok(plan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn harness_settings_carry_the_aclp_endpoint_only_when_one_is_known() {
+        let opts = InstallOpts {
+            url: "http://127.0.0.1:8787".to_owned(),
+            namespace: "team".to_owned(),
+            home: "/home/test".to_owned(),
+            aclp_url: Some("http://127.0.0.1:8788/aclp".to_owned()),
+            ..InstallOpts::default()
+        };
+
+        let body = JsonValue::from_json_str(&secret_target(&opts).contents)
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(
+            body.get("aclpUrl").and_then(JsonValue::as_str),
+            Some("http://127.0.0.1:8788/aclp")
+        );
+
+        let remote = InstallOpts {
+            aclp_url: None,
+            ..opts
+        };
+
+        let body = JsonValue::from_json_str(&secret_target(&remote).contents)
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        assert!(body.get("aclpUrl").is_none());
+    }
 }

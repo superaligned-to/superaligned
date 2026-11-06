@@ -259,6 +259,7 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
                 namespace: namespace.clone(),
                 home: home.to_owned(),
                 settings_file: target_settings_file(h, selected_settings.as_deref(), home),
+                aclp_url: crate::install_paths::aclp_url(&server, None),
                 ..InstallOpts::default()
             },
             &sys.env,
