@@ -26,7 +26,6 @@ pub(crate) enum Default {
 pub(crate) enum Transform {
     Keep,
     ExpandTilde,
-    StripTrailingSlashes,
 }
 
 #[derive(Clone, Copy)]
@@ -184,7 +183,7 @@ const DEFAULT_PROTECTED: [&str; 5] = [
     "procedure",
 ];
 
-pub(crate) const FIELDS: [Field; 79] = [
+pub(crate) const FIELDS: [Field; 77] = [
     Field {
         key: "dataDir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -213,18 +212,8 @@ pub(crate) const FIELDS: [Field; 79] = [
         validator: Validator::Namespaces,
     },
     Field {
-        key: "tokenStorePath",
-        mutability: Mutability::ReadOnly { registry: 4 },
-        scope: Scope::Config,
-        default: Default::Str("~/.memory/tokens.json"),
-        validator: Validator::Str {
-            min1: true,
-            transform: Transform::ExpandTilde,
-        },
-    },
-    Field {
         key: "listenAddress",
-        mutability: Mutability::ReadOnly { registry: 5 },
+        mutability: Mutability::ReadOnly { registry: 4 },
         scope: Scope::Config,
         default: Default::Str("127.0.0.1"),
         validator: Validator::Str {
@@ -234,14 +223,14 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "uiOrigins",
-        mutability: Mutability::ReadOnly { registry: 7 },
+        mutability: Mutability::ReadOnly { registry: 6 },
         scope: Scope::Config,
         default: Default::EmptyList,
         validator: Validator::StrList { min1: true },
     },
     Field {
         key: "probeSetPath",
-        mutability: Mutability::ReadOnly { registry: 9 },
+        mutability: Mutability::ReadOnly { registry: 7 },
         scope: Scope::Config,
         default: Default::None,
         validator: Validator::Str {
@@ -251,22 +240,10 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "listenPort",
-        mutability: Mutability::ReadOnly { registry: 6 },
+        mutability: Mutability::ReadOnly { registry: 5 },
         scope: Scope::Config,
         default: Default::Int(8787),
         validator: Validator::Intish { min: 1, max: 65535 },
-    },
-    // The address agents and browsers use when a proxy stands in front of the
-    // listener; the transform strips the trailing slashes install commands and
-    // the MCP endpoint would double up.
-    Field {
-        key: "publicUrl",
-        mutability: Mutability::ReadOnly { registry: 8 },
-        scope: Scope::Config,
-        default: Default::None,
-        validator: Validator::Url {
-            transform: Transform::StripTrailingSlashes,
-        },
     },
     Field {
         key: "storageDriver",
@@ -304,14 +281,14 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "embeddingDriver",
-        mutability: Mutability::ReadOnly { registry: 11 },
+        mutability: Mutability::ReadOnly { registry: 9 },
         scope: Scope::Config,
         default: Default::Str("openai-compatible"),
         validator: Validator::Enum(&OPENAI_COMPATIBLE_NONE),
     },
     Field {
         key: "embeddingBaseUrl",
-        mutability: Mutability::ReadOnly { registry: 12 },
+        mutability: Mutability::ReadOnly { registry: 10 },
         scope: Scope::Config,
         default: Default::Str("https://api.openai.com/v1"),
         validator: Validator::Url {
@@ -333,7 +310,7 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "embeddingModel",
-        mutability: Mutability::ReadOnly { registry: 13 },
+        mutability: Mutability::ReadOnly { registry: 11 },
         scope: Scope::Config,
         default: Default::Str("text-embedding-3-small"),
         validator: Validator::Str {
@@ -343,14 +320,14 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "embeddingDimensions",
-        mutability: Mutability::ReadOnly { registry: 14 },
+        mutability: Mutability::ReadOnly { registry: 12 },
         scope: Scope::Config,
         default: Default::None,
         validator: Validator::Intish { min: 1, max: 32768 },
     },
     Field {
         key: "embeddingTimeoutMs",
-        mutability: Mutability::ReadOnly { registry: 15 },
+        mutability: Mutability::ReadOnly { registry: 13 },
         scope: Scope::Config,
         default: Default::Int(30000),
         validator: Validator::Intish {
@@ -360,7 +337,7 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "embeddingMaxRetries",
-        mutability: Mutability::ReadOnly { registry: 16 },
+        mutability: Mutability::ReadOnly { registry: 14 },
         scope: Scope::Config,
         default: Default::Int(2),
         validator: Validator::Intish { min: 0, max: 10 },
@@ -396,14 +373,14 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "llmConcurrency",
-        mutability: Mutability::ReadOnly { registry: 17 },
+        mutability: Mutability::ReadOnly { registry: 15 },
         scope: Scope::Config,
         default: Default::Int(2),
         validator: Validator::Intish { min: 1, max: 32 },
     },
     Field {
         key: "llmTimeoutMs",
-        mutability: Mutability::ReadOnly { registry: 18 },
+        mutability: Mutability::ReadOnly { registry: 16 },
         scope: Scope::Config,
         default: Default::Int(120000),
         validator: Validator::Intish {
@@ -413,7 +390,7 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "codexExecutable",
-        mutability: Mutability::ReadOnly { registry: 20 },
+        mutability: Mutability::ReadOnly { registry: 18 },
         scope: Scope::Config,
         default: Default::Str("codex"),
         validator: Validator::Str {
@@ -423,7 +400,7 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "codexHome",
-        mutability: Mutability::ReadOnly { registry: 21 },
+        mutability: Mutability::ReadOnly { registry: 19 },
         scope: Scope::Config,
         default: Default::Str("~/.codex"),
         validator: Validator::Str {
@@ -433,7 +410,7 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "claudeExecutable",
-        mutability: Mutability::ReadOnly { registry: 22 },
+        mutability: Mutability::ReadOnly { registry: 20 },
         scope: Scope::Config,
         default: Default::Str("claude"),
         validator: Validator::Str {
@@ -443,7 +420,7 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "claudeHome",
-        mutability: Mutability::ReadOnly { registry: 23 },
+        mutability: Mutability::ReadOnly { registry: 21 },
         scope: Scope::Config,
         default: Default::None,
         validator: Validator::Str {
@@ -453,7 +430,7 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "opencodeExecutable",
-        mutability: Mutability::ReadOnly { registry: 24 },
+        mutability: Mutability::ReadOnly { registry: 22 },
         scope: Scope::Config,
         default: Default::Str("opencode"),
         validator: Validator::Str {
@@ -463,7 +440,7 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "opencodeHome",
-        mutability: Mutability::ReadOnly { registry: 25 },
+        mutability: Mutability::ReadOnly { registry: 23 },
         scope: Scope::Config,
         default: Default::Str("~/.config/opencode"),
         validator: Validator::Str {
@@ -532,7 +509,7 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "decisionTimeoutMs",
-        mutability: Mutability::ReadOnly { registry: 19 },
+        mutability: Mutability::ReadOnly { registry: 17 },
         scope: Scope::Config,
         default: Default::Int(10000),
         validator: Validator::Intish {
@@ -660,7 +637,7 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "neverStorePatternsPath",
-        mutability: Mutability::ReadOnly { registry: 26 },
+        mutability: Mutability::ReadOnly { registry: 24 },
         scope: Scope::Config,
         default: Default::None,
         validator: Validator::Str {
@@ -684,7 +661,7 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "observabilityIntervalMinutes",
-        mutability: Mutability::ReadOnly { registry: 27 },
+        mutability: Mutability::ReadOnly { registry: 25 },
         scope: Scope::Config,
         default: Default::Int(60),
         validator: Validator::Intish { min: 1, max: 1440 },
@@ -749,7 +726,7 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
     Field {
         key: "logLevel",
-        mutability: Mutability::ReadOnly { registry: 28 },
+        mutability: Mutability::ReadOnly { registry: 26 },
         scope: Scope::Config,
         default: Default::Str("info"),
         validator: Validator::Enum(&LOG_LEVELS),
@@ -760,7 +737,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         key: "importRoot",
         default: Default::None,
         validator: Validator::Any,
-        mutability: Mutability::ReadOnly { registry: 10 },
+        mutability: Mutability::ReadOnly { registry: 8 },
         scope: Scope::Settings,
     },
     Field {
@@ -1095,10 +1072,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(READ_ONLY_KEYS.len(), 29);
+        assert_eq!(READ_ONLY_KEYS.len(), 27);
         assert_eq!(SECRET_KEYS.len(), 6);
         assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
         assert_eq!(editable_keys().len(), 47);
-        assert_eq!(config_keys().len(), 66);
+        assert_eq!(config_keys().len(), 64);
     }
 }

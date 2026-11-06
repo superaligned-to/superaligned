@@ -117,7 +117,6 @@ pub fn schema_defaults() -> Config {
 
 pub struct Defaults {
     pub data_dir: &'static str,
-    pub token_store_path: &'static str,
     pub embedding_base_url: &'static str,
     pub embedding_model: &'static str,
     pub model_fast: String,
@@ -130,7 +129,6 @@ pub fn defaults() -> Defaults {
     let c = schema_defaults();
     Defaults {
         data_dir: "~/.memory/data",
-        token_store_path: "~/.memory/tokens.json",
         embedding_base_url: "https://api.openai.com/v1",
         embedding_model: "text-embedding-3-small",
         model_fast: c.model_fast,
@@ -381,7 +379,6 @@ pub fn build_config(a: &InitAnswers) -> JsonValue {
     let mut c: Vec<(&str, JsonValue)> = vec![
         ("dataDir", str_val(&a.data_dir)),
         ("storageDriver", str_val(a.storage.driver())),
-        ("tokenStorePath", str_val(d.token_store_path)),
         (
             "defaultNamespace",
             a.namespaces.first().map_or(JsonValue::Null, |n| str_val(n)),
@@ -468,14 +465,7 @@ pub fn validate_built_config(cfg: &JsonValue, home: &str) -> Option<String> {
 }
 
 pub fn directories_to_create(a: &InitAnswers) -> Vec<String> {
-    let d = defaults();
-    let tokens = expand_tilde(d.token_store_path);
-    vec![
-        expand_tilde(&a.data_dir),
-        Path::new(&tokens)
-            .parent()
-            .map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
-    ]
+    vec![expand_tilde(&a.data_dir)]
 }
 
 pub fn should_auto_start(doctor_exit_code: u32) -> bool {

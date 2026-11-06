@@ -28,7 +28,6 @@ pub struct Target {
     pub driver: StorageDriver,
     pub url: Option<String>,
     pub data_dir: String,
-    pub tokens: String,
 }
 
 #[must_use]
@@ -72,16 +71,12 @@ pub fn target_of(cfg: &Config, parsed: &[(String, String)]) -> Result<Target, St
         driver,
         url,
         data_dir: last_of(parsed, "--data-dir").map_or_else(|| cfg.data_dir.clone(), expand_tilde),
-        tokens: cfg.token_store_path.clone(),
     })
 }
 
 pub async fn open_side(t: &Target, home: &str) -> Result<(Side, Option<Running>), String> {
     match t.driver {
-        StorageDriver::Filesystem => Ok((
-            Side::filesystem(Path::new(&t.data_dir), Path::new(&t.tokens)),
-            None,
-        )),
+        StorageDriver::Filesystem => Ok((Side::filesystem(Path::new(&t.data_dir)), None)),
         StorageDriver::Sqlite => {
             let file =
                 sqlite_file(t.url.as_deref(), Path::new(&t.data_dir)).map_err(|e| e.to_string())?;
@@ -113,7 +108,6 @@ fn source_of(cfg: &Config) -> Target {
         driver: cfg.storage_driver,
         url: cfg.database_url.clone(),
         data_dir: cfg.data_dir.clone(),
-        tokens: cfg.token_store_path.clone(),
     }
 }
 

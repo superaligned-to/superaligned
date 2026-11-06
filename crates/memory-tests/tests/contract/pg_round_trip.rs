@@ -734,7 +734,7 @@ async fn a_bound_postgres_state_store_serves_registry_access() {
     let store = open(&url, &schema, None).await;
     let dir = memory_tests::temp_dir("memory-pg-registry-");
     let root = dir.path().join("data");
-    let binding = bind_state_store(&root, AnyStateStore::Postgres(store.state()), None, None);
+    let binding = bind_state_store(&root, AnyStateStore::Postgres(store.state()), None);
 
     let target = root.join("state").join("settings.json");
     assert_eq!(ok(read_state(&target).await, "read absent"), None);

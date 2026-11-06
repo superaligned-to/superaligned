@@ -81,12 +81,10 @@ pub struct Config {
     pub data_dir: String,
     pub default_namespace: String,
     pub namespaces: Vec<NamespacePolicy>,
-    pub token_store_path: String,
     pub listen_address: String,
     pub ui_origins: Vec<String>,
     pub probe_set_path: Option<String>,
     pub listen_port: u32,
-    pub public_url: Option<String>,
     pub storage_driver: StorageDriver,
     pub database_url: Option<String>,
     pub cache_driver: CacheDriver,
@@ -233,12 +231,10 @@ impl Config {
             data_dir: string_of(object, "dataDir"),
             default_namespace: string_of(object, "defaultNamespace"),
             namespaces: namespaces_of(object),
-            token_store_path: string_of(object, "tokenStorePath"),
             listen_address: string_of(object, "listenAddress"),
             ui_origins: strings_of(object, "uiOrigins"),
             probe_set_path: optional_string_of(object, "probeSetPath"),
             listen_port: number_of(object, "listenPort"),
-            public_url: optional_string_of(object, "publicUrl"),
             storage_driver: StorageDriver::parse(enum_of("storageDriver"))
                 .unwrap_or(StorageDriver::PostgresEmbedded),
             database_url: optional_string_of(object, "databaseUrl"),
@@ -570,6 +566,11 @@ fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
 
 // The parser.
 
+// Every config `memory init` wrote before OSS dropped authentication carries
+// these; refusing them as unrecognized would stop each existing install from
+// starting, so they are discarded on read and never written.
+const RETIRED_AUTH_KEYS: [&str; 2] = ["tokenStorePath", "publicUrl"];
+
 fn has_key(object: &[(String, JsonValue)], key: &str) -> bool {
     object.iter().any(|(name, _)| name == key)
 }
@@ -589,18 +590,12 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
         return Err(ConfigError::message("config must be a JSON object"));
     };
     let mut merged = input.clone();
+    merged.retain(|(key, _)| !RETIRED_AUTH_KEYS.contains(&key.as_str()));
     if !has_key(&merged, "dataDir") {
         set_key(
             &mut merged,
             "dataDir",
             JsonValue::String(default_from_home(home, "data")),
-        );
-    }
-    if !has_key(&merged, "tokenStorePath") {
-        set_key(
-            &mut merged,
-            "tokenStorePath",
-            JsonValue::String(default_from_home(home, "tokens.json")),
         );
     }
     for entry in &SECRET_ENV {
@@ -722,17 +717,12 @@ impl Config {
             ),
         );
         put(
-            "tokenStorePath",
-            JsonValue::String(self.token_store_path.clone()),
-        );
-        put(
             "listenAddress",
             JsonValue::String(self.listen_address.clone()),
         );
         put("uiOrigins", string_array(&self.ui_origins));
         put_optional(&mut put, "probeSetPath", self.probe_set_path.as_deref());
         put("listenPort", JsonValue::Number(f64::from(self.listen_port)));
-        put_optional(&mut put, "publicUrl", self.public_url.as_deref());
         put(
             "storageDriver",
             JsonValue::String(self.storage_driver.as_str().to_owned()),
@@ -969,16 +959,16 @@ mod tests {
 
     #[test]
     fn the_schema_is_sixty_six_fields_and_keys() {
-        assert_eq!(config_fields().count(), 66);
-        assert_eq!(config_key_count(), 66);
-        assert_eq!(schema_shape().len(), 66);
+        assert_eq!(config_fields().count(), 64);
+        assert_eq!(config_key_count(), 64);
+        assert_eq!(schema_shape().len(), 64);
         let object_arrays: Vec<&str> = schema_shape()
             .iter()
             .filter(|field| field.object_array_properties.is_some())
             .map(|field| field.name)
             .collect();
         assert_eq!(object_arrays, ["namespaces"]);
-        assert_eq!(config_keys().len(), 66);
+        assert_eq!(config_keys().len(), 64);
     }
 
     #[test]
@@ -1007,10 +997,22 @@ mod tests {
     }
 
     #[test]
+    fn a_config_written_before_auth_was_removed_still_loads() {
+        let config = parse(
+            r#"{"tokenStorePath":"~/.memory/tokens.json","publicUrl":"https://m.example.com/"}"#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+
+        let written = config.to_json_value().to_json_string();
+
+        assert!(!written.contains("tokenStorePath"), "{written}");
+        assert!(!written.contains("publicUrl"), "{written}");
+    }
+
+    #[test]
     fn the_defaults_are_the_node_defaults() {
         let config = parse("{}").unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(config.data_dir, "/fixture-home/.memory/data");
-        assert_eq!(config.token_store_path, "/fixture-home/.memory/tokens.json");
         assert_eq!(config.listen_port, 8787);
         assert_eq!(config.storage_driver, StorageDriver::PostgresEmbedded);
         assert_eq!(config.cache_driver, CacheDriver::None);
@@ -1090,10 +1092,6 @@ mod tests {
                 "databaseUrl must use postgres protocol for postgres storage",
             ),
             (
-                r#"{"publicUrl":"not a url"}"#,
-                "invalid config - publicUrl: Invalid url",
-            ),
-            (
                 r#"{"graphEnabled":1}"#,
                 "invalid config - graphEnabled: Invalid input",
             ),
@@ -1159,7 +1157,6 @@ mod tests {
     fn the_env_chain_supplies_secrets_and_drivers() {
         let env = env_of([
             ("MEMORY_LLM_API_KEY", "from-env"),
-            ("MEMORY_TOKEN_STORE", "/env/tokens.json"),
             ("MEMORY_STORAGE_DRIVER", "postgres"),
             ("MEMORY_DATABASE_URL", "postgres://user@host/db"),
         ]);
@@ -1170,7 +1167,6 @@ mod tests {
         )
         .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(config.llm_api_key.as_deref(), Some("from-env"));
-        assert_eq!(config.token_store_path, "/env/tokens.json");
         assert_eq!(config.storage_driver, StorageDriver::Postgres);
         assert_eq!(
             config.database_url.as_deref(),

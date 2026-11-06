@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use memory_core::namespaces::{decode_namespace, encode_namespace};
 use memory_core::types::{MemoryFile, MemoryWrite};
@@ -14,9 +14,7 @@ use memory_store::sqlite::open_sqlite;
 use memory_store::vectors::{AnyVectorStore, SpaceHeader, VectorRow};
 
 use crate::backend::Storage;
-use crate::private_file::write_private;
 
-pub const TOKENS: &str = "state/tokens.json";
 const PAGE: usize = 1000;
 
 pub struct Side {
@@ -24,7 +22,6 @@ pub struct Side {
     pub storage: Storage,
     pub state: AnyStateStore,
     pub vectors: Option<AnyVectorStore>,
-    pub tokens: Option<PathBuf>,
     pg: Option<PostgresStore>,
 }
 
@@ -50,13 +47,12 @@ pub fn keep(key: &str) -> bool {
 
 impl Side {
     #[must_use]
-    pub fn filesystem(dir: &Path, tokens: &Path) -> Self {
+    pub fn filesystem(dir: &Path) -> Self {
         Self {
             label: format!("filesystem {}", dir.display()),
             storage: Storage::Fs(FsStorage::new(dir)),
             state: AnyStateStore::Filesystem(FilesystemStateStore::new(dir)),
             vectors: None,
-            tokens: Some(tokens.to_path_buf()),
             pg: None,
         }
     }
@@ -68,7 +64,6 @@ impl Side {
             storage: Storage::Sqlite(s.storage()),
             state: AnyStateStore::Sqlite(s.state()),
             vectors: Some(AnyVectorStore::Sqlite(s.vectors())),
-            tokens: None,
             pg: None,
         })
     }
@@ -87,7 +82,6 @@ impl Side {
             storage: Storage::Pg(store.storage()),
             state: AnyStateStore::Postgres(store.state()),
             vectors: Some(AnyVectorStore::Postgres(vectors)),
-            tokens: None,
             pg: Some(store),
         })
     }
@@ -130,37 +124,16 @@ impl Side {
             .into_iter()
             .filter(|k| keep(k))
             .collect();
-        if self.tokens.as_deref().is_some_and(Path::is_file) {
-            keys.push(TOKENS.to_owned());
-        }
         keys.sort();
         keys.dedup();
         Ok(keys)
     }
 
     pub async fn read(&self, key: &str) -> Result<Option<String>, String> {
-        if key == TOKENS
-            && let Some(p) = &self.tokens
-        {
-            return match std::fs::read_to_string(p) {
-                Ok(s) => Ok(Some(s)),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(format!("{}: {e}", p.display())),
-            };
-        }
         self.state.read(key).await.map_err(err)
     }
 
     pub async fn write(&self, key: &str, body: &str) -> Result<(), String> {
-        if key == TOKENS
-            && let Some(p) = &self.tokens
-        {
-            if let Some(dir) = p.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            }
-            return write_private(&p.to_string_lossy(), body)
-                .map_err(|e| format!("{}: {e}", p.display()));
-        }
         self.state.write(key, body).await.map_err(err)
     }
 

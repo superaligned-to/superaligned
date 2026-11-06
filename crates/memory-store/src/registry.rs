@@ -2,13 +2,11 @@
 //! carries the closed-set dispatch the ports cannot express as trait objects.
 //!
 //! Ported from `apps/server/src/persistence/registry.ts`. The
-//! Node registry keeps module-level maps: legacy locators aliased to a store
-//! (the token file), roots bound to a backend at boot, and auto-created
-//! filesystem stores for unbound paths. The port keeps the same shape and the
-//! same observable routing:
+//! Node registry keeps module-level maps: roots bound to a backend at boot,
+//! and auto-created filesystem stores for unbound paths. The port keeps the
+//! same shape and the same observable routing:
 //!
 //! - the most specific bound root wins;
-//! - an alias path resolves to `state/tokens.json` in the bound store;
 //! - an unbound path gets (or reuses) a filesystem store rooted at its parent
 //!   directory.
 //!
@@ -170,7 +168,6 @@ pub fn access_error(kind: StateStoreKind, error: StoreError) -> StoreError {
 
 struct Registry {
     bindings: Vec<(PathBuf, Arc<AnyStateStore>)>,
-    aliases: Vec<(PathBuf, Arc<AnyStateStore>)>,
     filesystem: Vec<(PathBuf, Arc<AnyStateStore>)>,
     vectors: Vec<(PathBuf, Arc<AnyVectorStore>)>,
     jobs: Vec<(PathBuf, Arc<AnyJobQueue>, Arc<AnyStateStore>)>,
@@ -179,7 +176,6 @@ struct Registry {
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(|| {
     Mutex::new(Registry {
         bindings: Vec::new(),
-        aliases: Vec::new(),
         filesystem: Vec::new(),
         vectors: Vec::new(),
         jobs: Vec::new(),
@@ -197,7 +193,6 @@ fn registry() -> std::sync::MutexGuard<'static, Registry> {
 /// `unbind`) removes the binding, and only if it still points at this store.
 pub struct StateBinding {
     root: PathBuf,
-    token_path: Option<PathBuf>,
     store: Arc<AnyStateStore>,
     vectors: Option<Arc<AnyVectorStore>>,
 }
@@ -213,11 +208,6 @@ impl Drop for StateBinding {
         registry
             .bindings
             .retain(|(root, store)| !(root == &self.root && Arc::ptr_eq(store, &self.store)));
-        if let Some(token_path) = &self.token_path {
-            registry
-                .aliases
-                .retain(|(path, store)| !(path == token_path && Arc::ptr_eq(store, &self.store)));
-        }
         if let Some(vectors) = &self.vectors {
             registry
                 .vectors
@@ -226,14 +216,13 @@ impl Drop for StateBinding {
     }
 }
 
-/// Binds legacy resource locators to a backend, and the root's vector store
+/// Binds resource locators under `root` to a backend, and the root's vector store
 /// when the backend keeps vectors in the database; no directories are
 /// created here.
 pub fn bind_state_store(
     root: &Path,
     store: AnyStateStore,
     vectors: Option<AnyVectorStore>,
-    token_path: Option<&Path>,
 ) -> StateBinding {
     let resolved = resolve_path(root);
     let store = Arc::new(store);
@@ -244,15 +233,6 @@ pub fn bind_state_store(
     registry
         .bindings
         .push((resolved.clone(), Arc::clone(&store)));
-    let token_path = token_path.map(resolve_path);
-    if let Some(token_path) = &token_path {
-        registry
-            .aliases
-            .retain(|(existing, _)| existing != token_path);
-        registry
-            .aliases
-            .push((token_path.clone(), Arc::clone(&store)));
-    }
     registry
         .vectors
         .retain(|(existing, _)| existing != &resolved);
@@ -262,7 +242,6 @@ pub fn bind_state_store(
     }
     StateBinding {
         root: resolved,
-        token_path,
         store,
         vectors,
     }
@@ -288,9 +267,6 @@ pub fn vector_store_at(path: &Path) -> Option<Arc<AnyVectorStore>> {
 pub fn state_resource(target: &Path) -> (Arc<AnyStateStore>, String) {
     let resolved = resolve_path(target);
     let mut registry = registry();
-    if let Some((_, store)) = registry.aliases.iter().find(|(path, _)| path == &resolved) {
-        return (Arc::clone(store), "state/tokens.json".to_owned());
-    }
     // The most specific bound root wins, exactly as the Node lookup sorts
     // roots by descending length.
     let mut best: Option<(PathBuf, Arc<AnyStateStore>)> = None;
@@ -454,7 +430,7 @@ mod tests {
         let dir = crate::tests_support::temp_dir("nevermem-registry-bound-");
         let store = FilesystemStateStore::new(dir.path());
         let probe = store.clone();
-        let binding = bind_state_store(dir.path(), AnyStateStore::Filesystem(store), None, None);
+        let binding = bind_state_store(dir.path(), AnyStateStore::Filesystem(store), None);
         let target = dir.path().join("state").join("sample.json");
         write_state_file(&target, "bound")
             .await
@@ -482,46 +458,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_token_path_alias_resolves_into_the_bound_store() {
-        let dir = crate::tests_support::temp_dir("nevermem-registry-alias-");
-        let token_path = dir.path().join("elsewhere").join("tokens.json");
-        let store = FilesystemStateStore::new(&dir.path().join("data"));
-        let binding = bind_state_store(
-            &dir.path().join("data"),
-            AnyStateStore::Filesystem(store),
-            None,
-            Some(&token_path),
-        );
-        write_state_file(&token_path, "aliased")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        let landed = dir.path().join("data").join("state").join("tokens.json");
-        assert_eq!(
-            std::fs::read_to_string(&landed).unwrap_or_else(|e| panic!("{e}")),
-            "aliased"
-        );
-        assert_eq!(
-            read_state(&token_path)
-                .await
-                .unwrap_or_else(|e| panic!("{e}")),
-            Some("aliased".to_owned())
-        );
-        drop(binding);
-    }
-
-    #[tokio::test]
     async fn the_most_specific_bound_root_wins() {
         let dir = crate::tests_support::temp_dir("nevermem-registry-specific-");
         let outer = FilesystemStateStore::new(dir.path());
         let inner = FilesystemStateStore::new(&dir.path().join("sub"));
         let outer_probe = outer.clone();
         let inner_probe = inner.clone();
-        let _outer_binding =
-            bind_state_store(dir.path(), AnyStateStore::Filesystem(outer), None, None);
+        let _outer_binding = bind_state_store(dir.path(), AnyStateStore::Filesystem(outer), None);
         let _inner_binding = bind_state_store(
             &dir.path().join("sub"),
             AnyStateStore::Filesystem(inner),
-            None,
             None,
         );
         let target = dir.path().join("sub").join("state").join("x.json");
@@ -581,17 +527,12 @@ mod tests {
         let store = crate::sqlite::open_sqlite(&dir.path().join("db.sqlite3"))
             .unwrap_or_else(|e| panic!("{e}"));
         let probe = store.state();
-        let token_path = dir.path().join("tokens.json");
         let binding = bind_state_store(
             &root,
             AnyStateStore::Sqlite(store.state()),
             Some(AnyVectorStore::Sqlite(store.vectors())),
-            Some(&token_path),
         );
         write_state_file(&root.join("team").join("documents.json"), "{}")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        write_state_file(&token_path, "tokens")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(
@@ -601,10 +542,6 @@ mod tests {
         assert_eq!(
             probe.read("team/documents.json").await.ok().flatten(),
             Some("{}".to_owned())
-        );
-        assert_eq!(
-            probe.read("state/tokens.json").await.ok().flatten(),
-            Some("tokens".to_owned())
         );
         assert!(vector_store_at(&root).is_some());
         assert!(vector_store_at(&root.join("team")).is_some());

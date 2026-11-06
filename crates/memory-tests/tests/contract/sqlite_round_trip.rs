@@ -163,7 +163,7 @@ async fn sqlite_generated_stats_migrate_to_filesystem_byte_for_byte() {
         .await
         .unwrap_or_else(|err| panic!("source digest: {err}"));
     let target_dir = dir.path().join("migrated");
-    let target = Side::filesystem(&target_dir, &dir.path().join("tokens.json"));
+    let target = Side::filesystem(&target_dir);
     preflight(&source, &target, false)
         .await
         .unwrap_or_else(|err| panic!("preflight: {err}"));

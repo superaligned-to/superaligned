@@ -1,7 +1,7 @@
 use memory_core::namespaces::encode_namespace;
 use memory_service::vector_store::SIDECAR;
 
-use super::side::{Side, TOKENS, render_sidecar};
+use super::side::{Side, render_sidecar};
 
 const CHUNK: usize = 1 << 20;
 const BATCH: usize = 500;
@@ -66,7 +66,7 @@ fn journal(key: &str) -> bool {
 
 async fn is_empty(dst: &Side) -> Result<bool, String> {
     Ok(dst.memories().await?.is_empty()
-        && dst.keys().await?.into_iter().all(|k| k == TOKENS)
+        && dst.keys().await?.is_empty()
         && dst.vector_layout().await?.is_empty())
 }
 
@@ -88,16 +88,6 @@ pub async fn preflight(src: &Side, dst: &Side, resume: bool) -> Result<(), Strin
                 ));
             }
         }
-    }
-    if let Some(p) = &dst.tokens
-        && p.is_file()
-        && let Some(want) = src.read(TOKENS).await?
-        && dst.read(TOKENS).await?.as_deref() != Some(want.as_str())
-    {
-        return Err(format!(
-            "{} already exists and differs from the source's token store; move it aside first",
-            p.display()
-        ));
     }
     Ok(())
 }

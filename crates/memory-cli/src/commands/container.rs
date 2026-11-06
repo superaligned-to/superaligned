@@ -26,10 +26,6 @@ pub fn container_config(env: &Env, data_dir: &str) -> JsonValue {
     let mut m: Vec<(String, JsonValue)> = vec![
         ("dataDir".to_owned(), str_val(data_dir)),
         ("storageDriver".to_owned(), str_val("filesystem")),
-        (
-            "tokenStorePath".to_owned(),
-            str_val(&path_join(&[data_dir, "tokens.json"])),
-        ),
         ("defaultNamespace".to_owned(), str_val(&namespace)),
         (
             "namespaces".to_owned(),
@@ -43,9 +39,6 @@ pub fn container_config(env: &Env, data_dir: &str) -> JsonValue {
             str_val(&path_join(&[data_dir, "codex"])),
         ),
     ];
-    if let Some(u) = trimmed(env, "MEMORY_PUBLIC_URL") {
-        m.push(("publicUrl".to_owned(), str_val(u.trim_end_matches('/'))));
-    }
     for (key, name) in [
         ("modelFast", "MEMORY_MODEL_FAST"),
         ("modelDeep", "MEMORY_MODEL_DEEP"),

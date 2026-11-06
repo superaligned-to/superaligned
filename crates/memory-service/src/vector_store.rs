@@ -875,7 +875,6 @@ mod tests {
             dir.path(),
             AnyStateStore::Sqlite(db.state()),
             Some(AnyVectorStore::Sqlite(db.vectors())),
-            None,
         );
         let store = vector_store_for(dir.path(), "team", &space());
         store

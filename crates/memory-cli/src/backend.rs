@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use memory_service::config::{CacheDriver, Config, StorageDriver};
@@ -50,7 +50,6 @@ pub async fn open_backend(cfg: &Config) -> Result<Backend, String> {
                 &dir,
                 AnyStateStore::Filesystem(FilesystemStateStore::new(&dir)),
                 None,
-                None,
             );
             storage
                 .ensure_directories()
@@ -98,7 +97,6 @@ pub async fn open_backend(cfg: &Config) -> Result<Backend, String> {
                 &dir,
                 AnyStateStore::Postgres(store.state()),
                 Some(AnyVectorStore::Postgres(vectors)),
-                Some(Path::new(&cfg.token_store_path)),
             );
             Ok(Backend {
                 storage: Storage::Pg(store.storage()),
@@ -113,7 +111,6 @@ pub async fn open_backend(cfg: &Config) -> Result<Backend, String> {
                 &dir,
                 AnyStateStore::Sqlite(store.state()),
                 Some(AnyVectorStore::Sqlite(store.vectors())),
-                Some(Path::new(&cfg.token_store_path)),
             );
             Ok(Backend {
                 storage: Storage::Sqlite(store.storage()),

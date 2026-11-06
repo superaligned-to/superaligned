@@ -7,8 +7,8 @@
 //! What is reproduced verbatim, because Node is the oracle and
 //! `fixtures/config/config-cases.json` records it:
 //!
-//! - the 66-key schema with the same defaults, the same transforms (`~`
-//!   expansion, `publicUrl` trailing-slash stripping) and the same refusal
+//! - the 64-key schema with the same defaults, the same `~` expansion and the
+//!   same refusal
 //!   text, including zod's wording (`Expected string, received number`, `String
 //!   must contain at least 1 character(s)`, `Invalid enum value. Expected 'a' |
 //!   'b', received 'x'`, `Unrecognized key(s) in object: 'a'`, `Invalid input`,
@@ -54,7 +54,7 @@ pub struct SecretEnv {
 }
 
 /// Every one of these names can override the file.
-pub const SECRET_ENV: [SecretEnv; 7] = [
+pub const SECRET_ENV: [SecretEnv; 6] = [
     SecretEnv {
         key: "embeddingApiKey",
         name: "MEMORY_EMBEDDING_API_KEY",
@@ -70,10 +70,6 @@ pub const SECRET_ENV: [SecretEnv; 7] = [
     SecretEnv {
         key: "telegramBotToken",
         name: "MEMORY_TELEGRAM_BOT_TOKEN",
-    },
-    SecretEnv {
-        key: "tokenStorePath",
-        name: "MEMORY_TOKEN_STORE",
     },
     SecretEnv {
         key: "databaseUrl",

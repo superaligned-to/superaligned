@@ -156,7 +156,6 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
                 &dir,
                 AnyStateStore::Filesystem(FilesystemStateStore::new(&dir)),
                 None,
-                None,
             );
             storage.ensure_directories().await.map_err(fail)?;
             let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> =
@@ -198,7 +197,6 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
                 &dir,
                 AnyStateStore::Postgres(store.state()),
                 Some(AnyVectorStore::Postgres(vectors)),
-                Some(Path::new(&cfg.token_store_path)),
             );
             let storage = Arc::new(store.storage());
             let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> = Box::new(move || {
@@ -217,7 +215,6 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
                 &dir,
                 AnyStateStore::Sqlite(store.state()),
                 Some(AnyVectorStore::Sqlite(store.vectors())),
-                Some(Path::new(&cfg.token_store_path)),
             );
             let storage = Arc::new(store.storage());
             let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> =
