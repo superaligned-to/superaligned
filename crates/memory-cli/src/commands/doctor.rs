@@ -34,7 +34,7 @@ use crate::sys::now_ms;
 pub mod harness;
 pub mod storage;
 
-use harness::{Handshake, Install, check_install, is_executable, live_handshake};
+use harness::{Install, check_install, is_executable};
 
 type Reader = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 type Exists = Box<dyn Fn(&str) -> bool + Send + Sync>;
@@ -44,7 +44,6 @@ pub struct HarnessProbe<F> {
     pub env: Env,
     pub read_text: Reader,
     pub executable: Exists,
-    pub handshake: Handshake,
     pub fetch: F,
     pub timeout_ms: u64,
 }
@@ -60,7 +59,6 @@ pub fn real_harness_probe(
         env: env.clone(),
         read_text: Box::new(|p| std::fs::read_to_string(p).ok()),
         executable: Box::new(is_executable),
-        handshake: Box::new(live_handshake),
         fetch,
         timeout_ms: 5000,
     })
@@ -125,7 +123,6 @@ pub async fn check_harness<F: ProbeFetch>(
         env: &deps.env,
         read: &read,
         executable: &*deps.executable,
-        handshake: &deps.handshake,
     };
     let Some(mut failed) = check_install(&install, out, err) else {
         return true;

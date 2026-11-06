@@ -334,8 +334,12 @@ async fn install_hermes_writes_under_hermes_home_and_activates_through_its_cli()
     );
     let written = std::fs::read_to_string(hh.path().join("memory.json")).unwrap_or_default();
     let parsed: serde_json::Value = serde_json::from_str(&written).unwrap_or_default();
-    assert_eq!(parsed["args"], serde_json::json!(["aclp", "serve"]));
-    assert_eq!(parsed["namespace"], "team");
+    let endpoint = parsed["endpoint"].as_str().unwrap_or_default();
+    assert!(
+        endpoint.starts_with("http://127.0.0.1:") && endpoint.ends_with("/aclp"),
+        "{written}"
+    );
+    assert!(parsed.get("command").is_none(), "{written}");
     assert!(
         !written.contains("token") && !written.contains("clientId") && !written.contains("scope")
     );

@@ -29,7 +29,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-agent-context-lifecycle-protocol = { workspace = true }
 aclp = { workspace = true }
 memory-bench = { path = "../memory-bench", version = "0.1.0" }
 tokio-postgres = { workspace = true }
@@ -206,6 +205,3 @@ path = "tests/cli/smoke.rs"
 name = "curation_mutation_races"
 path = "tests/curation/mutation_races.rs"
 
-[[example]]
-name = "aclp_clean_eof_fixture"
-path = "examples/aclp_clean_eof_fixture.rs"
