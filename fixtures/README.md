@@ -1,10 +1,13 @@
 # Fixtures
 
-Every corpus under this directory is **generated** from a running
-implementation and **synthetic** — never hand-written, never produced from a
-real installation (see Sanitization below). The Node
-implementation is the oracle until decommission; the Rust lanes replay what it
-recorded.
+Every corpus under this directory is generated from a running
+implementation and synthetic, never produced from a real installation (see
+Sanitization below). Some corpora preserve historical Node behavior rather
+than the current OSS API. In particular, `wire/http-golden-cases.json` has no
+current OSS full-replay consumer and retains former administration and costs
+routes as recorded evidence. It is not a supported-route inventory; use
+`crates/memory-server/src/routes.rs` and the HTTP pipeline for the current
+surface. Current HTTP transport tests consume `wire/http-transport-cases.json`.
 
 Read this file before adding a corpus, a generator or a comparison rule: it is
 the written normalization contract the comparators implement, and the recipes

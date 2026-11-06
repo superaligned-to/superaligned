@@ -10,6 +10,12 @@ The OSS repository is currently private.
 
 ### Added
 
+- Floating graph controls, local search, traced recall submission and live
+  agent-recall playback.
+- A Labels switch with viewport culling and distance-based detail.
+- A shared local/CI gate for formatting, strict TypeScript, Rust feature lanes,
+  tested structural guards, immutable vendor provenance and real native/portable
+  PostgreSQL, Redis and embedded PostgreSQL contracts.
 - Rust native integrations for OMP, Cursor desktop, Gemini CLI, Copilot CLI,
   current Kiro CLI V3, Amp, Cline CLI/SDK and Devin CLI/Local. The compiled
   `memory hook` host reuses the pinned ACLP SDK/provider without an additional
@@ -32,17 +38,31 @@ The OSS repository is currently private.
 
 ### Changed
 
-- The local browser UI is a simple 3D graph viewer. The full 2D/3D graph and
-  recall dashboard belongs to EE.
+- The local browser UI is an always-3D graph with independent floating islands.
+  Effect schemas and tagged failures validate API boundaries; TanStack Query,
+  XState, TanStack Form and thin file routes own their respective lifecycles.
+  The full 2D/3D graph and recall dashboard belongs to EE.
 - Generic OAuth device authorization and Bearer tokens remain optional remote
   client authentication for connecting to an operator-secured service. OSS
   loopback access requires no login; hosted OAuth server and Google sign-in are
   EE responsibilities.
 - The OSS repository is private and has no tagged binary releases. Build from
   this private checkout using the source commands in `README.md`.
+- Rewrote the README around the current CLI, storage choices and local graph.
 
 ### Fixed
 
+- Cursor-anchored zoom preserves node and cluster depth. Selecting a memory
+  focuses it and stops automatic rotation; live recalls preserve the camera.
+- Cancelling a manual recall preserves shared graph refreshes. A later memory
+  selection supersedes an older recall response.
+- HTTP connections are bounded at 64; shutdown drains for 15 seconds before
+  aborting and joining remaining connection tasks.
+- Claude CLI JSON results accept valid multiline documents and retain structured
+  output and provider error details.
+- SQLite state reads and migrations preserve legitimate TEXT stats documents
+  alongside BLOB streams. Tail windows count bytes, including Unicode and
+  embedded NUL, and UTF-8 is decoded after row bytes are joined.
 - HTTP and MCP capture honor persisted personal projects as well as projects
   declared in the configuration file, without requiring local login.
 - Doctor checks the server's authentication mode before looking for cached
@@ -54,6 +74,13 @@ The OSS repository is currently private.
 
 ### Removed
 
+- Retired logo assets and README branding imagery.
+- Long-form docs, architecture notes, research records, screenshots and demo
+  media. The README is a short entry point; full documentation moves to the
+  memory website.
+- Unused 2D renderer modes, duplicate camera helpers and dead Rust helpers.
+- Ten unimplemented HTTP registrations for costs, agent settings, MCP info,
+  namespace configuration and promotion.
 - 2026-11-05: Removed Supercode harness support and its installation instructions.
   Claude Code, Codex, OpenCode, OpenClaw and Hermes remain supported.
 
