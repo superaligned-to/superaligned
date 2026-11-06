@@ -17,9 +17,8 @@
 //!   named an improvement or a regression;
 //! - raw artifact paths travel with the rows that produced them.
 //!
-//! The results document is JSON (recorded next to the report under
-//! `docs/research/`), so the numbers stay machine-readable and the markdown is
-//! regenerable.
+//! The results document is JSON recorded next to the report, so the numbers
+//! stay machine-readable and the markdown is regenerable.
 
 use std::fmt;
 

@@ -5,6 +5,6 @@
     "MD033": false,
     "MD060": false
   },
-  "globs": ["README.md", "CONTRIBUTING.md", "docs/README.md"],
+  "globs": ["README.md", "CONTRIBUTING.md"],
   "ignores": ["vendor/**", "node_modules/**"]
 }

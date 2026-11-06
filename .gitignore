@@ -28,9 +28,4 @@ data/
 # runtime store, and it would otherwise swallow apps/ui/src/data/ wholesale.
 !apps/ui/src/data/
 
-# Rendered from the .imd sources. The .imd is the document; the html and the
-# runtime it copies alongside are build output, and the runtime alone is 11 MB.
-docs/*.html
-docs/imd-*.js
-docs/imd-*.css
 .worktrees

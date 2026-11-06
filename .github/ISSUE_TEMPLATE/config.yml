@@ -3,6 +3,6 @@ contact_links:
   - name: Report a vulnerability privately
     url: https://github.com/superaligned-to/memory/security/advisories/new
     about: Do not open a public issue for a suspected vulnerability. Use the private advisory form; see SECURITY.md.
-  - name: Setup and operator documentation
-    url: https://github.com/superaligned-to/memory/blob/main/docs/README.md
-    about: Install, harness wiring, storage and the HTTP API are documented here before you file a bug.
+  - name: Setup and usage
+    url: https://github.com/superaligned-to/memory/blob/main/README.md
+    about: Build, run, agent wiring, storage and the HTTP API are summarized here before you file a bug.
