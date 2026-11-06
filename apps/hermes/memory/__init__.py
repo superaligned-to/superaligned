@@ -3,14 +3,13 @@ from __future__ import annotations
 import json
 import logging
 import os
-import shutil
 import threading
 from pathlib import Path
 from typing import Any, Optional
 
 from agent.memory_provider import MemoryProvider as HermesMemoryProvider, RecallStatus, spawn_context_thread
 
-from .host import Host, is_id, tool_call_id
+from .host import Host, is_endpoint, tool_call_id
 
 logger = logging.getLogger(__name__)
 
@@ -35,33 +34,19 @@ def load_config(home: Path) -> Optional[dict[str, Any]]:
         return None
     if not isinstance(cfg, dict):
         return None
-    args, env, timeout = cfg.get("args", []), cfg.get("env", {}), cfg.get("timeout_ms")
-    ok = (
-        is_id(cfg.get("installation_id"))
-        and is_id(cfg.get("namespace"))
-        and isinstance(cfg.get("command"), str) and cfg["command"] != ""
-        and isinstance(args, list) and all(isinstance(a, str) for a in args)
-        and isinstance(env, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in env.items())
-        and isinstance(timeout, int) and not isinstance(timeout, bool) and timeout > 0
-    )
+    timeout = cfg.get("timeout_ms")
+    ok = is_endpoint(cfg.get("endpoint")) and isinstance(timeout, int) and not isinstance(timeout, bool) and timeout > 0
     return cfg if ok else None
 
 
-def runnable(cmd: str) -> bool:
-    if os.path.isabs(cmd):
-        return os.path.isfile(cmd) and os.access(cmd, os.X_OK)
-    return shutil.which(cmd) is not None
-
-
-def _outcome(content: Any) -> str:
-    if isinstance(content, str):
-        try:
-            parsed = json.loads(content)
-        except ValueError:
-            return "success"
-        if isinstance(parsed, dict) and "error" in parsed:
-            return "failure"
-    return "success"
+def _succeeded(content: Any) -> bool:
+    if not isinstance(content, str):
+        return True
+    try:
+        parsed = json.loads(content)
+    except ValueError:
+        return True
+    return not (isinstance(parsed, dict) and "error" in parsed)
 
 
 def _arguments(raw: Any) -> Any:
@@ -73,13 +58,13 @@ def _arguments(raw: Any) -> Any:
         return raw
 
 
-def tool_events(messages: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+def tool_events(messages: list[dict[str, Any]]) -> list[tuple[str, str, Any, bool]]:
     start = 0
     for idx, msg in enumerate(messages):
         if isinstance(msg, dict) and msg.get("role") == "user":
             start = idx + 1
     calls: dict[str, tuple[str, Any]] = {}
-    out: list[tuple[str, dict[str, Any]]] = []
+    out: list[tuple[str, str, Any, bool]] = []
     for msg in messages[start:]:
         if not isinstance(msg, dict):
             continue
@@ -93,12 +78,7 @@ def tool_events(messages: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any
         raw = msg.get("tool_call_id")
         name, args = calls.get(raw, ("", None)) if isinstance(raw, str) else ("", None)
         name = msg.get("name") if isinstance(msg.get("name"), str) and msg.get("name") else name
-        data: dict[str, Any] = {"outcome": _outcome(msg.get("content"))}
-        if name:
-            data["tool_name"] = name
-        if args is not None:
-            data["tool_arguments"] = args
-        out.append((tool_call_id(raw, name, args), data))
+        out.append((tool_call_id(raw, name, args), name, args, _succeeded(msg.get("content"))))
     return out
 
 
@@ -108,6 +88,7 @@ class MemoryProvider(HermesMemoryProvider):
         self._session = ""
         self._primary = True
         self._count = 0
+        self._recalled: tuple[str, str] = ("", "")
         self._seen: set[str] = set()
         self._lock = threading.Lock()
 
@@ -116,8 +97,7 @@ class MemoryProvider(HermesMemoryProvider):
         return "memory"
 
     def is_available(self) -> bool:
-        cfg = load_config(_home())
-        return cfg is not None and runnable(cfg["command"])
+        return load_config(_home()) is not None
 
     def unavailable_reason(self) -> str:
         return "run `memory install hermes` to write $HERMES_HOME/memory.json"
@@ -132,7 +112,6 @@ class MemoryProvider(HermesMemoryProvider):
         self._primary = kwargs.get("agent_context", "primary") == "primary"
         self._host = Host(cfg, spawn=lambda target, name: spawn_context_thread(target, name=name),
                           log=logger.warning)
-        self._host.connect()
 
     def system_prompt_block(self) -> str:
         return ""
@@ -141,8 +120,9 @@ class MemoryProvider(HermesMemoryProvider):
         host = self._host
         if host is None:
             return ""
-        host.settle("unknown")
-        text, self._count = host.resolve(session_id or self._session, query)
+        sid = session_id or self._session
+        text, self._count = host.resolve(sid, query)
+        self._recalled = (sid, query)
         return text
 
     def recall_status(self) -> Optional[RecallStatus]:
@@ -153,23 +133,24 @@ class MemoryProvider(HermesMemoryProvider):
         host = self._host
         if host is None:
             return
-        host.settle("dispatched")
         if not self._primary:
             return
         sid = session_id or self._session
-        host.event(sid, "message.received", {"message_text": user_content})
-        for call_id, data in tool_events(messages or []):
+        if self._recalled != (sid, user_content):
+            host.submitted(sid, user_content)
+        self._recalled = ("", "")
+        for call_id, name, args, ok in tool_events(messages or []):
             with self._lock:
                 if call_id in self._seen:
                     continue
                 if len(self._seen) >= MAX_SEEN:
                     self._seen.clear()
                 self._seen.add(call_id)
-            host.event(sid, "tool.completed", data, call_id)
+            host.tool(sid, call_id, name, args, ok)
 
     def on_session_end(self, messages: list[dict[str, Any]]) -> None:
         if self._host is not None and self._primary:
-            self._host.event(self._session, "session.ended", {})
+            self._host.ended(self._session)
 
     def on_session_switch(self, new_session_id: str, *, parent_session_id: str = "", reset: bool = False,
                           rewound: bool = False, **kwargs: Any) -> None:

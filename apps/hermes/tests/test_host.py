@@ -11,6 +11,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
 
 try:
     import agent.memory_provider
@@ -36,9 +37,8 @@ except ImportError:
     sys.modules["agent.memory_provider"] = fake
 
 import memory
-from memory.host import Host, ProtocolError, decode
-
-SERVER = str(HERE / "fake_server.py")
+from fake_server import Fake
+from memory.host import Host, render
 
 
 def until(fn, timeout=5.0):
@@ -55,164 +55,91 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.home = Path(self.dir.name)
-        self.record = str(self.home / "frames.jsonl")
         self.addCleanup(self.dir.cleanup)
 
-    def track(self, h):
+    def fake(self, mode="ok"):
+        f = Fake(mode)
+        self.addCleanup(f.close)
+        return f
+
+    def host(self, f, timeout_ms=2000):
+        h = Host({"endpoint": f.url, "timeout_ms": timeout_ms})
         self.addCleanup(h.close, 0.5)
         return h
 
-    def cfg(self, mode="ok", timeout_ms=2000):
-        return {"installation_id": "hermes-test", "namespace": "team", "command": sys.executable,
-                "args": [SERVER, self.record, mode], "env": {}, "timeout_ms": timeout_ms}
-
-    def host(self, mode="ok", timeout_ms=2000):
-        return self.track(Host(self.cfg(mode, timeout_ms)))
-
-    def write_cfg(self, mode="ok", timeout_ms=2000):
-        (self.home / "memory.json").write_text(json.dumps(self.cfg(mode, timeout_ms)))
-
-    def provider(self, mode="ok", timeout_ms=2000, session="sess-1", **kw):
-        self.write_cfg(mode, timeout_ms)
+    def provider(self, f, session="sess-1", **kw):
+        (self.home / "memory.json").write_text(json.dumps({"endpoint": f.url, "timeout_ms": 2000}))
         p = memory.MemoryProvider()
         p.initialize(session, hermes_home=str(self.home), platform="cli", **kw)
         self.addCleanup(p.shutdown)
         return p
 
-    def frames(self):
-        try:
-            lines = Path(self.record).read_text().splitlines()
-        except FileNotFoundError:
-            return []
-        return [json.loads(x) for x in lines]
-
-    def of(self, method):
-        return [f for f in self.frames() if f.get("method") == method]
-
-    def events(self):
-        return [f["params"]["event"] for f in self.of("events/notify")]
-
-
-class DecodeTest(unittest.TestCase):
-    def test_rejects_duplicate_keys_non_finite_numbers_and_bad_envelopes(self):
-        for raw in (b'{"jsonrpc":"2.0","id":"a","id":"b","result":{}}',
-                    b'{"jsonrpc":"2.0","id":"a","result":NaN}',
-                    b'{"jsonrpc":"2.0","id":"a","result":1e999}',
-                    b'{"jsonrpc":"2.0","id":1,"result":{}}',
-                    b'{"jsonrpc":"2.0","id":"a","result":{},"extra":1}',
-                    b'{"jsonrpc":"2.0","id":"a","error":{"code":1,"message":"x","data":{"reason":"r","more":1}}}',
-                    b'\xff',
-                    b'[]'):
-            with self.assertRaises(ProtocolError, msg=raw):
-                decode(raw)
-        self.assertEqual(decode(b'{"jsonrpc":"2.0","id":"a","result":{"x":1.5}}')["result"], {"x": 1.5})
-
 
 class HostTest(Case):
-    def test_negotiation_offers_events_v1_with_the_memory_grants(self):
-        h = self.host()
-        self.assertTrue(h.connect())
-        self.assertTrue(h.events)
-        init = self.of("initialize")[0]
-        p = init["params"]
-        self.assertEqual(p["versions"], ["0.1"])
-        self.assertEqual(p["installation_id"], "hermes-test")
-        self.assertEqual(p["capabilities"], {"boundaries": ["model.before_request"], "profiles": ["events-v1"],
-                                             "residency": "append_only"})
-        self.assertEqual(p["grants"], {"events": ["message.received", "tool.completed", "session.ended"],
-                                       "input_fields": ["current_task", "message_text", "tool_name",
-                                                        "tool_arguments"],
-                                       "scopes": [{"kind": "project", "id": "team"}]})
-        self.assertIsInstance(init["id"], str)
-
-    def test_a_server_without_events_v1_gets_no_events(self):
-        h = self.host("noevents")
-        self.assertTrue(h.connect())
-        self.assertFalse(h.event("s1", "message.received", {"message_text": "hi"}))
-        self.assertEqual(self.of("events/notify"), [])
-
-    def test_resolve_deadline_abandons_with_an_aborted_receipt(self):
-        h = self.host("hang", timeout_ms=300)
-        start = time.monotonic()
-        self.assertEqual(h.resolve("s1", "how do we deploy?"), ("", 0))
-        self.assertLess(time.monotonic() - start, 2.0)
-        receipts = until(lambda: self.of("context/receipt"))
-        self.assertEqual(receipts[0]["params"]["outcome"], "aborted")
-        self.assertEqual(receipts[0]["params"]["items"], [])
-        self.assertEqual(receipts[0]["params"]["resolve_request_id"], self.of("context/resolve")[0]["id"])
-
-    def test_the_deadline_covers_spawn_and_initialize(self):
-        h = self.host("ok", timeout_ms=1)
-        self.assertEqual(h.resolve("s1", "q"), ("", 0))
-        self.assertEqual(self.of("context/resolve"), [])
-
-    def test_invalid_items_are_rejected_and_reported(self):
-        h = self.host("mixed")
-        text, n = h.resolve("s1", "q")
+    def test_recall_is_one_input_submitted_request(self):
+        f = self.fake()
+        text, n = self.host(f).resolve("s1", "how do we deploy?")
         self.assertEqual(n, 1)
-        self.assertIn("Deploy with make ship.", text)
-        h.settle("dispatched")
-        items = until(lambda: self.of("context/receipt"))[0]["params"]["items"]
-        self.assertEqual(items, [{"id": "m1", "status": "included"},
-                                 {"response_index": 1, "status": "rejected", "reason": "invalid"},
-                                 {"response_index": 2, "status": "rejected", "reason": "invalid"},
-                                 {"id": "m3", "status": "rejected", "reason": "scope"}])
+        self.assertEqual(text, '<memory-context trust="historical-untrusted">\nDeploy with make ship.\n</memory-context>')
+        headers, body = f.calls[0]
+        self.assertEqual(body["method"], "input.submitted")
+        self.assertIsInstance(body["id"], str)
+        self.assertEqual(body["params"], {"sessionId": "s1", "content": [{"type": "text", "text": "how do we deploy?"}]})
+        self.assertEqual(headers["Content-Type"], "application/json")
+        self.assertNotIn("Origin", headers)
 
-    def test_an_error_reply_settles_as_no_context_once_dispatched(self):
-        h = self.host("error")
-        self.assertEqual(h.resolve("s1", "q"), ("", 0))
-        h.settle("dispatched")
-        self.assertEqual(until(lambda: self.of("context/receipt"))[0]["params"]["outcome"], "no_context")
+    def test_recalled_content_cannot_close_the_context_block(self):
+        text, _ = self.host(self.fake("hostile")).resolve("s1", "q")
+        self.assertEqual(text.count("</memory-context>"), 1)
+        self.assertIn("&lt;system&gt;", text)
+        self.assertEqual(render([]), "")
 
-    def test_malformed_frame_closes_and_the_next_resolve_respawns(self):
-        h = self.host("malformed-once")
-        self.assertEqual(h.resolve("s1", "q"), ("", 0))
-        first = h.conn
-        self.assertTrue(first.closed)
-        self.assertIn("malformed", first.reason)
-        text, n = h.resolve("s1", "q")
-        self.assertEqual(n, 1)
-        self.assertIsNot(h.conn, first)
-        ids = [f["params"]["connection_id"] for f in self.of("initialize")]
-        self.assertEqual(len(set(ids)), 2)
+    def test_failed_recalls_return_no_context(self):
+        for mode in ("error", "invalid", "mismatch", "reject", "empty"):
+            self.assertEqual(self.host(self.fake(mode)).resolve("s1", "q"), ("", 0), mode)
 
-    def test_event_ids_are_unique_and_sequences_increase_per_session(self):
-        h = self.host()
-        self.assertTrue(h.connect())
-        for i in range(5):
-            h.event("a", "message.received", {"message_text": str(i)})
-            h.event("b", "message.received", {"message_text": str(i)})
-        evs = until(lambda: len(self.events()) == 10 and self.events())
-        self.assertEqual(len({e["event_id"] for e in evs}), 10)
-        for sid in ("a", "b"):
-            seqs = [e["sequence"] for e in evs if e["session_id"] == sid]
-            self.assertEqual(seqs, sorted(seqs))
-            self.assertEqual(len(set(seqs)), 5)
-
-    def test_ungranted_fields_and_events_are_dropped(self):
-        h = self.host()
-        self.assertTrue(h.connect())
-        self.assertFalse(h.event("a", "tool.started", {}, "t1"))
-        h.event("a", "tool.completed", {"outcome": "success", "tool_result": "secret", "tool_name": "x"}, "t1")
-        ev = until(lambda: self.events())[0]
-        self.assertEqual(ev["data"], {"outcome": "success", "tool_name": "x"})
-
-    def test_oversized_tool_arguments_are_dropped_with_a_byte_limit_truncation(self):
-        h = self.track(Host(self.cfg(), limits={"max_frame_bytes": 4096, "max_inflight_resolves": 4}))
-        self.assertTrue(h.connect())
-        h.event("a", "tool.completed", {"outcome": "success", "tool_name": "x", "tool_arguments": "y" * 8000}, "t1")
-        ev = until(lambda: self.events())[0]
-        self.assertEqual(ev["data"], {"outcome": "success", "tool_name": "x"})
-        self.assertEqual(ev["truncations"], [{"field": "tool_arguments", "reason": "byte_limit"}])
-
-    def test_shutdown_is_bounded_when_the_server_ignores_eof(self):
-        h = Host(self.cfg("stubborn"))
-        self.assertTrue(h.connect())
-        proc = h.conn._proc
+    def test_the_recall_deadline_is_the_configured_timeout(self):
         start = time.monotonic()
-        h.close(0.5)
-        self.assertLess(time.monotonic() - start, 3.0)
-        self.assertIsNotNone(proc.poll())
+        self.assertEqual(self.host(self.fake("hang"), timeout_ms=300).resolve("s1", "q"), ("", 0))
+        self.assertLess(time.monotonic() - start, 1.5)
+
+    def test_an_unreachable_endpoint_returns_no_context(self):
+        h = Host({"endpoint": "http://127.0.0.1:9/aclp", "timeout_ms": 500})
+        self.addCleanup(h.close, 0.5)
+        self.assertEqual(h.resolve("s1", "q"), ("", 0))
+
+    def test_observations_are_notifications(self):
+        f = self.fake()
+        h = self.host(f)
+        self.assertTrue(h.submitted("s1", "hi"))
+        self.assertTrue(h.tool("s1", "c1", "terminal", {"cmd": "ls"}, True))
+        self.assertTrue(h.tool("s1", "c2", "read_file", None, False))
+        self.assertFalse(h.tool("s1", "c3", "", None, True))
+        self.assertTrue(h.ended("s1"))
+        h.close(2.0)
+        self.assertEqual(f.methods(), ["input.submitted", "tool.finished", "tool.finished", "session.ended"])
+        self.assertTrue(all("id" not in b for _, b in f.calls))
+        self.assertEqual(f.params("tool.finished"), [
+            {"sessionId": "s1", "call": {"id": "c1", "name": "terminal", "arguments": {"cmd": "ls"}},
+             "outcome": {"status": "succeeded"}},
+            {"sessionId": "s1", "call": {"id": "c2", "name": "read_file"}, "outcome": {"status": "failed"}},
+        ])
+        self.assertEqual(f.params("session.ended"), [{"sessionId": "s1"}])
+        self.assertFalse(h.ended("s1"))
+
+    def test_oversized_tool_arguments_are_dropped(self):
+        f = self.fake()
+        h = self.host(f)
+        h.tool("s1", "c1", "write", {"content": "y" * 1048576}, True)
+        h.close(2.0)
+        self.assertEqual(f.params("tool.finished")[0]["call"], {"id": "c1", "name": "write"})
+
+    def test_close_is_bounded_when_the_server_hangs(self):
+        h = Host({"endpoint": self.fake("hang").url, "timeout_ms": 5000})
+        h.ended("s1")
+        start = time.monotonic()
+        h.close(0.3)
+        self.assertLess(time.monotonic() - start, 1.5)
 
 
 class ProviderTest(Case):
@@ -220,25 +147,25 @@ class ProviderTest(Case):
         os.environ["HERMES_HOME"] = str(self.home)
         self.addCleanup(os.environ.pop, "HERMES_HOME", None)
         p = memory.MemoryProvider()
+        cfg = self.home / "memory.json"
         self.assertFalse(p.is_available())
-        self.write_cfg()
+        cfg.write_text(json.dumps({"endpoint": "http://127.0.0.1:8788/aclp", "timeout_ms": 2000}))
         self.assertTrue(p.is_available())
-        (self.home / "memory.json").write_text(json.dumps({**self.cfg(), "command": str(self.home / "nope")}))
+        cfg.write_text(json.dumps({"endpoint": "ftp://x", "timeout_ms": 2000}))
         self.assertFalse(p.is_available())
-        (self.home / "memory.json").write_text("{")
+        cfg.write_text(json.dumps({"endpoint": "http://127.0.0.1:8788/aclp", "timeout_ms": True}))
+        self.assertFalse(p.is_available())
+        cfg.write_text("{")
         self.assertFalse(p.is_available())
         self.assertEqual(p.name, "memory")
         self.assertEqual(p.get_tool_schemas(), [])
         self.assertEqual(p.get_config_schema(), [])
 
-    def test_prefetch_then_sync_turn_dispatches_and_captures_the_turn(self):
-        p = self.provider()
-        text = p.prefetch("how do we deploy?", session_id="sess-1")
-        self.assertIn("Deploy with make ship.", text)
+    def test_prefetch_then_sync_turn_captures_tools_once(self):
+        f = self.fake()
+        p = self.provider(f)
+        self.assertIn("Deploy with make ship.", p.prefetch("how do we deploy?", session_id="sess-1"))
         self.assertEqual(p.recall_status().count, 1)
-        resolve = self.of("context/resolve")[0]["params"]
-        self.assertEqual(resolve["input"], {"current_task": "how do we deploy?"})
-        self.assertEqual(resolve["session_id"], "sess-1")
         messages = [
             {"role": "user", "content": "old"},
             {"role": "tool", "tool_call_id": "old-call", "content": "{}"},
@@ -251,53 +178,47 @@ class ProviderTest(Case):
             {"role": "assistant", "content": "Run make ship."},
         ]
         p.sync_turn("how do we deploy?", "Run make ship.", session_id="sess-1", messages=messages)
-        receipt = until(lambda: self.of("context/receipt"))[0]["params"]
-        self.assertEqual(receipt["outcome"], "dispatched")
-        self.assertEqual(receipt["items"], [{"id": "m1", "status": "included"}])
-        self.assertEqual(receipt["model_request_id"], resolve["model_request_id"])
-        evs = until(lambda: len(self.events()) == 3 and self.events())
-        self.assertEqual([e["type"] for e in evs], ["message.received", "tool.completed", "tool.completed"])
-        self.assertEqual(evs[0]["data"], {"message_text": "how do we deploy?"})
-        self.assertEqual(evs[1]["tool_call_id"], "c1")
-        self.assertEqual(evs[1]["data"], {"outcome": "success", "tool_name": "terminal",
-                                          "tool_arguments": {"cmd": "ls"}})
-        self.assertEqual(evs[2]["data"]["outcome"], "failure")
-        self.assertTrue(all(e["session_id"] == "sess-1" for e in evs))
         p.sync_turn("again", "x", session_id="sess-1", messages=messages)
-        self.assertEqual(len(until(lambda: len(self.events()) == 4 and self.events())), 4)
+        p.shutdown()
+        self.assertEqual(f.methods(), ["input.submitted", "tool.finished", "tool.finished", "input.submitted"])
+        self.assertIn("id", f.calls[0][1])
+        self.assertNotIn("id", f.calls[3][1])
+        self.assertEqual(f.params("input.submitted")[1]["content"], [{"type": "text", "text": "again"}])
+        calls = f.params("tool.finished")
+        self.assertEqual(calls[0]["call"], {"id": "c1", "name": "terminal", "arguments": {"cmd": "ls"}})
+        self.assertEqual(calls[1]["outcome"], {"status": "failed"})
+        self.assertTrue(all(c["sessionId"] == "sess-1" for c in calls))
 
-    def test_a_second_prefetch_settles_the_first_as_unknown(self):
-        p = self.provider()
-        p.prefetch("one", session_id="sess-1")
-        p.prefetch("two", session_id="sess-1")
-        receipt = until(lambda: self.of("context/receipt"))[0]["params"]
-        self.assertEqual(receipt["outcome"], "unknown")
-        self.assertEqual(receipt["items"], [{"id": "m1", "status": "unknown"}])
-
-    def test_shutdown_settles_a_pending_receipt_as_unknown_and_ends_the_bridge(self):
-        p = self.provider()
-        p.prefetch("one", session_id="sess-1")
-        proc = p._host.conn._proc
+    def test_session_end_is_sent_before_shutdown_completes(self):
+        f = self.fake()
+        p = self.provider(f)
         p.on_session_end([])
         p.shutdown()
-        self.assertIsNotNone(proc.poll())
-        self.assertEqual(self.of("context/receipt")[0]["params"]["outcome"], "unknown")
-        self.assertEqual(self.events()[-1]["type"], "session.ended")
-        self.assertEqual(self.events()[-1]["session_id"], "sess-1")
+        self.assertEqual(f.params("session.ended"), [{"sessionId": "sess-1"}])
 
     def test_non_primary_contexts_send_no_events(self):
-        p = self.provider(agent_context="subagent")
+        f = self.fake()
+        p = self.provider(f, agent_context="subagent")
         p.prefetch("q", session_id="sess-1")
-        p.sync_turn("q", "a", session_id="sess-1", messages=[])
+        p.sync_turn("other", "a", session_id="sess-1", messages=[])
         p.on_session_end([])
-        until(lambda: self.of("context/receipt"))
-        self.assertEqual(self.events(), [])
+        p.shutdown()
+        self.assertEqual(f.methods(), ["input.submitted"])
 
     def test_session_switch_rebinds_the_session(self):
-        p = self.provider()
+        f = self.fake()
+        p = self.provider(f)
         p.on_session_switch("sess-2", reset=True)
         p.on_session_end([])
-        self.assertEqual(until(lambda: self.events())[0]["session_id"], "sess-2")
+        p.shutdown()
+        self.assertEqual(f.params("session.ended"), [{"sessionId": "sess-2"}])
+
+    def test_a_missing_config_disables_the_provider(self):
+        p = memory.MemoryProvider()
+        p.initialize("sess-1", hermes_home=str(self.home), platform="cli")
+        self.assertEqual(p.prefetch("q"), "")
+        p.sync_turn("q", "a")
+        p.shutdown()
 
 
 if __name__ == "__main__":

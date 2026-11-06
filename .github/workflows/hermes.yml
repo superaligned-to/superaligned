@@ -35,7 +35,7 @@ jobs:
         with:
           python-version: "3.14.0"
 
-      - name: Unit tests against a fake ACLP server
+      - name: Unit tests against a fake ACLP HTTP server
         run: python -m unittest discover apps/hermes/tests -v
 
       - name: Check out hermes-agent at the pinned commit
