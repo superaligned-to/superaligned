@@ -138,7 +138,7 @@ pub async fn ensure_vector_schema(store: &PostgresStore) -> Result<PgVectors, St
     let (mode, ext) = backend
         .transaction_result(|| async move {
             let c = b.active_client()?;
-            let key = format!("nevermem:vectors:{}", b.schema());
+            let key = format!("memory:vectors:{}", b.schema());
             c.query(ADVISORY_XACT_LOCK, &[&key])
                 .await
                 .map_err(store_error)?;
@@ -165,7 +165,7 @@ pub async fn ensure_vector_schema(store: &PostgresStore) -> Result<PgVectors, St
                         // Extensions are per database, so two schemas creating
                         // it at once would race; the loser would fall back to
                         // portable for good.
-                        c.query(ADVISORY_XACT_LOCK, &[&"nevermem:vectors:extension"])
+                        c.query(ADVISORY_XACT_LOCK, &[&"memory:vectors:extension"])
                             .await
                             .map_err(store_error)?;
                         ext = ext_schema(&c).await?;
@@ -173,14 +173,14 @@ pub async fn ensure_vector_schema(store: &PostgresStore) -> Result<PgVectors, St
                     if ext.is_none() {
                         // A managed database may refuse CREATE EXTENSION; the
                         // savepoint keeps that refusal from aborting the boot.
-                        c.batch_execute("savepoint nevermem_vector").await.map_err(store_error)?;
+                        c.batch_execute("savepoint memory_vector").await.map_err(store_error)?;
                         let made = c
                             .batch_execute("create extension if not exists vector schema public")
                             .await;
                         let undo = if made.is_ok() {
-                            "release savepoint nevermem_vector"
+                            "release savepoint memory_vector"
                         } else {
-                            "rollback to savepoint nevermem_vector"
+                            "rollback to savepoint memory_vector"
                         };
                         c.batch_execute(undo).await.map_err(store_error)?;
                         ext = ext_schema(&c).await?;

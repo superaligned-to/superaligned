@@ -507,7 +507,7 @@ impl Backend {
     async fn build_list_indexes(&self) -> Result<(), StoreError> {
         let conn = self.pool.acquire().await?;
         let c = conn.client();
-        let key = format!("nevermem:list-indexes:{}", self.schema());
+        let key = format!("memory:list-indexes:{}", self.schema());
         c.execute("select pg_advisory_lock(hashtextextended($1, 0))", &[&key])
             .await
             .map_err(store_error)?;

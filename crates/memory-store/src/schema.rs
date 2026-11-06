@@ -1,9 +1,8 @@
 //! The PostgreSQL schema contract: schema v3, the migration ladder, and the
 //! persistent migration-lock identifiers.
 //!
-//! The legacy migration advisory-lock key `nevermem:migrate:<schema>` remains
-//! unchanged because it is a stored-data coordination identifier shared with
-//! existing installations. The default schema is `memory`.
+//! Every migration takes the advisory lock `memory:migrate:<schema>`. The
+//! default schema is `memory`.
 //!
 //! The ladder recognizes versions 1–3 and is idempotent: version 1 creates the
 //! tables, version 2 moves journal bodies to `bytea` (journal text can carry
@@ -50,11 +49,10 @@ pub fn validate_schema_name(schema: &str) -> Result<(), StoreError> {
     }
 }
 
-/// `nevermem:migrate:<schema>` — the advisory-lock key every migration takes.
-/// Keep its legacy prefix to coordinate migration locks with existing installs.
+/// `memory:migrate:<schema>` — the advisory-lock key every migration takes.
 #[must_use]
 pub fn migrate_lock_key(schema: &str) -> String {
-    format!("nevermem:migrate:{schema}")
+    format!("memory:migrate:{schema}")
 }
 
 /// `Unsupported PostgreSQL storage schema version: <version>`.
@@ -209,7 +207,7 @@ mod tests {
     #[test]
     fn the_default_schema_changes_but_migration_lock_prefix_stays_compatible() {
         assert_eq!(DEFAULT_SCHEMA, "memory");
-        assert_eq!(migrate_lock_key("memory"), "nevermem:migrate:memory");
+        assert_eq!(migrate_lock_key("memory"), "memory:migrate:memory");
     }
 
     #[test]

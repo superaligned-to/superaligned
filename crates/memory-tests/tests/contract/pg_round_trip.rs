@@ -35,7 +35,7 @@ use memory_store::cache::{
 use memory_store::port::{MemoryPatch, StateStore, StorageLike, StoreError};
 use memory_store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
 use memory_store::registry::{
-    AnyStateStore, bind_state_store, list_state_files, read_state, write_state_file,
+    AnyStateStore, bind_state_store, job_queue_at, list_state_files, read_state, write_state_file,
 };
 use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
@@ -1059,5 +1059,78 @@ async fn detached_state_writes_commit_before_the_outer_transaction_ends() {
     assert!(ok(b.state().read("outer").await, "read rolled back").is_none());
     ok(a.close().await, "close a");
     ok(b.close().await, "close b");
+    drop_schema(&admin, &schema).await;
+}
+
+/// A schema created before the rename carries the dirty-memory trigger and its
+/// function under the former names; opening the job queue leaves only the
+/// `memory_*` pair, and the new trigger still enqueues a changed memory.
+#[tokio::test]
+async fn a_schema_with_the_former_dirty_trigger_keeps_only_the_memory_names() {
+    let Some(url) = database_url() else {
+        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        return;
+    };
+    let schema = format!("test_{}", unique_suffix());
+    let admin = admin_client(&url).await;
+    let store = open(&url, &schema, None).await;
+
+    let former = "nevermem";
+    admin
+        .batch_execute(&format!(
+            "create function {schema}.{former}_enqueue_dirty() returns trigger language plpgsql
+                as $$ begin return NEW; end $$;
+             create trigger {former}_dirty after insert or update or delete on {schema}.memories
+                for each row execute function {schema}.{former}_enqueue_dirty();"
+        ))
+        .await
+        .unwrap_or_else(|error| panic!("seed the former trigger: {error}"));
+
+    let dir = memory_tests::temp_dir("memory-pg-trigger-");
+    let root = dir.path().join("data");
+    let binding = bind_state_store(&root, AnyStateStore::Postgres(store.state()), None);
+    let queue = job_queue_at(&root);
+
+    ok(queue.count("alpha").await, "initialize the job queue");
+
+    let triggers: Vec<String> = admin
+        .query(
+            "select t.tgname::text from pg_trigger t join pg_class c on c.oid = t.tgrelid
+             join pg_namespace n on n.oid = c.relnamespace
+             where n.nspname = $1 and c.relname = 'memories' and not t.tgisinternal order by 1",
+            &[&schema],
+        )
+        .await
+        .unwrap_or_else(|error| panic!("list triggers: {error}"))
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    let functions: Vec<String> = admin
+        .query(
+            "select p.proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = $1 and p.proname like '%enqueue_dirty' order by 1",
+            &[&schema],
+        )
+        .await
+        .unwrap_or_else(|error| panic!("list functions: {error}"))
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+
+    assert_eq!(triggers, ["memory_dirty"]);
+    assert_eq!(functions, ["memory_enqueue_dirty"]);
+
+    ok(
+        store
+            .storage()
+            .write_memory(write("one", "alpha", "x"))
+            .await,
+        "write",
+    );
+
+    assert!(ok(queue.count("alpha").await, "count after write") >= 1);
+
+    drop(binding);
+    drop(store);
     drop_schema(&admin, &schema).await;
 }
