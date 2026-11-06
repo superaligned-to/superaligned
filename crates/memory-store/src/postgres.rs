@@ -22,13 +22,18 @@
 //!   transaction back. The infallible trait method has no error channel, so it
 //!   rolls back only on a panic, and a panicked transaction's connection is
 //!   retired rather than returned to the pool.
+//!
+//! Memory operations and shared transaction management live here; the private
+//! state adapter is exposed only as [`PostgresStateStore`].
 
 mod encoding;
 mod entity;
 mod listing;
 mod locking;
 mod memory_stats;
+mod state;
 pub use encoding::{decode_uri_component, encode_uri_component};
+pub use state::PostgresStateStore;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -49,10 +54,9 @@ use memory_core::js_text::js_trim;
 use memory_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 
 use crate::cache::AnyCache;
-use crate::port::{
-    ListPage, ListQuery, MemoryPatch, StateStore, StateStoreKind, StorageLike, StoreError,
-    TailRead, resource_key,
-};
+#[cfg(test)]
+use crate::port::StateStore;
+use crate::port::{ListPage, ListQuery, MemoryPatch, StorageLike, StoreError};
 use crate::schema;
 
 /// The epoch the Node implementation dates an absent patch `updated` to.
@@ -79,23 +83,11 @@ const ROLLBACK: &str = "rollback";
 const UPDATE_REVISION: &str = "update schema_version set revision = revision + 1 where singleton";
 const UPDATE_REVISION_AND_PROJECTION: &str = "update schema_version set revision = revision + 1, projection_revision = projection_revision + 1 where singleton";
 
-const READ_BODIES: &str = "select string_agg(body, ''::bytea order by sequence) as body from (
-  select 0::bigint as sequence, body from documents where key = $1
-  union all select sequence, body from stream_entries where key = $1
-) bodies";
-const READ_TAIL: &str = "select body, total from (
-  select sequence, body,
-    sum(octet_length(body)) over (order by sequence desc rows unbounded preceding) as acc,
-    sum(octet_length(body)) over () as total
-  from (select 0::bigint as sequence, body from documents where key = $1
-        union all select sequence, body from stream_entries where key = $1) bodies
-) tail where acc - octet_length(body) < $2 order by sequence";
-const LIST_KEYS: &str = "select key from documents where starts_with(key, $1)
-  union select key from stream_entries where starts_with(key, $1) order by key";
 const SELECT_SCHEMA_REVISION: &str =
     "select revision::text as revision from schema_version where singleton";
 const SELECT_PROJECTION_REVISION: &str =
     "select projection_revision::text as revision from schema_version where singleton";
+const INSERT_DOCUMENT: &str = "insert into documents(key, body) values ($1, $2) on conflict(key) do update set body = excluded.body";
 const SELECT_MEMORY_COLUMNS: &str = "select id, namespace, frontmatter::text, content from ";
 const SELECT_MEMORY_VERSION: &str = "select version::text as version from memories where id = $1";
 const SELECT_ROW_FOR_UPDATE: &str =
@@ -105,10 +97,6 @@ const UPDATE_MEMORY_FRONTMATTER: &str =
     "update memories set frontmatter = $2::text::jsonb, version = gen_random_uuid() where id = $1";
 const MOVE_MEMORY: &str = "update memories set namespace = $2, frontmatter = $3::text::jsonb, content = $4, version = gen_random_uuid() where id = $1";
 const DELETE_MEMORY: &str = "delete from memories where id = $1";
-const DELETE_DOCUMENT: &str = "delete from documents where key = $1";
-const DELETE_STREAM: &str = "delete from stream_entries where key = $1";
-const INSERT_DOCUMENT: &str = "insert into documents(key, body) values ($1, $2) on conflict(key) do update set body = excluded.body";
-const APPEND_STREAM: &str = "insert into stream_entries(key, body) values ($1, $2)";
 
 /// A database-class failure the way `PersistenceError` reads: the registry
 /// wraps store-level errors for postgres kinds, and this is the store's own
@@ -815,21 +803,6 @@ impl Backend {
         .await?
     }
 
-    async fn read_bodies(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
-        let rows = self
-            .work_client()
-            .await?
-            .client()
-            .query(READ_BODIES, &[&key])
-            .await
-            .map_err(store_error)?;
-        // `string_agg` over no rows is NULL, which is how an absent resource
-        // reads as `None`; a row with an empty body is an empty `Some`.
-        Ok(rows
-            .first()
-            .and_then(|row| row.get::<_, Option<Vec<u8>>>(0)))
-    }
-
     async fn read_revision(&self, projection: bool) -> Result<String, StoreError> {
         let statement = if projection {
             SELECT_PROJECTION_REVISION
@@ -1076,23 +1049,6 @@ impl Backend {
         .await
     }
 
-    async fn mutate_state<F, Fut>(&self, key: &str, work: F) -> Result<(), StoreError>
-    where
-        F: FnOnce(Arc<Client>) -> Fut + Send,
-        Fut: Future<Output = Result<(), StoreError>> + Send,
-    {
-        resource_key(key)?;
-        let lock_key = format!("state:{key}");
-        let projection = key.ends_with("/aliases.jsonl");
-        self.locked_transaction(&lock_key, || async {
-            let client = self.active_client()?;
-            work(client).await?;
-            self.mark_dirty(projection);
-            Ok(())
-        })
-        .await
-    }
-
     async fn close(&self) -> Result<(), StoreError> {
         self.pool.close().await;
         Ok(())
@@ -1242,7 +1198,7 @@ pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresS
         storage: PostgresStorage {
             backend: Arc::clone(&backend),
         },
-        state: PostgresStateStore { backend },
+        state: PostgresStateStore::new(backend),
     })
 }
 
@@ -1530,175 +1486,6 @@ impl StorageLike for PostgresStorage {
     }
 }
 
-/// The `StateStore` half. `read_tail` scans the stream backwards so a journal
-/// reader fetches only the rows its window needs; Node reads whole.
-#[derive(Clone)]
-pub struct PostgresStateStore {
-    backend: Arc<Backend>,
-}
-
-impl PostgresStateStore {
-    pub(crate) fn backend(&self) -> Arc<Backend> {
-        Arc::clone(&self.backend)
-    }
-
-    /// The installation identity a revision is prefixed with.
-    #[must_use]
-    pub fn identity(&self) -> &str {
-        &self.backend.identity
-    }
-
-    /// `withLock`, fallible: an `Err` from the work rolls the transaction
-    /// back and surfaces, which is the Node promise rejection. The trait
-    /// method keeps its infallible shape and cannot express this.
-    pub async fn with_lock_result<T, F, Fut>(&self, key: &str, work: F) -> Result<T, StoreError>
-    where
-        T: Send,
-        F: FnOnce() -> Fut + Send,
-        Fut: Future<Output = Result<T, StoreError>> + Send,
-    {
-        resource_key(key)?;
-        let lock_key = format!("state:{key}");
-        self.backend.locked_transaction(&lock_key, work).await
-    }
-}
-
-impl StateStore for PostgresStateStore {
-    fn kind(&self) -> StateStoreKind {
-        StateStoreKind::Postgres
-    }
-
-    async fn read(&self, key: &str) -> Result<Option<String>, StoreError> {
-        resource_key(key)?;
-        let body = self.backend.read_bodies(key).await?;
-        Ok(body.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
-    }
-
-    async fn write(&self, key: &str, body: &str) -> Result<(), StoreError> {
-        self.backend
-            .mutate_state(key, |client| async move {
-                let body = body.as_bytes().to_vec();
-                client
-                    .execute(DELETE_STREAM, &[&key])
-                    .await
-                    .map_err(store_error)?;
-                client
-                    .execute(INSERT_DOCUMENT, &[&key, &body])
-                    .await
-                    .map_err(store_error)?;
-                Ok(())
-            })
-            .await
-    }
-
-    async fn append(&self, key: &str, body: &str) -> Result<(), StoreError> {
-        self.backend
-            .mutate_state(key, |client| async move {
-                let body = body.as_bytes().to_vec();
-                client
-                    .execute(APPEND_STREAM, &[&key, &body])
-                    .await
-                    .map_err(store_error)?;
-                Ok(())
-            })
-            .await
-    }
-
-    async fn remove(&self, key: &str) -> Result<(), StoreError> {
-        self.backend
-            .mutate_state(key, |client| async move {
-                client
-                    .execute(DELETE_DOCUMENT, &[&key])
-                    .await
-                    .map_err(store_error)?;
-                client
-                    .execute(DELETE_STREAM, &[&key])
-                    .await
-                    .map_err(store_error)?;
-                Ok(())
-            })
-            .await
-    }
-
-    async fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
-        if !prefix.is_empty() {
-            let trimmed = prefix.strip_suffix('/').unwrap_or(prefix);
-            resource_key(trimmed)?;
-        }
-        let rows = self
-            .backend
-            .work_client()
-            .await?
-            .client()
-            .query(LIST_KEYS, &[&prefix])
-            .await
-            .map_err(store_error)?;
-        Ok(rows.iter().map(|row| row.get::<_, String>(0)).collect())
-    }
-
-    fn has_read_tail(&self) -> bool {
-        true
-    }
-
-    async fn read_tail(&self, key: &str, bytes: usize) -> Result<Option<TailRead>, StoreError> {
-        if resource_key(key).is_err() {
-            return Ok(None);
-        }
-        let want = bytes.max(1);
-        let n = i64::try_from(want).unwrap_or(i64::MAX);
-        let client = self.backend.work_client().await?;
-        let rows = client
-            .client()
-            .query(READ_TAIL, &[&key, &n])
-            .await
-            .map_err(store_error)?;
-        let Some(last) = rows.last() else {
-            return Ok(None);
-        };
-        let total: i64 = last.get(1);
-        let buf: Vec<u8> = rows
-            .iter()
-            .flat_map(|row| row.get::<_, Vec<u8>>(0))
-            .collect();
-        Ok(Some(crate::port::tail_of(&buf, want, total)))
-    }
-
-    async fn revision(&self) -> Result<String, StoreError> {
-        self.backend.read_revision(false).await
-    }
-
-    async fn projection_revision(&self) -> Result<Option<String>, StoreError> {
-        Ok(Some(self.backend.read_revision(true).await?))
-    }
-
-    async fn with_lock<T, F, Fut>(&self, key: &str, work: F) -> T
-    where
-        T: Send,
-        F: FnOnce() -> Fut + Send,
-        Fut: Future<Output = T> + Send,
-    {
-        let lock_key = match resource_key(key) {
-            Ok(()) => format!("state:{key}"),
-            Err(error) => panic!("PostgreSQL with_lock refused the key: {error}"),
-        };
-        let result = self
-            .backend
-            .locked_transaction(&lock_key, || async { Ok(work().await) })
-            .await;
-        match result {
-            Ok(value) => value,
-            // No error channel in the trait's shape: running the work without
-            // the lock would break the invariant the lock exists for, so an
-            // infrastructure failure is a panic (and a panicking work future
-            // rolls the transaction back on its way out).
-            Err(error) => panic!("PostgreSQL with_lock failed before the work ran: {error}"),
-        }
-    }
-
-    async fn close(&self) -> Result<(), StoreError> {
-        self.backend.close().await
-    }
-}
 #[cfg(test)]
 #[path = "postgres_tests.rs"]
 mod tests;
