@@ -1,38 +1,39 @@
 #!/usr/bin/env node
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, dirname, relative } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const MAX_LINES = 1500;
-// One ceiling for the authored source of the repository: the TS workspaces, the
-// scripts, and the Rust crates, all walked from the repository root.
-export const EXTS = [".ts", ".mts", ".mjs", ".js", ".rs"];
+// GEN-EP-006: count every nonblank formatted line, including comments.
+// Whitespace-only lines never count; preserve readable grouping.
+export const EXTS = [".ts", ".tsx", ".mts", ".cts", ".mjs", ".js", ".rs"];
 const ROOTS = ["apps", "crates", "scripts"];
 const SKIP = ["node_modules", "target", "dist", "build"];
-// Generated bundles are checked in on purpose and carry their own "do not
-// edit" header: `crates/*/assets/**` and any `vendor/**` tree are build
-// output, not authored source, so the ceiling does not apply to them.
-const BUNDLES = /(^|\/)vendor\/|^crates\/[^/]+\/assets\//;
+// External snapshots have separate immutable provenance checks. Only these
+// generated bundles are exempt; authored native adapters remain in scope.
+export const EXCLUDED_PATHS = [
+  "vendor/aclp-rust/",
+  "apps/openclaw/vendor/aclp-sdk.mjs",
+  "crates/memory-cli/assets/aclp/aclp-hook.mjs",
+  "crates/memory-cli/assets/aclp/aclp-opencode.js",
+  "crates/memory-cli/assets/openclaw/index.mjs",
+];
 
-/** Lines that carry code: blank lines and comment-only lines are not code. */
 export function countLines(source) {
-  return source.split("\n").filter((line) => {
-    const text = line.trim();
-    return (
-      text !== "" &&
-      !text.startsWith("//") &&
-      !text.startsWith("/*") &&
-      !text.startsWith("*") &&
-      !text.startsWith("#!")
-    );
-  }).length;
+  return source.split("\n").filter((line) => line.trim() !== "").length;
 }
 
 export function checkModuleSize(files) {
-  const errors = files
-    .filter((f) => f.lines > MAX_LINES && !BUNDLES.test(f.path))
-    .map((f) => `${f.path} is ${f.lines} lines, over the ${MAX_LINES}-line ceiling`);
-  const largest = files.reduce((a, b) => (b.lines > (a?.lines ?? -1) ? b : a), undefined);
+  const authored = files.filter(
+    (file) => !EXCLUDED_PATHS.some((path) => (path.endsWith("/") ? file.path.startsWith(path) : file.path === path)),
+  );
+  const errors = authored
+    .filter((file) => file.lines > MAX_LINES)
+    .map(
+      (file) =>
+        `${file.path} is ${file.lines} nonblank lines, over the ${MAX_LINES}-nonblank-line ceiling (GEN-EP-006)`,
+    );
+  const largest = authored.reduce((a, b) => (b.lines > (a?.lines ?? -1) ? b : a), undefined);
   return { ok: errors.length === 0, errors, largest };
 }
 
@@ -63,6 +64,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     process.exit(1);
   }
   console.log(
-    `check:module-size  ok - ${files.length} files, largest ${largest?.path ?? "none"} at ${largest?.lines ?? 0} lines`,
+    `check:module-size  ok - ${files.length} files, largest ${largest?.path ?? "none"} at ${largest?.lines ?? 0} nonblank lines`,
   );
 }

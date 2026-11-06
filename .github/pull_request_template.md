@@ -11,9 +11,8 @@
 <!-- Commands and results, not a claim. -->
 
 - [ ] `pnpm check:all`
-- [ ] `pnpm check:rust` (if the Rust workspace changed)
 - [ ] Zero-skip database run with PostgreSQL 18 and Redis 8
-      (`MEMORY_TEST_DATABASE_URL`, `MEMORY_TEST_REDIS_URL`)
+  (`MEMORY_TEST_DATABASE_URL`, `MEMORY_TEST_REDIS_URL`)
 - [ ] Tests added or updated: <!-- file names -->
 - [ ] Recorded fixtures regenerated, not hand-edited (if any changed)
 
@@ -34,7 +33,7 @@ Skipped lanes and why:
 - [ ] No new MCP tool, or one removed
 - [ ] No new GitHub workflow, or one folded
 - [ ] If a count moved: the rule, the guard and a `CHANGELOG.md` line are in this
-      PR
+  PR
 
 ## Screenshots
 

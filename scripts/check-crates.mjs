@@ -30,7 +30,7 @@
  * 1.98.0); a raise is made here, in writing, with what
  * forced it and what was rejected. Nothing is raised to match a bigger tree.
  *
- * Boundary tests: apps/server/test/crates-guard.test.ts.
+ * Boundary tests: scripts/check-crates.test.mjs (GEN-EP-004 through GEN-EP-008).
  */
 
 import { spawnSync } from "node:child_process";
@@ -104,13 +104,7 @@ export const MAX_BUILD_SCRIPT_CRATES = 44;
 // Raised to 19 (2026-10-21): `thiserror-impl` 2.x, via the ACLP crate.
 export const MAX_PROC_MACRO_CRATES = 19;
 
-export const SHIPPED_CRATES = [
-  "memory-core",
-  "memory-store",
-  "memory-service",
-  "memory-server",
-  "memory-cli",
-];
+export const SHIPPED_CRATES = ["memory-core", "memory-store", "memory-service", "memory-server", "memory-cli"];
 
 export const TOOL_CRATES = ["memory-bench", "memory-tests"];
 
@@ -119,14 +113,11 @@ export const TOOL_CRATES = ["memory-bench", "memory-tests"];
 export const BUILD_SCRIPT_ALLOWLIST = {
   serde:
     "serde's cfg-probe build script; the `derive` feature is enabled deliberately and its proc macro is allowlisted separately.",
-  serde_json:
-    "the serde family's build script; JSON is the wire and frontmatter format.",
-  rustls:
-    "provider/feature detection for the TLS engine used by PostgreSQL DSNs and outbound HTTPS.",
+  serde_json: "the serde family's build script; JSON is the wire and frontmatter format.",
+  rustls: "provider/feature detection for the TLS engine used by PostgreSQL DSNs and outbound HTTPS.",
   "chrono-tz":
     "generates the timezone tables; a hand-rolled tz database was rejected because DST correctness is a fixture-tested contract.",
-  getrandom:
-    "OS-backend detection for `OsRng`; the full `rand` suite was rejected as unneeded.",
+  getrandom: "OS-backend detection for `OsRng`; the full `rand` suite was rejected as unneeded.",
   libc: "feature-detection script; `setsid` and pid liveness probes.",
   ring: "the TLS crypto provider this workspace pins; its C/asm build is the reason aws-lc-rs (cmake toolchain) and native-tls (system OpenSSL) were rejected.",
 };
@@ -135,28 +126,58 @@ export const BUILD_SCRIPT_ALLOWLIST = {
 // serde_derive, arrive through a feature this workspace enables), with the
 // reason each one is accepted. Same shape, same rule.
 export const PROC_MACRO_ALLOWLIST = {
-  serde_derive:
-    "arrives via serde's `derive` feature; the wire types would otherwise be hand-written.",
-  "tokio-macros":
-    "arrives via tokio's `macros` feature (`#[tokio::main]`, `select!`).",
+  serde_derive: "arrives via serde's `derive` feature; the wire types would otherwise be hand-written.",
+  "tokio-macros": "arrives via tokio's `macros` feature (`#[tokio::main]`, `select!`).",
 };
 
 const normalKind = (kind) => kind === null || kind === undefined || kind === "normal";
 
-const isBuildScript = (pkg) =>
-  (pkg.targets ?? []).some((t) => (t.kind ?? []).includes("custom-build"));
+const isBuildScript = (pkg) => (pkg.targets ?? []).some((t) => (t.kind ?? []).includes("custom-build"));
 
-const isProcMacro = (pkg) =>
-  (pkg.targets ?? []).some((t) => (t.kind ?? []).includes("proc-macro"));
+const isProcMacro = (pkg) => (pkg.targets ?? []).some((t) => (t.kind ?? []).includes("proc-macro"));
 
 /** Pure checker: takes parsed `cargo metadata --format-version 1 --locked`. */
-export function checkCrates({ metadata }) {
+export function checkCrates({ metadata = {} } = {}) {
   const errors = [];
   const packages = metadata.packages ?? [];
   const members = new Set(metadata.workspace_members ?? []);
   const memberNames = new Set([...SHIPPED_CRATES, ...TOOL_CRATES]);
   const byId = new Map(packages.map((p) => [p.id, p]));
   const nodes = new Map((metadata.resolve?.nodes ?? []).map((n) => [n.id, n]));
+
+  // Positive half: missing workspace roots or an unresolved graph must never
+  // turn an empty dependency count into a green supply-chain report.
+  if (!metadata.resolve || !Array.isArray(metadata.resolve.nodes)) {
+    errors.push("cargo metadata must include the locked resolve graph (GEN-EP-005)");
+  }
+  for (const name of memberNames) {
+    const matches = packages.filter((pkg) => pkg.name === name && members.has(pkg.id));
+    if (matches.length !== 1) errors.push(`required workspace crate ${name} must be present exactly once`);
+  }
+  for (const id of members) {
+    if (!byId.has(id)) errors.push(`workspace member ${id} has no package metadata`);
+    if (!nodes.has(id)) errors.push(`workspace member ${id} has no resolve node`);
+  }
+  for (const node of nodes.values()) {
+    if (!byId.has(node.id)) errors.push(`resolve node ${node.id} has no package metadata`);
+    for (const dep of node.deps ?? []) {
+      if (!byId.has(dep.pkg)) errors.push(`resolved dependency ${dep.pkg} has no package metadata`);
+      if (!nodes.has(dep.pkg)) errors.push(`resolved dependency ${dep.pkg} has no resolve node`);
+      if (!Array.isArray(dep.dep_kinds) || dep.dep_kinds.length === 0) {
+        errors.push(`resolved dependency ${dep.pkg} has no dependency kinds`);
+      }
+    }
+  }
+  for (const pkg of packages) {
+    if (!SHIPPED_CRATES.includes(pkg.name) || !members.has(pkg.id)) continue;
+    for (const dep of pkg.dependencies ?? []) {
+      if (!normalKind(dep.kind) || dep.optional) continue;
+      const resolved = (nodes.get(pkg.id)?.deps ?? []).some(
+        (edge) => byId.get(edge.pkg)?.name === dep.name && (edge.dep_kinds ?? []).some((kind) => normalKind(kind.kind)),
+      );
+      if (!resolved) errors.push(`${pkg.name} runtime dependency ${dep.name} is missing from the resolve graph`);
+    }
+  }
 
   // 1. Direct runtime dependencies of the shipped crates.
   const runtime = new Set();
@@ -185,9 +206,7 @@ export function checkCrates({ metadata }) {
       queue.push(dep.pkg);
     }
   }
-  const external = [...closure]
-    .filter((id) => !members.has(id) && byId.has(id))
-    .map((id) => byId.get(id));
+  const external = [...closure].filter((id) => !members.has(id) && byId.has(id)).map((id) => byId.get(id));
 
   const carriers = external.filter(isBuildScript);
   const macros = external.filter(isProcMacro);
@@ -199,12 +218,12 @@ export function checkCrates({ metadata }) {
     for (const dep of pkg.dependencies ?? []) {
       if (!normalKind(dep.kind) || memberNames.has(dep.name)) continue;
       const resolved = external.filter((c) => c.name === dep.name);
-      if (resolved.some(isBuildScript) && !(dep.name in BUILD_SCRIPT_ALLOWLIST)) {
+      if (resolved.some(isBuildScript) && !Object.hasOwn(BUILD_SCRIPT_ALLOWLIST, dep.name)) {
         errors.push(
           `${dep.name} ships a build.rs but is not in BUILD_SCRIPT_ALLOWLIST (add it with a reason, or drop it)`,
         );
       }
-      if (resolved.some(isProcMacro) && !(dep.name in PROC_MACRO_ALLOWLIST)) {
+      if (resolved.some(isProcMacro) && !Object.hasOwn(PROC_MACRO_ALLOWLIST, dep.name)) {
         errors.push(
           `${dep.name} is a proc macro but is not in PROC_MACRO_ALLOWLIST (add it with a reason, or drop it)`,
         );
@@ -219,18 +238,22 @@ export function checkCrates({ metadata }) {
     );
   }
   if (external.length > MAX_LOCK_CRATES) {
-    errors.push(
-      `${external.length} locked crates exceed the ceiling of ${MAX_LOCK_CRATES}`,
-    );
+    errors.push(`${external.length} locked crates exceed the ceiling of ${MAX_LOCK_CRATES}`);
   }
   if (carriers.length > MAX_BUILD_SCRIPT_CRATES) {
     errors.push(
-      `${carriers.length} build.rs crates exceed the budget of ${MAX_BUILD_SCRIPT_CRATES}: ${carriers.map((p) => p.name).sort().join(", ")}`,
+      `${carriers.length} build.rs crates exceed the budget of ${MAX_BUILD_SCRIPT_CRATES}: ${carriers
+        .map((p) => p.name)
+        .sort()
+        .join(", ")}`,
     );
   }
   if (macros.length > MAX_PROC_MACRO_CRATES) {
     errors.push(
-      `${macros.length} proc-macro crates exceed the budget of ${MAX_PROC_MACRO_CRATES}: ${macros.map((p) => p.name).sort().join(", ")}`,
+      `${macros.length} proc-macro crates exceed the budget of ${MAX_PROC_MACRO_CRATES}: ${macros
+        .map((p) => p.name)
+        .sort()
+        .join(", ")}`,
     );
   }
 
@@ -263,11 +286,11 @@ export function checkCrates({ metadata }) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-  const res = spawnSync(
-    "cargo",
-    ["metadata", "--format-version", "1", "--locked"],
-    { cwd: root, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 },
-  );
+  const res = spawnSync("cargo", ["metadata", "--format-version", "1", "--locked"], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 512 * 1024 * 1024,
+  });
   if (res.status !== 0) {
     console.error(
       "check:crates  cargo metadata --locked failed (is Cargo.lock current? run `cargo metadata --format-version 1` and commit the result)",
