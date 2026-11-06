@@ -143,7 +143,7 @@ async fn observe(up: &Upstream, job: Job) {
         args.push(("flush", JsonValue::Bool(true)));
     }
     if let Err(f) = up
-        .call_tool("turn_observe", object(args), None, up.timeout())
+        .call_tool("turn_observe", object(args), up.timeout())
         .await
     {
         up.log(format!("aclp: turn_observe: {}", f.message));

@@ -276,9 +276,7 @@ fn tail_note(ops: &impl Ops, log_path: &str) -> Vec<String> {
 
 fn health_note(h: Health) -> &'static str {
     match h {
-        Health::Answering => {
-            "the listener answered the unauthenticated /healthz as memory; no token was sent, so nothing behind the credential gate was checked"
-        }
+        Health::Answering => "the listener answered /healthz as memory",
         Health::Silent => "nothing accepted a connection on the port",
         Health::Foreign => "something answered on the port, but it did not identify as memory",
     }

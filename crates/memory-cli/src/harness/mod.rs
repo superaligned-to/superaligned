@@ -1,5 +1,4 @@
 pub mod aclp;
-pub mod credential;
 pub mod install;
 pub mod legacy;
 pub mod native;

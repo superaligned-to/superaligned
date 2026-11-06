@@ -50,12 +50,6 @@ pub async fn reach_server(url: &str) -> ReachResult {
         }
     };
     let status = res.status().as_u16();
-    if status == 401 || status == 403 {
-        return ReachResult {
-            ok: false,
-            detail: "the server answered, but rejected the remote client credential".to_owned(),
-        };
-    }
     if !res.status().is_success() {
         return ReachResult {
             ok: false,

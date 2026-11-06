@@ -8,8 +8,8 @@ use memory_service::env_compat::{Env, env_value};
 
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
-    auth, container, doctor, export, init, install, janitor, journal, maintain, memories,
-    migrate_store, postgres, purge, serve, service, stats, ui,
+    container, doctor, export, init, install, janitor, journal, maintain, memories, migrate_store,
+    postgres, purge, serve, service, stats, ui,
 };
 use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
@@ -33,7 +33,6 @@ pub fn usage() -> Vec<String> {
         "  doctor                    check local service and model configuration",
         "  memories [--namespace <ns>]",
         "                            list memories available to the local access context",
-        "  auth login|logout|status  sign in to a remote server; manage the client credential",
         "  install <harness>         inject local memory hooks into a supported harness",
         "  hook <harness> <event>    native memory context and capture",
         "  maintain                  run the local engine maintenance pass",
@@ -58,12 +57,11 @@ pub fn usage() -> Vec<String> {
 }
 
 const STORE_BOUND: [&str; 6] = ["ui", "janitor", "purge", "journal", "export", "stats"];
-const COMMANDS: [&str; 22] = [
+const COMMANDS: [&str; 21] = [
     "init",
     "container",
     "memories",
     "postgres",
-    "auth",
     "install",
     "hook",
     "maintain",
@@ -195,9 +193,6 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         if command == "doctor" {
             return doctor::run_harness_doctor(sys).await;
         }
-        if command == "auth" {
-            return auth::run_auth(None, &rest, sys).await;
-        }
     }
     if !usage && let Some(line) = pin_driver(&resolved(&sys.cwd, &config_path), &sys.env, &sys.home)
     {
@@ -266,7 +261,6 @@ async fn run_bound(
     sys: &Sys,
 ) -> CommandResult {
     match command {
-        "auth" => auth::run_auth(Some(cfg), rest, sys).await,
         "install" => install::run_install(Some(cfg), rest, sys).await,
         "maintain" => maintain::run_maintain(Some(cfg), rest, sys).await,
         "serve" => {

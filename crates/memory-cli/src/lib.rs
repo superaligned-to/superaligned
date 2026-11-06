@@ -37,10 +37,6 @@ pub async fn run(argv: &[String]) -> i32 {
         )
         .await;
     }
-    // The stdio MCP entry the harness installers write: it forwards JSON-RPC to
-    // the server's /mcp with this machine's hook credential, because a hosted
-    // install's MCP endpoint is bearer-only and a harness config must not carry
-    // a token.
     if argv.len() == 1 && argv[0] == "mcp-bridge" {
         let mut stderr = std::io::stderr().lock();
         return mcp_bridge::run(

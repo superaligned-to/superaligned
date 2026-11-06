@@ -26,7 +26,6 @@ use memory_service::llm::{
 use memory_service::llm::{claude, opencode};
 use url::Url;
 
-use crate::harness::credential::{AccessRequest, AccessResolution, resolve_access};
 use crate::harness::settings::{parse_settings, settings_path};
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -48,7 +47,6 @@ pub struct HarnessProbe<F> {
     pub handshake: Handshake,
     pub fetch: F,
     pub timeout_ms: u64,
-    pub resolve: Option<AccessResolution>,
 }
 
 pub fn real_harness_probe(
@@ -65,7 +63,6 @@ pub fn real_harness_probe(
         handshake: Box::new(live_handshake),
         fetch,
         timeout_ms: 5000,
-        resolve: None,
     })
 }
 
@@ -99,7 +96,6 @@ impl Default for DoctorOpts {
 async fn probe_get<F: ProbeFetch>(
     deps: &HarnessProbe<F>,
     url: &str,
-    headers: &[(String, String)],
     method: Option<&str>,
 ) -> ProbeOutcome {
     probe_once(
@@ -107,7 +103,7 @@ async fn probe_get<F: ProbeFetch>(
         url,
         &ProbeRequest {
             method: method.map(str::to_owned),
-            headers: headers.to_vec(),
+            headers: Vec::new(),
             body: None,
         },
         deps.timeout_ms,
@@ -179,12 +175,7 @@ async fn check_bridge<F: ProbeFetch>(
 ) -> bool {
     let isolated_env = selected.then(|| {
         let mut env = deps.env.clone();
-        for key in [
-            "MEMORY_URL",
-            "MEMORY_TOKEN",
-            "MEMORY_CLIENT_ID",
-            "MEMORY_NAMESPACE",
-        ] {
+        for key in ["MEMORY_URL", "MEMORY_NAMESPACE"] {
             env.remove(key);
         }
         env
@@ -208,49 +199,7 @@ async fn check_bridge<F: ProbeFetch>(
         }
     };
 
-    let local_no_auth = match Url::parse(&base).and_then(|u| u.join("/auth/status")) {
-        Ok(status_url) => match probe_get(deps, status_url.as_str(), &[], None).await {
-            ProbeOutcome::Answered(response) if response.ok => {
-                response
-                    .json
-                    .as_ref()
-                    .and_then(|body| body.as_ref().ok())
-                    .and_then(|body| body.get("mode"))
-                    .and_then(JsonValue::as_str)
-                    == Some("none")
-            }
-            _ => false,
-        },
-        Err(_) => false,
-    };
-    let headers: Vec<(String, String)> = if local_no_auth {
-        Vec::new()
-    } else {
-        let resolution = match &deps.resolve {
-            Some(r) => r.clone(),
-            None => {
-                resolve_access(&AccessRequest {
-                    url: base.clone(),
-                    client_id: settings.client_id.clone(),
-                    legacy_token: settings.token.clone(),
-                    settings_file: configured.to_owned(),
-                    timeout_ms: None,
-                    now_ms: None,
-                })
-                .await
-            }
-        };
-        match resolution {
-            AccessResolution::Refused { message, .. } => {
-                err.push(format!("bridge credential: {message}"));
-                return true;
-            }
-            AccessResolution::Token(t) => vec![("authorization".to_owned(), format!("Bearer {t}"))],
-            AccessResolution::None => Vec::new(),
-        }
-    };
-
-    let res = match probe_get(deps, &probe, &headers, None).await {
+    let res = match probe_get(deps, &probe, None).await {
         ProbeOutcome::Unreachable(m) => {
             err.push(format!("bridge reachability: {m}"));
             return true;
@@ -261,12 +210,12 @@ async fn check_bridge<F: ProbeFetch>(
         let reachable = namespaces_of(&res);
         if reachable.contains(&settings.namespace) {
             out.push(format!(
-                "bridge reachability: {probe} answered {}; the bridge's credential reaches namespace {}",
+                "bridge reachability: {probe} answered {}; the bridge reaches namespace {}",
                 res.status, settings.namespace
             ));
         } else {
             err.push(format!(
-                "bridge reachability: {probe} answered {}, but the bridge's credential does not reach namespace {} - it reaches {}, so every observation it posts is refused",
+                "bridge reachability: {probe} answered {}, but the bridge does not reach namespace {} - it reaches {}, so every observation it posts is refused",
                 res.status,
                 settings.namespace,
                 if reachable.is_empty() { "no configured namespace".to_owned() } else { reachable.join(", ") }
@@ -289,7 +238,7 @@ async fn check_bridge<F: ProbeFetch>(
         .query_pairs_mut()
         .append_pair("namespace", &settings.namespace);
     let memories = listing.to_string();
-    let listing_response = match probe_get(deps, &memories, &headers, Some("GET")).await {
+    let listing_response = match probe_get(deps, &memories, Some("GET")).await {
         ProbeOutcome::Unreachable(message) => {
             err.push(format!("bridge memories: {message}"));
             return true;

@@ -76,15 +76,13 @@ fn selected_env(env: &Env, selected: Option<&str>) -> Env {
             child.insert(key.to_owned(), value.clone());
         }
     }
-    // Explicit profiles isolate URL and namespace; remote auth comes from that profile.
+    // Explicit profiles isolate URL and namespace.
     if let Some(path) = selected {
         child.insert("MEMORY_HARNESS_CONFIG".to_owned(), path.to_owned());
     } else {
         for key in [
             "MEMORY_HARNESS_CONFIG",
             "MEMORY_URL",
-            "MEMORY_TOKEN",
-            "MEMORY_CLIENT_ID",
             "MEMORY_NAMESPACE",
             "MEMORY_TIMEOUT_MS",
         ] {
@@ -338,7 +336,7 @@ pub(super) async fn execute(
     process.args = vec!["aclp".to_owned(), "serve".to_owned()];
     process.kill_timeout = grace;
     process.max_stderr_bytes = 4096;
-    // Recall uses the work budget for credentials and HTTP requests, not its
+    // Recall uses the work budget for HTTP requests, not its
     // smaller child-cleanup allowance. Forwarding remains best effort and can
     // still be in progress after a provider resolve has completed.
     let provider_budget = if action.recall {
@@ -621,15 +619,10 @@ mod tests {
     }
 
     #[test]
-    fn selected_settings_isolate_ambient_credentials_and_namespace() {
+    fn selected_settings_isolate_the_ambient_url_and_namespace() {
         let mut env = Env::new();
-        for name in [
-            "MEMORY_URL",
-            "MEMORY_TOKEN",
-            "MEMORY_CLIENT_ID",
-            "MEMORY_NAMESPACE",
-        ] {
-            env.insert(name.to_owned(), "ambient-secret".to_owned());
+        for name in ["MEMORY_URL", "MEMORY_NAMESPACE"] {
+            env.insert(name.to_owned(), "ambient".to_owned());
         }
         env.insert("HOME".to_owned(), "/tmp/home".to_owned());
         let selected = selected_env(&env, Some("/tmp/selected/harness.json"));
@@ -638,15 +631,13 @@ mod tests {
             Some("/tmp/selected/harness.json")
         );
         assert_eq!(selected.get("HOME").map(String::as_str), Some("/tmp/home"));
-        assert!(!selected.contains_key("MEMORY_TOKEN"));
+        assert!(!selected.contains_key("MEMORY_URL"));
         assert!(!selected.contains_key("MEMORY_NAMESPACE"));
         let settings = crate::harness::settings::parse_settings(
             &selected,
-            Some(r#"{"url":"http://localhost:8787","namespace":"selected","clientId":"profile"}"#),
+            Some(r#"{"url":"http://localhost:8787","namespace":"selected"}"#),
         );
         assert_eq!(settings.namespace, "selected");
-        assert_eq!(settings.client_id.as_deref(), Some("profile"));
-        assert_eq!(settings.token, None);
     }
 
     #[test]

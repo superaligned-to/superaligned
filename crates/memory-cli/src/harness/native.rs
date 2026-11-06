@@ -1116,7 +1116,6 @@ mod coexistence_tests {
         );
         assert!(!home.0.join(".cursor/hooks.json").exists());
         assert!(!home.0.join(".config/devin/config.json").exists());
-        assert!(!home.0.join(".memory/harness-credential.json").exists());
     }
 
     #[test]

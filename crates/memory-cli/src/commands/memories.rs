@@ -3,7 +3,6 @@ use memory_service::doctor::{ProbeOutcome, ProbeRequest, ReqwestProbeFetch, erro
 use memory_service::env_compat::Env;
 use url::Url;
 
-use crate::harness::credential::{AccessRequest, AccessResolution, resolve_access};
 use crate::harness::settings::{parse_settings, settings_path};
 use crate::result::{CommandResult, fail, ok};
 use crate::sys::Sys;
@@ -66,20 +65,6 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
             )]);
         }
     };
-    let resolution = resolve_access(&AccessRequest {
-        url: base,
-        client_id: settings.client_id.clone(),
-        legacy_token: settings.token.clone(),
-        settings_file: configured,
-        timeout_ms: None,
-        now_ms: None,
-    })
-    .await;
-    let headers = match resolution {
-        AccessResolution::Refused { message, .. } => return fail(vec![message]),
-        AccessResolution::Token(t) => vec![("authorization".to_owned(), format!("Bearer {t}"))],
-        AccessResolution::None => Vec::new(),
-    };
     let mut target = target;
     {
         let mut q = target.query_pairs_mut();
@@ -107,7 +92,7 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
         target.as_str(),
         &ProbeRequest {
             method: None,
-            headers,
+            headers: Vec::new(),
             body: None,
         },
         5000,
@@ -120,7 +105,7 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
     if !res.ok {
         let detail = error_of(&res);
         return fail(vec![format!(
-            "{target} refused the hook's credential (HTTP {}){}",
+            "{target} refused the listing (HTTP {}){}",
             res.status,
             detail.map_or_else(String::new, |d| format!(" - {d}"))
         )]);
@@ -241,7 +226,7 @@ mod tests {
         let denied = serve(|_| (403, r#"{"error":"no owner"}"#.to_owned())).await;
         let h = home_with(Some(&denied.url)).to_string_lossy().into_owned();
         let r = run_with(&[], &h, &Env::new()).await;
-        assert!(r.err[0].contains("refused the hook's credential (HTTP 403) - no owner"));
+        assert!(r.err[0].contains("refused the listing (HTTP 403) - no owner"));
         let empty = serve(|_| (200, r#"{"namespaces":["team"],"memories":[]}"#.to_owned())).await;
         let h = home_with(Some(&empty.url)).to_string_lossy().into_owned();
         let r = run_with(&[], &h, &Env::new()).await;

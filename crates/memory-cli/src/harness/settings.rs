@@ -3,17 +3,13 @@ use std::fs;
 use memory_core::js_json::JsonValue;
 use memory_service::env_compat::{Env, env_value};
 
-use super::plan::{path_dirname, path_join};
+use super::plan::path_join;
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 8000;
-pub const CREDENTIAL_FILE_NAME: &str = "harness-credential.json";
-pub const CREDENTIAL_ERROR_FILE_NAME: &str = "harness-error.json";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HarnessSettings {
     pub url: Option<String>,
-    pub token: Option<String>,
-    pub client_id: Option<String>,
     pub namespace: String,
     pub timeout_ms: u64,
 }
@@ -56,10 +52,6 @@ pub fn parse_settings_with(env: &Env, raw: Option<&str>) -> HarnessSettings {
     };
     HarnessSettings {
         url: env_value(env, "MEMORY_URL").or_else(|| str_of(&file, "url")),
-        token: env_value(env, "MEMORY_TOKEN").or_else(|| str_of(&file, "token")),
-        client_id: env_value(env, "MEMORY_CLIENT_ID")
-            .or_else(|| str_of(&file, "clientId"))
-            .filter(|id| !id.is_empty()),
         namespace: env_value(env, "MEMORY_NAMESPACE")
             .or_else(|| str_of(&file, "namespace"))
             .unwrap_or_else(|| "default".to_owned()),
@@ -76,18 +68,4 @@ pub fn read_settings(env: &Env, home: &str) -> HarnessSettings {
         .ok()
         .map(|b| String::from_utf8_lossy(&b).into_owned());
     parse_settings_with(env, raw.as_deref())
-}
-
-pub fn credential_path(env: &Env, home: &str) -> String {
-    path_join(&[
-        &path_dirname(&settings_path(env, home)),
-        CREDENTIAL_FILE_NAME,
-    ])
-}
-
-pub fn error_path(env: &Env, home: &str) -> String {
-    path_join(&[
-        &path_dirname(&settings_path(env, home)),
-        CREDENTIAL_ERROR_FILE_NAME,
-    ])
 }

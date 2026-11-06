@@ -100,7 +100,6 @@ fn probe(files: BTreeMap<String, String>, answer: Answer) -> HarnessProbe<Fake> 
         handshake: Box::new(|_| Ok(12)),
         fetch: Fake(answer),
         timeout_ms: 1000,
-        resolve: Some(AccessResolution::Token("stub-access".to_owned())),
     }
 }
 
@@ -147,7 +146,7 @@ fn installed_files() -> BTreeMap<String, String> {
     install_into(&mut m, "claude-code");
     m.insert(
         format!("{HOME}/.memory/harness.json"),
-        r#"{"version":2,"url":"http://127.0.0.1:8081","namespace":"default","clientId":"memory-cli"}"#.to_owned(),
+        r#"{"version":2,"url":"http://127.0.0.1:8081","namespace":"default"}"#.to_owned(),
     );
     m
 }
@@ -186,7 +185,7 @@ async fn a_healthy_run_reports_provider_tiers_rate_and_harness() {
         text.contains("embeddings: disabled — recall falls back to lexical search alone"),
         "{text}"
     );
-    assert!(text.contains("bridge reachability: http://127.0.0.1:8081/v1/namespaces answered 200; the bridge's credential reaches namespace default"), "{text}");
+    assert!(text.contains("bridge reachability: http://127.0.0.1:8081/v1/namespaces answered 200; the bridge reaches namespace default"), "{text}");
     assert!(text.contains("bridge memories: http://127.0.0.1:8081/v1/memories?namespace=default answered 200 for namespace default"), "{text}");
 }
 
@@ -320,7 +319,7 @@ async fn unrelated_native_configuration_is_not_an_installation() {
 }
 
 #[tokio::test]
-async fn native_doctor_probes_selected_settings_not_the_default_account() {
+async fn native_doctor_probes_selected_settings_not_the_default_profile() {
     let selected = "/accounts/work.json";
     let plan = crate::harness::plan::plan_for_env(
         &InstallOpts {
@@ -352,13 +351,7 @@ async fn native_doctor_probes_selected_settings_not_the_default_account() {
     let answer: Answer = Arc::new(|url| {
         assert!(url.starts_with("http://selected:8081/"), "{url}");
         assert!(!url.contains("wrong-account"), "{url}");
-        if url.ends_with("/auth/status") {
-            json(
-                true,
-                200,
-                r#"{"mode":"oauth","exposed":false,"publicUrl":null}"#,
-            )
-        } else if url.contains("/v1/namespaces") {
+        if url.contains("/v1/namespaces") {
             json(true, 200, r#"["default"]"#)
         } else {
             json(true, 200, r#"{"memories":[]}"#)
@@ -370,11 +363,6 @@ async fn native_doctor_probes_selected_settings_not_the_default_account() {
             "MEMORY_URL".to_owned(),
             "http://ambient-wrong:8081".to_owned(),
         ),
-        ("MEMORY_TOKEN".to_owned(), "wrong-account-token".to_owned()),
-        (
-            "MEMORY_CLIENT_ID".to_owned(),
-            "wrong-account-client".to_owned(),
-        ),
         (
             "MEMORY_NAMESPACE".to_owned(),
             "wrong-account-namespace".to_owned(),
@@ -385,18 +373,12 @@ async fn native_doctor_probes_selected_settings_not_the_default_account() {
 }
 
 #[tokio::test]
-async fn native_local_no_login_does_not_require_cached_credentials() {
+async fn native_doctor_ignores_the_ambient_namespace() {
     let mut files = BTreeMap::new();
     install_into(&mut files, "cursor");
     let answer: Answer = Arc::new(|url| {
         assert!(url.starts_with("http://127.0.0.1:8081/"), "{url}");
-        if url.ends_with("/auth/status") {
-            json(
-                true,
-                200,
-                r#"{"mode":"none","exposed":false,"publicUrl":null}"#,
-            )
-        } else if url.contains("/v1/namespaces") {
+        if url.contains("/v1/namespaces") {
             json(true, 200, r#"["default"]"#)
         } else {
             assert!(url.contains("namespace=default"), "{url}");
@@ -405,19 +387,10 @@ async fn native_local_no_login_does_not_require_cached_credentials() {
         }
     });
     let mut deps = probe(files, answer);
-    deps.env = Env::from([
-        ("MEMORY_TOKEN".to_owned(), "ambient-wrong-token".to_owned()),
-        (
-            "MEMORY_CLIENT_ID".to_owned(),
-            "ambient-wrong-client".to_owned(),
-        ),
-        (
-            "MEMORY_NAMESPACE".to_owned(),
-            "ambient-wrong-namespace".to_owned(),
-        ),
-    ]);
-    // The server confirms local no-auth before credential resolution; no cached
-    // credential is required for this probe.
+    deps.env = Env::from([(
+        "MEMORY_NAMESPACE".to_owned(),
+        "ambient-wrong-namespace".to_owned(),
+    )]);
     let result = run_harness_doctor_with(&deps).await;
     assert_eq!(result.exit_code, 0, "{:?}", result.err);
 }
@@ -477,7 +450,7 @@ async fn a_hermes_or_openclaw_only_install_reaches_the_bridge_checks() {
         install_into(&mut files, harness);
         files.insert(
             format!("{HOME}/.memory/harness.json"),
-            r#"{"version":2,"url":"http://127.0.0.1:8081","namespace":"default","clientId":"memory-cli"}"#.to_owned(),
+            r#"{"version":2,"url":"http://127.0.0.1:8081","namespace":"default"}"#.to_owned(),
         );
         let r = run_harness_doctor_with(&probe(files.clone(), ok_answer())).await;
         assert_eq!(r.exit_code, 0, "{harness}: {:?}", r.err);
@@ -650,18 +623,6 @@ async fn an_unreachable_namespace_is_a_failure() {
     let r = run_harness_doctor_with(&probe(installed_files(), answer)).await;
     assert_eq!(r.exit_code, 1);
     assert!(r.err[0].contains("does not reach namespace default - it reaches other, so every observation it posts is refused"), "{:?}", r.err);
-}
-
-#[tokio::test]
-async fn a_refused_credential_stops_before_the_probe() {
-    let mut h = probe(installed_files(), ok_answer());
-    h.resolve = Some(AccessResolution::Refused {
-        code: "x".to_owned(),
-        message: "gone".to_owned(),
-        first_time: true,
-    });
-    let r = run_harness_doctor_with(&h).await;
-    assert_eq!(r.err, vec!["bridge credential: gone".to_owned()]);
 }
 
 #[tokio::test]

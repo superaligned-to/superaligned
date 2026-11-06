@@ -1,4 +1,3 @@
-pub mod auth;
 pub mod container;
 pub mod doctor;
 pub mod embedding_catalog;

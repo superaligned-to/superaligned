@@ -1,7 +1,6 @@
 #![allow(clippy::expect_used)]
 
 use std::convert::Infallible;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
 use std::sync::{Arc, Mutex};
@@ -31,20 +30,12 @@ async fn recall_past_half_the_deadline_keeps_context_and_original_prompt_observa
     // A 3000ms hook reserves at most 200ms, leaving ~2800ms for work and
     // ~1200ms of startup/scheduling headroom beyond the delayed response.
     // Assert output and callback order, not a narrow elapsed-time measurement.
-    assert_deadline_work(3000, Duration::from_millis(1600), false).await;
+    assert_deadline_work(3000, Duration::from_millis(1600)).await;
 }
 
-#[tokio::test]
-async fn auth_http_uses_work_not_the_cleanup_budget() {
-    // A 1000ms real OAuth renewal exceeds the new 200ms cleanup reserve,
-    // while retaining ~1000ms of the SDK's fixed 2000ms initialize allowance.
-    // The delayed-recall regression separately rejects the old half budget.
-    assert_deadline_work(3000, Duration::from_millis(1000), true).await;
-}
-
-async fn assert_deadline_work(timeout_ms: u64, delay: Duration, renew: bool) {
-    let fixture = Fixture::start(delay, renew).await;
-    let output = run_hook(&fixture.url, timeout_ms, renew).await;
+async fn assert_deadline_work(timeout_ms: u64, delay: Duration) {
+    let fixture = Fixture::start(delay).await;
+    let output = run_hook(&fixture.url, timeout_ms).await;
     assert!(
         output.status.success(),
         "native hook failed: {}",
@@ -88,15 +79,12 @@ async fn assert_deadline_work(timeout_ms: u64, delay: Duration, renew: bool) {
         "prompt observation must not wait for recall completion"
     );
     assert!(recall < fetch, "memory fetch must follow recall resolution");
-    if renew {
-        assert_eq!(&trace[..2], ["auth-request", "auth-response"]);
-    }
 }
 
 #[tokio::test]
 async fn stalled_recall_fails_open_without_waiting_for_the_http_response() {
-    let fixture = Fixture::start(Duration::from_secs(10), false).await;
-    let output = run_hook(&fixture.url, 3000, false).await;
+    let fixture = Fixture::start(Duration::from_secs(10)).await;
+    let output = run_hook(&fixture.url, 3000).await;
     assert!(output.status.success(), "native hook must fail open");
     let rendered: Value =
         serde_json::from_slice(&output.stdout).expect("decode the fail-open native hook response");
@@ -131,7 +119,7 @@ fn cli_binary() -> PathBuf {
     binary
 }
 
-async fn run_hook(url: &str, timeout_ms: u64, renew: bool) -> Output {
+async fn run_hook(url: &str, timeout_ms: u64) -> Output {
     let dir = temp_dir("nm-native-deadline-");
     let settings = dir.path().join("harness.json");
     std::fs::write(
@@ -139,30 +127,11 @@ async fn run_hook(url: &str, timeout_ms: u64, renew: bool) -> Output {
         serde_json::to_vec(&json!({
             "url": url,
             "namespace": NAMESPACE,
-            "clientId": "synthetic-native-client",
             "timeoutMs": 8000
         }))
         .expect("serialize private native hook settings"),
     )
     .expect("write private native hook settings");
-    // The expired credential exercises real SDK renewal; all traffic remains
-    // confined to this loopback fixture.
-    let credential = dir.path().join("harness-credential.json");
-    std::fs::write(
-        &credential,
-        serde_json::to_vec(&json!({
-            "version": 2,
-            "server": url,
-            "clientId": "synthetic-native-client",
-            "refreshToken": "synthetic-refresh-token",
-            "accessToken": "synthetic-access-token",
-            "accessExpiresAtMs": if renew { 1 } else { 4_102_444_800_000_u64 }
-        }))
-        .expect("serialize the synthetic fixture credential"),
-    )
-    .expect("write the synthetic fixture credential");
-    std::fs::set_permissions(&credential, std::fs::Permissions::from_mode(0o600))
-        .expect("make the synthetic fixture credential private");
     let mut child = Command::new(cli_binary())
         .args(["hook", "omp", "prompt", "--settings-file"])
         .arg(&settings)
@@ -207,7 +176,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn start(delay: Duration, renew: bool) -> Self {
+    async fn start(delay: Duration) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
             .expect("bind the private deadline MCP fixture");
@@ -219,7 +188,6 @@ impl Fixture {
             trace: Arc::clone(&trace),
             observation: Notify::new(),
             delay,
-            renew,
         });
         let task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
@@ -305,7 +273,6 @@ struct FixtureState {
     trace: Arc<Mutex<Vec<&'static str>>>,
     observation: Notify,
     delay: Duration,
-    renew: bool,
 }
 async fn respond(
     request: Request<Incoming>,
@@ -318,48 +285,7 @@ async fn respond(
             .expect("record fixture callback order")
             .push(event)
     };
-    if request.uri().path() == "/oauth/token" {
-        assert!(
-            state.renew,
-            "only the auth regression may renew a credential"
-        );
-        let bytes = request
-            .into_body()
-            .collect()
-            .await
-            .expect("read the synthetic OAuth renewal body")
-            .to_bytes();
-        let fields: std::collections::BTreeMap<_, _> = form_urlencoded::parse(&bytes).collect();
-        assert_eq!(fields.len(), 3);
-        assert_eq!(
-            fields.get("grant_type").map(|v| v.as_ref()),
-            Some("refresh_token")
-        );
-        assert_eq!(
-            fields.get("refresh_token").map(|v| v.as_ref()),
-            Some("synthetic-refresh-token")
-        );
-        assert_eq!(
-            fields.get("client_id").map(|v| v.as_ref()),
-            Some("synthetic-native-client")
-        );
-        mark("auth-request");
-        tokio::time::sleep(state.delay).await;
-        mark("auth-response");
-        return Ok(json_response(json!({
-            "access_token": "synthetic-access-token",
-            "token_type": "Bearer",
-            "expires_in": 3600
-        })));
-    }
     assert_eq!(request.uri().path(), "/mcp");
-    assert_eq!(
-        request
-            .headers()
-            .get("authorization")
-            .and_then(|value| value.to_str().ok()),
-        Some("Bearer synthetic-access-token")
-    );
     let bytes = request
         .into_body()
         .collect()
@@ -381,9 +307,7 @@ async fn respond(
         }
         Some("recall_run") => {
             mark("recall-request");
-            if !state.renew {
-                tokio::time::sleep(state.delay).await;
-            }
+            tokio::time::sleep(state.delay).await;
             // Require observation to reach the independent HTTP handler while
             // recall is in flight. No assumption about request arrival order.
             state.observation.notified().await;

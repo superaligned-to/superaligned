@@ -104,10 +104,7 @@ async fn gone(up: &Upstream, ids: &[String]) -> Option<HashSet<String>> {
             "ids",
             JsonValue::Array(chunk.iter().map(|i| text(i)).collect()),
         )]);
-        match up
-            .call_tool("memory_get_many", args, None, up.timeout())
-            .await
-        {
+        match up.call_tool("memory_get_many", args, up.timeout()).await {
             Ok(t) => out.extend(missing(&t)),
             Err(f) => {
                 up.log(format!("aclp: changes: {}", f.message));

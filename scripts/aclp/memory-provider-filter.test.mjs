@@ -99,11 +99,10 @@ for (const host of ["cursor"]) {
   test(`${host}: unavailable native settings never fall through to another account`, (t) => {
     const f = fixture(t, host);
     f.install();
-    // Neither selected settings nor credentials exist. The installed native
+    // No selected settings exist. The installed native
     // account selection, not current network/settings availability, owns capture.
     assert.deepEqual(f.run(), [f.foreign]);
-    f.save(f.settings, { url: "https://offline.invalid", token: "must-not-be-read", namespace: "other" });
-    f.env.MEMORY_TOKEN = "ambient-secret";
+    f.save(f.settings, { url: "https://offline.invalid", namespace: "other" });
     f.env.MEMORY_NAMESPACE = "ambient-namespace";
     assert.deepEqual(f.run(), [f.foreign]);
   });

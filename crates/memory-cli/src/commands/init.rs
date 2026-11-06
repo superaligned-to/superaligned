@@ -640,7 +640,7 @@ async fn auto_start(target: &str, login: Option<LoginStatus>, sys: &Sys) -> Comm
     daemon
 }
 
-fn offer_local_hooks(a: &InitAnswers, config_path: &str) -> Ask<()> {
+fn offer_local_hooks(config_path: &str) -> Ask<()> {
     if !confirm("Wire up agents on this machine now?", true)? {
         note(
             &format!("memory install <harness> --config {config_path}"),
@@ -664,14 +664,7 @@ fn offer_local_hooks(a: &InitAnswers, config_path: &str) -> Ask<()> {
         .filter_map(|l| harness_of(l))
         .map(|h| format!("memory install {h} --config {config_path}"))
         .collect();
-    note(
-        &format!(
-            "{}\n\ninstall signs in (or writes no credential at all when {} serves without authentication).",
-            cmds.join("\n"),
-            a.listen_address
-        ),
-        "Wire up the agents you chose",
-    );
+    note(&cmds.join("\n"), "Wire up the agents you chose");
     Ok(())
 }
 
@@ -751,7 +744,7 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
         note(&body, &title);
     }
     copy_existing_files(&answers, target, sys).await?;
-    offer_local_hooks(&answers, target)?;
+    offer_local_hooks(target)?;
     if !quick_setup {
         manual_next_steps();
         println!("Server setup complete.");

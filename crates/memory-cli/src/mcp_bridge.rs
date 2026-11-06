@@ -7,9 +7,8 @@ use memory_core::js_json::JsonValue;
 use memory_service::env_compat::Env;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
-use crate::harness::credential::{AccessRequest, AccessResolution, resolve_access};
 use crate::harness::http_client;
-use crate::harness::settings::{HarnessSettings, read_settings, settings_path};
+use crate::harness::settings::{HarnessSettings, read_settings};
 
 const PARSE_ERROR: i64 = -32700;
 const INTERNAL: i64 = -32603;
@@ -111,7 +110,6 @@ pub fn with_namespace(rpc: &JsonValue, namespace: &str, capable: &HashSet<String
 
 struct Bridge<W: Write + Send> {
     settings: HarnessSettings,
-    auth: Option<String>,
     client: reqwest::Client,
     capable: Mutex<Option<HashSet<String>>>,
     out: Mutex<W>,
@@ -138,15 +136,12 @@ impl<W: Write + Send> Bridge<W> {
         let Ok(target) = target else {
             return Posted::Failure("Invalid URL".to_owned());
         };
-        let mut req = self
+        let req = self
             .client
             .post(target)
             .timeout(Duration::from_millis(TIMEOUT_MS))
             .header("content-type", "application/json")
             .body(rpc.to_json_string());
-        if let Some(a) = &self.auth {
-            req = req.header("authorization", a);
-        }
         let res = match req.send().await {
             Ok(r) => r,
             Err(e) if e.is_timeout() => {
@@ -242,30 +237,12 @@ where
         let _ = writeln!(stderr, "memory: no harness settings; run `memory install`");
         return 1;
     }
-    let access = resolve_access(&AccessRequest {
-        url: settings.url.clone().unwrap_or_default(),
-        client_id: settings.client_id.clone(),
-        legacy_token: settings.token.clone(),
-        settings_file: settings_path(env, home),
-        timeout_ms: Some(settings.timeout_ms),
-        now_ms: None,
-    })
-    .await;
-    let auth = match access {
-        AccessResolution::Refused { message, .. } => {
-            let _ = writeln!(stderr, "memory: {message}");
-            return 1;
-        }
-        AccessResolution::Token(t) => Some(format!("Bearer {t}")),
-        AccessResolution::None => None,
-    };
     let Some(client) = http_client() else {
         let _ = writeln!(stderr, "memory: the bridge could not start");
         return 1;
     };
     let bridge = Arc::new(Bridge {
         settings,
-        auth,
         client,
         capable: Mutex::new(None),
         out: Mutex::new(stdout),
