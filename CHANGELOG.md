@@ -42,10 +42,6 @@ The OSS repository is currently private.
   Effect schemas and tagged failures validate API boundaries; TanStack Query,
   XState, TanStack Form and thin file routes own their respective lifecycles.
   The full 2D/3D graph and recall dashboard belongs to EE.
-- Generic OAuth device authorization and Bearer tokens remain optional remote
-  client authentication for connecting to an operator-secured service. OSS
-  loopback access requires no login; hosted OAuth server and Google sign-in are
-  EE responsibilities.
 - The OSS repository is private and has no tagged binary releases. Build from
   this private checkout using the source commands in `README.md`.
 - Rewrote the README around the current CLI, storage choices and local graph.
@@ -65,8 +61,6 @@ The OSS repository is currently private.
   embedded NUL, and UTF-8 is decoded after row bytes are joined.
 - HTTP and MCP capture honor persisted personal projects as well as projects
   declared in the configuration file, without requiring local login.
-- Doctor checks the server's authentication mode before looking for cached
-  credentials, including installations with a selected native-agent profile.
 - Observation extraction no longer expands the shared HTTP/MCP dispatch future
   enough to overflow a default Tokio worker stack.
 - Personal settings upgrades discard retired hosted policy fields while
@@ -74,6 +68,12 @@ The OSS repository is currently private.
 
 ### Removed
 
+- All authentication: `memory auth login|logout|status`, the stored harness
+  credential and its renewal, bearer forwarding from the MCP and ACLP bridges,
+  the ACLP auth profile, `GET /auth/status`, and the `tokenStorePath` and
+  `publicUrl` configuration keys with `MEMORY_TOKEN_STORE`, `MEMORY_TOKEN`,
+  `MEMORY_CLIENT_ID` and `MEMORY_PUBLIC_URL`. OSS is local and loopback-only;
+  existing configs that still carry the two keys load and drop them.
 - Retired logo assets and README branding imagery.
 - Long-form docs, architecture notes, research records, screenshots and demo
   media. The README is a short entry point; full documentation moves to the
