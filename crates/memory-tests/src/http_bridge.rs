@@ -4,7 +4,7 @@ use std::sync::Arc;
 use memory_core::js_json::JsonValue;
 use memory_core::pagination::{PageRequest, paginate};
 use memory_server::seam::ServiceCode;
-use memory_server::transport::{ParsedUrl, guard_policy_for, is_exposed};
+use memory_server::transport::{ParsedUrl, guard_policy_for};
 use memory_server::{Backend, Call, Fail, Fut, McpCall, Out, Server, ServerCfg};
 use memory_service::config::parse_config;
 use memory_service::env_compat::Env;
@@ -167,7 +167,6 @@ pub fn server_cfg(doc: &Value) -> ServerCfg {
         policy: guard_policy_for(&cfg),
         ui_origins: cfg.ui_origins.clone(),
         ui_dir: None,
-        exposed: is_exposed(&cfg.listen_address, false),
         read_namespaces: vec!["team".to_owned()],
         write_namespace: "team".to_owned(),
     }

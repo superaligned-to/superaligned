@@ -10,8 +10,7 @@ pub enum RouteClass {
 
 #[must_use]
 pub fn classify_request(method: &str, pathname: &str) -> RouteClass {
-    if pathname == "/auth/status"
-        || pathname == "/v1"
+    if pathname == "/v1"
         || pathname.starts_with("/v1/")
         || pathname == "/mcp"
         || pathname.starts_with("/mcp/")
@@ -333,10 +332,6 @@ mod tests {
         assert_eq!(url.pathname, "/v1/write");
         assert_eq!(url.get("namespace"), Some("alpha"));
         assert_eq!(classify_request("POST", "/mcp"), RouteClass::Protected);
-        assert_eq!(
-            classify_request("GET", "/auth/status"),
-            RouteClass::Protected
-        );
         assert_eq!(classify_request("GET", "/"), RouteClass::Static);
     }
 }

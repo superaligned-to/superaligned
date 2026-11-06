@@ -22,7 +22,6 @@ pub struct ServerCfg {
     pub ui_dir: Option<PathBuf>,
     pub read_namespaces: Vec<String>,
     pub write_namespace: String,
-    pub exposed: bool,
 }
 
 pub struct Server {
@@ -31,7 +30,6 @@ pub struct Server {
     allowed: Vec<String>,
     read_namespaces: Vec<String>,
     write_namespace: String,
-    exposed: bool,
     ui: Option<StaticUi>,
 }
 
@@ -78,13 +76,6 @@ fn removed_policy_field(url: &ParsedUrl, body: &JsonValue, rpc: bool) -> Option<
         }
     }
     None
-}
-fn local_auth_status(exposed: bool) -> JsonValue {
-    JsonValue::Object(vec![
-        ("mode".to_owned(), JsonValue::String("none".to_owned())),
-        ("exposed".to_owned(), JsonValue::Bool(exposed)),
-        ("publicUrl".to_owned(), JsonValue::Null),
-    ])
 }
 fn refuse(rpc: bool, body: &JsonValue, status: u16, msg: &str) -> Reply {
     if !rpc {
@@ -174,7 +165,6 @@ impl Server {
             allowed: cfg.ui_origins,
             read_namespaces: cfg.read_namespaces,
             write_namespace: cfg.write_namespace,
-            exposed: cfg.exposed,
             ui,
         })
     }
@@ -303,9 +293,6 @@ impl Server {
                 &format!("{name} is not a supported request field"),
             ));
         }
-        if key == "GET /auth/status" {
-            return Ok(Reply::json(200, &local_auth_status(self.exposed)));
-        }
         let requested = match requested_namespace(url, &body, rpc) {
             Ok(namespace) => namespace,
             Err(error) => return Ok(refuse(rpc, &body, error.status, &error.message)),
@@ -399,22 +386,9 @@ pub fn panic_reply(msg: &str, key: &str) -> Reply {
 }
 #[cfg(test)]
 mod tests {
-    use super::{
-        Head, has_removed_scope_header, local_auth_status, parse_target, removed_policy_field,
-    };
+    use super::{Head, has_removed_scope_header, parse_target, removed_policy_field};
     use memory_core::js_json::JsonValue;
 
-    #[test]
-    fn local_auth_status_reports_actual_exposure_without_hosted_identity() {
-        assert_eq!(
-            local_auth_status(false).to_json_string(),
-            r#"{"mode":"none","exposed":false,"publicUrl":null}"#
-        );
-        assert_eq!(
-            local_auth_status(true).to_json_string(),
-            r#"{"mode":"none","exposed":true,"publicUrl":null}"#
-        );
-    }
     #[test]
     fn rejects_removed_policy_fields_in_query_body_and_mcp_arguments() {
         let empty = JsonValue::Object(Vec::new());

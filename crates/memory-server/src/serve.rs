@@ -242,7 +242,6 @@ mod tests {
                 policy: crate::transport::guard_policy_for(&cfg),
                 ui_origins: Vec::new(),
                 ui_dir: None,
-                exposed: false,
                 read_namespaces: vec!["main".to_owned()],
                 write_namespace: "main".to_owned(),
             },

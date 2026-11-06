@@ -324,7 +324,6 @@ async fn assemble<S: StorageLike + 'static>(
                 ui_dir: opts.ui_dir.clone(),
                 read_namespaces,
                 write_namespace: cfg.default_namespace.clone(),
-                exposed: crate::transport::is_exposed(&cfg.listen_address, opts.container),
             },
         )
         .map_err(fail)?,
