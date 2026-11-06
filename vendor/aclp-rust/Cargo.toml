@@ -11,7 +11,7 @@ readme = "README.md"
 keywords = ["context", "protocol", "json-rpc", "llm", "agent"]
 categories = ["network-programming", "encoding", "api-bindings"]
 publish = false
-include = ["src/**/*.rs", "Cargo.toml", "README.md", "LICENSE", "nevermem-provenance.json"]
+include = ["src/**/*.rs", "Cargo.toml", "README.md", "LICENSE", "memory-provenance.json"]
 
 [features]
 default = []
