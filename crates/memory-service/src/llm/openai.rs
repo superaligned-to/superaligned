@@ -1,0 +1,447 @@
+//! Chat Completions over HTTP, which is the endpoint every OpenAI-compatible
+//! runtime implements: OpenAI itself, Azure's compatible route, together.ai,
+//! Groq, OpenRouter, and the local servers, llama.cpp, vLLM, Ollama, LM Studio,
+//! LocalAI. The Responses API is richer and only OpenAI answers it, so using it
+//! here would rule out every local model this transport exists to reach.
+//!
+//! Ported from `apps/server/src/llm-openai.ts`.
+//!
+//! The request carries a model, messages and nothing else. `response_format`,
+//! `temperature` and the rest are all optional in the spec and inconsistently
+//! implemented, and a local server that rejects an unknown field fails the
+//! whole call. Schema compliance comes from the prompt and the one retry in
+//! the client's `parse_with_schema`, which every transport shares.
+//!
+//! Content reaching this transport is arbitrary conversational text, and the
+//! endpoint is operator-configured. Unlike the Codex path there is no sandbox
+//! to assert, because nothing executes locally; the trust boundary is the URL,
+//! and choosing it is the operator's decision.
+
+use memory_core::js_json::JsonValue;
+use memory_core::js_text::js_trim;
+
+use super::{
+    CompletionResult, CompletionUsage, LlmError, Transport, TransportFuture, TransportRequest,
+};
+
+/// `chatCompletionsUrl`: trim, strip trailing slashes, join the path.
+pub fn chat_completions_url(base_url: &str) -> Result<String, LlmError> {
+    let trimmed = js_trim(base_url).trim_end_matches('/').to_owned();
+    if trimmed.is_empty() {
+        return Err(LlmError::message("llmBaseUrl must not be empty"));
+    }
+    Ok(format!("{trimmed}/chat/completions"))
+}
+
+/// `buildHeaders`: content-type always, authorization when the trimmed key is
+/// non-empty (`""` and `"  "` are omitted entirely, since local servers
+/// usually want no auth).
+#[must_use]
+pub fn build_headers(api_key: Option<&str>) -> Vec<(String, String)> {
+    let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
+    let key = api_key.map(js_trim).unwrap_or("");
+    if !key.is_empty() {
+        headers.push(("authorization".to_owned(), format!("Bearer {key}")));
+    }
+    headers
+}
+
+/// `readContent`: the assistant text, tolerating the two shapes local servers
+/// actually emit — a plain string, and the content-parts array some runtimes
+/// copied from the vision spec.
+pub fn read_content(payload: &JsonValue) -> Result<String, LlmError> {
+    let Some(choices) = payload.get("choices").and_then(JsonValue::as_array) else {
+        return Err(LlmError::message("response carried no choices"));
+    };
+    let Some(first) = choices.first() else {
+        return Err(LlmError::message("response carried no choices"));
+    };
+    let content = first
+        .get("message")
+        .and_then(|message| message.get("content"));
+    if let Some(JsonValue::String(text)) = content {
+        return Ok(text.clone());
+    }
+    if let Some(JsonValue::Array(parts)) = content {
+        let text: String = parts
+            .iter()
+            .map(|part| match part.get("text") {
+                Some(JsonValue::String(text)) => text.clone(),
+                _ => String::new(),
+            })
+            .collect();
+        if !text.is_empty() {
+            return Ok(text);
+        }
+    }
+    Err(LlmError::message("response carried no assistant content"))
+}
+
+/// `readUsage`: `prompt_tokens`/`completion_tokens` when finite; absent or
+/// non-numeric values are not fabricated.
+#[must_use]
+pub fn read_usage(payload: &JsonValue) -> Option<CompletionUsage> {
+    let usage = payload.get("usage")?;
+    if matches!(usage, JsonValue::Null) {
+        return None;
+    }
+    let number = |key: &str| -> Option<f64> {
+        match usage.get(key) {
+            Some(JsonValue::Number(value)) if value.is_finite() => Some(*value),
+            _ => None,
+        }
+    };
+    let input = number("prompt_tokens");
+    let output = number("completion_tokens");
+    if input.is_none() && output.is_none() {
+        return None;
+    }
+    Some(CompletionUsage {
+        input_tokens: input,
+        output_tokens: output,
+    })
+}
+
+/// `describeFailure`: a failing status carries the provider's own message
+/// where there is one; a bare "HTTP 400" sends an operator to the wrong place.
+#[must_use]
+pub fn describe_failure(status: u16, body: &str) -> String {
+    let text = js_trim(body);
+    let detail = if text.is_empty() {
+        String::new()
+    } else {
+        match JsonValue::from_json_str(text) {
+            Ok(JsonValue::Object(_)) => {
+                let parsed = JsonValue::from_json_str(text).unwrap_or(JsonValue::Null);
+                match parsed.get("error") {
+                    Some(JsonValue::String(message)) => message.clone(),
+                    Some(error) => match error.get("message") {
+                        Some(JsonValue::String(message)) => message.clone(),
+                        _ => text.to_owned(),
+                    },
+                    None => text.to_owned(),
+                }
+            }
+            _ => text.to_owned(),
+        }
+    };
+    let trimmed = if detail.chars().count() > 400 {
+        let head: String = detail.chars().take(400).collect();
+        format!("{head}...")
+    } else {
+        detail
+    };
+    if trimmed.is_empty() {
+        format!("HTTP {status}")
+    } else {
+        format!("HTTP {status}: {trimmed}")
+    }
+}
+
+pub struct OpenAiTransportOptions {
+    pub base_url: String,
+    pub api_key: Option<String>,
+    /// The HTTP client; tests substitute a stub (the fixture records the
+    /// request it receives).
+    pub client: reqwest::Client,
+    pub data_dir: Option<std::path::PathBuf>,
+}
+
+/// `createOpenAiTransport`.
+pub struct OpenAiTransport {
+    url: String,
+    headers: Vec<(String, String)>,
+    client: reqwest::Client,
+    data_dir: Option<std::path::PathBuf>,
+}
+
+impl OpenAiTransport {
+    pub fn new(options: OpenAiTransportOptions) -> Result<Self, LlmError> {
+        Ok(Self {
+            url: chat_completions_url(&options.base_url)?,
+            headers: build_headers(options.api_key.as_deref()),
+            client: options.client,
+            data_dir: options.data_dir,
+        })
+    }
+
+    /// The production constructor: the workspace's HTTP client (rustls is the
+    /// installed provider) plus the URL/header derivation above.
+    pub fn connect(base_url: &str, api_key: Option<String>) -> Result<Self, LlmError> {
+        Self::new(OpenAiTransportOptions {
+            base_url: base_url.to_owned(),
+            api_key,
+            client: http_client()?,
+            data_dir: None,
+        })
+    }
+
+    #[must_use]
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The request body, exactly the two fields the call sites rely on.
+    #[must_use]
+    pub fn request_body(request: &TransportRequest) -> JsonValue {
+        JsonValue::Object(vec![
+            ("model".to_owned(), JsonValue::String(request.model.clone())),
+            (
+                "messages".to_owned(),
+                JsonValue::Array(
+                    request
+                        .messages
+                        .iter()
+                        .map(|message| {
+                            JsonValue::Object(vec![
+                                (
+                                    "role".to_owned(),
+                                    JsonValue::String(message.role.as_str().to_owned()),
+                                ),
+                                (
+                                    "content".to_owned(),
+                                    JsonValue::String(message.content.clone()),
+                                ),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+}
+
+impl Transport for OpenAiTransport {
+    fn complete<'a>(
+        &'a self,
+        request: TransportRequest,
+    ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
+        Box::pin(async move { self.complete_inner(request).await })
+    }
+}
+
+impl OpenAiTransport {
+    async fn complete_inner(
+        &self,
+        request: TransportRequest,
+    ) -> Result<CompletionResult, LlmError> {
+        let body = Self::request_body(&request);
+        let body_text = body.to_json_string();
+        let dir = self.data_dir.as_deref();
+        let call = crate::costs::meter::begin_opt(
+            dir,
+            &self.url,
+            crate::costs::AttemptKind::Inference,
+            &body_text,
+        )
+        .await;
+        let mut builder = self
+            .client
+            .post(&self.url)
+            .timeout(std::time::Duration::from_millis(request.timeout_ms))
+            .body(body_text);
+        for (name, value) in &self.headers {
+            builder = builder.header(name, value);
+        }
+        let response = match &request.signal {
+            Some(signal) => {
+                let mut signal = signal.clone();
+                tokio::select! {
+                    result = builder.send() => result,
+                    _ = signal.changed() => {
+                        crate::costs::meter::fail_opt(dir, call).await;
+                        return Err(LlmError::message(format!("{} is unreachable (aborted)", self.url)));
+                    }
+                }
+            }
+            None => builder.send().await,
+        };
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                crate::costs::meter::fail_opt(dir, call).await;
+                let reason = if error.is_timeout() {
+                    "timed out".to_owned()
+                } else if error.is_connect() {
+                    format!("connection failed: {error}")
+                } else {
+                    error.to_string()
+                };
+                return Err(LlmError::message(format!(
+                    "{} is unreachable ({reason})",
+                    self.url
+                )));
+            }
+        };
+        let status = response.status().as_u16();
+        let request_id = response
+            .headers()
+            .get("x-request-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let text = response.text().await;
+        crate::costs::meter::finish_opt(
+            dir,
+            call,
+            status,
+            request_id.as_deref(),
+            text.as_deref().unwrap_or_default(),
+        )
+        .await;
+        if !(200..300).contains(&status) {
+            let body = text.unwrap_or_default();
+            return Err(LlmError::message(format!(
+                "{} refused the call: {}",
+                self.url,
+                describe_failure(status, &body)
+            )));
+        }
+        let text = text.map_err(|error| {
+            LlmError::message(format!("{} returned unparseable JSON: {error}", self.url))
+        })?;
+        let payload = JsonValue::from_json_str(&text).map_err(|error| {
+            LlmError::message(format!("{} returned unparseable JSON: {error}", self.url))
+        })?;
+        let usage = read_usage(&payload);
+        Ok(CompletionResult {
+            content: read_content(&payload)?,
+            usage,
+        })
+    }
+}
+
+/// A client builder with the workspace's pinned TLS provider installed; the
+/// caller decides timeouts per request (they are part of the recorded
+/// contract), so the builder sets none.
+pub fn http_client() -> Result<reqwest::Client, LlmError> {
+    reqwest::Client::builder()
+        .build()
+        .map_err(|error| LlmError::message(format!("could not build an HTTP client: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn object(entries: Vec<(&str, JsonValue)>) -> JsonValue {
+        JsonValue::Object(
+            entries
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn urls_trim_and_join_like_the_recorded_cases() {
+        assert_eq!(
+            chat_completions_url("https://api.openai.com/v1///").ok(),
+            Some("https://api.openai.com/v1/chat/completions".to_owned())
+        );
+        assert_eq!(
+            chat_completions_url("  http://127.0.0.1:11434/v1  ").ok(),
+            Some("http://127.0.0.1:11434/v1/chat/completions".to_owned())
+        );
+        assert_eq!(
+            chat_completions_url("   ").err().map(|error| error.message),
+            Some("llmBaseUrl must not be empty".to_owned())
+        );
+    }
+
+    #[test]
+    fn headers_omit_blank_keys() {
+        assert_eq!(build_headers(None).len(), 1);
+        assert_eq!(build_headers(Some("")).len(), 1);
+        assert_eq!(build_headers(Some("  ")).len(), 1);
+        assert_eq!(
+            build_headers(Some(" sk-test ")),
+            vec![
+                ("content-type".to_owned(), "application/json".to_owned()),
+                ("authorization".to_owned(), "Bearer sk-test".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn content_reads_both_shapes() {
+        let string = object(vec![(
+            "choices",
+            JsonValue::Array(vec![object(vec![(
+                "message",
+                object(vec![("content", JsonValue::String("hello".to_owned()))]),
+            )])]),
+        )]);
+        assert_eq!(read_content(&string).ok(), Some("hello".to_owned()));
+        let parts = object(vec![(
+            "choices",
+            JsonValue::Array(vec![object(vec![(
+                "message",
+                object(vec![(
+                    "content",
+                    JsonValue::Array(vec![
+                        object(vec![("text", JsonValue::String("he".to_owned()))]),
+                        object(vec![("text", JsonValue::String("llo".to_owned()))]),
+                        object(vec![("type", JsonValue::String("image".to_owned()))]),
+                    ]),
+                )]),
+            )])]),
+        )]);
+        assert_eq!(read_content(&parts).ok(), Some("hello".to_owned()));
+        let empty = object(vec![(
+            "choices",
+            JsonValue::Array(vec![object(vec![("message", object(vec![]))])]),
+        )]);
+        assert_eq!(
+            read_content(&empty).err().map(|error| error.message),
+            Some("response carried no assistant content".to_owned())
+        );
+        assert_eq!(
+            read_content(&object(vec![]))
+                .err()
+                .map(|error| error.message),
+            Some("response carried no choices".to_owned())
+        );
+    }
+
+    #[test]
+    fn usage_reads_only_finite_numbers() {
+        let payload = object(vec![(
+            "usage",
+            object(vec![
+                ("prompt_tokens", JsonValue::Number(10.0)),
+                ("completion_tokens", JsonValue::Number(4.0)),
+            ]),
+        )]);
+        assert_eq!(
+            read_usage(&payload),
+            Some(CompletionUsage {
+                input_tokens: Some(10.0),
+                output_tokens: Some(4.0)
+            })
+        );
+        assert_eq!(read_usage(&object(vec![])), None);
+        let partial = object(vec![(
+            "usage",
+            object(vec![("prompt_tokens", JsonValue::String("10".to_owned()))]),
+        )]);
+        assert_eq!(read_usage(&partial), None);
+    }
+
+    #[test]
+    fn failure_descriptions_are_the_recorded_strings() {
+        assert_eq!(
+            describe_failure(400, r#"{"error":{"message":"unknown model"}}"#),
+            "HTTP 400: unknown model"
+        );
+        assert_eq!(
+            describe_failure(401, r#"{"error":"bad key"}"#),
+            "HTTP 401: bad key"
+        );
+        assert_eq!(describe_failure(500, "boom"), "HTTP 500: boom");
+        assert_eq!(describe_failure(503, ""), "HTTP 503");
+        let long = "x".repeat(500);
+        let described = describe_failure(400, &long);
+        assert_eq!(described.chars().count(), "HTTP 400: ".len() + 400 + 3);
+        assert!(described.ends_with("..."));
+    }
+}

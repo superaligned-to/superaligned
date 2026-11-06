@@ -1,0 +1,797 @@
+{
+  "version": 1,
+  "generatedBy": "apps/server/scripts/generate-embeddings-fixture.mjs",
+  "oracle": {
+    "commit": "55c4309",
+    "node": "v22.22.0"
+  },
+  "spaces": [
+    {
+      "model": "text-embedding-3-small",
+      "dimensions": 1536,
+      "revision": null,
+      "ok": true,
+      "id": "text-embedding-3-small@1536",
+      "space": {
+        "id": "text-embedding-3-small@1536",
+        "model": "text-embedding-3-small",
+        "dimensions": 1536
+      },
+      "described": "text-embedding-3-small at 1536 dimensions",
+      "sameAsItself": true,
+      "message": null
+    },
+    {
+      "model": "text-embedding-3-large",
+      "dimensions": 3072,
+      "revision": null,
+      "ok": true,
+      "id": "text-embedding-3-large@3072",
+      "space": {
+        "id": "text-embedding-3-large@3072",
+        "model": "text-embedding-3-large",
+        "dimensions": 3072
+      },
+      "described": "text-embedding-3-large at 3072 dimensions",
+      "sameAsItself": true,
+      "message": null
+    },
+    {
+      "model": " text-embedding-3-small ",
+      "dimensions": 1536,
+      "revision": null,
+      "ok": true,
+      "id": "text-embedding-3-small@1536",
+      "space": {
+        "id": "text-embedding-3-small@1536",
+        "model": "text-embedding-3-small",
+        "dimensions": 1536
+      },
+      "described": "text-embedding-3-small at 1536 dimensions",
+      "sameAsItself": true,
+      "message": null
+    },
+    {
+      "model": "m",
+      "dimensions": 8,
+      "revision": "r1",
+      "ok": true,
+      "id": "m@8+r1",
+      "space": {
+        "id": "m@8+r1",
+        "model": "m",
+        "dimensions": 8,
+        "revision": "r1"
+      },
+      "described": "m at 8 dimensions, revision r1",
+      "sameAsItself": true,
+      "message": null
+    },
+    {
+      "model": "m",
+      "dimensions": 8,
+      "revision": "  ",
+      "ok": true,
+      "id": "m@8",
+      "space": {
+        "id": "m@8",
+        "model": "m",
+        "dimensions": 8
+      },
+      "described": "m at 8 dimensions",
+      "sameAsItself": true,
+      "message": null
+    },
+    {
+      "model": "",
+      "dimensions": 8,
+      "revision": null,
+      "ok": false,
+      "id": null,
+      "space": null,
+      "described": null,
+      "sameAsItself": null,
+      "message": "an embedding space needs a model name"
+    },
+    {
+      "model": "m",
+      "dimensions": 0,
+      "revision": null,
+      "ok": false,
+      "id": null,
+      "space": null,
+      "described": null,
+      "sameAsItself": null,
+      "message": "an embedding space needs a positive integer dimensionality, got 0"
+    },
+    {
+      "model": "m",
+      "dimensions": -1,
+      "revision": null,
+      "ok": false,
+      "id": null,
+      "space": null,
+      "described": null,
+      "sameAsItself": null,
+      "message": "an embedding space needs a positive integer dimensionality, got -1"
+    },
+    {
+      "model": "m",
+      "dimensions": 1.5,
+      "revision": null,
+      "ok": false,
+      "id": null,
+      "space": null,
+      "described": null,
+      "sameAsItself": null,
+      "message": "an embedding space needs a positive integer dimensionality, got 1.5"
+    }
+  ],
+  "spaceMismatch": "dedup refused: stored vectors are a@8 and this is b@8. Vectors from different embedding spaces cannot be compared. Re-embed the corpus or point the config back at the previous model and dimensionality.",
+  "vectors": [
+    {
+      "name": "in-order",
+      "expected": 2,
+      "payload": {
+        "data": [
+          {
+            "index": 0,
+            "embedding": [
+              1,
+              0
+            ]
+          },
+          {
+            "index": 1,
+            "embedding": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "ok": true,
+      "vectors": [
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "message": null
+    },
+    {
+      "name": "out-of-order",
+      "expected": 2,
+      "payload": {
+        "data": [
+          {
+            "index": 1,
+            "embedding": [
+              0,
+              1
+            ]
+          },
+          {
+            "index": 0,
+            "embedding": [
+              1,
+              0
+            ]
+          }
+        ]
+      },
+      "ok": true,
+      "vectors": [
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "message": null
+    },
+    {
+      "name": "missing-index-keeps-arrival-order",
+      "expected": 2,
+      "payload": {
+        "data": [
+          {
+            "embedding": [
+              1,
+              0
+            ]
+          },
+          {
+            "embedding": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "ok": true,
+      "vectors": [
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "message": null
+    },
+    {
+      "name": "wrong-count",
+      "expected": 3,
+      "payload": {
+        "data": [
+          {
+            "embedding": [
+              1
+            ]
+          }
+        ]
+      },
+      "ok": false,
+      "vectors": null,
+      "message": "asked for 3 embeddings and got 1",
+      "kind": "malformed"
+    },
+    {
+      "name": "no-data",
+      "expected": 1,
+      "payload": {},
+      "ok": false,
+      "vectors": null,
+      "message": "the embedding response carried no data array",
+      "kind": "malformed"
+    },
+    {
+      "name": "empty-row",
+      "expected": 1,
+      "payload": {
+        "data": [
+          {
+            "embedding": []
+          }
+        ]
+      },
+      "ok": false,
+      "vectors": null,
+      "message": "embedding 0 is not a non-empty array",
+      "kind": "malformed"
+    },
+    {
+      "name": "not-an-array-row",
+      "expected": 1,
+      "payload": {
+        "data": [
+          {
+            "embedding": 3
+          }
+        ]
+      },
+      "ok": false,
+      "vectors": null,
+      "message": "embedding 0 is not a non-empty array",
+      "kind": "malformed"
+    },
+    {
+      "name": "non-finite",
+      "expected": 1,
+      "payload": {
+        "data": [
+          {
+            "embedding": [
+              1,
+              "x"
+            ]
+          }
+        ]
+      },
+      "ok": false,
+      "vectors": null,
+      "message": "embedding 0 holds a non-finite value",
+      "kind": "malformed"
+    }
+  ],
+  "widths": [
+    {
+      "vectors": [
+        [
+          1,
+          2
+        ],
+        [
+          3,
+          4
+        ]
+      ],
+      "expected": null,
+      "ok": true,
+      "width": 2,
+      "message": null
+    },
+    {
+      "vectors": [
+        [
+          1,
+          2
+        ],
+        [
+          3
+        ]
+      ],
+      "expected": null,
+      "ok": false,
+      "width": null,
+      "message": "the provider returned mixed widths: embedding 0 has 2 and 1 has 1"
+    },
+    {
+      "vectors": [
+        [
+          1,
+          2
+        ]
+      ],
+      "expected": 3,
+      "ok": false,
+      "width": null,
+      "message": "the provider returned 2-dimensional vectors and the configured space is 3. Set embeddingDimensions to what this model actually serves, or point at a model that serves the configured width."
+    },
+    {
+      "vectors": [],
+      "expected": 7,
+      "ok": true,
+      "width": 7,
+      "message": null
+    }
+  ],
+  "retry": {
+    "statuses": [
+      {
+        "status": 200,
+        "retryable": false
+      },
+      {
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "status": 401,
+        "retryable": false
+      },
+      {
+        "status": 404,
+        "retryable": false
+      },
+      {
+        "status": 408,
+        "retryable": true
+      },
+      {
+        "status": 429,
+        "retryable": true
+      },
+      {
+        "status": 500,
+        "retryable": true
+      },
+      {
+        "status": 502,
+        "retryable": true
+      },
+      {
+        "status": 599,
+        "retryable": true
+      },
+      {
+        "status": 600,
+        "retryable": false
+      }
+    ],
+    "backoff": [
+      {
+        "attempt": 0,
+        "ms": 250
+      },
+      {
+        "attempt": 1,
+        "ms": 500
+      },
+      {
+        "attempt": 2,
+        "ms": 1000
+      },
+      {
+        "attempt": 3,
+        "ms": 2000
+      },
+      {
+        "attempt": 4,
+        "ms": 4000
+      },
+      {
+        "attempt": 5,
+        "ms": 4000
+      },
+      {
+        "attempt": 10,
+        "ms": 4000
+      }
+    ]
+  },
+  "calls": [
+    {
+      "name": "batch-of-two",
+      "ok": true,
+      "vectors": [
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          2,
+          0
+        ]
+      ],
+      "calls": [
+        {
+          "url": "http://127.0.0.1:11434/v1/embeddings",
+          "body": {
+            "model": "text-embedding-3-small",
+            "input": [
+              "a",
+              "b"
+            ],
+            "dimensions": 2
+          },
+          "headers": {
+            "content-type": "application/json"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:11434/v1/embeddings",
+          "body": {
+            "model": "text-embedding-3-small",
+            "input": [
+              "c"
+            ],
+            "dimensions": 2
+          },
+          "headers": {
+            "content-type": "application/json"
+          }
+        }
+      ],
+      "sleeps": [],
+      "spaceBefore": {
+        "id": "text-embedding-3-small@2",
+        "model": "text-embedding-3-small",
+        "dimensions": 2
+      },
+      "spaceAfter": {
+        "id": "text-embedding-3-small@2",
+        "model": "text-embedding-3-small",
+        "dimensions": 2
+      },
+      "message": null,
+      "kind": null
+    },
+    {
+      "name": "no-dimensions-omitted",
+      "ok": true,
+      "vectors": [
+        [
+          1,
+          2,
+          3
+        ]
+      ],
+      "calls": [
+        {
+          "url": "http://127.0.0.1:11434/v1/embeddings",
+          "body": {
+            "model": "text-embedding-3-small",
+            "input": [
+              "a"
+            ]
+          },
+          "headers": {
+            "content-type": "application/json"
+          }
+        }
+      ],
+      "sleeps": [],
+      "spaceBefore": {
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+      },
+      "spaceAfter": {
+        "id": "text-embedding-3-small@3",
+        "model": "text-embedding-3-small",
+        "dimensions": 3
+      },
+      "message": null,
+      "kind": null
+    },
+    {
+      "name": "retry-then-success",
+      "ok": true,
+      "vectors": [
+        [
+          1,
+          0
+        ]
+      ],
+      "calls": [
+        {
+          "url": "http://127.0.0.1:11434/v1/embeddings",
+          "body": {
+            "model": "text-embedding-3-small",
+            "input": [
+              "a"
+            ]
+          },
+          "headers": {
+            "content-type": "application/json"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:11434/v1/embeddings",
+          "body": {
+            "model": "text-embedding-3-small",
+            "input": [
+              "a"
+            ]
+          },
+          "headers": {
+            "content-type": "application/json"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:11434/v1/embeddings",
+          "body": {
+            "model": "text-embedding-3-small",
+            "input": [
+              "a"
+            ]
+          },
+          "headers": {
+            "content-type": "application/json"
+          }
+        }
+      ],
+      "sleeps": [
+        250,
+        500
+      ],
+      "spaceBefore": {
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+      },
+      "spaceAfter": {
+        "id": "text-embedding-3-small@2",
+        "model": "text-embedding-3-small",
+        "dimensions": 2
+      },
+      "message": null,
+      "kind": null
+    },
+    {
+      "name": "no-retry-on-400",
+      "ok": false,
+      "vectors": null,
+      "calls": [
+        {
+          "url": "http://127.0.0.1:11434/v1/embeddings",
+          "body": {
+            "model": "text-embedding-3-small",
+            "input": [
+              "a"
+            ]
+          },
+          "headers": {
+            "content-type": "application/json"
+          }
+        }
+      ],
+      "sleeps": [],
+      "spaceBefore": {
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+      },
+      "spaceAfter": {
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+      },
+      "message": "http://127.0.0.1:11434/v1/embeddings refused the call: HTTP 400: unknown model",
+      "kind": "rejected"
+    },
+    {
+      "name": "unreachable-retries",
+      "ok": false,
+      "vectors": null,
+      "calls": [
+        {
+          "url": "http://127.0.0.1:11434/v1/embeddings",
+          "body": {
+            "model": "text-embedding-3-small",
+            "input": [
+              "a"
+            ]
+          },
+          "headers": {
+            "content-type": "application/json"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:11434/v1/embeddings",
+          "body": {
+            "model": "text-embedding-3-small",
+            "input": [
+              "a"
+            ]
+          },
+          "headers": {
+            "content-type": "application/json"
+          }
+        }
+      ],
+      "sleeps": [
+        250
+      ],
+      "spaceBefore": {
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+      },
+      "spaceAfter": {
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+      },
+      "message": "http://127.0.0.1:11434/v1/embeddings is unreachable (fetch failed)",
+      "kind": "unreachable"
+    },
+    {
+      "name": "empty-input",
+      "ok": true,
+      "vectors": [],
+      "calls": [],
+      "sleeps": [],
+      "spaceBefore": {
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+      },
+      "spaceAfter": {
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+      },
+      "message": null,
+      "kind": null
+    },
+    {
+      "name": "empty-string-refused",
+      "ok": false,
+      "vectors": null,
+      "calls": [],
+      "sleeps": [],
+      "spaceBefore": {
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+      },
+      "spaceAfter": {
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+      },
+      "message": "refusing to embed an empty string",
+      "kind": "rejected"
+    },
+    {
+      "name": "mixed-width-refused",
+      "ok": false,
+      "vectors": null,
+      "calls": [
+        {
+          "url": "http://127.0.0.1:11434/v1/embeddings",
+          "body": {
+            "model": "text-embedding-3-small",
+            "input": [
+              "a",
+              "b"
+            ]
+          },
+          "headers": {
+            "content-type": "application/json"
+          }
+        }
+      ],
+      "sleeps": [],
+      "spaceBefore": {
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+      },
+      "spaceAfter": {
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+      },
+      "message": "the provider returned mixed widths: embedding 0 has 2 and 1 has 1",
+      "kind": "dimension_mismatch"
+    },
+    {
+      "name": "configured-width-mismatch",
+      "ok": false,
+      "vectors": null,
+      "calls": [
+        {
+          "url": "http://127.0.0.1:11434/v1/embeddings",
+          "body": {
+            "model": "text-embedding-3-small",
+            "input": [
+              "a"
+            ],
+            "dimensions": 3
+          },
+          "headers": {
+            "content-type": "application/json"
+          }
+        }
+      ],
+      "sleeps": [],
+      "spaceBefore": {
+        "id": "text-embedding-3-small@3",
+        "model": "text-embedding-3-small",
+        "dimensions": 3
+      },
+      "spaceAfter": {
+        "id": "text-embedding-3-small@3",
+        "model": "text-embedding-3-small",
+        "dimensions": 3
+      },
+      "message": "the provider returned 2-dimensional vectors and the configured space is 3. Set embeddingDimensions to what this model actually serves, or point at a model that serves the configured width.",
+      "kind": "dimension_mismatch"
+    },
+    {
+      "name": "observed-width-then-changes",
+      "ok": false,
+      "vectors": null,
+      "calls": [
+        {
+          "url": "http://127.0.0.1:11434/v1/embeddings",
+          "body": {
+            "model": "text-embedding-3-small",
+            "input": [
+              "a"
+            ]
+          },
+          "headers": {
+            "content-type": "application/json"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:11434/v1/embeddings",
+          "body": {
+            "model": "text-embedding-3-small",
+            "input": [
+              "b"
+            ]
+          },
+          "headers": {
+            "content-type": "application/json"
+          }
+        }
+      ],
+      "sleeps": [],
+      "spaceBefore": {
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+      },
+      "spaceAfter": {
+        "id": "text-embedding-3-small@2",
+        "model": "text-embedding-3-small",
+        "dimensions": 2
+      },
+      "message": "the provider returned 3-dimensional vectors after previously returning 2",
+      "kind": "dimension_mismatch"
+    }
+  ]
+}

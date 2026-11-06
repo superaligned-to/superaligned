@@ -1,0 +1,29 @@
+[package]
+name = "memory-bench"
+description = "Unpublished measurement driver: deterministic workload generation, differential replay, comparison report."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# Cross-crate driver. `tokio` drives the async store APIs the store-fixture bin uses.
+memory-core = { workspace = true }
+memory-store = { workspace = true }
+memory-service = { workspace = true }
+memory-server = { workspace = true }
+tokio = { workspace = true }
+# The replay client: the same outbound stack the shipped engine uses, so the
+# runner exercises the client the engine ships rather than a hand-rolled one.
+# Both edges point at
+# packages already in the locked graph via memory-service/memory-store, so
+# no ceiling moves: they land in the guard's separately-reported tools bucket.
+reqwest = { workspace = true }
+# The `ring` provider reqwest's `rustls-no-provider` build needs installed as
+# the process default before a client can be built (see replay.rs).
+rustls = { workspace = true }

@@ -1,0 +1,84 @@
+name: Bug report
+description: Something in memory by superaligned is broken or behaves differently than documented.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report a security problem here. Use
+        [SECURITY.md](https://github.com/superaligned-to/memory/blob/main/SECURITY.md)
+        and the private advisory form instead.
+
+        Remove tokens, config files, memory contents and data-directory paths
+        from anything you paste. Reproduce on a synthetic store where you can.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: One or two sentences, then the exact command or request.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Install shape and harness
+        2. Command or request
+        3. What came back
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Release tag, `memory --version`, or the commit on main.
+    validations:
+      required: true
+  - type: dropdown
+    id: shape
+    attributes:
+      label: Install shape
+      options:
+        - Local (one workstation)
+        - Self-hosted
+        - Built from source
+        - Container
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine
+      options:
+        - Rust `memory` binary
+        - Legacy Node server (`apps/server`)
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: storage
+    attributes:
+      label: Storage driver
+      description: The `storageDriver` value, without a database URL or path that identifies you.
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: |
+        Output of `memory doctor`, and the relevant `pnpm check:all` or test
+        failure line. Say which database lanes skipped if you ran the gate.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Server stderr or the failing test output. Redact secrets, tokens and memory text.
+      render: text

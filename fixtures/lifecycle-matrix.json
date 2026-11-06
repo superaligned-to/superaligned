@@ -1,0 +1,242 @@
+{
+  "generatedBy": "apps/server/scripts/generate-lifecycle-matrix.mjs",
+  "frozen": true,
+  "rows": [
+    {
+      "id": "explicit-provider-identity",
+      "title": "explicit provider identity",
+      "dimensions": {
+        "providerIdentity": "explicit",
+        "rememberedBinding": false,
+        "restart": false,
+        "flush": "none",
+        "dedupeOrReplay": false
+      }
+    },
+    {
+      "id": "sparse-metadata-with-binding",
+      "title": "sparse metadata with remembered binding",
+      "dimensions": {
+        "providerIdentity": "sparse",
+        "rememberedBinding": true,
+        "restart": false,
+        "flush": "none",
+        "dedupeOrReplay": false
+      }
+    },
+    {
+      "id": "sparse-metadata-without-binding",
+      "title": "sparse metadata without remembered binding",
+      "dimensions": {
+        "providerIdentity": "sparse",
+        "rememberedBinding": false,
+        "restart": false,
+        "flush": "none",
+        "dedupeOrReplay": false
+      }
+    },
+    {
+      "id": "provider-rebinding",
+      "title": "provider rebinding",
+      "dimensions": {
+        "providerIdentity": "rebound",
+        "rememberedBinding": true,
+        "restart": false,
+        "flush": "none",
+        "dedupeOrReplay": false
+      }
+    },
+    {
+      "id": "restart-reload-recovery",
+      "title": "restart/reload recovery",
+      "dimensions": {
+        "providerIdentity": "explicit",
+        "rememberedBinding": true,
+        "restart": true,
+        "flush": "none",
+        "dedupeOrReplay": false
+      }
+    },
+    {
+      "id": "compaction-flush",
+      "title": "compaction flush",
+      "dimensions": {
+        "providerIdentity": "explicit",
+        "rememberedBinding": false,
+        "restart": false,
+        "flush": "compaction",
+        "dedupeOrReplay": false
+      }
+    },
+    {
+      "id": "before-reset",
+      "title": "before_reset",
+      "dimensions": {
+        "providerIdentity": "explicit",
+        "rememberedBinding": false,
+        "restart": false,
+        "flush": "before_reset",
+        "dedupeOrReplay": false
+      }
+    },
+    {
+      "id": "session-end",
+      "title": "session_end",
+      "dimensions": {
+        "providerIdentity": "explicit",
+        "rememberedBinding": false,
+        "restart": false,
+        "flush": "session_end",
+        "dedupeOrReplay": false
+      }
+    },
+    {
+      "id": "dedupe-replay",
+      "title": "dedupe/replay behavior",
+      "dimensions": {
+        "providerIdentity": "explicit",
+        "rememberedBinding": false,
+        "restart": false,
+        "flush": "none",
+        "dedupeOrReplay": true
+      }
+    }
+  ],
+  "testNames": [
+    {
+      "subject": "write-chain",
+      "rowId": "explicit-provider-identity",
+      "name": "lifecycle-matrix[write-chain] :: explicit-provider-identity — explicit provider identity"
+    },
+    {
+      "subject": "write-chain",
+      "rowId": "sparse-metadata-with-binding",
+      "name": "lifecycle-matrix[write-chain] :: sparse-metadata-with-binding — sparse metadata with remembered binding"
+    },
+    {
+      "subject": "write-chain",
+      "rowId": "sparse-metadata-without-binding",
+      "name": "lifecycle-matrix[write-chain] :: sparse-metadata-without-binding — sparse metadata without remembered binding"
+    },
+    {
+      "subject": "write-chain",
+      "rowId": "provider-rebinding",
+      "name": "lifecycle-matrix[write-chain] :: provider-rebinding — provider rebinding"
+    },
+    {
+      "subject": "write-chain",
+      "rowId": "restart-reload-recovery",
+      "name": "lifecycle-matrix[write-chain] :: restart-reload-recovery — restart/reload recovery"
+    },
+    {
+      "subject": "write-chain",
+      "rowId": "compaction-flush",
+      "name": "lifecycle-matrix[write-chain] :: compaction-flush — compaction flush"
+    },
+    {
+      "subject": "write-chain",
+      "rowId": "before-reset",
+      "name": "lifecycle-matrix[write-chain] :: before-reset — before_reset"
+    },
+    {
+      "subject": "write-chain",
+      "rowId": "session-end",
+      "name": "lifecycle-matrix[write-chain] :: session-end — session_end"
+    },
+    {
+      "subject": "write-chain",
+      "rowId": "dedupe-replay",
+      "name": "lifecycle-matrix[write-chain] :: dedupe-replay — dedupe/replay behavior"
+    },
+    {
+      "subject": "probe",
+      "rowId": "explicit-provider-identity",
+      "name": "lifecycle-matrix[probe] :: explicit-provider-identity — explicit provider identity"
+    },
+    {
+      "subject": "probe",
+      "rowId": "sparse-metadata-with-binding",
+      "name": "lifecycle-matrix[probe] :: sparse-metadata-with-binding — sparse metadata with remembered binding"
+    },
+    {
+      "subject": "probe",
+      "rowId": "sparse-metadata-without-binding",
+      "name": "lifecycle-matrix[probe] :: sparse-metadata-without-binding — sparse metadata without remembered binding"
+    },
+    {
+      "subject": "probe",
+      "rowId": "provider-rebinding",
+      "name": "lifecycle-matrix[probe] :: provider-rebinding — provider rebinding"
+    },
+    {
+      "subject": "probe",
+      "rowId": "restart-reload-recovery",
+      "name": "lifecycle-matrix[probe] :: restart-reload-recovery — restart/reload recovery"
+    },
+    {
+      "subject": "probe",
+      "rowId": "compaction-flush",
+      "name": "lifecycle-matrix[probe] :: compaction-flush — compaction flush"
+    },
+    {
+      "subject": "probe",
+      "rowId": "before-reset",
+      "name": "lifecycle-matrix[probe] :: before-reset — before_reset"
+    },
+    {
+      "subject": "probe",
+      "rowId": "session-end",
+      "name": "lifecycle-matrix[probe] :: session-end — session_end"
+    },
+    {
+      "subject": "probe",
+      "rowId": "dedupe-replay",
+      "name": "lifecycle-matrix[probe] :: dedupe-replay — dedupe/replay behavior"
+    },
+    {
+      "subject": "recall",
+      "rowId": "explicit-provider-identity",
+      "name": "lifecycle-matrix[recall] :: explicit-provider-identity — explicit provider identity"
+    },
+    {
+      "subject": "recall",
+      "rowId": "sparse-metadata-with-binding",
+      "name": "lifecycle-matrix[recall] :: sparse-metadata-with-binding — sparse metadata with remembered binding"
+    },
+    {
+      "subject": "recall",
+      "rowId": "sparse-metadata-without-binding",
+      "name": "lifecycle-matrix[recall] :: sparse-metadata-without-binding — sparse metadata without remembered binding"
+    },
+    {
+      "subject": "recall",
+      "rowId": "provider-rebinding",
+      "name": "lifecycle-matrix[recall] :: provider-rebinding — provider rebinding"
+    },
+    {
+      "subject": "recall",
+      "rowId": "restart-reload-recovery",
+      "name": "lifecycle-matrix[recall] :: restart-reload-recovery — restart/reload recovery"
+    },
+    {
+      "subject": "recall",
+      "rowId": "compaction-flush",
+      "name": "lifecycle-matrix[recall] :: compaction-flush — compaction flush"
+    },
+    {
+      "subject": "recall",
+      "rowId": "before-reset",
+      "name": "lifecycle-matrix[recall] :: before-reset — before_reset"
+    },
+    {
+      "subject": "recall",
+      "rowId": "session-end",
+      "name": "lifecycle-matrix[recall] :: session-end — session_end"
+    },
+    {
+      "subject": "recall",
+      "rowId": "dedupe-replay",
+      "name": "lifecycle-matrix[recall] :: dedupe-replay — dedupe/replay behavior"
+    }
+  ]
+}

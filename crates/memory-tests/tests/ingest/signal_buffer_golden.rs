@@ -1,0 +1,429 @@
+//! The signal/buffer golden lane (END-1099 U9; KTD-9).
+//!
+//! `fixtures/ingest/signal-buffer.json` is recorded from the running Node
+//! implementation by `apps/server/scripts/generate-signal-buffer-fixture.mjs`
+//! (its modules import nothing, so no `node_modules` is needed to regenerate).
+//! This lane replays it through the Rust port:
+//!
+//! - the built-in and operator word scans, level and matched words in order;
+//! - the pattern contract: accepted patterns answer the recorded samples
+//!   identically, refused patterns refuse with Node's own message;
+//! - the documented subset boundary (`knownUnsupported`): constructs Node
+//!   accepts that this port refuses, asserted as refusals rather than ignored;
+//! - the keyed turn-buffer sequences with the recorded injected clock: the
+//!   below-floor hold, the high-signal trigger, the turn-count and elapsed
+//!   triggers, fingerprints and the dedupe suppression after a drain.
+
+use std::sync::{Arc, Mutex};
+
+use memory_core::js_json::JsonValue;
+use memory_core::pattern::{Flags, Pattern};
+use memory_service::buffer::{AddReason, BufferPolicy, Role, TriggerDecision, Turn, TurnBuffer};
+use memory_service::signal::{SignalLevel, SignalWords, scan_signals, signal_pattern_source};
+
+const FIXTURE: &str = include_str!("../../../../fixtures/ingest/signal-buffer.json");
+
+fn fixture() -> JsonValue {
+    JsonValue::from_json_str(FIXTURE).unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
+}
+
+fn field<'a>(value: &'a JsonValue, key: &str) -> &'a JsonValue {
+    value
+        .get(key)
+        .unwrap_or_else(|| panic!("fixture has no {key}"))
+}
+
+fn array<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+    field(value, key)
+        .as_array()
+        .unwrap_or_else(|| panic!("{key} is not an array"))
+}
+
+fn text<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+    field(value, key)
+        .as_str()
+        .unwrap_or_else(|| panic!("{key} is not a string"))
+}
+
+fn level_of(value: &JsonValue) -> SignalLevel {
+    match text(value, "level") {
+        "high" => SignalLevel::High,
+        "medium" => SignalLevel::Medium,
+        "low" => SignalLevel::Low,
+        "none" => SignalLevel::None,
+        other => panic!("unknown level {other}"),
+    }
+}
+
+fn matched_of(value: &JsonValue) -> Vec<String> {
+    array(value, "matched")
+        .iter()
+        .map(|item| item.as_str().unwrap_or_else(|| panic!("word")).to_owned())
+        .collect()
+}
+
+#[test]
+fn the_recorded_scans_replay_with_the_builtin_words() {
+    let fixture = fixture();
+    assert_eq!(
+        SignalWords::from_json(field(&fixture, "defaultWords")),
+        SignalWords::builtin(),
+        "the built-in lists are the port's own"
+    );
+    for case in array(&fixture, "scan") {
+        let text = text(case, "text");
+        let scan = scan_signals(text, &SignalWords::builtin());
+        assert_eq!(scan.level, level_of(case), "{text}");
+        assert_eq!(scan.matched, matched_of(case), "{text}");
+    }
+}
+
+#[test]
+fn the_recorded_operator_word_scans_replay() {
+    let fixture = fixture();
+    for case in array(&fixture, "scanWithWords") {
+        let text = text(case, "text");
+        let words = SignalWords::from_json(field(case, "words"));
+        let scan = scan_signals(text, &words);
+        assert_eq!(scan.level, level_of(case), "{text}");
+        assert_eq!(scan.matched, matched_of(case), "{text}");
+    }
+}
+
+#[test]
+fn the_recorded_patterns_answer_their_samples_identically() {
+    let fixture = fixture();
+    for case in array(&fixture, "patterns") {
+        let source = text(case, "pattern");
+        let accepted = field(case, "accepted").as_bool().unwrap_or(false);
+        match Pattern::compile(&signal_pattern_source(source), Flags::iu()) {
+            Ok(pattern) => {
+                assert!(accepted, "{source}: Node refused this pattern");
+                for sample in array(case, "samples") {
+                    let sample_text = text(sample, "text");
+                    let expected = field(sample, "matches").as_bool().unwrap_or(false);
+                    assert_eq!(
+                        pattern.test(sample_text),
+                        expected,
+                        "{source} on {sample_text:?}"
+                    );
+                }
+            }
+            Err(error) => {
+                assert!(!accepted, "{source}: the port must accept this pattern");
+                assert_eq!(error.message(), text(case, "message"), "{source}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_recorded_unsupported_constructs_are_refused_not_ignored() {
+    let fixture = fixture();
+    let cases = array(&fixture, "knownUnsupported");
+    assert!(!cases.is_empty());
+    for case in cases {
+        let source = text(case, "pattern");
+        // The fixture records the difference: Node accepts these, the port's
+        // documented subset refuses them. A store carrying one is refused by
+        // the settings write rather than silently unmatched.
+        assert!(
+            field(case, "nodeAccepts").as_bool().unwrap_or(false),
+            "{source}: Node accepts it, which is why it is listed"
+        );
+        assert!(
+            Pattern::compile(source, Flags::iu()).is_err(),
+            "{source}: the documented subset refuses it"
+        );
+    }
+}
+
+fn policy_of(value: &JsonValue) -> BufferPolicy {
+    BufferPolicy {
+        buffer_max_turns: field(value, "bufferMaxTurns")
+            .as_f64()
+            .unwrap_or_else(|| panic!("bufferMaxTurns")) as u32,
+        buffer_max_minutes: field(value, "bufferMaxMinutes")
+            .as_f64()
+            .unwrap_or_else(|| panic!("bufferMaxMinutes")),
+        extraction_min_chars: field(value, "extractionMinChars")
+            .as_f64()
+            .unwrap_or_else(|| panic!("extractionMinChars")),
+        signal_words: None,
+    }
+}
+
+fn turn_of(value: &JsonValue) -> Turn {
+    Turn {
+        role: Role::parse(text(value, "role")).unwrap_or_else(|| panic!("role")),
+        content: text(value, "content").to_owned(),
+        at: text(value, "at").to_owned(),
+        token_id: value
+            .get("tokenId")
+            .and_then(JsonValue::as_str)
+            .map(str::to_owned),
+    }
+}
+
+fn decision_of(value: &JsonValue) -> TriggerDecision {
+    match text(value, "decision") {
+        "extract_now" => TriggerDecision::ExtractNow,
+        "keep_buffering" => TriggerDecision::KeepBuffering,
+        other => panic!("unknown decision {other}"),
+    }
+}
+
+fn reason_of(value: &JsonValue) -> AddReason {
+    match text(value, "reason") {
+        "below_min_chars" => AddReason::BelowMinChars,
+        "held" => AddReason::Held,
+        "triggered" => AddReason::Triggered,
+        other => panic!("unknown reason {other}"),
+    }
+}
+
+#[test]
+fn the_recorded_buffer_sequences_replay_under_the_injected_clock() {
+    let fixture = fixture();
+    for vector in array(&fixture, "buffers") {
+        let name = text(vector, "name");
+        let policy = policy_of(field(vector, "policy"));
+        let clock = Arc::new(Mutex::new(0.0_f64));
+        let clock_for_buffer = Arc::clone(&clock);
+        let mut buffer = TurnBuffer::new(move || match clock_for_buffer.lock() {
+            Ok(guard) => *guard,
+            Err(error) => panic!("clock lock: {error}"),
+        });
+        for step in array(vector, "steps") {
+            let at = field(step, "clockMs")
+                .as_f64()
+                .unwrap_or_else(|| panic!("{name}: clockMs"));
+            *clock
+                .lock()
+                .unwrap_or_else(|error| panic!("clock lock: {error}")) = at;
+            match text(step, "kind") {
+                "add" => {
+                    let key = text(step, "key");
+                    let observation_id = step
+                        .get("observationId")
+                        .and_then(JsonValue::as_str)
+                        .map(str::to_owned);
+                    let result = buffer
+                        .add(
+                            key,
+                            turn_of(field(step, "turn")),
+                            &policy,
+                            observation_id.as_deref(),
+                        )
+                        .unwrap_or_else(|error| panic!("{name}: {error}"));
+                    let recorded = field(step, "result");
+                    assert_eq!(result.decision, decision_of(recorded), "{name}: decision");
+                    assert_eq!(result.reason, reason_of(recorded), "{name}: reason");
+                    assert_eq!(result.level, level_of(recorded), "{name}: level");
+                    assert_eq!(
+                        result.buffered,
+                        field(recorded, "buffered").as_f64().unwrap_or(0.0) as usize,
+                        "{name}: buffered"
+                    );
+                    assert_eq!(
+                        buffer.size(key),
+                        field(step, "size").as_f64().unwrap_or(0.0) as usize,
+                        "{name}: size"
+                    );
+                    let ids: Vec<String> = array(step, "observationIds")
+                        .iter()
+                        .map(|id| id.as_str().unwrap_or_default().to_owned())
+                        .collect();
+                    assert_eq!(buffer.observation_ids(key), ids.as_slice(), "{name}: ids");
+                }
+                "take" => {
+                    let key = text(step, "key");
+                    let turns = buffer.take(key);
+                    let recorded_turns: Vec<Turn> =
+                        array(step, "turns").iter().map(turn_of).collect();
+                    assert_eq!(turns, recorded_turns, "{name}: drained turns");
+                    assert_eq!(
+                        memory_service::buffer::fingerprint(key, &turns),
+                        text(step, "fingerprint"),
+                        "{name}: fingerprint"
+                    );
+                    assert_eq!(
+                        buffer.size(key),
+                        field(step, "sizeAfter").as_f64().unwrap_or(0.0) as usize,
+                        "{name}: size after"
+                    );
+                    assert_eq!(
+                        buffer.should_queue(key, false),
+                        field(step, "shouldQueueAfter").as_bool().unwrap_or(false),
+                        "{name}: shouldQueue"
+                    );
+                    assert_eq!(
+                        buffer.should_queue(key, true),
+                        field(step, "shouldQueueExplicitAfter")
+                            .as_bool()
+                            .unwrap_or(false),
+                        "{name}: shouldQueue explicit"
+                    );
+                }
+                "keys" => {
+                    let expected: Vec<String> = array(step, "keys")
+                        .iter()
+                        .map(|key| key.as_str().unwrap_or_default().to_owned())
+                        .collect();
+                    assert_eq!(buffer.keys(), expected, "{name}: keys");
+                }
+                other => panic!("{name}: unknown step {other}"),
+            }
+        }
+    }
+}
+
+struct NoFacts;
+
+impl memory_service::llm::Transport for NoFacts {
+    fn complete<'a>(
+        &'a self,
+        _request: memory_service::llm::TransportRequest,
+    ) -> memory_service::llm::TransportFuture<
+        'a,
+        Result<memory_service::llm::CompletionResult, memory_service::llm::LlmError>,
+    > {
+        Box::pin(async {
+            Ok(memory_service::llm::CompletionResult {
+                content: "{\"facts\":[],\"corrections\":[]}".to_owned(),
+                usage: None,
+            })
+        })
+    }
+}
+
+const AT_MS: f64 = 1_772_323_200_000.0;
+const MAX_MS: f64 = 15.0 * 60_000.0;
+
+type Svc = memory_service::service::MemoryService<memory_store::filesystem::FsStorage>;
+
+async fn idle_service(
+    dir: &std::path::Path,
+) -> (
+    Svc,
+    Arc<Mutex<Vec<memory_service::ingest_journal::JournalEntry>>>,
+) {
+    use memory_store::port::{StorageFactory as _, StorageLike as _};
+    let raw = JsonValue::from_json_str(&format!(
+        r#"{{"dataDir":"{}","embeddingApiKey":"sk-test","namespaces":[{{"name":"alpha"}}],"bufferMaxMinutes":15}}"#,
+        dir.display()
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let cfg = memory_service::config::parse_config(
+        &raw,
+        &memory_service::env_compat::Env::new(),
+        "/nonexistent-home",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    let storage = Arc::new(memory_store::filesystem::FS_STORAGE_FACTORY.create(dir));
+    storage
+        .ensure_directories()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let client = memory_service::llm::create_llm_client(memory_service::llm::LlmOptions {
+        transport: Arc::new(NoFacts),
+        max_in_flight: 4,
+        max_queue: 16,
+        models: Box::new(|| ("stub-fast".to_owned(), "stub-deep".to_owned())),
+    });
+    let journal = Arc::new(Mutex::new(Vec::new()));
+    let held = journal.clone();
+    let mut deps = memory_service::service::ServiceDeps::new(cfg, storage, Arc::new(client));
+    deps.clock = memory_service::service::Clock::fixed("2026-03-01T00:00:00.000Z", AT_MS);
+    deps.journal = Some(Arc::new(move |entry| {
+        let held = held.clone();
+        Box::pin(async move {
+            held.lock().unwrap_or_else(|e| e.into_inner()).push(entry);
+            Ok(())
+        })
+    }));
+    let svc = memory_service::service::MemoryService::open(deps)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    (svc, journal)
+}
+
+fn idle_turn(content: &str, role: Role, flush: bool) -> memory_service::service::ObserveRequest {
+    memory_service::service::ObserveRequest {
+        session_key: "s1".to_owned(),
+        role,
+        content: content.to_owned(),
+        flush,
+        agent: None,
+    }
+}
+
+fn extractions(journal: &Mutex<Vec<memory_service::ingest_journal::JournalEntry>>) -> usize {
+    journal
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|e| e.stage == "extraction")
+        .count()
+}
+
+async fn hold_two_turns(svc: &Svc, who: &memory_core::access::AccessContext<'_>) {
+    for (content, role) in [
+        ("the release is planned for some day", Role::User),
+        ("noted, it is planned for some day", Role::Assistant),
+    ] {
+        svc.observe(who, &idle_turn(content, role, false))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+fn idle_agent() -> memory_core::access::AccessContext<'static> {
+    static NAMESPACES: std::sync::LazyLock<Vec<String>> =
+        std::sync::LazyLock::new(|| vec!["alpha".to_owned()]);
+    memory_core::access::AccessContext {
+        token_id: "tok-a",
+        read_namespaces: &NAMESPACES,
+        write_namespace: "alpha",
+        capabilities: memory_core::access::Capabilities::default(),
+    }
+}
+
+fn on_worker(fut: impl std::future::Future<Output = ()> + Send + 'static) {
+    let rt = memory_server::boot::runtime().unwrap_or_else(|e| panic!("{e}"));
+    rt.block_on(rt.spawn(fut))
+        .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()));
+}
+
+#[test]
+fn a_quiet_buffer_is_extracted_once_after_buffer_max_minutes() {
+    on_worker(async {
+        let dir = memory_tests::temp_dir("memory-idle-flush-");
+        let (svc, journal) = idle_service(dir.path()).await;
+        let who = idle_agent();
+        hold_two_turns(&svc, &who).await;
+        assert_eq!(extractions(&journal), 0);
+        assert_eq!(svc.flush_idle(AT_MS + MAX_MS - 1000.0).await, 0);
+        assert_eq!(extractions(&journal), 0);
+        assert_eq!(svc.flush_idle(AT_MS + MAX_MS).await, 1);
+        assert_eq!(extractions(&journal), 1);
+        assert_eq!(svc.flush_idle(AT_MS + MAX_MS + 60_000.0).await, 0);
+        assert_eq!(extractions(&journal), 1);
+    });
+}
+
+#[test]
+fn a_buffer_flushed_by_session_ended_is_not_extracted_again() {
+    on_worker(async {
+        let dir = memory_tests::temp_dir("memory-idle-flush-");
+        let (svc, journal) = idle_service(dir.path()).await;
+        let who = idle_agent();
+        hold_two_turns(&svc, &who).await;
+        svc.observe(&who, &idle_turn("", Role::User, true))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(extractions(&journal), 1);
+        assert_eq!(svc.flush_idle(AT_MS + MAX_MS).await, 0);
+        assert_eq!(extractions(&journal), 1);
+    });
+}

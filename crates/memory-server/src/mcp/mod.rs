@@ -1,0 +1,291 @@
+use std::future::Future;
+
+use memory_core::access::AccessContext;
+use memory_core::js_json::JsonValue;
+
+pub mod dispatch;
+pub mod tools;
+
+pub use dispatch::{
+    RpcOutcome, call_tool, consume_list_budget, dispatch_mcp, handle_body, list_budget_remaining,
+    reset_list_budgets,
+};
+pub use tools::{LIST_BUDGET_WINDOW_MS, LIST_PAGE_MAX, LIST_ROW_BUDGET, tools};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceCode {
+    Forbidden,
+    NotFound,
+    BadRequest,
+    Conflict,
+    RateLimited,
+    TooLarge,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrKind {
+    Range,
+    Service(ServiceCode),
+    Internal,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct McpError {
+    pub kind: ErrKind,
+    pub msg: String,
+}
+
+impl McpError {
+    pub fn new(kind: ErrKind, msg: impl Into<String>) -> Self {
+        Self {
+            kind,
+            msg: msg.into(),
+        }
+    }
+
+    pub fn bad_request(msg: impl Into<String>) -> Self {
+        Self::new(ErrKind::Service(ServiceCode::BadRequest), msg)
+    }
+
+    pub fn range(msg: impl Into<String>) -> Self {
+        Self::new(ErrKind::Range, msg)
+    }
+
+    pub fn internal(msg: impl Into<String>) -> Self {
+        Self::new(ErrKind::Internal, msg)
+    }
+
+    #[must_use]
+    pub fn is_not_found(&self) -> bool {
+        self.kind == ErrKind::Service(ServiceCode::NotFound)
+    }
+}
+
+impl std::fmt::Display for McpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.msg)
+    }
+}
+
+impl std::error::Error for McpError {}
+
+pub type McpResult = Result<JsonValue, McpError>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    User,
+    Assistant,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DiagnoseRecallReq {
+    pub prompt: Option<String>,
+    pub mode: Option<String>,
+    pub namespace: Option<String>,
+    pub combinations: Option<Vec<JsonValue>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ImportReq {
+    pub slug: Option<String>,
+    pub text: Option<String>,
+    pub title: Option<String>,
+    pub max_chunks: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObserveReq {
+    pub session_key: String,
+    pub role: Role,
+    pub content: String,
+    pub flush: Option<bool>,
+    pub harness_event: Option<String>,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WriteReq {
+    pub content: String,
+    pub category: String,
+    pub subject: Option<String>,
+    pub entity_ref: Option<String>,
+    pub idempotency_key: Option<String>,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RecallReq {
+    pub prompt: String,
+    pub session_key: Option<JsonValue>,
+    pub semantic_budget_ms: Option<JsonValue>,
+    pub as_of: Option<String>,
+    pub limit: Option<f64>,
+    pub harness_event: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RecallFeedbackReq {
+    pub memory_ids: Option<JsonValue>,
+    pub verdict: Option<JsonValue>,
+    pub session_key: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SearchReq {
+    pub cursor: Option<String>,
+    pub text: String,
+    pub limit: Option<f64>,
+    pub namespace: Option<String>,
+    pub verbose: Option<bool>,
+    pub entity_ref: Option<String>,
+    pub category: Option<String>,
+    pub subject: Option<String>,
+    pub thread_id: Option<String>,
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub sort: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListReq {
+    pub limit: f64,
+    pub namespace: Option<String>,
+    pub search: Option<String>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IngestHealthReq {
+    pub namespace: Option<String>,
+    pub window_hours: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IngestJournalReq {
+    pub cursor: Option<String>,
+    pub namespace: Option<String>,
+    pub stage: Option<String>,
+    pub reason: Option<String>,
+    pub session: Option<String>,
+    pub limit: Option<f64>,
+    pub since: Option<String>,
+    pub until: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CountReq {
+    pub group_by: String,
+    pub namespace: Option<String>,
+    pub category: Option<String>,
+    pub entity_ref: Option<String>,
+    pub since: Option<String>,
+    pub until: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MaintainReq {
+    pub apply: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChangesReq {
+    pub namespace: Option<String>,
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub cursor: Option<String>,
+    pub limit: Option<f64>,
+}
+
+pub trait McpBackend: Send + Sync {
+    fn diagnose_recall(
+        &self,
+        access: &AccessContext<'_>,
+        req: &DiagnoseRecallReq,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn probe_status(
+        &self,
+        access: &AccessContext<'_>,
+        job_id: Option<&str>,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn start_import(
+        &self,
+        access: &AccessContext<'_>,
+        req: &ImportReq,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn import_status(
+        &self,
+        access: &AccessContext<'_>,
+        job_id: Option<&str>,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn observe(
+        &self,
+        access: &AccessContext<'_>,
+        req: &ObserveReq,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn write(
+        &self,
+        access: &AccessContext<'_>,
+        req: &WriteReq,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn recall(
+        &self,
+        access: &AccessContext<'_>,
+        req: &RecallReq,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn recall_feedback(
+        &self,
+        access: &AccessContext<'_>,
+        req: &RecallFeedbackReq,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn search_page(
+        &self,
+        access: &AccessContext<'_>,
+        req: &SearchReq,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn list_memories(
+        &self,
+        access: &AccessContext<'_>,
+        req: &ListReq,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn get(
+        &self,
+        access: &AccessContext<'_>,
+        id: Option<&JsonValue>,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn get_projected(
+        &self,
+        access: &AccessContext<'_>,
+        id: &str,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn forget(
+        &self,
+        access: &AccessContext<'_>,
+        id: Option<&JsonValue>,
+    ) -> impl Future<Output = Result<(), McpError>> + Send;
+    fn health(&self) -> impl Future<Output = McpResult> + Send;
+    fn ingest_health(
+        &self,
+        access: &AccessContext<'_>,
+        req: &IngestHealthReq,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn ingest_journal(
+        &self,
+        access: &AccessContext<'_>,
+        req: &IngestJournalReq,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn list_namespaces(
+        &self,
+        access: &AccessContext<'_>,
+    ) -> impl Future<Output = Result<Vec<String>, McpError>> + Send;
+    fn count_memories(
+        &self,
+        access: &AccessContext<'_>,
+        req: &CountReq,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn maintain(
+        &self,
+        access: &AccessContext<'_>,
+        req: &MaintainReq,
+    ) -> impl Future<Output = McpResult> + Send;
+    fn changes(
+        &self,
+        access: &AccessContext<'_>,
+        req: &ChangesReq,
+    ) -> impl Future<Output = McpResult> + Send;
+}

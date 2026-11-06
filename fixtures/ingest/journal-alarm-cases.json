@@ -1,0 +1,1083 @@
+{
+  "version": 1,
+  "generatedBy": "apps/server/scripts/generate-journal-alarm-fixture.mjs",
+  "oracle": {
+    "commit": "57c0b31",
+    "node": "v22.22.0"
+  },
+  "bufferVerdicts": [
+    "queued",
+    "held",
+    "below_min_chars",
+    "deduped",
+    "empty"
+  ],
+  "journalVerdicts": [
+    "queued",
+    "held",
+    "below_min_chars",
+    "deduped",
+    "empty",
+    "written",
+    "kept_by_operator",
+    "credential",
+    "never_store",
+    "judge",
+    "importance",
+    "duplicate",
+    "semantic_duplicate"
+  ],
+  "retain": [
+    {
+      "verdict": "queued",
+      "retention": "none"
+    },
+    {
+      "verdict": "held",
+      "retention": "retain"
+    },
+    {
+      "verdict": "below_min_chars",
+      "retention": "retain"
+    },
+    {
+      "verdict": "deduped",
+      "retention": "retain"
+    },
+    {
+      "verdict": "empty",
+      "retention": "none"
+    },
+    {
+      "verdict": "written",
+      "retention": "none"
+    },
+    {
+      "verdict": "kept_by_operator",
+      "retention": "retain"
+    },
+    {
+      "verdict": "credential",
+      "retention": "hash_only"
+    },
+    {
+      "verdict": "never_store",
+      "retention": "hash_only"
+    },
+    {
+      "verdict": "judge",
+      "retention": "retain"
+    },
+    {
+      "verdict": "importance",
+      "retention": "retain"
+    },
+    {
+      "verdict": "duplicate",
+      "retention": "none"
+    },
+    {
+      "verdict": "semantic_duplicate",
+      "retention": "none"
+    }
+  ],
+  "entries": [
+    {
+      "name": "observed",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "observed",
+        "role": "user",
+        "hash": "9c9ed91e5dc76b7b734243343ef5c013d57ce2f38ddbec5b5b663cab9cdfe7a4",
+        "text": "a turn"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"observed\",\"role\":\"user\",\"hash\":\"9c9ed91e5dc76b7b734243343ef5c013d57ce2f38ddbec5b5b663cab9cdfe7a4\",\"text\":\"a turn\"}"
+    },
+    {
+      "name": "observed-with-token",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "observed",
+        "role": "user",
+        "hash": "9c9ed91e5dc76b7b734243343ef5c013d57ce2f38ddbec5b5b663cab9cdfe7a4",
+        "text": "a turn",
+        "tokenId": "google:abc"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"observed\",\"role\":\"user\",\"hash\":\"9c9ed91e5dc76b7b734243343ef5c013d57ce2f38ddbec5b5b663cab9cdfe7a4\",\"text\":\"a turn\",\"tokenId\":\"google:abc\"}"
+    },
+    {
+      "name": "observed-credential",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "observed",
+        "role": "user",
+        "hash": "183cddbbd7e51f2445d9d188a0c25ad682afad807020319552cac2273874b122"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"observed\",\"role\":\"user\",\"hash\":\"183cddbbd7e51f2445d9d188a0c25ad682afad807020319552cac2273874b122\"}"
+    },
+    {
+      "name": "observed-never-store",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "observed",
+        "role": "user",
+        "hash": "2577ca1f4689ffe42ceeb42df1931ad55427b5a7eee79db8478774fe56905658"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"observed\",\"role\":\"user\",\"hash\":\"2577ca1f4689ffe42ceeb42df1931ad55427b5a7eee79db8478774fe56905658\"}"
+    },
+    {
+      "name": "buffer-below-min",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "buffer",
+        "verdict": "below_min_chars",
+        "buffered": 2,
+        "text": "kept"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"buffer\",\"verdict\":\"below_min_chars\",\"buffered\":2,\"text\":\"kept\"}"
+    },
+    {
+      "name": "buffer-held",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "buffer",
+        "verdict": "held",
+        "buffered": 2,
+        "text": "kept"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"buffer\",\"verdict\":\"held\",\"buffered\":2,\"text\":\"kept\"}"
+    },
+    {
+      "name": "buffer-deduped",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "buffer",
+        "verdict": "deduped",
+        "buffered": 2,
+        "text": "not kept"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"buffer\",\"verdict\":\"deduped\",\"buffered\":2,\"text\":\"not kept\"}"
+    },
+    {
+      "name": "buffer-empty",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "buffer",
+        "verdict": "empty"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"buffer\",\"verdict\":\"empty\"}"
+    },
+    {
+      "name": "extraction",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "extraction",
+        "batchId": "batch-1",
+        "observationIds": [
+          "obs-1",
+          "obs-2"
+        ],
+        "facts": 3,
+        "corrections": 1,
+        "model": "gpt-5.5",
+        "latencyMs": 120
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"extraction\",\"batchId\":\"batch-1\",\"observationIds\":[\"obs-1\",\"obs-2\"],\"facts\":3,\"corrections\":1,\"model\":\"gpt-5.5\",\"latencyMs\":120}"
+    },
+    {
+      "name": "stage-error",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "extraction",
+        "batchId": "batch-1",
+        "observationIds": [
+          "obs-1"
+        ],
+        "facts": 0,
+        "corrections": 0,
+        "model": "gpt-5.5",
+        "latencyMs": 120,
+        "error": "boom sk-abc…"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"extraction\",\"batchId\":\"batch-1\",\"observationIds\":[\"obs-1\"],\"facts\":0,\"corrections\":0,\"model\":\"gpt-5.5\",\"latencyMs\":120,\"error\":\"boom sk-abc…\"}"
+    },
+    {
+      "name": "persist-written",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "persist",
+        "batchId": "batch-1",
+        "observationIds": [
+          "obs-1"
+        ],
+        "verdict": "written",
+        "memoryId": "mem-1"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"persist\",\"batchId\":\"batch-1\",\"observationIds\":[\"obs-1\"],\"verdict\":\"written\",\"memoryId\":\"mem-1\"}"
+    },
+    {
+      "name": "persist-credential",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "persist",
+        "batchId": "batch-1",
+        "observationIds": [
+          "obs-1"
+        ],
+        "verdict": "credential",
+        "detail": "credential shape: openai-key",
+        "hash": "183cddbbd7e51f2445d9d188a0c25ad682afad807020319552cac2273874b122"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"persist\",\"batchId\":\"batch-1\",\"observationIds\":[\"obs-1\"],\"verdict\":\"credential\",\"detail\":\"credential shape: openai-key\",\"hash\":\"183cddbbd7e51f2445d9d188a0c25ad682afad807020319552cac2273874b122\"}"
+    },
+    {
+      "name": "persist-judge-with-detail",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "persist",
+        "batchId": "batch-1",
+        "observationIds": [
+          "obs-1"
+        ],
+        "verdict": "judge",
+        "detail": "restates the agent's output",
+        "refused": {
+          "verdict": "judge",
+          "detail": "restates the agent's output",
+          "text": "a fact"
+        },
+        "text": "a fact"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"persist\",\"batchId\":\"batch-1\",\"observationIds\":[\"obs-1\"],\"verdict\":\"judge\",\"detail\":\"restates the agent's output\",\"refused\":{\"verdict\":\"judge\",\"detail\":\"restates the agent's output\",\"text\":\"a fact\"},\"text\":\"a fact\"}"
+    },
+    {
+      "name": "persist-kept-by-operator",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "s1",
+        "observationId": "obs-1",
+        "stage": "persist",
+        "batchId": "batch-1",
+        "observationIds": [
+          "obs-1"
+        ],
+        "verdict": "kept_by_operator",
+        "keptId": "mem-2",
+        "keptBy": "google:abc",
+        "refused": {
+          "verdict": "never_store",
+          "detail": "never-store rule: secret_\\d+",
+          "hash": "2577ca1f4689ffe42ceeb42df1931ad55427b5a7eee79db8478774fe56905658"
+        },
+        "text": "kept"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"persist\",\"batchId\":\"batch-1\",\"observationIds\":[\"obs-1\"],\"verdict\":\"kept_by_operator\",\"keptId\":\"mem-2\",\"keptBy\":\"google:abc\",\"refused\":{\"verdict\":\"never_store\",\"detail\":\"never-store rule: secret_\\\\d+\",\"hash\":\"2577ca1f4689ffe42ceeb42df1931ad55427b5a7eee79db8478774fe56905658\"},\"text\":\"kept\"}"
+    },
+    {
+      "name": "promoted",
+      "entry": {
+        "at": "2026-03-01T10:00:00.000Z",
+        "namespace": "main",
+        "sessionKey": "promote",
+        "observationId": "6b933e9d-857c-43aa-9ad6-a50defe4ccd8",
+        "stage": "promoted",
+        "memoryId": "mem-3",
+        "from": "personal",
+        "tokenId": "google:abc"
+      },
+      "line": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"promote\",\"observationId\":\"6b933e9d-857c-43aa-9ad6-a50defe4ccd8\",\"stage\":\"promoted\",\"memoryId\":\"mem-3\",\"from\":\"personal\",\"tokenId\":\"google:abc\"}"
+    }
+  ],
+  "select": [
+    {
+      "name": "all",
+      "filter": {
+        "limit": 200
+      },
+      "selected": [
+        {
+          "stage": "promoted",
+          "observationId": "6b933e9d-857c-43aa-9ad6-a50defe4ccd8"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "extraction",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "extraction",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        }
+      ]
+    },
+    {
+      "name": "limit-two",
+      "filter": {
+        "limit": 2
+      },
+      "selected": [
+        {
+          "stage": "promoted",
+          "observationId": "6b933e9d-857c-43aa-9ad6-a50defe4ccd8"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        }
+      ]
+    },
+    {
+      "name": "stage-buffer",
+      "filter": {
+        "limit": 200,
+        "stage": "buffer"
+      },
+      "selected": [
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        }
+      ]
+    },
+    {
+      "name": "verdict-held",
+      "filter": {
+        "limit": 200,
+        "verdict": "held"
+      },
+      "selected": [
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        }
+      ]
+    },
+    {
+      "name": "session-s1",
+      "filter": {
+        "limit": 200,
+        "session": "s1"
+      },
+      "selected": [
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "extraction",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "extraction",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        }
+      ]
+    },
+    {
+      "name": "token-google-abc",
+      "filter": {
+        "limit": 200,
+        "tokenId": "google:abc"
+      },
+      "selected": [
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "extraction",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "extraction",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        }
+      ]
+    },
+    {
+      "name": "since",
+      "filter": {
+        "limit": 200,
+        "since": 1772359200000
+      },
+      "selected": [
+        {
+          "stage": "promoted",
+          "observationId": "6b933e9d-857c-43aa-9ad6-a50defe4ccd8"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "persist",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "extraction",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "extraction",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "buffer",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        },
+        {
+          "stage": "observed",
+          "observationId": "obs-1"
+        }
+      ]
+    },
+    {
+      "name": "until",
+      "filter": {
+        "limit": 200,
+        "until": 1772359199000
+      },
+      "selected": []
+    }
+  ],
+  "sweep": {
+    "before": "{\"at\":\"2026-05-02T00:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"buffer\",\"verdict\":\"held\",\"text\":\"old text\"}\n{\"at\":\"2026-05-31T00:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"buffer\",\"verdict\":\"held\",\"text\":\"recent text\"}\n{\"at\":\"2025-11-13T00:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"buffer\",\"verdict\":\"held\",\"text\":\"ancient\"}\n{not json\n\n",
+    "after": "{\"at\":\"2026-05-02T00:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"buffer\",\"verdict\":\"held\"}\n{\"at\":\"2026-05-31T00:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"buffer\",\"verdict\":\"held\",\"text\":\"recent text\"}\n",
+    "outcome": [
+      {
+        "namespace": "main",
+        "stripped": 1,
+        "removed": 2
+      }
+    ],
+    "readBack": [
+      {
+        "stage": "buffer",
+        "text": "recent text",
+        "at": "2026-05-31T00:00:00.000Z"
+      },
+      {
+        "stage": "buffer",
+        "text": null,
+        "at": "2026-05-02T00:00:00.000Z"
+      }
+    ],
+    "nowMs": 1780272000000
+  },
+  "dropped": {
+    "before": 0,
+    "after": 2,
+    "file": "{\"dropped\":2}\n"
+  },
+  "appended": "{\"at\":\"2026-03-01T10:00:00.000Z\",\"namespace\":\"main\",\"sessionKey\":\"s1\",\"observationId\":\"obs-1\",\"stage\":\"observed\",\"role\":\"user\",\"hash\":\"9c9ed91e5dc76b7b734243343ef5c013d57ce2f38ddbec5b5b663cab9cdfe7a4\",\"text\":\"a turn\"}\n",
+  "alarms": [
+    {
+      "name": "healthy",
+      "summary": {
+        "namespace": "main",
+        "windowHours": 24,
+        "observations": 10,
+        "baselineObservations": 10,
+        "factsProduced": 3,
+        "written": 2,
+        "rejected": {
+          "duplicate": 3,
+          "judge": 1
+        },
+        "duplicateShare": 0.6,
+        "droppedAppends": 0,
+        "stageErrors": 0
+      },
+      "everObserved": false,
+      "detected": null,
+      "evaluated": {
+        "kind": null,
+        "suppressed": false,
+        "alarm": null
+      },
+      "suppressed": {
+        "kind": null,
+        "suppressed": false,
+        "alarm": null
+      }
+    },
+    {
+      "name": "no-observations-with-baseline",
+      "summary": {
+        "namespace": "main",
+        "windowHours": 24,
+        "observations": 0,
+        "baselineObservations": 10,
+        "factsProduced": 3,
+        "written": 2,
+        "rejected": {
+          "duplicate": 3,
+          "judge": 1
+        },
+        "duplicateShare": 0.6,
+        "droppedAppends": 0,
+        "stageErrors": 0
+      },
+      "everObserved": false,
+      "detected": "arrivals_stopped",
+      "evaluated": {
+        "kind": "arrivals_stopped",
+        "suppressed": false,
+        "alarm": {
+          "kind": "arrivals_stopped",
+          "at": "2026-03-01T10:00:00.000Z",
+          "windowHours": 24,
+          "metrics": {
+            "observations": 0,
+            "baselineObservations": 10
+          },
+          "namespace": "main"
+        }
+      },
+      "suppressed": {
+        "kind": "arrivals_stopped",
+        "suppressed": true,
+        "alarm": null
+      }
+    },
+    {
+      "name": "no-observations-without-baseline",
+      "summary": {
+        "namespace": "main",
+        "windowHours": 24,
+        "observations": 0,
+        "baselineObservations": 0,
+        "factsProduced": 3,
+        "written": 2,
+        "rejected": {
+          "duplicate": 3,
+          "judge": 1
+        },
+        "duplicateShare": 0.6,
+        "droppedAppends": 0,
+        "stageErrors": 0
+      },
+      "everObserved": false,
+      "detected": null,
+      "evaluated": {
+        "kind": null,
+        "suppressed": false,
+        "alarm": null
+      },
+      "suppressed": {
+        "kind": null,
+        "suppressed": false,
+        "alarm": null
+      }
+    },
+    {
+      "name": "no-observations-ever-observed",
+      "summary": {
+        "namespace": "main",
+        "windowHours": 24,
+        "observations": 0,
+        "baselineObservations": 0,
+        "factsProduced": 3,
+        "written": 2,
+        "rejected": {
+          "duplicate": 3,
+          "judge": 1
+        },
+        "duplicateShare": 0.6,
+        "droppedAppends": 0,
+        "stageErrors": 0
+      },
+      "everObserved": true,
+      "detected": "arrivals_stopped",
+      "evaluated": {
+        "kind": "arrivals_stopped",
+        "suppressed": false,
+        "alarm": {
+          "kind": "arrivals_stopped",
+          "at": "2026-03-01T10:00:00.000Z",
+          "windowHours": 24,
+          "metrics": {
+            "observations": 0,
+            "baselineObservations": 0
+          },
+          "namespace": "main"
+        }
+      },
+      "suppressed": {
+        "kind": "arrivals_stopped",
+        "suppressed": true,
+        "alarm": null
+      }
+    },
+    {
+      "name": "zero-yield",
+      "summary": {
+        "namespace": "main",
+        "windowHours": 24,
+        "observations": 10,
+        "baselineObservations": 10,
+        "factsProduced": 0,
+        "written": 0,
+        "rejected": {
+          "duplicate": 3,
+          "judge": 1
+        },
+        "duplicateShare": 0.6,
+        "droppedAppends": 0,
+        "stageErrors": 0
+      },
+      "everObserved": false,
+      "detected": "zero_yield",
+      "evaluated": {
+        "kind": "zero_yield",
+        "suppressed": false,
+        "alarm": {
+          "kind": "zero_yield",
+          "at": "2026-03-01T10:00:00.000Z",
+          "windowHours": 24,
+          "metrics": {
+            "observations": 10,
+            "facts": 0
+          },
+          "namespace": "main"
+        }
+      },
+      "suppressed": {
+        "kind": "zero_yield",
+        "suppressed": true,
+        "alarm": null
+      }
+    },
+    {
+      "name": "rejection-mix",
+      "summary": {
+        "namespace": "main",
+        "windowHours": 24,
+        "observations": 10,
+        "baselineObservations": 10,
+        "factsProduced": 3,
+        "written": 0,
+        "rejected": {
+          "duplicate": 3,
+          "judge": 1
+        },
+        "duplicateShare": 0.1,
+        "droppedAppends": 0,
+        "stageErrors": 0
+      },
+      "everObserved": false,
+      "detected": "rejection_mix",
+      "evaluated": {
+        "kind": "rejection_mix",
+        "suppressed": false,
+        "alarm": {
+          "kind": "rejection_mix",
+          "at": "2026-03-01T10:00:00.000Z",
+          "windowHours": 24,
+          "metrics": {
+            "observations": 10,
+            "facts": 3,
+            "written": 0,
+            "rejected": 4,
+            "duplicateShare": 0.1
+          },
+          "namespace": "main",
+          "reasons": {
+            "duplicate": 3,
+            "judge": 1
+          }
+        }
+      },
+      "suppressed": {
+        "kind": "rejection_mix",
+        "suppressed": true,
+        "alarm": null
+      }
+    },
+    {
+      "name": "duplicate-dominated",
+      "summary": {
+        "namespace": "main",
+        "windowHours": 24,
+        "observations": 10,
+        "baselineObservations": 10,
+        "factsProduced": 3,
+        "written": 0,
+        "rejected": {
+          "duplicate": 3,
+          "judge": 1
+        },
+        "duplicateShare": 0.8,
+        "droppedAppends": 0,
+        "stageErrors": 0
+      },
+      "everObserved": false,
+      "detected": null,
+      "evaluated": {
+        "kind": null,
+        "suppressed": false,
+        "alarm": null
+      },
+      "suppressed": {
+        "kind": null,
+        "suppressed": false,
+        "alarm": null
+      }
+    }
+  ],
+  "cooldownCases": [
+    {
+      "name": "never-fired",
+      "lastFiredAt": null,
+      "elapsed": true
+    },
+    {
+      "name": "just-fired",
+      "lastFiredAt": "2026-03-01T09:59:59.000Z",
+      "elapsed": false
+    },
+    {
+      "name": "exactly-24h",
+      "lastFiredAt": "2026-02-28T10:00:00.000Z",
+      "elapsed": true
+    },
+    {
+      "name": "unreadable",
+      "lastFiredAt": "not a date",
+      "elapsed": true
+    }
+  ],
+  "builders": {
+    "stageError": {
+      "kind": "stage_error",
+      "at": "2026-03-01T10:00:00.000Z",
+      "namespace": "main",
+      "stage": "extraction",
+      "errorName": "RangeError"
+    },
+    "correctionBurst": {
+      "kind": "correction_burst",
+      "at": "2026-03-01T10:00:00.000Z",
+      "namespace": "main",
+      "windowHours": 24,
+      "metrics": {
+        "corrections": 4
+      }
+    },
+    "textRead": {
+      "kind": "text_read_budget",
+      "at": "2026-03-01T10:00:00.000Z",
+      "namespace": "main",
+      "windowHours": 24
+    }
+  },
+  "reasons": {
+    "duplicate": 2,
+    "judge": 1
+  },
+  "formatted": [
+    {
+      "kind": "stage_error",
+      "text": "nevermem: ingest stage failed\nnamespace: main\nstage: extraction (RangeError)\nat: 2026-03-01T10:00:00.000Z"
+    },
+    {
+      "kind": "correction_burst",
+      "text": "nevermem: correction bursts - applications paused\nnamespace: main\nwindow: 24h\ncorrections 4\nat: 2026-03-01T10:00:00.000Z"
+    },
+    {
+      "kind": "text_read_budget",
+      "text": "nevermem: retained-text reads hit the per-token budget\nnamespace: main\nwindow: 24h\nat: 2026-03-01T10:00:00.000Z"
+    },
+    {
+      "kind": "arrivals_stopped",
+      "text": "nevermem: ingest stopped - no observations in the window\nnamespace: main\nwindow: 24h\nobservations 0, baselineObservations 10\nat: 2026-03-01T10:00:00.000Z"
+    },
+    {
+      "kind": "arrivals_stopped",
+      "text": "nevermem: ingest stopped - no observations in the window\nnamespace: main\nwindow: 24h\nobservations 0, baselineObservations 0\nat: 2026-03-01T10:00:00.000Z"
+    },
+    {
+      "kind": "zero_yield",
+      "text": "nevermem: zero extraction yield\nnamespace: main\nwindow: 24h\nobservations 10, facts 0\nat: 2026-03-01T10:00:00.000Z"
+    },
+    {
+      "kind": "rejection_mix",
+      "text": "nevermem: abnormal rejection mix - nothing written\nnamespace: main\nwindow: 24h\nobservations 10, facts 3, written 0, rejected 4, duplicateShare 0.1\nrejections: duplicate 3, judge 1\nat: 2026-03-01T10:00:00.000Z"
+    }
+  ],
+  "redact": [
+    {
+      "text": "token 123456:AAHsecretsecretsecret",
+      "token": "123456:AAHsecretsecretsecret",
+      "redacted": "token [redacted-bot-token]"
+    },
+    {
+      "text": "no token here",
+      "token": "",
+      "redacted": "no token here"
+    }
+  ],
+  "telegram": {
+    "isConfigured": [
+      true,
+      false,
+      true
+    ],
+    "deliverUnconfigured": false,
+    "namespaceState": {
+      "cooldowns": {},
+      "lastObservedAt": {
+        "main": "2026-03-01T10:00:00.000Z",
+        "other": "2026-03-01T10:00:01.000Z"
+      }
+    },
+    "cooldownsMain": {
+      "lastFiredAt": {},
+      "sentCounts": {},
+      "lastAttemptAt": {},
+      "lastError": {}
+    },
+    "cooldownsUnknown": {
+      "lastFiredAt": {},
+      "sentCounts": {},
+      "lastAttemptAt": {},
+      "lastError": {}
+    },
+    "observed": {
+      "main": "2026-03-01T10:00:00.000Z",
+      "other": "2026-03-01T10:00:01.000Z"
+    },
+    "totals": {
+      "lastFiredAt": {},
+      "sentCounts": {}
+    },
+    "stateFile": "{\n  \"lastObservedAt\": {\n    \"main\": \"2026-03-01T10:00:00.000Z\",\n    \"other\": \"2026-03-01T10:00:01.000Z\"\n  }\n}\n"
+  },
+  "detail": {
+    "judgeDetailIsContent": true,
+    "writtenDetailIsContent": false,
+    "withoutRefusedText": {
+      "verdict": "never_store",
+      "detail": "never-store rule: secret_\\d+"
+    }
+  }
+}

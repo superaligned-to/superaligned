@@ -1,0 +1,380 @@
+//! The append store every journal and ledger file shares.
+//!
+//! Ported from the shared mechanics of `apps/server/src/ingest-journal.ts`,
+//! `src/recall-journal.ts` and `src/janitor-ledger.ts`: the
+//! `onePerFile` serialization, the never-throwing append (the caller decides
+//! what a dropped append means), the JSONL reader that skips blank and
+//! unparseable lines, the tail-window reader with its growth and cap, and the
+//! dropped-append counter. The typed entry shapes and the log messages stay in
+//! `memory-service`, where the journal modules live.
+
+use std::future::Future;
+use std::path::Path;
+
+use serde::de::DeserializeOwned;
+
+use memory_core::js_json::JsonValue;
+
+use crate::port::StoreError;
+use crate::registry::{
+    append_state_file, read_state, state_resource, with_state_lock, write_state_file,
+};
+
+/// The first window a tail read starts from.
+pub const TAIL_BYTES: usize = 256 * 1024;
+/// The cap a tail window may grow to before the caller reads the file whole.
+pub const MAX_TAIL_BYTES: usize = 8 * 1024 * 1024;
+
+/// Serializes work for one path: two writers of the same file (the periodic
+/// pass and an admin route, say) queue behind whatever is already running.
+pub async fn one_per_file<T, F, Fut>(target: &Path, work: F) -> T
+where
+    F: FnOnce() -> Fut + Send,
+    Fut: Future<Output = T> + Send,
+    T: Send,
+{
+    with_state_lock(target, work).await
+}
+
+/// Appends one line through the registry; the directory is created on demand
+/// by the backend's append.
+pub async fn append_line(target: &Path, line: &str) -> Result<(), StoreError> {
+    append_state_file(target, line).await
+}
+
+/// Reads a whole JSONL file: blank lines skipped, unparseable lines skipped —
+/// a line the reader cannot parse must never fail the page.
+pub async fn read_jsonl<E: DeserializeOwned>(target: &Path) -> Result<Vec<E>, StoreError> {
+    match read_state(target).await {
+        Ok(Some(raw)) => Ok(parse_jsonl(&raw)),
+        Ok(None) => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+fn parse_jsonl<E: DeserializeOwned>(raw: &str) -> Vec<E> {
+    raw.split('\n')
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                serde_json::from_str(trimmed).ok()
+            }
+        })
+        .collect()
+}
+
+/// A page of a journal read from the end of the stream. `None` means "read it
+/// whole": either the backend cannot seek, or the window grew past the cap
+/// without holding enough entries. `Some` with `from_start` semantics is the
+/// ready page — newest entries last, as the file is append-ordered.
+pub async fn read_jsonl_window<E: DeserializeOwned>(
+    target: &Path,
+    limit: usize,
+) -> Result<Option<Vec<E>>, StoreError> {
+    let (store, key) = state_resource(target);
+    if !store.has_read_tail() {
+        return Ok(None);
+    }
+    let mut bytes = TAIL_BYTES;
+    loop {
+        let Some(tail) = store.read_tail(&key, bytes).await? else {
+            // The Node seam distinguishes "no readTail on the backend" from
+            // "this file could not be read": the latter answers an empty page.
+            return Ok(Some(Vec::new()));
+        };
+        let entries: Vec<E> = parse_jsonl(&tail.text);
+        if tail.from_start || entries.len() >= limit {
+            return Ok(Some(entries));
+        }
+        if bytes >= MAX_TAIL_BYTES {
+            return Ok(None);
+        }
+        bytes *= 4;
+    }
+}
+
+pub async fn read_jsonl_tail<E: DeserializeOwned>(
+    target: &Path,
+    enough: impl Fn(&[E]) -> bool,
+) -> Result<Option<Vec<E>>, StoreError> {
+    let (store, key) = state_resource(target);
+    if !store.has_read_tail() {
+        return Ok(None);
+    }
+    let mut bytes = TAIL_BYTES;
+    loop {
+        let Some(tail) = store.read_tail(&key, bytes).await? else {
+            return Ok(Some(Vec::new()));
+        };
+        let entries = parse_jsonl(&tail.text);
+        if tail.from_start || enough(&entries) {
+            return Ok(Some(entries));
+        }
+        let next = bytes.saturating_mul(4);
+        if next == bytes {
+            return Ok(None);
+        }
+        bytes = next;
+    }
+}
+
+#[cfg(test)]
+mod bounded_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_time_window_avoids_a_large_journals_head() {
+        let dir = crate::tests_support::temp_dir("nevermem-bounded-journal-");
+        let target = dir.path().join("journal.jsonl");
+        let mut body = String::new();
+        for n in 0..100_000u64 {
+            body.push_str(&format!(
+                "{{\"at\":{n},\"padding\":\"{}\"}}\n",
+                "x".repeat(80)
+            ));
+        }
+        std::fs::write(&target, body).unwrap_or_else(|err| panic!("{err}"));
+        #[derive(serde::Deserialize)]
+        struct Entry {
+            at: u64,
+        }
+        let rows = read_jsonl_tail::<Entry>(&target, |rows| rows.iter().any(|row| row.at < 99_000))
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+            .unwrap_or_else(|| panic!("tail unavailable"));
+        assert!(rows.len() < 100_000);
+        assert_eq!(rows.iter().filter(|row| row.at >= 99_000).count(), 1_000);
+    }
+}
+
+/// The dropped-append count and whether the counter file could be parsed. The
+/// Node plain number cannot carry "unknown"; returning it as a flag keeps the
+/// service's warning honest without inventing a log call in the store crate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DroppedRead {
+    pub count: u64,
+    pub unknown: bool,
+}
+
+#[must_use]
+fn parse_dropped(raw: &str) -> Option<u64> {
+    let value = JsonValue::from_json_str(raw).ok()?;
+    let dropped = value.get("dropped")?.as_f64()?;
+    if dropped.is_finite() && dropped >= 0.0 {
+        // Dropped counts are written as integers; a corrupt fractional value
+        // truncates rather than poisoning the increment.
+        Some(dropped as u64)
+    } else {
+        None
+    }
+}
+
+/// A counter file that was never written is genuinely no drops; one that will
+/// not parse is not, so the unknown flag says so (the service names it in the
+/// log). A database-class read failure stays an error to propagate.
+pub async fn read_dropped_count(target: &Path) -> Result<DroppedRead, StoreError> {
+    match read_state(target).await {
+        Ok(Some(raw)) => match parse_dropped(&raw) {
+            Some(count) => Ok(DroppedRead {
+                count,
+                unknown: false,
+            }),
+            None => Ok(DroppedRead {
+                count: 0,
+                unknown: true,
+            }),
+        },
+        Ok(None) => Ok(DroppedRead {
+            count: 0,
+            unknown: false,
+        }),
+        Err(error) if error.is_persistence() => Err(error),
+        Err(_) => Ok(DroppedRead {
+            count: 0,
+            unknown: false,
+        }),
+    }
+}
+
+/// Increments the dropped-append counter under the file's lock. The Node
+/// implementation swallows a failed counter write (it warns); a
+/// database-class failure propagates.
+pub async fn record_dropped(target: &Path) -> Result<(), StoreError> {
+    one_per_file(target, || async {
+        let read = read_dropped_count(target).await?;
+        let next = read.count + 1;
+        let mut counter = JsonValue::Object(Vec::new());
+        counter.object_insert("dropped", JsonValue::Number(next as f64));
+        let body = format!("{}\n", counter.to_json_string());
+        match write_state_file(target, &body).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.is_persistence() => Err(error),
+            Err(_) => Ok(()),
+        }
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::Deserialize;
+
+    #[derive(Clone, Debug, PartialEq, Deserialize)]
+    struct Line {
+        n: u32,
+    }
+
+    #[tokio::test]
+    async fn append_and_read_round_trip_skips_blank_and_unparseable_lines() {
+        let dir = crate::tests_support::temp_dir("nevermem-ledger-");
+        let target = dir.path().join("state").join("events.jsonl");
+        append_line(&target, "{\"n\":1}\n")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        append_line(&target, "\n")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        append_line(&target, "not json\n")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        append_line(&target, "{\"n\":2}\n")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let lines: Vec<Line> = read_jsonl(&target).await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(lines, [Line { n: 1 }, Line { n: 2 }]);
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap_or_else(|e| panic!("{e}")),
+            "{\"n\":1}\n\nnot json\n{\"n\":2}\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn reading_an_absent_journal_answers_an_empty_page() {
+        let dir = crate::tests_support::temp_dir("nevermem-ledger-absent-");
+        let lines: Vec<Line> = read_jsonl(&dir.path().join("missing.jsonl"))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(lines.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_small_journal_comes_back_whole_from_the_tail_window() {
+        let dir = crate::tests_support::temp_dir("nevermem-ledger-tail-");
+        let target = dir.path().join("events.jsonl");
+        append_line(&target, "{\"n\":1}\n")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        append_line(&target, "{\"n\":2}\n")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let lines: Option<Vec<Line>> = read_jsonl_window(&target, 1)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(lines, Some(vec![Line { n: 1 }, Line { n: 2 }]));
+    }
+
+    #[tokio::test]
+    async fn the_tail_window_grows_until_it_holds_the_limit_or_reaches_the_start() {
+        let dir = crate::tests_support::temp_dir("nevermem-ledger-grow-");
+        let target = dir.path().join("events.jsonl");
+        // Larger than one window (256 KiB) but far smaller than the cap.
+        let mut body = String::new();
+        for index in 0..8_000_u32 {
+            body.push_str(&format!(
+                "{{\"n\":{index},\"pad\":\"{}\"}}\n",
+                "x".repeat(16)
+            ));
+        }
+        std::fs::write(&target, &body).unwrap_or_else(|e| panic!("{e}"));
+        // A limit the first window cannot satisfy forces the growth loop; the
+        // second window reaches the start of the file.
+        let lines: Option<Vec<Line>> = read_jsonl_window(&target, 10_000)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(lines.map(|lines| lines.len()), Some(8_000));
+    }
+
+    #[tokio::test]
+    async fn a_journal_past_the_window_cap_asks_the_caller_to_read_it_whole() {
+        let dir = crate::tests_support::temp_dir("nevermem-ledger-cap-");
+        let target = dir.path().join("events.jsonl");
+        // Past 16 MiB: the window reaches 16 MiB only after passing the 8 MiB
+        // cap, so a file larger than that is the case that answers "read it
+        // whole" instead of a short page.
+        let body = "not json\n".repeat(2_000_000);
+        std::fs::write(&target, &body).unwrap_or_else(|e| panic!("{e}"));
+        let lines: Option<Vec<Line>> = read_jsonl_window(&target, 1)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            lines, None,
+            "an oversized journal falls back to a whole read"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_dropped_counter_increments_under_the_lock() {
+        let dir = crate::tests_support::temp_dir("nevermem-ledger-dropped-");
+        let target = dir.path().join("ingest-journal-dropped.json");
+        assert_eq!(
+            read_dropped_count(&target)
+                .await
+                .unwrap_or_else(|e| panic!("{e}")),
+            DroppedRead {
+                count: 0,
+                unknown: false
+            }
+        );
+        let mut tasks = Vec::new();
+        for _ in 0..10 {
+            let target = target.clone();
+            tasks.push(tokio::spawn(async move { record_dropped(&target).await }));
+        }
+        for task in tasks {
+            task.await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        assert_eq!(
+            read_dropped_count(&target)
+                .await
+                .unwrap_or_else(|e| panic!("{e}")),
+            DroppedRead {
+                count: 10,
+                unknown: false
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap_or_else(|e| panic!("{e}")),
+            "{\"dropped\":10}\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unparseable_counter_is_unknown_not_zero() {
+        let dir = crate::tests_support::temp_dir("nevermem-ledger-unknown-");
+        let target = dir.path().join("dropped.json");
+        std::fs::write(&target, "{oops").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            read_dropped_count(&target)
+                .await
+                .unwrap_or_else(|e| panic!("{e}")),
+            DroppedRead {
+                count: 0,
+                unknown: true
+            }
+        );
+        // The increment still lands: the counter survives its own corruption
+        // as a fresh count of one.
+        record_dropped(&target)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap_or_else(|e| panic!("{e}")),
+            "{\"dropped\":1}\n"
+        );
+    }
+}

@@ -1,0 +1,126 @@
+use std::sync::Mutex;
+
+use memory_core::js_json::JsonValue;
+
+use crate::buffer::BufferPolicy;
+use crate::sanitize::{NeverStoreRule, compile_never_store};
+use crate::signal::SignalWords;
+
+use super::settings::Eff;
+
+#[derive(Clone, Debug)]
+pub struct IngestPolicy {
+    pub buffer: BufferPolicy,
+    pub extraction_instruction: String,
+    pub judge_enabled: bool,
+    pub never_store: Vec<NeverStoreRule>,
+    pub semantic_dedup_threshold: f64,
+    pub model_fast: String,
+}
+
+pub struct PolicyReader {
+    file_rules: Vec<NeverStoreRule>,
+    memo: Mutex<Option<(String, Vec<NeverStoreRule>)>>,
+}
+
+impl PolicyReader {
+    #[must_use]
+    pub fn new(file_rules: Vec<NeverStoreRule>) -> Self {
+        Self {
+            file_rules,
+            memo: Mutex::new(None),
+        }
+    }
+
+    pub fn read(&self, eff: &Eff) -> Result<IngestPolicy, String> {
+        let patterns = eff
+            .get("neverStorePatterns")
+            .cloned()
+            .unwrap_or(JsonValue::Array(Vec::new()));
+        let key = patterns.to_json_string();
+        let mut memo = self.memo.lock().map_err(|e| e.to_string())?;
+        let rules = match memo.as_ref() {
+            Some((held, rules)) if *held == key => rules.clone(),
+            _ => {
+                let all = never_store_rules(&self.file_rules, Some(&patterns))?;
+                *memo = Some((key, all.clone()));
+                all
+            }
+        };
+        Ok(ingest_policy_from(eff, rules))
+    }
+}
+
+pub fn never_store_rules(
+    file: &[NeverStoreRule],
+    patterns: Option<&JsonValue>,
+) -> Result<Vec<NeverStoreRule>, String> {
+    let list: Vec<String> = patterns
+        .and_then(JsonValue::as_array)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|p| p.as_str().map(str::to_owned))
+        .collect();
+    let compiled = compile_never_store(&list).map_err(|e| e.message().to_owned())?;
+    let mut all = file.to_vec();
+    all.extend(compiled);
+    Ok(all)
+}
+
+#[must_use]
+pub fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> IngestPolicy {
+    IngestPolicy {
+        buffer: BufferPolicy {
+            buffer_max_turns: eff.num("bufferMaxTurns") as u32,
+            buffer_max_minutes: eff.num("bufferMaxMinutes"),
+            extraction_min_chars: eff.num("extractionMinChars"),
+            signal_words: eff.get("signalWords").map(SignalWords::from_json),
+        },
+        extraction_instruction: eff
+            .str("extractionInstruction")
+            .unwrap_or_default()
+            .to_owned(),
+        judge_enabled: eff.flag("judgeEnabled"),
+        never_store,
+        semantic_dedup_threshold: eff.num("semanticDedupThreshold"),
+        model_fast: eff.str("modelFast").unwrap_or_default().to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pats(list: &[&str]) -> JsonValue {
+        JsonValue::Array(
+            list.iter()
+                .map(|p| JsonValue::String((*p).to_owned()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn file_rules_come_first_then_runtime_patterns() {
+        let file = compile_never_store(&["alpha".to_owned()]).unwrap_or_else(|err| panic!("{err}"));
+        let res =
+            never_store_rules(&file, Some(&pats(&["beta"]))).unwrap_or_else(|err| panic!("{err}"));
+        let srcs: Vec<&str> = res.iter().map(|r| r.source.as_str()).collect();
+        assert_eq!(srcs, ["alpha", "beta"]);
+    }
+
+    #[test]
+    fn absent_patterns_keep_file_rules() {
+        let file = compile_never_store(&["alpha".to_owned()]).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(
+            never_store_rules(&file, None)
+                .unwrap_or_else(|err| panic!("{err}"))
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_invalid_runtime_pattern_errors() {
+        assert!(never_store_rules(&[], Some(&pats(&["("]))).is_err());
+    }
+}

@@ -1,0 +1,83 @@
+{
+  "provenance": "doc-derived, not recorded: built from developers.openai.com/api/docs/guides/decisions and varco-decisions wire.rs/translate.rs; no live API call produced these bodies",
+  "batchRequest": {
+    "model": "gpt-6-luna",
+    "input": "the user prefers tabs over spaces",
+    "questions": [
+      {
+        "type": "predicate",
+        "name": "keep",
+        "instructions": "Is this worth keeping as long-term memory?"
+      },
+      {
+        "type": "choice",
+        "name": "kind",
+        "instructions": "Which kind of memory is this?",
+        "choices": [
+          { "value": "preference", "description": "a stated like or dislike" },
+          { "value": "fact" }
+        ]
+      },
+      {
+        "type": "score",
+        "name": "salience",
+        "instructions": "How important is this?",
+        "levels": [{ "label": "low" }, { "label": "medium" }, { "label": "high" }]
+      }
+    ]
+  },
+  "batchResponse": {
+    "model": "gpt-6-luna-2026-09",
+    "answers": [
+      { "type": "predicate", "name": "keep", "probability": 0.83 },
+      {
+        "type": "choice",
+        "name": "kind",
+        "choice": "preference",
+        "probabilities": [
+          { "value": "preference", "probability": 0.91 },
+          { "value": "fact", "probability": 0.09 }
+        ],
+        "confidence": 0.91
+      },
+      {
+        "type": "score",
+        "name": "salience",
+        "score": 1,
+        "probabilities": [
+          { "value": 0, "label": "low", "probability": 0.2 },
+          { "value": 1, "label": "medium", "probability": 0.6 },
+          { "value": 2, "label": "high", "probability": 0.2 }
+        ],
+        "confidence": 0.6
+      }
+    ],
+    "usage": { "input_tokens": 118, "output_tokens": 0, "total_tokens": 118 }
+  },
+  "refusal": {
+    "model": "gpt-6-luna-2026-09",
+    "answers": [{ "type": "refusal", "name": "kind" }],
+    "usage": { "input_tokens": 30, "output_tokens": 0, "total_tokens": 30 }
+  },
+  "invalidLabel": {
+    "model": "gpt-6-luna-2026-09",
+    "answers": [
+      {
+        "type": "choice",
+        "name": "kind",
+        "choice": "opinion",
+        "probabilities": [{ "value": "opinion", "probability": 1 }],
+        "confidence": 1
+      }
+    ],
+    "usage": { "input_tokens": 30, "output_tokens": 0, "total_tokens": 30 }
+  },
+  "missingAnswer": {
+    "model": "gpt-6-luna-2026-09",
+    "answers": [],
+    "usage": { "input_tokens": 30, "output_tokens": 0, "total_tokens": 30 }
+  },
+  "unauthorized": { "error": { "message": "Incorrect API key provided", "type": "invalid_request_error", "code": "invalid_api_key" } },
+  "validation": { "error": { "message": "questions[0].choices must have at least 2 items", "type": "invalid_request_error", "code": null } },
+  "rateLimited": { "error": { "message": "Rate limit reached", "type": "requests", "code": "rate_limit_exceeded" } }
+}

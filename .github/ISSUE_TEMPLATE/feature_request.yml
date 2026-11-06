@@ -1,0 +1,60 @@
+name: Feature request
+description: Propose a capability, a harness, or a change to how memory works.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [CONTRIBUTING.md](https://github.com/superaligned-to/memory/blob/main/CONTRIBUTING.md)
+        first. The counts for storage drivers, config keys, MCP tools and GitHub
+        workflows are fixed; a proposal that adds one has to name the one it
+        replaces.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What can an agent or operator not do today, and what does that cost?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: The smallest change that solves it. Name the surface (CLI, HTTP, MCP, hook, UI, docs).
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Including doing nothing, or using an existing tool or hook.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Recall or ranking
+        - Extraction or memory format
+        - Storage driver or migration
+        - Harness or MCP surface
+        - Browser control plane
+        - Janitor
+        - Auth or self-hosting
+        - Documentation or tooling
+    validations:
+      required: true
+  - type: textarea
+    id: budget
+    attributes:
+      label: Budget impact
+      description: |
+        Does this add a storage driver, config key, MCP tool or GitHub workflow? If so,
+        which one does it replace? Write "none" when it adds none of them.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: A measured result, a real session, a harness document, or a link. Speculation is welcome if it is labelled as such.

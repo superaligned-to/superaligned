@@ -1,0 +1,390 @@
+{
+  "note": "Hand-labelled. expectedIds are the memories a competent answer must surface for the query.",
+  "corpus": [
+    {
+      "id": "mem-parity000000000000000000",
+      "entityRef": "svc-staging",
+      "structuredAttributes": {
+        "service": "staging",
+        "setting": "port"
+      },
+      "content": "the staging cluster serves HTTP on port 3000",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000001",
+      "entityRef": "svc-staging",
+      "structuredAttributes": {
+        "service": "staging",
+        "setting": "owner"
+      },
+      "content": "the staging cluster is owned by the platform team",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000002",
+      "entityRef": "svc-billing",
+      "structuredAttributes": {
+        "service": "billing",
+        "setting": "database"
+      },
+      "content": "billing stores invoices in Postgres, not in the main store",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000003",
+      "entityRef": "svc-billing",
+      "structuredAttributes": {
+        "service": "billing",
+        "setting": "retry"
+      },
+      "content": "billing retries a failed charge three times with backoff",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000004",
+      "entityRef": "proj-atlas",
+      "structuredAttributes": {
+        "project": "atlas",
+        "field": "deadline"
+      },
+      "content": "the Atlas migration is due at the end of the quarter",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000005",
+      "entityRef": "proj-atlas",
+      "structuredAttributes": {
+        "project": "atlas",
+        "field": "owner"
+      },
+      "content": "Ana leads the Atlas migration",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000006",
+      "entityRef": "proj-atlas",
+      "structuredAttributes": {
+        "project": "atlas",
+        "field": "risk"
+      },
+      "content": "the Atlas migration blocks on the schema freeze",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000007",
+      "entityRef": "person-ana",
+      "structuredAttributes": {
+        "person": "ana",
+        "field": "timezone"
+      },
+      "content": "Ana works from Lisbon and prefers afternoon meetings",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000008",
+      "entityRef": "person-ana",
+      "structuredAttributes": {
+        "person": "ana",
+        "field": "skill"
+      },
+      "content": "Ana knows Rust and has shipped two compilers",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000009",
+      "entityRef": "person-devi",
+      "structuredAttributes": {
+        "person": "devi",
+        "field": "role"
+      },
+      "content": "Devi runs incident response for the platform team",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity00000000000000000a",
+      "entityRef": "team-platform",
+      "structuredAttributes": {
+        "team": "platform",
+        "field": "cadence"
+      },
+      "content": "the platform team ships on Fridays after the freeze",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity00000000000000000b",
+      "entityRef": "team-platform",
+      "structuredAttributes": {
+        "team": "platform",
+        "field": "oncall"
+      },
+      "content": "platform oncall rotates weekly, handover on Monday morning",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity00000000000000000c",
+      "entityRef": "policy-deploy",
+      "structuredAttributes": {
+        "policy": "deploy",
+        "field": "approval"
+      },
+      "content": "we never deploy on a Friday afternoon without a second approver",
+      "category": "decision"
+    },
+    {
+      "id": "mem-parity00000000000000000d",
+      "entityRef": "policy-secrets",
+      "structuredAttributes": {
+        "policy": "secrets",
+        "field": "storage"
+      },
+      "content": "credentials live in the vault, never in a config file in the repo",
+      "category": "decision"
+    },
+    {
+      "id": "mem-parity00000000000000000e",
+      "entityRef": "policy-review",
+      "structuredAttributes": {
+        "policy": "review",
+        "field": "size"
+      },
+      "content": "a pull request over eight hundred lines gets split before review",
+      "category": "decision"
+    },
+    {
+      "id": "mem-parity00000000000000000f",
+      "entityRef": "tool-ci",
+      "structuredAttributes": {
+        "tool": "ci",
+        "field": "runner"
+      },
+      "content": "CI runs on self-hosted runners in the eu-west region",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000010",
+      "entityRef": "tool-ci",
+      "structuredAttributes": {
+        "tool": "ci",
+        "field": "cache"
+      },
+      "content": "the CI cache is invalidated by the lockfile hash, not by date",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000011",
+      "entityRef": "incident-0412",
+      "structuredAttributes": {
+        "incident": "0412",
+        "field": "cause"
+      },
+      "content": "the April outage was caused by an expired intermediate certificate",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000012",
+      "entityRef": "incident-0412",
+      "structuredAttributes": {
+        "incident": "0412",
+        "field": "fix"
+      },
+      "content": "certificate renewal is now automated and alerts thirty days out",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000013",
+      "entityRef": "decision-store",
+      "structuredAttributes": {
+        "decision": "store",
+        "field": "choice"
+      },
+      "content": "we decided to keep memories as markdown rather than a database",
+      "category": "decision"
+    },
+    {
+      "id": "mem-parity000000000000000014",
+      "entityRef": "decision-store",
+      "structuredAttributes": {
+        "decision": "store",
+        "field": "reason"
+      },
+      "content": "markdown was chosen because it stays greppable without the service",
+      "category": "decision"
+    },
+    {
+      "id": "mem-parity000000000000000015",
+      "entityRef": "svc-search",
+      "structuredAttributes": {
+        "service": "search",
+        "field": "backend"
+      },
+      "content": "search runs in process, there is no external index daemon",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000016",
+      "entityRef": "svc-search",
+      "structuredAttributes": {
+        "service": "search",
+        "field": "limit"
+      },
+      "content": "search returns at most twenty results before diversification",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000017",
+      "entityRef": "proc-onboard",
+      "structuredAttributes": {
+        "process": "onboard",
+        "field": "day1"
+      },
+      "content": "a new engineer gets vault access and a staging token on day one",
+      "category": "fact"
+    },
+    {
+      "id": "mem-parity000000000000000018",
+      "entityRef": "proc-onboard",
+      "structuredAttributes": {
+        "process": "onboard",
+        "field": "buddy"
+      },
+      "content": "every new engineer is paired with a buddy for the first fortnight",
+      "category": "fact"
+    }
+  ],
+  "queries": [
+    {
+      "query": "what port does staging serve on?",
+      "expectedIds": [
+        "mem-parity000000000000000000"
+      ]
+    },
+    {
+      "query": "who owns the staging cluster?",
+      "expectedIds": [
+        "mem-parity000000000000000001"
+      ]
+    },
+    {
+      "query": "where does billing keep invoices?",
+      "expectedIds": [
+        "mem-parity000000000000000002"
+      ]
+    },
+    {
+      "query": "how many times does billing retry a charge?",
+      "expectedIds": [
+        "mem-parity000000000000000003"
+      ]
+    },
+    {
+      "query": "when is the Atlas migration due?",
+      "expectedIds": [
+        "mem-parity000000000000000004"
+      ]
+    },
+    {
+      "query": "who leads Atlas?",
+      "expectedIds": [
+        "mem-parity000000000000000005"
+      ]
+    },
+    {
+      "query": "what is blocking the Atlas migration?",
+      "expectedIds": [
+        "mem-parity000000000000000006"
+      ]
+    },
+    {
+      "query": "what timezone is Ana in?",
+      "expectedIds": [
+        "mem-parity000000000000000007"
+      ]
+    },
+    {
+      "query": "does anyone here know Rust?",
+      "expectedIds": [
+        "mem-parity000000000000000008"
+      ]
+    },
+    {
+      "query": "who handles incidents?",
+      "expectedIds": [
+        "mem-parity000000000000000009"
+      ]
+    },
+    {
+      "query": "when does the platform team ship?",
+      "expectedIds": [
+        "mem-parity00000000000000000a"
+      ]
+    },
+    {
+      "query": "how does oncall handover work?",
+      "expectedIds": [
+        "mem-parity00000000000000000b"
+      ]
+    },
+    {
+      "query": "can we deploy on Friday afternoon?",
+      "expectedIds": [
+        "mem-parity00000000000000000c"
+      ]
+    },
+    {
+      "query": "where do credentials belong?",
+      "expectedIds": [
+        "mem-parity00000000000000000d"
+      ]
+    },
+    {
+      "query": "what happens to a very large pull request?",
+      "expectedIds": [
+        "mem-parity00000000000000000e"
+      ]
+    },
+    {
+      "query": "where does CI run?",
+      "expectedIds": [
+        "mem-parity00000000000000000f"
+      ]
+    },
+    {
+      "query": "what invalidates the CI cache?",
+      "expectedIds": [
+        "mem-parity000000000000000010"
+      ]
+    },
+    {
+      "query": "what caused the April outage?",
+      "expectedIds": [
+        "mem-parity000000000000000011"
+      ]
+    },
+    {
+      "query": "how was the certificate problem fixed?",
+      "expectedIds": [
+        "mem-parity000000000000000012"
+      ]
+    },
+    {
+      "query": "why markdown instead of a database?",
+      "expectedIds": [
+        "mem-parity000000000000000013",
+        "mem-parity000000000000000014"
+      ]
+    },
+    {
+      "query": "is there an external search daemon?",
+      "expectedIds": [
+        "mem-parity000000000000000015"
+      ]
+    },
+    {
+      "query": "what does a new engineer get on day one?",
+      "expectedIds": [
+        "mem-parity000000000000000017"
+      ]
+    }
+  ]
+}

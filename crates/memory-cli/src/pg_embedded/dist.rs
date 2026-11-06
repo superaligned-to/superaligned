@@ -1,0 +1,192 @@
+use std::io::{Read as _, Write as _};
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest as _, Sha256};
+
+use super::pins::Pin;
+use super::{Layout, cluster, private_dir};
+
+#[must_use]
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn sha256_file(path: &Path) -> Result<String, String> {
+    let err = |e: std::io::Error| format!("{}: {e}", path.display());
+    let mut f = std::fs::File::open(path).map_err(err)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = f.read(&mut buf).map_err(err)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex(&h.finalize()))
+}
+
+#[must_use]
+pub fn installed(dist: &Path) -> bool {
+    ["postgres", "initdb", "pg_ctl", "psql"]
+        .iter()
+        .all(|b| cluster::bin(dist, b).is_file())
+}
+
+pub async fn fetch(l: &Layout, pin: &Pin, client: &reqwest::Client) -> Result<PathBuf, String> {
+    let dst = l.dist(pin.version, pin.target);
+    if installed(&dst) {
+        return Ok(dst);
+    }
+    let dir = l.root.join("dist");
+    private_dir(&l.root)?;
+    private_dir(&dir)?;
+    let part = dir.join(format!("{}.part", pin.file()));
+    download(client, &pin.url(), &part).await?;
+    let got = sha256_file(&part)?;
+    if got != pin.sha256 {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!(
+            "{}: sha256 {got} does not match the pinned {}",
+            pin.file(),
+            pin.sha256
+        ));
+    }
+    let staging = dir.join(format!(".staging-{}-{}", pin.version, pin.target));
+    let res = unpack(&part, &staging, &dst);
+    let _ = std::fs::remove_file(&part);
+    res.map(|()| dst)
+}
+
+async fn download(client: &reqwest::Client, url: &str, part: &Path) -> Result<(), String> {
+    let err = |e: std::io::Error| format!("{}: {e}", part.display());
+    let mut res = client
+        .get(url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| format!("download {url}: {e}"))?;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(part)
+        .map_err(err)?;
+    while let Some(chunk) = res
+        .chunk()
+        .await
+        .map_err(|e| format!("download {url}: {e}"))?
+    {
+        f.write_all(&chunk).map_err(err)?;
+    }
+    f.sync_all().map_err(err)
+}
+
+pub fn unpack(archive: &Path, staging: &Path, dst: &Path) -> Result<(), String> {
+    if staging.exists() {
+        std::fs::remove_dir_all(staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+    }
+    private_dir(staging)?;
+    let out = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(archive)
+        .arg("-C")
+        .arg(staging)
+        .arg("--strip-components=1")
+        .output()
+        .map_err(|e| format!("tar: {e}"))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_dir_all(staging);
+        return Err(format!(
+            "tar failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    if !installed(staging) {
+        let _ = std::fs::remove_dir_all(staging);
+        return Err(format!(
+            "{} holds no PostgreSQL bin/ directory",
+            archive.display()
+        ));
+    }
+    if dst.exists() {
+        std::fs::remove_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+    }
+    std::fs::rename(staging, dst).map_err(|e| format!("{}: {e}", dst.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("nm-dist-{tag}-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&p);
+        p
+    }
+
+    #[test]
+    fn the_digest_is_lowercase_hex_sha256() {
+        let d = tmp("sha");
+        let f = d.join("x");
+        let _ = std::fs::write(&f, "abc");
+        assert_eq!(
+            sha256_file(&f).ok().as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn tarball(d: &Path, bins: &[&str]) -> PathBuf {
+        let top = d.join("src").join("postgresql-18.6.1-test");
+        let _ = std::fs::create_dir_all(top.join("bin"));
+        for b in bins {
+            let _ = std::fs::write(top.join("bin").join(b), "#!/bin/sh\n");
+        }
+        let out = d.join("pg.tar.gz");
+        let ok = std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(&out)
+            .arg("-C")
+            .arg(d.join("src"))
+            .arg("postgresql-18.6.1-test")
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(ok);
+        out
+    }
+
+    #[test]
+    fn unpack_strips_the_top_dir_and_renames_the_staging_dir_into_place() {
+        let d = tmp("unpack");
+        let archive = tarball(&d, &["postgres", "initdb", "pg_ctl", "psql"]);
+        let staging = d.join("dist/.staging-18.6.1-test");
+        let dst = d.join("dist/18.6.1-test");
+        assert_eq!(unpack(&archive, &staging, &dst), Ok(()));
+        assert!(installed(&dst));
+        assert!(!staging.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_archive_without_binaries_leaves_nothing_behind() {
+        let d = tmp("bad");
+        let archive = tarball(&d, &["postgres"]);
+        let staging = d.join("dist/.staging-x");
+        let dst = d.join("dist/x");
+        assert!(unpack(&archive, &staging, &dst).is_err());
+        assert!(!staging.exists() && !dst.exists());
+        let _ = std::fs::write(d.join("junk.tar.gz"), "not gzip");
+        assert!(
+            unpack(&d.join("junk.tar.gz"), &staging, &dst)
+                .err()
+                .unwrap_or_default()
+                .contains("tar failed")
+        );
+        assert!(!staging.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

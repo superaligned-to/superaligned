@@ -1,0 +1,36 @@
+[package]
+name = "memory-store"
+description = "Persistence for Memory: the StorageLike/StateStore/Cache ports, filesystem, PostgreSQL v3 and Redis backends; formats frozen."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Pinned; the reasons and the ceiling live in scripts/check-crates.mjs.
+memory-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Raw SHA-256 for derived file names and keys (`locator::sha256_hex`): the
+# digests in `persistence/{idempotency,pending}.ts` are over the unnormalised
+# bytes, unlike core's content hash. Already in the workspace graph via
+# memory-core, so the runtime-crate count does not move.
+sha2 = { workspace = true }
+tokio = { workspace = true }
+# PostgreSQL: DSNs, JSONB, transactions, advisory locks; the rustls pair
+# carries `sslmode` so a DSN that asks for TLS gets it.
+tokio-postgres = { workspace = true }
+tokio-postgres-rustls = { workspace = true }
+rustls = { workspace = true }
+rustls-native-certs = { workspace = true }
+# SQLite: a single-file store; the reasons and the ceiling raise live in
+# scripts/check-crates.mjs.
+rusqlite = { workspace = true }
+# The Redis cache backend.
+redis = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }

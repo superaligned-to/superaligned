@@ -1,0 +1,289 @@
+{
+  "generatedBy": "apps/server/scripts/generate-doctor-fixtures.mjs",
+  "source": "apps/server/src/cli/doctor.ts",
+  "absentBody": {
+    "error": null,
+    "namespaces": []
+  },
+  "throwingBody": {
+    "error": null,
+    "namespaces": []
+  },
+  "refusals": [
+    {
+      "name": "unauthenticated",
+      "status": 401,
+      "detail": null,
+      "message": "http://box/v1/health refused the hook's credential (HTTP 401) - it is wrong or revoked"
+    },
+    {
+      "name": "unauthenticated-with-detail",
+      "status": 401,
+      "detail": "bad token",
+      "message": "http://box/v1/health refused the hook's credential (HTTP 401) - bad token"
+    },
+    {
+      "name": "forbidden-without-detail",
+      "status": 403,
+      "detail": null,
+      "message": "http://box/v1/health refused the hook's credential (HTTP 403) - it is wrong or revoked"
+    },
+    {
+      "name": "forbidden-with-detail",
+      "status": 403,
+      "detail": "no owner",
+      "message": "http://box/v1/health refused the hook's credential (HTTP 403) - no owner"
+    },
+    {
+      "name": "bad-gateway",
+      "status": 502,
+      "detail": null,
+      "message": "http://box/v1/health answered HTTP 502 - the server answered but the nevermem service is not running"
+    },
+    {
+      "name": "unavailable",
+      "status": 503,
+      "detail": null,
+      "message": "http://box/v1/health answered HTTP 503 - the server answered but the nevermem service is not running"
+    },
+    {
+      "name": "gateway-timeout",
+      "status": 504,
+      "detail": null,
+      "message": "http://box/v1/health answered HTTP 504 - the server answered but the nevermem service is not running"
+    },
+    {
+      "name": "internal-error",
+      "status": 500,
+      "detail": null,
+      "message": "http://box/v1/health answered HTTP 500"
+    },
+    {
+      "name": "not-found",
+      "status": 404,
+      "detail": null,
+      "message": "http://box/v1/health answered HTTP 404"
+    },
+    {
+      "name": "ok-but-refused-detail",
+      "status": 403,
+      "detail": "",
+      "message": "http://box/v1/health refused the hook's credential (HTTP 403) - "
+    }
+  ],
+  "errorCases": [
+    {
+      "name": "an-error-string",
+      "body": "{\"error\":\"no owner\"}",
+      "message": "no owner"
+    },
+    {
+      "name": "an-error-number",
+      "body": "{\"error\":7}",
+      "message": null
+    },
+    {
+      "name": "an-empty-object",
+      "body": "{}",
+      "message": null
+    },
+    {
+      "name": "an-array",
+      "body": "[\"a\",\"b\"]",
+      "message": null
+    },
+    {
+      "name": "a-string",
+      "body": "\"hello\"",
+      "message": null
+    },
+    {
+      "name": "null",
+      "body": "null",
+      "message": null
+    }
+  ],
+  "namespaceCases": [
+    {
+      "name": "an-error-string",
+      "body": "{\"error\":\"no owner\"}",
+      "namespaces": []
+    },
+    {
+      "name": "an-error-number",
+      "body": "{\"error\":7}",
+      "namespaces": []
+    },
+    {
+      "name": "an-empty-object",
+      "body": "{}",
+      "namespaces": []
+    },
+    {
+      "name": "an-array",
+      "body": "[\"a\",\"b\"]",
+      "namespaces": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "a-string",
+      "body": "\"hello\"",
+      "namespaces": []
+    },
+    {
+      "name": "null",
+      "body": "null",
+      "namespaces": []
+    }
+  ],
+  "probes": [
+    {
+      "name": "no-host",
+      "code": "ENOTFOUND",
+      "abort": false,
+      "failure": "http://box:8787/v1/namespaces is unreachable - the server hostname does not resolve (getaddrinfo ENOTFOUND box)",
+      "answered": false
+    },
+    {
+      "name": "timed-out",
+      "code": "ETIMEDOUT",
+      "abort": false,
+      "failure": "http://box:8787/v1/namespaces is unreachable - the server is off, asleep or unreachable (connect ETIMEDOUT 1.2.3.4:8787)",
+      "answered": false
+    },
+    {
+      "name": "host-unreachable",
+      "code": "EHOSTUNREACH",
+      "abort": false,
+      "failure": "http://box:8787/v1/namespaces is unreachable - the server is off, asleep or unreachable (connect EHOSTUNREACH)",
+      "answered": false
+    },
+    {
+      "name": "network-unreachable",
+      "code": "ENETUNREACH",
+      "abort": false,
+      "failure": "http://box:8787/v1/namespaces is unreachable - the server is off, asleep or unreachable (connect ENETUNREACH)",
+      "answered": false
+    },
+    {
+      "name": "refused",
+      "code": "ECONNREFUSED",
+      "abort": false,
+      "failure": "http://box:8787/v1/namespaces is unreachable - the server answered but the nevermem service is not running (connect ECONNREFUSED 127.0.0.1:8787)",
+      "answered": false
+    },
+    {
+      "name": "an-unknown-code",
+      "code": "EAI_AGAIN",
+      "abort": false,
+      "failure": "http://box:8787/v1/namespaces is unreachable (getaddrinfo EAI_AGAIN box)",
+      "answered": false
+    },
+    {
+      "name": "no-code",
+      "code": null,
+      "abort": false,
+      "failure": "http://box:8787/v1/namespaces is unreachable (fetch failed)",
+      "answered": false
+    },
+    {
+      "name": "aborted",
+      "code": null,
+      "abort": true,
+      "failure": "http://box:8787/v1/namespaces is unreachable (This operation was aborted)",
+      "answered": false
+    }
+  ],
+  "rateCases": [
+    {
+      "name": "all-ok",
+      "outcomes": [
+        "ok",
+        "ok",
+        "ok",
+        "ok",
+        "ok"
+      ],
+      "elapsedPerCallMs": 100,
+      "sample": {
+        "attempted": 5,
+        "succeeded": 5,
+        "throttled": 0,
+        "elapsedMs": 100
+      },
+      "perMinute": 3000,
+      "perMinuteText": "3000",
+      "line": "sustained rate: 5/5 in 100ms (~3000/min), 0 throttled"
+    },
+    {
+      "name": "two-throttled",
+      "outcomes": [
+        "ok",
+        "429 too many requests",
+        "ok",
+        "rate limit exceeded",
+        "ok"
+      ],
+      "elapsedPerCallMs": 250,
+      "sample": {
+        "attempted": 5,
+        "succeeded": 3,
+        "throttled": 2,
+        "elapsedMs": 250
+      },
+      "perMinute": 720,
+      "perMinuteText": "720",
+      "line": "sustained rate: 3/5 in 250ms (~720/min), 2 throttled"
+    }
+  ],
+  "hardFailure": {
+    "name": "a-hard-failure-rethrows",
+    "message": "boom"
+  },
+  "throttleMessages": [
+    {
+      "message": "rate limit exceeded",
+      "throttle": true
+    },
+    {
+      "message": "rate-limit hit",
+      "throttle": true
+    },
+    {
+      "message": "RateLimit: slow down",
+      "throttle": true
+    },
+    {
+      "message": "HTTP 429",
+      "throttle": true
+    },
+    {
+      "message": "too many requests",
+      "throttle": true
+    },
+    {
+      "message": "quota exhausted",
+      "throttle": true
+    },
+    {
+      "message": "connection reset",
+      "throttle": false
+    },
+    {
+      "message": "model not found",
+      "throttle": false
+    },
+    {
+      "message": "rates",
+      "throttle": false
+    }
+  ],
+  "deferred": {
+    "runDoctor": "U9/U11/U12 assemble it (LLM and embedding clients, codex login, harness scan, migration report)",
+    "harnessCheck": "U12",
+    "migrationCheck": "U8",
+    "probeSustainedRateLoop": "U9's LlmClient; the sample's line and the throttle predicate are ported"
+  }
+}

@@ -1,0 +1,271 @@
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use sha2::{Digest as _, Sha256};
+use tokio::process::Command;
+
+pub const USER: &str = "memory";
+pub const DB: &str = "memory";
+pub const PORT: u16 = 5432;
+pub const SOCKET_MAX: usize = 103;
+pub const CONF: &str = "memory.conf";
+const INCLUDE: &str = "include_if_exists = 'memory.conf'";
+
+#[must_use]
+pub fn socket_len(dir: &Path) -> usize {
+    dir.join(format!(".s.PGSQL.{PORT}")).as_os_str().len()
+}
+
+#[must_use]
+pub fn socket_dir(run: &Path, tmp: &Path, uid: u32) -> PathBuf {
+    let key = super::dist::hex(&Sha256::digest(run.as_os_str().as_encoded_bytes()));
+    let name = format!("memory-{uid}-{}", &key[..8]);
+    [
+        run.to_path_buf(),
+        tmp.join(&name),
+        Path::new("/tmp").join(&name),
+    ]
+    .into_iter()
+    .find(|d| socket_len(d) <= SOCKET_MAX)
+    .unwrap_or_else(|| Path::new("/tmp").join(name))
+}
+
+#[must_use]
+pub fn dsn(sock: &Path) -> String {
+    let host: String =
+        form_urlencoded::byte_serialize(sock.as_os_str().as_encoded_bytes()).collect();
+    format!("postgresql://{USER}@/{DB}?host={host}&port={PORT}&sslmode=disable")
+}
+
+#[must_use]
+pub fn bin(dist: &Path, name: &str) -> PathBuf {
+    dist.join("bin").join(name)
+}
+
+#[must_use]
+pub fn conf_body(sock: &Path) -> String {
+    let dir = sock.to_string_lossy().replace('\'', "''");
+    format!(
+        "listen_addresses = ''\nport = {PORT}\nunix_socket_directories = '{dir}'\nunix_socket_permissions = 0700\n\
+         shared_buffers = 256MB\neffective_cache_size = 2GB\nwork_mem = 32MB\nmaintenance_work_mem = 128MB\n\
+         random_page_cost = 1.1\njit = off\nmax_parallel_workers_per_gather = 0\n"
+    )
+}
+
+pub async fn exec(cmd: &mut Command) -> Result<String, String> {
+    let name = format!("{:?}", cmd.as_std().get_program());
+    let out = cmd
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| format!("{name}: {e}"))?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let mut msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+    if msg.is_empty() {
+        msg = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    }
+    Err(format!("{name} failed ({}): {msg}", out.status))
+}
+
+pub async fn initdb(dist: &Path, data: &Path, extra: &[&str]) -> Result<(), String> {
+    super::private_dir(data)?;
+    exec(
+        Command::new(bin(dist, "initdb"))
+            .arg("-D")
+            .arg(data)
+            .args(["-U", USER, "-E", "UTF8", "--locale=C"])
+            .args(["--auth-local=trust", "--auth-host=reject"])
+            .args(extra),
+    )
+    .await?;
+    let conf = data.join("postgresql.conf");
+    let mut body =
+        std::fs::read_to_string(&conf).map_err(|e| format!("{}: {e}", conf.display()))?;
+    body.push('\n');
+    body.push_str(INCLUDE);
+    body.push('\n');
+    std::fs::write(&conf, body).map_err(|e| format!("{}: {e}", conf.display()))
+}
+
+pub fn write_conf(data: &Path, sock: &Path) -> Result<(), String> {
+    let p = data.join(CONF);
+    std::fs::write(&p, conf_body(sock)).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+pub async fn running(dist: &Path, data: &Path) -> bool {
+    Command::new(bin(dist, "pg_ctl"))
+        .arg("-D")
+        .arg(data)
+        .arg("status")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .is_ok_and(|s| s.success())
+}
+
+#[must_use]
+pub fn pid_socket(data: &Path) -> Option<PathBuf> {
+    let pid = std::fs::read_to_string(data.join("postmaster.pid")).ok()?;
+    pid.lines()
+        .nth(4)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+pub async fn start(dist: &Path, data: &Path, log: &Path, sock: &Path) -> Result<(), String> {
+    write_conf(data, sock)?;
+    exec(
+        Command::new(bin(dist, "pg_ctl"))
+            .arg("-D")
+            .arg(data)
+            .arg("-l")
+            .arg(log)
+            .args(["-w", "-t", "60", "start"]),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| format!("{e} (see {})", log.display()))
+}
+
+pub async fn stop(dist: &Path, data: &Path) -> Result<(), String> {
+    exec(
+        Command::new(bin(dist, "pg_ctl"))
+            .arg("-D")
+            .arg(data)
+            .args(["-m", "fast", "-w", "-t", "60", "stop"]),
+    )
+    .await
+    .map(|_| ())
+}
+
+pub async fn psql(dist: &Path, sock: &Path, db: &str, sql: &str) -> Result<String, String> {
+    exec(
+        Command::new(bin(dist, "psql"))
+            .arg("-h")
+            .arg(sock)
+            .args(["-p", &PORT.to_string(), "-U", USER, "-d", db])
+            .args(["-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", sql]),
+    )
+    .await
+}
+
+pub async fn ensure_db(dist: &Path, sock: &Path) -> Result<(), String> {
+    let found = psql(
+        dist,
+        sock,
+        "postgres",
+        &format!("select 1 from pg_database where datname = '{DB}'"),
+    )
+    .await?;
+    if found.trim() == "1" {
+        return Ok(());
+    }
+    psql(dist, sock, "postgres", &format!("create database {DB}"))
+        .await
+        .map(|_| ())
+}
+
+pub async fn checksums(dist: &Path, data: &Path) -> Result<bool, String> {
+    let out = exec(
+        Command::new(bin(dist, "pg_controldata"))
+            .arg("-D")
+            .arg(data),
+    )
+    .await?;
+    checksums_of(&out)
+        .ok_or_else(|| "pg_controldata reported no data page checksum version".to_owned())
+}
+
+#[must_use]
+pub fn checksums_of(controldata: &str) -> Option<bool> {
+    controldata
+        .lines()
+        .find_map(|l| l.strip_prefix("Data page checksum version:"))
+        .map(|v| v.trim() != "0")
+}
+
+pub const FINGERPRINT: &str = "select table_schema || '.' || table_name || '=' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text from information_schema.tables where table_type = 'BASE TABLE' and table_schema not in ('pg_catalog', 'information_schema') order by 1";
+
+pub async fn fingerprint(dist: &Path, sock: &Path) -> Result<String, String> {
+    psql(dist, sock, DB, FINGERPRINT).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_socket_falls_back_to_tmp_when_the_home_path_is_too_long() {
+        let short = Path::new("/Users/me/.memory/postgres/run");
+        let tmp = Path::new("/var/folders/ab/cdefgh/T");
+        assert_eq!(socket_dir(short, tmp, 501), short);
+        let long = PathBuf::from(format!("/Users/{}/.memory/postgres/run", "x".repeat(70)));
+        assert!(socket_len(&long) > SOCKET_MAX);
+        let fallback = socket_dir(&long, tmp, 501);
+        assert_eq!(fallback.parent(), Some(tmp));
+        let name = fallback
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        assert!(
+            name.starts_with("memory-501-") && name.len() == 19,
+            "{name}"
+        );
+        let other = PathBuf::from(format!("/Users/{}/.memory/postgres/run", "y".repeat(70)));
+        assert_ne!(socket_dir(&other, tmp, 501), fallback);
+        let long_tmp = PathBuf::from(format!("/var/{}", "t".repeat(100)));
+        assert_eq!(
+            socket_dir(&long, &long_tmp, 501),
+            Path::new("/tmp").join(&name)
+        );
+        let edge = PathBuf::from(format!(
+            "/{}",
+            "r".repeat(SOCKET_MAX - 1 - ".s.PGSQL.5432".len() - 1)
+        ));
+        assert_eq!(socket_len(&edge), SOCKET_MAX);
+        assert_eq!(socket_dir(&edge, tmp, 7), edge);
+    }
+
+    #[test]
+    fn the_dsn_names_the_socket_directory_and_no_tcp() {
+        assert_eq!(
+            dsn(Path::new("/Users/me/.memory/postgres/run")),
+            "postgresql://memory@/memory?host=%2FUsers%2Fme%2F.memory%2Fpostgres%2Frun&port=5432&sslmode=disable"
+        );
+        let body = conf_body(Path::new("/tmp/it's"));
+        assert!(body.contains("listen_addresses = ''"));
+        assert!(body.contains("unix_socket_directories = '/tmp/it''s'"));
+        assert!(body.contains("unix_socket_permissions = 0700"));
+    }
+
+    #[test]
+    fn postmaster_pid_line_five_is_the_socket() {
+        let d = std::env::temp_dir().join(format!("nm-pid-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&d);
+        assert_eq!(pid_socket(&d), None);
+        let _ = std::fs::write(
+            d.join("postmaster.pid"),
+            "123\n/data\n1700000000\n5432\n/tmp/memory-501\n\n  1234   5678\nready   \n",
+        );
+        assert_eq!(pid_socket(&d), Some(PathBuf::from("/tmp/memory-501")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn controldata_names_the_checksum_setting() {
+        assert_eq!(
+            checksums_of("Mock authentication nonce: x\nData page checksum version:           1\n"),
+            Some(true)
+        );
+        assert_eq!(
+            checksums_of("Data page checksum version:           0\n"),
+            Some(false)
+        );
+        assert_eq!(checksums_of("nothing"), None);
+    }
+}

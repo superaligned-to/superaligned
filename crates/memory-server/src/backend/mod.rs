@@ -1,0 +1,88 @@
+mod admin;
+mod admin_views;
+mod agent;
+mod agent_conv;
+mod agent_search;
+mod mcp;
+mod ops;
+
+use std::sync::Arc;
+
+use crate::seam::{Backend, Call, Fail, Fut, McpCall, Out};
+use memory_core::js_json::JsonValue;
+use memory_service::config::Config;
+use memory_service::embeddings::Embeddings;
+use memory_service::env_compat::Env;
+use memory_service::fault::Fault;
+use memory_service::llm::LlmClient;
+use memory_service::service::{Clock, MemoryService};
+use memory_service::token_usage::TokenUsage;
+use memory_store::port::StorageLike;
+
+pub struct ServiceBackend<S: StorageLike + 'static> {
+    pub svc: Arc<MemoryService<S>>,
+    pub cfg: Config,
+    pub client: Arc<LlmClient>,
+    pub embeddings: Option<Arc<dyn Embeddings>>,
+    pub clock: Clock,
+    pub env: Env,
+    pub usage: Arc<std::sync::Mutex<TokenUsage>>,
+    pub models: crate::boot_llm::ModelCell,
+}
+
+pub fn fail_of(fault: &Fault) -> Fail {
+    match fault {
+        Fault::Service(e) => Fail::new(
+            match e.code {
+                memory_service::fault::ServiceCode::Forbidden => 403,
+                memory_service::fault::ServiceCode::NotFound => 404,
+                memory_service::fault::ServiceCode::Conflict => 409,
+                memory_service::fault::ServiceCode::RateLimited => 429,
+                memory_service::fault::ServiceCode::TooLarge => 413,
+                memory_service::fault::ServiceCode::BadRequest => 400,
+            },
+            e.msg.clone(),
+        ),
+        Fault::Range(m) => Fail::range(m.clone()),
+        Fault::NotAllowed(m) | Fault::Internal(m) => Fail::other(m.clone()),
+    }
+}
+
+impl<S: StorageLike + 'static> Backend for ServiceBackend<S> {
+    fn refresh(&self) -> Fut<'_, Result<(), Fail>> {
+        Box::pin(async move {
+            self.svc.refresh().await.map_err(|f| fail_of(&f))?;
+            let eff = self.svc.settings().read().await;
+            crate::boot_llm::sync_models(&self.models, &eff.0);
+            Ok(())
+        })
+    }
+
+    fn call<'a>(&'a self, call: &'a Call<'a>) -> Fut<'a, Result<Out, Fail>> {
+        Box::pin(async move {
+            let op = call
+                .key
+                .rsplit_once(' ')
+                .map_or(call.key, |(_, p)| p)
+                .trim_start_matches("/v1/");
+            let tok = call.access.token_id.to_owned();
+            memory_service::costs::with_request_context(op, &tok, call.body, async {
+                if let Some(r) = agent::handle(self, call).await {
+                    return r;
+                }
+                if let Some(r) = admin::handle(self, call).await {
+                    return r;
+                }
+                if let Some(r) = ops::handle(self, call).await {
+                    return r;
+                }
+                Err(Fail::new(404, format!("no such route: {}", call.key)))
+            })
+            .await
+        })
+    }
+
+    fn mcp<'a>(&'a self, call: &'a McpCall<'a>) -> Fut<'a, Result<JsonValue, Fail>> {
+        Box::pin(mcp::dispatch(self, call))
+    }
+}

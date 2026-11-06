@@ -1,0 +1,188 @@
+use std::sync::Arc;
+
+use memory_tests::http_bridge::{Stub, boot, exchange, fixture, parse, server_cfg, wire};
+
+#[tokio::test]
+async fn host_content_type_json_and_static_exposure_guards_are_preserved() {
+    let doc = fixture();
+    let live = boot(Arc::new(Stub), server_cfg(&doc)).await;
+    let host = format!("127.0.0.1:{}", live.port);
+
+    let foreign_host = serde_json::json!({
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [["Host", "evil.example"]]
+    });
+    let denied_host = parse(
+        &exchange(live.port, wire(&foreign_host, &host)).await,
+        &host,
+    );
+    assert_eq!(denied_host.status, 400);
+
+    let text_mutation = serde_json::json!({
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+            ["Host", "{host}"],
+            ["Content-Type", "text/plain"]
+        ],
+        "body": "content=x"
+    });
+    let denied_content_type = parse(
+        &exchange(live.port, wire(&text_mutation, &host)).await,
+        &host,
+    );
+    assert_eq!(denied_content_type.status, 400);
+
+    let malformed_json = serde_json::json!({
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+            ["Host", "{host}"],
+            ["Content-Type", "application/json"]
+        ],
+        "body": "{"
+    });
+    let denied_json = parse(
+        &exchange(live.port, wire(&malformed_json, &host)).await,
+        &host,
+    );
+    assert_eq!(denied_json.status, 400);
+
+    let static_path = serde_json::json!({
+        "method": "GET",
+        "target": "/",
+        "headers": [["Host", "{host}"]]
+    });
+    let not_exposed = parse(&exchange(live.port, wire(&static_path, &host)).await, &host);
+    assert_eq!(not_exposed.status, 404);
+    assert_eq!(
+        not_exposed
+            .headers
+            .get("content-security-policy")
+            .map(String::as_str),
+        Some("frame-ancestors 'none'")
+    );
+    assert_eq!(
+        not_exposed
+            .headers
+            .get("x-frame-options")
+            .map(String::as_str),
+        Some("DENY")
+    );
+    assert_eq!(
+        not_exposed
+            .headers
+            .get("x-content-type-options")
+            .map(String::as_str),
+        Some("nosniff")
+    );
+}
+
+#[tokio::test]
+async fn cors_allows_only_content_type_and_rejects_foreign_origins() {
+    let doc = fixture();
+    let live = boot(Arc::new(Stub), server_cfg(&doc)).await;
+    let host = format!("127.0.0.1:{}", live.port);
+    let preflight = serde_json::json!({
+        "method": "OPTIONS",
+        "target": "/v1/write",
+        "headers": [
+            ["Host", "{host}"],
+            ["Origin", "https://app.example"],
+            ["Access-Control-Request-Method", "POST"],
+            ["Access-Control-Request-Headers", "content-type"]
+        ]
+    });
+    let allowed = parse(&exchange(live.port, wire(&preflight, &host)).await, &host);
+    assert_eq!(allowed.status, 204);
+    assert_eq!(
+        allowed
+            .headers
+            .get("access-control-allow-headers")
+            .map(String::as_str),
+        Some("content-type")
+    );
+    assert_eq!(
+        allowed
+            .headers
+            .get("access-control-allow-origin")
+            .map(String::as_str),
+        Some("https://app.example")
+    );
+
+    let foreign = serde_json::json!({
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+            ["Host", "{host}"],
+            ["Origin", "https://evil.example"]
+        ]
+    });
+    let denied = parse(&exchange(live.port, wire(&foreign, &host)).await, &host);
+    assert_eq!(denied.status, 403);
+    assert!(!denied.headers.contains_key("access-control-allow-origin"));
+}
+
+#[tokio::test]
+async fn a_panic_in_a_handler_answers_the_same_500_shape() {
+    use memory_core::js_json::JsonValue;
+    use memory_server::{Backend, Call, Fail, Fut, McpCall, Out};
+
+    struct Panics(Stub);
+    impl Backend for Panics {
+        fn refresh(&self) -> Fut<'_, Result<(), Fail>> {
+            self.0.refresh()
+        }
+        fn call<'a>(&'a self, _call: &'a Call<'a>) -> Fut<'a, Result<Out, Fail>> {
+            Box::pin(async { panic!("handler exploded") })
+        }
+        fn mcp<'a>(&'a self, call: &'a McpCall<'a>) -> Fut<'a, Result<JsonValue, Fail>> {
+            self.0.mcp(call)
+        }
+    }
+
+    static LINES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    fn sink(line: &str) {
+        if let Ok(mut g) = LINES.lock() {
+            g.push(line.to_owned());
+        }
+    }
+    memory_server::log::set_sink(Some(sink));
+
+    let doc = fixture();
+    let backend = Arc::new(Panics(Stub));
+    let live = boot(backend, server_cfg(&doc)).await;
+    let host = format!("127.0.0.1:{}", live.port);
+    let spec = serde_json::json!({
+        "method": "GET", "target": "/v1/health", "headers": [["Host", "{host}"]]
+    });
+    let got = parse(&exchange(live.port, wire(&spec, &host)).await, &host);
+    assert_eq!(got.status, 500);
+    assert_eq!(got.body, r#"{"error":"handler exploded"}"#);
+    assert_eq!(
+        got.headers.get("content-type").map(String::as_str),
+        Some("application/json")
+    );
+
+    let next = serde_json::json!({
+        "method": "GET", "target": "/healthz", "headers": [["Host", "{host}"]]
+    });
+    assert_eq!(
+        parse(&exchange(live.port, wire(&next, &host)).await, &host).status,
+        200
+    );
+
+    let lines = LINES.lock().map(|g| g.clone()).unwrap_or_default();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains(r#""msg":"request panicked""#) && l.contains("handler exploded"))
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l.contains(r#""msg":"request failed""#))
+    );
+    memory_server::log::set_sink(None);
+}

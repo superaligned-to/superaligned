@@ -1,0 +1,650 @@
+{
+  "version": 1,
+  "generatedBy": "apps/server/scripts/generate-llm-fixture.mjs",
+  "oracle": {
+    "commit": "55c4309",
+    "node": "v22.22.0"
+  },
+  "extractJson": [
+    {
+      "input": "{\"a\":1}",
+      "ok": true,
+      "value": {
+        "a": 1
+      },
+      "message": null
+    },
+    {
+      "input": "```json\n{\"a\":1}\n```",
+      "ok": true,
+      "value": {
+        "a": 1
+      },
+      "message": null
+    },
+    {
+      "input": "```\n{\"a\":1}\n```",
+      "ok": true,
+      "value": {
+        "a": 1
+      },
+      "message": null
+    },
+    {
+      "input": "preamble {\"a\": 1} trailing",
+      "ok": true,
+      "value": {
+        "a": 1
+      },
+      "message": null
+    },
+    {
+      "input": "  {\"a\": 1}  ",
+      "ok": true,
+      "value": {
+        "a": 1
+      },
+      "message": null
+    },
+    {
+      "input": "no json at all",
+      "ok": false,
+      "value": null,
+      "message": "model response contained no parseable JSON"
+    },
+    {
+      "input": "```json\nnot json\n```",
+      "ok": false,
+      "value": null,
+      "message": "model response contained no parseable JSON"
+    },
+    {
+      "input": "[1,2]",
+      "ok": true,
+      "value": [
+        1,
+        2
+      ],
+      "message": null
+    },
+    {
+      "input": "```json\n[1,2]\n```",
+      "ok": true,
+      "value": [
+        1,
+        2
+      ],
+      "message": null
+    }
+  ],
+  "codex": {
+    "argv": [
+      "exec",
+      "--strict-config",
+      "--model",
+      "gpt-5.5",
+      "--config",
+      "model_reasoning_effort=\"medium\"",
+      "--config",
+      "approval_policy=\"never\"",
+      "--config",
+      "web_search=\"disabled\"",
+      "--disable",
+      "hooks",
+      "--disable",
+      "shell_tool",
+      "--disable",
+      "unified_exec",
+      "--disable",
+      "apps",
+      "--disable",
+      "plugins",
+      "--disable",
+      "remote_plugin",
+      "--disable",
+      "multi_agent",
+      "--disable",
+      "browser_use",
+      "--disable",
+      "browser_use_external",
+      "--disable",
+      "browser_use_full_cdp_access",
+      "--disable",
+      "computer_use",
+      "--disable",
+      "image_generation",
+      "--disable",
+      "in_app_browser",
+      "--disable",
+      "goals",
+      "--disable",
+      "memories",
+      "--disable",
+      "chronicle",
+      "--disable",
+      "tool_suggest",
+      "--disable",
+      "workspace_dependencies",
+      "--disable",
+      "shell_snapshot",
+      "--ephemeral",
+      "--ignore-user-config",
+      "--ignore-rules",
+      "--sandbox",
+      "read-only",
+      "--cd",
+      "/tmp/nevermem-codex-abc",
+      "--skip-git-repo-check",
+      "--json",
+      "--output-last-message",
+      "/tmp/nevermem-codex-abc/last-message.txt",
+      "-"
+    ],
+    "promptCases": [
+      {
+        "messages": [
+          {
+            "role": "system",
+            "content": "sys"
+          },
+          {
+            "role": "user",
+            "content": "u"
+          },
+          {
+            "role": "assistant",
+            "content": "a"
+          }
+        ],
+        "prompt": "sys\n\nUSER: u\n\nASSISTANT: a"
+      },
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "role": "system",
+            "content": "s1"
+          },
+          {
+            "role": "system",
+            "content": "s2"
+          }
+        ],
+        "prompt": "s1\n\ns2\n\nUSER: first"
+      },
+      {
+        "messages": [
+          {
+            "role": "assistant",
+            "content": "only"
+          }
+        ],
+        "prompt": "ASSISTANT: only"
+      }
+    ],
+    "events": [
+      {
+        "name": "turn-completed",
+        "stdout": "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10,\"output_tokens\":4}}",
+        "stderr": "",
+        "turnFailed": false,
+        "summary": "no error detail reported",
+        "stderrSummary": "",
+        "usage": {
+          "inputTokens": 10,
+          "outputTokens": 4
+        }
+      },
+      {
+        "name": "turn-failed-ranks-first",
+        "stdout": "{\"type\":\"turn.started\"}\n{\"type\":\"error\",\"message\":\"{\\\"error\\\":{\\\"message\\\":\\\"unsupported model x\\\"}}\"}\n{\"type\":\"turn.failed\",\"message\":\"terse\"}\n",
+        "stderr": "warning: something",
+        "turnFailed": true,
+        "summary": "unsupported model x",
+        "stderrSummary": "warning: something",
+        "usage": {}
+      },
+      {
+        "name": "item-error-is-a-warning",
+        "stdout": "{\"type\":\"item.completed\",\"item\":{\"type\":\"error\",\"message\":\"skills shortened\"}}\n{\"type\":\"turn.completed\"}\n",
+        "stderr": "",
+        "turnFailed": false,
+        "summary": "skills shortened",
+        "stderrSummary": "",
+        "usage": {}
+      },
+      {
+        "name": "error-without-completion",
+        "stdout": "{\"type\":\"error\",\"message\":\"boom\"}\n",
+        "stderr": "",
+        "turnFailed": true,
+        "summary": "boom",
+        "stderrSummary": "",
+        "usage": {}
+      },
+      {
+        "name": "no-events",
+        "stdout": "plain text\n",
+        "stderr": "not json\nlast line answer\n",
+        "turnFailed": false,
+        "summary": "last line answer",
+        "stderrSummary": "last line answer",
+        "usage": {}
+      },
+      {
+        "name": "nothing-at-all",
+        "stdout": "",
+        "stderr": "",
+        "turnFailed": false,
+        "summary": "no error detail reported",
+        "stderrSummary": "",
+        "usage": {}
+      },
+      {
+        "name": "usage-last-wins",
+        "stdout": "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1}}\n{\"usage\":{\"input_tokens\":2,\"output_tokens\":3,\"cached_input_tokens\":4}}\n",
+        "stderr": "",
+        "turnFailed": false,
+        "summary": "no error detail reported",
+        "stderrSummary": "",
+        "usage": {
+          "cachedInputTokens": 4,
+          "inputTokens": 2,
+          "outputTokens": 3
+        }
+      }
+    ]
+  },
+  "login": [
+    {
+      "name": "subscription",
+      "code": 0,
+      "stdout": "Logged in with ChatGPT subscription",
+      "stderr": "",
+      "status": {
+        "authenticated": true,
+        "subscription": true,
+        "detail": "authenticated with a ChatGPT subscription"
+      },
+      "invocation": {
+        "executable": "codex",
+        "args": [
+          "login",
+          "status"
+        ],
+        "input": "",
+        "codexHome": "/tmp/codex-home"
+      }
+    },
+    {
+      "name": "api-key",
+      "code": 0,
+      "stdout": "Logged in using an API key",
+      "stderr": "",
+      "status": {
+        "authenticated": true,
+        "subscription": false,
+        "detail": "authenticated, but with an API key rather than a subscription"
+      },
+      "invocation": {
+        "executable": "codex",
+        "args": [
+          "login",
+          "status"
+        ],
+        "input": "",
+        "codexHome": "/tmp/codex-home"
+      }
+    },
+    {
+      "name": "not-logged-in",
+      "code": 1,
+      "stdout": "",
+      "stderr": "not logged in",
+      "status": {
+        "authenticated": false,
+        "subscription": false,
+        "detail": "not logged in - run `codex login`"
+      },
+      "invocation": {
+        "executable": "codex",
+        "args": [
+          "login",
+          "status"
+        ],
+        "input": "",
+        "codexHome": "/tmp/codex-home"
+      }
+    }
+  ],
+  "openai": {
+    "urls": [
+      {
+        "baseUrl": "https://api.openai.com/v1",
+        "ok": true,
+        "url": "https://api.openai.com/v1/chat/completions"
+      },
+      {
+        "baseUrl": "https://api.openai.com/v1/",
+        "ok": true,
+        "url": "https://api.openai.com/v1/chat/completions"
+      },
+      {
+        "baseUrl": "https://api.openai.com/v1///",
+        "ok": true,
+        "url": "https://api.openai.com/v1/chat/completions"
+      },
+      {
+        "baseUrl": "  http://127.0.0.1:11434/v1  ",
+        "ok": true,
+        "url": "http://127.0.0.1:11434/v1/chat/completions"
+      }
+    ],
+    "smoke": {
+      "baseUrl": "   ",
+      "ok": false,
+      "url": null,
+      "message": "llmBaseUrl must not be empty"
+    },
+    "headers": [
+      {
+        "apiKey": null,
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      {
+        "apiKey": "",
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      {
+        "apiKey": "  ",
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      {
+        "apiKey": " sk-test ",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer sk-test"
+        }
+      },
+      {
+        "apiKey": "sk-test",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer sk-test"
+        }
+      }
+    ],
+    "contents": [
+      {
+        "name": "string",
+        "payload": {
+          "choices": [
+            {
+              "message": {
+                "content": "hello"
+              }
+            }
+          ]
+        },
+        "ok": true,
+        "content": "hello",
+        "message": null
+      },
+      {
+        "name": "parts",
+        "payload": {
+          "choices": [
+            {
+              "message": {
+                "content": [
+                  {
+                    "text": "he"
+                  },
+                  {
+                    "text": "llo"
+                  },
+                  {
+                    "type": "image"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "ok": true,
+        "content": "hello",
+        "message": null
+      },
+      {
+        "name": "empty-parts",
+        "payload": {
+          "choices": [
+            {
+              "message": {
+                "content": []
+              }
+            }
+          ]
+        },
+        "ok": false,
+        "content": null,
+        "message": "response carried no assistant content"
+      },
+      {
+        "name": "no-choices",
+        "payload": {},
+        "ok": false,
+        "content": null,
+        "message": "response carried no choices"
+      },
+      {
+        "name": "empty-choices",
+        "payload": {
+          "choices": []
+        },
+        "ok": false,
+        "content": null,
+        "message": "response carried no choices"
+      },
+      {
+        "name": "no-content",
+        "payload": {
+          "choices": [
+            {
+              "message": {}
+            }
+          ]
+        },
+        "ok": false,
+        "content": null,
+        "message": "response carried no assistant content"
+      }
+    ],
+    "usage": [
+      {
+        "name": "both",
+        "payload": {
+          "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 4
+          }
+        },
+        "ok": true,
+        "usage": {
+          "inputTokens": 10,
+          "outputTokens": 4
+        },
+        "message": null
+      },
+      {
+        "name": "absent",
+        "payload": {},
+        "ok": true,
+        "usage": null,
+        "message": null
+      },
+      {
+        "name": "null",
+        "payload": {
+          "usage": null
+        },
+        "ok": true,
+        "usage": null,
+        "message": null
+      },
+      {
+        "name": "partial",
+        "payload": {
+          "usage": {
+            "prompt_tokens": 7
+          }
+        },
+        "ok": true,
+        "usage": {
+          "inputTokens": 7
+        },
+        "message": null
+      },
+      {
+        "name": "not-finite",
+        "payload": {
+          "usage": {
+            "prompt_tokens": "10",
+            "completion_tokens": null
+          }
+        },
+        "ok": true,
+        "usage": null,
+        "message": null
+      }
+    ],
+    "failures": [
+      {
+        "name": "json-error-message",
+        "status": 400,
+        "body": "{\"error\":{\"message\":\"unknown model\"}}",
+        "message": "HTTP 400: unknown model"
+      },
+      {
+        "name": "json-error-string",
+        "status": 401,
+        "body": "{\"error\":\"bad key\"}",
+        "message": "HTTP 401: bad key"
+      },
+      {
+        "name": "plain-text",
+        "status": 500,
+        "body": "boom",
+        "message": "HTTP 500: boom"
+      },
+      {
+        "name": "empty",
+        "status": 503,
+        "body": "",
+        "message": "HTTP 503"
+      },
+      {
+        "name": "long",
+        "status": 400,
+        "body": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "message": "HTTP 400: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx..."
+      }
+    ],
+    "requests": [
+      {
+        "name": "no-key",
+        "baseUrl": "http://127.0.0.1:11434/v1",
+        "apiKey": null,
+        "request": {
+          "model": "qwen3",
+          "messages": [
+            {
+              "role": "system",
+              "content": "sys"
+            },
+            {
+              "role": "user",
+              "content": "hello"
+            }
+          ],
+          "timeoutMs": 5000
+        },
+        "sent": {
+          "url": "http://127.0.0.1:11434/v1/chat/completions",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "model": "qwen3",
+            "messages": [
+              {
+                "role": "system",
+                "content": "sys"
+              },
+              {
+                "role": "user",
+                "content": "hello"
+              }
+            ]
+          }
+        },
+        "result": {
+          "content": "the answer",
+          "usage": {
+            "inputTokens": 3,
+            "outputTokens": 1
+          }
+        }
+      },
+      {
+        "name": "keyed",
+        "baseUrl": "https://api.openai.com/v1/",
+        "apiKey": "sk-test",
+        "request": {
+          "model": "gpt-5.5",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hello"
+            }
+          ],
+          "timeoutMs": 5000
+        },
+        "sent": {
+          "url": "https://api.openai.com/v1/chat/completions",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer sk-test"
+          },
+          "body": {
+            "model": "gpt-5.5",
+            "messages": [
+              {
+                "role": "user",
+                "content": "hello"
+              }
+            ]
+          }
+        },
+        "result": {
+          "content": "the answer",
+          "usage": {
+            "inputTokens": 3,
+            "outputTokens": 1
+          }
+        }
+      }
+    ]
+  }
+}

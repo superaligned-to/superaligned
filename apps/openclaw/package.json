@@ -1,0 +1,22 @@
+{
+  "name": "@superaligned-to/memory-openclaw",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenClaw memory-slot plugin that reaches memory over ACLP. Bundled with rolldown (exact pin, no lifecycle scripts, GEN-EP-008) into one dependency-free index.mjs that the memory installer embeds.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "rolldown -c rolldown.config.ts",
+    "check-types": "tsc --noEmit",
+    "test": "tsx --test \"src/**/*.test.ts\" \"test/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "rolldown": "1.2.14",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

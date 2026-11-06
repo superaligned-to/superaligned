@@ -1,0 +1,206 @@
+[package]
+name = "memory-tests"
+description = "Unpublished cross-crate test lanes: contract, lifecycle, parity floors, wire/MCP/CLI/harness goldens."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# The lanes exercise the shipped crates.
+memory-core = { workspace = true }
+memory-store = { workspace = true }
+memory-service = { workspace = true }
+memory-server = { workspace = true }
+memory-cli = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true }
+form_urlencoded = { workspace = true }
+chrono-tz = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+agent-context-lifecycle-protocol = { workspace = true }
+memory-bench = { path = "../memory-bench", version = "0.1.0" }
+tokio-postgres = { workspace = true }
+# A lane is a file under `tests/<lane>/`; Cargo only autodiscovers top-level
+# `tests/*.rs`, so every lane names its target here.
+[[test]]
+name = "wire_frontmatter_golden"
+path = "tests/wire/frontmatter_golden.rs"
+
+[[test]]
+name = "contract_round_trip"
+path = "tests/contract/fs_round_trip.rs"
+
+[[test]]
+name = "contract_sqlite_round_trip"
+path = "tests/contract/sqlite_round_trip.rs"
+
+
+[[test]]
+name = "wire_search_golden"
+path = "tests/wire/search_golden.rs"
+
+[[test]]
+name = "wire_pagination_golden"
+path = "tests/wire/pagination_golden.rs"
+
+
+[[test]]
+name = "parity_recall_floors"
+path = "tests/parity/recall_floors.rs"
+
+[[test]]
+name = "lifecycle_matrix"
+path = "tests/lifecycle/matrix.rs"
+
+[[test]]
+name = "embedded_pg"
+path = "tests/lifecycle/embedded_pg.rs"
+
+[[test]]
+name = "contract_pg_round_trip"
+path = "tests/contract/pg_round_trip.rs"
+
+[[test]]
+name = "contract_migrate_store"
+path = "tests/contract/migrate_store.rs"
+
+[[test]]
+name = "contract_pg_vectors"
+path = "tests/contract/pg_vectors.rs"
+
+[[test]]
+name = "config_round_trip"
+path = "tests/config/round_trip.rs"
+
+
+[[test]]
+name = "config_settings_round_trip"
+path = "tests/config/settings_round_trip.rs"
+
+[[test]]
+name = "config_doctor_golden"
+path = "tests/config/doctor_golden.rs"
+
+[[test]]
+name = "ingest_signal_buffer_golden"
+path = "tests/ingest/signal_buffer_golden.rs"
+
+[[test]]
+name = "ingest_extraction_golden"
+path = "tests/ingest/extraction_golden.rs"
+
+[[test]]
+name = "ingest_llm_golden"
+path = "tests/ingest/llm_golden.rs"
+
+[[test]]
+name = "ingest_embeddings_golden"
+path = "tests/ingest/embeddings_golden.rs"
+
+[[test]]
+name = "ingest_costs_golden"
+path = "tests/ingest/costs_golden.rs"
+
+[[test]]
+name = "ingest_journal_alarm_golden"
+path = "tests/ingest/journal_alarm_golden.rs"
+
+[[test]]
+name = "wire_observe_golden"
+path = "tests/wire/observe_golden.rs"
+
+[[test]]
+name = "schedule_dst"
+path = "tests/schedule/dst.rs"
+
+[[test]]
+name = "curation_janitor_files"
+path = "tests/curation/janitor_files.rs"
+
+[[test]]
+name = "curation_governance"
+path = "tests/curation/governance.rs"
+
+[[test]]
+name = "curation_ledgers"
+path = "tests/curation/ledgers.rs"
+
+[[test]]
+name = "curation_sweeper"
+path = "tests/curation/sweeper.rs"
+
+[[test]]
+name = "curation_import"
+path = "tests/curation/import.rs"
+
+
+[[test]]
+name = "curation_purge"
+path = "tests/curation/purge.rs"
+
+[[test]]
+name = "curation_sweep"
+path = "tests/curation/sweep.rs"
+
+[[test]]
+name = "curation_correction"
+path = "tests/curation/correction.rs"
+
+
+[[test]]
+name = "contract_pg_move"
+path = "tests/contract/pg_move.rs"
+
+
+[[test]]
+name = "wire_http_transport"
+path = "tests/wire/http_transport.rs"
+
+
+[[test]]
+name = "service_rerank"
+path = "tests/service/rerank.rs"
+[[test]]
+name = "service_semantic_budget"
+path = "tests/service/semantic_budget.rs"
+
+[[test]]
+name = "service_vectors_by_driver"
+path = "tests/service/vectors_by_driver.rs"
+
+[[test]]
+name = "service_recall_cache"
+path = "tests/service/recall_cache.rs"
+
+[[test]]
+name = "wire_boot_admin"
+path = "tests/wire/boot_admin.rs"
+
+[[test]]
+name = "wire_recall_budget"
+path = "tests/wire/recall_budget.rs"
+
+[[test]]
+name = "cli_smoke"
+path = "tests/cli/smoke.rs"
+
+
+[[test]]
+name = "curation_mutation_races"
+path = "tests/curation/mutation_races.rs"
+
+[[example]]
+name = "aclp_clean_eof_fixture"
+path = "examples/aclp_clean_eof_fixture.rs"

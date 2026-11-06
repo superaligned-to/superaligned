@@ -1,0 +1,864 @@
+//! Extraction: one schema-constrained call per flush.
+//!
+//! Ported from `apps/server/src/extraction.ts` and `entity-type.ts`.
+//! The correction field is part of the schema from the outset: adding it later
+//! would mean a schema edit and a prompt edit after extraction is already
+//! running against real turns.
+//!
+//! The model supplies the corrected assertion. It does not decide whether a
+//! correction happened — the detector does that, and it keeps the
+//! anti-fixture guards that make destroying stored data safe.
+//!
+//! [`parse_extraction_output`] is the zod schema, issue for issue: `.nullish()`
+//! folds null and absent alike, unknown keys are stripped, attribute values
+//! flatten with `String(v)`, the subject keeps only the known vocabulary, and
+//! polarity aliases normalize before the enum check. The recorded cases in
+//! `fixtures/ingest/extraction-cases.json` pin every one of those behaviours.
+
+use memory_core::js_json::JsonValue;
+use memory_core::js_text::js_trim;
+
+use crate::llm::{ChatMessage, Schema, system_message, user_message};
+
+/// The nine categories an extracted fact can carry, in the order the
+/// instruction names them.
+pub const CATEGORY: [&str; 9] = [
+    "fact",
+    "decision",
+    "preference",
+    "commitment",
+    "relationship",
+    "principle",
+    "moment",
+    "skill",
+    "procedure",
+];
+
+/// The kinds an entity node can be, in tie-break order.
+pub const ENTITY_SUBTYPES: [&str; 3] = ["person", "project", "company"];
+
+/// The instruction the extractor is called with when the store carries none.
+/// Built exactly as the TypeScript array's `join("\n")`: one line per element.
+#[must_use]
+pub fn extraction_instruction() -> String {
+    [
+        "You extract durable memories from a conversation between a user and an agent.".to_owned(),
+        String::new(),
+        "Return JSON only, matching this shape:".to_owned(),
+        "{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],".to_owned(),
+        " \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}".to_owned(),
+        String::new(),
+        format!("category is one of: {}.", CATEGORY.join(", ")),
+        "subject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an".to_owned(),
+        "  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.".to_owned(),
+        "  Omit it when the turn does not make the asserter clear.".to_owned(),
+        "confidence is a number between 0 and 1.".to_owned(),
+        "entityRef is a stable slug for the person, project, company or system the fact is about.".to_owned(),
+        format!(
+            "  When the kind is one of {}, prefix the slug with it",
+            ENTITY_SUBTYPES.join(", ")
+        ),
+        format!(
+            "  ({}); otherwise use the plain name.",
+            ENTITY_SUBTYPES
+                .iter()
+                .map(|kind| format!("{kind}:"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        "structuredAttributes are the key/value pairs that identify what the fact is about,".to_owned(),
+        "  so a later fact about the same thing can supersede this one.".to_owned(),
+        "quote is the verbatim span from the turn that the fact came from.".to_owned(),
+        "validAt is an ISO timestamp when the fact started being true, if the turn says so.".to_owned(),
+        String::new(),
+        "Extract only what will still matter in a month. Skip pleasantries, restatements".to_owned(),
+        "of the agent's own output, and anything the user is only speculating about.".to_owned(),
+        "If a turn contains nothing durable, return empty arrays.".to_owned(),
+        String::new(),
+        "corrections: when the user says something previously stored is wrong, put the".to_owned(),
+        "corrected assertion here with a hint naming what it is about. polarity must be".to_owned(),
+        "\"update\" (the assertion replaces the old one) or \"retract\" (the old one is".to_owned(),
+        "simply no longer true, with no replacement).".to_owned(),
+    ]
+    .join("\n")
+}
+
+/// Who asserted the fact.
+pub const SUBJECTS: [&str; 3] = ["user", "agent", "world"];
+
+/// The model sometimes names the polarity instead of using the enum, e.g.
+/// "correct" for an update. These aliases are normalized before validation so
+/// a wording slip does not fail the whole observe batch. An unrecognized value
+/// still fails: guessing between update and retract is worse than a retry.
+const POLARITY_ALIASES: [(&str, &str); 16] = [
+    ("update", "update"),
+    ("correct", "update"),
+    ("corrected", "update"),
+    ("correction", "update"),
+    ("fix", "update"),
+    ("fixed", "update"),
+    ("revise", "update"),
+    ("retract", "retract"),
+    ("retracted", "retract"),
+    ("retraction", "retract"),
+    ("remove", "retract"),
+    ("removed", "retract"),
+    ("delete", "retract"),
+    ("deleted", "retract"),
+    ("forget", "retract"),
+    ("forgotten", "retract"),
+];
+
+/// One zod issue: the joined `.`-path and the message text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Issue {
+    pub path: String,
+    pub message: String,
+}
+
+/// The issues of a failed parse; [`Issues::message`] is zod's `issues()`
+/// rendering (`path: message; …`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Issues {
+    pub issues: Vec<Issue>,
+}
+
+impl Issues {
+    #[must_use]
+    pub fn message(&self) -> String {
+        self.issues
+            .iter()
+            .map(|issue| format!("{}: {}", issue.path, issue.message))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+}
+
+impl std::fmt::Display for Issues {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message())
+    }
+}
+
+impl std::error::Error for Issues {}
+
+fn issue(path: &str, message: impl Into<String>) -> Issues {
+    Issues {
+        issues: vec![Issue {
+            path: path.to_owned(),
+            message: message.into(),
+        }],
+    }
+}
+
+/// The JS `typeof`-flavoured name zod prints for a JSON value.
+fn received_name(value: &JsonValue) -> &'static str {
+    match value {
+        JsonValue::Null => "null",
+        JsonValue::Bool(_) => "boolean",
+        JsonValue::Number(number) if number.is_nan() => "nan",
+        JsonValue::Number(_) => "number",
+        JsonValue::String(_) => "string",
+        JsonValue::Array(_) => "array",
+        JsonValue::Object(_) => "object",
+    }
+}
+
+fn expected(kind: &str, value: &JsonValue) -> Issues {
+    Issues {
+        issues: vec![Issue {
+            path: String::new(),
+            message: format!("Expected {kind}, received {}", received_name(value)),
+        }],
+    }
+}
+
+/// Re-path an issue produced by a nested validator.
+fn at(prefix: &str, mut issues: Issues) -> Issues {
+    for issue in &mut issues.issues {
+        issue.path = if issue.path.is_empty() {
+            prefix.to_owned()
+        } else {
+            format!("{prefix}.{}", issue.path)
+        };
+    }
+    issues
+}
+
+/// `.nullish()` + the absent-folding transform: `undefined`/`null` pass
+/// through as `None` without the inner schema running; anything else is
+/// validated.
+fn absent(value: &JsonValue) -> Option<&JsonValue> {
+    match value {
+        JsonValue::Null => None,
+        other => Some(other),
+    }
+}
+
+fn validate_string(value: &JsonValue) -> Result<String, Issues> {
+    match value {
+        JsonValue::String(text) => Ok(text.clone()),
+        other => Err(expected("string", other)),
+    }
+}
+
+fn validate_min_string(value: &JsonValue, min: usize) -> Result<String, Issues> {
+    let text = validate_string(value)?;
+    if text.chars().count() < min {
+        return Err(issue(
+            "",
+            format!("String must contain at least {min} character(s)"),
+        ));
+    }
+    Ok(text)
+}
+
+fn validate_string_array(value: &JsonValue) -> Result<Vec<String>, Issues> {
+    let JsonValue::Array(items) = value else {
+        return Err(expected("array", value));
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let text = validate_string(item).map_err(|issues| at(&index.to_string(), issues))?;
+        out.push(text);
+    }
+    Ok(out)
+}
+
+/// `number` with zod's checks: NaN is refused, infinities are numbers, and
+/// the bounds are inclusive.
+fn validate_number(value: &JsonValue, min: Option<f64>, max: Option<f64>) -> Result<f64, Issues> {
+    let JsonValue::Number(number) = value else {
+        return Err(expected("number", value));
+    };
+    if number.is_nan() {
+        return Err(issue("", "Expected number, received nan"));
+    }
+    if let Some(min) = min
+        && *number < min
+    {
+        return Err(issue(
+            "",
+            format!(
+                "Number must be greater than or equal to {}",
+                render_js_number(min)
+            ),
+        ));
+    }
+    if let Some(max) = max
+        && *number > max
+    {
+        return Err(issue(
+            "",
+            format!(
+                "Number must be less than or equal to {}",
+                render_js_number(max)
+            ),
+        ));
+    }
+    Ok(*number)
+}
+
+fn render_js_number(value: f64) -> String {
+    JsonValue::Number(value).to_display_string()
+}
+
+/// `attributeValue`: strings, numbers and booleans flatten with `String(v)`;
+/// arrays of those join with ", "; anything else is an invalid union.
+fn validate_attribute_value(value: &JsonValue) -> Result<String, Issues> {
+    match value {
+        JsonValue::String(text) => Ok(text.clone()),
+        JsonValue::Number(_) | JsonValue::Bool(_) => Ok(value.to_display_string()),
+        JsonValue::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    JsonValue::String(text) => out.push(text.clone()),
+                    JsonValue::Number(_) | JsonValue::Bool(_) => out.push(item.to_display_string()),
+                    _ => return Err(invalid_union()),
+                }
+            }
+            Ok(out.join(", "))
+        }
+        _ => Err(invalid_union()),
+    }
+}
+
+/// zod's `invalid_union` message.
+fn invalid_union() -> Issues {
+    issue("", "Invalid input")
+}
+
+fn validate_structured_attributes(value: &JsonValue) -> Result<Vec<(String, String)>, Issues> {
+    let JsonValue::Object(entries) = value else {
+        return Err(expected("object", value));
+    };
+    let mut out = Vec::with_capacity(entries.len());
+    for (key, item) in entries {
+        let flattened = validate_attribute_value(item).map_err(|issues| at(key, issues))?;
+        out.push((key.clone(), flattened));
+    }
+    Ok(out)
+}
+
+/// One extracted fact, with zod's transforms already applied.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtractedFact {
+    pub content: String,
+    pub category: String,
+    pub subject: Option<String>,
+    pub confidence: Option<f64>,
+    pub entity_ref: Option<String>,
+    pub structured_attributes: Option<Vec<(String, String)>>,
+    pub tags: Option<Vec<String>>,
+    pub valid_at: Option<String>,
+    pub quote: Option<String>,
+}
+
+impl ExtractedFact {
+    /// The output shape, in zod's declaration order and with absent fields
+    /// omitted — the same JSON the Node schema would have produced.
+    #[must_use]
+    pub fn to_json(&self) -> JsonValue {
+        let mut entries = vec![
+            (
+                "content".to_owned(),
+                JsonValue::String(self.content.clone()),
+            ),
+            (
+                "category".to_owned(),
+                JsonValue::String(self.category.clone()),
+            ),
+        ];
+        if let Some(subject) = &self.subject {
+            entries.push(("subject".to_owned(), JsonValue::String(subject.clone())));
+        }
+        if let Some(confidence) = self.confidence {
+            entries.push(("confidence".to_owned(), JsonValue::Number(confidence)));
+        }
+        if let Some(entity_ref) = &self.entity_ref {
+            entries.push((
+                "entityRef".to_owned(),
+                JsonValue::String(entity_ref.clone()),
+            ));
+        }
+        if let Some(attributes) = &self.structured_attributes {
+            entries.push((
+                "structuredAttributes".to_owned(),
+                JsonValue::Object(
+                    attributes
+                        .iter()
+                        .map(|(key, value)| (key.clone(), JsonValue::String(value.clone())))
+                        .collect(),
+                ),
+            ));
+        }
+        if let Some(tags) = &self.tags {
+            entries.push((
+                "tags".to_owned(),
+                JsonValue::Array(
+                    tags.iter()
+                        .map(|tag| JsonValue::String(tag.clone()))
+                        .collect(),
+                ),
+            ));
+        }
+        if let Some(valid_at) = &self.valid_at {
+            entries.push(("validAt".to_owned(), JsonValue::String(valid_at.clone())));
+        }
+        if let Some(quote) = &self.quote {
+            entries.push(("quote".to_owned(), JsonValue::String(quote.clone())));
+        }
+        JsonValue::Object(entries)
+    }
+}
+
+/// One correction the model proposed; the detector decides whether it applies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtractedCorrection {
+    pub target_hint: String,
+    pub corrected_assertion: String,
+    pub polarity: String,
+}
+
+impl ExtractedCorrection {
+    #[must_use]
+    pub fn to_json(&self) -> JsonValue {
+        JsonValue::Object(vec![
+            (
+                "targetHint".to_owned(),
+                JsonValue::String(self.target_hint.clone()),
+            ),
+            (
+                "correctedAssertion".to_owned(),
+                JsonValue::String(self.corrected_assertion.clone()),
+            ),
+            (
+                "polarity".to_owned(),
+                JsonValue::String(self.polarity.clone()),
+            ),
+        ])
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtractionOutput {
+    pub facts: Vec<ExtractedFact>,
+    pub corrections: Vec<ExtractedCorrection>,
+}
+
+impl ExtractionOutput {
+    #[must_use]
+    pub fn to_json(&self) -> JsonValue {
+        JsonValue::Object(vec![
+            (
+                "facts".to_owned(),
+                JsonValue::Array(self.facts.iter().map(ExtractedFact::to_json).collect()),
+            ),
+            (
+                "corrections".to_owned(),
+                JsonValue::Array(
+                    self.corrections
+                        .iter()
+                        .map(ExtractedCorrection::to_json)
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+}
+
+fn validate_fact(value: &JsonValue) -> Result<ExtractedFact, Issues> {
+    let JsonValue::Object(_) = value else {
+        return Err(expected("object", value));
+    };
+    let field = |key: &str| -> Option<&JsonValue> { value.get(key) };
+    // Every field-level failure carries the field's name in its path, the way
+    // zod's object context does; the caller then prefixes `facts.{index}`.
+    let content = match field("content") {
+        Some(value) => validate_min_string(value, 1).map_err(|issues| at("content", issues))?,
+        None => return Err(issue("content", "Required")),
+    };
+    let category = match field("category") {
+        Some(value) => validate_category(value).map_err(|issues| at("category", issues))?,
+        None => return Err(issue("category", "Required")),
+    };
+    let subject = match field("subject").and_then(absent) {
+        None => None,
+        Some(value) => {
+            let text = js_trim(&validate_string(value).map_err(|issues| at("subject", issues))?)
+                .to_lowercase();
+            SUBJECTS
+                .iter()
+                .find(|candidate| **candidate == text)
+                .map(|candidate| (*candidate).to_owned())
+        }
+    };
+    let confidence = match field("confidence").and_then(absent) {
+        None => None,
+        Some(value) => Some(
+            validate_number(value, Some(0.0), Some(1.0))
+                .map_err(|issues| at("confidence", issues))?,
+        ),
+    };
+    let entity_ref = match field("entityRef").and_then(absent) {
+        None => None,
+        Some(value) => {
+            Some(validate_min_string(value, 1).map_err(|issues| at("entityRef", issues))?)
+        }
+    };
+    let structured_attributes = match field("structuredAttributes").and_then(absent) {
+        None => None,
+        Some(value) => Some(
+            validate_structured_attributes(value)
+                .map_err(|issues| at("structuredAttributes", issues))?,
+        ),
+    };
+    let tags = match field("tags").and_then(absent) {
+        None => None,
+        Some(value) => Some(validate_string_array(value).map_err(|issues| at("tags", issues))?),
+    };
+    let valid_at = match field("validAt").and_then(absent) {
+        None => None,
+        Some(value) => Some(validate_string(value).map_err(|issues| at("validAt", issues))?),
+    };
+    let quote = match field("quote").and_then(absent) {
+        None => None,
+        Some(value) => Some(validate_string(value).map_err(|issues| at("quote", issues))?),
+    };
+    Ok(ExtractedFact {
+        content,
+        category,
+        subject,
+        confidence,
+        entity_ref,
+        structured_attributes,
+        tags,
+        valid_at,
+        quote,
+    })
+}
+
+fn validate_category(value: &JsonValue) -> Result<String, Issues> {
+    let JsonValue::String(text) = value else {
+        return Err(issue("", enum_message(&CATEGORY, value)));
+    };
+    if CATEGORY.contains(&text.as_str()) {
+        Ok(text.clone())
+    } else {
+        Err(issue("", enum_message(&CATEGORY, value)))
+    }
+}
+
+/// zod's enum message: quoted for strings, JSON for everything else.
+fn enum_message(options: &[&str], value: &JsonValue) -> String {
+    let expected: Vec<String> = options.iter().map(|option| format!("'{option}'")).collect();
+    let received = match value {
+        JsonValue::String(text) => format!("'{text}'"),
+        other => other.to_json_string(),
+    };
+    format!(
+        "Invalid enum value. Expected {}, received {}",
+        expected.join(" | "),
+        received
+    )
+}
+
+fn validate_correction(value: &JsonValue) -> Result<ExtractedCorrection, Issues> {
+    let JsonValue::Object(_) = value else {
+        return Err(expected("object", value));
+    };
+    let target_hint = match value.get("targetHint") {
+        Some(value) => validate_min_string(value, 1).map_err(|issues| at("targetHint", issues))?,
+        None => return Err(issue("targetHint", "Required")),
+    };
+    let corrected_assertion = match value.get("correctedAssertion") {
+        Some(value) => validate_string(value).map_err(|issues| at("correctedAssertion", issues))?,
+        None => return Err(issue("correctedAssertion", "Required")),
+    };
+    let polarity = match value.get("polarity") {
+        Some(value) => validate_polarity(value).map_err(|issues| at("polarity", issues))?,
+        None => return Err(issue("polarity", "Required")),
+    };
+    Ok(ExtractedCorrection {
+        target_hint,
+        corrected_assertion,
+        polarity,
+    })
+}
+
+/// `correctionPolarity`: the alias table normalizes a string before the enum
+/// check; an unrecognized value still fails.
+fn validate_polarity(value: &JsonValue) -> Result<String, Issues> {
+    let replaced = match value {
+        JsonValue::String(text) => {
+            let folded = js_trim(text).to_lowercase();
+            POLARITY_ALIASES
+                .iter()
+                .find(|(alias, _)| *alias == folded)
+                .map(|(_, polarity)| JsonValue::String((*polarity).to_owned()))
+        }
+        _ => None,
+    };
+    let candidate = replaced.as_ref().unwrap_or(value);
+    match candidate {
+        JsonValue::String(text) if text == "update" || text == "retract" => Ok(text.clone()),
+        _ => Err(issue("", enum_message(&["update", "retract"], candidate))),
+    }
+}
+
+/// `ExtractionOutput.safeParse`.
+pub fn parse_extraction_output(value: &JsonValue) -> Result<ExtractionOutput, Issues> {
+    let JsonValue::Object(_) = value else {
+        return Err(expected("object", value));
+    };
+    let facts = match value.get("facts").and_then(absent) {
+        None => Vec::new(),
+        Some(value) => {
+            let JsonValue::Array(items) = value else {
+                return Err(at("facts", expected("array", value)));
+            };
+            let mut facts = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let fact =
+                    validate_fact(item).map_err(|issues| at(&format!("facts.{index}"), issues))?;
+                facts.push(fact);
+            }
+            facts
+        }
+    };
+    let corrections = match value.get("corrections").and_then(absent) {
+        None => Vec::new(),
+        Some(value) => {
+            let JsonValue::Array(items) = value else {
+                return Err(at("corrections", expected("array", value)));
+            };
+            let mut corrections = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let correction = validate_correction(item)
+                    .map_err(|issues| at(&format!("corrections.{index}"), issues))?;
+                corrections.push(correction);
+            }
+            corrections
+        }
+    };
+    Ok(ExtractionOutput { facts, corrections })
+}
+
+/// The [`Schema`] view the client runs: the output is the typed struct as JSON.
+pub struct ExtractionSchema;
+
+impl Schema for ExtractionSchema {
+    fn parse(&self, value: &JsonValue) -> Result<JsonValue, String> {
+        parse_extraction_output(value)
+            .map(|output| output.to_json())
+            .map_err(|issues| issues.message())
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ExtractOptions {
+    pub known_entities: Vec<String>,
+    /// The operator's instruction from the settings store; the built-in one
+    /// otherwise.
+    pub instruction: Option<String>,
+}
+
+/// `buildExtractionMessages`.
+#[must_use]
+pub fn build_extraction_messages(
+    turns: &[crate::buffer::Turn],
+    known_entities: &[String],
+    instruction: &str,
+) -> Vec<ChatMessage> {
+    let transcript = turns
+        .iter()
+        .map(|turn| format!("{}: {}", turn.role.as_str().to_uppercase(), turn.content))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let entities = if known_entities.is_empty() {
+        String::new()
+    } else {
+        let listed: Vec<&str> = known_entities.iter().take(60).map(String::as_str).collect();
+        format!(
+            "\n\nEntities already known: {}.\nReuse these slugs for entityRef when the fact is about one of them.",
+            listed.join(", ")
+        )
+    };
+    vec![
+        system_message(instruction),
+        user_message(format!("{transcript}{entities}")),
+    ]
+}
+
+/// `extract`: the schema-constrained call. Turns are drained by the buffer
+/// before this runs, so an empty batch answers empty without a model call.
+pub async fn extract(
+    client: &crate::llm::LlmClient,
+    turns: &[crate::buffer::Turn],
+    options: &ExtractOptions,
+) -> Result<ExtractionOutput, crate::llm::LlmError> {
+    if turns.is_empty() {
+        return Ok(ExtractionOutput {
+            facts: Vec::new(),
+            corrections: Vec::new(),
+        });
+    }
+    let messages = build_extraction_messages(
+        turns,
+        &options.known_entities,
+        options
+            .instruction
+            .as_deref()
+            .unwrap_or(&extraction_instruction()),
+    );
+    let request = crate::llm::CompleteRequest::new(crate::llm::Tier::Fast, messages);
+    let value = client
+        .parse_with_schema(&request, &ExtractionSchema)
+        .await?;
+    parse_extraction_output(&value)
+        .map_err(|issues| crate::llm::LlmError::message(issues.message()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buffer::{Role, Turn};
+
+    fn turn(role: Role, content: &str) -> Turn {
+        Turn {
+            role,
+            content: content.to_owned(),
+            at: "2026-03-01T00:00:00.000Z".to_owned(),
+            token_id: None,
+        }
+    }
+
+    #[test]
+    fn the_instruction_names_every_category_and_subtype() {
+        let instruction = extraction_instruction();
+        for category in CATEGORY {
+            assert!(instruction.contains(category), "{category} is missing");
+        }
+        assert!(instruction.contains("person:, project:, company:"));
+        assert!(!instruction.contains("{{"));
+    }
+
+    #[test]
+    fn the_prompt_joins_turns_and_entity_blocks_like_node() {
+        let messages = build_extraction_messages(
+            &[turn(Role::User, "hello"), turn(Role::Assistant, "hi")],
+            &["person:rob".to_owned(), "project:memory".to_owned()],
+            "instruction",
+        );
+        assert_eq!(messages[0].content, "instruction");
+        assert_eq!(
+            messages[1].content,
+            "USER: hello\n\nASSISTANT: hi\n\nEntities already known: person:rob, project:memory.\nReuse these slugs for entityRef when the fact is about one of them."
+        );
+        let without = build_extraction_messages(&[turn(Role::User, "hello")], &[], "i");
+        assert_eq!(without[1].content, "USER: hello");
+    }
+
+    #[test]
+    fn absent_and_null_fields_fold_away() {
+        let value = JsonValue::from_json_str(
+            r#"{"facts":[{"content":"a fact","category":"fact","subject":null,"confidence":null,"entityRef":null,"structuredAttributes":null,"tags":null,"validAt":null,"quote":null}]}"#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let output = parse_extraction_output(&value).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(output.facts.len(), 1);
+        let fact = &output.facts[0];
+        assert_eq!(fact.content, "a fact");
+        assert_eq!(fact.subject, None);
+        assert_eq!(fact.confidence, None);
+        assert_eq!(fact.structured_attributes, None);
+        assert_eq!(
+            fact.to_json().to_json_string(),
+            r#"{"content":"a fact","category":"fact"}"#
+        );
+    }
+
+    #[test]
+    fn unknown_keys_are_stripped_and_attributes_flatten() {
+        let value = JsonValue::from_json_str(
+            r#"{"facts":[{"content":"a","category":"fact","extra":1,"structuredAttributes":{"number":1.5,"bool":true,"list":[1,true,"x"],"zero":0}}]}"#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let output = parse_extraction_output(&value).unwrap_or_else(|error| panic!("{error}"));
+        let fact = &output.facts[0];
+        assert_eq!(
+            fact.structured_attributes,
+            Some(vec![
+                ("number".to_owned(), "1.5".to_owned()),
+                ("bool".to_owned(), "true".to_owned()),
+                ("list".to_owned(), "1, true, x".to_owned()),
+                ("zero".to_owned(), "0".to_owned()),
+            ])
+        );
+        assert!(!fact.to_json().to_json_string().contains("extra"));
+    }
+
+    #[test]
+    fn subject_keeps_only_the_known_vocabulary() {
+        let value = JsonValue::from_json_str(
+            r#"{"facts":[{"content":"a","category":"fact","subject":" USER "},{"content":"b","category":"fact","subject":"robot"}]}"#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let output = parse_extraction_output(&value).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(output.facts[0].subject.as_deref(), Some("user"));
+        assert_eq!(output.facts[1].subject, None);
+    }
+
+    #[test]
+    fn refusals_keep_the_recorded_issue_text() {
+        let cases: [(&str, &str, &str); 6] = [
+            (
+                r#"{"facts":[{"content":"a","category":"vibe"}]}"#,
+                "facts.0.category",
+                "Invalid enum value. Expected 'fact' | 'decision' | 'preference' | 'commitment' | 'relationship' | 'principle' | 'moment' | 'skill' | 'procedure', received 'vibe'",
+            ),
+            (
+                r#"{"facts":[{"content":"","category":"fact"}]}"#,
+                "facts.0.content",
+                "String must contain at least 1 character(s)",
+            ),
+            (
+                r#"{"facts":[{"content":7,"category":"fact"}]}"#,
+                "facts.0.content",
+                "Expected string, received number",
+            ),
+            (
+                r#"{"facts":[{"content":"a","category":"fact","confidence":1.5}]}"#,
+                "facts.0.confidence",
+                "Number must be less than or equal to 1",
+            ),
+            (
+                r#"{"facts":{}}"#,
+                "facts",
+                "Expected array, received object",
+            ),
+            (
+                r#"{"facts":["a fact"]}"#,
+                "facts.0",
+                "Expected object, received string",
+            ),
+        ];
+        for (input, path, message) in cases {
+            let value = JsonValue::from_json_str(input).unwrap_or_else(|error| panic!("{error}"));
+            let issues = parse_extraction_output(&value)
+                .err()
+                .unwrap_or_else(|| panic!("{input}"));
+            assert_eq!(issues.issues[0].path, path, "{input}");
+            assert_eq!(issues.issues[0].message, message, "{input}");
+        }
+    }
+
+    #[test]
+    fn polarity_aliases_normalize_before_the_enum() {
+        let value = JsonValue::from_json_str(
+            r#"{"corrections":[{"targetHint":"the vendor","correctedAssertion":"x","polarity":" CORRECTED "},{"targetHint":"t","correctedAssertion":"","polarity":"delete"}]}"#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let output = parse_extraction_output(&value).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(output.corrections[0].polarity, "update");
+        assert_eq!(output.corrections[1].polarity, "retract");
+        let bad = JsonValue::from_json_str(
+            r#"{"corrections":[{"targetHint":"x","correctedAssertion":"y","polarity":"maybe"}]}"#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let issues = parse_extraction_output(&bad)
+            .err()
+            .unwrap_or_else(|| panic!("refused"));
+        assert_eq!(
+            issues.issues[0].message,
+            "Invalid enum value. Expected 'update' | 'retract', received 'maybe'"
+        );
+    }
+
+    #[test]
+    fn the_schema_view_renders_issues_the_way_the_client_reports_them() {
+        let value = JsonValue::from_json_str(r#"{"facts":[{"content":"","category":"fact"}]}"#)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let message = ExtractionSchema
+            .parse(&value)
+            .err()
+            .unwrap_or_else(|| panic!("refused"));
+        assert_eq!(
+            message,
+            "facts.0.content: String must contain at least 1 character(s)"
+        );
+    }
+
+    #[test]
+    fn an_empty_turn_batch_answers_empty_without_a_call() {
+        let output = ExtractionOutput {
+            facts: Vec::new(),
+            corrections: Vec::new(),
+        };
+        assert_eq!(
+            output.to_json().to_json_string(),
+            r#"{"facts":[],"corrections":[]}"#
+        );
+    }
+}

@@ -1,0 +1,256 @@
+{
+  "generatedBy": "apps/server/scripts/generate-frontmatter-shapes.mjs",
+  "shapes": [
+    {
+      "name": "minimal",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "keys-sorted-regardless-of-insertion-order",
+      "fields": "{\"tags\":[\"x\"],\"confidence\":0.5,\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\nconfidence: 0.5\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\ntags: [\"x\"]\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\ncategory: \"fact\"\nconfidence: 0.5\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\ntags: [\"x\"]\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "stable": "---\ncategory: \"fact\"\nconfidence: 0.5\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\ntags: [\"x\"]\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "superseded-record",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\",\"status\":\"superseded\",\"valid_at\":\"2026-03-01T00:00:00.000Z\",\"invalid_at\":\"2026-06-01T00:00:00.000Z\",\"observedAt\":\"2026-03-02T00:00:00.000Z\",\"supersedes\":\"mem-0\",\"supersededBy\":\"mem-2\",\"supersededAt\":\"2026-06-02T00:00:00.000Z\",\"supersessionCause\":\"direct\",\"entityRef\":\"ent-1\",\"threadId\":\"th-1\",\"tags\":[\"a\",\"b\"],\"importance\":{\"score\":0.8,\"level\":\"high\",\"reasons\":[\"decision\"]},\"accessCount\":7,\"lastAccessed\":\"2026-05-01T00:00:00.000Z\",\"recurrence\":{\"count\":3,\"firstSeen\":\"2026-03-10T00:00:00.000Z\",\"lastSeen\":\"2026-05-20T00:00:00.000Z\"},\"structuredAttributes\":{\"country\":\"US\",\"city\":\"NYC\"},\"sources\":[{\"sessionKey\":\"s1\",\"turnId\":\"t1\",\"observedAt\":\"2026-03-01T00:00:00.000Z\",\"quote\":\"port 3000\",\"charStart\":4,\"charEnd\":12}],\"links\":[{\"kind\":\"supports\",\"targetId\":\"mem-9\"}]}",
+      "block": "---\naccessCount: 7\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nentityRef: \"ent-1\"\nid: \"mem-1\"\nimportance: {\"score\":0.8,\"level\":\"high\",\"reasons\":[\"decision\"]}\ninvalid_at: \"2026-06-01T00:00:00.000Z\"\nlastAccessed: \"2026-05-01T00:00:00.000Z\"\nlinks: [{\"kind\":\"supports\",\"targetId\":\"mem-9\"}]\nnamespace: \"default\"\nobservedAt: \"2026-03-02T00:00:00.000Z\"\nrecurrence: {\"count\":3,\"firstSeen\":\"2026-03-10T00:00:00.000Z\",\"lastSeen\":\"2026-05-20T00:00:00.000Z\"}\nsource: \"test\"\nsources: [{\"sessionKey\":\"s1\",\"turnId\":\"t1\",\"observedAt\":\"2026-03-01T00:00:00.000Z\",\"quote\":\"port 3000\",\"charStart\":4,\"charEnd\":12}]\nstatus: \"superseded\"\nstructuredAttributes: {\"country\":\"US\",\"city\":\"NYC\"}\nsupersededAt: \"2026-06-02T00:00:00.000Z\"\nsupersededBy: \"mem-2\"\nsupersedes: \"mem-0\"\nsupersessionCause: \"direct\"\ntags: [\"a\",\"b\"]\nthreadId: \"th-1\"\nupdated: \"2026-03-01T00:00:00.000Z\"\nvalid_at: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\naccessCount: 7\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nentityRef: \"ent-1\"\nid: \"mem-1\"\nimportance: {\"score\":0.8,\"level\":\"high\",\"reasons\":[\"decision\"]}\ninvalid_at: \"2026-06-01T00:00:00.000Z\"\nlastAccessed: \"2026-05-01T00:00:00.000Z\"\nlinks: [{\"kind\":\"supports\",\"targetId\":\"mem-9\"}]\nnamespace: \"default\"\nobservedAt: \"2026-03-02T00:00:00.000Z\"\nrecurrence: {\"count\":3,\"firstSeen\":\"2026-03-10T00:00:00.000Z\",\"lastSeen\":\"2026-05-20T00:00:00.000Z\"}\nsource: \"test\"\nsources: [{\"sessionKey\":\"s1\",\"turnId\":\"t1\",\"observedAt\":\"2026-03-01T00:00:00.000Z\",\"quote\":\"port 3000\",\"charStart\":4,\"charEnd\":12}]\nstatus: \"superseded\"\nstructuredAttributes: {\"country\":\"US\",\"city\":\"NYC\"}\nsupersededAt: \"2026-06-02T00:00:00.000Z\"\nsupersededBy: \"mem-2\"\nsupersedes: \"mem-0\"\nsupersessionCause: \"direct\"\ntags: [\"a\",\"b\"]\nthreadId: \"th-1\"\nupdated: \"2026-03-01T00:00:00.000Z\"\nvalid_at: \"2026-03-01T00:00:00.000Z\"\n---\n\nthe predecessor body\n",
+      "stable": "---\naccessCount: 7\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nentityRef: \"ent-1\"\nid: \"mem-1\"\nimportance: {\"score\":0.8,\"level\":\"high\",\"reasons\":[\"decision\"]}\ninvalid_at: \"2026-06-01T00:00:00.000Z\"\nlastAccessed: \"2026-05-01T00:00:00.000Z\"\nlinks: [{\"kind\":\"supports\",\"targetId\":\"mem-9\"}]\nnamespace: \"default\"\nobservedAt: \"2026-03-02T00:00:00.000Z\"\nrecurrence: {\"count\":3,\"firstSeen\":\"2026-03-10T00:00:00.000Z\",\"lastSeen\":\"2026-05-20T00:00:00.000Z\"}\nsource: \"test\"\nsources: [{\"sessionKey\":\"s1\",\"turnId\":\"t1\",\"observedAt\":\"2026-03-01T00:00:00.000Z\",\"quote\":\"port 3000\",\"charStart\":4,\"charEnd\":12}]\nstatus: \"superseded\"\nstructuredAttributes: {\"country\":\"US\",\"city\":\"NYC\"}\nsupersededAt: \"2026-06-02T00:00:00.000Z\"\nsupersededBy: \"mem-2\"\nsupersedes: \"mem-0\"\nsupersessionCause: \"direct\"\ntags: [\"a\",\"b\"]\nthreadId: \"th-1\"\nupdated: \"2026-03-01T00:00:00.000Z\"\nvalid_at: \"2026-03-01T00:00:00.000Z\"\n---\n\nthe predecessor body\n",
+      "content": "the predecessor body",
+      "hash": "783a6ba918cd8e2625057f0292332c51d3b742b875176bab27d2c9c4f8676b80"
+    },
+    {
+      "name": "derived-record",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"private:bob\",\"agent\":\"laptop/claude-code\",\"derivedFrom\":[\"mem-2\",\"mem-3\"],\"contentHash\":\"abc123\",\"documentRef\":\"doc-1\",\"chunkHash\":\"chunk-1\",\"structuredAttributes\":{\"dinner\":\"pasta\",\"wine\":\"red\"}}",
+      "block": "---\nagent: \"laptop/claude-code\"\ncategory: \"fact\"\nchunkHash: \"chunk-1\"\ncontentHash: \"abc123\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nderivedFrom: [\"mem-2\",\"mem-3\"]\ndocumentRef: \"doc-1\"\nid: \"mem-1\"\nnamespace: \"private:bob\"\nsource: \"test\"\nstructuredAttributes: {\"dinner\":\"pasta\",\"wine\":\"red\"}\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\nagent: \"laptop/claude-code\"\ncategory: \"fact\"\nchunkHash: \"chunk-1\"\ncontentHash: \"abc123\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nderivedFrom: [\"mem-2\",\"mem-3\"]\ndocumentRef: \"doc-1\"\nid: \"mem-1\"\nnamespace: \"private:bob\"\nsource: \"test\"\nstructuredAttributes: {\"dinner\":\"pasta\",\"wine\":\"red\"}\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\na conclusion the store drew\n",
+      "stable": "---\nagent: \"laptop/claude-code\"\ncategory: \"fact\"\nchunkHash: \"chunk-1\"\ncontentHash: \"abc123\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nderivedFrom: [\"mem-2\",\"mem-3\"]\ndocumentRef: \"doc-1\"\nid: \"mem-1\"\nnamespace: \"private:bob\"\nsource: \"test\"\nstructuredAttributes: {\"dinner\":\"pasta\",\"wine\":\"red\"}\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\na conclusion the store drew\n",
+      "content": "a conclusion the store drew",
+      "hash": "42a13367cb77b41cabfbe0594c9eb5a94c5e5b0b3402a47c51182e2257aa92c2"
+    },
+    {
+      "name": "legacy-heat-and-decay-fields",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\",\"heatScore\":0.42,\"decayScore\":0.17}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\ndecayScore: 0.17\nheatScore: 0.42\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\ndecayScore: 0.17\nheatScore: 0.42\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\ndecayScore: 0.17\nheatScore: 0.42\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "integer-valued-numbers",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\",\"confidence\":1,\"accessCount\":3}",
+      "block": "---\naccessCount: 3\ncategory: \"fact\"\nconfidence: 1\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\naccessCount: 3\ncategory: \"fact\"\nconfidence: 1\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "stable": "---\naccessCount: 3\ncategory: \"fact\"\nconfidence: 1\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "fractional-numbers",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\",\"confidence\":0.5,\"importance\":{\"score\":0.8,\"level\":\"high\",\"reasons\":[\"decision\"]}}",
+      "block": "---\ncategory: \"fact\"\nconfidence: 0.5\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nimportance: {\"score\":0.8,\"level\":\"high\",\"reasons\":[\"decision\"]}\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\ncategory: \"fact\"\nconfidence: 0.5\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nimportance: {\"score\":0.8,\"level\":\"high\",\"reasons\":[\"decision\"]}\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "stable": "---\ncategory: \"fact\"\nconfidence: 0.5\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nimportance: {\"score\":0.8,\"level\":\"high\",\"reasons\":[\"decision\"]}\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "a-value-with-a-colon-a-dash-and-a-newline",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"note: - dashed\\nsecond line\\twith tab\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"note: - dashed\\nsecond line\\twith tab\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"note: - dashed\\nsecond line\\twith tab\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"note: - dashed\\nsecond line\\twith tab\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "quotes-backslashes-and-unicode",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"he said \\\"hi\\\" \\\\ 日本語 — ✓\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"he said \\\"hi\\\" \\\\ 日本語 — ✓\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"he said \\\"hi\\\" \\\\ 日本語 — ✓\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"he said \\\"hi\\\" \\\\ 日本語 — ✓\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "empty-body",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\n\n",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\n\n",
+      "content": "",
+      "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "trailing-whitespace-body",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "leading-whitespace-body",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\n  leading\n",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nleading\n",
+      "content": "leading",
+      "hash": "30adc606fce3d6b75837c5a9c3c1020f6cb132a3f315685468f5f4a1b10583db"
+    },
+    {
+      "name": "blank-line-run-body",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nfirst\n\n\n\n\nsecond\n",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nfirst\n\n\n\n\nsecond\n",
+      "content": "first\n\n\n\n\nsecond",
+      "hash": "2dd7ae357f63549559e40349e8a1f5aae104da8f8074d61101699e759ac5863d"
+    },
+    {
+      "name": "unicode-body",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nline sep\n\n\nend ✓ 日本語\n",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nline sep\n\n\nend ✓ 日本語\n",
+      "content": "line sep\n\n\nend ✓ 日本語",
+      "hash": "99297043cb5e38d79966fbb283ed25733dd22fda83bbf45038134b2e08f4c9c6"
+    },
+    {
+      "name": "null-optional-values",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\",\"supersededBy\":null,\"invalid_at\":null}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\ninvalid_at: null\nnamespace: \"default\"\nsource: \"test\"\nsupersededBy: null\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\ninvalid_at: null\nnamespace: \"default\"\nsource: \"test\"\nsupersededBy: null\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\ninvalid_at: null\nnamespace: \"default\"\nsource: \"test\"\nsupersededBy: null\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "duplicate-keys-take-the-last-value",
+      "fields": "{\"id\":\"mem-2\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-2\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\nid: \"mem-1\"\nid: \"mem-2\"\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nupdated: \"2026-03-01T00:00:00.000Z\"\nsource: \"test\"\nnamespace: \"default\"\n---\nbody",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-2\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "crlf-file",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\r\nid: \"mem-1\"\r\ncategory: \"fact\"\r\ncreated: \"2026-03-01T00:00:00.000Z\"\r\nupdated: \"2026-03-01T00:00:00.000Z\"\r\nsource: \"test\"\r\nnamespace: \"default\"\r\n---\r\n\r\nbody\r\n",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "bom-prefixed-file",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "﻿---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "padded-opening-fence",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "  ---  \nid: \"mem-1\"\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nupdated: \"2026-03-01T00:00:00.000Z\"\nsource: \"test\"\nnamespace: \"default\"\n---\nbody",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "blank-lines-inside-the-fence",
+      "fields": "{\"id\":\"mem-1\",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\n\nid: \"mem-1\"\n\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nupdated: \"2026-03-01T00:00:00.000Z\"\nsource: \"test\"\nnamespace: \"default\"\n\n---\nbody",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    },
+    {
+      "name": "whitespace-only-required-field",
+      "fields": "{\"id\":\" \",\"category\":\"fact\",\"created\":\"2026-03-01T00:00:00.000Z\",\"updated\":\"2026-03-01T00:00:00.000Z\",\"source\":\"test\",\"namespace\":\"default\"}",
+      "block": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \" \"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---",
+      "file": "---\nid: \" \"\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nupdated: \"2026-03-01T00:00:00.000Z\"\nsource: \"test\"\nnamespace: \"default\"\n---\nbody",
+      "stable": "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \" \"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n",
+      "content": "body",
+      "hash": "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+    }
+  ],
+  "rejected": [
+    {
+      "name": "empty-input",
+      "raw": "",
+      "error": "memory file does not open with a frontmatter fence"
+    },
+    {
+      "name": "missing-opening-fence",
+      "raw": "id: mem-1\n---\nbody",
+      "error": "memory file does not open with a frontmatter fence"
+    },
+    {
+      "name": "unclosed-fence",
+      "raw": "---\nid: \"mem-1\"\nbody",
+      "error": "frontmatter fence is not closed"
+    },
+    {
+      "name": "malformed-line-without-separator",
+      "raw": "---\nid: \"mem-1\"\noops\n---\nbody",
+      "error": "malformed frontmatter line: oops"
+    },
+    {
+      "name": "malformed-line-starting-with-separator",
+      "raw": "---\n: value\n---\nbody",
+      "error": "malformed frontmatter line: : value"
+    },
+    {
+      "name": "malformed-value",
+      "raw": "---\nid: \"mem-1\"\ncategory: {oops\n---\nbody",
+      "error": "malformed value for key \"category\": {oops"
+    },
+    {
+      "name": "empty-value",
+      "raw": "---\nid: \"mem-1\"\ncategory: \n---\nbody",
+      "error": "malformed value for key \"category\": "
+    },
+    {
+      "name": "unterminated-value",
+      "raw": "---\nid: \"mem-1\"\ncategory: \"fact\n---\nbody",
+      "error": "malformed value for key \"category\": \"fact"
+    },
+    {
+      "name": "missing-required-field",
+      "raw": "---\nid: \"mem-1\"\ncategory: \"fact\"\n---\nbody",
+      "error": "frontmatter is missing required field \"created\""
+    },
+    {
+      "name": "non-string-required-field",
+      "raw": "---\nid: 42\ncategory: \"fact\"\ncreated: \"t\"\nupdated: \"t\"\nsource: \"s\"\nnamespace: \"n\"\n---\nbody",
+      "error": "frontmatter is missing required field \"id\""
+    },
+    {
+      "name": "empty-required-field",
+      "raw": "---\nid: \"\"\ncategory: \"fact\"\ncreated: \"t\"\nupdated: \"t\"\nsource: \"s\"\nnamespace: \"n\"\n---\nbody",
+      "error": "frontmatter is missing required field \"id\""
+    },
+    {
+      "name": "null-required-field",
+      "raw": "---\nid: null\ncategory: \"fact\"\ncreated: \"t\"\nupdated: \"t\"\nsource: \"s\"\nnamespace: \"n\"\n---\nbody",
+      "error": "frontmatter is missing required field \"id\""
+    }
+  ]
+}

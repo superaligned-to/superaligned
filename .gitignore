@@ -1,0 +1,34 @@
+node_modules/
+dist/
+.turbo/
+.ui-craft/
+*.log
+.DS_Store
+tsconfig.tsbuildinfo
+__pycache__/
+
+# Rust: one workspace-level target dir; Cargo.lock is committed on purpose
+# (KTD-3, GEN-EP-001) so it is not ignored here.
+target/
+
+# Never commit a live config, a token store, a corpus, or a key.
+.env
+.env.*
+!.env.example
+# The current config name, written by `memory init`.
+memory.json
+# Keep pre-rename credential files out of history during upgrades too.
+nevermem.json
+tokens.json
+*.tokens.json
+data/
+# ... except the UI's data layer, which is source: the pattern above is for a
+# runtime store, and it would otherwise swallow apps/ui/src/data/ wholesale.
+!apps/ui/src/data/
+
+# Rendered from the .imd sources. The .imd is the document; the html and the
+# runtime it copies alongside are build output, and the runtime alone is 11 MB.
+docs/*.html
+docs/imd-*.js
+docs/imd-*.css
+.worktrees

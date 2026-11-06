@@ -1,0 +1,111 @@
+name: Install script smoke tests
+
+# Deliberately its own workflow file, separate from release jobs that hold
+# secrets: this job runs on pull_request. No job below references any repo
+# secret.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - install.sh
+      - .github/workflows/install-smoke.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-smoke-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  syntax-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: install.sh
+          sparse-checkout-cone-mode: false
+
+      - name: bash -n install.sh
+        run: bash -n install.sh
+
+  unsupported-os:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: syntax-check
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: install.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Run install.sh with an unsupported uname
+        run: |
+          mkdir -p fakebin
+          printf '#!/bin/sh\necho FreeBSD\n' > fakebin/uname
+          chmod +x fakebin/uname
+          set +e
+          output=$(PATH="$PWD/fakebin:$PATH" bash install.sh 2>&1)
+          code=$?
+          set -e
+          echo "$output"
+          [ "$code" -ne 0 ] || { echo "::error::expected non-zero for an unsupported OS" >&2; exit 1; }
+          echo "$output" | grep -q "Detected: FreeBSD" || { echo "::error::detected OS not reported" >&2; exit 1; }
+
+  artifact:
+    # The service path has no Node precondition: the script runs in a bare
+    # debian image (no node, no npm) against a locally served release archive
+    # built from this commit with the pinned toolchain. A tampered checksum
+    # must refuse and leave nothing installed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: syntax-check
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install the pinned toolchain
+        run: |
+          channel="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+
+      - name: Build the release binary and the archive
+        run: |
+          cargo build --release --locked -p memory-cli
+          mkdir -p "$RUNNER_TEMP/rel" "$RUNNER_TEMP/rel-bad"
+          tar -czf "$RUNNER_TEMP/rel/memory-linux-x86_64.tar.gz" -C target/release memory
+          (cd "$RUNNER_TEMP/rel" && sha256sum memory-linux-x86_64.tar.gz > checksums.txt)
+          cp "$RUNNER_TEMP"/rel/* "$RUNNER_TEMP/rel-bad/"
+          sed -i 's/^./0/' "$RUNNER_TEMP/rel-bad/checksums.txt"
+
+      - name: Serve both release directories
+        run: |
+          (cd "$RUNNER_TEMP/rel" && nohup python3 -m http.server 8801 --bind 0.0.0.0 > /dev/null 2>&1 &)
+          (cd "$RUNNER_TEMP/rel-bad" && nohup python3 -m http.server 8802 --bind 0.0.0.0 > /dev/null 2>&1 &)
+          sleep 2
+
+      - name: Install without Node
+        run: |
+          docker run --rm --add-host=host.docker.internal:host-gateway \
+            -v "$PWD/install.sh:/work/install.sh:ro" -w /work \
+            -e MEMORY_RELEASE_BASE_URL=http://host.docker.internal:8801 \
+            -e MEMORY_NO_PROMPT=1 -e MEMORY_INSTALL_DIR=/opt/bin \
+            debian:bookworm-slim bash -c 'apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null && ! command -v node && bash install.sh && /opt/bin/memory --help | head -1'
+
+      - name: Refuse a checksum mismatch
+        run: |
+          set +e
+          output=$(docker run --rm --add-host=host.docker.internal:host-gateway \
+            -v "$PWD/install.sh:/work/install.sh:ro" -w /work \
+            -e MEMORY_RELEASE_BASE_URL=http://host.docker.internal:8802 \
+            -e MEMORY_NO_PROMPT=1 -e MEMORY_INSTALL_DIR=/opt/bin \
+            debian:bookworm-slim bash -c 'apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null && bash install.sh; code=$?; test ! -e /opt/bin/memory && exit $code' 2>&1)
+          code=$?
+          set -e
+          echo "$output"
+          [ "$code" -ne 0 ] || { echo "::error::mismatch was installed" >&2; exit 1; }
+          echo "$output" | grep -q "checksum mismatch" || { echo "::error::mismatch not reported" >&2; exit 1; }

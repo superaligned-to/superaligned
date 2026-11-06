@@ -1,0 +1,2562 @@
+{
+  "oracle": {
+    "commit": "b82a53e",
+    "node": "v26.11.1"
+  },
+  "at": "2026-03-01T00:00:00.000Z",
+  "cases": [
+    {
+      "name": "writes and gets",
+      "options": {},
+      "steps": [
+        {
+          "op": "write",
+          "as": "agentA",
+          "req": {
+            "content": "the staging cluster runs on port 3000",
+            "category": "fact"
+          }
+        },
+        {
+          "op": "write",
+          "as": "agentA",
+          "req": {
+            "content": "the staging cluster runs on port 3000",
+            "category": "fact"
+          }
+        },
+        {
+          "op": "write",
+          "as": "agentA",
+          "req": {
+            "content": "an idempotent fact about things",
+            "category": "fact",
+            "idempotencyKey": "k1"
+          }
+        },
+        {
+          "op": "write",
+          "as": "agentA",
+          "req": {
+            "content": "an idempotent fact about things",
+            "category": "fact",
+            "idempotencyKey": "k1"
+          }
+        },
+        {
+          "op": "write",
+          "as": "agentA",
+          "req": {
+            "content": "the key is sk-proj-AbCdEf0123456789XyZwVu0000",
+            "category": "fact"
+          }
+        },
+        {
+          "op": "write",
+          "as": "agentA",
+          "req": {
+            "content": "a fact in a made up category",
+            "category": "bogus"
+          }
+        },
+        {
+          "op": "write",
+          "as": "nobody",
+          "req": {
+            "content": "nowhere to put this",
+            "category": "fact"
+          }
+        },
+        {
+          "op": "write",
+          "as": "wild",
+          "req": {
+            "content": "a wildcard token must name a namespace",
+            "category": "fact"
+          }
+        },
+        {
+          "op": "write",
+          "as": "wild",
+          "req": {
+            "content": "a wildcard token naming beta",
+            "category": "fact",
+            "namespace": "beta"
+          }
+        },
+        {
+          "op": "write",
+          "as": "agentA",
+          "req": {
+            "content": "alpha reaching into beta",
+            "category": "fact",
+            "namespace": "beta"
+          }
+        },
+        {
+          "op": "write",
+          "as": "agentA",
+          "req": {
+            "content": "superaligned ships specifications",
+            "category": "decision",
+            "subject": "user",
+            "sessionKey": "s-direct",
+            "entityRef": "superaligned",
+            "structuredAttributes": {
+              "thing": "superaligned",
+              "field": "ships"
+            }
+          }
+        },
+        {
+          "op": "write",
+          "as": "agentA",
+          "req": {
+            "content": "a fact with an unknown subject value",
+            "category": "fact",
+            "subject": "martian"
+          }
+        },
+        {
+          "op": "get",
+          "as": "agentA",
+          "req": {
+            "id": "$0.id"
+          }
+        },
+        {
+          "op": "get",
+          "as": "agentB",
+          "req": {
+            "id": "$0.id"
+          }
+        },
+        {
+          "op": "get",
+          "as": "admin",
+          "req": {
+            "id": "$0.id"
+          }
+        },
+        {
+          "op": "get",
+          "as": "agentA",
+          "req": {
+            "id": "../../etc/passwd"
+          }
+        },
+        {
+          "op": "get",
+          "as": "agentA",
+          "req": {
+            "id": "mem-../x"
+          }
+        },
+        {
+          "op": "get",
+          "as": "agentA",
+          "req": {
+            "id": ""
+          }
+        },
+        {
+          "op": "get",
+          "as": "agentA",
+          "req": {
+            "id": "mem-ZZZZ"
+          }
+        },
+        {
+          "op": "get",
+          "as": "agentA",
+          "req": {
+            "id": 42
+          }
+        },
+        {
+          "op": "get",
+          "as": "agentA",
+          "req": {
+            "id": "mem-00000000"
+          }
+        },
+        {
+          "op": "forget",
+          "as": "agentB",
+          "req": {
+            "id": "$0.id"
+          }
+        },
+        {
+          "op": "forget",
+          "as": "agentA",
+          "req": {
+            "id": "$0.id"
+          }
+        },
+        {
+          "op": "get",
+          "as": "agentA",
+          "req": {
+            "id": "$0.id"
+          }
+        },
+        {
+          "op": "forget",
+          "as": "agentA",
+          "req": {
+            "id": "$0.id"
+          }
+        },
+        {
+          "op": "listNamespaces",
+          "as": "agentA"
+        },
+        {
+          "op": "listNamespaces",
+          "as": "admin"
+        },
+        {
+          "op": "listNamespaces",
+          "as": "wild"
+        },
+        {
+          "op": "health"
+        }
+      ],
+      "results": [
+        {
+          "ok": {
+            "id": "mem-288232f1925d4812ca5e3703",
+            "duplicate": false
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "write refused: duplicate"
+          }
+        },
+        {
+          "ok": {
+            "id": "mem-2090f48259dc0e3d291fbf5e",
+            "duplicate": false
+          }
+        },
+        {
+          "ok": {
+            "id": "",
+            "duplicate": true
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "write refused: credential"
+          }
+        },
+        {
+          "err": {
+            "name": "EnvelopeError",
+            "code": null,
+            "message": "category must be one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure, correction"
+          }
+        },
+        {
+          "err": {
+            "name": "ScopeError",
+            "code": "forbidden",
+            "message": "access context has no readable namespace"
+          }
+        },
+        {
+          "ok": {
+            "id": "mem-37dce82a6fd336d0276e28b2",
+            "duplicate": false
+          }
+        },
+        {
+          "ok": {
+            "id": "mem-d5673de6787fb1bf3419f4fb",
+            "duplicate": false
+          }
+        },
+        {
+          "err": {
+            "name": "ScopeError",
+            "code": "forbidden",
+            "message": "access context may not write to beta"
+          }
+        },
+        {
+          "ok": {
+            "id": "mem-58b834e66e1414d03087e604",
+            "duplicate": false
+          }
+        },
+        {
+          "ok": {
+            "id": "mem-c2ed36034fb45197615e8751",
+            "duplicate": false
+          }
+        },
+        {
+          "ok": {
+            "locator": "alpha/memories/2026-03-01/mem-288232f1925d4812ca5e3703.md",
+            "frontmatter": {
+              "id": "mem-288232f1925d4812ca5e3703",
+              "category": "fact",
+              "created": "2026-03-01T00:00:00.000Z",
+              "updated": "2026-03-01T00:00:00.000Z",
+              "source": "write",
+              "namespace": "alpha",
+              "status": "active",
+              "observedAt": "2026-03-01T00:00:00.000Z",
+              "contentHash": "b0d2b5be0dc2d875a660edf1af28316dcbb45d1f91e6b053b7827b5be9839126",
+              "threadId": "direct",
+              "importance": {
+                "score": 0.4,
+                "level": "medium",
+                "reasons": [
+                  "category fact"
+                ]
+              }
+            },
+            "content": "the staging cluster runs on port 3000"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "not_found",
+            "message": "no such memory: mem-288232f1925d4812ca5e3703"
+          }
+        },
+        {
+          "ok": {
+            "locator": "alpha/memories/2026-03-01/mem-288232f1925d4812ca5e3703.md",
+            "frontmatter": {
+              "id": "mem-288232f1925d4812ca5e3703",
+              "category": "fact",
+              "created": "2026-03-01T00:00:00.000Z",
+              "updated": "2026-03-01T00:00:00.000Z",
+              "source": "write",
+              "namespace": "alpha",
+              "status": "active",
+              "observedAt": "2026-03-01T00:00:00.000Z",
+              "contentHash": "b0d2b5be0dc2d875a660edf1af28316dcbb45d1f91e6b053b7827b5be9839126",
+              "threadId": "direct",
+              "importance": {
+                "score": 0.4,
+                "level": "medium",
+                "reasons": [
+                  "category fact"
+                ]
+              }
+            },
+            "content": "the staging cluster runs on port 3000"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "memory id must match mem-<hex>"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "memory id must match mem-<hex>"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "memory id must match mem-<hex>"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "memory id must match mem-<hex>"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "memory id must match mem-<hex>"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "not_found",
+            "message": "no such memory: mem-00000000"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "not_found",
+            "message": "no such memory: mem-288232f1925d4812ca5e3703"
+          }
+        },
+        {
+          "ok": null
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "not_found",
+            "message": "no such memory: mem-288232f1925d4812ca5e3703"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "not_found",
+            "message": "no such memory: mem-288232f1925d4812ca5e3703"
+          }
+        },
+        {
+          "ok": [
+            "alpha"
+          ]
+        },
+        {
+          "ok": [
+            "alpha",
+            "beta",
+            "default"
+          ]
+        },
+        {
+          "ok": [
+            "alpha",
+            "beta",
+            "default"
+          ]
+        },
+        {
+          "ok": {
+            "ok": true,
+            "namespaces": 3
+          }
+        }
+      ],
+      "prompts": [],
+      "journal": [],
+      "files": {
+        "alpha/memories/2026-03-01/mem-2090f48259dc0e3d291fbf5e.md": "---\ncategory: \"fact\"\ncontentHash: \"2bf8973e25f7e9c6d17117baf4ca638d4660607e6534a7ab41ff60342d912056\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-2090f48259dc0e3d291fbf5e\"\nimportance: {\"score\":0.4,\"level\":\"medium\",\"reasons\":[\"category fact\"]}\nnamespace: \"alpha\"\nobservedAt: \"2026-03-01T00:00:00.000Z\"\nsource: \"write\"\nstatus: \"active\"\nthreadId: \"direct\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nan idempotent fact about things\n",
+        "alpha/memories/2026-03-01/mem-288232f1925d4812ca5e3703.md": "---\ncategory: \"fact\"\ncontentHash: \"b0d2b5be0dc2d875a660edf1af28316dcbb45d1f91e6b053b7827b5be9839126\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nforgottenAt: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-288232f1925d4812ca5e3703\"\nimportance: {\"score\":0.4,\"level\":\"medium\",\"reasons\":[\"category fact\"]}\nnamespace: \"alpha\"\nobservedAt: \"2026-03-01T00:00:00.000Z\"\nsource: \"write\"\nstatus: \"forgotten\"\nthreadId: \"direct\"\nupdated: \"1970-01-01T00:00:00.000Z\"\n---\n\nthe staging cluster runs on port 3000\n",
+        "alpha/memories/2026-03-01/mem-58b834e66e1414d03087e604.md": "---\ncategory: \"decision\"\ncontentHash: \"9e27b1f507714070efc47ca0cc7ab353aca45b5f01549f3cf94229a7dca9ffce\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nentityRef: \"superaligned\"\nid: \"mem-58b834e66e1414d03087e604\"\nimportance: {\"score\":0.75,\"level\":\"high\",\"reasons\":[\"category decision\"]}\nnamespace: \"alpha\"\nobservedAt: \"2026-03-01T00:00:00.000Z\"\nsource: \"write\"\nstatus: \"active\"\nstructuredAttributes: {\"thing\":\"superaligned\",\"field\":\"ships\"}\nsubject: \"user\"\nthreadId: \"s-direct\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nsuperaligned ships specifications\n",
+        "alpha/memories/2026-03-01/mem-c2ed36034fb45197615e8751.md": "---\ncategory: \"fact\"\ncontentHash: \"01e4cf6bca908a186a722dc52b6b84b4bc9eb9c99f4cfc459585e8bff0decaa8\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-c2ed36034fb45197615e8751\"\nimportance: {\"score\":0.4,\"level\":\"medium\",\"reasons\":[\"category fact\"]}\nnamespace: \"alpha\"\nobservedAt: \"2026-03-01T00:00:00.000Z\"\nsource: \"write\"\nstatus: \"active\"\nthreadId: \"direct\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\na fact with an unknown subject value\n",
+        "beta/memories/2026-03-01/mem-d5673de6787fb1bf3419f4fb.md": "---\ncategory: \"fact\"\ncontentHash: \"be01080c6ad2d4fa9a017c738e8def2a83b9c0e9316c81d2dcba03e2ee445335\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-d5673de6787fb1bf3419f4fb\"\nimportance: {\"score\":0.4,\"level\":\"medium\",\"reasons\":[\"category fact\"]}\nnamespace: \"beta\"\nobservedAt: \"2026-03-01T00:00:00.000Z\"\nsource: \"write\"\nstatus: \"active\"\nthreadId: \"direct\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\na wildcard token naming beta\n",
+        "default/memories/2026-03-01/mem-37dce82a6fd336d0276e28b2.md": "---\ncategory: \"fact\"\ncontentHash: \"0cf521596ec48bccce7984aabb8604351e8f5e2089b9ed11cd1234c4d45e3b90\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-37dce82a6fd336d0276e28b2\"\nimportance: {\"score\":0.5,\"level\":\"medium\",\"reasons\":[\"category fact\",\"stated as a rule\"]}\nnamespace: \"default\"\nobservedAt: \"2026-03-01T00:00:00.000Z\"\nsource: \"write\"\nstatus: \"active\"\nthreadId: \"direct\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\na wildcard token must name a namespace\n",
+        "state/idempotency.jsonl": [
+          "alpha\u0000k1"
+        ],
+        "state/settings.json": {
+          "agentOverrides": {},
+          "agentSilenceHours": 24,
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "auditRetentionDays": 90,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "correctionConfidenceFloor": 0.75,
+          "correctionsEnabled": true,
+          "credentialIndex": [],
+          "decisionProvider": "none",
+          "embeddingApiKey": "sk-test",
+          "extractionInstruction": "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement).",
+          "extractionMinChars": 10,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "janitorBudget": {
+            "maxLlmCalls": 25,
+            "maxUsd": 1
+          },
+          "janitorMode": "auto",
+          "janitorSchedule": {
+            "enabled": true,
+            "timeOfDay": "03:00"
+          },
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "judgeEnabled": true,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmProvider": "openai",
+          "machineClients": [],
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [
+            {
+              "name": "alpha"
+            },
+            {
+              "name": "beta"
+            }
+          ],
+          "neverStorePatterns": [],
+          "recallJournalRetentionDays": 7,
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "signalWords": {
+            "high": [
+              "decid\\w*",
+              "decision\\w*",
+              "settled on",
+              "chose",
+              "choosing",
+              "picked",
+              "going with",
+              "i will",
+              "we will",
+              "i'll",
+              "we'll",
+              "promis\\w*",
+              "by (monday|tuesday|wednesday|thursday|friday|next week|tomorrow)",
+              "actually",
+              "that's wrong",
+              "thats wrong",
+              "no longer",
+              "not anymore",
+              "i was wrong",
+              "correction",
+              "always",
+              "never",
+              "rule of thumb",
+              "as a rule"
+            ],
+            "low": [
+              "remember",
+              "note that",
+              "keep in mind",
+              "for the record",
+              "(is|are|was|were) (a|an|the|our|my)"
+            ],
+            "medium": [
+              "prefer\\w*",
+              "rather",
+              "favourite",
+              "favorite",
+              "hate",
+              "dislik\\w*",
+              "my name is",
+              "i work (at|on)",
+              "i'm the",
+              "i am the",
+              "our team",
+              "works? with",
+              "reports? to",
+              "manages?",
+              "collaborat\\w*",
+              "i know",
+              "familiar with",
+              "experienced (in|with)",
+              "learning"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "corrections are recorded, applied, refused and undone",
+      "options": {},
+      "steps": [
+        {
+          "op": "settings",
+          "patch": {
+            "correctionsEnabled": false
+          }
+        },
+        {
+          "op": "seed",
+          "memory": {
+            "frontmatter": {
+              "id": "mem-a0000020",
+              "category": "fact",
+              "created": "2026-01-10T00:00:00.000Z",
+              "updated": "2026-01-10T00:00:00.000Z",
+              "source": "t",
+              "namespace": "alpha",
+              "entityRef": "release",
+              "structuredAttributes": {
+                "thing": "release",
+                "field": "deadline"
+              },
+              "sources": [
+                {
+                  "sessionKey": "s-correct",
+                  "observedAt": "2026-01-10T00:00:00.000Z",
+                  "quote": "the release deadline is Wednesday"
+                }
+              ]
+            },
+            "content": "the release deadline is Wednesday"
+          }
+        },
+        {
+          "op": "setLlm",
+          "extraction": "{\"facts\":[],\"corrections\":[{\"targetHint\":\"the release deadline\",\"correctedAssertion\":\"Friday\",\"polarity\":\"update\"}]}"
+        },
+        {
+          "op": "observe",
+          "as": "agentA",
+          "req": {
+            "sessionKey": "s-correct",
+            "role": "user",
+            "content": "actually, the deadline moved to Friday"
+          }
+        },
+        {
+          "op": "corrections"
+        },
+        {
+          "op": "get",
+          "as": "agentA",
+          "req": {
+            "id": "mem-a0000020"
+          }
+        },
+        {
+          "op": "settings",
+          "patch": {
+            "correctionsEnabled": true
+          }
+        },
+        {
+          "op": "seed",
+          "memory": {
+            "frontmatter": {
+              "id": "mem-a0000021",
+              "category": "fact",
+              "created": "2026-01-10T00:00:00.000Z",
+              "updated": "2026-01-10T00:00:00.000Z",
+              "source": "t",
+              "namespace": "alpha",
+              "entityRef": "launch",
+              "structuredAttributes": {
+                "thing": "launch",
+                "field": "deadline"
+              },
+              "sources": [
+                {
+                  "sessionKey": "s-correct",
+                  "observedAt": "2026-01-10T00:00:00.000Z",
+                  "quote": "the release deadline is Wednesday"
+                }
+              ]
+            },
+            "content": "the release deadline is Wednesday"
+          }
+        },
+        {
+          "op": "setLlm",
+          "extraction": "{\"facts\":[],\"corrections\":[{\"targetHint\":\"the release deadline\",\"correctedAssertion\":\"the release deadline is now Friday\",\"polarity\":\"update\"}]}"
+        },
+        {
+          "op": "observe",
+          "as": "agentA",
+          "req": {
+            "sessionKey": "s-correct",
+            "role": "user",
+            "content": "actually, the release deadline moved to Friday"
+          }
+        },
+        {
+          "op": "corrections"
+        },
+        {
+          "op": "get",
+          "as": "agentA",
+          "req": {
+            "id": "mem-a0000020"
+          }
+        },
+        {
+          "op": "recall",
+          "as": "agentA",
+          "req": {
+            "prompt": "release deadline"
+          }
+        },
+        {
+          "op": "recall",
+          "as": "agentA",
+          "req": {
+            "prompt": "release deadline",
+            "asOf": "2026-02-01T00:00:00.000Z"
+          }
+        },
+        {
+          "op": "observe",
+          "as": "agentA",
+          "req": {
+            "sessionKey": "s-foreign",
+            "role": "user",
+            "content": "actually, the release deadline moved to Friday"
+          }
+        },
+        {
+          "op": "corrections"
+        },
+        {
+          "op": "undo",
+          "as": "agentA",
+          "req": {
+            "id": "x"
+          }
+        },
+        {
+          "op": "undo",
+          "as": "admin",
+          "req": {
+            "id": ""
+          }
+        },
+        {
+          "op": "undo",
+          "as": "admin",
+          "req": {
+            "id": "cor_missing"
+          }
+        },
+        {
+          "op": "undo",
+          "as": "admin",
+          "byKind": "detected"
+        },
+        {
+          "op": "undo",
+          "as": "admin",
+          "byKind": "applied"
+        },
+        {
+          "op": "undo",
+          "as": "admin",
+          "byKind": "applied"
+        },
+        {
+          "op": "get",
+          "as": "agentA",
+          "req": {
+            "id": "mem-a0000020"
+          }
+        }
+      ],
+      "results": [
+        {
+          "ok": null
+        },
+        {
+          "ok": null
+        },
+        {
+          "ok": null
+        },
+        {
+          "ok": {
+            "extracted": 0
+          }
+        },
+        {
+          "ok": [
+            {
+              "id": "cor_e87f1f1e3a4c78ed8d8899da",
+              "at": "2026-03-01T00:00:00.000Z",
+              "namespace": "alpha",
+              "kind": "detected",
+              "trigger": "explicit-correction",
+              "polarity": "update",
+              "confidence": 0.85,
+              "tokenId": "tok-a",
+              "sessionKey": "s-correct",
+              "targetHint": "actually, the deadline moved to Friday",
+              "proposal": "Friday"
+            }
+          ]
+        },
+        {
+          "ok": {
+            "locator": "alpha/memories/2026-01-10/mem-a0000020.md",
+            "frontmatter": {
+              "category": "fact",
+              "created": "2026-01-10T00:00:00.000Z",
+              "entityRef": "release",
+              "id": "mem-a0000020",
+              "namespace": "alpha",
+              "source": "t",
+              "sources": [
+                {
+                  "sessionKey": "s-correct",
+                  "observedAt": "2026-01-10T00:00:00.000Z",
+                  "quote": "the release deadline is Wednesday"
+                }
+              ],
+              "structuredAttributes": {
+                "thing": "release",
+                "field": "deadline"
+              },
+              "updated": "2026-01-10T00:00:00.000Z"
+            },
+            "content": "the release deadline is Wednesday"
+          }
+        },
+        {
+          "ok": null
+        },
+        {
+          "ok": null
+        },
+        {
+          "ok": null
+        },
+        {
+          "ok": {
+            "extracted": 0
+          }
+        },
+        {
+          "ok": [
+            {
+              "id": "cor_e87f1f1e3a4c78ed8d8899da",
+              "at": "2026-03-01T00:00:00.000Z",
+              "namespace": "alpha",
+              "kind": "detected",
+              "trigger": "explicit-correction",
+              "polarity": "update",
+              "confidence": 0.85,
+              "tokenId": "tok-a",
+              "sessionKey": "s-correct",
+              "targetHint": "actually, the deadline moved to Friday",
+              "proposal": "Friday"
+            },
+            {
+              "id": "cor_bfadfe0f11934f27f1b55dc4",
+              "at": "2026-03-01T00:00:00.000Z",
+              "namespace": "alpha",
+              "kind": "detected",
+              "trigger": "explicit-correction",
+              "polarity": "update",
+              "confidence": 0.85,
+              "tokenId": "tok-a",
+              "sessionKey": "s-correct",
+              "targetHint": "actually, the release deadline moved to Friday",
+              "proposal": "the release deadline is now Friday"
+            },
+            {
+              "id": "cor_43f14f73e5014ceec1d25443",
+              "at": "2026-03-01T00:00:00.000Z",
+              "namespace": "alpha",
+              "kind": "unresolved",
+              "trigger": "explicit-correction",
+              "polarity": "update",
+              "confidence": 0.85,
+              "tokenId": "tok-a",
+              "sessionKey": "s-correct",
+              "targetHint": "the release deadline",
+              "reason": "the correction target was ambiguous",
+              "candidates": 2
+            }
+          ]
+        },
+        {
+          "ok": {
+            "locator": "alpha/memories/2026-01-10/mem-a0000020.md",
+            "frontmatter": {
+              "category": "fact",
+              "created": "2026-01-10T00:00:00.000Z",
+              "entityRef": "release",
+              "id": "mem-a0000020",
+              "namespace": "alpha",
+              "source": "t",
+              "sources": [
+                {
+                  "sessionKey": "s-correct",
+                  "observedAt": "2026-01-10T00:00:00.000Z",
+                  "quote": "the release deadline is Wednesday"
+                }
+              ],
+              "structuredAttributes": {
+                "thing": "release",
+                "field": "deadline"
+              },
+              "updated": "2026-01-10T00:00:00.000Z"
+            },
+            "content": "the release deadline is Wednesday"
+          }
+        },
+        {
+          "ok": {
+            "context": "## Relevant memories\n\n- the release deadline is Wednesday\n\n- the release deadline is Wednesday",
+            "truncated": false,
+            "includedMemories": [
+              {
+                "id": "mem-a0000020",
+                "locator": "alpha/memories/2026-01-10/mem-a0000020.md"
+              },
+              {
+                "id": "mem-a0000021",
+                "locator": "alpha/memories/2026-01-10/mem-a0000021.md"
+              }
+            ],
+            "omitted": [],
+            "degraded": false,
+            "seedCount": 2,
+            "expandedCount": 0,
+            "settings": {
+              "budgetTokens": 2000,
+              "limit": 20,
+              "maxHops": 3,
+              "beamWidth": 16,
+              "minScore": 0.08,
+              "hopDecay": 0.75,
+              "mmrLambda": 0.7,
+              "observeEvents": [
+                "context.resolve",
+                "message.received",
+                "tool.completed",
+                "session.ended"
+              ]
+            }
+          }
+        },
+        {
+          "ok": {
+            "context": "## Relevant memories\n\n- the release deadline is Wednesday\n\n- the release deadline is Wednesday",
+            "truncated": false,
+            "includedMemories": [
+              {
+                "id": "mem-a0000020",
+                "locator": "alpha/memories/2026-01-10/mem-a0000020.md"
+              },
+              {
+                "id": "mem-a0000021",
+                "locator": "alpha/memories/2026-01-10/mem-a0000021.md"
+              }
+            ],
+            "omitted": [],
+            "degraded": false,
+            "seedCount": 2,
+            "expandedCount": 0,
+            "settings": {
+              "budgetTokens": 2000,
+              "limit": 20,
+              "maxHops": 3,
+              "beamWidth": 16,
+              "minScore": 0.08,
+              "hopDecay": 0.75,
+              "mmrLambda": 0.7,
+              "observeEvents": [
+                "context.resolve",
+                "message.received",
+                "tool.completed",
+                "session.ended"
+              ]
+            }
+          }
+        },
+        {
+          "ok": {
+            "extracted": 0
+          }
+        },
+        {
+          "ok": [
+            {
+              "id": "cor_e87f1f1e3a4c78ed8d8899da",
+              "at": "2026-03-01T00:00:00.000Z",
+              "namespace": "alpha",
+              "kind": "detected",
+              "trigger": "explicit-correction",
+              "polarity": "update",
+              "confidence": 0.85,
+              "tokenId": "tok-a",
+              "sessionKey": "s-correct",
+              "targetHint": "actually, the deadline moved to Friday",
+              "proposal": "Friday"
+            },
+            {
+              "id": "cor_bfadfe0f11934f27f1b55dc4",
+              "at": "2026-03-01T00:00:00.000Z",
+              "namespace": "alpha",
+              "kind": "detected",
+              "trigger": "explicit-correction",
+              "polarity": "update",
+              "confidence": 0.85,
+              "tokenId": "tok-a",
+              "sessionKey": "s-correct",
+              "targetHint": "actually, the release deadline moved to Friday",
+              "occurrences": [
+                {
+                  "at": "2026-03-01T00:00:00.000Z",
+                  "sessionKey": "s-correct"
+                },
+                {
+                  "at": "2026-03-01T00:00:00.000Z",
+                  "sessionKey": "s-foreign"
+                }
+              ],
+              "proposal": "the release deadline is now Friday"
+            },
+            {
+              "id": "cor_43f14f73e5014ceec1d25443",
+              "at": "2026-03-01T00:00:00.000Z",
+              "namespace": "alpha",
+              "kind": "unresolved",
+              "trigger": "explicit-correction",
+              "polarity": "update",
+              "confidence": 0.85,
+              "tokenId": "tok-a",
+              "sessionKey": "s-correct",
+              "targetHint": "the release deadline",
+              "occurrences": [
+                {
+                  "at": "2026-03-01T00:00:00.000Z",
+                  "sessionKey": "s-correct"
+                },
+                {
+                  "at": "2026-03-01T00:00:00.000Z",
+                  "sessionKey": "s-foreign"
+                }
+              ],
+              "reason": "the correction target was ambiguous",
+              "candidates": 2
+            }
+          ]
+        },
+        {
+          "err": {
+            "name": "ScopeError",
+            "code": "forbidden",
+            "message": "corrections.undo requires the admin capability"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "id must be a non-empty string"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "not_found",
+            "message": "no correction ledger record: cor_missing"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "conflict",
+            "message": "only an applied correction with a successor can be undone"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "id must be a non-empty string"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "id must be a non-empty string"
+          }
+        },
+        {
+          "ok": {
+            "locator": "alpha/memories/2026-01-10/mem-a0000020.md",
+            "frontmatter": {
+              "category": "fact",
+              "created": "2026-01-10T00:00:00.000Z",
+              "entityRef": "release",
+              "id": "mem-a0000020",
+              "namespace": "alpha",
+              "source": "t",
+              "sources": [
+                {
+                  "sessionKey": "s-correct",
+                  "observedAt": "2026-01-10T00:00:00.000Z",
+                  "quote": "the release deadline is Wednesday"
+                }
+              ],
+              "structuredAttributes": {
+                "thing": "release",
+                "field": "deadline"
+              },
+              "updated": "2026-01-10T00:00:00.000Z",
+              "accessCount": 2,
+              "lastAccessed": "2026-03-01T00:00:00.000Z"
+            },
+            "content": "the release deadline is Wednesday"
+          }
+        }
+      ],
+      "prompts": [
+        "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement).\nUSER: actually, the deadline moved to Friday\n\nEntities already known: release.\nReuse these slugs for entityRef when the fact is about one of them.",
+        "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement).\nUSER: actually, the release deadline moved to Friday\n\nEntities already known: launch, release.\nReuse these slugs for entityRef when the fact is about one of them.",
+        "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement).\nUSER: actually, the release deadline moved to Friday\n\nEntities already known: launch, release.\nReuse these slugs for entityRef when the fact is about one of them."
+      ],
+      "journal": [
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "hash": "f9b50eff3610dc0dd44bbe3bdb1afdec7e2f45a517a5f0d5a398e7661f1ab4db",
+          "namespace": "alpha",
+          "observationId": "<uuid:1>",
+          "role": "user",
+          "sessionKey": "s-correct",
+          "stage": "observed",
+          "text": "actually, the deadline moved to Friday",
+          "tokenId": "tok-a"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "buffered": 1,
+          "namespace": "alpha",
+          "observationId": "<uuid:1>",
+          "sessionKey": "s-correct",
+          "stage": "buffer",
+          "verdict": "queued"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "batchId": "<uuid:2>",
+          "corrections": 1,
+          "facts": 0,
+          "latencyMs": 0,
+          "model": "gpt-5.5",
+          "namespace": "alpha",
+          "observationId": "<uuid:1>",
+          "observationIds": [
+            "<uuid:1>"
+          ],
+          "sessionKey": "s-correct",
+          "stage": "extraction"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "hash": "a2f6d71f42a0313907bdeca001ecdc395c3c9d6317e5b5bac9e859f3e8d6ce59",
+          "namespace": "alpha",
+          "observationId": "<uuid:3>",
+          "role": "user",
+          "sessionKey": "s-correct",
+          "stage": "observed",
+          "text": "actually, the release deadline moved to Friday",
+          "tokenId": "tok-a"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "buffered": 1,
+          "namespace": "alpha",
+          "observationId": "<uuid:3>",
+          "sessionKey": "s-correct",
+          "stage": "buffer",
+          "verdict": "queued"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "batchId": "<uuid:4>",
+          "corrections": 1,
+          "facts": 0,
+          "latencyMs": 0,
+          "model": "gpt-5.5",
+          "namespace": "alpha",
+          "observationId": "<uuid:3>",
+          "observationIds": [
+            "<uuid:3>"
+          ],
+          "sessionKey": "s-correct",
+          "stage": "extraction"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "hash": "a2f6d71f42a0313907bdeca001ecdc395c3c9d6317e5b5bac9e859f3e8d6ce59",
+          "namespace": "alpha",
+          "observationId": "<uuid:5>",
+          "role": "user",
+          "sessionKey": "s-foreign",
+          "stage": "observed",
+          "text": "actually, the release deadline moved to Friday",
+          "tokenId": "tok-a"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "buffered": 1,
+          "namespace": "alpha",
+          "observationId": "<uuid:5>",
+          "sessionKey": "s-foreign",
+          "stage": "buffer",
+          "verdict": "queued"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "batchId": "<uuid:6>",
+          "corrections": 1,
+          "facts": 0,
+          "latencyMs": 0,
+          "model": "gpt-5.5",
+          "namespace": "alpha",
+          "observationId": "<uuid:5>",
+          "observationIds": [
+            "<uuid:5>"
+          ],
+          "sessionKey": "s-foreign",
+          "stage": "extraction"
+        }
+      ],
+      "files": {
+        "alpha/memories/2026-01-10/mem-a0000020.md": "---\naccessCount: 2\ncategory: \"fact\"\ncreated: \"2026-01-10T00:00:00.000Z\"\nentityRef: \"release\"\nid: \"mem-a0000020\"\nlastAccessed: \"2026-03-01T00:00:00.000Z\"\nnamespace: \"alpha\"\nsource: \"t\"\nsources: [{\"sessionKey\":\"s-correct\",\"observedAt\":\"2026-01-10T00:00:00.000Z\",\"quote\":\"the release deadline is Wednesday\"}]\nstructuredAttributes: {\"thing\":\"release\",\"field\":\"deadline\"}\nupdated: \"2026-01-10T00:00:00.000Z\"\n---\n\nthe release deadline is Wednesday\n",
+        "alpha/memories/2026-01-10/mem-a0000021.md": "---\naccessCount: 2\ncategory: \"fact\"\ncreated: \"2026-01-10T00:00:00.000Z\"\nentityRef: \"launch\"\nid: \"mem-a0000021\"\nlastAccessed: \"2026-03-01T00:00:00.000Z\"\nnamespace: \"alpha\"\nsource: \"t\"\nsources: [{\"sessionKey\":\"s-correct\",\"observedAt\":\"2026-01-10T00:00:00.000Z\",\"quote\":\"the release deadline is Wednesday\"}]\nstructuredAttributes: {\"thing\":\"launch\",\"field\":\"deadline\"}\nupdated: \"2026-01-10T00:00:00.000Z\"\n---\n\nthe release deadline is Wednesday\n",
+        "alpha/recall-journal.jsonl": [
+          {
+            "at": "2026-03-01T00:00:00.000Z",
+            "context": "## Relevant memories\n\n- the release deadline is Wednesday\n\n- the release deadline is Wednesday",
+            "contextHash": "f77b72ca53b676977ff1fdeaaf7b89022e270b6ffa8548e4bc724419e9d1169c",
+            "latencyMs": 0,
+            "namespace": "alpha",
+            "packedTokens": 24,
+            "params": {
+              "beamWidth": 16,
+              "budgetTokens": 2000,
+              "hopDecay": 0.75,
+              "limit": 20,
+              "maxHops": 3,
+              "minScore": 0.08,
+              "mmrLambda": 0.7
+            },
+            "prompt": "release deadline",
+            "promptHash": "5ed2ecc46c99ece0e52949557d73275a2186193351035d95bad49e1d662f824a",
+            "scores": {
+              "mem-a0000020": 1.3125,
+              "mem-a0000021": 1.3125
+            },
+            "seeds": [
+              {
+                "id": "mem-a0000020",
+                "score": 1
+              },
+              {
+                "id": "mem-a0000021",
+                "score": 1
+              }
+            ],
+            "selectedIds": [
+              "mem-a0000020",
+              "mem-a0000021"
+            ],
+            "seq": 0,
+            "tokenId": "tok-a",
+            "truncated": false,
+            "walk": [
+              {
+                "hops": 0,
+                "id": "mem-a0000020",
+                "score": 1
+              },
+              {
+                "hops": 0,
+                "id": "mem-a0000021",
+                "score": 1
+              }
+            ]
+          },
+          {
+            "at": "2026-03-01T00:00:00.000Z",
+            "context": "## Relevant memories\n\n- the release deadline is Wednesday\n\n- the release deadline is Wednesday",
+            "contextHash": "f77b72ca53b676977ff1fdeaaf7b89022e270b6ffa8548e4bc724419e9d1169c",
+            "latencyMs": 0,
+            "namespace": "alpha",
+            "packedTokens": 24,
+            "params": {
+              "beamWidth": 16,
+              "budgetTokens": 2000,
+              "hopDecay": 0.75,
+              "limit": 20,
+              "maxHops": 3,
+              "minScore": 0.08,
+              "mmrLambda": 0.7
+            },
+            "prompt": "release deadline",
+            "promptHash": "5ed2ecc46c99ece0e52949557d73275a2186193351035d95bad49e1d662f824a",
+            "scores": {
+              "mem-a0000020": 1.373076923076923,
+              "mem-a0000021": 1.373076923076923
+            },
+            "seeds": [
+              {
+                "id": "mem-a0000020",
+                "score": 1
+              },
+              {
+                "id": "mem-a0000021",
+                "score": 1
+              }
+            ],
+            "selectedIds": [
+              "mem-a0000020",
+              "mem-a0000021"
+            ],
+            "seq": 0,
+            "tokenId": "tok-a",
+            "truncated": false,
+            "walk": [
+              {
+                "hops": 0,
+                "id": "mem-a0000020",
+                "score": 1
+              },
+              {
+                "hops": 0,
+                "id": "mem-a0000021",
+                "score": 1
+              }
+            ]
+          }
+        ],
+        "state/audit.jsonl": [
+          {
+            "at": "2026-03-01T00:00:00.000Z",
+            "from": true,
+            "key": "correctionsEnabled",
+            "to": false,
+            "tokenId": "setup"
+          },
+          {
+            "at": "2026-03-01T00:00:00.000Z",
+            "from": false,
+            "key": "correctionsEnabled",
+            "to": true,
+            "tokenId": "setup"
+          }
+        ],
+        "state/corrections.jsonl": [
+          {
+            "at": "2026-03-01T00:00:00.000Z",
+            "confidence": 0.85,
+            "id": "cor_e87f1f1e3a4c78ed8d8899da",
+            "kind": "detected",
+            "namespace": "alpha",
+            "polarity": "update",
+            "proposal": "Friday",
+            "sessionKey": "s-correct",
+            "targetHint": "actually, the deadline moved to Friday",
+            "tokenId": "tok-a",
+            "trigger": "explicit-correction"
+          },
+          {
+            "at": "2026-03-01T00:00:00.000Z",
+            "confidence": 0.85,
+            "id": "cor_bfadfe0f11934f27f1b55dc4",
+            "kind": "detected",
+            "namespace": "alpha",
+            "occurrences": [
+              {
+                "at": "2026-03-01T00:00:00.000Z",
+                "sessionKey": "s-correct"
+              },
+              {
+                "at": "2026-03-01T00:00:00.000Z",
+                "sessionKey": "s-foreign"
+              }
+            ],
+            "polarity": "update",
+            "proposal": "the release deadline is now Friday",
+            "sessionKey": "s-correct",
+            "targetHint": "actually, the release deadline moved to Friday",
+            "tokenId": "tok-a",
+            "trigger": "explicit-correction"
+          },
+          {
+            "at": "2026-03-01T00:00:00.000Z",
+            "candidates": 2,
+            "confidence": 0.85,
+            "id": "cor_43f14f73e5014ceec1d25443",
+            "kind": "unresolved",
+            "namespace": "alpha",
+            "occurrences": [
+              {
+                "at": "2026-03-01T00:00:00.000Z",
+                "sessionKey": "s-correct"
+              },
+              {
+                "at": "2026-03-01T00:00:00.000Z",
+                "sessionKey": "s-foreign"
+              }
+            ],
+            "polarity": "update",
+            "reason": "the correction target was ambiguous",
+            "sessionKey": "s-correct",
+            "targetHint": "the release deadline",
+            "tokenId": "tok-a",
+            "trigger": "explicit-correction"
+          }
+        ],
+        "state/settings.json": {
+          "agentOverrides": {},
+          "agentSilenceHours": 24,
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "auditRetentionDays": 90,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "correctionConfidenceFloor": 0.75,
+          "correctionsEnabled": true,
+          "credentialIndex": [],
+          "decisionProvider": "none",
+          "embeddingApiKey": "sk-test",
+          "extractionInstruction": "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement).",
+          "extractionMinChars": 10,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "janitorBudget": {
+            "maxLlmCalls": 25,
+            "maxUsd": 1
+          },
+          "janitorMode": "auto",
+          "janitorSchedule": {
+            "enabled": true,
+            "timeOfDay": "03:00"
+          },
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "judgeEnabled": true,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmProvider": "openai",
+          "machineClients": [],
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [
+            {
+              "name": "alpha"
+            },
+            {
+              "name": "beta"
+            }
+          ],
+          "neverStorePatterns": [],
+          "recallJournalRetentionDays": 7,
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "signalWords": {
+            "high": [
+              "decid\\w*",
+              "decision\\w*",
+              "settled on",
+              "chose",
+              "choosing",
+              "picked",
+              "going with",
+              "i will",
+              "we will",
+              "i'll",
+              "we'll",
+              "promis\\w*",
+              "by (monday|tuesday|wednesday|thursday|friday|next week|tomorrow)",
+              "actually",
+              "that's wrong",
+              "thats wrong",
+              "no longer",
+              "not anymore",
+              "i was wrong",
+              "correction",
+              "always",
+              "never",
+              "rule of thumb",
+              "as a rule"
+            ],
+            "low": [
+              "remember",
+              "note that",
+              "keep in mind",
+              "for the record",
+              "(is|are|was|were) (a|an|the|our|my)"
+            ],
+            "medium": [
+              "prefer\\w*",
+              "rather",
+              "favourite",
+              "favorite",
+              "hate",
+              "dislik\\w*",
+              "my name is",
+              "i work (at|on)",
+              "i'm the",
+              "i am the",
+              "our team",
+              "works? with",
+              "reports? to",
+              "manages?",
+              "collaborat\\w*",
+              "i know",
+              "familiar with",
+              "experienced (in|with)",
+              "learning"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a failing store journals the persist stage and propagates",
+      "options": {},
+      "steps": [
+        {
+          "op": "setLlm",
+          "extraction": "{\"facts\":[{\"content\":\"the deadline moved to Friday\",\"category\":\"decision\"}],\"corrections\":[]}"
+        },
+        {
+          "op": "setWriteFail",
+          "fail": true
+        },
+        {
+          "op": "observe",
+          "as": "agentA",
+          "req": {
+            "sessionKey": "s1",
+            "role": "user",
+            "content": "We decided to move the deadline to Friday for the release."
+          }
+        },
+        {
+          "op": "write",
+          "as": "agentA",
+          "req": {
+            "content": "a direct write while the disk is gone",
+            "category": "fact"
+          }
+        },
+        {
+          "op": "setWriteFail",
+          "fail": false
+        },
+        {
+          "op": "observe",
+          "as": "agentA",
+          "req": {
+            "sessionKey": "s1",
+            "role": "user",
+            "content": "We decided to move the deadline to Friday for the release."
+          }
+        },
+        {
+          "op": "write",
+          "as": "agentA",
+          "req": {
+            "content": "a direct write once the disk is back",
+            "category": "fact"
+          }
+        }
+      ],
+      "results": [
+        {
+          "ok": null
+        },
+        {
+          "ok": null
+        },
+        {
+          "err": {
+            "name": "Error",
+            "code": null,
+            "message": "the disk went away"
+          }
+        },
+        {
+          "err": {
+            "name": "Error",
+            "code": null,
+            "message": "the disk went away"
+          }
+        },
+        {
+          "ok": null
+        },
+        {
+          "ok": {
+            "extracted": 1
+          }
+        },
+        {
+          "ok": {
+            "id": "mem-49e4740615d7d752c1155ab9",
+            "duplicate": false
+          }
+        }
+      ],
+      "prompts": [
+        "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement).\nUSER: We decided to move the deadline to Friday for the release.",
+        "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement).\nUSER: We decided to move the deadline to Friday for the release."
+      ],
+      "journal": [
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "hash": "0d0474606325d4b74e42ee244c11fcd0e118a869b24b82aad17368e3962c0603",
+          "namespace": "alpha",
+          "observationId": "<uuid:1>",
+          "role": "user",
+          "sessionKey": "s1",
+          "stage": "observed",
+          "text": "We decided to move the deadline to Friday for the release.",
+          "tokenId": "tok-a"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "buffered": 1,
+          "namespace": "alpha",
+          "observationId": "<uuid:1>",
+          "sessionKey": "s1",
+          "stage": "buffer",
+          "verdict": "queued"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "batchId": "<uuid:2>",
+          "corrections": 0,
+          "facts": 1,
+          "latencyMs": 0,
+          "model": "gpt-5.5",
+          "namespace": "alpha",
+          "observationId": "<uuid:1>",
+          "observationIds": [
+            "<uuid:1>"
+          ],
+          "sessionKey": "s1",
+          "stage": "extraction"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "batchId": "<uuid:2>",
+          "corrections": 0,
+          "error": "the disk went away",
+          "facts": 0,
+          "latencyMs": 0,
+          "model": "gpt-5.5",
+          "namespace": "alpha",
+          "observationId": "<uuid:1>",
+          "observationIds": [
+            "<uuid:1>"
+          ],
+          "sessionKey": "s1",
+          "stage": "persist"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "hash": "0d0474606325d4b74e42ee244c11fcd0e118a869b24b82aad17368e3962c0603",
+          "namespace": "alpha",
+          "observationId": "<uuid:3>",
+          "role": "user",
+          "sessionKey": "s1",
+          "stage": "observed",
+          "text": "We decided to move the deadline to Friday for the release.",
+          "tokenId": "tok-a"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "buffered": 1,
+          "namespace": "alpha",
+          "observationId": "<uuid:3>",
+          "sessionKey": "s1",
+          "stage": "buffer",
+          "verdict": "queued"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "batchId": "<uuid:4>",
+          "corrections": 0,
+          "facts": 1,
+          "latencyMs": 0,
+          "model": "gpt-5.5",
+          "namespace": "alpha",
+          "observationId": "<uuid:3>",
+          "observationIds": [
+            "<uuid:3>"
+          ],
+          "sessionKey": "s1",
+          "stage": "extraction"
+        },
+        {
+          "at": "2026-03-01T00:00:00.000Z",
+          "batchId": "<uuid:4>",
+          "memoryId": "mem-48c75d054860e686a6d38962",
+          "namespace": "alpha",
+          "observationId": "<uuid:3>",
+          "observationIds": [
+            "<uuid:3>"
+          ],
+          "sessionKey": "s1",
+          "stage": "persist",
+          "verdict": "written"
+        }
+      ],
+      "files": {
+        "alpha/memories/2026-03-01/mem-48c75d054860e686a6d38962.md": "---\ncategory: \"decision\"\ncontentHash: \"aeea199382da9029ac60bf02d297eb434cae04f6c7c2c88433b28407627a7709\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-48c75d054860e686a6d38962\"\nimportance: {\"score\":0.85,\"level\":\"critical\",\"reasons\":[\"category decision\",\"time-bound\"]}\nnamespace: \"alpha\"\nobservedAt: \"2026-03-01T00:00:00.000Z\"\nsource: \"observe\"\nstatus: \"active\"\nthreadId: \"s1\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nthe deadline moved to Friday\n",
+        "alpha/memories/2026-03-01/mem-49e4740615d7d752c1155ab9.md": "---\ncategory: \"fact\"\ncontentHash: \"c05f4d9556654f5c0140c038679da0aa4c0b6fe7702fbda8786f54926ae73515\"\ncreated: \"2026-03-01T00:00:00.000Z\"\nid: \"mem-49e4740615d7d752c1155ab9\"\nimportance: {\"score\":0.4,\"level\":\"medium\",\"reasons\":[\"category fact\"]}\nnamespace: \"alpha\"\nobservedAt: \"2026-03-01T00:00:00.000Z\"\nsource: \"write\"\nstatus: \"active\"\nthreadId: \"direct\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\na direct write once the disk is back\n",
+        "state/settings.json": {
+          "agentOverrides": {},
+          "agentSilenceHours": 24,
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "auditRetentionDays": 90,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "correctionConfidenceFloor": 0.75,
+          "correctionsEnabled": true,
+          "credentialIndex": [],
+          "decisionProvider": "none",
+          "embeddingApiKey": "sk-test",
+          "extractionInstruction": "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement).",
+          "extractionMinChars": 10,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "janitorBudget": {
+            "maxLlmCalls": 25,
+            "maxUsd": 1
+          },
+          "janitorMode": "auto",
+          "janitorSchedule": {
+            "enabled": true,
+            "timeOfDay": "03:00"
+          },
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "judgeEnabled": true,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmProvider": "openai",
+          "machineClients": [],
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [
+            {
+              "name": "alpha"
+            },
+            {
+              "name": "beta"
+            }
+          ],
+          "neverStorePatterns": [],
+          "recallJournalRetentionDays": 7,
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "signalWords": {
+            "high": [
+              "decid\\w*",
+              "decision\\w*",
+              "settled on",
+              "chose",
+              "choosing",
+              "picked",
+              "going with",
+              "i will",
+              "we will",
+              "i'll",
+              "we'll",
+              "promis\\w*",
+              "by (monday|tuesday|wednesday|thursday|friday|next week|tomorrow)",
+              "actually",
+              "that's wrong",
+              "thats wrong",
+              "no longer",
+              "not anymore",
+              "i was wrong",
+              "correction",
+              "always",
+              "never",
+              "rule of thumb",
+              "as a rule"
+            ],
+            "low": [
+              "remember",
+              "note that",
+              "keep in mind",
+              "for the record",
+              "(is|are|was|were) (a|an|the|our|my)"
+            ],
+            "medium": [
+              "prefer\\w*",
+              "rather",
+              "favourite",
+              "favorite",
+              "hate",
+              "dislik\\w*",
+              "my name is",
+              "i work (at|on)",
+              "i'm the",
+              "i am the",
+              "our team",
+              "works? with",
+              "reports? to",
+              "manages?",
+              "collaborat\\w*",
+              "i know",
+              "familiar with",
+              "experienced (in|with)",
+              "learning"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "document imports",
+      "options": {},
+      "steps": [
+        {
+          "op": "setLlm",
+          "extraction": "{\"facts\":[{\"content\":\"the imported notes describe the release process\",\"category\":\"fact\"}],\"corrections\":[]}"
+        },
+        {
+          "op": "import",
+          "as": "agentA",
+          "req": {
+            "slug": "Release Notes!",
+            "title": "Release notes",
+            "text": "# Release process\n\nWe cut a release every Tuesday after the smoke suite is green.\n\nHotfixes skip the queue."
+          }
+        },
+        {
+          "op": "importWait",
+          "as": "agentA",
+          "req": {
+            "jobId": "$1.jobId"
+          }
+        },
+        {
+          "op": "importStatus",
+          "as": "agentB",
+          "req": {
+            "jobId": "$1.jobId"
+          }
+        },
+        {
+          "op": "importStatus",
+          "as": "agentA",
+          "req": {
+            "jobId": "imp_nothing"
+          }
+        },
+        {
+          "op": "importStatus",
+          "as": "agentA",
+          "req": {
+            "jobId": 5
+          }
+        },
+        {
+          "op": "documents",
+          "as": "admin",
+          "req": {
+            "namespace": "alpha"
+          }
+        },
+        {
+          "op": "documents",
+          "as": "agentA",
+          "req": {
+            "namespace": "alpha"
+          }
+        },
+        {
+          "op": "documents",
+          "as": "admin",
+          "req": {
+            "namespace": ""
+          }
+        },
+        {
+          "op": "documents",
+          "as": "agentB",
+          "req": {
+            "namespace": "alpha"
+          }
+        },
+        {
+          "op": "import",
+          "as": "agentA",
+          "req": {
+            "slug": "   ",
+            "text": "something"
+          }
+        },
+        {
+          "op": "import",
+          "as": "agentA",
+          "req": {
+            "slug": 5,
+            "text": "something"
+          }
+        },
+        {
+          "op": "import",
+          "as": "agentA",
+          "req": {
+            "slug": "ok",
+            "text": "   "
+          }
+        },
+        {
+          "op": "import",
+          "as": "agentA",
+          "req": {
+            "slug": "ok",
+            "source": "nope"
+          }
+        },
+        {
+          "op": "import",
+          "as": "agentA",
+          "req": {
+            "slug": "ok",
+            "source": {
+              "kind": "ftp",
+              "value": "x"
+            }
+          }
+        },
+        {
+          "op": "import",
+          "as": "agentA",
+          "req": {
+            "slug": "ok",
+            "source": {
+              "kind": "path",
+              "value": "notes.md"
+            }
+          }
+        },
+        {
+          "op": "import",
+          "as": "admin",
+          "req": {
+            "slug": "ok",
+            "source": {
+              "kind": "path",
+              "value": "notes.md"
+            }
+          }
+        },
+        {
+          "op": "import",
+          "as": "admin",
+          "req": {
+            "slug": "ok",
+            "source": {
+              "kind": "url",
+              "value": "http://127.0.0.1:1/x"
+            }
+          }
+        },
+        {
+          "op": "import",
+          "as": "admin",
+          "req": {
+            "slug": "ok",
+            "source": {
+              "kind": "url",
+              "value": "ftp://example.com/x"
+            }
+          }
+        },
+        {
+          "op": "import",
+          "as": "agentA",
+          "req": {
+            "slug": "secret",
+            "text": "the key is sk-proj-AbCdEf0123456789XyZwVu0000 keep it safe"
+          }
+        },
+        {
+          "op": "importWait",
+          "as": "agentA",
+          "req": {
+            "jobId": "$19.jobId"
+          }
+        },
+        {
+          "op": "import",
+          "as": "nobody",
+          "req": {
+            "slug": "ok",
+            "text": "something"
+          }
+        },
+        {
+          "op": "import",
+          "as": "agentA",
+          "req": {
+            "slug": "release-notes",
+            "title": "Release notes v2",
+            "text": "# Release process\n\nWe cut a release every Wednesday now.",
+            "maxChunks": 1
+          }
+        },
+        {
+          "op": "importWait",
+          "as": "agentA",
+          "req": {
+            "jobId": "$22.jobId"
+          }
+        },
+        {
+          "op": "importSources",
+          "as": "admin"
+        },
+        {
+          "op": "importSources",
+          "as": "agentA"
+        },
+        {
+          "op": "documents",
+          "as": "admin",
+          "req": {
+            "namespace": "alpha"
+          }
+        }
+      ],
+      "results": [
+        {
+          "ok": null
+        },
+        {
+          "ok": {
+            "jobId": "imp_83f57e147a7f"
+          }
+        },
+        {
+          "ok": {
+            "id": "imp_83f57e147a7f",
+            "slug": "release-notes",
+            "namespace": "alpha",
+            "state": "done",
+            "startedAt": "2026-03-01T00:00:00.000Z",
+            "progress": {
+              "slug": "release-notes",
+              "namespace": "alpha",
+              "chunksTotal": 1,
+              "chunksDone": 1,
+              "chunksSkipped": 0,
+              "written": 1,
+              "retired": 0,
+              "restated": 0,
+              "writtenIds": [
+                "mem-f421cca6b4ab8cee6cfd5bcb"
+              ],
+              "retiredIds": [],
+              "restatedIds": []
+            },
+            "outcome": {
+              "slug": "release-notes",
+              "namespace": "alpha",
+              "chunksTotal": 1,
+              "chunksDone": 1,
+              "chunksSkipped": 0,
+              "written": 1,
+              "retired": 0,
+              "restated": 0,
+              "writtenIds": [
+                "mem-f421cca6b4ab8cee6cfd5bcb"
+              ],
+              "retiredIds": [],
+              "restatedIds": []
+            }
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "not_found",
+            "message": "no such import: imp_83f57e147a7f"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "not_found",
+            "message": "no such import: imp_nothing"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "jobId must be a string"
+          }
+        },
+        {
+          "ok": {
+            "documents": [
+              {
+                "slug": "release-notes",
+                "title": "Release notes",
+                "source": {
+                  "kind": "text"
+                },
+                "contentHash": "8de8f3bd8e26532c",
+                "importedAt": "2026-03-01T00:00:00.000Z",
+                "chunks": 1,
+                "memories": 1,
+                "revisions": []
+              }
+            ]
+          }
+        },
+        {
+          "err": {
+            "name": "ScopeError",
+            "code": "forbidden",
+            "message": "documents requires the admin capability"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "namespace must be a non-empty string"
+          }
+        },
+        {
+          "err": {
+            "name": "ScopeError",
+            "code": "forbidden",
+            "message": "documents requires the admin capability"
+          }
+        },
+        {
+          "err": {
+            "name": "ImportError",
+            "code": null,
+            "message": "slug must contain a letter or a digit"
+          }
+        },
+        {
+          "err": {
+            "name": "ImportError",
+            "code": null,
+            "message": "slug must be a string"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "text must be a non-empty string"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "source must be an object with kind and value"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "source.kind must be one of text, path, url"
+          }
+        },
+        {
+          "err": {
+            "name": "ScopeError",
+            "code": "forbidden",
+            "message": "import.path requires the admin capability"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "import path must be a file under the import root"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "url host must resolve to a public address"
+          }
+        },
+        {
+          "err": {
+            "name": "ServiceError",
+            "code": "bad_request",
+            "message": "url scheme must be http or https"
+          }
+        },
+        {
+          "ok": {
+            "jobId": "imp_93f014c53c17"
+          }
+        },
+        {
+          "ok": {
+            "id": "imp_93f014c53c17",
+            "slug": "secret",
+            "namespace": "alpha",
+            "state": "done",
+            "startedAt": "2026-03-01T00:00:00.000Z",
+            "progress": {
+              "slug": "secret",
+              "namespace": "alpha",
+              "chunksTotal": 1,
+              "chunksDone": 1,
+              "chunksSkipped": 0,
+              "written": 0,
+              "retired": 0,
+              "restated": 1,
+              "writtenIds": [],
+              "retiredIds": [],
+              "restatedIds": [
+                "mem-f421cca6b4ab8cee6cfd5bcb"
+              ]
+            },
+            "outcome": {
+              "slug": "secret",
+              "namespace": "alpha",
+              "chunksTotal": 1,
+              "chunksDone": 1,
+              "chunksSkipped": 0,
+              "written": 0,
+              "retired": 0,
+              "restated": 1,
+              "writtenIds": [],
+              "retiredIds": [],
+              "restatedIds": [
+                "mem-f421cca6b4ab8cee6cfd5bcb"
+              ]
+            }
+          }
+        },
+        {
+          "err": {
+            "name": "ScopeError",
+            "code": "forbidden",
+            "message": "access context has no readable namespace"
+          }
+        },
+        {
+          "ok": {
+            "jobId": "imp_83f57e147a7f"
+          }
+        },
+        {
+          "ok": {
+            "id": "imp_83f57e147a7f",
+            "slug": "release-notes",
+            "namespace": "alpha",
+            "state": "done",
+            "startedAt": "2026-03-01T00:00:00.000Z",
+            "progress": {
+              "slug": "release-notes",
+              "namespace": "alpha",
+              "chunksTotal": 1,
+              "chunksDone": 1,
+              "chunksSkipped": 0,
+              "written": 0,
+              "retired": 0,
+              "restated": 1,
+              "writtenIds": [],
+              "retiredIds": [],
+              "restatedIds": [
+                "mem-f421cca6b4ab8cee6cfd5bcb"
+              ]
+            },
+            "outcome": {
+              "slug": "release-notes",
+              "namespace": "alpha",
+              "chunksTotal": 1,
+              "chunksDone": 1,
+              "chunksSkipped": 0,
+              "written": 0,
+              "retired": 0,
+              "restated": 1,
+              "writtenIds": [],
+              "retiredIds": [],
+              "restatedIds": [
+                "mem-f421cca6b4ab8cee6cfd5bcb"
+              ]
+            }
+          }
+        },
+        {
+          "ok": {
+            "kinds": [
+              "text",
+              "path",
+              "url"
+            ]
+          }
+        },
+        {
+          "err": {
+            "name": "ScopeError",
+            "code": "forbidden",
+            "message": "import_sources requires the admin capability"
+          }
+        },
+        {
+          "ok": {
+            "documents": [
+              {
+                "slug": "secret",
+                "title": "secret",
+                "source": {
+                  "kind": "text"
+                },
+                "contentHash": "90cd4d7d00e69adc",
+                "importedAt": "2026-03-01T00:00:00.000Z",
+                "chunks": 1,
+                "memories": 0,
+                "revisions": []
+              },
+              {
+                "slug": "release-notes",
+                "title": "Release notes v2",
+                "source": {
+                  "kind": "text"
+                },
+                "contentHash": "4658ec7950f87141",
+                "importedAt": "2026-03-01T00:00:00.000Z",
+                "chunks": 1,
+                "memories": 1,
+                "revisions": [
+                  {
+                    "hash": "8de8f3bd8e26532c",
+                    "at": "2026-03-01T00:00:00.000Z",
+                    "chunks": 1
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "prompts": [
+        "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement).\n\nThe turn below is an excerpt from a document, not a conversation. A fact it\nstates about a system, tool or the world is subject \"world\"; use \"user\" only\nwhen the document speaks in the first person about its author, and \"agent\"\nonly for what it attributes to an assistant.\nUSER: # Release process\n\nWe cut a release every Tuesday after the smoke suite is green.\n\nHotfixes skip the queue.",
+        "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement).\n\nThe turn below is an excerpt from a document, not a conversation. A fact it\nstates about a system, tool or the world is subject \"world\"; use \"user\" only\nwhen the document speaks in the first person about its author, and \"agent\"\nonly for what it attributes to an assistant.\nUSER: the key is sk-proj-AbCdEf0123456789XyZwVu0000 keep it safe",
+        "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement).\n\nThe turn below is an excerpt from a document, not a conversation. A fact it\nstates about a system, tool or the world is subject \"world\"; use \"user\" only\nwhen the document speaks in the first person about its author, and \"agent\"\nonly for what it attributes to an assistant.\nUSER: # Release process\n\nWe cut a release every Wednesday now."
+      ],
+      "journal": [],
+      "files": {
+        "alpha/documents.json": {
+          "documents": [
+            {
+              "revisions": [
+                {
+                  "at": "2026-03-01T00:00:00.000Z",
+                  "chunks": 1,
+                  "hash": "90cd4d7d00e69adc"
+                }
+              ],
+              "slug": "secret",
+              "source": {
+                "kind": "text"
+              },
+              "title": "secret"
+            },
+            {
+              "revisions": [
+                {
+                  "at": "2026-03-01T00:00:00.000Z",
+                  "chunks": 1,
+                  "hash": "8de8f3bd8e26532c"
+                },
+                {
+                  "at": "2026-03-01T00:00:00.000Z",
+                  "chunks": 1,
+                  "hash": "4658ec7950f87141"
+                }
+              ],
+              "slug": "release-notes",
+              "source": {
+                "kind": "text"
+              },
+              "title": "Release notes v2"
+            }
+          ]
+        },
+        "alpha/memories/2026-03-01/mem-f421cca6b4ab8cee6cfd5bcb.md": "---\ncategory: \"fact\"\nchunkHash: \"8228a6fb0c299d12\"\ncontentHash: \"6b445b8ef792e06b21896f269435e01a56fca9de1bc32ea1f4aea596cf485814\"\ncreated: \"2026-03-01T00:00:00.000Z\"\ndocumentRef: \"release-notes\"\nid: \"mem-f421cca6b4ab8cee6cfd5bcb\"\nimportance: {\"score\":0.4,\"level\":\"medium\",\"reasons\":[\"category fact\"]}\nnamespace: \"alpha\"\nobservedAt: \"2026-03-01T00:00:00.000Z\"\nsource: \"import\"\nstatus: \"active\"\nsubject: \"world\"\nthreadId: \"import:release-notes\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nthe imported notes describe the release process\n",
+        "state/settings.json": {
+          "agentOverrides": {},
+          "agentSilenceHours": 24,
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "auditRetentionDays": 90,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "correctionConfidenceFloor": 0.75,
+          "correctionsEnabled": true,
+          "credentialIndex": [],
+          "decisionProvider": "none",
+          "embeddingApiKey": "sk-test",
+          "extractionInstruction": "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement).",
+          "extractionMinChars": 10,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "janitorBudget": {
+            "maxLlmCalls": 25,
+            "maxUsd": 1
+          },
+          "janitorMode": "auto",
+          "janitorSchedule": {
+            "enabled": true,
+            "timeOfDay": "03:00"
+          },
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "judgeEnabled": true,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmProvider": "openai",
+          "machineClients": [],
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [
+            {
+              "name": "alpha"
+            },
+            {
+              "name": "beta"
+            }
+          ],
+          "neverStorePatterns": [],
+          "recallJournalRetentionDays": 7,
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "signalWords": {
+            "high": [
+              "decid\\w*",
+              "decision\\w*",
+              "settled on",
+              "chose",
+              "choosing",
+              "picked",
+              "going with",
+              "i will",
+              "we will",
+              "i'll",
+              "we'll",
+              "promis\\w*",
+              "by (monday|tuesday|wednesday|thursday|friday|next week|tomorrow)",
+              "actually",
+              "that's wrong",
+              "thats wrong",
+              "no longer",
+              "not anymore",
+              "i was wrong",
+              "correction",
+              "always",
+              "never",
+              "rule of thumb",
+              "as a rule"
+            ],
+            "low": [
+              "remember",
+              "note that",
+              "keep in mind",
+              "for the record",
+              "(is|are|was|were) (a|an|the|our|my)"
+            ],
+            "medium": [
+              "prefer\\w*",
+              "rather",
+              "favourite",
+              "favorite",
+              "hate",
+              "dislik\\w*",
+              "my name is",
+              "i work (at|on)",
+              "i'm the",
+              "i am the",
+              "our team",
+              "works? with",
+              "reports? to",
+              "manages?",
+              "collaborat\\w*",
+              "i know",
+              "familiar with",
+              "experienced (in|with)",
+              "learning"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

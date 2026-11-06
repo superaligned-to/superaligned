@@ -1,0 +1,1443 @@
+{
+  "version": 1,
+  "generatedBy": "apps/server/test/golden/scenario.ts",
+  "scenario": "local-surface",
+  "oracle": {
+    "commit": "working-tree-semantic-budget",
+    "node": "v26.11.1"
+  },
+  "corpus": {
+    "name": "golden-local",
+    "records": 9
+  },
+  "requests": [
+    {
+      "name": "GET /healthz",
+      "request": {
+        "method": "GET",
+        "path": "/healthz",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "ok": true,
+            "product": "nevermem"
+          }
+        }
+      }
+    },
+    {
+      "name": "GET /v1/health",
+      "request": {
+        "method": "GET",
+        "path": "/v1/health",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "ok": true,
+            "namespaces": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "GET /v1/namespaces",
+      "request": {
+        "method": "GET",
+        "path": "/v1/namespaces",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ],
+          [
+            "x-next-cursor",
+            ""
+          ],
+          [
+            "x-total-count",
+            "2"
+          ],
+          [
+            "x-page-limit",
+            "50"
+          ],
+          [
+            "access-control-expose-headers",
+            "x-next-cursor, x-total-count, x-page-limit"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": [
+            "alpha",
+            "default"
+          ]
+        }
+      }
+    },
+    {
+      "name": "GET /v1/memories (first page)",
+      "request": {
+        "method": "GET",
+        "path": "/v1/memories?namespace=alpha&limit=2",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "namespace": "alpha",
+            "namespaces": [
+              "alpha"
+            ],
+            "memories": [
+              {
+                "id": "mem-000000a4",
+                "title": "lunch is at noon on weekdays",
+                "namespace": "alpha"
+              },
+              {
+                "id": "mem-000000a2",
+                "title": "deploys go through the staging cluster first",
+                "namespace": "alpha"
+              }
+            ],
+            "items": [
+              {
+                "id": "mem-000000a4",
+                "title": "lunch is at noon on weekdays",
+                "namespace": "alpha",
+                "kind": "memory",
+                "content": "lunch is at noon on weekdays",
+                "category": "preference",
+                "importance": 0.5,
+                "created": "2026-03-01T00:00:00.000Z"
+              },
+              {
+                "id": "mem-000000a2",
+                "title": "deploys go through the staging cluster first",
+                "namespace": "alpha",
+                "kind": "memory",
+                "content": "deploys go through the staging cluster first",
+                "category": "decision",
+                "importance": 0.8,
+                "created": "2026-03-01T00:00:00.000Z"
+              }
+            ],
+            "total": 3,
+            "nextCursor": "eyJrZXkiOiIyMDI2LTAzLTAxVDAwOjAwOjAwLjAwMFo6bWVtLTAwMDAwMGEyIiwic2NvcGUiOiJlOGQ0YTEwYjViNzNhNGQ2ODhmODU0NDIifQ",
+            "summary": {
+              "total": 3,
+              "shared": 3,
+              "private": 0,
+              "tiers": [
+                {
+                  "name": "alpha",
+                  "count": 3
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "GET /v1/memories (second page)",
+      "request": {
+        "method": "GET",
+        "path": "/v1/memories?namespace=alpha&limit=2&cursor=eyJrZXkiOiIyMDI2LTAzLTAxVDAwOjAwOjAwLjAwMFo6bWVtLTAwMDAwMGEyIiwic2NvcGUiOiJlOGQ0YTEwYjViNzNhNGQ2ODhmODU0NDIifQ",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "namespace": "alpha",
+            "namespaces": [
+              "alpha"
+            ],
+            "memories": [
+              {
+                "id": "mem-000000a1",
+                "title": "the staging cluster runs on port 3000",
+                "namespace": "alpha"
+              }
+            ],
+            "items": [
+              {
+                "id": "mem-000000a1",
+                "title": "the staging cluster runs on port 3000",
+                "namespace": "alpha",
+                "kind": "memory",
+                "content": "the staging cluster runs on port 3000",
+                "category": "fact",
+                "importance": 0.5,
+                "created": "2026-03-01T00:00:00.000Z"
+              }
+            ],
+            "total": 3,
+            "nextCursor": null,
+            "summary": {
+              "total": 3,
+              "shared": 3,
+              "private": 0,
+              "tiers": [
+                {
+                  "name": "alpha",
+                  "count": 3
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "GET /v1/get",
+      "request": {
+        "method": "GET",
+        "path": "/v1/get?id=mem-000000a2&namespace=alpha",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "locator": "alpha/memories/2026-03-01/mem-000000a2.md",
+            "frontmatter": {
+              "category": "decision",
+              "confidence": 0.8,
+              "created": "2026-03-01T00:00:00.000Z",
+              "id": "mem-000000a2",
+              "importance": {
+                "score": 0.8,
+                "level": "high",
+                "reasons": [
+                  "decision"
+                ]
+              },
+              "links": [
+                {
+                  "kind": "supports",
+                  "targetId": "mem-000000a1"
+                }
+              ],
+              "namespace": "alpha",
+              "source": "golden",
+              "structuredAttributes": {
+                "country": "US",
+                "city": "NYC"
+              },
+              "tags": [
+                "deploy",
+                "staging"
+              ],
+              "updated": "2026-03-01T00:00:00.000Z"
+            },
+            "content": "deploys go through the staging cluster first"
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /v1/recall",
+      "request": {
+        "method": "POST",
+        "path": "/v1/recall",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "prompt": "deploy staging cluster port",
+          "namespace": "alpha",
+          "limit": 3
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "context": "## Relevant memories\n\n- the staging cluster runs on port 3000\n\n- deploys go through the staging cluster first",
+            "truncated": false,
+            "includedMemories": [
+              {
+                "id": "mem-000000a1",
+                "locator": "alpha/memories/2026-03-01/mem-000000a1.md"
+              },
+              {
+                "id": "mem-000000a2",
+                "locator": "alpha/memories/2026-03-01/mem-000000a2.md"
+              }
+            ],
+            "omitted": [],
+            "degraded": false,
+            "seedCount": 2,
+            "expandedCount": 1,
+            "settings": {
+              "budgetTokens": 2000,
+              "limit": 3,
+              "maxHops": 3,
+              "beamWidth": 16,
+              "minScore": 0.08,
+              "hopDecay": 0.75,
+              "mmrLambda": 0.7,
+              "observeEvents": [
+                "context.resolve",
+                "message.received",
+                "tool.completed",
+                "session.ended"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /v1/search",
+      "request": {
+        "method": "POST",
+        "path": "/v1/search",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "text": "port",
+          "namespace": "alpha",
+          "limit": 2
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ],
+          [
+            "x-next-cursor",
+            ""
+          ],
+          [
+            "x-total-count",
+            "1"
+          ],
+          [
+            "x-page-limit",
+            "2"
+          ],
+          [
+            "access-control-expose-headers",
+            "x-next-cursor, x-total-count, x-page-limit"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": [
+            {
+              "id": "mem-000000a1",
+              "content": "the staging cluster runs on port 3000"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "GET /v1/count",
+      "request": {
+        "method": "GET",
+        "path": "/v1/count?namespace=alpha&groupBy=category",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "groupBy": "category",
+            "total": 3,
+            "groups": [
+              {
+                "key": "decision",
+                "count": 1
+              },
+              {
+                "key": "fact",
+                "count": 1
+              },
+              {
+                "key": "preference",
+                "count": 1
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "GET /v1/diagnostics",
+      "request": {
+        "method": "GET",
+        "path": "/v1/diagnostics",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "dataDir": "<volatile:string>",
+            "namespaces": 2,
+            "modelFast": "gpt-5.5",
+            "modelDeep": "gpt-5.6-sol",
+            "auth": {
+              "mode": "none",
+              "exposed": false,
+              "acknowledged": false,
+              "publicUrl": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /mcp initialize",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "initialize",
+          "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {
+              "name": "nevermem-golden",
+              "version": "0.1.0"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+              "protocolVersion": "2025-03-26",
+              "serverInfo": {
+                "name": "nevermem",
+                "version": "0.0.0"
+              },
+              "capabilities": {
+                "tools": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /mcp tools/list",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "tools/list"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": {
+              "tools": [
+                {
+                  "name": "turn_observe",
+                  "description": "Record one conversation turn. Buffering and extraction are server-side.",
+                  "inputSchema": {
+                    "type": "object",
+                    "required": [
+                      "sessionKey",
+                      "role",
+                      "content"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "sessionKey": {
+                        "type": "string",
+                        "description": "stable key for this conversation"
+                      },
+                      "role": {
+                        "type": "string",
+                        "enum": [
+                          "user",
+                          "assistant"
+                        ]
+                      },
+                      "content": {
+                        "type": "string",
+                        "description": "the turn text"
+                      },
+                      "namespace": {
+                        "type": "string",
+                        "description": "optional; must be one the token already holds"
+                      },
+                      "flush": {
+                        "type": "boolean",
+                        "description": "extract now regardless of the trigger"
+                      },
+                      "harnessEvent": {
+                        "type": "string",
+                        "enum": [
+                          "context.resolve",
+                          "message.received",
+                          "tool.completed",
+                          "session.ended"
+                        ],
+                        "description": "the harness lifecycle event behind this call; a no-op when the agent's observeEvents leave it out"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "recall_diagnose",
+                  "description": "Explain why a recall returned what it did: which ceiling bound the result and how the candidate scores were distributed. Mode 'sweep' compares parameter sets against one prompt; mode 'probe' scores them across the configured prompt set and returns a jobId to poll with recall_probe_status. Both require an administrative token. Returns measurements, and identifiers only for what the winning parameters selected. Use it to debug a recall; retrieve with recall_run, and use memory_search for an explicit lookup.",
+                  "inputSchema": {
+                    "type": "object",
+                    "required": [
+                      "prompt"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "prompt": {
+                        "type": "string",
+                        "description": "the prompt to diagnose"
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "explain",
+                          "sweep",
+                          "probe"
+                        ]
+                      },
+                      "namespace": {
+                        "type": "string",
+                        "description": "optional; must be one the token already holds"
+                      },
+                      "combinations": {
+                        "type": "array",
+                        "description": "sweep only; each entry may set limit, budgetTokens, maxHops, beamWidth, maxNodes, minScore, hopDecay, mmrLambda",
+                        "items": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "recall_probe_status",
+                  "description": "Progress of a probe run started by recall_diagnose in probe mode.",
+                  "inputSchema": {
+                    "type": "object",
+                    "required": [
+                      "jobId"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "jobId": {
+                        "type": "string",
+                        "description": "returned by recall_diagnose in probe mode"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "document_import",
+                  "description": "Import a document as memories. Chunking and extraction are server-side. Re-importing the same slug retires claims the new version no longer makes. Returns a jobId; poll document_import_status.",
+                  "inputSchema": {
+                    "type": "object",
+                    "required": [
+                      "slug",
+                      "text"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "slug": {
+                        "type": "string",
+                        "description": "stable id for this document; re-importing it is a revision"
+                      },
+                      "text": {
+                        "type": "string",
+                        "description": "the whole document"
+                      },
+                      "title": {
+                        "type": "string",
+                        "description": "optional human title"
+                      },
+                      "namespace": {
+                        "type": "string",
+                        "description": "optional; must be one the token already holds"
+                      },
+                      "maxChunks": {
+                        "type": "number",
+                        "description": "refuse a document that splits into more"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "document_import_status",
+                  "description": "Progress of an import started by document_import.",
+                  "inputSchema": {
+                    "type": "object",
+                    "required": [
+                      "jobId"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "jobId": {
+                        "type": "string",
+                        "description": "returned by document_import"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "memory_write",
+                  "description": "Store one memory directly, bypassing extraction. subject names who asserted it: user, agent, or world.",
+                  "inputSchema": {
+                    "type": "object",
+                    "required": [
+                      "content",
+                      "category"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "content": {
+                        "type": "string",
+                        "description": "the memory body"
+                      },
+                      "category": {
+                        "type": "string",
+                        "description": "fact, decision, preference, commitment, relationship, principle, moment, skill, procedure"
+                      },
+                      "subject": {
+                        "type": "string",
+                        "description": "user, agent or world; who asserted the fact"
+                      },
+                      "namespace": {
+                        "type": "string",
+                        "description": "optional"
+                      },
+                      "entityRef": {
+                        "type": "string",
+                        "description": "stable slug this memory is about"
+                      },
+                      "idempotencyKey": {
+                        "type": "string",
+                        "description": "repeat-safe key"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "recall_run",
+                  "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; memory_search covers explicit lookups and recall_diagnose explains a recall.",
+                  "inputSchema": {
+                    "type": "object",
+                    "required": [
+                      "prompt"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "prompt": {
+                        "type": "string",
+                        "description": "what the agent is about to answer"
+                      },
+                      "sessionKey": {
+                        "type": "string",
+                        "description": "optional stable key for this conversation"
+                      },
+                      "asOf": {
+                        "type": "string",
+                        "description": "ISO instant; returns the corpus as it was believed then"
+                      },
+                      "limit": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "semanticBudgetMs": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30000,
+                        "description": "optional soft millisecond budget for recall setup and one query embedding attempt; exhausted budgets use degraded lexical and graph recall, not an overall response deadline"
+                      },
+                      "namespace": {
+                        "type": "string",
+                        "description": "optional"
+                      },
+                      "harnessEvent": {
+                        "type": "string",
+                        "enum": [
+                          "context.resolve",
+                          "message.received",
+                          "tool.completed",
+                          "session.ended"
+                        ],
+                        "description": "the harness lifecycle event behind this call; a no-op when the agent's observeEvents leave it out"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "recall_feedback",
+                  "description": "Record whether a recall_run's context helped, per memory it returned: used, irrelevant or wrong. Advisory only — it never changes ranking, corrections or forgetting. Ids outside the caller's read scope are ignored; memoryIds holds at most 50 ids and writes are rate-bounded per token.",
+                  "inputSchema": {
+                    "type": "object",
+                    "required": [
+                      "memoryIds",
+                      "verdict"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "memoryIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "description": "memory ids a recall returned"
+                      },
+                      "verdict": {
+                        "type": "string",
+                        "enum": [
+                          "used",
+                          "irrelevant",
+                          "wrong"
+                        ],
+                        "description": "how the recalled memories bore on the answer"
+                      },
+                      "sessionKey": {
+                        "type": "string",
+                        "description": "optional stable key for this conversation"
+                      },
+                      "namespace": {
+                        "type": "string",
+                        "description": "optional; must be one the token already holds"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "memory_search",
+                  "description": "Return a page of ranked memory matches. Pass nextCursor with the same query to continue; cursors expire after 10 minutes. Each result carries id and content; verbose adds the record's category, subject, threadId, entityRef, namespace, timestamps, source, tags, importance, recurrence and provenance sources (their quoted text only where retained-text access permits). entityRef, category, subject, threadId, since and until narrow the result set. Filters select within the recalled candidate window (at most 100 rows) and never widen it, so a match ranked below it stays out of reach whatever the filters say. Results are ranked by relevance; sort=recent orders by observation time, newest first. Use for explicit lookups; recall_run packs context for a prompt.",
+                  "inputSchema": {
+                    "type": "object",
+                    "required": [
+                      "text"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "description": "query"
+                      },
+                      "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100
+                      },
+                      "cursor": {
+                        "type": "string",
+                        "description": "nextCursor from the previous page"
+                      },
+                      "namespace": {
+                        "type": "string",
+                        "description": "optional"
+                      },
+                      "verbose": {
+                        "type": "boolean",
+                        "description": "include category, subject, threadId, entityRef, namespace, created, observedAt, source, tags, importance, recurrence and sources per result"
+                      },
+                      "entityRef": {
+                        "type": "string",
+                        "description": "exact entityRef match"
+                      },
+                      "category": {
+                        "type": "string",
+                        "description": "exact category match"
+                      },
+                      "subject": {
+                        "type": "string",
+                        "description": "exact subject match"
+                      },
+                      "threadId": {
+                        "type": "string",
+                        "description": "exact threadId match"
+                      },
+                      "since": {
+                        "type": "string",
+                        "description": "ISO instant; results observed at or after it"
+                      },
+                      "until": {
+                        "type": "string",
+                        "description": "ISO instant; results observed at or before it"
+                      },
+                      "sort": {
+                        "type": "string",
+                        "enum": [
+                          "relevance",
+                          "recent"
+                        ],
+                        "description": "relevance (default) keeps ranked order; recent orders newest first"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "memory_list",
+                  "description": "Enumerate the caller's own memories without a query, newest first: ids and titles from the caller's read scope only. Use it to take stock of what is stored; use memory_search for ranked matches to a query, and memory_count for totals per field. The page is capped and a per-token window budget bounds how many rows one token may enumerate.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "namespace": {
+                        "type": "string",
+                        "description": "optional; must be one the token already holds"
+                      },
+                      "search": {
+                        "type": "string",
+                        "description": "optional substring filter over id, content, category and agent"
+                      },
+                      "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 50
+                      },
+                      "cursor": {
+                        "type": "string",
+                        "description": "nextCursor from the previous page"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "memory_get",
+                  "description": "Fetch one memory by id.",
+                  "inputSchema": {
+                    "type": "object",
+                    "required": [
+                      "id"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "description": "memory id"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "memory_get_many",
+                  "description": "Fetch several memories by id in one call. Ids that are missing or outside the caller's scope are listed separately.",
+                  "inputSchema": {
+                    "type": "object",
+                    "required": [
+                      "ids"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "description": "memory ids"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "memory_forget",
+                  "description": "Mark one memory forgotten. Reversible only by an operator.",
+                  "inputSchema": {
+                    "type": "object",
+                    "required": [
+                      "id"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "description": "memory id"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "system_health",
+                  "description": "Liveness and namespace count.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                  }
+                },
+                {
+                  "name": "ingest_health",
+                  "description": "Ingest funnel summary for one namespace: observations in, buffer verdicts, extractions, facts produced, facts written, rejections by reason, last-write timestamp, yield percentage, and alarm counters. This is not the system_health tool, which reports only liveness and a namespace count and says nothing about whether memory is being formed.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "namespace": {
+                        "type": "string",
+                        "description": "optional; must be one the token already holds"
+                      },
+                      "windowHours": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "how far back to summarise; defaults to the configured alarm window"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "ingest_journal",
+                  "description": "Slice the append-only ingest journal, newest first. It carries what the pipeline deliberately did not memorise — text refused by the judge, text under the importance floor, and turns dropped at the buffer gate — beside the verdict trail for everything else. Retained text is owner-scoped: the submitting token reads its own entries' text, an administrative token reads every entry's, and a line whose ownership resolves to no single token or to several stays admin-only. Text reads are budgeted and audited; a refused text read returns the entry redacted. See ingest_health for the aggregate the slices explain.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "namespace": {
+                        "type": "string",
+                        "description": "optional; must be one the token already holds"
+                      },
+                      "stage": {
+                        "type": "string",
+                        "enum": [
+                          "observed",
+                          "buffer",
+                          "extraction",
+                          "persist"
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "description": "the entry verdict: queued, held, below_min_chars, deduped, empty, written, kept_by_operator, credential, never_store, judge, importance, duplicate, semantic_duplicate"
+                      },
+                      "session": {
+                        "type": "string",
+                        "description": "restrict the slice to one sessionKey"
+                      },
+                      "cursor": {
+                        "type": "string",
+                        "description": "nextCursor from the previous page"
+                      },
+                      "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "default 200, clamped at 1000"
+                      },
+                      "since": {
+                        "type": "string",
+                        "description": "ISO instant; entries at or after it"
+                      },
+                      "until": {
+                        "type": "string",
+                        "description": "ISO instant; entries at or before it"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "namespace_list",
+                  "description": "A page of namespaces this access key can reach.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100
+                      },
+                      "cursor": {
+                        "type": "string",
+                        "description": "nextCursor from the previous page"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "memory_count",
+                  "description": "Count memories grouped by category, entityRef, source, tag, subject, threadId, UTC day or ISO week over the caller's read scope. total counts matching memories; groups come back largest first, capped at 100.",
+                  "inputSchema": {
+                    "type": "object",
+                    "required": [
+                      "groupBy"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "groupBy": {
+                        "type": "string",
+                        "enum": [
+                          "category",
+                          "entityRef",
+                          "source",
+                          "tag",
+                          "subject",
+                          "threadId",
+                          "day",
+                          "week"
+                        ]
+                      },
+                      "namespace": {
+                        "type": "string",
+                        "description": "optional; must be one the token already holds"
+                      },
+                      "category": {
+                        "type": "string",
+                        "description": "narrow to one category before grouping"
+                      },
+                      "entityRef": {
+                        "type": "string",
+                        "description": "narrow to one entityRef before grouping"
+                      },
+                      "since": {
+                        "type": "string",
+                        "description": "ISO instant; memories observed at or after it, falling back to created"
+                      },
+                      "until": {
+                        "type": "string",
+                        "description": "ISO instant; memories observed at or before it, falling back to created"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "memory_changes",
+                  "description": "What changed over a window in the caller's own memories, newest first: new, superseded (with cause), retracted, removed by a later document revision, removed, contradicted, and correction events. Totals are per kind and non-exclusive: one record can appear as both new and superseded. Contradictions join both sides before paging. Defaults to the last 7 days; limit caps at 200. Correction hints are admin-only, so a scoped caller sees counts and ids. Use it to answer what changed; use memory_search or recall_run for content.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "namespace": {
+                        "type": "string",
+                        "description": "optional; must be one the token already holds"
+                      },
+                      "since": {
+                        "type": "string",
+                        "description": "ISO instant; defaults to 7 days before until"
+                      },
+                      "until": {
+                        "type": "string",
+                        "description": "ISO instant; defaults to now"
+                      },
+                      "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 200,
+                        "description": "events per page; default 50"
+                      },
+                      "cursor": {
+                        "type": "string",
+                        "description": "nextCursor from the previous page"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "system_maintain",
+                  "description": "Run the maintenance pass on demand. It applies its own decisions unless the review posture is set; the server also runs it on the janitor schedule. Requires an administrative token.",
+                  "adminOnly": true,
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "namespace": {
+                        "type": "string",
+                        "description": "optional"
+                      },
+                      "apply": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "system_diagnostics",
+                  "description": "Configuration summary. Requires an administrative token.",
+                  "adminOnly": true,
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /mcp tools/call",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 3,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_search",
+            "arguments": {
+              "text": "staging port",
+              "namespace": "alpha",
+              "limit": 2
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "result": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"items\":[{\"id\":\"mem-000000a1\",\"content\":\"the staging cluster runs on port 3000\"},{\"id\":\"mem-000000a2\",\"content\":\"deploys go through the staging cluster first\"}],\"total\":2,\"limit\":2,\"nextCursor\":null}"
+                }
+              ],
+              "isError": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /v1/write",
+      "request": {
+        "method": "POST",
+        "path": "/v1/write",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "content": "the canary deploy goes out on tuesdays",
+          "namespace": "alpha",
+          "category": "fact"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "id": "<volatile:id>",
+            "duplicate": false
+          }
+        }
+      }
+    },
+    {
+      "name": "GET /v1/nope (404)",
+      "request": {
+        "method": "GET",
+        "path": "/v1/nope",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "error": "no such route: GET /v1/nope"
+          }
+        }
+      }
+    },
+    {
+      "name": "GET /v1/memories (private refusal)",
+      "request": {
+        "method": "GET",
+        "path": "/v1/memories?namespace=private%3Aalice%40example.com",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ]
+        ],
+        "body": null
+      },
+      "response": {
+        "status": 403,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "error": "private:alice@example.com is a private tier; only its owner reaches it"
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /v1/recall (refused)",
+      "request": {
+        "method": "POST",
+        "path": "/v1/recall",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "prompt": 42,
+          "namespace": "alpha"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "type": "json",
+          "value": {
+            "error": "prompt must be a non-empty string"
+          }
+        }
+      }
+    }
+  ]
+}

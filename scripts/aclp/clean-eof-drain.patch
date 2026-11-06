@@ -1,0 +1,14 @@
+--- a/src/server/create_server.rs
++++ b/src/server/create_server.rs
+@@ -173,7 +173,10 @@
+         while conn.state == State::Open {
+             tokio::select! {
+                 frame = transport.recv() => match frame {
+-                    Some(f) if transport.closure().is_none() => conn.frame(&transport, f),
++                    // Clean EOF can be recorded after decoded frames have been queued.
++                    Some(f) if transport.closure().is_none_or(|c| c.reason == ClosureReason::Eof) => {
++                        conn.frame(&transport, f);
++                    }
+                     _ => conn.finish(
+                         if transport.closure().is_none_or(|c| c.reason == ClosureReason::Eof) {
+                             State::Ended

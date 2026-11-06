@@ -1,0 +1,1361 @@
+{
+  "generatedBy": "crates/nevermem-tests/tests/cli/record.rs",
+  "bin": "/opt/nevermem/bin/nevermem",
+  "usage": [
+    "usage: nevermem <command> [options]",
+    "",
+    "  init                      interactive setup, writes nevermem.json",
+    "  serve [--ui-dir <dir>]    start the HTTP and MCP server in the foreground, hosting the built UI",
+    "  container [--ui-dir <dir>]  serve inside a container: config from the environment, boot per the exposure gate",
+    "  start|stop|restart        run that server as a background daemon",
+    "  status                    is the background server up, and is it answering",
+    "  service install|uninstall|status",
+    "                            run that server as a macOS launchd agent that survives reboots",
+    "  ui                        serve the browser graph UI",
+    "  doctor                    check the provider, both tiers, and sustained rate",
+    "  memories [--namespace <ns>] [--force-owner <owner>]",
+    "                            list the ids and titles the hook's credential reads; an admin may force another owner's tier",
+    "  auth login|logout|status  sign in from the terminal; the hook credential's state",
+    "  auth machine add|list|revoke",
+    "                            client credentials for cron, CI and scripts",
+    "  auth admin add|remove|list    who may sign in, and their private-tier handles",
+    "  auth provider set|show        configure Google sign-in for a hosted install",
+    "  auth exposure acknowledge     serve an exposed install with no provider, on purpose",
+    "  maintain [--credential-file <path>] [--url <url>]",
+    "                            run the maintenance pass as a machine client, not an admin token",
+    "  install <harness>         sign in and inject hooks into claude-code, codex, opencode, openclaw, hermes, omp, cursor, gemini-cli, copilot-cli, kiro-cli, amp, cline-cli, devin-cli",
+    "  hook <harness> <event>    native memory context and capture (client settings only)",
+    "  janitor [--status|--posture propose|apply|off]  tune the curation pass, or turn it off",
+    "  purge                     remove confirmed, long-invisible records from disk",
+    "  stats rebuild [--namespace <name>]  rebuild maintained overview counts",
+    "  journal                   export raw ingest journal entries as JSONL",
+    "  export                    stream memories and ledgers as JSONL, auditing retained-text egress",
+    "",
+    "  --config <path>           config file (default ./nevermem.json, then ~/.nevermem/nevermem.json)"
+  ],
+  "authUsage": [
+    "usage: nevermem auth <login|logout|status|machine|admin|provider|exposure> [options]",
+    "",
+    "  login [--url <url>] [--settings-file <path>] [--device] [--no-open] [--label <text>]",
+    "                            sign in (loopback by default; --device when no browser can",
+    "                            reach this machine) and write the hook credential 0600",
+    "  logout [--settings-file <path>]",
+    "                            remove this machine's credential (and revoke it server-side)",
+    "  status [--settings-file <path>]",
+    "                            per harness: identity, expiry, last renewal, and what to run",
+    "  machine add|list|revoke   client credentials for cron, CI and scripts",
+    "  admin add|remove|list     who may sign in: the allow-list and the private-tier handles",
+    "  provider set|show         configure Google sign-in (store-only state)",
+    "  exposure acknowledge|show serve an exposed install with no provider, on purpose"
+  ],
+  "installUsage": [
+    "usage: nevermem install <claude-code|codex|opencode|openclaw|hermes|omp|cursor|gemini-cli|copilot-cli|kiro-cli|amp|cline-cli|devin-cli> [options]",
+    "",
+    "  --url <url>           service base URL",
+    "                        (default: from listenAddress/listenPort; required with no config file)",
+    "  --namespace <name>    namespace the harness writes to (default: defaultNamespace,",
+    "                        or the hook settings' namespace with no config file)",
+    "  --scope <private|shared>  tier every call from this machine lands in (default: the hook",
+    "                        settings' scope, else none, which the server reads as shared)",
+    "  --settings-file <path>  separate credentials for codex, opencode, hermes or native agents",
+    "  --device              sign in with the device grant (no browser can reach this machine)",
+    "  --dry-run             print what would be written and change nothing",
+    "",
+    "Installing signs this machine in: the harness reads a credential the login",
+    "writes 0600 beside its settings file. A server that needs no credential",
+    "(a local install) is detected and nothing is signed in.",
+    "",
+    "hermes installs into $HERMES_HOME (default ~/.hermes).",
+    "Native plugins follow OMP_PROFILE/PI_PROFILE, PI_CONFIG_DIR, PI_CODING_AGENT_DIR,",
+    "XDG_CONFIG_HOME (Amp/Devin), and COPILOT_HOME. Settings paths must be absolute."
+  ],
+  "prompts": [
+    {
+      "isTTY": true,
+      "env": {},
+      "canPrompt": true
+    },
+    {
+      "isTTY": true,
+      "env": {
+        "CI": "1"
+      },
+      "canPrompt": false
+    },
+    {
+      "isTTY": true,
+      "env": {
+        "CI": "true"
+      },
+      "canPrompt": false
+    },
+    {
+      "isTTY": true,
+      "env": {
+        "CI": "false"
+      },
+      "canPrompt": true
+    },
+    {
+      "isTTY": true,
+      "env": {
+        "CI": ""
+      },
+      "canPrompt": false
+    },
+    {
+      "isTTY": true,
+      "env": {
+        "NEVERMEM_NO_PROMPT": "1"
+      },
+      "canPrompt": false
+    },
+    {
+      "isTTY": true,
+      "env": {
+        "NEVERMEM_NO_PROMPT": ""
+      },
+      "canPrompt": false
+    },
+    {
+      "isTTY": false,
+      "env": {},
+      "canPrompt": false
+    },
+    {
+      "isTTY": false,
+      "env": {
+        "CI": "1"
+      },
+      "canPrompt": false
+    },
+    {
+      "isTTY": false,
+      "env": {
+        "CI": "true"
+      },
+      "canPrompt": false
+    },
+    {
+      "isTTY": false,
+      "env": {
+        "CI": "false"
+      },
+      "canPrompt": false
+    },
+    {
+      "isTTY": false,
+      "env": {
+        "CI": ""
+      },
+      "canPrompt": false
+    },
+    {
+      "isTTY": false,
+      "env": {
+        "NEVERMEM_NO_PROMPT": "1"
+      },
+      "canPrompt": false
+    },
+    {
+      "isTTY": false,
+      "env": {
+        "NEVERMEM_NO_PROMPT": ""
+      },
+      "canPrompt": false
+    }
+  ],
+  "plans": [
+    {
+      "name": "claude-code",
+      "opts": {
+        "harness": "claude-code",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/.config/aclp/bin/aclp-hook.mjs",
+          "mode": 493,
+          "merge": "replace",
+          "contents": "@@HOOK_ADAPTER@@"
+        },
+        {
+          "path": "/home/u/.config/aclp/servers.json",
+          "mode": 420,
+          "merge": "json-merge-aclp-registry",
+          "contents": "{\n  \"version\": 1,\n  \"servers\": [\n    {\n      \"id\": \"nevermem\",\n      \"manifest\": {\n        \"manifest_version\": \"0.1\",\n        \"server\": {\n          \"id\": \"nevermem\",\n          \"name\": \"Nevermem\"\n        },\n        \"transport\": {\n          \"type\": \"stdio\",\n          \"command\": \"/opt/nevermem/bin/nevermem\",\n          \"args\": [\n            \"aclp\",\n            \"serve\"\n          ]\n        },\n        \"requires\": {\n          \"boundaries\": [\n            \"model.before_request\"\n          ],\n          \"profiles\": []\n        },\n        \"requests\": {\n          \"profiles\": [\n            \"events-v1\",\n            \"changes-v1\"\n          ],\n          \"events\": [\n            \"message.received\",\n            \"tool.completed\",\n            \"session.ended\"\n          ],\n          \"input_fields\": [\n            \"current_task\",\n            \"message_text\",\n            \"tool_name\",\n            \"tool_arguments\"\n          ],\n          \"scopes\": [\n            {\n              \"kind\": \"project\",\n              \"id\": \"team\"\n            }\n          ]\n        }\n      },\n      \"grants\": {\n        \"events\": [\n          \"message.received\",\n          \"tool.completed\",\n          \"session.ended\"\n        ],\n        \"input_fields\": [\n          \"current_task\",\n          \"message_text\",\n          \"tool_name\",\n          \"tool_arguments\"\n        ],\n        \"scopes\": [\n          {\n            \"kind\": \"project\",\n            \"id\": \"team\"\n          }\n        ]\n      },\n      \"harnesses\": [\n        \"claude-code\"\n      ],\n      \"order\": 1,\n      \"required\": false,\n      \"timeout_ms\": 4000,\n      \"budget\": {\n        \"max_items\": 8,\n        \"max_bytes\": 8192,\n        \"max_tokens\": 2000\n      }\n    }\n  ]\n}\n"
+        },
+        {
+          "path": "/home/u/.claude/settings.json",
+          "mode": 420,
+          "merge": "json-filter-hooks",
+          "contents": "{\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n      {\n        \"matcher\": \"*\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node\",\n            \"args\": [\n              \"/home/u/.config/aclp/bin/aclp-hook.mjs\",\n              \"--harness\",\n              \"claude-code\",\n              \"--config\",\n              \"/home/u/.config/aclp/servers.json\",\n              \"--timeout-ms\",\n              \"10000\"\n            ],\n            \"timeout\": 10\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"matcher\": \"Write|Edit|MultiEdit\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node\",\n            \"args\": [\n              \"/home/u/.config/aclp/bin/aclp-hook.mjs\",\n              \"--harness\",\n              \"claude-code\",\n              \"--config\",\n              \"/home/u/.config/aclp/servers.json\",\n              \"--timeout-ms\",\n              \"5000\"\n            ],\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        },
+        {
+          "path": "/home/u/.claude.json",
+          "mode": 384,
+          "merge": "json-merge-mcp",
+          "contents": "{\n  \"mcpServers\": {\n    \"nevermem\": {\n      \"type\": \"stdio\",\n      \"command\": \"/opt/nevermem/bin/nevermem\",\n      \"args\": [\n        \"mcp-bridge\"\n      ]\n    }\n  }\n}\n"
+        },
+        {
+          "path": "/home/u/.nevermem/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "Claude Code reads user hooks from ~/.claude/settings.json and MCP servers from ~/.claude.json.",
+        "The hooks run the ACLP adapter in ~/.config/aclp/bin, which starts `nevermem aclp serve` from ~/.config/aclp/servers.json.",
+        "Quit Claude Code before installing; it rewrites ~/.claude.json while running.",
+        "Restart Claude Code, then confirm with: nevermem doctor and /mcp"
+      ]
+    },
+    {
+      "name": "claude-code-signed-in-private",
+      "opts": {
+        "harness": "claude-code",
+        "clientId": "nevermem-cli",
+        "scope": "private",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\",\n  \"scope\": \"private\",\n  \"clientId\": \"nevermem-cli\"\n}\n"
+        },
+        {
+          "path": "/home/u/.config/aclp/bin/aclp-hook.mjs",
+          "mode": 493,
+          "merge": "replace",
+          "contents": "@@HOOK_ADAPTER@@"
+        },
+        {
+          "path": "/home/u/.config/aclp/servers.json",
+          "mode": 420,
+          "merge": "json-merge-aclp-registry",
+          "contents": "{\n  \"version\": 1,\n  \"servers\": [\n    {\n      \"id\": \"nevermem\",\n      \"manifest\": {\n        \"manifest_version\": \"0.1\",\n        \"server\": {\n          \"id\": \"nevermem\",\n          \"name\": \"Nevermem\"\n        },\n        \"transport\": {\n          \"type\": \"stdio\",\n          \"command\": \"/opt/nevermem/bin/nevermem\",\n          \"args\": [\n            \"aclp\",\n            \"serve\"\n          ]\n        },\n        \"requires\": {\n          \"boundaries\": [\n            \"model.before_request\"\n          ],\n          \"profiles\": []\n        },\n        \"requests\": {\n          \"profiles\": [\n            \"events-v1\",\n            \"changes-v1\"\n          ],\n          \"events\": [\n            \"message.received\",\n            \"tool.completed\",\n            \"session.ended\"\n          ],\n          \"input_fields\": [\n            \"current_task\",\n            \"message_text\",\n            \"tool_name\",\n            \"tool_arguments\"\n          ],\n          \"scopes\": [\n            {\n              \"kind\": \"project\",\n              \"id\": \"team\"\n            }\n          ]\n        }\n      },\n      \"grants\": {\n        \"events\": [\n          \"message.received\",\n          \"tool.completed\",\n          \"session.ended\"\n        ],\n        \"input_fields\": [\n          \"current_task\",\n          \"message_text\",\n          \"tool_name\",\n          \"tool_arguments\"\n        ],\n        \"scopes\": [\n          {\n            \"kind\": \"project\",\n            \"id\": \"team\"\n          }\n        ]\n      },\n      \"harnesses\": [\n        \"claude-code\"\n      ],\n      \"order\": 1,\n      \"required\": false,\n      \"timeout_ms\": 4000,\n      \"budget\": {\n        \"max_items\": 8,\n        \"max_bytes\": 8192,\n        \"max_tokens\": 2000\n      }\n    }\n  ]\n}\n"
+        },
+        {
+          "path": "/home/u/.claude/settings.json",
+          "mode": 420,
+          "merge": "json-filter-hooks",
+          "contents": "{\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n      {\n        \"matcher\": \"*\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node\",\n            \"args\": [\n              \"/home/u/.config/aclp/bin/aclp-hook.mjs\",\n              \"--harness\",\n              \"claude-code\",\n              \"--config\",\n              \"/home/u/.config/aclp/servers.json\",\n              \"--timeout-ms\",\n              \"10000\"\n            ],\n            \"timeout\": 10\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"matcher\": \"Write|Edit|MultiEdit\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node\",\n            \"args\": [\n              \"/home/u/.config/aclp/bin/aclp-hook.mjs\",\n              \"--harness\",\n              \"claude-code\",\n              \"--config\",\n              \"/home/u/.config/aclp/servers.json\",\n              \"--timeout-ms\",\n              \"5000\"\n            ],\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        },
+        {
+          "path": "/home/u/.claude.json",
+          "mode": 384,
+          "merge": "json-merge-mcp",
+          "contents": "{\n  \"mcpServers\": {\n    \"nevermem\": {\n      \"type\": \"stdio\",\n      \"command\": \"/opt/nevermem/bin/nevermem\",\n      \"args\": [\n        \"mcp-bridge\"\n      ]\n    }\n  }\n}\n"
+        },
+        {
+          "path": "/home/u/.nevermem/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "Claude Code reads user hooks from ~/.claude/settings.json and MCP servers from ~/.claude.json.",
+        "The hooks run the ACLP adapter in ~/.config/aclp/bin, which starts `nevermem aclp serve` from ~/.config/aclp/servers.json.",
+        "Quit Claude Code before installing; it rewrites ~/.claude.json while running.",
+        "Restart Claude Code, then confirm with: nevermem doctor and /mcp"
+      ]
+    },
+    {
+      "name": "codex",
+      "opts": {
+        "harness": "codex",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/.config/aclp/bin/aclp-hook.mjs",
+          "mode": 493,
+          "merge": "replace",
+          "contents": "@@HOOK_ADAPTER@@"
+        },
+        {
+          "path": "/home/u/.config/aclp/servers.json",
+          "mode": 420,
+          "merge": "json-merge-aclp-registry",
+          "contents": "{\n  \"version\": 1,\n  \"servers\": [\n    {\n      \"id\": \"nevermem\",\n      \"manifest\": {\n        \"manifest_version\": \"0.1\",\n        \"server\": {\n          \"id\": \"nevermem\",\n          \"name\": \"Nevermem\"\n        },\n        \"transport\": {\n          \"type\": \"stdio\",\n          \"command\": \"/opt/nevermem/bin/nevermem\",\n          \"args\": [\n            \"aclp\",\n            \"serve\"\n          ]\n        },\n        \"requires\": {\n          \"boundaries\": [\n            \"model.before_request\"\n          ],\n          \"profiles\": []\n        },\n        \"requests\": {\n          \"profiles\": [\n            \"events-v1\",\n            \"changes-v1\"\n          ],\n          \"events\": [\n            \"message.received\",\n            \"tool.completed\",\n            \"session.ended\"\n          ],\n          \"input_fields\": [\n            \"current_task\",\n            \"message_text\",\n            \"tool_name\",\n            \"tool_arguments\"\n          ],\n          \"scopes\": [\n            {\n              \"kind\": \"project\",\n              \"id\": \"team\"\n            }\n          ]\n        }\n      },\n      \"grants\": {\n        \"events\": [\n          \"message.received\",\n          \"tool.completed\",\n          \"session.ended\"\n        ],\n        \"input_fields\": [\n          \"current_task\",\n          \"message_text\",\n          \"tool_name\",\n          \"tool_arguments\"\n        ],\n        \"scopes\": [\n          {\n            \"kind\": \"project\",\n            \"id\": \"team\"\n          }\n        ]\n      },\n      \"harnesses\": [\n        \"codex\"\n      ],\n      \"order\": 1,\n      \"required\": false,\n      \"timeout_ms\": 4000,\n      \"budget\": {\n        \"max_items\": 8,\n        \"max_bytes\": 8192,\n        \"max_tokens\": 2000\n      }\n    }\n  ]\n}\n"
+        },
+        {
+          "path": "/home/u/.codex/hooks.json",
+          "mode": 420,
+          "merge": "json-filter-hooks",
+          "contents": "{\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n      {\n        \"matcher\": \"*\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node '/home/u/.config/aclp/bin/aclp-hook.mjs' --harness codex --config '/home/u/.config/aclp/servers.json' --timeout-ms 10000\",\n            \"timeout\": 10\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node '/home/u/.config/aclp/bin/aclp-hook.mjs' --harness codex --config '/home/u/.config/aclp/servers.json' --timeout-ms 5000\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        },
+        {
+          "path": "/home/u/.nevermem/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "Codex reads hooks from ~/.codex/hooks.json; they run the ACLP adapter in ~/.config/aclp/bin.",
+        "Hook discovery varies by Codex version - verify with: codex --version and nevermem doctor"
+      ]
+    },
+    {
+      "name": "codex-settings-file",
+      "opts": {
+        "harness": "codex",
+        "settingsFile": "/home/u/codex-harness.json",
+        "clientId": "nevermem-cli",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/codex-harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\",\n  \"clientId\": \"nevermem-cli\"\n}\n"
+        },
+        {
+          "path": "/home/u/.config/aclp/bin/aclp-hook.mjs",
+          "mode": 493,
+          "merge": "replace",
+          "contents": "@@HOOK_ADAPTER@@"
+        },
+        {
+          "path": "/home/u/.config/aclp/servers.json",
+          "mode": 420,
+          "merge": "json-merge-aclp-registry",
+          "contents": "{\n  \"version\": 1,\n  \"servers\": [\n    {\n      \"id\": \"nevermem-4865595b\",\n      \"manifest\": {\n        \"manifest_version\": \"0.1\",\n        \"server\": {\n          \"id\": \"nevermem\",\n          \"name\": \"Nevermem\"\n        },\n        \"transport\": {\n          \"type\": \"stdio\",\n          \"command\": \"/opt/nevermem/bin/nevermem\",\n          \"args\": [\n            \"aclp\",\n            \"serve\"\n          ]\n        },\n        \"requires\": {\n          \"boundaries\": [\n            \"model.before_request\"\n          ],\n          \"profiles\": []\n        },\n        \"requests\": {\n          \"profiles\": [\n            \"events-v1\",\n            \"changes-v1\"\n          ],\n          \"events\": [\n            \"message.received\",\n            \"tool.completed\",\n            \"session.ended\"\n          ],\n          \"input_fields\": [\n            \"current_task\",\n            \"message_text\",\n            \"tool_name\",\n            \"tool_arguments\"\n          ],\n          \"scopes\": [\n            {\n              \"kind\": \"project\",\n              \"id\": \"team\"\n            }\n          ]\n        }\n      },\n      \"env\": {\n        \"NEVERMEM_HARNESS_CONFIG\": \"/home/u/codex-harness.json\"\n      },\n      \"grants\": {\n        \"events\": [\n          \"message.received\",\n          \"tool.completed\",\n          \"session.ended\"\n        ],\n        \"input_fields\": [\n          \"current_task\",\n          \"message_text\",\n          \"tool_name\",\n          \"tool_arguments\"\n        ],\n        \"scopes\": [\n          {\n            \"kind\": \"project\",\n            \"id\": \"team\"\n          }\n        ]\n      },\n      \"harnesses\": [\n        \"codex\"\n      ],\n      \"order\": 1,\n      \"required\": false,\n      \"timeout_ms\": 4000,\n      \"budget\": {\n        \"max_items\": 8,\n        \"max_bytes\": 8192,\n        \"max_tokens\": 2000\n      }\n    }\n  ]\n}\n"
+        },
+        {
+          "path": "/home/u/.codex/hooks.json",
+          "mode": 420,
+          "merge": "json-filter-hooks",
+          "contents": "{\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n      {\n        \"matcher\": \"*\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node '/home/u/.config/aclp/bin/aclp-hook.mjs' --harness codex --config '/home/u/.config/aclp/servers.json' --timeout-ms 10000\",\n            \"timeout\": 10\n          }\n        ]\n      }\n    ],\n    \"PostToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"node '/home/u/.config/aclp/bin/aclp-hook.mjs' --harness codex --config '/home/u/.config/aclp/servers.json' --timeout-ms 5000\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        },
+        {
+          "path": "/home/u/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "Codex reads hooks from ~/.codex/hooks.json; they run the ACLP adapter in ~/.config/aclp/bin.",
+        "Hook discovery varies by Codex version - verify with: codex --version and nevermem doctor"
+      ]
+    },
+    {
+      "name": "opencode",
+      "opts": {
+        "harness": "opencode",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/.config/aclp/servers.json",
+          "mode": 420,
+          "merge": "json-merge-aclp-registry",
+          "contents": "{\n  \"version\": 1,\n  \"servers\": [\n    {\n      \"id\": \"nevermem\",\n      \"manifest\": {\n        \"manifest_version\": \"0.1\",\n        \"server\": {\n          \"id\": \"nevermem\",\n          \"name\": \"Nevermem\"\n        },\n        \"transport\": {\n          \"type\": \"stdio\",\n          \"command\": \"/opt/nevermem/bin/nevermem\",\n          \"args\": [\n            \"aclp\",\n            \"serve\"\n          ]\n        },\n        \"requires\": {\n          \"boundaries\": [\n            \"model.before_request\"\n          ],\n          \"profiles\": []\n        },\n        \"requests\": {\n          \"profiles\": [\n            \"events-v1\",\n            \"changes-v1\"\n          ],\n          \"events\": [\n            \"message.received\",\n            \"tool.completed\",\n            \"session.ended\"\n          ],\n          \"input_fields\": [\n            \"current_task\",\n            \"message_text\",\n            \"tool_name\",\n            \"tool_arguments\"\n          ],\n          \"scopes\": [\n            {\n              \"kind\": \"project\",\n              \"id\": \"team\"\n            }\n          ]\n        }\n      },\n      \"grants\": {\n        \"events\": [\n          \"message.received\",\n          \"tool.completed\",\n          \"session.ended\"\n        ],\n        \"input_fields\": [\n          \"current_task\",\n          \"message_text\",\n          \"tool_name\",\n          \"tool_arguments\"\n        ],\n        \"scopes\": [\n          {\n            \"kind\": \"project\",\n            \"id\": \"team\"\n          }\n        ]\n      },\n      \"harnesses\": [\n        \"opencode\"\n      ],\n      \"order\": 1,\n      \"required\": false,\n      \"timeout_ms\": 4000,\n      \"budget\": {\n        \"max_items\": 8,\n        \"max_bytes\": 8192,\n        \"max_tokens\": 2000\n      }\n    }\n  ]\n}\n"
+        },
+        {
+          "path": "/home/u/.config/aclp/bin/aclp-opencode.js",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "@@OPENCODE_ADAPTER@@"
+        },
+        {
+          "path": "/home/u/.config/opencode/plugins/aclp.js",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "// generated by nevermem install (0.1.0); do not edit\nimport plugin from \"/home/u/.config/aclp/bin/aclp-opencode.js\";\n\nconst opts = { config: \"/home/u/.config/aclp/servers.json\" };\n\nexport default {\n  id: plugin.id,\n  setup: (ctx) => plugin.setup({ ...ctx, options: { ...opts, ...ctx?.options } }),\n};\n"
+        },
+        {
+          "path": "/home/u/.config/opencode/plugins/nevermem.ts",
+          "mode": 0,
+          "merge": "remove-legacy",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.nevermem/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "OpenCode V2 discovers the ACLP plugin from ~/.config/opencode/plugins/aclp.js.",
+        "Restart OpenCode, then confirm with: nevermem doctor"
+      ]
+    },
+    {
+      "name": "opencode-settings-file",
+      "opts": {
+        "harness": "opencode",
+        "settingsFile": "/home/u/oc-harness.json",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/oc-harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/.config/aclp/servers.json",
+          "mode": 420,
+          "merge": "json-merge-aclp-registry",
+          "contents": "{\n  \"version\": 1,\n  \"servers\": [\n    {\n      \"id\": \"nevermem-4a34f66b\",\n      \"manifest\": {\n        \"manifest_version\": \"0.1\",\n        \"server\": {\n          \"id\": \"nevermem\",\n          \"name\": \"Nevermem\"\n        },\n        \"transport\": {\n          \"type\": \"stdio\",\n          \"command\": \"/opt/nevermem/bin/nevermem\",\n          \"args\": [\n            \"aclp\",\n            \"serve\"\n          ]\n        },\n        \"requires\": {\n          \"boundaries\": [\n            \"model.before_request\"\n          ],\n          \"profiles\": []\n        },\n        \"requests\": {\n          \"profiles\": [\n            \"events-v1\",\n            \"changes-v1\"\n          ],\n          \"events\": [\n            \"message.received\",\n            \"tool.completed\",\n            \"session.ended\"\n          ],\n          \"input_fields\": [\n            \"current_task\",\n            \"message_text\",\n            \"tool_name\",\n            \"tool_arguments\"\n          ],\n          \"scopes\": [\n            {\n              \"kind\": \"project\",\n              \"id\": \"team\"\n            }\n          ]\n        }\n      },\n      \"env\": {\n        \"NEVERMEM_HARNESS_CONFIG\": \"/home/u/oc-harness.json\"\n      },\n      \"grants\": {\n        \"events\": [\n          \"message.received\",\n          \"tool.completed\",\n          \"session.ended\"\n        ],\n        \"input_fields\": [\n          \"current_task\",\n          \"message_text\",\n          \"tool_name\",\n          \"tool_arguments\"\n        ],\n        \"scopes\": [\n          {\n            \"kind\": \"project\",\n            \"id\": \"team\"\n          }\n        ]\n      },\n      \"harnesses\": [\n        \"opencode\"\n      ],\n      \"order\": 1,\n      \"required\": false,\n      \"timeout_ms\": 4000,\n      \"budget\": {\n        \"max_items\": 8,\n        \"max_bytes\": 8192,\n        \"max_tokens\": 2000\n      }\n    }\n  ]\n}\n"
+        },
+        {
+          "path": "/home/u/.config/aclp/bin/aclp-opencode.js",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "@@OPENCODE_ADAPTER@@"
+        },
+        {
+          "path": "/home/u/.config/opencode/plugins/aclp.js",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "// generated by nevermem install (0.1.0); do not edit\nimport plugin from \"/home/u/.config/aclp/bin/aclp-opencode.js\";\n\nconst opts = { config: \"/home/u/.config/aclp/servers.json\" };\n\nexport default {\n  id: plugin.id,\n  setup: (ctx) => plugin.setup({ ...ctx, options: { ...opts, ...ctx?.options } }),\n};\n"
+        },
+        {
+          "path": "/home/u/.config/opencode/plugins/nevermem.ts",
+          "mode": 0,
+          "merge": "remove-legacy",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "OpenCode V2 discovers the ACLP plugin from ~/.config/opencode/plugins/aclp.js.",
+        "Restart OpenCode, then confirm with: nevermem doctor"
+      ]
+    },
+    {
+      "name": "openclaw",
+      "opts": {
+        "harness": "openclaw",
+        "clientId": "nevermem-cli",
+        "scope": "shared",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\",\n  \"scope\": \"shared\",\n  \"clientId\": \"nevermem-cli\"\n}\n"
+        },
+        {
+          "path": "/home/u/.openclaw/extensions/nevermem/index.mjs",
+          "mode": 420,
+          "merge": "replace",
+          "contentsFrom": "crates/nevermem-cli/assets/openclaw/index.mjs"
+        },
+        {
+          "path": "/home/u/.openclaw/extensions/nevermem/package.json",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "{\n  \"name\": \"nevermem-openclaw\",\n  \"version\": \"0.1.0\",\n  \"type\": \"module\",\n  \"openclaw\": {\n    \"extensions\": [\n      \"./index.mjs\"\n    ],\n    \"compat\": {\n      \"pluginApi\": \">=2026.10.5\"\n    }\n  }\n}\n"
+        },
+        {
+          "path": "/home/u/.openclaw/extensions/nevermem/openclaw.plugin.json",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "{\n  \"id\": \"nevermem\",\n  \"name\": \"nevermem\",\n  \"description\": \"Long-term memory served by nevermem over ACLP.\",\n  \"kind\": \"memory\",\n  \"configSchema\": {\n    \"type\": \"object\",\n    \"additionalProperties\": false,\n    \"properties\": {\n      \"bin\": {\n        \"type\": \"string\"\n      },\n      \"namespace\": {\n        \"type\": \"string\"\n      },\n      \"maxItems\": {\n        \"type\": \"integer\",\n        \"minimum\": 1,\n        \"maximum\": 50\n      },\n      \"timeoutMs\": {\n        \"type\": \"integer\",\n        \"minimum\": 1,\n        \"maximum\": 9000\n      }\n    }\n  }\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "OpenClaw loads the plugin from ~/.openclaw/extensions/nevermem; it reaches nevermem through `nevermem aclp serve`.",
+        "Activation sets plugins.slots.memory, the plugin entry, conversation access and its config with openclaw config set, which needs the gateway stopped.",
+        "Restart the gateway, then confirm with: openclaw plugins inspect nevermem --runtime --json"
+      ]
+    },
+    {
+      "name": "hermes",
+      "opts": {
+        "harness": "hermes",
+        "hermesHome": "/home/u/hermes-home",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/hermes-home/plugins/nevermem/__init__.py",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "from __future__ import annotations\n\nimport json\nimport logging\nimport os\nimport shutil\nimport threading\nfrom pathlib import Path\nfrom typing import Any, Optional\n\nfrom agent.memory_provider import MemoryProvider, RecallStatus, spawn_context_thread\n\nfrom .host import Host, is_id, tool_call_id\n\nlogger = logging.getLogger(__name__)\n\nCONFIG = \"nevermem.json\"\nMAX_SEEN = 4096\n\n\ndef _home() -> Path:\n    try:\n        from hermes_constants import get_hermes_home\n\n        return Path(get_hermes_home())\n    except Exception:\n        raw = os.environ.get(\"HERMES_HOME\", \"\").strip()\n        return Path(raw).expanduser() if raw else Path.home() / \".hermes\"\n\n\ndef load_config(home: Path) -> Optional[dict[str, Any]]:\n    try:\n        cfg = json.loads((home / CONFIG).read_text(encoding=\"utf-8\"))\n    except (OSError, ValueError):\n        return None\n    if not isinstance(cfg, dict):\n        return None\n    args, env, timeout = cfg.get(\"args\", []), cfg.get(\"env\", {}), cfg.get(\"timeout_ms\")\n    ok = (\n        is_id(cfg.get(\"installation_id\"))\n        and is_id(cfg.get(\"namespace\"))\n        and isinstance(cfg.get(\"command\"), str) and cfg[\"command\"] != \"\"\n        and isinstance(args, list) and all(isinstance(a, str) for a in args)\n        and isinstance(env, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in env.items())\n        and isinstance(timeout, int) and not isinstance(timeout, bool) and timeout > 0\n    )\n    return cfg if ok else None\n\n\ndef runnable(cmd: str) -> bool:\n    if os.path.isabs(cmd):\n        return os.path.isfile(cmd) and os.access(cmd, os.X_OK)\n    return shutil.which(cmd) is not None\n\n\ndef _outcome(content: Any) -> str:\n    if isinstance(content, str):\n        try:\n            parsed = json.loads(content)\n        except ValueError:\n            return \"success\"\n        if isinstance(parsed, dict) and \"error\" in parsed:\n            return \"failure\"\n    return \"success\"\n\n\ndef _arguments(raw: Any) -> Any:\n    if not isinstance(raw, str):\n        return raw\n    try:\n        return json.loads(raw)\n    except ValueError:\n        return raw\n\n\ndef tool_events(messages: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:\n    start = 0\n    for idx, msg in enumerate(messages):\n        if isinstance(msg, dict) and msg.get(\"role\") == \"user\":\n            start = idx + 1\n    calls: dict[str, tuple[str, Any]] = {}\n    out: list[tuple[str, dict[str, Any]]] = []\n    for msg in messages[start:]:\n        if not isinstance(msg, dict):\n            continue\n        if msg.get(\"role\") == \"assistant\":\n            for tc in msg.get(\"tool_calls\") or []:\n                fn = tc.get(\"function\") if isinstance(tc, dict) else None\n                if isinstance(fn, dict) and isinstance(tc.get(\"id\"), str):\n                    calls[tc[\"id\"]] = (str(fn.get(\"name\") or \"\"), _arguments(fn.get(\"arguments\")))\n        if msg.get(\"role\") != \"tool\":\n            continue\n        raw = msg.get(\"tool_call_id\")\n        name, args = calls.get(raw, (\"\", None)) if isinstance(raw, str) else (\"\", None)\n        name = msg.get(\"name\") if isinstance(msg.get(\"name\"), str) and msg.get(\"name\") else name\n        data: dict[str, Any] = {\"outcome\": _outcome(msg.get(\"content\"))}\n        if name:\n            data[\"tool_name\"] = name\n        if args is not None:\n            data[\"tool_arguments\"] = args\n        out.append((tool_call_id(raw, name, args), data))\n    return out\n\n\nclass NevermemMemoryProvider(MemoryProvider):\n    def __init__(self) -> None:\n        self._host: Optional[Host] = None\n        self._session = \"\"\n        self._primary = True\n        self._count = 0\n        self._seen: set[str] = set()\n        self._lock = threading.Lock()\n\n    @property\n    def name(self) -> str:\n        return \"nevermem\"\n\n    def is_available(self) -> bool:\n        cfg = load_config(_home())\n        return cfg is not None and runnable(cfg[\"command\"])\n\n    def unavailable_reason(self) -> str:\n        return \"run `nevermem install hermes` to write $HERMES_HOME/nevermem.json\"\n\n    def initialize(self, session_id: str, **kwargs: Any) -> None:\n        home = Path(kwargs[\"hermes_home\"]) if kwargs.get(\"hermes_home\") else _home()\n        cfg = load_config(home)\n        if cfg is None:\n            logger.warning(\"nevermem: no valid %s; run `nevermem install hermes`\", home / CONFIG)\n            return\n        self._session = session_id\n        self._primary = kwargs.get(\"agent_context\", \"primary\") == \"primary\"\n        self._host = Host(cfg, spawn=lambda target, name: spawn_context_thread(target, name=name),\n                          log=logger.warning)\n        self._host.connect()\n\n    def system_prompt_block(self) -> str:\n        return \"\"\n\n    def prefetch(self, query: str, *, session_id: str = \"\") -> str:\n        host = self._host\n        if host is None:\n            return \"\"\n        host.settle(\"unknown\")\n        text, self._count = host.resolve(session_id or self._session, query)\n        return text\n\n    def recall_status(self) -> Optional[RecallStatus]:\n        return RecallStatus(provider_label=\"nevermem\", count=self._count) if self._count else None\n\n    def sync_turn(self, user_content: str, assistant_content: str, *, session_id: str = \"\",\n                  messages: Optional[list[dict[str, Any]]] = None, **kwargs: Any) -> None:\n        host = self._host\n        if host is None:\n            return\n        host.settle(\"dispatched\")\n        if not self._primary:\n            return\n        sid = session_id or self._session\n        host.event(sid, \"message.received\", {\"message_text\": user_content})\n        for call_id, data in tool_events(messages or []):\n            with self._lock:\n                if call_id in self._seen:\n                    continue\n                if len(self._seen) >= MAX_SEEN:\n                    self._seen.clear()\n                self._seen.add(call_id)\n            host.event(sid, \"tool.completed\", data, call_id)\n\n    def on_session_end(self, messages: list[dict[str, Any]]) -> None:\n        if self._host is not None and self._primary:\n            self._host.event(self._session, \"session.ended\", {})\n\n    def on_session_switch(self, new_session_id: str, *, parent_session_id: str = \"\", reset: bool = False,\n                          rewound: bool = False, **kwargs: Any) -> None:\n        self._session = new_session_id\n\n    def get_tool_schemas(self) -> list[dict[str, Any]]:\n        return []\n\n    def get_config_schema(self) -> list[dict[str, Any]]:\n        return []\n\n    def shutdown(self) -> None:\n        host, self._host = self._host, None\n        if host is not None:\n            host.close(5.0)\n\n\ndef register(ctx: Any) -> None:\n    ctx.register_memory_provider(NevermemMemoryProvider())\n"
+        },
+        {
+          "path": "/home/u/hermes-home/plugins/nevermem/host.py",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "from __future__ import annotations\n\nimport hashlib\nimport html\nimport json\nimport math\nimport os\nimport subprocess\nimport threading\nimport time\nimport uuid\nfrom typing import Any, Callable, Optional\n\nVERSION = \"0.1\"\nPRE_INIT_FRAME = 65536\nINIT_TIMEOUT_S = 5.0\nMAX_ID_BYTES = 128\nMAX_STDERR_LINES = 64\nBOUNDARY = \"model.before_request\"\nEVENTS = (\"message.received\", \"tool.completed\", \"session.ended\")\nFIELDS = (\"current_task\", \"message_text\", \"tool_name\", \"tool_arguments\")\nBUDGET = {\"max_tokens\": 2000, \"max_items\": 8, \"max_bytes\": 8192,\n          \"tokenizer\": {\"id\": \"aclp-hermes-estimate\", \"revision\": \"1\"}}\nHOST = {\"name\": \"hermes-nevermem\", \"version\": \"0.1.0\"}\n\nSpawn = Callable[..., threading.Thread]\nLog = Callable[[str], None]\n\n\nclass ProtocolError(Exception):\n    pass\n\n\ndef _thread(target: Callable[[], None], *, name: str) -> threading.Thread:\n    return threading.Thread(target=target, name=name, daemon=True)\n\n\ndef _pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:\n    out: dict[str, Any] = {}\n    for k, v in pairs:\n        if k in out:\n            raise ProtocolError(\"duplicate key\")\n        out[k] = v\n    return out\n\n\ndef _const(_: str) -> Any:\n    raise ProtocolError(\"non-finite number\")\n\n\ndef _float(raw: str) -> float:\n    val = float(raw)\n    if not math.isfinite(val):\n        raise ProtocolError(\"non-finite number\")\n    return val\n\n\ndef is_id(val: Any) -> bool:\n    return isinstance(val, str) and 0 < len(val.encode(\"utf-8\")) <= MAX_ID_BYTES\n\n\ndef _is_count(val: Any) -> bool:\n    return isinstance(val, int) and not isinstance(val, bool) and 0 <= val <= 9007199254740991\n\n\ndef _error_ok(err: Any) -> bool:\n    if not isinstance(err, dict) or not set(err) <= {\"code\", \"message\", \"data\"}:\n        return False\n    if not isinstance(err.get(\"code\"), int) or isinstance(err.get(\"code\"), bool):\n        return False\n    if not isinstance(err.get(\"message\"), str):\n        return False\n    if \"data\" not in err:\n        return True\n    data = err[\"data\"]\n    return isinstance(data, dict) and set(data) == {\"reason\"} and isinstance(data[\"reason\"], str)\n\n\ndef decode(line: bytes) -> dict[str, Any]:\n    try:\n        text = line.decode(\"utf-8\")\n    except UnicodeDecodeError as e:\n        raise ProtocolError(\"invalid utf-8\") from e\n    try:\n        msg = json.loads(text, object_pairs_hook=_pairs, parse_constant=_const, parse_float=_float)\n    except ValueError as e:\n        raise ProtocolError(\"invalid json\") from e\n    if not isinstance(msg, dict) or msg.get(\"jsonrpc\") != \"2.0\":\n        raise ProtocolError(\"invalid envelope\")\n    keys = set(msg)\n    if \"method\" in msg:\n        if not keys <= {\"jsonrpc\", \"id\", \"method\", \"params\"} or not isinstance(msg[\"method\"], str):\n            raise ProtocolError(\"invalid envelope\")\n        if \"id\" in msg and not is_id(msg[\"id\"]):\n            raise ProtocolError(\"invalid envelope\")\n        return msg\n    if keys == {\"jsonrpc\", \"id\", \"result\"} and is_id(msg[\"id\"]):\n        return msg\n    if keys == {\"jsonrpc\", \"id\", \"error\"} and (msg[\"id\"] is None or is_id(msg[\"id\"])) and _error_ok(msg[\"error\"]):\n        return msg\n    raise ProtocolError(\"invalid envelope\")\n\n\ndef encode(msg: dict[str, Any]) -> bytes:\n    return json.dumps(msg, ensure_ascii=False, allow_nan=False, separators=(\",\", \":\")).encode(\"utf-8\") + b\"\\n\"\n\n\nclass Conn:\n    def __init__(self, argv: list[str], env: dict[str, str], *, spawn: Spawn = _thread, log: Log = lambda _: None):\n        self.argv = argv\n        self.env = env\n        self.spawn = spawn\n        self.log = log\n        self.max_in = PRE_INIT_FRAME\n        self.max_out = PRE_INIT_FRAME\n        self.closed = False\n        self.reason = \"\"\n        self.connection_id = \"\"\n        self._lock = threading.Lock()\n        self._wlock = threading.Lock()\n        self._pending: dict[str, list[Any]] = {}\n        self._seq = 0\n        self._proc: Optional[subprocess.Popen[bytes]] = None\n\n    def start(self) -> None:\n        self._proc = subprocess.Popen(self.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,\n                                      stderr=subprocess.PIPE, env=self.env, close_fds=True)\n        self.spawn(self._read, name=\"nevermem-aclp-reader\").start()\n        self.spawn(self._stderr, name=\"nevermem-aclp-stderr\").start()\n\n    def _stderr(self) -> None:\n        proc = self._proc\n        if proc is None or proc.stderr is None:\n            return\n        n = 0\n        for raw in iter(lambda: proc.stderr.readline(4096), b\"\"):\n            n += 1\n            if n <= MAX_STDERR_LINES:\n                self.log(\"nevermem aclp: \" + raw.decode(\"utf-8\", \"replace\").rstrip())\n        proc.stderr.close()\n\n    def _read(self) -> None:\n        proc = self._proc\n        if proc is None or proc.stdout is None:\n            return\n        self._frames(proc.stdout)\n        proc.stdout.close()\n\n    def _frames(self, out: Any) -> None:\n        while True:\n            line = out.readline(self.max_in + 2)\n            if not line:\n                self.close(\"eof\")\n                return\n            if not line.endswith(b\"\\n\"):\n                self.close(\"frame too large\" if len(line) > self.max_in else \"unterminated frame\")\n                return\n            body = line[:-1]\n            if body.endswith(b\"\\r\"):\n                body = body[:-1]\n            if len(body) > self.max_in:\n                self.close(\"frame too large\")\n                return\n            try:\n                msg = decode(body)\n            except ProtocolError as e:\n                self.close(f\"malformed frame: {e}\")\n                return\n            self._dispatch(msg)\n\n    def _dispatch(self, msg: dict[str, Any]) -> None:\n        if \"method\" in msg:\n            if \"id\" in msg:\n                self.write({\"jsonrpc\": \"2.0\", \"id\": msg[\"id\"],\n                            \"error\": {\"code\": -32601, \"message\": \"Method not found\"}})\n            return\n        with self._lock:\n            slot = self._pending.pop(msg[\"id\"], None) if msg[\"id\"] is not None else None\n        if slot is None:\n            return\n        slot[1] = msg\n        slot[0].set()\n\n    def write(self, msg: dict[str, Any]) -> bool:\n        data = encode(msg)\n        if len(data) - 1 > self.max_out:\n            raise ValueError(\"frame too large\")\n        proc = self._proc\n        if self.closed or proc is None or proc.stdin is None:\n            return False\n        with self._wlock:\n            try:\n                proc.stdin.write(data)\n                proc.stdin.flush()\n            except (BrokenPipeError, OSError, ValueError):\n                self.close(\"write failed\")\n                return False\n        return True\n\n    def fits(self, msg: dict[str, Any]) -> bool:\n        return len(encode(msg)) - 1 <= self.max_out\n\n    def send(self, method: str, params: dict[str, Any]) -> Optional[list[Any]]:\n        with self._lock:\n            self._seq += 1\n            rid = f\"h{self._seq}\"\n            slot = [threading.Event(), None, rid]\n            self._pending[rid] = slot\n        if not self.write({\"jsonrpc\": \"2.0\", \"id\": rid, \"method\": method, \"params\": params}):\n            with self._lock:\n                self._pending.pop(rid, None)\n            return None\n        return slot\n\n    def wait(self, slot: list[Any], timeout: float) -> Optional[dict[str, Any]]:\n        slot[0].wait(timeout)\n        with self._lock:\n            if slot[1] is None:\n                self._pending.pop(slot[2], None)\n        return slot[1]\n\n    def notify(self, method: str, params: dict[str, Any]) -> bool:\n        return self.write({\"jsonrpc\": \"2.0\", \"method\": method, \"params\": params})\n\n    def close(self, reason: str) -> None:\n        with self._lock:\n            if self.closed:\n                return\n            self.closed = True\n            self.reason = reason\n            slots = list(self._pending.values())\n            self._pending.clear()\n        if reason not in (\"eof\", \"shutdown\", \"replaced\"):\n            self.log(f\"nevermem aclp: connection closed: {reason}\")\n        for slot in slots:\n            slot[0].set()\n        proc = self._proc\n        if proc is not None and proc.stdin is not None:\n            try:\n                proc.stdin.close()\n            except OSError:\n                pass\n\n    def shutdown(self, grace: float) -> None:\n        self.close(\"shutdown\")\n        proc = self._proc\n        if proc is None:\n            return\n        try:\n            proc.wait(grace)\n        except subprocess.TimeoutExpired:\n            proc.kill()\n            proc.wait()\n\n    def kill(self) -> None:\n        self.close(\"replaced\")\n        proc = self._proc\n        if proc is not None and proc.poll() is None:\n            proc.kill()\n            proc.wait()\n\n\ndef tool_call_id(raw: Any, name: str, args: Any) -> str:\n    if is_id(raw):\n        return raw\n    canon = json.dumps([name, args], sort_keys=True, ensure_ascii=False, separators=(\",\", \":\"), default=str)\n    return hashlib.sha256(canon.encode(\"utf-8\")).hexdigest()[:32]\n\n\ndef render(name: str, contents: list[str]) -> str:\n    if not contents:\n        return \"\"\n    body = \"\\n\\n\".join(c.strip() for c in contents)\n    return f'<aclp-context server=\"{html.escape(name, quote=True)}\">\\n{body}\\n</aclp-context>'\n\n\ndef tokens(text: str) -> int:\n    return math.ceil(len(text) / 4)\n\n\ndef select(name: str, items: list[dict[str, Any]], scope: dict[str, str], budget: dict[str, Any]\n           ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:\n    if len(items) > budget[\"max_items\"]:\n        return [], []\n    size = len(json.dumps(items, ensure_ascii=False, separators=(\",\", \":\")).encode(\"utf-8\"))\n    if size > budget[\"max_bytes\"]:\n        return [], []\n    ids = [it.get(\"id\") if isinstance(it, dict) else None for it in items]\n    dup = {i for i in ids if is_id(i) and ids.count(i) > 1}\n    chosen: list[dict[str, Any]] = []\n    marks: list[dict[str, Any]] = []\n    for idx, it in enumerate(items):\n        ref: dict[str, Any] = {\"id\": it[\"id\"]} if isinstance(it, dict) and is_id(it.get(\"id\")) and it[\"id\"] not in dup \\\n            else {\"response_index\": idx}\n        if not isinstance(it, dict) or not is_id(it.get(\"id\")) or it[\"id\"] in dup or not isinstance(it.get(\"content\"), str):\n            marks.append({**ref, \"status\": \"rejected\", \"reason\": \"invalid\"})\n            continue\n        rel = it.get(\"relevance\")\n        if rel is not None and (not isinstance(rel, (int, float)) or isinstance(rel, bool) or not 0 <= rel <= 1):\n            marks.append({**ref, \"status\": \"rejected\", \"reason\": \"invalid\"})\n            continue\n        sc = it.get(\"scope\")\n        if not isinstance(sc, dict) or sc.get(\"kind\") != scope[\"kind\"] or sc.get(\"id\") != scope[\"id\"]:\n            marks.append({**ref, \"status\": \"rejected\", \"reason\": \"scope\"})\n            continue\n        if tokens(render(name, [c[\"content\"] for c in chosen] + [it[\"content\"]])) > budget[\"max_tokens\"]:\n            marks.append({**ref, \"status\": \"omitted\", \"reason\": \"budget\"})\n            continue\n        chosen.append(it)\n        marks.append({**ref, \"status\": \"selected\"})\n    return chosen, marks\n\n\ndef _validate_init(res: Any, offered: list[str]) -> Optional[dict[str, Any]]:\n    if not isinstance(res, dict) or res.get(\"version\") != VERSION:\n        return None\n    server = res.get(\"server\")\n    profiles = res.get(\"profiles\")\n    limits = res.get(\"limits\")\n    if not isinstance(server, dict) or not is_id(server.get(\"id\")) or not isinstance(server.get(\"name\"), str):\n        return None\n    if not isinstance(profiles, list) or not all(isinstance(p, str) and p in offered for p in profiles):\n        return None\n    if not isinstance(limits, dict):\n        return None\n    frame, inflight = limits.get(\"max_frame_bytes\"), limits.get(\"max_inflight_resolves\")\n    if not (_is_count(frame) and frame > 0 and _is_count(inflight) and inflight > 0):\n        return None\n    return res\n\n\nclass Host:\n    def __init__(self, cfg: dict[str, Any], *, spawn: Spawn = _thread, log: Log = lambda _: None,\n                 limits: Optional[dict[str, int]] = None):\n        self.cfg = cfg\n        self.spawn = spawn\n        self.log = log\n        self.limits = limits or {\"max_frame_bytes\": 1048576, \"max_inflight_resolves\": 4}\n        self.scope = {\"kind\": \"project\", \"id\": cfg[\"namespace\"]}\n        self.grants = {\"events\": list(EVENTS), \"input_fields\": list(FIELDS), \"scopes\": [self.scope]}\n        self.conn: Optional[Conn] = None\n        self.name = \"nevermem\"\n        self.events = False\n        self.inflight = 4\n        self.pending: Optional[dict[str, Any]] = None\n        self._abandoned: dict[str, float] = {}\n        self._seqs: dict[str, int] = {}\n        self._lock = threading.Lock()\n        self._clock = threading.Lock()\n\n    def _env(self) -> dict[str, str]:\n        env = {k: os.environ[k] for k in (\"PATH\", \"HOME\") if k in os.environ}\n        env.update(self.cfg.get(\"env\") or {})\n        return env\n\n    def connect(self) -> bool:\n        with self._clock:\n            return self._connect()\n\n    def _connect(self) -> bool:\n        if self.conn is not None and not self.conn.closed:\n            return True\n        if self.conn is not None:\n            self.conn.kill()\n        conn = Conn([self.cfg[\"command\"], *self.cfg.get(\"args\", [])], self._env(), spawn=self.spawn, log=self.log)\n        self.conn = conn\n        self._abandoned.clear()\n        try:\n            conn.start()\n        except OSError as e:\n            self.log(f\"nevermem aclp: could not start {self.cfg['command']}: {e}\")\n            conn.close(\"spawn failed\")\n            return False\n        profiles = [\"events-v1\"]\n        params = {\n            \"versions\": [VERSION],\n            \"installation_id\": self.cfg[\"installation_id\"],\n            \"connection_id\": uuid.uuid4().hex,\n            \"host\": HOST,\n            \"capabilities\": {\"boundaries\": [BOUNDARY], \"profiles\": profiles, \"residency\": \"append_only\"},\n            \"grants\": self.grants,\n            \"limits\": self.limits,\n        }\n        slot = conn.send(\"initialize\", params)\n        reply = conn.wait(slot, INIT_TIMEOUT_S) if slot else None\n        res = _validate_init(reply.get(\"result\") if reply else None, profiles)\n        if res is None:\n            conn.close(\"initialize failed\")\n            return False\n        conn.connection_id = params[\"connection_id\"]\n        conn.max_in = min(self.limits[\"max_frame_bytes\"], res[\"limits\"][\"max_frame_bytes\"])\n        conn.max_out = conn.max_in\n        self.inflight = min(self.limits[\"max_inflight_resolves\"], res[\"limits\"][\"max_inflight_resolves\"])\n        self.name = res[\"server\"][\"name\"] or res[\"server\"][\"id\"]\n        self.events = \"events-v1\" in res[\"profiles\"]\n        return True\n\n    def _sequence(self, session: str) -> int:\n        prev = self._seqs.get(session, 0)\n        seq = max(prev + 1, time.time_ns() // 1000)\n        self._seqs[session] = seq\n        return seq\n\n    def event(self, session: str, kind: str, data: dict[str, Any], call_id: Optional[str] = None) -> bool:\n        conn = self.conn\n        if conn is None or conn.closed or not self.events or kind not in self.grants[\"events\"] or not is_id(session):\n            return False\n        data = {k: v for k, v in data.items() if k in self.grants[\"input_fields\"] or k == \"outcome\"}\n        cuts: list[dict[str, str]] = []\n        with self._lock:\n            ev: dict[str, Any] = {\"event_id\": uuid.uuid4().hex, \"session_id\": session,\n                                  \"sequence\": self._sequence(session), \"type\": kind}\n        if call_id is not None:\n            ev[\"tool_call_id\"] = call_id\n        msg = {\"jsonrpc\": \"2.0\", \"method\": \"events/notify\",\n               \"params\": {\"connection_id\": conn.connection_id, \"event\": ev}}\n        for field in (\"tool_arguments\", \"message_text\", \"tool_name\", None):\n            ev[\"data\"] = data\n            ev[\"truncations\"] = cuts\n            if conn.fits(msg):\n                return conn.notify(\"events/notify\", msg[\"params\"])\n            if field in data:\n                data = {k: v for k, v in data.items() if k != field}\n                cuts = [*cuts, {\"field\": field, \"reason\": \"byte_limit\"}]\n        return False\n\n    def _busy(self) -> bool:\n        now = time.monotonic()\n        for rid, until in list(self._abandoned.items()):\n            if until <= now:\n                self._abandoned.pop(rid, None)\n        return len(self._abandoned) >= self.inflight\n\n    def resolve(self, session: str, task: str) -> tuple[str, int]:\n        if not is_id(session) or not task.strip():\n            return \"\", 0\n        deadline = time.monotonic() + self.cfg[\"timeout_ms\"] / 1000\n        if not self.connect():\n            return \"\", 0\n        conn = self.conn\n        timeout_ms = int((deadline - time.monotonic()) * 1000)\n        if conn is None or timeout_ms <= 0 or self._busy():\n            return \"\", 0\n        mrid = uuid.uuid4().hex\n        params: dict[str, Any] = {\n            \"connection_id\": conn.connection_id, \"session_id\": session, \"model_request_id\": mrid,\n            \"boundary\": BOUNDARY, \"generation\": 0, \"scope\": self.scope, \"cause_event_ids\": [],\n            \"input\": {\"current_task\": task}, \"truncations\": [], \"budget\": BUDGET, \"timeout_ms\": timeout_ms,\n        }\n        if not conn.fits({\"jsonrpc\": \"2.0\", \"id\": \"h0000000000\", \"method\": \"context/resolve\", \"params\": params}):\n            params[\"input\"] = {}\n            params[\"truncations\"] = [{\"field\": \"current_task\", \"reason\": \"byte_limit\"}]\n        slot = conn.send(\"context/resolve\", params)\n        if slot is None:\n            return \"\", 0\n        rid = slot[2]\n        reply = conn.wait(slot, timeout_ms / 1000)\n        base = {\"connection\": conn, \"session_id\": session, \"model_request_id\": mrid, \"resolve_request_id\": rid}\n        if reply is None:\n            self._abandoned[rid] = time.monotonic() + timeout_ms / 1000\n            self._receipt({**base, \"marks\": []}, \"aborted\")\n            return \"\", 0\n        items = reply.get(\"result\", {}).get(\"items\") if isinstance(reply.get(\"result\"), dict) else None\n        chosen, marks = select(self.name, items, self.scope, BUDGET) if isinstance(items, list) else ([], [])\n        with self._lock:\n            self.pending = {**base, \"marks\": marks}\n        return render(self.name, [c[\"content\"] for c in chosen]), len(chosen)\n\n    def settle(self, outcome: str) -> None:\n        with self._lock:\n            pending, self.pending = self.pending, None\n        if pending is None:\n            return\n        if outcome == \"dispatched\" and not any(m[\"status\"] == \"selected\" for m in pending[\"marks\"]):\n            outcome = \"no_context\"\n        self._receipt(pending, outcome)\n\n    def _receipt(self, pending: dict[str, Any], outcome: str) -> None:\n        conn = pending[\"connection\"]\n        if conn.closed:\n            return\n        status = {\"dispatched\": \"included\", \"unknown\": \"unknown\"}.get(outcome)\n        items = []\n        for m in pending[\"marks\"]:\n            if m[\"status\"] != \"selected\":\n                items.append(m)\n            elif status is not None:\n                items.append({**m, \"status\": status})\n            else:\n                items.append({**m, \"status\": \"omitted\", \"reason\": \"aborted\"})\n        conn.notify(\"context/receipt\", {\n            \"receipt_id\": uuid.uuid4().hex, \"connection_id\": conn.connection_id,\n            \"session_id\": pending[\"session_id\"], \"model_request_id\": pending[\"model_request_id\"],\n            \"resolve_request_id\": pending[\"resolve_request_id\"], \"outcome\": outcome, \"items\": items,\n        })\n\n    def close(self, grace: float = 5.0) -> None:\n        self.settle(\"unknown\")\n        conn, self.conn = self.conn, None\n        if conn is not None:\n            conn.shutdown(grace)\n"
+        },
+        {
+          "path": "/home/u/hermes-home/plugins/nevermem/plugin.yaml",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "name: nevermem\nversion: 0.1.0\nkind: exclusive\ndescription: \"nevermem long-term memory over ACLP (spawns nevermem aclp serve).\"\n"
+        },
+        {
+          "path": "/home/u/hermes-home/nevermem.json",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "{\n  \"installation_id\": \"hermes-f7da767da50b6766cb53cea7c6b69e67\",\n  \"namespace\": \"team\",\n  \"command\": \"/opt/nevermem/bin/nevermem\",\n  \"args\": [\n    \"aclp\",\n    \"serve\"\n  ],\n  \"env\": {},\n  \"timeout_ms\": 6000\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "Hermes loads the provider from /home/u/hermes-home/plugins/nevermem and reads /home/u/hermes-home/nevermem.json.",
+        "The provider runs `nevermem aclp serve` with your privileges; ACLP grants do not sandbox it.",
+        "Activate with: hermes config set memory.provider nevermem, restart Hermes, then confirm with: hermes memory status"
+      ]
+    },
+    {
+      "name": "hermes-default-home",
+      "opts": {
+        "harness": "hermes",
+        "clientId": "nevermem-cli",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\",\n  \"clientId\": \"nevermem-cli\"\n}\n"
+        },
+        {
+          "path": "/home/u/.hermes/plugins/nevermem/__init__.py",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "from __future__ import annotations\n\nimport json\nimport logging\nimport os\nimport shutil\nimport threading\nfrom pathlib import Path\nfrom typing import Any, Optional\n\nfrom agent.memory_provider import MemoryProvider, RecallStatus, spawn_context_thread\n\nfrom .host import Host, is_id, tool_call_id\n\nlogger = logging.getLogger(__name__)\n\nCONFIG = \"nevermem.json\"\nMAX_SEEN = 4096\n\n\ndef _home() -> Path:\n    try:\n        from hermes_constants import get_hermes_home\n\n        return Path(get_hermes_home())\n    except Exception:\n        raw = os.environ.get(\"HERMES_HOME\", \"\").strip()\n        return Path(raw).expanduser() if raw else Path.home() / \".hermes\"\n\n\ndef load_config(home: Path) -> Optional[dict[str, Any]]:\n    try:\n        cfg = json.loads((home / CONFIG).read_text(encoding=\"utf-8\"))\n    except (OSError, ValueError):\n        return None\n    if not isinstance(cfg, dict):\n        return None\n    args, env, timeout = cfg.get(\"args\", []), cfg.get(\"env\", {}), cfg.get(\"timeout_ms\")\n    ok = (\n        is_id(cfg.get(\"installation_id\"))\n        and is_id(cfg.get(\"namespace\"))\n        and isinstance(cfg.get(\"command\"), str) and cfg[\"command\"] != \"\"\n        and isinstance(args, list) and all(isinstance(a, str) for a in args)\n        and isinstance(env, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in env.items())\n        and isinstance(timeout, int) and not isinstance(timeout, bool) and timeout > 0\n    )\n    return cfg if ok else None\n\n\ndef runnable(cmd: str) -> bool:\n    if os.path.isabs(cmd):\n        return os.path.isfile(cmd) and os.access(cmd, os.X_OK)\n    return shutil.which(cmd) is not None\n\n\ndef _outcome(content: Any) -> str:\n    if isinstance(content, str):\n        try:\n            parsed = json.loads(content)\n        except ValueError:\n            return \"success\"\n        if isinstance(parsed, dict) and \"error\" in parsed:\n            return \"failure\"\n    return \"success\"\n\n\ndef _arguments(raw: Any) -> Any:\n    if not isinstance(raw, str):\n        return raw\n    try:\n        return json.loads(raw)\n    except ValueError:\n        return raw\n\n\ndef tool_events(messages: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:\n    start = 0\n    for idx, msg in enumerate(messages):\n        if isinstance(msg, dict) and msg.get(\"role\") == \"user\":\n            start = idx + 1\n    calls: dict[str, tuple[str, Any]] = {}\n    out: list[tuple[str, dict[str, Any]]] = []\n    for msg in messages[start:]:\n        if not isinstance(msg, dict):\n            continue\n        if msg.get(\"role\") == \"assistant\":\n            for tc in msg.get(\"tool_calls\") or []:\n                fn = tc.get(\"function\") if isinstance(tc, dict) else None\n                if isinstance(fn, dict) and isinstance(tc.get(\"id\"), str):\n                    calls[tc[\"id\"]] = (str(fn.get(\"name\") or \"\"), _arguments(fn.get(\"arguments\")))\n        if msg.get(\"role\") != \"tool\":\n            continue\n        raw = msg.get(\"tool_call_id\")\n        name, args = calls.get(raw, (\"\", None)) if isinstance(raw, str) else (\"\", None)\n        name = msg.get(\"name\") if isinstance(msg.get(\"name\"), str) and msg.get(\"name\") else name\n        data: dict[str, Any] = {\"outcome\": _outcome(msg.get(\"content\"))}\n        if name:\n            data[\"tool_name\"] = name\n        if args is not None:\n            data[\"tool_arguments\"] = args\n        out.append((tool_call_id(raw, name, args), data))\n    return out\n\n\nclass NevermemMemoryProvider(MemoryProvider):\n    def __init__(self) -> None:\n        self._host: Optional[Host] = None\n        self._session = \"\"\n        self._primary = True\n        self._count = 0\n        self._seen: set[str] = set()\n        self._lock = threading.Lock()\n\n    @property\n    def name(self) -> str:\n        return \"nevermem\"\n\n    def is_available(self) -> bool:\n        cfg = load_config(_home())\n        return cfg is not None and runnable(cfg[\"command\"])\n\n    def unavailable_reason(self) -> str:\n        return \"run `nevermem install hermes` to write $HERMES_HOME/nevermem.json\"\n\n    def initialize(self, session_id: str, **kwargs: Any) -> None:\n        home = Path(kwargs[\"hermes_home\"]) if kwargs.get(\"hermes_home\") else _home()\n        cfg = load_config(home)\n        if cfg is None:\n            logger.warning(\"nevermem: no valid %s; run `nevermem install hermes`\", home / CONFIG)\n            return\n        self._session = session_id\n        self._primary = kwargs.get(\"agent_context\", \"primary\") == \"primary\"\n        self._host = Host(cfg, spawn=lambda target, name: spawn_context_thread(target, name=name),\n                          log=logger.warning)\n        self._host.connect()\n\n    def system_prompt_block(self) -> str:\n        return \"\"\n\n    def prefetch(self, query: str, *, session_id: str = \"\") -> str:\n        host = self._host\n        if host is None:\n            return \"\"\n        host.settle(\"unknown\")\n        text, self._count = host.resolve(session_id or self._session, query)\n        return text\n\n    def recall_status(self) -> Optional[RecallStatus]:\n        return RecallStatus(provider_label=\"nevermem\", count=self._count) if self._count else None\n\n    def sync_turn(self, user_content: str, assistant_content: str, *, session_id: str = \"\",\n                  messages: Optional[list[dict[str, Any]]] = None, **kwargs: Any) -> None:\n        host = self._host\n        if host is None:\n            return\n        host.settle(\"dispatched\")\n        if not self._primary:\n            return\n        sid = session_id or self._session\n        host.event(sid, \"message.received\", {\"message_text\": user_content})\n        for call_id, data in tool_events(messages or []):\n            with self._lock:\n                if call_id in self._seen:\n                    continue\n                if len(self._seen) >= MAX_SEEN:\n                    self._seen.clear()\n                self._seen.add(call_id)\n            host.event(sid, \"tool.completed\", data, call_id)\n\n    def on_session_end(self, messages: list[dict[str, Any]]) -> None:\n        if self._host is not None and self._primary:\n            self._host.event(self._session, \"session.ended\", {})\n\n    def on_session_switch(self, new_session_id: str, *, parent_session_id: str = \"\", reset: bool = False,\n                          rewound: bool = False, **kwargs: Any) -> None:\n        self._session = new_session_id\n\n    def get_tool_schemas(self) -> list[dict[str, Any]]:\n        return []\n\n    def get_config_schema(self) -> list[dict[str, Any]]:\n        return []\n\n    def shutdown(self) -> None:\n        host, self._host = self._host, None\n        if host is not None:\n            host.close(5.0)\n\n\ndef register(ctx: Any) -> None:\n    ctx.register_memory_provider(NevermemMemoryProvider())\n"
+        },
+        {
+          "path": "/home/u/.hermes/plugins/nevermem/host.py",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "from __future__ import annotations\n\nimport hashlib\nimport html\nimport json\nimport math\nimport os\nimport subprocess\nimport threading\nimport time\nimport uuid\nfrom typing import Any, Callable, Optional\n\nVERSION = \"0.1\"\nPRE_INIT_FRAME = 65536\nINIT_TIMEOUT_S = 5.0\nMAX_ID_BYTES = 128\nMAX_STDERR_LINES = 64\nBOUNDARY = \"model.before_request\"\nEVENTS = (\"message.received\", \"tool.completed\", \"session.ended\")\nFIELDS = (\"current_task\", \"message_text\", \"tool_name\", \"tool_arguments\")\nBUDGET = {\"max_tokens\": 2000, \"max_items\": 8, \"max_bytes\": 8192,\n          \"tokenizer\": {\"id\": \"aclp-hermes-estimate\", \"revision\": \"1\"}}\nHOST = {\"name\": \"hermes-nevermem\", \"version\": \"0.1.0\"}\n\nSpawn = Callable[..., threading.Thread]\nLog = Callable[[str], None]\n\n\nclass ProtocolError(Exception):\n    pass\n\n\ndef _thread(target: Callable[[], None], *, name: str) -> threading.Thread:\n    return threading.Thread(target=target, name=name, daemon=True)\n\n\ndef _pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:\n    out: dict[str, Any] = {}\n    for k, v in pairs:\n        if k in out:\n            raise ProtocolError(\"duplicate key\")\n        out[k] = v\n    return out\n\n\ndef _const(_: str) -> Any:\n    raise ProtocolError(\"non-finite number\")\n\n\ndef _float(raw: str) -> float:\n    val = float(raw)\n    if not math.isfinite(val):\n        raise ProtocolError(\"non-finite number\")\n    return val\n\n\ndef is_id(val: Any) -> bool:\n    return isinstance(val, str) and 0 < len(val.encode(\"utf-8\")) <= MAX_ID_BYTES\n\n\ndef _is_count(val: Any) -> bool:\n    return isinstance(val, int) and not isinstance(val, bool) and 0 <= val <= 9007199254740991\n\n\ndef _error_ok(err: Any) -> bool:\n    if not isinstance(err, dict) or not set(err) <= {\"code\", \"message\", \"data\"}:\n        return False\n    if not isinstance(err.get(\"code\"), int) or isinstance(err.get(\"code\"), bool):\n        return False\n    if not isinstance(err.get(\"message\"), str):\n        return False\n    if \"data\" not in err:\n        return True\n    data = err[\"data\"]\n    return isinstance(data, dict) and set(data) == {\"reason\"} and isinstance(data[\"reason\"], str)\n\n\ndef decode(line: bytes) -> dict[str, Any]:\n    try:\n        text = line.decode(\"utf-8\")\n    except UnicodeDecodeError as e:\n        raise ProtocolError(\"invalid utf-8\") from e\n    try:\n        msg = json.loads(text, object_pairs_hook=_pairs, parse_constant=_const, parse_float=_float)\n    except ValueError as e:\n        raise ProtocolError(\"invalid json\") from e\n    if not isinstance(msg, dict) or msg.get(\"jsonrpc\") != \"2.0\":\n        raise ProtocolError(\"invalid envelope\")\n    keys = set(msg)\n    if \"method\" in msg:\n        if not keys <= {\"jsonrpc\", \"id\", \"method\", \"params\"} or not isinstance(msg[\"method\"], str):\n            raise ProtocolError(\"invalid envelope\")\n        if \"id\" in msg and not is_id(msg[\"id\"]):\n            raise ProtocolError(\"invalid envelope\")\n        return msg\n    if keys == {\"jsonrpc\", \"id\", \"result\"} and is_id(msg[\"id\"]):\n        return msg\n    if keys == {\"jsonrpc\", \"id\", \"error\"} and (msg[\"id\"] is None or is_id(msg[\"id\"])) and _error_ok(msg[\"error\"]):\n        return msg\n    raise ProtocolError(\"invalid envelope\")\n\n\ndef encode(msg: dict[str, Any]) -> bytes:\n    return json.dumps(msg, ensure_ascii=False, allow_nan=False, separators=(\",\", \":\")).encode(\"utf-8\") + b\"\\n\"\n\n\nclass Conn:\n    def __init__(self, argv: list[str], env: dict[str, str], *, spawn: Spawn = _thread, log: Log = lambda _: None):\n        self.argv = argv\n        self.env = env\n        self.spawn = spawn\n        self.log = log\n        self.max_in = PRE_INIT_FRAME\n        self.max_out = PRE_INIT_FRAME\n        self.closed = False\n        self.reason = \"\"\n        self.connection_id = \"\"\n        self._lock = threading.Lock()\n        self._wlock = threading.Lock()\n        self._pending: dict[str, list[Any]] = {}\n        self._seq = 0\n        self._proc: Optional[subprocess.Popen[bytes]] = None\n\n    def start(self) -> None:\n        self._proc = subprocess.Popen(self.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,\n                                      stderr=subprocess.PIPE, env=self.env, close_fds=True)\n        self.spawn(self._read, name=\"nevermem-aclp-reader\").start()\n        self.spawn(self._stderr, name=\"nevermem-aclp-stderr\").start()\n\n    def _stderr(self) -> None:\n        proc = self._proc\n        if proc is None or proc.stderr is None:\n            return\n        n = 0\n        for raw in iter(lambda: proc.stderr.readline(4096), b\"\"):\n            n += 1\n            if n <= MAX_STDERR_LINES:\n                self.log(\"nevermem aclp: \" + raw.decode(\"utf-8\", \"replace\").rstrip())\n        proc.stderr.close()\n\n    def _read(self) -> None:\n        proc = self._proc\n        if proc is None or proc.stdout is None:\n            return\n        self._frames(proc.stdout)\n        proc.stdout.close()\n\n    def _frames(self, out: Any) -> None:\n        while True:\n            line = out.readline(self.max_in + 2)\n            if not line:\n                self.close(\"eof\")\n                return\n            if not line.endswith(b\"\\n\"):\n                self.close(\"frame too large\" if len(line) > self.max_in else \"unterminated frame\")\n                return\n            body = line[:-1]\n            if body.endswith(b\"\\r\"):\n                body = body[:-1]\n            if len(body) > self.max_in:\n                self.close(\"frame too large\")\n                return\n            try:\n                msg = decode(body)\n            except ProtocolError as e:\n                self.close(f\"malformed frame: {e}\")\n                return\n            self._dispatch(msg)\n\n    def _dispatch(self, msg: dict[str, Any]) -> None:\n        if \"method\" in msg:\n            if \"id\" in msg:\n                self.write({\"jsonrpc\": \"2.0\", \"id\": msg[\"id\"],\n                            \"error\": {\"code\": -32601, \"message\": \"Method not found\"}})\n            return\n        with self._lock:\n            slot = self._pending.pop(msg[\"id\"], None) if msg[\"id\"] is not None else None\n        if slot is None:\n            return\n        slot[1] = msg\n        slot[0].set()\n\n    def write(self, msg: dict[str, Any]) -> bool:\n        data = encode(msg)\n        if len(data) - 1 > self.max_out:\n            raise ValueError(\"frame too large\")\n        proc = self._proc\n        if self.closed or proc is None or proc.stdin is None:\n            return False\n        with self._wlock:\n            try:\n                proc.stdin.write(data)\n                proc.stdin.flush()\n            except (BrokenPipeError, OSError, ValueError):\n                self.close(\"write failed\")\n                return False\n        return True\n\n    def fits(self, msg: dict[str, Any]) -> bool:\n        return len(encode(msg)) - 1 <= self.max_out\n\n    def send(self, method: str, params: dict[str, Any]) -> Optional[list[Any]]:\n        with self._lock:\n            self._seq += 1\n            rid = f\"h{self._seq}\"\n            slot = [threading.Event(), None, rid]\n            self._pending[rid] = slot\n        if not self.write({\"jsonrpc\": \"2.0\", \"id\": rid, \"method\": method, \"params\": params}):\n            with self._lock:\n                self._pending.pop(rid, None)\n            return None\n        return slot\n\n    def wait(self, slot: list[Any], timeout: float) -> Optional[dict[str, Any]]:\n        slot[0].wait(timeout)\n        with self._lock:\n            if slot[1] is None:\n                self._pending.pop(slot[2], None)\n        return slot[1]\n\n    def notify(self, method: str, params: dict[str, Any]) -> bool:\n        return self.write({\"jsonrpc\": \"2.0\", \"method\": method, \"params\": params})\n\n    def close(self, reason: str) -> None:\n        with self._lock:\n            if self.closed:\n                return\n            self.closed = True\n            self.reason = reason\n            slots = list(self._pending.values())\n            self._pending.clear()\n        if reason not in (\"eof\", \"shutdown\", \"replaced\"):\n            self.log(f\"nevermem aclp: connection closed: {reason}\")\n        for slot in slots:\n            slot[0].set()\n        proc = self._proc\n        if proc is not None and proc.stdin is not None:\n            try:\n                proc.stdin.close()\n            except OSError:\n                pass\n\n    def shutdown(self, grace: float) -> None:\n        self.close(\"shutdown\")\n        proc = self._proc\n        if proc is None:\n            return\n        try:\n            proc.wait(grace)\n        except subprocess.TimeoutExpired:\n            proc.kill()\n            proc.wait()\n\n    def kill(self) -> None:\n        self.close(\"replaced\")\n        proc = self._proc\n        if proc is not None and proc.poll() is None:\n            proc.kill()\n            proc.wait()\n\n\ndef tool_call_id(raw: Any, name: str, args: Any) -> str:\n    if is_id(raw):\n        return raw\n    canon = json.dumps([name, args], sort_keys=True, ensure_ascii=False, separators=(\",\", \":\"), default=str)\n    return hashlib.sha256(canon.encode(\"utf-8\")).hexdigest()[:32]\n\n\ndef render(name: str, contents: list[str]) -> str:\n    if not contents:\n        return \"\"\n    body = \"\\n\\n\".join(c.strip() for c in contents)\n    return f'<aclp-context server=\"{html.escape(name, quote=True)}\">\\n{body}\\n</aclp-context>'\n\n\ndef tokens(text: str) -> int:\n    return math.ceil(len(text) / 4)\n\n\ndef select(name: str, items: list[dict[str, Any]], scope: dict[str, str], budget: dict[str, Any]\n           ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:\n    if len(items) > budget[\"max_items\"]:\n        return [], []\n    size = len(json.dumps(items, ensure_ascii=False, separators=(\",\", \":\")).encode(\"utf-8\"))\n    if size > budget[\"max_bytes\"]:\n        return [], []\n    ids = [it.get(\"id\") if isinstance(it, dict) else None for it in items]\n    dup = {i for i in ids if is_id(i) and ids.count(i) > 1}\n    chosen: list[dict[str, Any]] = []\n    marks: list[dict[str, Any]] = []\n    for idx, it in enumerate(items):\n        ref: dict[str, Any] = {\"id\": it[\"id\"]} if isinstance(it, dict) and is_id(it.get(\"id\")) and it[\"id\"] not in dup \\\n            else {\"response_index\": idx}\n        if not isinstance(it, dict) or not is_id(it.get(\"id\")) or it[\"id\"] in dup or not isinstance(it.get(\"content\"), str):\n            marks.append({**ref, \"status\": \"rejected\", \"reason\": \"invalid\"})\n            continue\n        rel = it.get(\"relevance\")\n        if rel is not None and (not isinstance(rel, (int, float)) or isinstance(rel, bool) or not 0 <= rel <= 1):\n            marks.append({**ref, \"status\": \"rejected\", \"reason\": \"invalid\"})\n            continue\n        sc = it.get(\"scope\")\n        if not isinstance(sc, dict) or sc.get(\"kind\") != scope[\"kind\"] or sc.get(\"id\") != scope[\"id\"]:\n            marks.append({**ref, \"status\": \"rejected\", \"reason\": \"scope\"})\n            continue\n        if tokens(render(name, [c[\"content\"] for c in chosen] + [it[\"content\"]])) > budget[\"max_tokens\"]:\n            marks.append({**ref, \"status\": \"omitted\", \"reason\": \"budget\"})\n            continue\n        chosen.append(it)\n        marks.append({**ref, \"status\": \"selected\"})\n    return chosen, marks\n\n\ndef _validate_init(res: Any, offered: list[str]) -> Optional[dict[str, Any]]:\n    if not isinstance(res, dict) or res.get(\"version\") != VERSION:\n        return None\n    server = res.get(\"server\")\n    profiles = res.get(\"profiles\")\n    limits = res.get(\"limits\")\n    if not isinstance(server, dict) or not is_id(server.get(\"id\")) or not isinstance(server.get(\"name\"), str):\n        return None\n    if not isinstance(profiles, list) or not all(isinstance(p, str) and p in offered for p in profiles):\n        return None\n    if not isinstance(limits, dict):\n        return None\n    frame, inflight = limits.get(\"max_frame_bytes\"), limits.get(\"max_inflight_resolves\")\n    if not (_is_count(frame) and frame > 0 and _is_count(inflight) and inflight > 0):\n        return None\n    return res\n\n\nclass Host:\n    def __init__(self, cfg: dict[str, Any], *, spawn: Spawn = _thread, log: Log = lambda _: None,\n                 limits: Optional[dict[str, int]] = None):\n        self.cfg = cfg\n        self.spawn = spawn\n        self.log = log\n        self.limits = limits or {\"max_frame_bytes\": 1048576, \"max_inflight_resolves\": 4}\n        self.scope = {\"kind\": \"project\", \"id\": cfg[\"namespace\"]}\n        self.grants = {\"events\": list(EVENTS), \"input_fields\": list(FIELDS), \"scopes\": [self.scope]}\n        self.conn: Optional[Conn] = None\n        self.name = \"nevermem\"\n        self.events = False\n        self.inflight = 4\n        self.pending: Optional[dict[str, Any]] = None\n        self._abandoned: dict[str, float] = {}\n        self._seqs: dict[str, int] = {}\n        self._lock = threading.Lock()\n        self._clock = threading.Lock()\n\n    def _env(self) -> dict[str, str]:\n        env = {k: os.environ[k] for k in (\"PATH\", \"HOME\") if k in os.environ}\n        env.update(self.cfg.get(\"env\") or {})\n        return env\n\n    def connect(self) -> bool:\n        with self._clock:\n            return self._connect()\n\n    def _connect(self) -> bool:\n        if self.conn is not None and not self.conn.closed:\n            return True\n        if self.conn is not None:\n            self.conn.kill()\n        conn = Conn([self.cfg[\"command\"], *self.cfg.get(\"args\", [])], self._env(), spawn=self.spawn, log=self.log)\n        self.conn = conn\n        self._abandoned.clear()\n        try:\n            conn.start()\n        except OSError as e:\n            self.log(f\"nevermem aclp: could not start {self.cfg['command']}: {e}\")\n            conn.close(\"spawn failed\")\n            return False\n        profiles = [\"events-v1\"]\n        params = {\n            \"versions\": [VERSION],\n            \"installation_id\": self.cfg[\"installation_id\"],\n            \"connection_id\": uuid.uuid4().hex,\n            \"host\": HOST,\n            \"capabilities\": {\"boundaries\": [BOUNDARY], \"profiles\": profiles, \"residency\": \"append_only\"},\n            \"grants\": self.grants,\n            \"limits\": self.limits,\n        }\n        slot = conn.send(\"initialize\", params)\n        reply = conn.wait(slot, INIT_TIMEOUT_S) if slot else None\n        res = _validate_init(reply.get(\"result\") if reply else None, profiles)\n        if res is None:\n            conn.close(\"initialize failed\")\n            return False\n        conn.connection_id = params[\"connection_id\"]\n        conn.max_in = min(self.limits[\"max_frame_bytes\"], res[\"limits\"][\"max_frame_bytes\"])\n        conn.max_out = conn.max_in\n        self.inflight = min(self.limits[\"max_inflight_resolves\"], res[\"limits\"][\"max_inflight_resolves\"])\n        self.name = res[\"server\"][\"name\"] or res[\"server\"][\"id\"]\n        self.events = \"events-v1\" in res[\"profiles\"]\n        return True\n\n    def _sequence(self, session: str) -> int:\n        prev = self._seqs.get(session, 0)\n        seq = max(prev + 1, time.time_ns() // 1000)\n        self._seqs[session] = seq\n        return seq\n\n    def event(self, session: str, kind: str, data: dict[str, Any], call_id: Optional[str] = None) -> bool:\n        conn = self.conn\n        if conn is None or conn.closed or not self.events or kind not in self.grants[\"events\"] or not is_id(session):\n            return False\n        data = {k: v for k, v in data.items() if k in self.grants[\"input_fields\"] or k == \"outcome\"}\n        cuts: list[dict[str, str]] = []\n        with self._lock:\n            ev: dict[str, Any] = {\"event_id\": uuid.uuid4().hex, \"session_id\": session,\n                                  \"sequence\": self._sequence(session), \"type\": kind}\n        if call_id is not None:\n            ev[\"tool_call_id\"] = call_id\n        msg = {\"jsonrpc\": \"2.0\", \"method\": \"events/notify\",\n               \"params\": {\"connection_id\": conn.connection_id, \"event\": ev}}\n        for field in (\"tool_arguments\", \"message_text\", \"tool_name\", None):\n            ev[\"data\"] = data\n            ev[\"truncations\"] = cuts\n            if conn.fits(msg):\n                return conn.notify(\"events/notify\", msg[\"params\"])\n            if field in data:\n                data = {k: v for k, v in data.items() if k != field}\n                cuts = [*cuts, {\"field\": field, \"reason\": \"byte_limit\"}]\n        return False\n\n    def _busy(self) -> bool:\n        now = time.monotonic()\n        for rid, until in list(self._abandoned.items()):\n            if until <= now:\n                self._abandoned.pop(rid, None)\n        return len(self._abandoned) >= self.inflight\n\n    def resolve(self, session: str, task: str) -> tuple[str, int]:\n        if not is_id(session) or not task.strip():\n            return \"\", 0\n        deadline = time.monotonic() + self.cfg[\"timeout_ms\"] / 1000\n        if not self.connect():\n            return \"\", 0\n        conn = self.conn\n        timeout_ms = int((deadline - time.monotonic()) * 1000)\n        if conn is None or timeout_ms <= 0 or self._busy():\n            return \"\", 0\n        mrid = uuid.uuid4().hex\n        params: dict[str, Any] = {\n            \"connection_id\": conn.connection_id, \"session_id\": session, \"model_request_id\": mrid,\n            \"boundary\": BOUNDARY, \"generation\": 0, \"scope\": self.scope, \"cause_event_ids\": [],\n            \"input\": {\"current_task\": task}, \"truncations\": [], \"budget\": BUDGET, \"timeout_ms\": timeout_ms,\n        }\n        if not conn.fits({\"jsonrpc\": \"2.0\", \"id\": \"h0000000000\", \"method\": \"context/resolve\", \"params\": params}):\n            params[\"input\"] = {}\n            params[\"truncations\"] = [{\"field\": \"current_task\", \"reason\": \"byte_limit\"}]\n        slot = conn.send(\"context/resolve\", params)\n        if slot is None:\n            return \"\", 0\n        rid = slot[2]\n        reply = conn.wait(slot, timeout_ms / 1000)\n        base = {\"connection\": conn, \"session_id\": session, \"model_request_id\": mrid, \"resolve_request_id\": rid}\n        if reply is None:\n            self._abandoned[rid] = time.monotonic() + timeout_ms / 1000\n            self._receipt({**base, \"marks\": []}, \"aborted\")\n            return \"\", 0\n        items = reply.get(\"result\", {}).get(\"items\") if isinstance(reply.get(\"result\"), dict) else None\n        chosen, marks = select(self.name, items, self.scope, BUDGET) if isinstance(items, list) else ([], [])\n        with self._lock:\n            self.pending = {**base, \"marks\": marks}\n        return render(self.name, [c[\"content\"] for c in chosen]), len(chosen)\n\n    def settle(self, outcome: str) -> None:\n        with self._lock:\n            pending, self.pending = self.pending, None\n        if pending is None:\n            return\n        if outcome == \"dispatched\" and not any(m[\"status\"] == \"selected\" for m in pending[\"marks\"]):\n            outcome = \"no_context\"\n        self._receipt(pending, outcome)\n\n    def _receipt(self, pending: dict[str, Any], outcome: str) -> None:\n        conn = pending[\"connection\"]\n        if conn.closed:\n            return\n        status = {\"dispatched\": \"included\", \"unknown\": \"unknown\"}.get(outcome)\n        items = []\n        for m in pending[\"marks\"]:\n            if m[\"status\"] != \"selected\":\n                items.append(m)\n            elif status is not None:\n                items.append({**m, \"status\": status})\n            else:\n                items.append({**m, \"status\": \"omitted\", \"reason\": \"aborted\"})\n        conn.notify(\"context/receipt\", {\n            \"receipt_id\": uuid.uuid4().hex, \"connection_id\": conn.connection_id,\n            \"session_id\": pending[\"session_id\"], \"model_request_id\": pending[\"model_request_id\"],\n            \"resolve_request_id\": pending[\"resolve_request_id\"], \"outcome\": outcome, \"items\": items,\n        })\n\n    def close(self, grace: float = 5.0) -> None:\n        self.settle(\"unknown\")\n        conn, self.conn = self.conn, None\n        if conn is not None:\n            conn.shutdown(grace)\n"
+        },
+        {
+          "path": "/home/u/.hermes/plugins/nevermem/plugin.yaml",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "name: nevermem\nversion: 0.1.0\nkind: exclusive\ndescription: \"nevermem long-term memory over ACLP (spawns nevermem aclp serve).\"\n"
+        },
+        {
+          "path": "/home/u/.hermes/nevermem.json",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "{\n  \"installation_id\": \"hermes-f992e55af8a793fd0ec6c907e8a2ee42\",\n  \"namespace\": \"team\",\n  \"command\": \"/opt/nevermem/bin/nevermem\",\n  \"args\": [\n    \"aclp\",\n    \"serve\"\n  ],\n  \"env\": {},\n  \"timeout_ms\": 6000\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "Hermes loads the provider from /home/u/.hermes/plugins/nevermem and reads /home/u/.hermes/nevermem.json.",
+        "The provider runs `nevermem aclp serve` with your privileges; ACLP grants do not sandbox it.",
+        "Activate with: hermes config set memory.provider nevermem, restart Hermes, then confirm with: hermes memory status"
+      ]
+    },
+    {
+      "name": "hermes-settings-file",
+      "opts": {
+        "harness": "hermes",
+        "settingsFile": "/home/u/hermes-harness.json",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/hermes-harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/.hermes/plugins/nevermem/__init__.py",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "from __future__ import annotations\n\nimport json\nimport logging\nimport os\nimport shutil\nimport threading\nfrom pathlib import Path\nfrom typing import Any, Optional\n\nfrom agent.memory_provider import MemoryProvider, RecallStatus, spawn_context_thread\n\nfrom .host import Host, is_id, tool_call_id\n\nlogger = logging.getLogger(__name__)\n\nCONFIG = \"nevermem.json\"\nMAX_SEEN = 4096\n\n\ndef _home() -> Path:\n    try:\n        from hermes_constants import get_hermes_home\n\n        return Path(get_hermes_home())\n    except Exception:\n        raw = os.environ.get(\"HERMES_HOME\", \"\").strip()\n        return Path(raw).expanduser() if raw else Path.home() / \".hermes\"\n\n\ndef load_config(home: Path) -> Optional[dict[str, Any]]:\n    try:\n        cfg = json.loads((home / CONFIG).read_text(encoding=\"utf-8\"))\n    except (OSError, ValueError):\n        return None\n    if not isinstance(cfg, dict):\n        return None\n    args, env, timeout = cfg.get(\"args\", []), cfg.get(\"env\", {}), cfg.get(\"timeout_ms\")\n    ok = (\n        is_id(cfg.get(\"installation_id\"))\n        and is_id(cfg.get(\"namespace\"))\n        and isinstance(cfg.get(\"command\"), str) and cfg[\"command\"] != \"\"\n        and isinstance(args, list) and all(isinstance(a, str) for a in args)\n        and isinstance(env, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in env.items())\n        and isinstance(timeout, int) and not isinstance(timeout, bool) and timeout > 0\n    )\n    return cfg if ok else None\n\n\ndef runnable(cmd: str) -> bool:\n    if os.path.isabs(cmd):\n        return os.path.isfile(cmd) and os.access(cmd, os.X_OK)\n    return shutil.which(cmd) is not None\n\n\ndef _outcome(content: Any) -> str:\n    if isinstance(content, str):\n        try:\n            parsed = json.loads(content)\n        except ValueError:\n            return \"success\"\n        if isinstance(parsed, dict) and \"error\" in parsed:\n            return \"failure\"\n    return \"success\"\n\n\ndef _arguments(raw: Any) -> Any:\n    if not isinstance(raw, str):\n        return raw\n    try:\n        return json.loads(raw)\n    except ValueError:\n        return raw\n\n\ndef tool_events(messages: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:\n    start = 0\n    for idx, msg in enumerate(messages):\n        if isinstance(msg, dict) and msg.get(\"role\") == \"user\":\n            start = idx + 1\n    calls: dict[str, tuple[str, Any]] = {}\n    out: list[tuple[str, dict[str, Any]]] = []\n    for msg in messages[start:]:\n        if not isinstance(msg, dict):\n            continue\n        if msg.get(\"role\") == \"assistant\":\n            for tc in msg.get(\"tool_calls\") or []:\n                fn = tc.get(\"function\") if isinstance(tc, dict) else None\n                if isinstance(fn, dict) and isinstance(tc.get(\"id\"), str):\n                    calls[tc[\"id\"]] = (str(fn.get(\"name\") or \"\"), _arguments(fn.get(\"arguments\")))\n        if msg.get(\"role\") != \"tool\":\n            continue\n        raw = msg.get(\"tool_call_id\")\n        name, args = calls.get(raw, (\"\", None)) if isinstance(raw, str) else (\"\", None)\n        name = msg.get(\"name\") if isinstance(msg.get(\"name\"), str) and msg.get(\"name\") else name\n        data: dict[str, Any] = {\"outcome\": _outcome(msg.get(\"content\"))}\n        if name:\n            data[\"tool_name\"] = name\n        if args is not None:\n            data[\"tool_arguments\"] = args\n        out.append((tool_call_id(raw, name, args), data))\n    return out\n\n\nclass NevermemMemoryProvider(MemoryProvider):\n    def __init__(self) -> None:\n        self._host: Optional[Host] = None\n        self._session = \"\"\n        self._primary = True\n        self._count = 0\n        self._seen: set[str] = set()\n        self._lock = threading.Lock()\n\n    @property\n    def name(self) -> str:\n        return \"nevermem\"\n\n    def is_available(self) -> bool:\n        cfg = load_config(_home())\n        return cfg is not None and runnable(cfg[\"command\"])\n\n    def unavailable_reason(self) -> str:\n        return \"run `nevermem install hermes` to write $HERMES_HOME/nevermem.json\"\n\n    def initialize(self, session_id: str, **kwargs: Any) -> None:\n        home = Path(kwargs[\"hermes_home\"]) if kwargs.get(\"hermes_home\") else _home()\n        cfg = load_config(home)\n        if cfg is None:\n            logger.warning(\"nevermem: no valid %s; run `nevermem install hermes`\", home / CONFIG)\n            return\n        self._session = session_id\n        self._primary = kwargs.get(\"agent_context\", \"primary\") == \"primary\"\n        self._host = Host(cfg, spawn=lambda target, name: spawn_context_thread(target, name=name),\n                          log=logger.warning)\n        self._host.connect()\n\n    def system_prompt_block(self) -> str:\n        return \"\"\n\n    def prefetch(self, query: str, *, session_id: str = \"\") -> str:\n        host = self._host\n        if host is None:\n            return \"\"\n        host.settle(\"unknown\")\n        text, self._count = host.resolve(session_id or self._session, query)\n        return text\n\n    def recall_status(self) -> Optional[RecallStatus]:\n        return RecallStatus(provider_label=\"nevermem\", count=self._count) if self._count else None\n\n    def sync_turn(self, user_content: str, assistant_content: str, *, session_id: str = \"\",\n                  messages: Optional[list[dict[str, Any]]] = None, **kwargs: Any) -> None:\n        host = self._host\n        if host is None:\n            return\n        host.settle(\"dispatched\")\n        if not self._primary:\n            return\n        sid = session_id or self._session\n        host.event(sid, \"message.received\", {\"message_text\": user_content})\n        for call_id, data in tool_events(messages or []):\n            with self._lock:\n                if call_id in self._seen:\n                    continue\n                if len(self._seen) >= MAX_SEEN:\n                    self._seen.clear()\n                self._seen.add(call_id)\n            host.event(sid, \"tool.completed\", data, call_id)\n\n    def on_session_end(self, messages: list[dict[str, Any]]) -> None:\n        if self._host is not None and self._primary:\n            self._host.event(self._session, \"session.ended\", {})\n\n    def on_session_switch(self, new_session_id: str, *, parent_session_id: str = \"\", reset: bool = False,\n                          rewound: bool = False, **kwargs: Any) -> None:\n        self._session = new_session_id\n\n    def get_tool_schemas(self) -> list[dict[str, Any]]:\n        return []\n\n    def get_config_schema(self) -> list[dict[str, Any]]:\n        return []\n\n    def shutdown(self) -> None:\n        host, self._host = self._host, None\n        if host is not None:\n            host.close(5.0)\n\n\ndef register(ctx: Any) -> None:\n    ctx.register_memory_provider(NevermemMemoryProvider())\n"
+        },
+        {
+          "path": "/home/u/.hermes/plugins/nevermem/host.py",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "from __future__ import annotations\n\nimport hashlib\nimport html\nimport json\nimport math\nimport os\nimport subprocess\nimport threading\nimport time\nimport uuid\nfrom typing import Any, Callable, Optional\n\nVERSION = \"0.1\"\nPRE_INIT_FRAME = 65536\nINIT_TIMEOUT_S = 5.0\nMAX_ID_BYTES = 128\nMAX_STDERR_LINES = 64\nBOUNDARY = \"model.before_request\"\nEVENTS = (\"message.received\", \"tool.completed\", \"session.ended\")\nFIELDS = (\"current_task\", \"message_text\", \"tool_name\", \"tool_arguments\")\nBUDGET = {\"max_tokens\": 2000, \"max_items\": 8, \"max_bytes\": 8192,\n          \"tokenizer\": {\"id\": \"aclp-hermes-estimate\", \"revision\": \"1\"}}\nHOST = {\"name\": \"hermes-nevermem\", \"version\": \"0.1.0\"}\n\nSpawn = Callable[..., threading.Thread]\nLog = Callable[[str], None]\n\n\nclass ProtocolError(Exception):\n    pass\n\n\ndef _thread(target: Callable[[], None], *, name: str) -> threading.Thread:\n    return threading.Thread(target=target, name=name, daemon=True)\n\n\ndef _pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:\n    out: dict[str, Any] = {}\n    for k, v in pairs:\n        if k in out:\n            raise ProtocolError(\"duplicate key\")\n        out[k] = v\n    return out\n\n\ndef _const(_: str) -> Any:\n    raise ProtocolError(\"non-finite number\")\n\n\ndef _float(raw: str) -> float:\n    val = float(raw)\n    if not math.isfinite(val):\n        raise ProtocolError(\"non-finite number\")\n    return val\n\n\ndef is_id(val: Any) -> bool:\n    return isinstance(val, str) and 0 < len(val.encode(\"utf-8\")) <= MAX_ID_BYTES\n\n\ndef _is_count(val: Any) -> bool:\n    return isinstance(val, int) and not isinstance(val, bool) and 0 <= val <= 9007199254740991\n\n\ndef _error_ok(err: Any) -> bool:\n    if not isinstance(err, dict) or not set(err) <= {\"code\", \"message\", \"data\"}:\n        return False\n    if not isinstance(err.get(\"code\"), int) or isinstance(err.get(\"code\"), bool):\n        return False\n    if not isinstance(err.get(\"message\"), str):\n        return False\n    if \"data\" not in err:\n        return True\n    data = err[\"data\"]\n    return isinstance(data, dict) and set(data) == {\"reason\"} and isinstance(data[\"reason\"], str)\n\n\ndef decode(line: bytes) -> dict[str, Any]:\n    try:\n        text = line.decode(\"utf-8\")\n    except UnicodeDecodeError as e:\n        raise ProtocolError(\"invalid utf-8\") from e\n    try:\n        msg = json.loads(text, object_pairs_hook=_pairs, parse_constant=_const, parse_float=_float)\n    except ValueError as e:\n        raise ProtocolError(\"invalid json\") from e\n    if not isinstance(msg, dict) or msg.get(\"jsonrpc\") != \"2.0\":\n        raise ProtocolError(\"invalid envelope\")\n    keys = set(msg)\n    if \"method\" in msg:\n        if not keys <= {\"jsonrpc\", \"id\", \"method\", \"params\"} or not isinstance(msg[\"method\"], str):\n            raise ProtocolError(\"invalid envelope\")\n        if \"id\" in msg and not is_id(msg[\"id\"]):\n            raise ProtocolError(\"invalid envelope\")\n        return msg\n    if keys == {\"jsonrpc\", \"id\", \"result\"} and is_id(msg[\"id\"]):\n        return msg\n    if keys == {\"jsonrpc\", \"id\", \"error\"} and (msg[\"id\"] is None or is_id(msg[\"id\"])) and _error_ok(msg[\"error\"]):\n        return msg\n    raise ProtocolError(\"invalid envelope\")\n\n\ndef encode(msg: dict[str, Any]) -> bytes:\n    return json.dumps(msg, ensure_ascii=False, allow_nan=False, separators=(\",\", \":\")).encode(\"utf-8\") + b\"\\n\"\n\n\nclass Conn:\n    def __init__(self, argv: list[str], env: dict[str, str], *, spawn: Spawn = _thread, log: Log = lambda _: None):\n        self.argv = argv\n        self.env = env\n        self.spawn = spawn\n        self.log = log\n        self.max_in = PRE_INIT_FRAME\n        self.max_out = PRE_INIT_FRAME\n        self.closed = False\n        self.reason = \"\"\n        self.connection_id = \"\"\n        self._lock = threading.Lock()\n        self._wlock = threading.Lock()\n        self._pending: dict[str, list[Any]] = {}\n        self._seq = 0\n        self._proc: Optional[subprocess.Popen[bytes]] = None\n\n    def start(self) -> None:\n        self._proc = subprocess.Popen(self.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,\n                                      stderr=subprocess.PIPE, env=self.env, close_fds=True)\n        self.spawn(self._read, name=\"nevermem-aclp-reader\").start()\n        self.spawn(self._stderr, name=\"nevermem-aclp-stderr\").start()\n\n    def _stderr(self) -> None:\n        proc = self._proc\n        if proc is None or proc.stderr is None:\n            return\n        n = 0\n        for raw in iter(lambda: proc.stderr.readline(4096), b\"\"):\n            n += 1\n            if n <= MAX_STDERR_LINES:\n                self.log(\"nevermem aclp: \" + raw.decode(\"utf-8\", \"replace\").rstrip())\n        proc.stderr.close()\n\n    def _read(self) -> None:\n        proc = self._proc\n        if proc is None or proc.stdout is None:\n            return\n        self._frames(proc.stdout)\n        proc.stdout.close()\n\n    def _frames(self, out: Any) -> None:\n        while True:\n            line = out.readline(self.max_in + 2)\n            if not line:\n                self.close(\"eof\")\n                return\n            if not line.endswith(b\"\\n\"):\n                self.close(\"frame too large\" if len(line) > self.max_in else \"unterminated frame\")\n                return\n            body = line[:-1]\n            if body.endswith(b\"\\r\"):\n                body = body[:-1]\n            if len(body) > self.max_in:\n                self.close(\"frame too large\")\n                return\n            try:\n                msg = decode(body)\n            except ProtocolError as e:\n                self.close(f\"malformed frame: {e}\")\n                return\n            self._dispatch(msg)\n\n    def _dispatch(self, msg: dict[str, Any]) -> None:\n        if \"method\" in msg:\n            if \"id\" in msg:\n                self.write({\"jsonrpc\": \"2.0\", \"id\": msg[\"id\"],\n                            \"error\": {\"code\": -32601, \"message\": \"Method not found\"}})\n            return\n        with self._lock:\n            slot = self._pending.pop(msg[\"id\"], None) if msg[\"id\"] is not None else None\n        if slot is None:\n            return\n        slot[1] = msg\n        slot[0].set()\n\n    def write(self, msg: dict[str, Any]) -> bool:\n        data = encode(msg)\n        if len(data) - 1 > self.max_out:\n            raise ValueError(\"frame too large\")\n        proc = self._proc\n        if self.closed or proc is None or proc.stdin is None:\n            return False\n        with self._wlock:\n            try:\n                proc.stdin.write(data)\n                proc.stdin.flush()\n            except (BrokenPipeError, OSError, ValueError):\n                self.close(\"write failed\")\n                return False\n        return True\n\n    def fits(self, msg: dict[str, Any]) -> bool:\n        return len(encode(msg)) - 1 <= self.max_out\n\n    def send(self, method: str, params: dict[str, Any]) -> Optional[list[Any]]:\n        with self._lock:\n            self._seq += 1\n            rid = f\"h{self._seq}\"\n            slot = [threading.Event(), None, rid]\n            self._pending[rid] = slot\n        if not self.write({\"jsonrpc\": \"2.0\", \"id\": rid, \"method\": method, \"params\": params}):\n            with self._lock:\n                self._pending.pop(rid, None)\n            return None\n        return slot\n\n    def wait(self, slot: list[Any], timeout: float) -> Optional[dict[str, Any]]:\n        slot[0].wait(timeout)\n        with self._lock:\n            if slot[1] is None:\n                self._pending.pop(slot[2], None)\n        return slot[1]\n\n    def notify(self, method: str, params: dict[str, Any]) -> bool:\n        return self.write({\"jsonrpc\": \"2.0\", \"method\": method, \"params\": params})\n\n    def close(self, reason: str) -> None:\n        with self._lock:\n            if self.closed:\n                return\n            self.closed = True\n            self.reason = reason\n            slots = list(self._pending.values())\n            self._pending.clear()\n        if reason not in (\"eof\", \"shutdown\", \"replaced\"):\n            self.log(f\"nevermem aclp: connection closed: {reason}\")\n        for slot in slots:\n            slot[0].set()\n        proc = self._proc\n        if proc is not None and proc.stdin is not None:\n            try:\n                proc.stdin.close()\n            except OSError:\n                pass\n\n    def shutdown(self, grace: float) -> None:\n        self.close(\"shutdown\")\n        proc = self._proc\n        if proc is None:\n            return\n        try:\n            proc.wait(grace)\n        except subprocess.TimeoutExpired:\n            proc.kill()\n            proc.wait()\n\n    def kill(self) -> None:\n        self.close(\"replaced\")\n        proc = self._proc\n        if proc is not None and proc.poll() is None:\n            proc.kill()\n            proc.wait()\n\n\ndef tool_call_id(raw: Any, name: str, args: Any) -> str:\n    if is_id(raw):\n        return raw\n    canon = json.dumps([name, args], sort_keys=True, ensure_ascii=False, separators=(\",\", \":\"), default=str)\n    return hashlib.sha256(canon.encode(\"utf-8\")).hexdigest()[:32]\n\n\ndef render(name: str, contents: list[str]) -> str:\n    if not contents:\n        return \"\"\n    body = \"\\n\\n\".join(c.strip() for c in contents)\n    return f'<aclp-context server=\"{html.escape(name, quote=True)}\">\\n{body}\\n</aclp-context>'\n\n\ndef tokens(text: str) -> int:\n    return math.ceil(len(text) / 4)\n\n\ndef select(name: str, items: list[dict[str, Any]], scope: dict[str, str], budget: dict[str, Any]\n           ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:\n    if len(items) > budget[\"max_items\"]:\n        return [], []\n    size = len(json.dumps(items, ensure_ascii=False, separators=(\",\", \":\")).encode(\"utf-8\"))\n    if size > budget[\"max_bytes\"]:\n        return [], []\n    ids = [it.get(\"id\") if isinstance(it, dict) else None for it in items]\n    dup = {i for i in ids if is_id(i) and ids.count(i) > 1}\n    chosen: list[dict[str, Any]] = []\n    marks: list[dict[str, Any]] = []\n    for idx, it in enumerate(items):\n        ref: dict[str, Any] = {\"id\": it[\"id\"]} if isinstance(it, dict) and is_id(it.get(\"id\")) and it[\"id\"] not in dup \\\n            else {\"response_index\": idx}\n        if not isinstance(it, dict) or not is_id(it.get(\"id\")) or it[\"id\"] in dup or not isinstance(it.get(\"content\"), str):\n            marks.append({**ref, \"status\": \"rejected\", \"reason\": \"invalid\"})\n            continue\n        rel = it.get(\"relevance\")\n        if rel is not None and (not isinstance(rel, (int, float)) or isinstance(rel, bool) or not 0 <= rel <= 1):\n            marks.append({**ref, \"status\": \"rejected\", \"reason\": \"invalid\"})\n            continue\n        sc = it.get(\"scope\")\n        if not isinstance(sc, dict) or sc.get(\"kind\") != scope[\"kind\"] or sc.get(\"id\") != scope[\"id\"]:\n            marks.append({**ref, \"status\": \"rejected\", \"reason\": \"scope\"})\n            continue\n        if tokens(render(name, [c[\"content\"] for c in chosen] + [it[\"content\"]])) > budget[\"max_tokens\"]:\n            marks.append({**ref, \"status\": \"omitted\", \"reason\": \"budget\"})\n            continue\n        chosen.append(it)\n        marks.append({**ref, \"status\": \"selected\"})\n    return chosen, marks\n\n\ndef _validate_init(res: Any, offered: list[str]) -> Optional[dict[str, Any]]:\n    if not isinstance(res, dict) or res.get(\"version\") != VERSION:\n        return None\n    server = res.get(\"server\")\n    profiles = res.get(\"profiles\")\n    limits = res.get(\"limits\")\n    if not isinstance(server, dict) or not is_id(server.get(\"id\")) or not isinstance(server.get(\"name\"), str):\n        return None\n    if not isinstance(profiles, list) or not all(isinstance(p, str) and p in offered for p in profiles):\n        return None\n    if not isinstance(limits, dict):\n        return None\n    frame, inflight = limits.get(\"max_frame_bytes\"), limits.get(\"max_inflight_resolves\")\n    if not (_is_count(frame) and frame > 0 and _is_count(inflight) and inflight > 0):\n        return None\n    return res\n\n\nclass Host:\n    def __init__(self, cfg: dict[str, Any], *, spawn: Spawn = _thread, log: Log = lambda _: None,\n                 limits: Optional[dict[str, int]] = None):\n        self.cfg = cfg\n        self.spawn = spawn\n        self.log = log\n        self.limits = limits or {\"max_frame_bytes\": 1048576, \"max_inflight_resolves\": 4}\n        self.scope = {\"kind\": \"project\", \"id\": cfg[\"namespace\"]}\n        self.grants = {\"events\": list(EVENTS), \"input_fields\": list(FIELDS), \"scopes\": [self.scope]}\n        self.conn: Optional[Conn] = None\n        self.name = \"nevermem\"\n        self.events = False\n        self.inflight = 4\n        self.pending: Optional[dict[str, Any]] = None\n        self._abandoned: dict[str, float] = {}\n        self._seqs: dict[str, int] = {}\n        self._lock = threading.Lock()\n        self._clock = threading.Lock()\n\n    def _env(self) -> dict[str, str]:\n        env = {k: os.environ[k] for k in (\"PATH\", \"HOME\") if k in os.environ}\n        env.update(self.cfg.get(\"env\") or {})\n        return env\n\n    def connect(self) -> bool:\n        with self._clock:\n            return self._connect()\n\n    def _connect(self) -> bool:\n        if self.conn is not None and not self.conn.closed:\n            return True\n        if self.conn is not None:\n            self.conn.kill()\n        conn = Conn([self.cfg[\"command\"], *self.cfg.get(\"args\", [])], self._env(), spawn=self.spawn, log=self.log)\n        self.conn = conn\n        self._abandoned.clear()\n        try:\n            conn.start()\n        except OSError as e:\n            self.log(f\"nevermem aclp: could not start {self.cfg['command']}: {e}\")\n            conn.close(\"spawn failed\")\n            return False\n        profiles = [\"events-v1\"]\n        params = {\n            \"versions\": [VERSION],\n            \"installation_id\": self.cfg[\"installation_id\"],\n            \"connection_id\": uuid.uuid4().hex,\n            \"host\": HOST,\n            \"capabilities\": {\"boundaries\": [BOUNDARY], \"profiles\": profiles, \"residency\": \"append_only\"},\n            \"grants\": self.grants,\n            \"limits\": self.limits,\n        }\n        slot = conn.send(\"initialize\", params)\n        reply = conn.wait(slot, INIT_TIMEOUT_S) if slot else None\n        res = _validate_init(reply.get(\"result\") if reply else None, profiles)\n        if res is None:\n            conn.close(\"initialize failed\")\n            return False\n        conn.connection_id = params[\"connection_id\"]\n        conn.max_in = min(self.limits[\"max_frame_bytes\"], res[\"limits\"][\"max_frame_bytes\"])\n        conn.max_out = conn.max_in\n        self.inflight = min(self.limits[\"max_inflight_resolves\"], res[\"limits\"][\"max_inflight_resolves\"])\n        self.name = res[\"server\"][\"name\"] or res[\"server\"][\"id\"]\n        self.events = \"events-v1\" in res[\"profiles\"]\n        return True\n\n    def _sequence(self, session: str) -> int:\n        prev = self._seqs.get(session, 0)\n        seq = max(prev + 1, time.time_ns() // 1000)\n        self._seqs[session] = seq\n        return seq\n\n    def event(self, session: str, kind: str, data: dict[str, Any], call_id: Optional[str] = None) -> bool:\n        conn = self.conn\n        if conn is None or conn.closed or not self.events or kind not in self.grants[\"events\"] or not is_id(session):\n            return False\n        data = {k: v for k, v in data.items() if k in self.grants[\"input_fields\"] or k == \"outcome\"}\n        cuts: list[dict[str, str]] = []\n        with self._lock:\n            ev: dict[str, Any] = {\"event_id\": uuid.uuid4().hex, \"session_id\": session,\n                                  \"sequence\": self._sequence(session), \"type\": kind}\n        if call_id is not None:\n            ev[\"tool_call_id\"] = call_id\n        msg = {\"jsonrpc\": \"2.0\", \"method\": \"events/notify\",\n               \"params\": {\"connection_id\": conn.connection_id, \"event\": ev}}\n        for field in (\"tool_arguments\", \"message_text\", \"tool_name\", None):\n            ev[\"data\"] = data\n            ev[\"truncations\"] = cuts\n            if conn.fits(msg):\n                return conn.notify(\"events/notify\", msg[\"params\"])\n            if field in data:\n                data = {k: v for k, v in data.items() if k != field}\n                cuts = [*cuts, {\"field\": field, \"reason\": \"byte_limit\"}]\n        return False\n\n    def _busy(self) -> bool:\n        now = time.monotonic()\n        for rid, until in list(self._abandoned.items()):\n            if until <= now:\n                self._abandoned.pop(rid, None)\n        return len(self._abandoned) >= self.inflight\n\n    def resolve(self, session: str, task: str) -> tuple[str, int]:\n        if not is_id(session) or not task.strip():\n            return \"\", 0\n        deadline = time.monotonic() + self.cfg[\"timeout_ms\"] / 1000\n        if not self.connect():\n            return \"\", 0\n        conn = self.conn\n        timeout_ms = int((deadline - time.monotonic()) * 1000)\n        if conn is None or timeout_ms <= 0 or self._busy():\n            return \"\", 0\n        mrid = uuid.uuid4().hex\n        params: dict[str, Any] = {\n            \"connection_id\": conn.connection_id, \"session_id\": session, \"model_request_id\": mrid,\n            \"boundary\": BOUNDARY, \"generation\": 0, \"scope\": self.scope, \"cause_event_ids\": [],\n            \"input\": {\"current_task\": task}, \"truncations\": [], \"budget\": BUDGET, \"timeout_ms\": timeout_ms,\n        }\n        if not conn.fits({\"jsonrpc\": \"2.0\", \"id\": \"h0000000000\", \"method\": \"context/resolve\", \"params\": params}):\n            params[\"input\"] = {}\n            params[\"truncations\"] = [{\"field\": \"current_task\", \"reason\": \"byte_limit\"}]\n        slot = conn.send(\"context/resolve\", params)\n        if slot is None:\n            return \"\", 0\n        rid = slot[2]\n        reply = conn.wait(slot, timeout_ms / 1000)\n        base = {\"connection\": conn, \"session_id\": session, \"model_request_id\": mrid, \"resolve_request_id\": rid}\n        if reply is None:\n            self._abandoned[rid] = time.monotonic() + timeout_ms / 1000\n            self._receipt({**base, \"marks\": []}, \"aborted\")\n            return \"\", 0\n        items = reply.get(\"result\", {}).get(\"items\") if isinstance(reply.get(\"result\"), dict) else None\n        chosen, marks = select(self.name, items, self.scope, BUDGET) if isinstance(items, list) else ([], [])\n        with self._lock:\n            self.pending = {**base, \"marks\": marks}\n        return render(self.name, [c[\"content\"] for c in chosen]), len(chosen)\n\n    def settle(self, outcome: str) -> None:\n        with self._lock:\n            pending, self.pending = self.pending, None\n        if pending is None:\n            return\n        if outcome == \"dispatched\" and not any(m[\"status\"] == \"selected\" for m in pending[\"marks\"]):\n            outcome = \"no_context\"\n        self._receipt(pending, outcome)\n\n    def _receipt(self, pending: dict[str, Any], outcome: str) -> None:\n        conn = pending[\"connection\"]\n        if conn.closed:\n            return\n        status = {\"dispatched\": \"included\", \"unknown\": \"unknown\"}.get(outcome)\n        items = []\n        for m in pending[\"marks\"]:\n            if m[\"status\"] != \"selected\":\n                items.append(m)\n            elif status is not None:\n                items.append({**m, \"status\": status})\n            else:\n                items.append({**m, \"status\": \"omitted\", \"reason\": \"aborted\"})\n        conn.notify(\"context/receipt\", {\n            \"receipt_id\": uuid.uuid4().hex, \"connection_id\": conn.connection_id,\n            \"session_id\": pending[\"session_id\"], \"model_request_id\": pending[\"model_request_id\"],\n            \"resolve_request_id\": pending[\"resolve_request_id\"], \"outcome\": outcome, \"items\": items,\n        })\n\n    def close(self, grace: float = 5.0) -> None:\n        self.settle(\"unknown\")\n        conn, self.conn = self.conn, None\n        if conn is not None:\n            conn.shutdown(grace)\n"
+        },
+        {
+          "path": "/home/u/.hermes/plugins/nevermem/plugin.yaml",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "name: nevermem\nversion: 0.1.0\nkind: exclusive\ndescription: \"nevermem long-term memory over ACLP (spawns nevermem aclp serve).\"\n"
+        },
+        {
+          "path": "/home/u/.hermes/nevermem.json",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "{\n  \"installation_id\": \"hermes-62661533631ee18e63c1c024ae0f1f47\",\n  \"namespace\": \"team\",\n  \"command\": \"/opt/nevermem/bin/nevermem\",\n  \"args\": [\n    \"aclp\",\n    \"serve\"\n  ],\n  \"env\": {\n    \"NEVERMEM_HARNESS_CONFIG\": \"/home/u/hermes-harness.json\"\n  },\n  \"timeout_ms\": 6000\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "Hermes loads the provider from /home/u/.hermes/plugins/nevermem and reads /home/u/.hermes/nevermem.json.",
+        "The provider runs `nevermem aclp serve` with your privileges; ACLP grants do not sandbox it.",
+        "Activate with: hermes config set memory.provider nevermem, restart Hermes, then confirm with: hermes memory status"
+      ]
+    },
+    {
+      "name": "omp",
+      "opts": {
+        "harness": "omp",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/.nevermem/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.nevermem/agents/native/process.mjs",
+          "mode": 420,
+          "merge": "replace",
+          "contentsFrom": "crates/nevermem-cli/assets/native/process.mjs"
+        },
+        {
+          "path": "/home/u/.nevermem/agents/native/omp.mjs",
+          "mode": 420,
+          "merge": "replace",
+          "contentsFrom": "crates/nevermem-cli/assets/native/omp.mjs"
+        },
+        {
+          "path": "/home/u/.omp/agent/extensions/nevermem.ts",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "// Managed by nevermem.\nimport create from \"file:///home/u/.nevermem/agents/native/omp.mjs\";\nexport default create({\"bin\":\"/opt/nevermem/bin/nevermem\",\"settingsFile\":\"/home/u/.nevermem/harness.json\"});\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "omp discovers the native loader at /home/u/.omp/agent/extensions/nevermem.ts; restart the host after installation."
+      ]
+    },
+    {
+      "name": "omp-settings-file",
+      "opts": {
+        "harness": "omp",
+        "settingsFile": "/home/u/omp-work.json",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/omp-work.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.nevermem/agents/native/process.mjs",
+          "mode": 420,
+          "merge": "replace",
+          "contentsFrom": "crates/nevermem-cli/assets/native/process.mjs"
+        },
+        {
+          "path": "/home/u/.nevermem/agents/native/omp.mjs",
+          "mode": 420,
+          "merge": "replace",
+          "contentsFrom": "crates/nevermem-cli/assets/native/omp.mjs"
+        },
+        {
+          "path": "/home/u/.omp/agent/extensions/nevermem.ts",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "// Managed by nevermem.\nimport create from \"file:///home/u/.nevermem/agents/native/omp.mjs\";\nexport default create({\"bin\":\"/opt/nevermem/bin/nevermem\",\"settingsFile\":\"/home/u/omp-work.json\"});\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "omp discovers the native loader at /home/u/.omp/agent/extensions/nevermem.ts; restart the host after installation."
+      ]
+    },
+    {
+      "name": "cursor",
+      "opts": {
+        "harness": "cursor",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/.nevermem/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.config/aclp/bin/aclp-hook.mjs",
+          "mode": 493,
+          "merge": "upgrade-managed-aclp-hook",
+          "contents": "@@HOOK_ADAPTER@@"
+        },
+        {
+          "path": "/home/u/.cursor/hooks.json",
+          "mode": 420,
+          "merge": "json-merge-native-hooks",
+          "contents": "{\n  \"hooks\": {\n    \"beforeSubmitPrompt\": [\n      {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook cursor beforeSubmitPrompt --timeout-ms 9850 --settings-file '/home/u/.nevermem/harness.json' # nevermem-native:cursor\",\n        \"timeout\": 10\n      }\n    ],\n    \"postToolUse\": [\n      {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook cursor postToolUse --timeout-ms 9850 --settings-file '/home/u/.nevermem/harness.json' # nevermem-native:cursor\",\n        \"timeout\": 10\n      }\n    ],\n    \"postToolUseFailure\": [\n      {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook cursor postToolUseFailure --timeout-ms 9850 --settings-file '/home/u/.nevermem/harness.json' # nevermem-native:cursor\",\n        \"timeout\": 10\n      }\n    ],\n    \"sessionEnd\": [\n      {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook cursor sessionEnd --timeout-ms 9850 --settings-file '/home/u/.nevermem/harness.json' # nevermem-native:cursor\",\n        \"timeout\": 10\n      }\n    ],\n    \"sessionStart\": [\n      {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook cursor sessionStart --timeout-ms 9850 --settings-file '/home/u/.nevermem/harness.json' # nevermem-native:cursor\",\n        \"timeout\": 10\n      }\n    ]\n  },\n  \"version\": 1\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "cursor reads native hooks from /home/u/.cursor/hooks.json; restart the host after installation.",
+        "Cursor local desktop recalls initial session context and captures prompts/actions; it cannot inject memory before every prompt. User-level hooks do not cover cloud agents.",
+        "A byte-identical maintained shared ACLP adapter is upgraded so native Cursor hooks supersede inherited Nevermem providers without disabling foreign providers or Claude imports. Unsupported/custom inherited Nevermem handlers are refused. Recheck after manual workspace or organization changes."
+      ]
+    },
+    {
+      "name": "cursor-settings-file",
+      "opts": {
+        "harness": "cursor",
+        "settingsFile": "/home/u/cursor-work.json",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/cursor-work.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.config/aclp/bin/aclp-hook.mjs",
+          "mode": 493,
+          "merge": "upgrade-managed-aclp-hook",
+          "contents": "@@HOOK_ADAPTER@@"
+        },
+        {
+          "path": "/home/u/.cursor/hooks.json",
+          "mode": 420,
+          "merge": "json-merge-native-hooks",
+          "contents": "{\n  \"hooks\": {\n    \"beforeSubmitPrompt\": [\n      {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook cursor beforeSubmitPrompt --timeout-ms 9850 --settings-file '/home/u/cursor-work.json' # nevermem-native:cursor\",\n        \"timeout\": 10\n      }\n    ],\n    \"postToolUse\": [\n      {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook cursor postToolUse --timeout-ms 9850 --settings-file '/home/u/cursor-work.json' # nevermem-native:cursor\",\n        \"timeout\": 10\n      }\n    ],\n    \"postToolUseFailure\": [\n      {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook cursor postToolUseFailure --timeout-ms 9850 --settings-file '/home/u/cursor-work.json' # nevermem-native:cursor\",\n        \"timeout\": 10\n      }\n    ],\n    \"sessionEnd\": [\n      {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook cursor sessionEnd --timeout-ms 9850 --settings-file '/home/u/cursor-work.json' # nevermem-native:cursor\",\n        \"timeout\": 10\n      }\n    ],\n    \"sessionStart\": [\n      {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook cursor sessionStart --timeout-ms 9850 --settings-file '/home/u/cursor-work.json' # nevermem-native:cursor\",\n        \"timeout\": 10\n      }\n    ]\n  },\n  \"version\": 1\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "cursor reads native hooks from /home/u/.cursor/hooks.json; restart the host after installation.",
+        "Cursor local desktop recalls initial session context and captures prompts/actions; it cannot inject memory before every prompt. User-level hooks do not cover cloud agents.",
+        "A byte-identical maintained shared ACLP adapter is upgraded so native Cursor hooks supersede inherited Nevermem providers without disabling foreign providers or Claude imports. Unsupported/custom inherited Nevermem handlers are refused. Recheck after manual workspace or organization changes."
+      ]
+    },
+    {
+      "name": "gemini-cli",
+      "opts": {
+        "harness": "gemini-cli",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/.nevermem/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.gemini/settings.json",
+          "mode": 420,
+          "merge": "json-merge-native-hooks",
+          "contents": "{\n  \"hooks\": {\n    \"AfterTool\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"'/opt/nevermem/bin/nevermem' hook gemini-cli AfterTool --timeout-ms 9850 --settings-file '/home/u/.nevermem/harness.json' # nevermem-native:gemini-cli\",\n            \"name\": \"nevermem:AfterTool\",\n            \"timeout\": 10000,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"BeforeAgent\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"'/opt/nevermem/bin/nevermem' hook gemini-cli BeforeAgent --timeout-ms 9850 --settings-file '/home/u/.nevermem/harness.json' # nevermem-native:gemini-cli\",\n            \"name\": \"nevermem:BeforeAgent\",\n            \"timeout\": 10000,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"'/opt/nevermem/bin/nevermem' hook gemini-cli SessionEnd --timeout-ms 9850 --settings-file '/home/u/.nevermem/harness.json' # nevermem-native:gemini-cli\",\n            \"name\": \"nevermem:SessionEnd\",\n            \"timeout\": 10000,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "gemini-cli reads native hooks from /home/u/.gemini/settings.json; restart the host after installation."
+      ]
+    },
+    {
+      "name": "gemini-cli-settings-file",
+      "opts": {
+        "harness": "gemini-cli",
+        "settingsFile": "/home/u/gemini-work.json",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/gemini-work.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.gemini/settings.json",
+          "mode": 420,
+          "merge": "json-merge-native-hooks",
+          "contents": "{\n  \"hooks\": {\n    \"AfterTool\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"'/opt/nevermem/bin/nevermem' hook gemini-cli AfterTool --timeout-ms 9850 --settings-file '/home/u/gemini-work.json' # nevermem-native:gemini-cli\",\n            \"name\": \"nevermem:AfterTool\",\n            \"timeout\": 10000,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"BeforeAgent\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"'/opt/nevermem/bin/nevermem' hook gemini-cli BeforeAgent --timeout-ms 9850 --settings-file '/home/u/gemini-work.json' # nevermem-native:gemini-cli\",\n            \"name\": \"nevermem:BeforeAgent\",\n            \"timeout\": 10000,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"'/opt/nevermem/bin/nevermem' hook gemini-cli SessionEnd --timeout-ms 9850 --settings-file '/home/u/gemini-work.json' # nevermem-native:gemini-cli\",\n            \"name\": \"nevermem:SessionEnd\",\n            \"timeout\": 10000,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "gemini-cli reads native hooks from /home/u/.gemini/settings.json; restart the host after installation."
+      ]
+    },
+    {
+      "name": "copilot-cli",
+      "opts": {
+        "harness": "copilot-cli",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/.nevermem/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.copilot/hooks/nevermem.json",
+          "mode": 420,
+          "merge": "json-merge-native-hooks",
+          "contents": "{\n  \"hooks\": {\n    \"postToolUse\": [\n      {\n        \"args\": [\n          \"hook\",\n          \"copilot-cli\",\n          \"postToolUse\",\n          \"--timeout-ms\",\n          \"9850\",\n          \"--settings-file\",\n          \"/home/u/.nevermem/harness.json\"\n        ],\n        \"exec\": \"/opt/nevermem/bin/nevermem\",\n        \"timeoutSec\": 10,\n        \"type\": \"command\"\n      }\n    ],\n    \"sessionEnd\": [\n      {\n        \"args\": [\n          \"hook\",\n          \"copilot-cli\",\n          \"sessionEnd\",\n          \"--timeout-ms\",\n          \"9850\",\n          \"--settings-file\",\n          \"/home/u/.nevermem/harness.json\"\n        ],\n        \"exec\": \"/opt/nevermem/bin/nevermem\",\n        \"timeoutSec\": 10,\n        \"type\": \"command\"\n      }\n    ],\n    \"userPromptTransformed\": [\n      {\n        \"args\": [\n          \"hook\",\n          \"copilot-cli\",\n          \"userPromptTransformed\",\n          \"--timeout-ms\",\n          \"9850\",\n          \"--settings-file\",\n          \"/home/u/.nevermem/harness.json\"\n        ],\n        \"exec\": \"/opt/nevermem/bin/nevermem\",\n        \"timeoutSec\": 10,\n        \"type\": \"command\"\n      }\n    ]\n  },\n  \"version\": 1\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "copilot-cli reads native hooks from /home/u/.copilot/hooks/nevermem.json; restart the host after installation."
+      ]
+    },
+    {
+      "name": "copilot-cli-settings-file",
+      "opts": {
+        "harness": "copilot-cli",
+        "settingsFile": "/home/u/copilot-work.json",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/copilot-work.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.copilot/hooks/nevermem.json",
+          "mode": 420,
+          "merge": "json-merge-native-hooks",
+          "contents": "{\n  \"hooks\": {\n    \"postToolUse\": [\n      {\n        \"args\": [\n          \"hook\",\n          \"copilot-cli\",\n          \"postToolUse\",\n          \"--timeout-ms\",\n          \"9850\",\n          \"--settings-file\",\n          \"/home/u/copilot-work.json\"\n        ],\n        \"exec\": \"/opt/nevermem/bin/nevermem\",\n        \"timeoutSec\": 10,\n        \"type\": \"command\"\n      }\n    ],\n    \"sessionEnd\": [\n      {\n        \"args\": [\n          \"hook\",\n          \"copilot-cli\",\n          \"sessionEnd\",\n          \"--timeout-ms\",\n          \"9850\",\n          \"--settings-file\",\n          \"/home/u/copilot-work.json\"\n        ],\n        \"exec\": \"/opt/nevermem/bin/nevermem\",\n        \"timeoutSec\": 10,\n        \"type\": \"command\"\n      }\n    ],\n    \"userPromptTransformed\": [\n      {\n        \"args\": [\n          \"hook\",\n          \"copilot-cli\",\n          \"userPromptTransformed\",\n          \"--timeout-ms\",\n          \"9850\",\n          \"--settings-file\",\n          \"/home/u/copilot-work.json\"\n        ],\n        \"exec\": \"/opt/nevermem/bin/nevermem\",\n        \"timeoutSec\": 10,\n        \"type\": \"command\"\n      }\n    ]\n  },\n  \"version\": 1\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "copilot-cli reads native hooks from /home/u/.copilot/hooks/nevermem.json; restart the host after installation."
+      ]
+    },
+    {
+      "name": "kiro-cli",
+      "opts": {
+        "harness": "kiro-cli",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/.nevermem/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.kiro/hooks/nevermem.json",
+          "mode": 420,
+          "merge": "json-merge-native-hooks",
+          "contents": "{\n  \"hooks\": [\n    {\n      \"action\": {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook kiro-cli UserPromptSubmit --timeout-ms 9850 --settings-file '/home/u/.nevermem/harness.json' # nevermem-native:kiro-cli\",\n        \"type\": \"command\"\n      },\n      \"enabled\": true,\n      \"name\": \"nevermem:UserPromptSubmit\",\n      \"timeout\": 10,\n      \"trigger\": \"UserPromptSubmit\"\n    },\n    {\n      \"action\": {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook kiro-cli SessionEnd --timeout-ms 9850 --settings-file '/home/u/.nevermem/harness.json' # nevermem-native:kiro-cli\",\n        \"type\": \"command\"\n      },\n      \"enabled\": true,\n      \"name\": \"nevermem:SessionEnd\",\n      \"timeout\": 10,\n      \"trigger\": \"SessionEnd\"\n    }\n  ],\n  \"version\": \"v1\"\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "kiro-cli reads native hooks from /home/u/.kiro/hooks/nevermem.json; restart the host after installation.",
+        "Requires Kiro CLI V3 standalone hooks. Supports prompt recall and user-turn capture, not tool-mutation capture; tool success is not documented. The old V2 hook schema is not installed."
+      ]
+    },
+    {
+      "name": "kiro-cli-settings-file",
+      "opts": {
+        "harness": "kiro-cli",
+        "settingsFile": "/home/u/kiro-work.json",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/kiro-work.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.kiro/hooks/nevermem.json",
+          "mode": 420,
+          "merge": "json-merge-native-hooks",
+          "contents": "{\n  \"hooks\": [\n    {\n      \"action\": {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook kiro-cli UserPromptSubmit --timeout-ms 9850 --settings-file '/home/u/kiro-work.json' # nevermem-native:kiro-cli\",\n        \"type\": \"command\"\n      },\n      \"enabled\": true,\n      \"name\": \"nevermem:UserPromptSubmit\",\n      \"timeout\": 10,\n      \"trigger\": \"UserPromptSubmit\"\n    },\n    {\n      \"action\": {\n        \"command\": \"'/opt/nevermem/bin/nevermem' hook kiro-cli SessionEnd --timeout-ms 9850 --settings-file '/home/u/kiro-work.json' # nevermem-native:kiro-cli\",\n        \"type\": \"command\"\n      },\n      \"enabled\": true,\n      \"name\": \"nevermem:SessionEnd\",\n      \"timeout\": 10,\n      \"trigger\": \"SessionEnd\"\n    }\n  ],\n  \"version\": \"v1\"\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "kiro-cli reads native hooks from /home/u/.kiro/hooks/nevermem.json; restart the host after installation.",
+        "Requires Kiro CLI V3 standalone hooks. Supports prompt recall and user-turn capture, not tool-mutation capture; tool success is not documented. The old V2 hook schema is not installed."
+      ]
+    },
+    {
+      "name": "amp",
+      "opts": {
+        "harness": "amp",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/.nevermem/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.nevermem/agents/native/process.mjs",
+          "mode": 420,
+          "merge": "replace",
+          "contentsFrom": "crates/nevermem-cli/assets/native/process.mjs"
+        },
+        {
+          "path": "/home/u/.nevermem/agents/native/amp.mjs",
+          "mode": 420,
+          "merge": "replace",
+          "contentsFrom": "crates/nevermem-cli/assets/native/amp.mjs"
+        },
+        {
+          "path": "/home/u/.config/amp/plugins/nevermem.ts",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "// Managed by nevermem.\nimport create from \"file:///home/u/.nevermem/agents/native/amp.mjs\";\nexport default create({\"bin\":\"/opt/nevermem/bin/nevermem\",\"settingsFile\":\"/home/u/.nevermem/harness.json\"});\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "amp discovers the native loader at /home/u/.config/amp/plugins/nevermem.ts; restart the host after installation."
+      ]
+    },
+    {
+      "name": "amp-settings-file",
+      "opts": {
+        "harness": "amp",
+        "settingsFile": "/home/u/amp-work.json",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/amp-work.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.nevermem/agents/native/process.mjs",
+          "mode": 420,
+          "merge": "replace",
+          "contentsFrom": "crates/nevermem-cli/assets/native/process.mjs"
+        },
+        {
+          "path": "/home/u/.nevermem/agents/native/amp.mjs",
+          "mode": 420,
+          "merge": "replace",
+          "contentsFrom": "crates/nevermem-cli/assets/native/amp.mjs"
+        },
+        {
+          "path": "/home/u/.config/amp/plugins/nevermem.ts",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "// Managed by nevermem.\nimport create from \"file:///home/u/.nevermem/agents/native/amp.mjs\";\nexport default create({\"bin\":\"/opt/nevermem/bin/nevermem\",\"settingsFile\":\"/home/u/amp-work.json\"});\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "amp discovers the native loader at /home/u/.config/amp/plugins/nevermem.ts; restart the host after installation."
+      ]
+    },
+    {
+      "name": "cline-cli",
+      "opts": {
+        "harness": "cline-cli",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/.nevermem/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.nevermem/agents/native/process.mjs",
+          "mode": 420,
+          "merge": "replace",
+          "contentsFrom": "crates/nevermem-cli/assets/native/process.mjs"
+        },
+        {
+          "path": "/home/u/.nevermem/agents/native/cline-cli.mjs",
+          "mode": 420,
+          "merge": "replace",
+          "contentsFrom": "crates/nevermem-cli/assets/native/cline-cli.mjs"
+        },
+        {
+          "path": "/home/u/.cline/plugins/nevermem.ts",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "// Managed by nevermem.\nimport create from \"file:///home/u/.nevermem/agents/native/cline-cli.mjs\";\nexport default create({\"bin\":\"/opt/nevermem/bin/nevermem\",\"settingsFile\":\"/home/u/.nevermem/harness.json\"});\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "cline-cli discovers the native loader at /home/u/.cline/plugins/nevermem.ts; restart the host after installation.",
+        "Cline support is for the CLI/SDK, not the VSCode or JetBrains extension."
+      ]
+    },
+    {
+      "name": "cline-cli-settings-file",
+      "opts": {
+        "harness": "cline-cli",
+        "settingsFile": "/home/u/cline-work.json",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/cline-work.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.nevermem/agents/native/process.mjs",
+          "mode": 420,
+          "merge": "replace",
+          "contentsFrom": "crates/nevermem-cli/assets/native/process.mjs"
+        },
+        {
+          "path": "/home/u/.nevermem/agents/native/cline-cli.mjs",
+          "mode": 420,
+          "merge": "replace",
+          "contentsFrom": "crates/nevermem-cli/assets/native/cline-cli.mjs"
+        },
+        {
+          "path": "/home/u/.cline/plugins/nevermem.ts",
+          "mode": 420,
+          "merge": "replace",
+          "contents": "// Managed by nevermem.\nimport create from \"file:///home/u/.nevermem/agents/native/cline-cli.mjs\";\nexport default create({\"bin\":\"/opt/nevermem/bin/nevermem\",\"settingsFile\":\"/home/u/cline-work.json\"});\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "cline-cli discovers the native loader at /home/u/.cline/plugins/nevermem.ts; restart the host after installation.",
+        "Cline support is for the CLI/SDK, not the VSCode or JetBrains extension."
+      ]
+    },
+    {
+      "name": "devin-cli",
+      "opts": {
+        "harness": "devin-cli",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/.nevermem/harness.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/.nevermem/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.config/devin/config.json",
+          "mode": 420,
+          "merge": "json-merge-native-hooks",
+          "contents": "{\n  \"hooks\": {\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"'/opt/nevermem/bin/nevermem' hook devin-cli PostToolUse --timeout-ms 9850 --settings-file '/home/u/.nevermem/harness.json' # nevermem-native:devin-cli\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"'/opt/nevermem/bin/nevermem' hook devin-cli SessionEnd --timeout-ms 9850 --settings-file '/home/u/.nevermem/harness.json' # nevermem-native:devin-cli\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"'/opt/nevermem/bin/nevermem' hook devin-cli UserPromptSubmit --timeout-ms 9850 --settings-file '/home/u/.nevermem/harness.json' # nevermem-native:devin-cli\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "devin-cli reads native hooks from /home/u/.config/devin/config.json; restart the host after installation.",
+        "Installation refuses active inherited Nevermem Claude hooks. Devin hook identity cannot safely distinguish nested Claude invocations; keep one integration active or explicitly disable read_config_from.claude, which also disables other Claude imports."
+      ]
+    },
+    {
+      "name": "devin-cli-settings-file",
+      "opts": {
+        "harness": "devin-cli",
+        "settingsFile": "/home/u/devin-work.json",
+        "url": "http://127.0.0.1:8787",
+        "namespace": "team",
+        "home": "/home/u"
+      },
+      "targets": [
+        {
+          "path": "/home/u/devin-work.json",
+          "mode": 384,
+          "merge": "replace",
+          "contents": "{\n  \"version\": 2,\n  \"url\": \"http://127.0.0.1:8787\",\n  \"namespace\": \"team\"\n}\n"
+        },
+        {
+          "path": "/home/u/harness-cache.json",
+          "mode": 0,
+          "merge": "remove",
+          "contents": ""
+        },
+        {
+          "path": "/home/u/.config/devin/config.json",
+          "mode": 420,
+          "merge": "json-merge-native-hooks",
+          "contents": "{\n  \"hooks\": {\n    \"PostToolUse\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"'/opt/nevermem/bin/nevermem' hook devin-cli PostToolUse --timeout-ms 9850 --settings-file '/home/u/devin-work.json' # nevermem-native:devin-cli\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"SessionEnd\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"'/opt/nevermem/bin/nevermem' hook devin-cli SessionEnd --timeout-ms 9850 --settings-file '/home/u/devin-work.json' # nevermem-native:devin-cli\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"command\": \"'/opt/nevermem/bin/nevermem' hook devin-cli UserPromptSubmit --timeout-ms 9850 --settings-file '/home/u/devin-work.json' # nevermem-native:devin-cli\",\n            \"timeout\": 10,\n            \"type\": \"command\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        }
+      ],
+      "commands": [],
+      "notes": [
+        "devin-cli reads native hooks from /home/u/.config/devin/config.json; restart the host after installation.",
+        "Installation refuses active inherited Nevermem Claude hooks. Devin hook identity cannot safely distinguish nested Claude invocations; keep one integration active or explicitly disable read_config_from.claude, which also disables other Claude imports."
+      ]
+    }
+  ],
+  "planErrors": [
+    {
+      "name": "unknown-harness",
+      "opts": {
+        "harness": "nope"
+      },
+      "message": "unknown harness: nope (expected one of claude-code, codex, opencode, openclaw, hermes, omp, cursor, gemini-cli, copilot-cli, kiro-cli, amp, cline-cli, devin-cli)"
+    },
+    {
+      "name": "settings-file-on-claude-code",
+      "opts": {
+        "harness": "claude-code",
+        "settingsFile": "/x/y.json"
+      },
+      "message": "--settings-file is supported for codex, opencode, hermes and native integrations"
+    },
+    {
+      "name": "relative-settings-file",
+      "opts": {
+        "harness": "codex",
+        "settingsFile": "rel.json"
+      },
+      "message": "settings file must be an absolute path: rel.json"
+    },
+    {
+      "name": "bad-scope",
+      "opts": {
+        "harness": "claude-code",
+        "scope": "everyone"
+      },
+      "message": "scope must be private or shared: everyone"
+    },
+    {
+      "name": "empty-namespace",
+      "opts": {
+        "harness": "claude-code",
+        "namespace": " "
+      },
+      "message": "namespace must not be empty"
+    },
+    {
+      "name": "bad-client-id",
+      "opts": {
+        "harness": "claude-code",
+        "clientId": "bad id"
+      },
+      "message": "clientId must match /^[A-Za-z0-9._~-]{1,128}$/u: bad id"
+    },
+    {
+      "name": "bad-url",
+      "opts": {
+        "harness": "claude-code",
+        "url": "ftp://x"
+      },
+      "message": "url must be http or https: ftp://x"
+    },
+    {
+      "name": "relative-hermes-home",
+      "opts": {
+        "harness": "hermes",
+        "hermesHome": "rel"
+      },
+      "message": "HERMES_HOME must be an absolute path: rel"
+    }
+  ]
+}

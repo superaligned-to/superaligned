@@ -1,0 +1,24 @@
+pub mod auth;
+pub mod container;
+pub mod doctor;
+pub mod embedding_catalog;
+pub mod export;
+pub mod init;
+pub mod init_agent;
+pub mod init_plan;
+pub mod install;
+pub mod janitor;
+pub mod journal;
+pub mod maintain;
+pub mod memories;
+pub mod migrate_store;
+pub mod postgres;
+pub mod purge;
+pub mod serve;
+pub mod service;
+pub mod stats;
+pub mod store_write;
+#[cfg(test)]
+pub mod test_http;
+pub mod ui;
+pub mod ui_dir;

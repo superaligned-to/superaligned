@@ -1,0 +1,187 @@
+use super::*;
+
+#[test]
+fn uri_encoding_matches_the_node_vectors() {
+    // Recorded from Node's `encodeURIComponent` (the locator format).
+    for (id, encoded) in [
+        ("mem-1", "mem-1"),
+        ("a b", "a%20b"),
+        ("ü", "%C3%BC"),
+        ("日本語", "%E6%97%A5%E6%9C%AC%E8%AA%9E"),
+        ("a/b?c=d&e", "a%2Fb%3Fc%3Dd%26e"),
+        ("100%", "100%25"),
+        ("quote'and(paren)*!~.-_", "quote'and(paren)*!~.-_"),
+        ("tab\tnewline\n", "tab%09newline%0A"),
+        ("emoji 🚀", "emoji%20%F0%9F%9A%80"),
+        ("colon:colon", "colon%3Acolon"),
+    ] {
+        assert_eq!(encode_uri_component(id), encoded, "{id:?}");
+        assert_eq!(
+            decode_uri_component(encoded).unwrap_or_else(|error| panic!("{error}")),
+            id,
+            "{encoded}"
+        );
+    }
+}
+
+#[test]
+fn uri_decoding_refuses_the_urierror_cases() {
+    for broken in ["%", "%2", "%zz", "%FF", "%C3%28"] {
+        assert!(
+            decode_uri_component(broken).is_err(),
+            "{broken} must be refused"
+        );
+        let error = decode_uri_component(broken)
+            .err()
+            .unwrap_or_else(|| panic!("{broken} must be refused"));
+        assert_eq!(error.to_string(), "Invalid PostgreSQL memory locator");
+    }
+}
+
+#[test]
+fn sslmode_follows_the_node_default_and_rejects_unknown_values() {
+    // postgres.js configures `ssl: false` unless the URL declares sslmode.
+    assert_eq!(ssl_mode_for(None).ok(), Some((SslMode::Disable, false)));
+    assert_eq!(
+        ssl_mode_for(Some("disable")).ok(),
+        Some((SslMode::Disable, false))
+    );
+    assert_eq!(
+        ssl_mode_for(Some("allow")).ok(),
+        Some((SslMode::Prefer, false))
+    );
+    assert_eq!(
+        ssl_mode_for(Some("prefer")).ok(),
+        Some((SslMode::Prefer, false))
+    );
+    assert_eq!(
+        ssl_mode_for(Some("require")).ok(),
+        Some((SslMode::Require, false))
+    );
+    assert_eq!(
+        ssl_mode_for(Some("verify-full")).ok(),
+        Some((SslMode::Require, true))
+    );
+    assert!(ssl_mode_for(Some("wobbly")).is_err());
+}
+
+#[test]
+fn sslmode_is_split_out_of_both_dsn_forms() {
+    let (cleaned, mode) =
+        take_sslmode("postgres://u:p@h:5432/db?sslmode=require&application_name=x");
+    assert_eq!(cleaned, "postgres://u:p@h:5432/db?application_name=x");
+    assert_eq!(mode.as_deref(), Some("require"));
+
+    let (cleaned, mode) =
+        take_sslmode("postgres://u:p@h:5432/db?application_name=x&sslmode=prefer");
+    assert_eq!(cleaned, "postgres://u:p@h:5432/db?application_name=x");
+    assert_eq!(mode.as_deref(), Some("prefer"));
+
+    let (cleaned, mode) = take_sslmode("postgres://u:p@h:5432/db");
+    assert_eq!(cleaned, "postgres://u:p@h:5432/db");
+    assert_eq!(mode, None);
+
+    let (cleaned, mode) = take_sslmode("sslmode=require host=box user=otto");
+    assert_eq!(cleaned, "host=box user=otto");
+    assert_eq!(mode.as_deref(), Some("require"));
+}
+
+#[test]
+fn a_cached_entry_must_belong_to_this_record() {
+    let locator = "postgres:identity:one";
+    let good = format!(
+        r#"{{"locator":"{locator}","frontmatter":{{"id":"one","namespace":"default"}},"content":"body"}}"#
+    );
+    let parsed = parse_cached_file(&good, locator, "one").unwrap_or_else(|| panic!("valid"));
+    assert_eq!(parsed.content, "body");
+    assert_eq!(parsed.frontmatter.id(), Some("one"));
+
+    let wrong_locator = good.replace("identity", "other");
+    assert!(parse_cached_file(&wrong_locator, locator, "one").is_none());
+    assert!(parse_cached_file(&good, locator, "two").is_none());
+    let missing_frontmatter = r#"{"locator":"postgres:identity:one","content":"body"}"#;
+    assert!(parse_cached_file(missing_frontmatter, locator, "one").is_none());
+    let frontmatter_not_an_object =
+        r#"{"locator":"postgres:identity:one","frontmatter":"x","content":"body"}"#;
+    assert!(parse_cached_file(frontmatter_not_an_object, locator, "one").is_none());
+    assert!(parse_cached_file("not json", locator, "one").is_none());
+}
+
+#[test]
+fn a_closed_store_reports_the_database_error_class() {
+    let error = closed_error();
+    assert_eq!(error.to_string(), "Database storage operation failed");
+    assert!(error.is_persistence());
+}
+
+#[tokio::test]
+async fn same_key_waiters_never_starve_the_lock_holder_of_connections() {
+    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL lock queue test skipped: MEMORY_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_turns_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(
+        open_postgres_storage(PostgresOptions {
+            url,
+            schema: Some(schema.clone()),
+            cache: None,
+        })
+        .await
+        .unwrap_or_else(|err| panic!("{err}")),
+    );
+    let (entered, held) = tokio::sync::oneshot::channel::<()>();
+    let holder = {
+        let store = Arc::clone(&store);
+        tokio::spawn(async move {
+            store
+                .state()
+                .with_lock("state/pending/k.json", || async move {
+                    let _ = entered.send(());
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    detached(async {
+                        store
+                            .backend()
+                            .work_client()
+                            .await
+                            .unwrap_or_else(|err| panic!("{err}"))
+                            .client()
+                            .query_one("select 1", &[])
+                            .await
+                            .unwrap_or_else(|err| panic!("{err}"));
+                    })
+                    .await;
+                })
+                .await;
+        })
+    };
+    held.await.unwrap_or_else(|err| panic!("{err}"));
+    let waiters: Vec<_> = (0..MAX_CONNECTIONS + 4)
+        .map(|_| {
+            let store = Arc::clone(&store);
+            tokio::spawn(async move {
+                store
+                    .state()
+                    .with_lock("state/pending/k.json", || async {})
+                    .await;
+            })
+        })
+        .collect();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        holder.await.unwrap_or_else(|err| panic!("{err}"));
+        for w in waiters {
+            w.await.unwrap_or_else(|err| panic!("{err}"));
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("same-key waiters starved the holder"));
+    store
+        .backend()
+        .work_client()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+        .client()
+        .batch_execute(&format!("drop schema {schema} cascade"))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+}

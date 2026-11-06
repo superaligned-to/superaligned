@@ -1,0 +1,67 @@
+{
+  "provenance": "doc-derived, not recorded: built from docs.typesafe.ai/api/system-one.md, jev-code src/sdk/decisions.ts and varco-decisions wire.rs/translate.rs; no live API call produced these bodies",
+  "batchRequest": {
+    "model": "jev-latest",
+    "state": "the user prefers tabs over spaces",
+    "questions": {
+      "keep": {
+        "type": "noul",
+        "instructions": "Is this worth keeping as long-term memory?"
+      },
+      "kind": {
+        "type": "choice",
+        "instructions": "Which kind of memory is this?",
+        "criteria": {
+          "preference": "a stated like or dislike",
+          "fact": null
+        }
+      },
+      "salience": {
+        "type": "score",
+        "instructions": "How important is this?",
+        "criteria": ["low", "medium", "high"]
+      }
+    }
+  },
+  "batchResponse": {
+    "model": "jev-2026-10",
+    "answers": {
+      "keep": { "type": "noul", "noul": 0.83 },
+      "kind": {
+        "type": "choice",
+        "choice": "preference",
+        "confidence": 0.91,
+        "probabilities": { "preference": 0.91, "fact": 0.09 }
+      },
+      "salience": {
+        "type": "score",
+        "score": 1,
+        "confidence": 0.6,
+        "legend": { "0": "low", "1": "medium", "2": "high" },
+        "probabilities": { "0": 0.2, "1": 0.6, "2": 0.2 }
+      }
+    },
+    "usage": { "input_tokens": 120, "output_tokens": 0 }
+  },
+  "invalidLabel": {
+    "model": "jev-2026-10",
+    "answers": {
+      "kind": {
+        "type": "choice",
+        "choice": "opinion",
+        "confidence": 0.7,
+        "probabilities": { "opinion": 0.7, "fact": 0.3 }
+      }
+    },
+    "usage": { "input_tokens": 40, "output_tokens": 0 }
+  },
+  "missingAnswer": {
+    "model": "jev-2026-10",
+    "answers": {},
+    "usage": { "input_tokens": 40, "output_tokens": 0 }
+  },
+  "unauthorized": { "error": { "type": "authentication_error", "message": "invalid api key" } },
+  "validation": { "error": { "type": "validation_error", "message": "questions.kind.criteria: at least 1 label" } },
+  "tooLong": { "error": { "type": "max_tokens_exceeded", "message": "state exceeds the 32768 token context" } },
+  "rateLimited": { "error": { "type": "rate_limit_error", "message": "slow down" } }
+}

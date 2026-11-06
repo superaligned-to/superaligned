@@ -1,0 +1,86 @@
+# cargo-deny — advisories, licences, duplicate-version bans, source pinning.
+# Run by the rust gate (scripts/check-rust.mjs) and by CI
+# (.github/workflows/rust.yml). Every `ignore`/`skip`/`allow` entry below is a
+# decision with its reason recorded next to it; an empty list is a statement,
+# not an oversight.
+
+[graph]
+# Only the three targets this repository ships: darwin-arm64 and the two
+# static musl builds. Platform-only shims the lockfile resolves (windows_*,
+# wasm, jni) are never built on a shipping target, so they stay out of the
+# advisory/licence/ban checks; the lockfile itself keeps them, because a
+# lockfile is target-independent (scripts/check-crates.mjs counts it whole).
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+]
+
+[advisories]
+# A finding is never silenced without a reason.
+ignore = []
+
+[licenses]
+# Permissive licences accepted without an exception: MIT/Apache-2.0/BSD/ISC/Unicode.
+confidence-threshold = 0.9
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+]
+# Unused allow entries are policy (a new dependency arriving with one of these
+# licences needs no churn), not an oversight; do not warn about them.
+unused-allowed-license = "allow"
+# One licence the measured graph carries and the allow list does not name. It
+# is allowed per crate, not globally, so the exception cannot silently cover a
+# future dependency.
+[[licenses.exceptions]]
+allow = ["BSL-1.0"]
+crate = "xxhash-rust"
+# Reason: redis's hashing helper; BSL-1.0 is OSI-approved and permissive, and
+# the crate is not replaceable from outside the redis client.
+#
+# Platform-only packages are outside this check because `[graph] targets` is
+# the shipping set; e.g. the Mozilla root bundle (CDLA-Permissive-2.0 data)
+# reaches only non-shipping targets. The lock-wide control for those is
+# `MAX_LOCK_CRATES` in scripts/check-crates.mjs.
+
+[bans]
+# Duplicate versions are refused; every skip below is a measured duplicate the
+# upstream crates pin apart, recorded with why it cannot be unified yet. The
+# newest of each family stays checked, so the skip list cannot grow silently.
+multiple-versions = "deny"
+# `*` version requirements are refused; the workspace table pins real versions.
+wildcards = "deny"
+skip = [
+  # The PostgreSQL client family pins its own older generations.
+  { crate = "base64@0.22.1", reason = "postgres-protocol's internal encoding; the workspace's own use is base64 0.23" },
+  { crate = "rand@0.8.8", reason = "phf_generator 0.11 (cron's table macros) pins rand 0.8; postgres-protocol uses rand 0.10" },
+  { crate = "rand_core@0.6.4", reason = "follows rand 0.8" },
+  { crate = "phf@0.11.3", reason = "cron 0.17's table macros" },
+  { crate = "phf@0.12.1", reason = "chrono-tz 0.10's table macros" },
+  { crate = "phf_shared@0.11.3", reason = "follows phf 0.11" },
+  { crate = "phf_shared@0.12.1", reason = "follows phf 0.12" },
+  { crate = "syn@2.0.119", reason = "proc-macro toolchain split: async-trait (via tokio-postgres) uses syn 3" },
+  # The TLS/X.509 generation split: tokio-postgres-rustls pins x509-cert 0.2
+  # (the der 0.7 family); p256 0.14 uses the 0.8/0.10 family.
+  { crate = "const-oid@0.9.6", reason = "x509-cert 0.2 via tokio-postgres-rustls" },
+  { crate = "der@0.7.10", reason = "x509-cert 0.2 via tokio-postgres-rustls" },
+  { crate = "spki@0.7.3", reason = "x509-cert 0.2 via tokio-postgres-rustls" },
+  { crate = "fallible-iterator@0.2.0", reason = "postgres-protocol 0.6 pins 0.2; rusqlite 0.40 uses 0.3" },
+  { crate = "getrandom@0.2.17", reason = "ring 0.17 pins getrandom 0.2 internally; the workspace pins 0.4" },
+]
+
+[sources]
+# No registries other than crates.io, no git sources: a git dependency is a
+# supply-chain decision, not an accident.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Allowed git source: the ACLP crate, pinned by rev, until it is on crates.io.
+allow-git = ["https://github.com/superaligned-to/agent-context-lifecycle-protocol"]

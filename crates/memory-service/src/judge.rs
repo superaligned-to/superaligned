@@ -1,0 +1,232 @@
+//! The durability judge: a second, cheap gate after the heuristic.
+//!
+//! Ported from `apps/server/src/judge.ts`. The heuristic scores
+//! what a fact looks like; the judge asks whether it will still be true and
+//! useful later. Runs on the fast tier — this fires per candidate, not per
+//! flush.
+//!
+//! An unreachable judge must not silently drop a candidate: keeping is the
+//! recoverable outcome (a bad memory can be superseded, a lost one cannot),
+//! so a failed call answers `keep: true` with the error in the reason, and a
+//! disabled judge answers `keep: true, reason: "judge disabled"` without a
+//! call.
+
+use memory_core::js_json::JsonValue;
+
+use crate::extraction::{ExtractedFact, Issue, Issues};
+use crate::llm::{
+    ChatMessage, CompleteRequest, LlmClient, Schema, Tier, system_message, user_message,
+};
+
+/// The judge's system text, joined as the TypeScript array's `join("\n")`.
+pub const JUDGE_SYSTEM: &str = "You judge whether an extracted memory is worth storing long-term.\nReturn JSON only: {\"keep\": boolean, \"reason\": string}.\n\nKeep it when it will still be true and useful in a month.\nReject restatements of the agent's own output, transient status,\nspeculation the user has not committed to, and anything that only\nmade sense inside the turn it came from.";
+
+/// The judge's answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    pub keep: bool,
+    pub reason: String,
+}
+
+impl Verdict {
+    /// The output shape in zod's declaration order.
+    #[must_use]
+    pub fn to_json(&self) -> JsonValue {
+        JsonValue::Object(vec![
+            ("keep".to_owned(), JsonValue::Bool(self.keep)),
+            ("reason".to_owned(), JsonValue::String(self.reason.clone())),
+        ])
+    }
+}
+
+/// `Verdict.safeParse`.
+pub fn parse_verdict(value: &JsonValue) -> Result<Verdict, Issues> {
+    let JsonValue::Object(_) = value else {
+        return Err(Issues {
+            issues: vec![Issue {
+                path: String::new(),
+                message: format!("Expected object, received {}", received_name(value)),
+            }],
+        });
+    };
+    let keep = match value.get("keep") {
+        Some(JsonValue::Bool(keep)) => *keep,
+        Some(other) => {
+            return Err(Issues {
+                issues: vec![Issue {
+                    path: "keep".to_owned(),
+                    message: format!("Expected boolean, received {}", received_name(other)),
+                }],
+            });
+        }
+        None => {
+            return Err(Issues {
+                issues: vec![Issue {
+                    path: "keep".to_owned(),
+                    message: "Required".to_owned(),
+                }],
+            });
+        }
+    };
+    let reason = match value.get("reason") {
+        Some(JsonValue::String(reason)) => reason.clone(),
+        Some(other) => {
+            return Err(Issues {
+                issues: vec![Issue {
+                    path: "reason".to_owned(),
+                    message: format!("Expected string, received {}", received_name(other)),
+                }],
+            });
+        }
+        None => {
+            return Err(Issues {
+                issues: vec![Issue {
+                    path: "reason".to_owned(),
+                    message: "Required".to_owned(),
+                }],
+            });
+        }
+    };
+    if reason.is_empty() {
+        return Err(Issues {
+            issues: vec![Issue {
+                path: "reason".to_owned(),
+                message: "String must contain at least 1 character(s)".to_owned(),
+            }],
+        });
+    }
+    Ok(Verdict { keep, reason })
+}
+
+fn received_name(value: &JsonValue) -> &'static str {
+    match value {
+        JsonValue::Null => "null",
+        JsonValue::Bool(_) => "boolean",
+        JsonValue::Number(number) if number.is_nan() => "nan",
+        JsonValue::Number(_) => "number",
+        JsonValue::String(_) => "string",
+        JsonValue::Array(_) => "array",
+        JsonValue::Object(_) => "object",
+    }
+}
+
+/// The [`Schema`] view the client runs.
+pub struct VerdictSchema;
+
+impl Schema for VerdictSchema {
+    fn parse(&self, value: &JsonValue) -> Result<JsonValue, String> {
+        parse_verdict(value)
+            .map(|verdict| verdict.to_json())
+            .map_err(|issues| issues.message())
+    }
+}
+
+/// `buildJudgeMessages`.
+#[must_use]
+pub fn build_judge_messages(fact: &ExtractedFact) -> Vec<ChatMessage> {
+    vec![
+        system_message(JUDGE_SYSTEM),
+        user_message(format!("category: {}\n\n{}", fact.category, fact.content)),
+    ]
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct JudgeOptions {
+    /// Skips the model call entirely; the caller records the reason.
+    pub enabled: Option<bool>,
+    pub signal: Option<tokio::sync::watch::Receiver<bool>>,
+}
+
+/// `judgeFactDurability`.
+pub async fn judge_fact_durability(
+    client: &LlmClient,
+    fact: &ExtractedFact,
+    options: &JudgeOptions,
+) -> Verdict {
+    if options.enabled == Some(false) {
+        return Verdict {
+            keep: true,
+            reason: "judge disabled".to_owned(),
+        };
+    }
+    let mut request = CompleteRequest::new(Tier::Fast, build_judge_messages(fact));
+    request.signal.clone_from(&options.signal);
+    match client.parse_with_schema(&request, &VerdictSchema).await {
+        Ok(value) => match parse_verdict(&value) {
+            Ok(verdict) => verdict,
+            Err(issues) => Verdict {
+                keep: true,
+                reason: format!("judge unavailable: {}", issues.message()),
+            },
+        },
+        Err(error) => Verdict {
+            keep: true,
+            reason: format!("judge unavailable: {}", error.message),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fact(content: &str, category: &str) -> ExtractedFact {
+        ExtractedFact {
+            content: content.to_owned(),
+            category: category.to_owned(),
+            subject: None,
+            confidence: None,
+            entity_ref: None,
+            structured_attributes: None,
+            tags: None,
+            valid_at: None,
+            quote: None,
+        }
+    }
+
+    #[test]
+    fn the_system_text_is_the_recorded_string() {
+        assert!(JUDGE_SYSTEM.starts_with("You judge whether an extracted memory"));
+        assert!(JUDGE_SYSTEM.contains("{\"keep\": boolean, \"reason\": string}"));
+        assert_eq!(JUDGE_SYSTEM.lines().count(), 7);
+    }
+
+    #[test]
+    fn the_user_message_names_the_category_then_the_content() {
+        let messages = build_judge_messages(&fact("Rob prefers Postgres", "preference"));
+        assert_eq!(messages[0].role, crate::llm::ChatRole::System);
+        assert_eq!(
+            messages[1].content,
+            "category: preference\n\nRob prefers Postgres"
+        );
+    }
+
+    #[test]
+    fn verdicts_validate_like_the_recorded_cases() {
+        let keep = JsonValue::from_json_str(r#"{"keep":true,"reason":"durable"}"#)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            parse_verdict(&keep).unwrap_or_else(|error| panic!("{error}")),
+            Verdict {
+                keep: true,
+                reason: "durable".to_owned()
+            }
+        );
+        let missing = JsonValue::from_json_str(r#"{"reason":"no keep"}"#)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let issues = parse_verdict(&missing)
+            .err()
+            .unwrap_or_else(|| panic!("refused"));
+        assert_eq!(issues.issues[0].path, "keep");
+        assert_eq!(issues.issues[0].message, "Required");
+        let empty = JsonValue::from_json_str(r#"{"keep":true,"reason":""}"#)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let issues = parse_verdict(&empty)
+            .err()
+            .unwrap_or_else(|| panic!("refused"));
+        assert_eq!(
+            issues.message(),
+            "reason: String must contain at least 1 character(s)"
+        );
+    }
+}

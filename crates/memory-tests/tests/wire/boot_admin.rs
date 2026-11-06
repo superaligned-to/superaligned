@@ -1,0 +1,240 @@
+#![recursion_limit = "256"]
+
+use memory_core::js_json::JsonValue;
+use memory_server::boot::{BootOpts, boot, runtime};
+use memory_service::config::parse_config;
+use memory_service::env_compat::Env;
+use memory_tests::http_bridge::{exchange, parse, wire};
+use memory_tests::temp_dir;
+use serde_json::{Value, json};
+
+async fn call(port: u16, method: &str, target: &str, body: Option<Value>) -> (u16, Value) {
+    call_with_headers(port, method, target, json!([["Host", "{host}"]]), body).await
+}
+
+async fn call_with_headers(
+    port: u16,
+    method: &str,
+    target: &str,
+    headers: Value,
+    body: Option<Value>,
+) -> (u16, Value) {
+    let host = format!("127.0.0.1:{port}");
+    let mut spec = json!({"method": method, "target": target, "headers": headers});
+    if let Some(b) = body {
+        spec["headers"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("headers"))
+            .push(json!(["Content-Type", "application/json"]));
+        spec["body"] = Value::String(b.to_string());
+    }
+    let raw = exchange(port, wire(&spec, &host)).await;
+    let res = parse(&raw, &host);
+    let body = serde_json::from_str(&res.body).unwrap_or(Value::Null);
+    (res.status, body)
+}
+
+async fn tool(port: u16, name: &str, args: Value) -> Value {
+    let rpc = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}});
+    let (st, b) = call(port, "POST", "/mcp", Some(rpc)).await;
+    assert_eq!(st, 200, "{b}");
+    b
+}
+
+fn text_of(b: &Value) -> Value {
+    let text = b["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{b}"));
+    serde_json::from_str(text).unwrap_or(Value::Null)
+}
+
+#[test]
+fn an_unobserved_harness_event_is_a_no_op() {
+    let rt = runtime().unwrap_or_else(|error| panic!("{error}"));
+    rt.block_on(async {
+        let dir = temp_dir("memory-boot-harness-event-");
+        let raw = JsonValue::from_json_str(
+            &json!({
+                "dataDir": dir.path().to_string_lossy(),
+                "storageDriver": "filesystem",
+                "listenAddress": "127.0.0.1",
+            })
+            .to_string(),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let cfg = parse_config(&raw, &Env::new(), "/home/test")
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap_or_else(|error| panic!("{error}"));
+        std::fs::write(
+            state.join("settings.json"),
+            json!({"agentOverrides": {"local": {"observeEvents": ["message.received"]}}})
+                .to_string(),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let live = boot(
+            cfg,
+            BootOpts {
+                port: Some(0),
+                env: Some(Env::new()),
+                ..BootOpts::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+        let port = live.port();
+        let pending = dir.path().join("state").join("pending");
+        let stored = || std::fs::read_dir(&pending).map_or(0, Iterator::count);
+        let turn =
+            json!({"sessionKey": "s1", "role": "user", "content": "the release moves to Friday"});
+        let mut gated = turn.clone();
+        gated["harnessEvent"] = json!("tool.completed");
+        assert_eq!(
+            text_of(&tool(port, "turn_observe", gated).await),
+            json!({"extracted": 0})
+        );
+        assert_eq!(stored(), 0);
+        tool(port, "turn_observe", turn).await;
+        assert_eq!(stored(), 1, "a call without harnessEvent is unaffected");
+        let bad = tool(
+            port,
+            "turn_observe",
+            json!({
+                "sessionKey": "s",
+                "role": "user",
+                "content": "x",
+                "harnessEvent": "session-end"
+            }),
+        )
+        .await;
+        assert!(
+            bad["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("harnessEvent")),
+            "{bad}"
+        );
+        live.stop().await;
+    });
+}
+
+#[test]
+fn local_capture_and_memory_keep_project_boundaries_without_login() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap_or_else(|error| panic!("{error}"));
+    rt.block_on(async {
+        let dir = temp_dir("memory-personal-projects-");
+        let raw = JsonValue::from_json_str(
+            &json!({
+                "dataDir": dir.path().to_string_lossy(),
+                "storageDriver": "filesystem",
+                "embeddingDriver": "none",
+                "listenAddress": "127.0.0.1",
+                "defaultNamespace": "alpha",
+                "namespaces": [{"name": "alpha"}]
+            })
+            .to_string(),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let cfg = parse_config(&raw, &Env::new(), "/home/test")
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap_or_else(|error| panic!("{error}"));
+        std::fs::write(
+            state.join("settings.json"),
+            json!({"namespaces": [{"name": "alpha"}, {"name": "beta"}]}).to_string(),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let live = boot(
+            cfg,
+            BootOpts {
+                port: Some(0),
+                env: Some(Env::new()),
+                quiet: true,
+                ..BootOpts::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+        let port = live.port();
+        let (status, auth) = call(port, "GET", "/auth/status", None).await;
+        assert_eq!(status, 200);
+        assert_eq!(auth["mode"], "none");
+        let (status, health) = call(port, "GET", "/v1/health", None).await;
+        assert_eq!((status, health), (200, json!({"ok": true})));
+
+        let written = text_of(
+            &tool(
+                port,
+                "memory_write",
+                json!({
+                    "namespace": "beta",
+                    "content": "The beta renderer uses an amber deployment marker.",
+                    "category": "fact"
+                }),
+            )
+            .await,
+        );
+        let id = written["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{written}"));
+        let (status, memory) = call(
+            port,
+            "GET",
+            &format!("/v1/get?id={id}&namespace=beta"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{memory}");
+        assert_eq!(memory["frontmatter"]["namespace"], "beta");
+        assert_eq!(
+            memory["content"],
+            "The beta renderer uses an amber deployment marker."
+        );
+        let (status, _) = call(
+            port,
+            "GET",
+            &format!("/v1/get?id={id}&namespace=alpha"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 404);
+
+        let marker = "The beta project capture belongs only to beta.";
+        let observed = text_of(
+            &tool(
+                port,
+                "turn_observe",
+                json!({
+                    "namespace": "beta", "sessionKey": "beta-capture",
+                    "role": "user", "content": marker
+                }),
+            )
+            .await,
+        );
+        assert_eq!(observed, json!({"extracted": 0}));
+        let beta = memory_service::ingest_journal::read_journal(dir.path(), "beta", usize::MAX)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(
+            beta.iter()
+                .any(|entry| entry.stage == "observed" && entry.text.as_deref() == Some(marker))
+        );
+        let alpha = memory_service::ingest_journal::read_journal(dir.path(), "alpha", usize::MAX)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(
+            !alpha
+                .iter()
+                .any(|entry| entry.text.as_deref() == Some(marker))
+        );
+
+        let (status, _) = call(port, "POST", "/v1/write", Some(json!({
+            "namespace": "missing", "content": "Must not reach another project.", "category": "fact"
+        }))).await;
+        assert_eq!(status, 404);
+        live.stop().await;
+    });
+}

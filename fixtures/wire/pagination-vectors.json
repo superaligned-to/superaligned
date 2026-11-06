@@ -1,0 +1,257 @@
+{
+  "generatedBy": "apps/server/scripts/generate-pagination-vectors.mjs",
+  "notes": {
+    "collation": "keyset ordering uses localeCompare (ICU). Code-point order agrees with it on every key shape the routes build (recorded in `collation.keys`); `mixedCase` and `punctuation` record where the two differ, which no route reaches."
+  },
+  "limits": [
+    {
+      "limit": 0,
+      "refused": "RangeError: limit must be an integer from 1 to 100",
+      "accepted": null
+    },
+    {
+      "limit": 101,
+      "refused": "RangeError: limit must be an integer from 1 to 100",
+      "accepted": null
+    },
+    {
+      "limit": 1.5,
+      "refused": "RangeError: limit must be an integer from 1 to 100",
+      "accepted": null
+    },
+    {
+      "limit": "x",
+      "refused": "RangeError: limit must be an integer from 1 to 100",
+      "accepted": null
+    },
+    {
+      "limit": "50",
+      "refused": null,
+      "accepted": {
+        "limit": 50,
+        "items": [
+          "d",
+          "c",
+          "b",
+          "a"
+        ]
+      }
+    },
+    {
+      "limit": "  50  ",
+      "refused": null,
+      "accepted": {
+        "limit": 50,
+        "items": [
+          "d",
+          "c",
+          "b",
+          "a"
+        ]
+      }
+    },
+    {
+      "limit": "",
+      "refused": "RangeError: limit must be an integer from 1 to 100",
+      "accepted": null
+    },
+    {
+      "limit": true,
+      "refused": null,
+      "accepted": {
+        "limit": 1,
+        "items": [
+          "d"
+        ]
+      }
+    },
+    {
+      "limit": null,
+      "refused": "RangeError: limit must be an integer from 1 to 100",
+      "accepted": null
+    },
+    {
+      "limit": -1,
+      "refused": "RangeError: limit must be an integer from 1 to 100",
+      "accepted": null
+    },
+    {
+      "limit": 100,
+      "refused": null,
+      "accepted": {
+        "limit": 100,
+        "items": [
+          "d",
+          "c",
+          "b",
+          "a"
+        ]
+      }
+    },
+    {
+      "limit": 1,
+      "refused": null,
+      "accepted": {
+        "limit": 1,
+        "items": [
+          "d"
+        ]
+      }
+    },
+    {
+      "limit": "1e2",
+      "refused": null,
+      "accepted": {
+        "limit": 100,
+        "items": [
+          "d",
+          "c",
+          "b",
+          "a"
+        ]
+      }
+    },
+    {
+      "limit": "+5",
+      "refused": null,
+      "accepted": {
+        "limit": 5,
+        "items": [
+          "d",
+          "c",
+          "b",
+          "a"
+        ]
+      }
+    },
+    {
+      "limit": "5.0",
+      "refused": null,
+      "accepted": {
+        "limit": 5,
+        "items": [
+          "d",
+          "c",
+          "b",
+          "a"
+        ]
+      }
+    },
+    {
+      "limit": 50,
+      "refused": null,
+      "accepted": {
+        "limit": 50,
+        "items": [
+          "d",
+          "c",
+          "b",
+          "a"
+        ]
+      }
+    }
+  ],
+  "cursors": {
+    "scope": "query:a",
+    "nextCursor": "eyJrZXkiOiJjIiwic2NvcGUiOiI3MDljNzk5NzNkYjU0YmFjZmI1ZWY2ODYifQ",
+    "nextCursorExoticScope": "eyJrZXkiOiJjIiwic2NvcGUiOiIzMjkyZjliYWI5MGZjMzY1ZTFmYjYwOGQifQ",
+    "page": {
+      "items": [
+        "d",
+        "c"
+      ],
+      "nextCursor": "eyJrZXkiOiJjIiwic2NvcGUiOiI3MDljNzk5NzNkYjU0YmFjZmI1ZWY2ODYifQ",
+      "total": 4,
+      "limit": 2
+    },
+    "continuation": {
+      "items": [
+        "b",
+        "a"
+      ],
+      "nextCursor": null,
+      "total": 5,
+      "limit": 2
+    },
+    "wrongScope": "Invalid page cursor for these filters",
+    "tamperedScope": "Invalid page cursor for these filters",
+    "malformed": "Invalid page cursor for these filters",
+    "tooLong": "Invalid page cursor",
+    "emptyCursorIsNoCursor": [
+      "d",
+      "c"
+    ]
+  },
+  "collation": {
+    "keys": [
+      "2026-03-01T00:00:00.000Z:mem-000000000000000001",
+      "2026-03-01T00:00:00.000Z:mem-000000000000000002",
+      "2026-03-02T00:00:00.000Z:mem-000000000000000000",
+      "2026-06-09T00:00:00.000Z:obs-1",
+      "2026-06-10T00:00:00.0000000000000001",
+      "2026-06-10T00:00:00.0000000000000002",
+      "2026-06-10T00:00:00.0000000000000010",
+      "alpha",
+      "beta",
+      "default",
+      "private:bob",
+      "zulu"
+    ],
+    "ascending": [
+      "2026-03-01T00:00:00.000Z:mem-000000000000000001",
+      "2026-03-01T00:00:00.000Z:mem-000000000000000002",
+      "2026-03-02T00:00:00.000Z:mem-000000000000000000",
+      "2026-06-09T00:00:00.000Z:obs-1",
+      "2026-06-10T00:00:00.0000000000000001",
+      "2026-06-10T00:00:00.0000000000000002",
+      "2026-06-10T00:00:00.0000000000000010",
+      "alpha",
+      "beta",
+      "default",
+      "private:bob",
+      "zulu"
+    ],
+    "descending": [
+      "zulu",
+      "private:bob",
+      "default",
+      "beta",
+      "alpha",
+      "2026-06-10T00:00:00.0000000000000010",
+      "2026-06-10T00:00:00.0000000000000002",
+      "2026-06-10T00:00:00.0000000000000001",
+      "2026-06-09T00:00:00.000Z:obs-1",
+      "2026-03-02T00:00:00.000Z:mem-000000000000000000",
+      "2026-03-01T00:00:00.000Z:mem-000000000000000002",
+      "2026-03-01T00:00:00.000Z:mem-000000000000000001"
+    ],
+    "mixedCase": [
+      "a",
+      "A",
+      "b",
+      "B"
+    ],
+    "punctuation": [
+      "a_b",
+      "a-b",
+      "a.b",
+      "ab"
+    ]
+  },
+  "acceptance": {
+    "rows": [
+      "d",
+      "c",
+      "b",
+      "a"
+    ],
+    "first": [
+      "d",
+      "c"
+    ],
+    "secondAfterNewEarlierItem": [
+      "b",
+      "a"
+    ]
+  }
+}

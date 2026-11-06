@@ -1,0 +1,23 @@
+{
+  "name": "memory",
+  "private": true,
+  "type": "module",
+  "description": "memory by superaligned: the personal memory engine, CLI, and simple 3D graph.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/superaligned-to/memory.git"
+  },
+  "packageManager": "pnpm@10.30.3",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter memory-ui dev",
+    "build": "pnpm -r build",
+    "check:ui": "pnpm --filter memory-ui build",
+    "check:integrations": "pnpm --filter @superaligned-to/memory-openclaw check-types && pnpm --filter @superaligned-to/memory-openclaw test && node --test scripts/aclp/memory-provider-filter.test.mjs crates/memory-cli/assets/native/native.test.mjs crates/memory-cli/assets/native/process.test.mjs && python3 -m unittest discover -s apps/hermes/tests",
+    "check:rust": "node scripts/check-rust.mjs",
+    "check:all": "pnpm check:ui && pnpm check:integrations && pnpm check:rust"
+  }
+}

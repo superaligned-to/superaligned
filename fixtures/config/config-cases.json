@@ -1,0 +1,2690 @@
+{
+  "generatedBy": "apps/server/scripts/generate-config-fixtures.mjs",
+  "fixtureHome": "/fixture-home",
+  "ceiling": {
+    "count": 68,
+    "max": 69,
+    "objectArrays": [
+      {
+        "name": "namespaces",
+        "kind": "objectArray",
+        "properties": [
+          "name"
+        ]
+      }
+    ]
+  },
+  "shape": [
+    {
+      "name": "dataDir",
+      "kind": "scalar"
+    },
+    {
+      "name": "defaultNamespace",
+      "kind": "scalar"
+    },
+    {
+      "name": "namespaces",
+      "kind": "objectArray",
+      "properties": [
+        "name"
+      ]
+    },
+    {
+      "name": "tokenStorePath",
+      "kind": "scalar"
+    },
+    {
+      "name": "listenAddress",
+      "kind": "scalar"
+    },
+    {
+      "name": "uiOrigins",
+      "kind": "scalar"
+    },
+    {
+      "name": "probeSetPath",
+      "kind": "scalar"
+    },
+    {
+      "name": "listenPort",
+      "kind": "scalar"
+    },
+    {
+      "name": "publicUrl",
+      "kind": "scalar"
+    },
+    {
+      "name": "storageDriver",
+      "kind": "scalar"
+    },
+    {
+      "name": "databaseUrl",
+      "kind": "scalar"
+    },
+    {
+      "name": "cacheDriver",
+      "kind": "scalar"
+    },
+    {
+      "name": "redisUrl",
+      "kind": "scalar"
+    },
+    {
+      "name": "embeddingDriver",
+      "kind": "scalar"
+    },
+    {
+      "name": "embeddingBaseUrl",
+      "kind": "scalar"
+    },
+    {
+      "name": "embeddingApiKey",
+      "kind": "scalar"
+    },
+    {
+      "name": "embeddingModel",
+      "kind": "scalar"
+    },
+    {
+      "name": "embeddingDimensions",
+      "kind": "scalar"
+    },
+    {
+      "name": "embeddingTimeoutMs",
+      "kind": "scalar"
+    },
+    {
+      "name": "embeddingMaxRetries",
+      "kind": "scalar"
+    },
+    {
+      "name": "llmProvider",
+      "kind": "scalar"
+    },
+    {
+      "name": "llmBaseUrl",
+      "kind": "scalar"
+    },
+    {
+      "name": "llmApiKey",
+      "kind": "scalar"
+    },
+    {
+      "name": "llmConcurrency",
+      "kind": "scalar"
+    },
+    {
+      "name": "llmTimeoutMs",
+      "kind": "scalar"
+    },
+    {
+      "name": "codexExecutable",
+      "kind": "scalar"
+    },
+    {
+      "name": "codexHome",
+      "kind": "scalar"
+    },
+    {
+      "name": "claudeExecutable",
+      "kind": "scalar"
+    },
+    {
+      "name": "claudeHome",
+      "kind": "scalar"
+    },
+    {
+      "name": "opencodeExecutable",
+      "kind": "scalar"
+    },
+    {
+      "name": "opencodeHome",
+      "kind": "scalar"
+    },
+    {
+      "name": "modelFast",
+      "kind": "scalar"
+    },
+    {
+      "name": "modelDeep",
+      "kind": "scalar"
+    },
+    {
+      "name": "decisionProvider",
+      "kind": "scalar"
+    },
+    {
+      "name": "decisionBaseUrl",
+      "kind": "scalar"
+    },
+    {
+      "name": "decisionModel",
+      "kind": "scalar"
+    },
+    {
+      "name": "decisionApiKey",
+      "kind": "scalar"
+    },
+    {
+      "name": "decisionTimeoutMs",
+      "kind": "scalar"
+    },
+    {
+      "name": "bufferMaxTurns",
+      "kind": "scalar"
+    },
+    {
+      "name": "bufferMaxMinutes",
+      "kind": "scalar"
+    },
+    {
+      "name": "extractionMinChars",
+      "kind": "scalar"
+    },
+    {
+      "name": "recallTokenBudget",
+      "kind": "scalar"
+    },
+    {
+      "name": "recallMaxResults",
+      "kind": "scalar"
+    },
+    {
+      "name": "mmrLambda",
+      "kind": "scalar"
+    },
+    {
+      "name": "graphEnabled",
+      "kind": "scalar"
+    },
+    {
+      "name": "graphMaxHops",
+      "kind": "scalar"
+    },
+    {
+      "name": "graphBeamWidth",
+      "kind": "scalar"
+    },
+    {
+      "name": "graphMinScore",
+      "kind": "scalar"
+    },
+    {
+      "name": "graphHopDecay",
+      "kind": "scalar"
+    },
+    {
+      "name": "semanticDedupThreshold",
+      "kind": "scalar"
+    },
+    {
+      "name": "correctionConfidenceFloor",
+      "kind": "scalar"
+    },
+    {
+      "name": "retentionArchiveDays",
+      "kind": "scalar"
+    },
+    {
+      "name": "retentionProtectedCategories",
+      "kind": "scalar"
+    },
+    {
+      "name": "maintenanceProposalOnly",
+      "kind": "scalar"
+    },
+    {
+      "name": "neverStorePatternsPath",
+      "kind": "scalar"
+    },
+    {
+      "name": "journalRetentionDays",
+      "kind": "scalar"
+    },
+    {
+      "name": "journalMaxAgeDays",
+      "kind": "scalar"
+    },
+    {
+      "name": "observabilityIntervalMinutes",
+      "kind": "scalar"
+    },
+    {
+      "name": "alarmWindowHours",
+      "kind": "scalar"
+    },
+    {
+      "name": "alarmBaselineDays",
+      "kind": "scalar"
+    },
+    {
+      "name": "alarmCooldownHours",
+      "kind": "scalar"
+    },
+    {
+      "name": "alarmDuplicateShare",
+      "kind": "scalar"
+    },
+    {
+      "name": "telegramBotToken",
+      "kind": "scalar"
+    },
+    {
+      "name": "telegramChatId",
+      "kind": "scalar"
+    },
+    {
+      "name": "telegramThreadId",
+      "kind": "scalar"
+    },
+    {
+      "name": "logLevel",
+      "kind": "scalar"
+    }
+  ],
+  "env": {
+    "cases": [
+      {
+        "name": "current-secret-names",
+        "env": {
+          "NEVERMEM_EMBEDDING_API_KEY": "emb-current",
+          "NEVERMEM_LLM_API_KEY": "llm-current",
+          "NEVERMEM_TELEGRAM_BOT_TOKEN": "tg-current",
+          "NEVERMEM_TOKEN_STORE": "/fixture-home/tokens-current.json"
+        },
+        "raw": {},
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingApiKey": "emb-current",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmApiKey": "llm-current",
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "telegramBotToken": "tg-current",
+          "tokenStorePath": "/fixture-home/tokens-current.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "drivers-from-env",
+        "env": {
+          "NEVERMEM_STORAGE_DRIVER": "postgres",
+          "NEVERMEM_CACHE_DRIVER": "redis",
+          "NEVERMEM_DATABASE_URL": "postgres://user@host/db",
+          "NEVERMEM_REDIS_URL": "redis://host:6379"
+        },
+        "raw": {},
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "redis",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "databaseUrl": "postgres://user@host/db",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "redisUrl": "redis://host:6379",
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "postgres",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "env-driver-overrides-the-file",
+        "env": {
+          "NEVERMEM_STORAGE_DRIVER": "filesystem"
+        },
+        "raw": {
+          "storageDriver": "postgres",
+          "databaseUrl": "postgres://user@host/db"
+        },
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "databaseUrl": "postgres://user@host/db",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "env-secret-overrides-the-file",
+        "env": {
+          "NEVERMEM_LLM_API_KEY": "from-env"
+        },
+        "raw": {
+          "llmApiKey": "from-file"
+        },
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmApiKey": "from-env",
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "env-decision-key-overrides-the-file",
+        "env": {
+          "NEVERMEM_DECISION_API_KEY": "from-env"
+        },
+        "raw": {
+          "decisionProvider": "openai",
+          "decisionApiKey": "from-file"
+        },
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionApiKey": "from-env",
+          "decisionProvider": "openai",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "an-empty-secret-env-is-ignored",
+        "env": {
+          "NEVERMEM_LLM_API_KEY": ""
+        },
+        "raw": {
+          "llmApiKey": "from-file"
+        },
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmApiKey": "from-file",
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      }
+    ],
+    "refusals": [
+      {
+        "name": "a-bad-env-secret-is-refused",
+        "env": {
+          "NEVERMEM_DATABASE_URL": "mysql://user@host/db",
+          "NEVERMEM_STORAGE_DRIVER": "postgres"
+        },
+        "raw": {},
+        "message": "invalid config - databaseUrl: must use postgres protocol"
+      },
+      {
+        "name": "a-bad-env-driver-is-refused",
+        "env": {
+          "NEVERMEM_STORAGE_DRIVER": "mysql"
+        },
+        "raw": {},
+        "message": "invalid config - storageDriver: Invalid enum value. Expected 'filesystem' | 'postgres', received 'mysql'"
+      },
+      {
+        "name": "postgres-without-url-from-env",
+        "env": {
+          "NEVERMEM_STORAGE_DRIVER": "postgres"
+        },
+        "raw": {},
+        "message": "databaseUrl is required for postgres storage"
+      },
+      {
+        "name": "redis-without-url-from-env",
+        "env": {
+          "NEVERMEM_CACHE_DRIVER": "redis"
+        },
+        "raw": {},
+        "message": "redisUrl is required for redis cache"
+      }
+    ]
+  },
+  "defaults": {
+    "alarmBaselineDays": 7,
+    "alarmCooldownHours": 24,
+    "alarmDuplicateShare": 0.8,
+    "alarmWindowHours": 24,
+    "bufferMaxMinutes": 15,
+    "bufferMaxTurns": 8,
+    "cacheDriver": "none",
+    "claudeExecutable": "claude",
+    "codexExecutable": "codex",
+    "codexHome": "<HOME>/.codex",
+    "correctionConfidenceFloor": 0.75,
+    "dataDir": "/fixture-home/.nevermem/data",
+    "decisionProvider": "none",
+    "decisionTimeoutMs": 10000,
+    "defaultNamespace": "default",
+    "embeddingBaseUrl": "https://api.openai.com/v1",
+    "embeddingDriver": "openai-compatible",
+    "embeddingMaxRetries": 2,
+    "embeddingModel": "text-embedding-3-small",
+    "embeddingTimeoutMs": 30000,
+    "extractionMinChars": 80,
+    "graphBeamWidth": 16,
+    "graphEnabled": true,
+    "graphHopDecay": 0.75,
+    "graphMaxHops": 3,
+    "graphMinScore": 0.08,
+    "journalMaxAgeDays": 90,
+    "journalRetentionDays": 14,
+    "listenAddress": "127.0.0.1",
+    "listenPort": 8787,
+    "llmBaseUrl": "https://api.openai.com/v1",
+    "llmConcurrency": 2,
+    "llmProvider": "openai",
+    "llmTimeoutMs": 120000,
+    "logLevel": "info",
+    "maintenanceProposalOnly": false,
+    "mmrLambda": 0.7,
+    "modelDeep": "gpt-5.6-sol",
+    "modelFast": "gpt-5.5",
+    "namespaces": [],
+    "observabilityIntervalMinutes": 60,
+    "opencodeExecutable": "opencode",
+    "opencodeHome": "<HOME>/.config/opencode",
+    "recallMaxResults": 20,
+    "recallTokenBudget": 2000,
+    "retentionArchiveDays": 365,
+    "retentionProtectedCategories": [
+      "decision",
+      "principle",
+      "commitment",
+      "preference",
+      "procedure"
+    ],
+    "semanticDedupThreshold": 0.92,
+    "storageDriver": "filesystem",
+    "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+    "uiOrigins": []
+  },
+  "parse": {
+    "cases": [
+      {
+        "name": "explicit-file-values-pass-through",
+        "raw": {
+          "dataDir": "/fixture-home/custom-data",
+          "defaultNamespace": "team",
+          "tokenStorePath": "/fixture-home/custom-tokens.json",
+          "namespaces": [
+            {
+              "name": "team"
+            },
+            {
+              "name": "notes"
+            }
+          ],
+          "listenAddress": "0.0.0.0",
+          "listenPort": 9999,
+          "publicUrl": "https://memory.example.com/",
+          "uiOrigins": [
+            "https://ui.example.com"
+          ],
+          "probeSetPath": "/tmp/probes.json",
+          "storageDriver": "postgres",
+          "databaseUrl": "postgresql://user@host/db",
+          "cacheDriver": "redis",
+          "redisUrl": "rediss://host:6379",
+          "embeddingDriver": "none",
+          "embeddingBaseUrl": "http://127.0.0.1:11434/v1",
+          "embeddingApiKey": "emb",
+          "embeddingModel": "nomic-embed-text",
+          "embeddingDimensions": "768",
+          "embeddingTimeoutMs": "1500",
+          "embeddingMaxRetries": 0,
+          "llmProvider": "codex",
+          "llmBaseUrl": "http://127.0.0.1:11434/v1",
+          "llmApiKey": "llm",
+          "llmConcurrency": 4,
+          "llmTimeoutMs": "30000",
+          "codexExecutable": "/usr/local/bin/codex",
+          "codexHome": "/fixture-home/codex",
+          "claudeExecutable": "/usr/local/bin/claude",
+          "claudeHome": "/fixture-home/claude",
+          "opencodeExecutable": "/usr/local/bin/opencode",
+          "opencodeHome": "/fixture-home/opencode",
+          "modelFast": "fast-model",
+          "modelDeep": "deep-model",
+          "decisionProvider": "jev",
+          "decisionBaseUrl": "https://decide.example.com",
+          "decisionModel": "jev-1",
+          "decisionApiKey": "dec",
+          "decisionTimeoutMs": "2500",
+          "bufferMaxTurns": "12",
+          "bufferMaxMinutes": 30,
+          "extractionMinChars": 0,
+          "recallTokenBudget": 4000,
+          "recallMaxResults": 50,
+          "mmrLambda": "0.5",
+          "graphEnabled": "off",
+          "graphMaxHops": 2,
+          "graphBeamWidth": 32,
+          "graphMinScore": "0.1",
+          "graphHopDecay": 0.5,
+          "semanticDedupThreshold": 0.9,
+          "correctionConfidenceFloor": 0.5,
+          "retentionArchiveDays": 180,
+          "retentionProtectedCategories": [
+            "decision"
+          ],
+          "maintenanceProposalOnly": "true",
+          "neverStorePatternsPath": "/fixture-home/patterns.txt",
+          "journalRetentionDays": 7,
+          "journalMaxAgeDays": 120,
+          "observabilityIntervalMinutes": 30,
+          "alarmWindowHours": 12,
+          "alarmBaselineDays": 3,
+          "alarmCooldownHours": 6,
+          "alarmDuplicateShare": 0.5,
+          "telegramBotToken": "bot",
+          "telegramChatId": "-100",
+          "telegramThreadId": 7,
+          "logLevel": "debug"
+        },
+        "expected": {
+          "alarmBaselineDays": 3,
+          "alarmCooldownHours": 6,
+          "alarmDuplicateShare": 0.5,
+          "alarmWindowHours": 12,
+          "bufferMaxMinutes": 30,
+          "bufferMaxTurns": 12,
+          "cacheDriver": "redis",
+          "claudeExecutable": "/usr/local/bin/claude",
+          "claudeHome": "/fixture-home/claude",
+          "codexExecutable": "/usr/local/bin/codex",
+          "codexHome": "/fixture-home/codex",
+          "correctionConfidenceFloor": 0.5,
+          "dataDir": "/fixture-home/custom-data",
+          "databaseUrl": "postgresql://user@host/db",
+          "decisionApiKey": "dec",
+          "decisionBaseUrl": "https://decide.example.com",
+          "decisionModel": "jev-1",
+          "decisionProvider": "jev",
+          "decisionTimeoutMs": 2500,
+          "defaultNamespace": "team",
+          "embeddingApiKey": "emb",
+          "embeddingBaseUrl": "http://127.0.0.1:11434/v1",
+          "embeddingDimensions": 768,
+          "embeddingDriver": "none",
+          "embeddingMaxRetries": 0,
+          "embeddingModel": "nomic-embed-text",
+          "embeddingTimeoutMs": 1500,
+          "extractionMinChars": 0,
+          "graphBeamWidth": 32,
+          "graphEnabled": false,
+          "graphHopDecay": 0.5,
+          "graphMaxHops": 2,
+          "graphMinScore": 0.1,
+          "journalMaxAgeDays": 120,
+          "journalRetentionDays": 7,
+          "listenAddress": "0.0.0.0",
+          "listenPort": 9999,
+          "llmApiKey": "llm",
+          "llmBaseUrl": "http://127.0.0.1:11434/v1",
+          "llmConcurrency": 4,
+          "llmProvider": "codex",
+          "llmTimeoutMs": 30000,
+          "logLevel": "debug",
+          "maintenanceProposalOnly": true,
+          "mmrLambda": 0.5,
+          "modelDeep": "deep-model",
+          "modelFast": "fast-model",
+          "namespaces": [
+            {
+              "name": "team"
+            },
+            {
+              "name": "notes"
+            }
+          ],
+          "neverStorePatternsPath": "/fixture-home/patterns.txt",
+          "observabilityIntervalMinutes": 30,
+          "opencodeExecutable": "/usr/local/bin/opencode",
+          "opencodeHome": "/fixture-home/opencode",
+          "probeSetPath": "/tmp/probes.json",
+          "publicUrl": "https://memory.example.com",
+          "recallMaxResults": 50,
+          "recallTokenBudget": 4000,
+          "redisUrl": "rediss://host:6379",
+          "retentionArchiveDays": 180,
+          "retentionProtectedCategories": [
+            "decision"
+          ],
+          "semanticDedupThreshold": 0.9,
+          "storageDriver": "postgres",
+          "telegramBotToken": "bot",
+          "telegramChatId": "-100",
+          "telegramThreadId": 7,
+          "tokenStorePath": "/fixture-home/custom-tokens.json",
+          "uiOrigins": [
+            "https://ui.example.com"
+          ]
+        }
+      },
+      {
+        "name": "string-numbers-and-booleans-are-accepted",
+        "raw": {
+          "listenPort": "8788",
+          "mmrLambda": "0.25",
+          "graphEnabled": "YES",
+          "bufferMaxTurns": "3"
+        },
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 3,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8788,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.25,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "a-tilde-path-expands",
+        "raw": {
+          "dataDir": "~/data",
+          "tokenStorePath": "~/tokens.json",
+          "codexHome": "~/codex"
+        },
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "<HOME>/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "<HOME>/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "harness-homes-expand",
+        "raw": {
+          "llmProvider": "claude",
+          "claudeHome": "~/claude",
+          "opencodeHome": "~/opencode"
+        },
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "claudeHome": "<HOME>/claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "claude",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "opencode-is-a-provider",
+        "raw": {
+          "llmProvider": "opencode",
+          "opencodeExecutable": "opencode-v2"
+        },
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "opencode",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode-v2",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "string-numbers-and-booleans-are-accepted-2",
+        "raw": {
+          "telegramThreadId": "7",
+          "listenPort": "1"
+        },
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 1,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "telegramThreadId": 7,
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "number-typed-values-stay-numbers",
+        "raw": {
+          "listenPort": 8080,
+          "mmrLambda": 0.3,
+          "graphEnabled": true,
+          "extractionMinChars": 12
+        },
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 12,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8080,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.3,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "probe-set-path-empty-string-is-allowed",
+        "raw": {
+          "probeSetPath": ""
+        },
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "probeSetPath": "",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "a-namespace-entry-may-repeat-the-default-name",
+        "raw": {
+          "namespaces": [
+            {
+              "name": "default"
+            }
+          ]
+        },
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [
+            {
+              "name": "default"
+            }
+          ],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      }
+    ],
+    "refusals": [
+      {
+        "name": "not-an-object",
+        "raw": null,
+        "message": "config must be a JSON object"
+      },
+      {
+        "name": "an-array-is-not-an-object",
+        "raw": [],
+        "message": "config must be a JSON object"
+      },
+      {
+        "name": "a-string-is-not-an-object",
+        "raw": "config",
+        "message": "config must be a JSON object"
+      },
+      {
+        "name": "unknown-key",
+        "raw": {
+          "nope": 1
+        },
+        "message": "invalid config - <root>: Unrecognized key(s) in object: 'nope'"
+      },
+      {
+        "name": "unknown-keys-together",
+        "raw": {
+          "beta": 1,
+          "alpha": 2
+        },
+        "message": "invalid config - <root>: Unrecognized key(s) in object: 'beta', 'alpha'"
+      },
+      {
+        "name": "a-field-issue-and-an-unknown-key-in-shape-order",
+        "raw": {
+          "nope": 1,
+          "listenPort": 3.5,
+          "mmrLambda": 2,
+          "graphEnabled": "maybe",
+          "uiOrigins": [
+            1
+          ]
+        },
+        "message": "invalid config - uiOrigins.0: Expected string, received number; listenPort: must be an integer in [1, 65535], got 3.5; mmrLambda: must be a number in [0, 1]; graphEnabled: not a boolean: \"maybe\"; <root>: Unrecognized key(s) in object: 'nope'"
+      },
+      {
+        "name": "empty-data-dir",
+        "raw": {
+          "dataDir": ""
+        },
+        "message": "invalid config - dataDir: String must contain at least 1 character(s)"
+      },
+      {
+        "name": "empty-default-namespace",
+        "raw": {
+          "defaultNamespace": ""
+        },
+        "message": "invalid config - defaultNamespace: String must contain at least 1 character(s)"
+      },
+      {
+        "name": "namespace-without-name",
+        "raw": {
+          "namespaces": [
+            {}
+          ]
+        },
+        "message": "invalid config - namespaces.0.name: Required"
+      },
+      {
+        "name": "namespace-name-not-a-string",
+        "raw": {
+          "namespaces": [
+            {
+              "name": 7
+            }
+          ]
+        },
+        "message": "invalid config - namespaces.0.name: Expected string, received number"
+      },
+      {
+        "name": "namespace-unknown-property",
+        "raw": {
+          "namespaces": [
+            {
+              "name": "a",
+              "nope": true
+            }
+          ]
+        },
+        "message": "invalid config - namespaces.0: Unrecognized key(s) in object: 'nope'"
+      },
+      {
+        "name": "namespace-read-principals-are-rejected",
+        "raw": {
+          "namespaces": [
+            {
+              "name": "a",
+              "readPrincipals": [
+                ""
+              ]
+            }
+          ]
+        },
+        "message": "invalid config - namespaces.0: Unrecognized key(s) in object: 'readPrincipals'"
+      },
+      {
+        "name": "listen-port-zero",
+        "raw": {
+          "listenPort": 0
+        },
+        "message": "invalid config - listenPort: must be an integer in [1, 65535], got 0"
+      },
+      {
+        "name": "listen-port-too-large",
+        "raw": {
+          "listenPort": 70000
+        },
+        "message": "invalid config - listenPort: must be an integer in [1, 65535], got 70000"
+      },
+      {
+        "name": "listen-port-fractional-string",
+        "raw": {
+          "listenPort": "3.7"
+        },
+        "message": "invalid config - listenPort: must be an integer in [1, 65535], got \"3.7\""
+      },
+      {
+        "name": "listen-port-non-numeric-string",
+        "raw": {
+          "listenPort": "abc"
+        },
+        "message": "invalid config - listenPort: must be an integer in [1, 65535], got \"abc\""
+      },
+      {
+        "name": "listen-port-empty-string-is-zero",
+        "raw": {
+          "listenPort": ""
+        },
+        "message": "invalid config - listenPort: must be an integer in [1, 65535], got \"\""
+      },
+      {
+        "name": "public-url-not-a-url",
+        "raw": {
+          "publicUrl": "not a url"
+        },
+        "message": "invalid config - publicUrl: Invalid url"
+      },
+      {
+        "name": "public-url-scheme-relative",
+        "raw": {
+          "publicUrl": "//example.com"
+        },
+        "message": "invalid config - publicUrl: Invalid url"
+      },
+      {
+        "name": "database-url-wrong-protocol",
+        "raw": {
+          "storageDriver": "postgres",
+          "databaseUrl": "mysql://user@host/db"
+        },
+        "message": "invalid config - databaseUrl: must use postgres protocol"
+      },
+      {
+        "name": "redis-url-wrong-protocol",
+        "raw": {
+          "cacheDriver": "redis",
+          "redisUrl": "http://host:6379"
+        },
+        "message": "invalid config - redisUrl: must use redis protocol"
+      },
+      {
+        "name": "storage-driver-unknown",
+        "raw": {
+          "storageDriver": "mysql"
+        },
+        "message": "invalid config - storageDriver: Invalid enum value. Expected 'filesystem' | 'postgres', received 'mysql'"
+      },
+      {
+        "name": "cache-driver-unknown",
+        "raw": {
+          "cacheDriver": "memcached"
+        },
+        "message": "invalid config - cacheDriver: Invalid enum value. Expected 'none' | 'memory' | 'redis', received 'memcached'"
+      },
+      {
+        "name": "llm-provider-unknown",
+        "raw": {
+          "llmProvider": "anthropic"
+        },
+        "message": "invalid config - llmProvider: Invalid enum value. Expected 'codex' | 'openai' | 'claude' | 'opencode', received 'anthropic'"
+      },
+      {
+        "name": "claude-executable-empty",
+        "raw": {
+          "claudeExecutable": ""
+        },
+        "message": "invalid config - claudeExecutable: String must contain at least 1 character(s)"
+      },
+      {
+        "name": "opencode-home-empty",
+        "raw": {
+          "opencodeHome": ""
+        },
+        "message": "invalid config - opencodeHome: String must contain at least 1 character(s)"
+      },
+      {
+        "name": "log-level-unknown",
+        "raw": {
+          "logLevel": "trace"
+        },
+        "message": "invalid config - logLevel: Invalid enum value. Expected 'debug' | 'info' | 'warn' | 'error', received 'trace'"
+      },
+      {
+        "name": "decision-provider-unknown",
+        "raw": {
+          "decisionProvider": "claude"
+        },
+        "message": "invalid config - decisionProvider: Invalid enum value. Expected 'none' | 'jev' | 'openai' | 'chat', received 'claude'"
+      },
+      {
+        "name": "decision-base-url-not-a-url",
+        "raw": {
+          "decisionBaseUrl": "decide"
+        },
+        "message": "invalid config - decisionBaseUrl: Invalid url"
+      },
+      {
+        "name": "decision-model-empty",
+        "raw": {
+          "decisionModel": ""
+        },
+        "message": "invalid config - decisionModel: String must contain at least 1 character(s)"
+      },
+      {
+        "name": "decision-timeout-too-short",
+        "raw": {
+          "decisionTimeoutMs": 99
+        },
+        "message": "invalid config - decisionTimeoutMs: must be an integer in [100, 600000], got 99"
+      },
+      {
+        "name": "decision-timeout-too-long",
+        "raw": {
+          "decisionTimeoutMs": 600001
+        },
+        "message": "invalid config - decisionTimeoutMs: must be an integer in [100, 600000], got 600001"
+      },
+      {
+        "name": "embedding-driver-unknown",
+        "raw": {
+          "embeddingDriver": "voyage"
+        },
+        "message": "invalid config - embeddingDriver: Invalid enum value. Expected 'openai-compatible' | 'none', received 'voyage'"
+      },
+      {
+        "name": "boolean-from-a-number",
+        "raw": {
+          "graphEnabled": 1
+        },
+        "message": "invalid config - graphEnabled: Invalid input"
+      },
+      {
+        "name": "boolean-from-a-unknown-string",
+        "raw": {
+          "graphEnabled": "maybe"
+        },
+        "message": "invalid config - graphEnabled: not a boolean: \"maybe\""
+      },
+      {
+        "name": "ratio-above-one",
+        "raw": {
+          "mmrLambda": 2
+        },
+        "message": "invalid config - mmrLambda: must be a number in [0, 1]"
+      },
+      {
+        "name": "ratio-from-nan-string",
+        "raw": {
+          "mmrLambda": "abc"
+        },
+        "message": "invalid config - mmrLambda: must be a number in [0, 1]"
+      },
+      {
+        "name": "ratio-negative",
+        "raw": {
+          "graphMinScore": -0.5
+        },
+        "message": "invalid config - graphMinScore: must be a number in [0, 1]"
+      },
+      {
+        "name": "embedding-dimensions-out-of-range",
+        "raw": {
+          "embeddingDimensions": 0
+        },
+        "message": "invalid config - embeddingDimensions: must be an integer in [1, 32768], got 0"
+      },
+      {
+        "name": "buffer-max-turns-too-large",
+        "raw": {
+          "bufferMaxTurns": 201
+        },
+        "message": "invalid config - bufferMaxTurns: must be an integer in [1, 200], got 201"
+      },
+      {
+        "name": "telegram-thread-id-zero",
+        "raw": {
+          "telegramThreadId": 0
+        },
+        "message": "invalid config - telegramThreadId: must be an integer in [1, 2147483647], got 0"
+      },
+      {
+        "name": "telegram-thread-id-too-large",
+        "raw": {
+          "telegramThreadId": 2147483648
+        },
+        "message": "invalid config - telegramThreadId: must be an integer in [1, 2147483647], got 2147483648"
+      },
+      {
+        "name": "retention-protected-category-empty",
+        "raw": {
+          "retentionProtectedCategories": [
+            ""
+          ]
+        },
+        "message": "invalid config - retentionProtectedCategories.0: String must contain at least 1 character(s)"
+      },
+      {
+        "name": "ui-origin-empty",
+        "raw": {
+          "uiOrigins": [
+            ""
+          ]
+        },
+        "message": "invalid config - uiOrigins.0: String must contain at least 1 character(s)"
+      },
+      {
+        "name": "never-store-path-empty",
+        "raw": {
+          "neverStorePatternsPath": ""
+        },
+        "message": "invalid config - neverStorePatternsPath: String must contain at least 1 character(s)"
+      },
+      {
+        "name": "journal-max-not-after-retention",
+        "raw": {
+          "journalMaxAgeDays": 3,
+          "journalRetentionDays": 3
+        },
+        "message": "journalMaxAgeDays (3) must exceed journalRetentionDays (3)"
+      },
+      {
+        "name": "journal-window-too-short-for-the-alarm",
+        "raw": {
+          "journalMaxAgeDays": 2,
+          "alarmWindowHours": 24,
+          "alarmBaselineDays": 7
+        },
+        "message": "journalMaxAgeDays (2) must exceed journalRetentionDays (14)"
+      },
+      {
+        "name": "namespaces-repeat-a-name",
+        "raw": {
+          "namespaces": [
+            {
+              "name": "a"
+            },
+            {
+              "name": "a"
+            }
+          ]
+        },
+        "message": "namespaces must not repeat a name"
+      },
+      {
+        "name": "postgres-without-a-url",
+        "raw": {
+          "storageDriver": "postgres"
+        },
+        "message": "databaseUrl is required for postgres storage"
+      },
+      {
+        "name": "redis-without-a-url",
+        "raw": {
+          "cacheDriver": "redis"
+        },
+        "message": "redisUrl is required for redis cache"
+      },
+      {
+        "name": "a-bool-where-an-int-goes",
+        "raw": {
+          "listenPort": true
+        },
+        "message": "invalid config - listenPort: Invalid input"
+      },
+      {
+        "name": "null-where-an-int-goes",
+        "raw": {
+          "listenPort": null
+        },
+        "message": "invalid config - listenPort: Invalid input"
+      },
+      {
+        "name": "an-array-where-an-int-goes",
+        "raw": {
+          "listenPort": []
+        },
+        "message": "invalid config - listenPort: Invalid input"
+      },
+      {
+        "name": "null-where-a-ratio-goes",
+        "raw": {
+          "mmrLambda": null
+        },
+        "message": "invalid config - mmrLambda: Invalid input"
+      },
+      {
+        "name": "a-bool-where-a-ratio-goes",
+        "raw": {
+          "mmrLambda": true
+        },
+        "message": "invalid config - mmrLambda: Invalid input"
+      },
+      {
+        "name": "null-where-a-bool-goes",
+        "raw": {
+          "graphEnabled": null
+        },
+        "message": "invalid config - graphEnabled: Invalid input"
+      },
+      {
+        "name": "a-string-where-an-array-goes",
+        "raw": {
+          "namespaces": "x"
+        },
+        "message": "invalid config - namespaces: Expected array, received string"
+      },
+      {
+        "name": "null-in-the-namespaces-array",
+        "raw": {
+          "namespaces": [
+            null
+          ]
+        },
+        "message": "invalid config - namespaces.0: Expected object, received null"
+      },
+      {
+        "name": "a-number-in-the-namespaces-array",
+        "raw": {
+          "namespaces": [
+            7
+          ]
+        },
+        "message": "invalid config - namespaces.0: Expected object, received number"
+      },
+      {
+        "name": "a-string-where-a-string-array-goes",
+        "raw": {
+          "uiOrigins": "x"
+        },
+        "message": "invalid config - uiOrigins: Expected array, received string"
+      },
+      {
+        "name": "a-string-where-a-protected-category-array-goes",
+        "raw": {
+          "retentionProtectedCategories": "x"
+        },
+        "message": "invalid config - retentionProtectedCategories: Expected array, received string"
+      },
+      {
+        "name": "a-number-where-a-url-goes",
+        "raw": {
+          "publicUrl": 5
+        },
+        "message": "invalid config - publicUrl: Expected string, received number"
+      },
+      {
+        "name": "a-number-where-a-string-goes",
+        "raw": {
+          "dataDir": 5
+        },
+        "message": "invalid config - dataDir: Expected string, received number"
+      },
+      {
+        "name": "a-number-where-an-optional-string-goes",
+        "raw": {
+          "probeSetPath": 5
+        },
+        "message": "invalid config - probeSetPath: Expected string, received number"
+      },
+      {
+        "name": "a-number-where-a-path-goes",
+        "raw": {
+          "neverStorePatternsPath": 5
+        },
+        "message": "invalid config - neverStorePatternsPath: Expected string, received number"
+      },
+      {
+        "name": "non-numeric-telegram-thread",
+        "raw": {
+          "telegramThreadId": "abc"
+        },
+        "message": "invalid config - telegramThreadId: must be an integer in [1, 2147483647], got \"abc\""
+      },
+      {
+        "name": "namespace-read-principals-string-is-rejected",
+        "raw": {
+          "namespaces": [
+            {
+              "name": "a",
+              "readPrincipals": "x"
+            }
+          ]
+        },
+        "message": "invalid config - namespaces.0: Unrecognized key(s) in object: 'readPrincipals'"
+      },
+      {
+        "name": "negative-extraction-min-chars",
+        "raw": {
+          "extractionMinChars": -1
+        },
+        "message": "invalid config - extractionMinChars: must be an integer in [0, 100000], got -1"
+      },
+      {
+        "name": "a-large-port-number",
+        "raw": {
+          "listenPort": 1000000000
+        },
+        "message": "invalid config - listenPort: must be an integer in [1, 65535], got 1000000000"
+      },
+      {
+        "name": "namespace-write-principals-are-rejected",
+        "raw": {
+          "namespaces": [
+            {
+              "name": "a",
+              "writePrincipals": [
+                "*"
+              ]
+            }
+          ]
+        },
+        "message": "invalid config - namespaces.0: Unrecognized key(s) in object: 'writePrincipals'"
+      }
+    ]
+  },
+  "discovery": {
+    "cases": [
+      {
+        "name": "nothing-exists-falls-to-nevermem",
+        "present": [],
+        "dataDir": ".nevermem/data",
+        "tokenStorePath": ".nevermem/tokens.json"
+      },
+      {
+        "name": "nevermem-only",
+        "present": [
+          {
+            "path": ".nevermem/data",
+            "kind": "dir"
+          },
+          {
+            "path": ".nevermem/tokens.json",
+            "kind": "file"
+          }
+        ],
+        "dataDir": ".nevermem/data",
+        "tokenStorePath": ".nevermem/tokens.json"
+      },
+      {
+        "name": "a-data-file-refuses",
+        "present": [
+          {
+            "path": ".nevermem/data",
+            "kind": "file"
+          },
+          {
+            "path": ".nevermem/tokens.json",
+            "kind": "file"
+          }
+        ],
+        "message": "dataDir must be a directory, not a file: <HOME>/.nevermem/data"
+      },
+      {
+        "name": "tokens-only-in-nevermem",
+        "present": [
+          {
+            "path": ".nevermem/tokens.json",
+            "kind": "file"
+          }
+        ],
+        "dataDir": ".nevermem/data",
+        "tokenStorePath": ".nevermem/tokens.json"
+      }
+    ],
+    "refusals": [
+      {
+        "name": "data-dir-is-a-file",
+        "raw": {
+          "dataDir": "<DIR>/data"
+        },
+        "message": "dataDir must be a directory, not a file: <DIR>/data"
+      }
+    ]
+  },
+  "discoveryPath": {
+    "cases": [
+      {
+        "name": "nothing-anywhere-defaults-home",
+        "argv": [],
+        "cwdPresent": [],
+        "homePresent": [],
+        "argvFiles": [],
+        "chosen": "<HOME>/.nevermem/nevermem.json",
+        "resolved": false
+      },
+      {
+        "name": "cwd-nevermem",
+        "argv": [],
+        "cwdPresent": [
+          "nevermem.json"
+        ],
+        "homePresent": [],
+        "argvFiles": [],
+        "chosen": "nevermem.json",
+        "resolved": true
+      },
+      {
+        "name": "home-nevermem",
+        "argv": [],
+        "cwdPresent": [],
+        "homePresent": [
+          ".nevermem/nevermem.json"
+        ],
+        "argvFiles": [],
+        "chosen": "<HOME>/.nevermem/nevermem.json",
+        "resolved": true
+      },
+      {
+        "name": "cwd-beats-home",
+        "argv": [],
+        "cwdPresent": [
+          "nevermem.json"
+        ],
+        "homePresent": [
+          ".nevermem/nevermem.json"
+        ],
+        "argvFiles": [],
+        "chosen": "nevermem.json",
+        "resolved": true
+      },
+      {
+        "name": "explicit-config-wins-silently",
+        "argv": [
+          "--config",
+          "<CWD>/chosen.json"
+        ],
+        "cwdPresent": [
+          "nevermem.json"
+        ],
+        "homePresent": [],
+        "argvFiles": [
+          "<CWD>/chosen.json"
+        ],
+        "chosen": "<CWD>/chosen.json",
+        "resolved": true
+      },
+      {
+        "name": "explicit-config-missing-value",
+        "argv": [
+          "--config"
+        ],
+        "cwdPresent": [],
+        "homePresent": [],
+        "message": "--config requires a path"
+      },
+      {
+        "name": "explicit-config-looks-like-a-flag",
+        "argv": [
+          "--config",
+          "--other"
+        ],
+        "cwdPresent": [],
+        "homePresent": [],
+        "message": "--config requires a path"
+      },
+      {
+        "name": "explicit-relative-config",
+        "argv": [
+          "--config",
+          "conf/custom.json"
+        ],
+        "cwdPresent": [],
+        "homePresent": [],
+        "argvFiles": [],
+        "chosen": "conf/custom.json",
+        "resolved": false
+      },
+      {
+        "name": "a-home-config-directory-is-present",
+        "argv": [],
+        "cwdPresent": [],
+        "homePresent": [
+          ".nevermem/nevermem.json"
+        ],
+        "argvFiles": [],
+        "chosen": "<HOME>/.nevermem/nevermem.json",
+        "resolved": true
+      }
+    ]
+  },
+  "files": {
+    "cases": [
+      {
+        "name": "a-minimal-file",
+        "body": "{}\n",
+        "mode": "600",
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "a-file-with-keys",
+        "body": "{\n  \"defaultNamespace\": \"team\",\n  \"listenPort\": 9000,\n  \"graphEnabled\": \"off\"\n}\n",
+        "mode": "600",
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "team",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": false,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 9000,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "a-file-with-an-unknown-key",
+        "body": "{\n  \"legacyKey\": true\n}\n",
+        "mode": "600",
+        "message": "invalid config - <root>: Unrecognized key(s) in object: 'legacyKey'"
+      },
+      {
+        "name": "an-empty-object-file",
+        "body": "{}\n",
+        "mode": "600",
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      },
+      {
+        "name": "invalid-json",
+        "body": "{oops\n",
+        "mode": "600",
+        "message": "config file is not valid JSON: <DIR>/nevermem.json (Expected property name or '}' in JSON at position 1 (line 1 column 2))",
+        "engineDetail": true
+      },
+      {
+        "name": "a-json-array",
+        "body": "[]\n",
+        "mode": "600",
+        "message": "config must be a JSON object"
+      },
+      {
+        "name": "group-readable-file",
+        "body": "{}\n",
+        "mode": "644",
+        "message": "config file is group- or world-readable (644): <DIR>/nevermem.json - chmod 600 it"
+      },
+      {
+        "name": "world-readable-file",
+        "body": "{}\n",
+        "mode": "604",
+        "message": "config file is group- or world-readable (604): <DIR>/nevermem.json - chmod 600 it"
+      }
+    ],
+    "missing": {
+      "message": "config file not found: <DIR>/nevermem.json"
+    },
+    "options": [
+      {
+        "name": "check-permissions-false-skips-the-mode-check",
+        "mode": "644",
+        "expected": {
+          "alarmBaselineDays": 7,
+          "alarmCooldownHours": 24,
+          "alarmDuplicateShare": 0.8,
+          "alarmWindowHours": 24,
+          "bufferMaxMinutes": 15,
+          "bufferMaxTurns": 8,
+          "cacheDriver": "none",
+          "claudeExecutable": "claude",
+          "codexExecutable": "codex",
+          "codexHome": "<HOME>/.codex",
+          "correctionConfidenceFloor": 0.75,
+          "dataDir": "/fixture-home/.nevermem/data",
+          "decisionProvider": "none",
+          "decisionTimeoutMs": 10000,
+          "defaultNamespace": "default",
+          "embeddingBaseUrl": "https://api.openai.com/v1",
+          "embeddingDriver": "openai-compatible",
+          "embeddingMaxRetries": 2,
+          "embeddingModel": "text-embedding-3-small",
+          "embeddingTimeoutMs": 30000,
+          "extractionMinChars": 80,
+          "graphBeamWidth": 16,
+          "graphEnabled": true,
+          "graphHopDecay": 0.75,
+          "graphMaxHops": 3,
+          "graphMinScore": 0.08,
+          "journalMaxAgeDays": 90,
+          "journalRetentionDays": 14,
+          "listenAddress": "127.0.0.1",
+          "listenPort": 8787,
+          "llmBaseUrl": "https://api.openai.com/v1",
+          "llmConcurrency": 2,
+          "llmProvider": "openai",
+          "llmTimeoutMs": 120000,
+          "logLevel": "info",
+          "maintenanceProposalOnly": false,
+          "mmrLambda": 0.7,
+          "modelDeep": "gpt-5.6-sol",
+          "modelFast": "gpt-5.5",
+          "namespaces": [],
+          "observabilityIntervalMinutes": 60,
+          "opencodeExecutable": "opencode",
+          "opencodeHome": "<HOME>/.config/opencode",
+          "recallMaxResults": 20,
+          "recallTokenBudget": 2000,
+          "retentionArchiveDays": 365,
+          "retentionProtectedCategories": [
+            "decision",
+            "principle",
+            "commitment",
+            "preference",
+            "procedure"
+          ],
+          "semanticDedupThreshold": 0.92,
+          "storageDriver": "filesystem",
+          "tokenStorePath": "/fixture-home/.nevermem/tokens.json",
+          "uiOrigins": []
+        }
+      }
+    ]
+  },
+  "tilde": [
+    {
+      "input": "~",
+      "expected": "<HOME>"
+    },
+    {
+      "input": "~/data",
+      "expected": "<HOME>/data"
+    },
+    {
+      "input": "~/",
+      "expected": "<HOME>"
+    },
+    {
+      "input": "~other/x",
+      "expected": "~other/x"
+    },
+    {
+      "input": "/absolute/~/x",
+      "expected": "/absolute/~/x"
+    },
+    {
+      "input": "",
+      "expected": ""
+    }
+  ],
+  "hosts": [
+    {
+      "host": "localhost",
+      "loopback": true,
+      "private": true
+    },
+    {
+      "host": "LOCALHOST",
+      "loopback": true,
+      "private": true
+    },
+    {
+      "host": "sub.localhost",
+      "loopback": true,
+      "private": true
+    },
+    {
+      "host": "example.localhost",
+      "loopback": true,
+      "private": true
+    },
+    {
+      "host": "[::1]",
+      "loopback": true,
+      "private": true
+    },
+    {
+      "host": "::1",
+      "loopback": true,
+      "private": true
+    },
+    {
+      "host": "0:0:0:0:0:0:0:1",
+      "loopback": true,
+      "private": true
+    },
+    {
+      "host": "127.0.0.1",
+      "loopback": true,
+      "private": true
+    },
+    {
+      "host": "127.1.2.3",
+      "loopback": true,
+      "private": true
+    },
+    {
+      "host": "128.0.0.1",
+      "loopback": false,
+      "private": false
+    },
+    {
+      "host": "10.0.0.1",
+      "loopback": false,
+      "private": true
+    },
+    {
+      "host": "172.16.0.1",
+      "loopback": false,
+      "private": true
+    },
+    {
+      "host": "172.32.0.1",
+      "loopback": false,
+      "private": false
+    },
+    {
+      "host": "192.168.1.1",
+      "loopback": false,
+      "private": true
+    },
+    {
+      "host": "169.254.1.1",
+      "loopback": false,
+      "private": true
+    },
+    {
+      "host": "100.64.0.1",
+      "loopback": false,
+      "private": true
+    },
+    {
+      "host": "100.128.0.1",
+      "loopback": false,
+      "private": false
+    },
+    {
+      "host": "example.com",
+      "loopback": false,
+      "private": false
+    },
+    {
+      "host": "service.local",
+      "loopback": false,
+      "private": true
+    },
+    {
+      "host": "dev.internal",
+      "loopback": false,
+      "private": true
+    },
+    {
+      "host": "box.lan",
+      "loopback": false,
+      "private": true
+    },
+    {
+      "host": "home.arpa",
+      "loopback": false,
+      "private": false
+    },
+    {
+      "host": "fd00::1",
+      "loopback": false,
+      "private": true
+    },
+    {
+      "host": "fc00::2",
+      "loopback": false,
+      "private": true
+    },
+    {
+      "host": "fe80::1",
+      "loopback": false,
+      "private": true
+    },
+    {
+      "host": "fe90::1",
+      "loopback": false,
+      "private": true
+    },
+    {
+      "host": "2606:4700::1",
+      "loopback": false,
+      "private": false
+    },
+    {
+      "host": "fluffy",
+      "loopback": false,
+      "private": true
+    },
+    {
+      "host": "10.0.0.256",
+      "loopback": false,
+      "private": false
+    }
+  ],
+  "homeConfigPath": "/fixture-home/.nevermem/nevermem.json"
+}

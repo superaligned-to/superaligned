@@ -1,0 +1,2068 @@
+{
+  "version": 1,
+  "uiOrigins": [
+    "https://app.example"
+  ],
+  "cases": [
+    {
+      "name": "healthz GET",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/healthz",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "32"
+        },
+        "body": "{\"ok\":true,\"product\":\"nevermem\"}"
+      }
+    },
+    {
+      "name": "healthz HEAD",
+      "server": "transport",
+      "request": {
+        "method": "HEAD",
+        "target": "/healthz",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "32"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "healthz POST is an unrouted exempt path",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/healthz",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "{}"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "40"
+        },
+        "body": "{\"error\":\"no such route: POST /healthz\"}"
+      }
+    },
+    {
+      "name": "healthz with a foreign Host is refused first",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/healthz",
+        "headers": [
+          [
+            "Host",
+            "evil.example"
+          ]
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "130"
+        },
+        "body": "{\"error\":\"Host evil.example is not a host this server serves; if a proxy rewrites Host, set publicUrl to the address clients use\"}"
+      }
+    },
+    {
+      "name": "host: rebinding name refused",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "evil.example"
+          ]
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "130"
+        },
+        "body": "{\"error\":\"Host evil.example is not a host this server serves; if a proxy rewrites Host, set publicUrl to the address clients use\"}"
+      }
+    },
+    {
+      "name": "host: HTTP/1.0 without Host",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "version": "1.0",
+        "headers": []
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "45"
+        },
+        "body": "{\"error\":\"requests must carry a Host header\"}"
+      }
+    },
+    {
+      "name": "host: two colons refused",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "a:b:c"
+          ]
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "55"
+        },
+        "body": "{\"error\":\"Host a:b:c is not a host this server serves\"}"
+      }
+    },
+    {
+      "name": "host: non-numeric port refused",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "127.0.0.1:abc"
+          ]
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "63"
+        },
+        "body": "{\"error\":\"Host 127.0.0.1:abc is not a host this server serves\"}"
+      }
+    },
+    {
+      "name": "host: localhost with port allowed",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "localhost:{port}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "15"
+        },
+        "body": "{\"status\":\"ok\"}"
+      }
+    },
+    {
+      "name": "host: bracketed ipv6 loopback allowed",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "[::1]:8787"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "15"
+        },
+        "body": "{\"status\":\"ok\"}"
+      }
+    },
+    {
+      "name": "host: operator ui origin host allowed",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "app.example"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "15"
+        },
+        "body": "{\"status\":\"ok\"}"
+      }
+    },
+    {
+      "name": "host: absolute-form target that disagrees",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "http://evil.example/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "80"
+        },
+        "body": "{\"error\":\"request target host evil.example disagrees with Host {host}\"}"
+      }
+    },
+    {
+      "name": "host: absolute-form target that agrees",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "http://{host}/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "15"
+        },
+        "body": "{\"status\":\"ok\"}"
+      }
+    },
+    {
+      "name": "host: forwarded headers never widen the check",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "X-Forwarded-Host",
+            "evil.example"
+          ],
+          [
+            "Forwarded",
+            "host=evil.example"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "15"
+        },
+        "body": "{\"status\":\"ok\"}"
+      }
+    },
+    {
+      "name": "host: forwarded loopback does not excuse a bad Host",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "evil.example"
+          ],
+          [
+            "X-Forwarded-Host",
+            "127.0.0.1"
+          ]
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "130"
+        },
+        "body": "{\"error\":\"Host evil.example is not a host this server serves; if a proxy rewrites Host, set publicUrl to the address clients use\"}"
+      }
+    },
+    {
+      "name": "static class without a ui dir is a hardened 404",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "x-content-type-options": "nosniff",
+          "content-type": "application/json",
+          "content-length": "21"
+        },
+        "body": "{\"error\":\"not found\"}"
+      }
+    },
+    {
+      "name": "static class without a ui dir: deep link",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/agents/",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "x-content-type-options": "nosniff",
+          "content-type": "application/json",
+          "content-length": "21"
+        },
+        "body": "{\"error\":\"not found\"}"
+      }
+    },
+    {
+      "name": "static class without a ui dir: HEAD",
+      "server": "transport",
+      "request": {
+        "method": "HEAD",
+        "target": "/graph",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "x-content-type-options": "nosniff",
+          "content-type": "application/json",
+          "content-length": "21"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "cors: allowed origin on a preflight",
+      "server": "transport",
+      "request": {
+        "method": "OPTIONS",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Origin",
+            "https://app.example"
+          ]
+        ]
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "access-control-allow-origin": "https://app.example",
+          "vary": "origin",
+          "access-control-allow-headers": "authorization, content-type",
+          "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+          "access-control-max-age": "600"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "cors: unlisted origin on a preflight gets no headers",
+      "server": "transport",
+      "request": {
+        "method": "OPTIONS",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Origin",
+            "https://evil.example"
+          ]
+        ]
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "name": "cors: OPTIONS on a page path is answered by the cors branch",
+      "server": "transport",
+      "request": {
+        "method": "OPTIONS",
+        "target": "/",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "name": "cors: OPTIONS on an unknown api path",
+      "server": "transport",
+      "request": {
+        "method": "OPTIONS",
+        "target": "/v1/nope",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "name": "cors: allowed origin on a read carries the headers",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Origin",
+            "https://app.example"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "https://app.example",
+          "vary": "origin",
+          "access-control-allow-headers": "authorization, content-type",
+          "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+          "access-control-max-age": "600",
+          "content-type": "application/json",
+          "content-length": "15"
+        },
+        "body": "{\"status\":\"ok\"}"
+      }
+    },
+    {
+      "name": "cors: allowed origin on a refusal carries the headers too",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Origin",
+            "https://app.example"
+          ],
+          [
+            "Sec-Fetch-Site",
+            "cross-site"
+          ]
+        ]
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "https://app.example",
+          "vary": "origin",
+          "access-control-allow-headers": "authorization, content-type",
+          "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+          "access-control-max-age": "600",
+          "content-type": "application/json",
+          "content-length": "71"
+        },
+        "body": "{\"error\":\"Sec-Fetch-Site cross-site is not a value this server serves\"}"
+      }
+    },
+    {
+      "name": "cors: loopback origin passes the guard without cors headers",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Origin",
+            "http://localhost:3000"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "15"
+        },
+        "body": "{\"status\":\"ok\"}"
+      }
+    },
+    {
+      "name": "cors: foreign origin on a read is refused",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Origin",
+            "https://evil.example"
+          ]
+        ]
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "113"
+        },
+        "body": "{\"error\":\"Origin https://evil.example is not an origin this server serves; add it to uiOrigins or set publicUrl\"}"
+      }
+    },
+    {
+      "name": "cors: Origin null is refused",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Origin",
+            "null"
+          ]
+        ]
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "97"
+        },
+        "body": "{\"error\":\"Origin null is not an origin this server serves; add it to uiOrigins or set publicUrl\"}"
+      }
+    },
+    {
+      "name": "cors: credentialed origin is refused",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Origin",
+            "http://user:pw@localhost:3000"
+          ]
+        ]
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "122"
+        },
+        "body": "{\"error\":\"Origin http://user:pw@localhost:3000 is not an origin this server serves; add it to uiOrigins or set publicUrl\"}"
+      }
+    },
+    {
+      "name": "cors: foreign origin on a simple POST is refused before the body",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/x-www-form-urlencoded"
+          ],
+          [
+            "Origin",
+            "https://evil.example"
+          ]
+        ],
+        "body": "content=x&category=fact"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "113"
+        },
+        "body": "{\"error\":\"Origin https://evil.example is not an origin this server serves; add it to uiOrigins or set publicUrl\"}"
+      }
+    },
+    {
+      "name": "sec-fetch-site: none on a read",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Sec-Fetch-Site",
+            "none"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "15"
+        },
+        "body": "{\"status\":\"ok\"}"
+      }
+    },
+    {
+      "name": "sec-fetch-site: same-origin on a read",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Sec-Fetch-Site",
+            "same-origin"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "15"
+        },
+        "body": "{\"status\":\"ok\"}"
+      }
+    },
+    {
+      "name": "sec-fetch-site: cross-site on a read",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Sec-Fetch-Site",
+            "cross-site"
+          ]
+        ]
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "71"
+        },
+        "body": "{\"error\":\"Sec-Fetch-Site cross-site is not a value this server serves\"}"
+      }
+    },
+    {
+      "name": "sec-fetch-site: none on a mutation",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ],
+          [
+            "Sec-Fetch-Site",
+            "none"
+          ]
+        ],
+        "body": "{}"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "83"
+        },
+        "body": "{\"error\":\"Sec-Fetch-Site none is not same-origin; mutations may not be cross-site\"}"
+      }
+    },
+    {
+      "name": "sec-fetch-site: same-site on a mutation",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ],
+          [
+            "Sec-Fetch-Site",
+            "same-site"
+          ]
+        ],
+        "body": "{}"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "88"
+        },
+        "body": "{\"error\":\"Sec-Fetch-Site same-site is not same-origin; mutations may not be cross-site\"}"
+      }
+    },
+    {
+      "name": "sec-fetch-site: same-origin on a mutation",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ],
+          [
+            "Sec-Fetch-Site",
+            "same-origin"
+          ]
+        ],
+        "body": "{}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "11"
+        },
+        "body": "{\"echo\":{}}"
+      }
+    },
+    {
+      "name": "json: text/plain mutation refused",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "text/plain"
+          ]
+        ],
+        "body": "{}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "60"
+        },
+        "body": "{\"error\":\"mutations require Content-Type: application/json\"}"
+      }
+    },
+    {
+      "name": "json: mutation without a content type refused",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "60"
+        },
+        "body": "{\"error\":\"mutations require Content-Type: application/json\"}"
+      }
+    },
+    {
+      "name": "json: charset parameter allowed",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "Application/JSON; charset=utf-8"
+          ]
+        ],
+        "body": "{\"a\":1}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "16"
+        },
+        "body": "{\"echo\":{\"a\":1}}"
+      }
+    },
+    {
+      "name": "json: malformed body is a 400",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "{not json"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "42"
+        },
+        "body": "{\"error\":\"request body is not valid JSON\"}"
+      }
+    },
+    {
+      "name": "json: whitespace body is a 400",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "   "
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "42"
+        },
+        "body": "{\"error\":\"request body is not valid JSON\"}"
+      }
+    },
+    {
+      "name": "json: empty body is an empty object",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "11"
+        },
+        "body": "{\"echo\":{}}"
+      }
+    },
+    {
+      "name": "json: array body passes through",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "[1,2]"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "14"
+        },
+        "body": "{\"echo\":[1,2]}"
+      }
+    },
+    {
+      "name": "json: null body is a 500 naming the property",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "null"
+      },
+      "response": {
+        "status": 500,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "64"
+        },
+        "body": "{\"error\":\"Cannot read properties of null (reading 'namespace')\"}"
+      }
+    },
+    {
+      "name": "json: scalar body passes through",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "5"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "10"
+        },
+        "body": "{\"echo\":5}"
+      }
+    },
+    {
+      "name": "json: body key order is preserved",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"z\":1,\"a\":{\"y\":2,\"b\":3},\"m\":[1,\"x\"]}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "46"
+        },
+        "body": "{\"echo\":{\"z\":1,\"a\":{\"y\":2,\"b\":3},\"m\":[1,\"x\"]}}"
+      }
+    },
+    {
+      "name": "json: GET ignores the content type",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "text/plain"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "15"
+        },
+        "body": "{\"status\":\"ok\"}"
+      }
+    },
+    {
+      "name": "body: exactly MAX_BODY is accepted",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/forget",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "prefix": "{\"id\":\"",
+          "fill": "a",
+          "count": 999991,
+          "suffix": "\"}"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "18"
+        },
+        "body": "{\"forgotten\":true}"
+      }
+    },
+    {
+      "name": "body: one byte over MAX_BODY is a 413",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/forget",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": {
+          "prefix": "{\"id\":\"",
+          "fill": "a",
+          "count": 999992,
+          "suffix": "\"}"
+        }
+      },
+      "response": {
+        "status": 413,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "34"
+        },
+        "body": "{\"error\":\"request body too large\"}"
+      }
+    },
+    {
+      "name": "routes: wrong method is a 404 naming the key",
+      "server": "transport",
+      "request": {
+        "method": "PUT",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "{}"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "41"
+        },
+        "body": "{\"error\":\"no such route: PUT /v1/health\"}"
+      }
+    },
+    {
+      "name": "routes: DELETE is unrouted",
+      "server": "transport",
+      "request": {
+        "method": "DELETE",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "{}"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "44"
+        },
+        "body": "{\"error\":\"no such route: DELETE /v1/health\"}"
+      }
+    },
+    {
+      "name": "routes: HEAD on a GET route is unrouted and bodyless",
+      "server": "transport",
+      "request": {
+        "method": "HEAD",
+        "target": "/v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "42"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "routes: GET /mcp is unrouted",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/mcp",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "35"
+        },
+        "body": "{\"error\":\"no such route: GET /mcp\"}"
+      }
+    },
+    {
+      "name": "routes: /mcp subpath is protected and unrouted",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/mcp/extra",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "41"
+        },
+        "body": "{\"error\":\"no such route: GET /mcp/extra\"}"
+      }
+    },
+    {
+      "name": "routes: /v1 itself is protected and unrouted",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "34"
+        },
+        "body": "{\"error\":\"no such route: GET /v1\"}"
+      }
+    },
+    {
+      "name": "routes: a POST to a page path is protected",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/agents",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "{}"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "39"
+        },
+        "body": "{\"error\":\"no such route: POST /agents\"}"
+      }
+    },
+    {
+      "name": "routes: a POST to a page path without json",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/agents",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "60"
+        },
+        "body": "{\"error\":\"mutations require Content-Type: application/json\"}"
+      }
+    },
+    {
+      "name": "routes: dot segments normalise before the lookup",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/../v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "15"
+        },
+        "body": "{\"status\":\"ok\"}"
+      }
+    },
+    {
+      "name": "routes: query does not change the key",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health?x=1&y=2",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "15"
+        },
+        "body": "{\"status\":\"ok\"}"
+      }
+    },
+    {
+      "name": "routes: encoded query values reach the handler",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/get?id=a%20b%2Bc",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "14"
+        },
+        "body": "{\"id\":\"a b+c\"}"
+      }
+    },
+    {
+      "name": "routes: protocol-relative target becomes another host",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "//v1/health",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "x-content-type-options": "nosniff",
+          "content-type": "application/json",
+          "content-length": "21"
+        },
+        "body": "{\"error\":\"not found\"}"
+      }
+    },
+    {
+      "name": "routes: trailing slash is a different key",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/health/",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "42"
+        },
+        "body": "{\"error\":\"no such route: GET /v1/health/\"}"
+      }
+    },
+    {
+      "name": "errors: m1",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/get?id=m1",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "11"
+        },
+        "body": "{\"id\":\"m1\"}"
+      }
+    },
+    {
+      "name": "errors: forbidden",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/get?id=forbidden",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "21"
+        },
+        "body": "{\"error\":\"not yours\"}"
+      }
+    },
+    {
+      "name": "errors: missing",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/get?id=missing",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "25"
+        },
+        "body": "{\"error\":\"no such thing\"}"
+      }
+    },
+    {
+      "name": "errors: bad",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/get?id=bad",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "29"
+        },
+        "body": "{\"error\":\"that is malformed\"}"
+      }
+    },
+    {
+      "name": "errors: conflict",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/get?id=conflict",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "16"
+        },
+        "body": "{\"error\":\"busy\"}"
+      }
+    },
+    {
+      "name": "errors: limited",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/get?id=limited",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "21"
+        },
+        "body": "{\"error\":\"slow down\"}"
+      }
+    },
+    {
+      "name": "errors: large",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/get?id=large",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 413,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "20"
+        },
+        "body": "{\"error\":\"too much\"}"
+      }
+    },
+    {
+      "name": "errors: scope-forbidden",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/get?id=scope-forbidden",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "24"
+        },
+        "body": "{\"error\":\"out of scope\"}"
+      }
+    },
+    {
+      "name": "errors: scope-unknown",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/get?id=scope-unknown",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "29"
+        },
+        "body": "{\"error\":\"no such namespace\"}"
+      }
+    },
+    {
+      "name": "errors: scope-bad",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/get?id=scope-bad",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "25"
+        },
+        "body": "{\"error\":\"bad namespace\"}"
+      }
+    },
+    {
+      "name": "errors: range",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/get?id=range",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "36"
+        },
+        "body": "{\"error\":\"limit must be an integer\"}"
+      }
+    },
+    {
+      "name": "errors: boom",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/get?id=boom",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 500,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "16"
+        },
+        "body": "{\"error\":\"boom\"}"
+      }
+    },
+    {
+      "name": "paging: first page carries the cursor headers",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/namespaces?limit=2",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-next-cursor": "eyJrZXkiOiJiZXRhIiwic2NvcGUiOiI2MmE2ZGMzODRmMzVlMTY0ODFhY2ZkMjUifQ",
+          "x-total-count": "3",
+          "x-page-limit": "2",
+          "access-control-expose-headers": "x-next-cursor, x-total-count, x-page-limit",
+          "content-type": "application/json",
+          "content-length": "16"
+        },
+        "body": "[\"alpha\",\"beta\"]"
+      }
+    },
+    {
+      "name": "paging: second page has an empty cursor header",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/namespaces?limit=2&cursor=eyJrZXkiOiJiZXRhIiwic2NvcGUiOiI2MmE2ZGMzODRmMzVlMTY0ODFhY2ZkMjUifQ",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-next-cursor": "",
+          "x-total-count": "3",
+          "x-page-limit": "2",
+          "access-control-expose-headers": "x-next-cursor, x-total-count, x-page-limit",
+          "content-type": "application/json",
+          "content-length": "9"
+        },
+        "body": "[\"gamma\"]"
+      }
+    },
+    {
+      "name": "paging: bad cursor is a 400",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/namespaces?cursor=zzzz",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "49"
+        },
+        "body": "{\"error\":\"Invalid page cursor for these filters\"}"
+      }
+    },
+    {
+      "name": "paging: limit out of range is a 400",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/namespaces?limit=0",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "50"
+        },
+        "body": "{\"error\":\"limit must be an integer from 1 to 100\"}"
+      }
+    },
+    {
+      "name": "paging: default limit",
+      "server": "transport",
+      "request": {
+        "method": "GET",
+        "target": "/v1/namespaces",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ]
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-next-cursor": "",
+          "x-total-count": "3",
+          "x-page-limit": "50",
+          "access-control-expose-headers": "x-next-cursor, x-total-count, x-page-limit",
+          "content-type": "application/json",
+          "content-length": "24"
+        },
+        "body": "[\"alpha\",\"beta\",\"gamma\"]"
+      }
+    },
+    {
+      "name": "namespace: non-string value is ignored",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/v1/write",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"namespace\":7}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "24"
+        },
+        "body": "{\"echo\":{\"namespace\":7}}"
+      }
+    },
+    {
+      "name": "mcp: invalid envelope",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/mcp",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "79"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"invalid request\"}}"
+      }
+    },
+    {
+      "name": "mcp: method not a string",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/mcp",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":5}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "79"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"invalid request\"}}"
+      }
+    },
+    {
+      "name": "mcp: null body is a 500 naming params",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/mcp",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "application/json"
+          ]
+        ],
+        "body": "null"
+      },
+      "response": {
+        "status": 500,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "61"
+        },
+        "body": "{\"error\":\"Cannot read properties of null (reading 'params')\"}"
+      }
+    },
+    {
+      "name": "mcp: no json content type is refused first",
+      "server": "transport",
+      "request": {
+        "method": "POST",
+        "target": "/mcp",
+        "headers": [
+          [
+            "Host",
+            "{host}"
+          ],
+          [
+            "Content-Type",
+            "text/plain"
+          ]
+        ],
+        "body": "{}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "60"
+        },
+        "body": "{\"error\":\"mutations require Content-Type: application/json\"}"
+      }
+    }
+  ]
+}

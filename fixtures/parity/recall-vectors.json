@@ -1,0 +1,1220 @@
+{
+  "generatedBy": "apps/server/scripts/generate-recall-vectors.mjs",
+  "corpusFile": [
+    "test/parity/queries.json",
+    "test/parity/graph-queries.json"
+  ],
+  "sets": [
+    {
+      "name": "parity",
+      "asOf": "2026-03-01T00:00:00.000Z",
+      "k": 5,
+      "budgetChars": 8000,
+      "budgetTokens": 2000,
+      "configs": [
+        {
+          "config": "no-graph",
+          "recallAtK": 0.9545454545454546,
+          "mrr": 0.8045454545454547,
+          "queries": [
+            {
+              "query": "what port does staging serve on?",
+              "expectedIds": [
+                "mem-parity000000000000000000"
+              ],
+              "ranked": [
+                "mem-parity000000000000000000",
+                "mem-parity000000000000000017",
+                "mem-parity000000000000000001",
+                "mem-parity00000000000000000c",
+                "mem-parity00000000000000000b"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 8,
+              "expandedCount": 0
+            },
+            {
+              "query": "who owns the staging cluster?",
+              "expectedIds": [
+                "mem-parity000000000000000001"
+              ],
+              "ranked": [
+                "mem-parity000000000000000000",
+                "mem-parity000000000000000001",
+                "mem-parity000000000000000017",
+                "mem-parity000000000000000004",
+                "mem-parity00000000000000000d"
+              ],
+              "hit": true,
+              "rank": 2,
+              "seedCount": 15,
+              "expandedCount": 0
+            },
+            {
+              "query": "where does billing keep invoices?",
+              "expectedIds": [
+                "mem-parity000000000000000002"
+              ],
+              "ranked": [
+                "mem-parity000000000000000002",
+                "mem-parity000000000000000013",
+                "mem-parity000000000000000003"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 3,
+              "expandedCount": 0
+            },
+            {
+              "query": "how many times does billing retry a charge?",
+              "expectedIds": [
+                "mem-parity000000000000000003"
+              ],
+              "ranked": [
+                "mem-parity000000000000000003",
+                "mem-parity000000000000000002"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 2,
+              "expandedCount": 0
+            },
+            {
+              "query": "when is the Atlas migration due?",
+              "expectedIds": [
+                "mem-parity000000000000000004"
+              ],
+              "ranked": [
+                "mem-parity000000000000000004",
+                "mem-parity000000000000000005",
+                "mem-parity000000000000000006",
+                "mem-parity000000000000000001",
+                "mem-parity000000000000000010"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 15,
+              "expandedCount": 0
+            },
+            {
+              "query": "who leads Atlas?",
+              "expectedIds": [
+                "mem-parity000000000000000005"
+              ],
+              "ranked": [
+                "mem-parity000000000000000005",
+                "mem-parity000000000000000006",
+                "mem-parity000000000000000004"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 3,
+              "expandedCount": 0
+            },
+            {
+              "query": "what is blocking the Atlas migration?",
+              "expectedIds": [
+                "mem-parity000000000000000006"
+              ],
+              "ranked": [
+                "mem-parity000000000000000004",
+                "mem-parity000000000000000005",
+                "mem-parity000000000000000006",
+                "mem-parity000000000000000001",
+                "mem-parity000000000000000010"
+              ],
+              "hit": true,
+              "rank": 3,
+              "seedCount": 15,
+              "expandedCount": 0
+            },
+            {
+              "query": "what timezone is Ana in?",
+              "expectedIds": [
+                "mem-parity000000000000000007"
+              ],
+              "ranked": [
+                "mem-parity000000000000000015",
+                "mem-parity00000000000000000d",
+                "mem-parity000000000000000005",
+                "mem-parity000000000000000002",
+                "mem-parity000000000000000007"
+              ],
+              "hit": true,
+              "rank": 5,
+              "seedCount": 12,
+              "expandedCount": 0
+            },
+            {
+              "query": "does anyone here know Rust?",
+              "expectedIds": [
+                "mem-parity000000000000000008"
+              ],
+              "ranked": [
+                "mem-parity000000000000000008"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 1,
+              "expandedCount": 0
+            },
+            {
+              "query": "who handles incidents?",
+              "expectedIds": [
+                "mem-parity000000000000000009"
+              ],
+              "ranked": [],
+              "hit": false,
+              "rank": 0,
+              "seedCount": 0,
+              "expandedCount": 0
+            },
+            {
+              "query": "when does the platform team ship?",
+              "expectedIds": [
+                "mem-parity00000000000000000a"
+              ],
+              "ranked": [
+                "mem-parity000000000000000001",
+                "mem-parity000000000000000009",
+                "mem-parity00000000000000000a",
+                "mem-parity00000000000000000b",
+                "mem-parity000000000000000004"
+              ],
+              "hit": true,
+              "rank": 3,
+              "seedCount": 15,
+              "expandedCount": 0
+            },
+            {
+              "query": "how does oncall handover work?",
+              "expectedIds": [
+                "mem-parity00000000000000000b"
+              ],
+              "ranked": [
+                "mem-parity00000000000000000b"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 1,
+              "expandedCount": 0
+            },
+            {
+              "query": "can we deploy on Friday afternoon?",
+              "expectedIds": [
+                "mem-parity00000000000000000c"
+              ],
+              "ranked": [
+                "mem-parity00000000000000000c",
+                "mem-parity000000000000000013",
+                "mem-parity000000000000000007",
+                "mem-parity000000000000000000",
+                "mem-parity00000000000000000b"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 9,
+              "expandedCount": 0
+            },
+            {
+              "query": "where do credentials belong?",
+              "expectedIds": [
+                "mem-parity00000000000000000d"
+              ],
+              "ranked": [
+                "mem-parity00000000000000000d"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 1,
+              "expandedCount": 0
+            },
+            {
+              "query": "what happens to a very large pull request?",
+              "expectedIds": [
+                "mem-parity00000000000000000e"
+              ],
+              "ranked": [
+                "mem-parity00000000000000000e",
+                "mem-parity000000000000000013"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 2,
+              "expandedCount": 0
+            },
+            {
+              "query": "where does CI run?",
+              "expectedIds": [
+                "mem-parity00000000000000000f"
+              ],
+              "ranked": [
+                "mem-parity00000000000000000f",
+                "mem-parity000000000000000010"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 2,
+              "expandedCount": 0
+            },
+            {
+              "query": "what invalidates the CI cache?",
+              "expectedIds": [
+                "mem-parity000000000000000010"
+              ],
+              "ranked": [
+                "mem-parity000000000000000010",
+                "mem-parity00000000000000000f",
+                "mem-parity000000000000000004",
+                "mem-parity00000000000000000a",
+                "mem-parity00000000000000000d"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 14,
+              "expandedCount": 0
+            },
+            {
+              "query": "what caused the April outage?",
+              "expectedIds": [
+                "mem-parity000000000000000011"
+              ],
+              "ranked": [
+                "mem-parity000000000000000011",
+                "mem-parity000000000000000004",
+                "mem-parity00000000000000000a",
+                "mem-parity00000000000000000d",
+                "mem-parity000000000000000010"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 14,
+              "expandedCount": 0
+            },
+            {
+              "query": "how was the certificate problem fixed?",
+              "expectedIds": [
+                "mem-parity000000000000000012"
+              ],
+              "ranked": [
+                "mem-parity000000000000000011",
+                "mem-parity000000000000000014",
+                "mem-parity000000000000000012",
+                "mem-parity000000000000000004",
+                "mem-parity00000000000000000a"
+              ],
+              "hit": true,
+              "rank": 3,
+              "seedCount": 15,
+              "expandedCount": 0
+            },
+            {
+              "query": "why markdown instead of a database?",
+              "expectedIds": [
+                "mem-parity000000000000000013",
+                "mem-parity000000000000000014"
+              ],
+              "ranked": [
+                "mem-parity000000000000000013",
+                "mem-parity000000000000000004",
+                "mem-parity000000000000000014"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 3,
+              "expandedCount": 0
+            },
+            {
+              "query": "is there an external search daemon?",
+              "expectedIds": [
+                "mem-parity000000000000000015"
+              ],
+              "ranked": [
+                "mem-parity000000000000000015",
+                "mem-parity000000000000000011",
+                "mem-parity000000000000000016",
+                "mem-parity000000000000000001",
+                "mem-parity000000000000000012"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 8,
+              "expandedCount": 0
+            },
+            {
+              "query": "what does a new engineer get on day one?",
+              "expectedIds": [
+                "mem-parity000000000000000017"
+              ],
+              "ranked": [
+                "mem-parity000000000000000017",
+                "mem-parity000000000000000018",
+                "mem-parity00000000000000000b",
+                "mem-parity00000000000000000c",
+                "mem-parity000000000000000000"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 8,
+              "expandedCount": 0
+            }
+          ]
+        },
+        {
+          "config": "graph-3-16",
+          "recallAtK": 0.9545454545454546,
+          "mrr": 0.8045454545454547,
+          "queries": [
+            {
+              "query": "what port does staging serve on?",
+              "expectedIds": [
+                "mem-parity000000000000000000"
+              ],
+              "ranked": [
+                "mem-parity000000000000000000",
+                "mem-parity000000000000000017",
+                "mem-parity000000000000000001",
+                "mem-parity00000000000000000c",
+                "mem-parity00000000000000000b"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 8,
+              "expandedCount": 4
+            },
+            {
+              "query": "who owns the staging cluster?",
+              "expectedIds": [
+                "mem-parity000000000000000001"
+              ],
+              "ranked": [
+                "mem-parity000000000000000000",
+                "mem-parity000000000000000001",
+                "mem-parity000000000000000017",
+                "mem-parity000000000000000004",
+                "mem-parity00000000000000000d"
+              ],
+              "hit": true,
+              "rank": 2,
+              "seedCount": 15,
+              "expandedCount": 1
+            },
+            {
+              "query": "where does billing keep invoices?",
+              "expectedIds": [
+                "mem-parity000000000000000002"
+              ],
+              "ranked": [
+                "mem-parity000000000000000002",
+                "mem-parity000000000000000013",
+                "mem-parity000000000000000003",
+                "mem-parity000000000000000014"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 3,
+              "expandedCount": 1
+            },
+            {
+              "query": "how many times does billing retry a charge?",
+              "expectedIds": [
+                "mem-parity000000000000000003"
+              ],
+              "ranked": [
+                "mem-parity000000000000000003",
+                "mem-parity000000000000000002"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 2,
+              "expandedCount": 0
+            },
+            {
+              "query": "when is the Atlas migration due?",
+              "expectedIds": [
+                "mem-parity000000000000000004"
+              ],
+              "ranked": [
+                "mem-parity000000000000000004",
+                "mem-parity000000000000000005",
+                "mem-parity000000000000000006",
+                "mem-parity000000000000000001",
+                "mem-parity000000000000000010"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 15,
+              "expandedCount": 3
+            },
+            {
+              "query": "who leads Atlas?",
+              "expectedIds": [
+                "mem-parity000000000000000005"
+              ],
+              "ranked": [
+                "mem-parity000000000000000005",
+                "mem-parity000000000000000006",
+                "mem-parity000000000000000004"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 3,
+              "expandedCount": 0
+            },
+            {
+              "query": "what is blocking the Atlas migration?",
+              "expectedIds": [
+                "mem-parity000000000000000006"
+              ],
+              "ranked": [
+                "mem-parity000000000000000004",
+                "mem-parity000000000000000005",
+                "mem-parity000000000000000006",
+                "mem-parity000000000000000001",
+                "mem-parity000000000000000010"
+              ],
+              "hit": true,
+              "rank": 3,
+              "seedCount": 15,
+              "expandedCount": 3
+            },
+            {
+              "query": "what timezone is Ana in?",
+              "expectedIds": [
+                "mem-parity000000000000000007"
+              ],
+              "ranked": [
+                "mem-parity000000000000000015",
+                "mem-parity00000000000000000d",
+                "mem-parity000000000000000005",
+                "mem-parity000000000000000002",
+                "mem-parity000000000000000007"
+              ],
+              "hit": true,
+              "rank": 5,
+              "seedCount": 12,
+              "expandedCount": 6
+            },
+            {
+              "query": "does anyone here know Rust?",
+              "expectedIds": [
+                "mem-parity000000000000000008"
+              ],
+              "ranked": [
+                "mem-parity000000000000000008",
+                "mem-parity000000000000000007"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 1,
+              "expandedCount": 1
+            },
+            {
+              "query": "who handles incidents?",
+              "expectedIds": [
+                "mem-parity000000000000000009"
+              ],
+              "ranked": [],
+              "hit": false,
+              "rank": 0,
+              "seedCount": 0,
+              "expandedCount": 0
+            },
+            {
+              "query": "when does the platform team ship?",
+              "expectedIds": [
+                "mem-parity00000000000000000a"
+              ],
+              "ranked": [
+                "mem-parity000000000000000001",
+                "mem-parity000000000000000009",
+                "mem-parity00000000000000000a",
+                "mem-parity00000000000000000b",
+                "mem-parity000000000000000004"
+              ],
+              "hit": true,
+              "rank": 3,
+              "seedCount": 15,
+              "expandedCount": 0
+            },
+            {
+              "query": "how does oncall handover work?",
+              "expectedIds": [
+                "mem-parity00000000000000000b"
+              ],
+              "ranked": [
+                "mem-parity00000000000000000b",
+                "mem-parity00000000000000000a"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 1,
+              "expandedCount": 1
+            },
+            {
+              "query": "can we deploy on Friday afternoon?",
+              "expectedIds": [
+                "mem-parity00000000000000000c"
+              ],
+              "ranked": [
+                "mem-parity00000000000000000c",
+                "mem-parity000000000000000013",
+                "mem-parity000000000000000007",
+                "mem-parity000000000000000000",
+                "mem-parity00000000000000000b"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 9,
+              "expandedCount": 2
+            },
+            {
+              "query": "where do credentials belong?",
+              "expectedIds": [
+                "mem-parity00000000000000000d"
+              ],
+              "ranked": [
+                "mem-parity00000000000000000d"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 1,
+              "expandedCount": 0
+            },
+            {
+              "query": "what happens to a very large pull request?",
+              "expectedIds": [
+                "mem-parity00000000000000000e"
+              ],
+              "ranked": [
+                "mem-parity00000000000000000e",
+                "mem-parity000000000000000013",
+                "mem-parity000000000000000014"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 2,
+              "expandedCount": 1
+            },
+            {
+              "query": "where does CI run?",
+              "expectedIds": [
+                "mem-parity00000000000000000f"
+              ],
+              "ranked": [
+                "mem-parity00000000000000000f",
+                "mem-parity000000000000000010"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 2,
+              "expandedCount": 0
+            },
+            {
+              "query": "what invalidates the CI cache?",
+              "expectedIds": [
+                "mem-parity000000000000000010"
+              ],
+              "ranked": [
+                "mem-parity000000000000000010",
+                "mem-parity00000000000000000f",
+                "mem-parity000000000000000004",
+                "mem-parity00000000000000000a",
+                "mem-parity00000000000000000d"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 14,
+              "expandedCount": 1
+            },
+            {
+              "query": "what caused the April outage?",
+              "expectedIds": [
+                "mem-parity000000000000000011"
+              ],
+              "ranked": [
+                "mem-parity000000000000000011",
+                "mem-parity000000000000000012",
+                "mem-parity000000000000000004",
+                "mem-parity00000000000000000a",
+                "mem-parity00000000000000000d"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 14,
+              "expandedCount": 1
+            },
+            {
+              "query": "how was the certificate problem fixed?",
+              "expectedIds": [
+                "mem-parity000000000000000012"
+              ],
+              "ranked": [
+                "mem-parity000000000000000011",
+                "mem-parity000000000000000014",
+                "mem-parity000000000000000012",
+                "mem-parity000000000000000013",
+                "mem-parity000000000000000004"
+              ],
+              "hit": true,
+              "rank": 3,
+              "seedCount": 15,
+              "expandedCount": 2
+            },
+            {
+              "query": "why markdown instead of a database?",
+              "expectedIds": [
+                "mem-parity000000000000000013",
+                "mem-parity000000000000000014"
+              ],
+              "ranked": [
+                "mem-parity000000000000000013",
+                "mem-parity000000000000000004",
+                "mem-parity000000000000000014",
+                "mem-parity000000000000000006",
+                "mem-parity000000000000000005"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 3,
+              "expandedCount": 2
+            },
+            {
+              "query": "is there an external search daemon?",
+              "expectedIds": [
+                "mem-parity000000000000000015"
+              ],
+              "ranked": [
+                "mem-parity000000000000000015",
+                "mem-parity000000000000000011",
+                "mem-parity000000000000000016",
+                "mem-parity000000000000000001",
+                "mem-parity000000000000000012"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 8,
+              "expandedCount": 0
+            },
+            {
+              "query": "what does a new engineer get on day one?",
+              "expectedIds": [
+                "mem-parity000000000000000017"
+              ],
+              "ranked": [
+                "mem-parity000000000000000017",
+                "mem-parity000000000000000018",
+                "mem-parity00000000000000000b",
+                "mem-parity00000000000000000c",
+                "mem-parity000000000000000000"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 8,
+              "expandedCount": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "graph",
+      "asOf": "2026-03-01T00:00:00.000Z",
+      "k": 5,
+      "budgetChars": 8000,
+      "budgetTokens": 2000,
+      "configs": [
+        {
+          "config": "no-graph",
+          "recallAtK": 0.7142857142857143,
+          "mrr": 0.32976190476190476,
+          "queries": [
+            {
+              "query": "who handles escalations for checkout",
+              "expectedIds": [
+                "svc-checkout-owner"
+              ],
+              "ranked": [
+                "svc-checkout-port",
+                "dec-kafka",
+                "dec-postgres",
+                "svc-billing-owner",
+                "svc-checkout-owner"
+              ],
+              "hit": true,
+              "rank": 5,
+              "seedCount": 7,
+              "expandedCount": 0
+            },
+            {
+              "query": "when is the checkout maintenance window",
+              "expectedIds": [
+                "svc-checkout-window"
+              ],
+              "ranked": [
+                "svc-billing-window",
+                "svc-checkout-window",
+                "svc-notify-window",
+                "svc-search-window",
+                "svc-checkout-port"
+              ],
+              "hit": true,
+              "rank": 2,
+              "seedCount": 15,
+              "expandedCount": 0
+            },
+            {
+              "query": "who handles escalations for billing",
+              "expectedIds": [
+                "svc-billing-owner"
+              ],
+              "ranked": [
+                "svc-billing-port",
+                "dec-kafka",
+                "dec-postgres",
+                "svc-billing-owner",
+                "svc-checkout-owner"
+              ],
+              "hit": true,
+              "rank": 4,
+              "seedCount": 7,
+              "expandedCount": 0
+            },
+            {
+              "query": "when is the billing maintenance window",
+              "expectedIds": [
+                "svc-billing-window"
+              ],
+              "ranked": [
+                "svc-billing-window",
+                "svc-checkout-window",
+                "svc-notify-window",
+                "svc-search-window",
+                "svc-billing-port"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 15,
+              "expandedCount": 0
+            },
+            {
+              "query": "who handles escalations for search",
+              "expectedIds": [
+                "svc-search-owner"
+              ],
+              "ranked": [
+                "svc-search-port",
+                "dec-kafka",
+                "dec-postgres",
+                "svc-billing-owner",
+                "svc-checkout-owner"
+              ],
+              "hit": false,
+              "rank": 0,
+              "seedCount": 7,
+              "expandedCount": 0
+            },
+            {
+              "query": "when is the search maintenance window",
+              "expectedIds": [
+                "svc-search-window"
+              ],
+              "ranked": [
+                "svc-billing-window",
+                "svc-checkout-window",
+                "svc-notify-window",
+                "svc-search-window",
+                "svc-search-port"
+              ],
+              "hit": true,
+              "rank": 4,
+              "seedCount": 15,
+              "expandedCount": 0
+            },
+            {
+              "query": "who handles escalations for notify",
+              "expectedIds": [
+                "svc-notify-owner"
+              ],
+              "ranked": [
+                "svc-notify-port",
+                "dec-kafka",
+                "dec-postgres",
+                "svc-billing-owner",
+                "svc-checkout-owner"
+              ],
+              "hit": false,
+              "rank": 0,
+              "seedCount": 7,
+              "expandedCount": 0
+            },
+            {
+              "query": "when is the notify maintenance window",
+              "expectedIds": [
+                "svc-notify-window"
+              ],
+              "ranked": [
+                "svc-billing-window",
+                "svc-checkout-window",
+                "svc-notify-window",
+                "svc-search-window",
+                "svc-notify-port"
+              ],
+              "hit": true,
+              "rank": 3,
+              "seedCount": 15,
+              "expandedCount": 0
+            },
+            {
+              "query": "what did we settle on for postgres",
+              "expectedIds": [
+                "dec-postgres"
+              ],
+              "ranked": [
+                "dec-kafka",
+                "dec-postgres",
+                "svc-billing-window",
+                "con-postgres",
+                "svc-billing-port"
+              ],
+              "hit": true,
+              "rank": 2,
+              "seedCount": 12,
+              "expandedCount": 0
+            },
+            {
+              "query": "how is postgres configured in practice",
+              "expectedIds": [
+                "con-postgres"
+              ],
+              "ranked": [
+                "thr-2",
+                "con-kafka",
+                "thr-3",
+                "con-postgres"
+              ],
+              "hit": true,
+              "rank": 4,
+              "seedCount": 4,
+              "expandedCount": 0
+            },
+            {
+              "query": "what did we settle on for kafka",
+              "expectedIds": [
+                "dec-kafka"
+              ],
+              "ranked": [
+                "dec-kafka",
+                "dec-postgres",
+                "con-postgres",
+                "svc-billing-window",
+                "svc-billing-port"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 12,
+              "expandedCount": 0
+            },
+            {
+              "query": "how is kafka configured in practice",
+              "expectedIds": [
+                "con-kafka"
+              ],
+              "ranked": [
+                "dec-kafka",
+                "thr-2",
+                "con-kafka",
+                "thr-3",
+                "con-postgres"
+              ],
+              "hit": true,
+              "rank": 3,
+              "seedCount": 5,
+              "expandedCount": 0
+            },
+            {
+              "query": "can we undo the schema change",
+              "expectedIds": [
+                "thr-2"
+              ],
+              "ranked": [
+                "thr-1",
+                "dec-kafka",
+                "dec-postgres",
+                "dwn-postgres",
+                "svc-billing-window"
+              ],
+              "hit": false,
+              "rank": 0,
+              "seedCount": 14,
+              "expandedCount": 0
+            },
+            {
+              "query": "how long will users be affected by the migration",
+              "expectedIds": [
+                "thr-3"
+              ],
+              "ranked": [
+                "thr-1",
+                "con-postgres",
+                "dwn-postgres",
+                "svc-billing-window",
+                "dec-kafka"
+              ],
+              "hit": false,
+              "rank": 0,
+              "seedCount": 15,
+              "expandedCount": 0
+            }
+          ]
+        },
+        {
+          "config": "graph-3-16",
+          "recallAtK": 0.7857142857142857,
+          "mrr": 0.35357142857142854,
+          "queries": [
+            {
+              "query": "who handles escalations for checkout",
+              "expectedIds": [
+                "svc-checkout-owner"
+              ],
+              "ranked": [
+                "svc-checkout-port",
+                "dec-kafka",
+                "dec-postgres",
+                "svc-billing-owner",
+                "svc-checkout-owner"
+              ],
+              "hit": true,
+              "rank": 5,
+              "seedCount": 7,
+              "expandedCount": 11
+            },
+            {
+              "query": "when is the checkout maintenance window",
+              "expectedIds": [
+                "svc-checkout-window"
+              ],
+              "ranked": [
+                "svc-billing-window",
+                "svc-checkout-window",
+                "svc-notify-window",
+                "svc-search-window",
+                "svc-checkout-port"
+              ],
+              "hit": true,
+              "rank": 2,
+              "seedCount": 15,
+              "expandedCount": 6
+            },
+            {
+              "query": "who handles escalations for billing",
+              "expectedIds": [
+                "svc-billing-owner"
+              ],
+              "ranked": [
+                "svc-billing-port",
+                "dec-kafka",
+                "dec-postgres",
+                "svc-billing-owner",
+                "svc-checkout-owner"
+              ],
+              "hit": true,
+              "rank": 4,
+              "seedCount": 7,
+              "expandedCount": 11
+            },
+            {
+              "query": "when is the billing maintenance window",
+              "expectedIds": [
+                "svc-billing-window"
+              ],
+              "ranked": [
+                "svc-billing-window",
+                "svc-checkout-window",
+                "svc-notify-window",
+                "svc-search-window",
+                "svc-billing-port"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 15,
+              "expandedCount": 6
+            },
+            {
+              "query": "who handles escalations for search",
+              "expectedIds": [
+                "svc-search-owner"
+              ],
+              "ranked": [
+                "svc-search-port",
+                "dec-kafka",
+                "dec-postgres",
+                "svc-billing-owner",
+                "svc-checkout-owner"
+              ],
+              "hit": false,
+              "rank": 0,
+              "seedCount": 7,
+              "expandedCount": 11
+            },
+            {
+              "query": "when is the search maintenance window",
+              "expectedIds": [
+                "svc-search-window"
+              ],
+              "ranked": [
+                "svc-billing-window",
+                "svc-checkout-window",
+                "svc-notify-window",
+                "svc-search-window",
+                "svc-search-port"
+              ],
+              "hit": true,
+              "rank": 4,
+              "seedCount": 15,
+              "expandedCount": 6
+            },
+            {
+              "query": "who handles escalations for notify",
+              "expectedIds": [
+                "svc-notify-owner"
+              ],
+              "ranked": [
+                "svc-notify-port",
+                "dec-kafka",
+                "dec-postgres",
+                "svc-billing-owner",
+                "svc-checkout-owner"
+              ],
+              "hit": false,
+              "rank": 0,
+              "seedCount": 7,
+              "expandedCount": 11
+            },
+            {
+              "query": "when is the notify maintenance window",
+              "expectedIds": [
+                "svc-notify-window"
+              ],
+              "ranked": [
+                "svc-billing-window",
+                "svc-checkout-window",
+                "svc-notify-window",
+                "svc-search-window",
+                "svc-notify-port"
+              ],
+              "hit": true,
+              "rank": 3,
+              "seedCount": 15,
+              "expandedCount": 6
+            },
+            {
+              "query": "what did we settle on for postgres",
+              "expectedIds": [
+                "dec-postgres"
+              ],
+              "ranked": [
+                "dec-kafka",
+                "dec-postgres",
+                "con-kafka",
+                "dwn-postgres",
+                "svc-billing-window"
+              ],
+              "hit": true,
+              "rank": 2,
+              "seedCount": 12,
+              "expandedCount": 6
+            },
+            {
+              "query": "how is postgres configured in practice",
+              "expectedIds": [
+                "con-postgres"
+              ],
+              "ranked": [
+                "thr-2",
+                "con-kafka",
+                "thr-3",
+                "con-postgres",
+                "dwn-kafka"
+              ],
+              "hit": true,
+              "rank": 4,
+              "seedCount": 4,
+              "expandedCount": 5
+            },
+            {
+              "query": "what did we settle on for kafka",
+              "expectedIds": [
+                "dec-kafka"
+              ],
+              "ranked": [
+                "dec-kafka",
+                "dec-postgres",
+                "con-kafka",
+                "dwn-postgres",
+                "con-postgres"
+              ],
+              "hit": true,
+              "rank": 1,
+              "seedCount": 12,
+              "expandedCount": 6
+            },
+            {
+              "query": "how is kafka configured in practice",
+              "expectedIds": [
+                "con-kafka"
+              ],
+              "ranked": [
+                "dec-kafka",
+                "thr-2",
+                "con-kafka",
+                "thr-3",
+                "con-postgres"
+              ],
+              "hit": true,
+              "rank": 3,
+              "seedCount": 5,
+              "expandedCount": 4
+            },
+            {
+              "query": "can we undo the schema change",
+              "expectedIds": [
+                "thr-2"
+              ],
+              "ranked": [
+                "thr-1",
+                "dec-kafka",
+                "dec-postgres",
+                "con-kafka",
+                "con-postgres"
+              ],
+              "hit": false,
+              "rank": 0,
+              "seedCount": 14,
+              "expandedCount": 7
+            },
+            {
+              "query": "how long will users be affected by the migration",
+              "expectedIds": [
+                "thr-3"
+              ],
+              "ranked": [
+                "thr-1",
+                "con-postgres",
+                "thr-3",
+                "dwn-postgres",
+                "svc-billing-window"
+              ],
+              "hit": true,
+              "rank": 3,
+              "seedCount": 15,
+              "expandedCount": 6
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

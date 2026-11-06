@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "kid": "fAdbaN7bmppXT6RdcLsvLGIcd1E0xkHIbOXMjSIFwHw",
+  "jwk": {
+    "kty": "EC",
+    "x": "-J34uuoNasOuWKxD3LUKtqYVAGVo7DM2NWxuZK_JW10",
+    "y": "tRSyzK5x981ye5mB_3EKIOZojMTEKiLfdzAPFd4TxwE",
+    "crv": "P-256",
+    "d": "GvV_K6zAcwAtlfqI2hsZYpBQYVLMZ9CUpQVRD1qEchQ"
+  }
+}

@@ -1,0 +1,29 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+
+@theme {
+  --color-page: #080b12;
+  --color-plane: #111722;
+  --color-edge: #293241;
+  --color-ink: #e6e8ee;
+  --color-dim: #9aa0b0;
+  --color-accent: #5eead4;
+  --color-lost: #eb4747;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+  font-family: var(--font-sans);
+  background: var(--color-page);
+  color: var(--color-ink);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html, body, #root { width: 100%; height: 100%; margin: 0; }
+body { overflow: hidden; }
+button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+::selection { background: rgb(94 234 212 / 28%); color: var(--color-ink); }

@@ -1,0 +1,137 @@
+name: Rust
+
+# The Rust half of the gate, and the only workflow that runs it. The TS half
+# stays in ci.yml; this runs the same command a developer runs locally
+# (`pnpm check:rust`).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        # pgvector, so the vector lane runs native; rust.yml runs it portable.
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_DB: memory_test
+          POSTGRES_PASSWORD: memory-test-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d memory_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Exercise PostgreSQL native vectors and Redis in the shared engine gate.
+      # The separate job below covers PostgreSQL portable vectors.
+      MEMORY_TEST_DATABASE_URL: postgres://postgres:memory-test-only@127.0.0.1:5432/memory_test
+      MEMORY_TEST_REDIS_URL: redis://127.0.0.1:6379
+      MEMORY_TEST_PG_VECTOR_MODE: native
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.30.3
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22.12.0
+          cache: pnpm
+
+      # JavaScript gate helpers and the native adapter subprocess fixtures use
+      # the OSS workspace dependencies. The frozen Node engine lives in EE.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install the pinned toolchain (from rust-toolchain.toml)
+        run: |
+          channel="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --no-self-update
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: Cache the cargo registry and the workspace target dir
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - name: Run the Rust gate
+        run: pnpm check:rust
+
+  postgres-portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: memory_test
+          POSTGRES_PASSWORD: memory-test-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d memory_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      MEMORY_TEST_DATABASE_URL: postgres://postgres:memory-test-only@127.0.0.1:5432/memory_test
+      MEMORY_TEST_PG_VECTOR_MODE: portable
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install the pinned toolchain (from rust-toolchain.toml)
+        run: |
+          channel="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+
+      - name: Cache the cargo registry and the workspace target dir
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - name: PostgreSQL lanes without pgvector (portable vectors)
+        run: cargo test --locked -p memory-tests --test contract_pg_vectors --test contract_pg_round_trip --test service_vectors_by_driver

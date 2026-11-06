@@ -1,0 +1,379 @@
+use std::path::Path;
+
+use memory_core::js_json::JsonValue;
+use memory_service::config::{
+    Config, ConfigError, StorageDriver, load_config_file, parse_config, read_config_path,
+};
+use memory_service::env_compat::{Env, env_value};
+
+use crate::backend::{Backend, open_backend};
+use crate::commands::{
+    auth, container, doctor, export, init, install, janitor, journal, maintain, memories,
+    migrate_store, postgres, purge, serve, service, stats, ui,
+};
+use crate::harness::credential::write_private;
+use crate::harness::plan::is_harness_id;
+use crate::pg_embedded;
+use crate::result::CommandResult;
+use crate::server_guard::{locked, serve_lock_path};
+use crate::sys::Sys;
+
+pub fn usage() -> Vec<String> {
+    let mut v: Vec<String> = [
+        "usage: memory <command> [options]",
+        "",
+        "  init                      interactive setup, writes memory.json",
+        "  serve [--ui-dir <dir>]    start the local HTTP and MCP server in the foreground",
+        "  container [--ui-dir <dir>]  run the local service in a container",
+        "  start|stop|restart        run that server as a background daemon",
+        "  status                    is the background server up, and is it answering",
+        "  service install|uninstall|status",
+        "                            run that server as a macOS launchd agent that survives reboots",
+        "  ui                        serve the browser graph UI",
+        "  doctor                    check local service and model configuration",
+        "  memories [--namespace <ns>]",
+        "                            list memories available to the local access context",
+        "  auth login|logout|status  sign in to a remote server; manage the client credential",
+        "  install <harness>         inject local memory hooks into a supported harness",
+        "  hook <harness> <event>    native memory context and capture",
+        "  maintain                  run the local engine maintenance pass",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    v.extend(
+        [
+            "  janitor [--status|--posture propose|apply|off]  tune the curation pass, or turn it off",
+            "  purge                     remove confirmed, long-invisible records from disk",
+            "  stats rebuild [--namespace <name>]  rebuild maintained overview counts",
+            "  journal                   export raw ingest journal entries as JSONL",
+            "  export                    stream memories and ledgers as JSONL",
+            "",
+            "  --config <path>           config file (default ./memory.json, then ~/.memory/memory.json)",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned()),
+    );
+    v
+}
+
+const STORE_BOUND: [&str; 6] = ["ui", "janitor", "purge", "journal", "export", "stats"];
+const COMMANDS: [&str; 22] = [
+    "init",
+    "container",
+    "memories",
+    "postgres",
+    "auth",
+    "install",
+    "hook",
+    "maintain",
+    "serve",
+    "start",
+    "stop",
+    "restart",
+    "status",
+    "service",
+    "janitor",
+    "purge",
+    "journal",
+    "export",
+    "migrate-store",
+    "ui",
+    "doctor",
+    "stats",
+];
+
+fn usage_only(command: &str, rest: &[String]) -> bool {
+    !COMMANDS.contains(&command)
+        || rest.iter().any(|a| a == "--help" || a == "-h")
+        || (command == "install" && !rest.first().is_some_and(|h| is_harness_id(h)))
+}
+
+pub fn cli_config_for(
+    config_path: &str,
+    explicit: bool,
+    env: &Env,
+    home: &str,
+) -> Result<Config, ConfigError> {
+    match load_config_file(config_path, env, home, true) {
+        Ok(cfg) => Ok(cfg),
+        Err(err) => {
+            let not_found = err.text().starts_with("config file not found");
+            if !explicit
+                && not_found
+                && env_value(env, "MEMORY_STORAGE_DRIVER").as_deref() == Some("postgres")
+            {
+                let data_dir = env_value(env, "MEMORY_DATA_DIR")
+                    .map(|d| d.trim().to_owned())
+                    .filter(|d| !d.is_empty())
+                    .unwrap_or_else(|| "/data".to_owned());
+                let raw: JsonValue = container::container_config(env, &data_dir);
+                return parse_config(&raw, env, home);
+            }
+            Err(err)
+        }
+    }
+}
+
+fn resolved(cwd: &str, target: &str) -> std::path::PathBuf {
+    let p = Path::new(target);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        Path::new(cwd).join(p)
+    }
+}
+
+fn has_data(dir: &str) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut it| it.any(|e| e.is_ok_and(|e| e.file_name() != "logs")))
+}
+
+pub fn pin_driver(config_path: &Path, env: &Env, home: &str) -> Option<String> {
+    if env
+        .get("MEMORY_STORAGE_DRIVER")
+        .is_some_and(|v| !v.is_empty())
+    {
+        return None;
+    }
+    let path = std::fs::canonicalize(config_path).ok()?;
+    let mut v = JsonValue::from_json_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+    if !matches!(v, JsonValue::Object(_)) || v.get("storageDriver").is_some() {
+        return None;
+    }
+    let cfg = parse_config(&v, env, home).ok()?;
+    if !has_data(&cfg.data_dir) {
+        return None;
+    }
+    v.object_insert("storageDriver", JsonValue::String("filesystem".to_owned()));
+    let body = format!("{}\n", v.to_json_pretty_string());
+    write_private(&path.to_string_lossy(), &body).ok()?;
+    Some(format!(
+        "memory: pinned \"storageDriver\": \"filesystem\" in {} so this install keeps reading {}",
+        path.display(),
+        cfg.data_dir
+    ))
+}
+
+pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
+    let Some(command) = argv.first().map(String::as_str) else {
+        return CommandResult {
+            exit_code: 1,
+            out: usage(),
+            err: Vec::new(),
+            linger: false,
+        };
+    };
+    if command == "--help" || command == "-h" {
+        return CommandResult::ok(usage());
+    }
+    let usage = usage_only(command, &argv[1..]);
+    if command == "init" {
+        return init::run_init(&argv[1..], sys).await;
+    }
+    if command == "hook" {
+        return crate::native_hooks::run(&argv[1..], sys, tokio::io::stdin()).await;
+    }
+    let rest: Vec<String> = argv[1..].to_vec();
+    if command == "container" {
+        return container::run_container(&rest, sys).await;
+    }
+    if command == "memories" {
+        return memories::run_memories(&rest, sys).await;
+    }
+    if command == "postgres" {
+        return postgres::run_postgres(&rest, sys).await;
+    }
+    let explicit = argv.iter().any(|a| a == "--config");
+    let config_path = match read_config_path(argv, &sys.cwd, &sys.home) {
+        Ok(p) => p,
+        Err(err) => return CommandResult::fail(vec![err.text().to_owned()]),
+    };
+    if !explicit && !resolved(&sys.cwd, &config_path).exists() {
+        if command == "install" {
+            return install::run_install(None, &rest, sys).await;
+        }
+        if command == "doctor" {
+            return doctor::run_harness_doctor(sys).await;
+        }
+        if command == "auth" {
+            return auth::run_auth(None, &rest, sys).await;
+        }
+    }
+    if !usage && let Some(line) = pin_driver(&resolved(&sys.cwd, &config_path), &sys.env, &sys.home)
+    {
+        eprintln!("{line}");
+    }
+    let mut cfg = match cli_config_for(&config_path, explicit, &sys.env, &sys.home) {
+        Ok(c) => c,
+        Err(err) => {
+            let mut e = vec![err.text().to_owned()];
+            if !explicit {
+                e.push("Run `memory init`, or pass --config <path>.".to_owned());
+            }
+            return CommandResult::fail(e);
+        }
+    };
+    let bound = STORE_BOUND.contains(&command);
+    let pg = if bound && cfg.storage_driver == StorageDriver::PostgresEmbedded {
+        match pg_embedded::resolve(&mut cfg, &sys.home).await {
+            Ok(r) => r,
+            Err(err) => return CommandResult::fail(vec![err]),
+        }
+    } else {
+        None
+    };
+    let db = matches!(
+        cfg.storage_driver,
+        StorageDriver::Postgres | StorageDriver::Sqlite
+    );
+    let backend: Option<Backend> = if db && bound {
+        match open_backend(&cfg).await {
+            Ok(b) => Some(b),
+            Err(err) => {
+                stop_unless_served(pg.as_ref(), &sys.home).await;
+                return CommandResult::fail(vec![err]);
+            }
+        }
+    } else {
+        None
+    };
+    let res = run_bound(command, &rest, &cfg, &config_path, backend.as_ref(), sys).await;
+    if let Some(b) = backend {
+        b.close().await;
+    }
+    stop_unless_served(pg.as_ref(), &sys.home).await;
+    res
+}
+
+async fn stop_unless_served(pg: Option<&pg_embedded::Running>, home: &str) {
+    let Some(r) = pg else {
+        return;
+    };
+    if locked(&serve_lock_path(home)) {
+        return;
+    }
+    if let Err(e) = r.stop_if_started().await {
+        eprintln!("memory: could not stop the embedded PostgreSQL: {e}");
+    }
+}
+
+async fn run_bound(
+    command: &str,
+    rest: &[String],
+    cfg: &Config,
+    config_path: &str,
+    backend: Option<&Backend>,
+    sys: &Sys,
+) -> CommandResult {
+    match command {
+        "auth" => auth::run_auth(Some(cfg), rest, sys).await,
+        "install" => install::run_install(Some(cfg), rest, sys).await,
+        "maintain" => maintain::run_maintain(Some(cfg), rest, sys).await,
+        "serve" => {
+            let opts = serve::ServeOpts {
+                serve_lock: Some(serve_lock_path(&sys.home)),
+                embedded_home: Some(sys.home.clone()),
+                ..serve::ServeOpts::default()
+            };
+            serve::run_serve(cfg, rest, &opts).await
+        }
+        "start" | "stop" | "restart" | "status" => {
+            crate::daemon::run_daemon_command(cfg, command, config_path).await
+        }
+        "service" => service::run_service(cfg, rest, config_path, sys).await,
+        "janitor" => janitor::run_janitor(cfg, rest).await,
+        "purge" => purge::run_purge(cfg, rest, backend).await,
+        "journal" => journal::run_journal(cfg, rest).await,
+        "export" => export::run_export(cfg, rest, backend).await,
+        "migrate-store" => migrate_store::run_migrate_store(cfg, rest, config_path, sys).await,
+        "ui" => ui::run_ui(cfg, rest).await,
+        "stats" => stats::run(cfg, rest, backend).await,
+        "doctor" => doctor::run_doctor_cli(cfg, rest, config_path, sys).await,
+        _ => {
+            let mut e = vec![format!("unknown command: {command}")];
+            e.extend(usage());
+            CommandResult {
+                exit_code: 1,
+                out: Vec::new(),
+                err: e,
+                linger: false,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::path::PathBuf;
+
+    use super::*;
+
+    struct Home(PathBuf);
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Home {
+        fn p(&self, rel: &str) -> PathBuf {
+            self.0.join(rel)
+        }
+
+        fn put(&self, rel: &str, body: &str, mode: u32) {
+            let p = self.p(rel);
+            if let Some(d) = p.parent() {
+                assert!(std::fs::create_dir_all(d).is_ok());
+            }
+            assert!(std::fs::write(&p, body).is_ok());
+            assert!(std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).is_ok());
+        }
+
+        fn s(&self) -> String {
+            self.0.to_string_lossy().into_owned()
+        }
+    }
+
+    #[test]
+    fn an_existing_filesystem_install_is_pinned_and_others_are_left_alone() {
+        let h = Home(std::env::temp_dir().join(format!("nm-home-{}", uuid::Uuid::new_v4())));
+        assert!(std::fs::create_dir_all(&h.0).is_ok());
+        let env = Env::new();
+        let write = |data: &str, extra: &str| {
+            h.put(
+                "cfg/memory.json",
+                &format!(r#"{{"dataDir":"{data}","embeddingApiKey":"sk-test"{extra}}}"#),
+                0o600,
+            );
+            h.p("cfg/memory.json")
+        };
+        let data = h.p("data").to_string_lossy().into_owned();
+        let cfg = write(&data, "");
+        assert_eq!(pin_driver(&cfg, &env, &h.s()), None);
+        h.put("data/logs/server.log", "", 0o600);
+        assert_eq!(pin_driver(&cfg, &env, &h.s()), None);
+        h.put("data/team/memories/a.md", "x", 0o600);
+        let mut drv = Env::new();
+        drv.insert("MEMORY_STORAGE_DRIVER".to_owned(), "filesystem".to_owned());
+        assert_eq!(pin_driver(&cfg, &drv, &h.s()), None);
+        assert!(pin_driver(&cfg, &env, &h.s()).is_some_and(|l| l.contains("pinned")));
+        let raw = std::fs::read_to_string(&cfg).unwrap_or_default();
+        let v = JsonValue::from_json_str(&raw).unwrap_or(JsonValue::Null);
+        assert_eq!(
+            v.get("storageDriver").and_then(JsonValue::as_str),
+            Some("filesystem")
+        );
+        let mode = cfg
+            .symlink_metadata()
+            .map_or(0, |m| m.permissions().mode() & 0o777);
+        assert_eq!(mode, 0o600);
+        assert_eq!(pin_driver(&cfg, &env, &h.s()), None);
+        let cfg = write(
+            &data,
+            r#","storageDriver":"postgres","databaseUrl":"postgres://x@y/z""#,
+        );
+        assert_eq!(pin_driver(&cfg, &env, &h.s()), None);
+    }
+}

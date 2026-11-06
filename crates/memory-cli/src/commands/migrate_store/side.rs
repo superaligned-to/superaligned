@@ -1,0 +1,257 @@
+use std::path::{Path, PathBuf};
+
+use memory_core::namespaces::{decode_namespace, encode_namespace};
+use memory_core::types::{MemoryFile, MemoryWrite};
+use memory_service::vector_store::{
+    SIDECAR, SIDECAR_VERSION, SidecarHeader, SidecarRow, SpaceHeader as WireSpace, parse_sidecar,
+};
+use memory_store::filesystem::{FilesystemStateStore, FsStorage};
+use memory_store::port::{StorageLike as _, StoreError};
+use memory_store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
+use memory_store::postgres_vectors::ensure_vector_schema;
+use memory_store::registry::AnyStateStore;
+use memory_store::sqlite::open_sqlite;
+use memory_store::vectors::{AnyVectorStore, SpaceHeader, VectorRow};
+
+use crate::backend::Storage;
+use crate::harness::credential::write_private;
+
+pub const TOKENS: &str = "state/tokens.json";
+const PAGE: usize = 1000;
+
+pub struct Side {
+    pub label: String,
+    pub storage: Storage,
+    pub state: AnyStateStore,
+    pub vectors: Option<AnyVectorStore>,
+    pub tokens: Option<PathBuf>,
+    pg: Option<PostgresStore>,
+}
+
+fn err(e: StoreError) -> String {
+    e.to_string()
+}
+
+/// Runtime files that live in a data directory but are not store content.
+#[must_use]
+pub fn keep(key: &str) -> bool {
+    let parts: Vec<&str> = key.split('/').collect();
+    if matches!(parts.first(), Some(&"logs")) || key == "state/server.json" {
+        return false;
+    }
+    if parts.len() == 1 && key.contains(".sqlite3") {
+        return false;
+    }
+    if parts.get(1) == Some(&"memories") {
+        return false;
+    }
+    !(parts.len() == 2 && parts[1] == SIDECAR)
+}
+
+impl Side {
+    #[must_use]
+    pub fn filesystem(dir: &Path, tokens: &Path) -> Self {
+        Self {
+            label: format!("filesystem {}", dir.display()),
+            storage: Storage::Fs(FsStorage::new(dir)),
+            state: AnyStateStore::Filesystem(FilesystemStateStore::new(dir)),
+            vectors: None,
+            tokens: Some(tokens.to_path_buf()),
+            pg: None,
+        }
+    }
+
+    pub fn sqlite(file: &Path) -> Result<Self, String> {
+        let s = open_sqlite(file).map_err(err)?;
+        Ok(Self {
+            label: format!("sqlite {}", file.display()),
+            storage: Storage::Sqlite(s.storage()),
+            state: AnyStateStore::Sqlite(s.state()),
+            vectors: Some(AnyVectorStore::Sqlite(s.vectors())),
+            tokens: None,
+            pg: None,
+        })
+    }
+
+    pub async fn postgres(label: &str, url: &str, schema: Option<&str>) -> Result<Self, String> {
+        let store = open_postgres_storage(PostgresOptions {
+            url: url.to_owned(),
+            schema: schema.map(str::to_owned),
+            cache: None,
+        })
+        .await
+        .map_err(err)?;
+        let vectors = ensure_vector_schema(&store).await.map_err(err)?;
+        Ok(Self {
+            label: label.to_owned(),
+            storage: Storage::Pg(store.storage()),
+            state: AnyStateStore::Postgres(store.state()),
+            vectors: Some(AnyVectorStore::Postgres(vectors)),
+            tokens: None,
+            pg: Some(store),
+        })
+    }
+
+    pub async fn close(self) {
+        if let Some(s) = self.pg {
+            let _ = s.close().await;
+        }
+    }
+
+    pub async fn memories(&self) -> Result<Vec<MemoryFile>, String> {
+        match &self.storage {
+            Storage::Fs(s) => s.read_all_memories(None).await,
+            Storage::Pg(s) => s.read_all_memories(None).await,
+            Storage::Sqlite(s) => s.read_all_memories(None).await,
+        }
+        .map_err(err)
+    }
+
+    pub async fn put(&self, f: &MemoryFile) -> Result<(), String> {
+        let w = MemoryWrite {
+            frontmatter: f.frontmatter.clone(),
+            content: f.content.clone(),
+        };
+        match &self.storage {
+            Storage::Fs(s) => s.write_memory(w).await,
+            Storage::Pg(s) => s.write_memory(w).await,
+            Storage::Sqlite(s) => s.write_memory(w).await,
+        }
+        .map(|_| ())
+        .map_err(err)
+    }
+
+    pub async fn keys(&self) -> Result<Vec<String>, String> {
+        let mut keys: Vec<String> = self
+            .state
+            .list("")
+            .await
+            .map_err(err)?
+            .into_iter()
+            .filter(|k| keep(k))
+            .collect();
+        if self.tokens.as_deref().is_some_and(Path::is_file) {
+            keys.push(TOKENS.to_owned());
+        }
+        keys.sort();
+        keys.dedup();
+        Ok(keys)
+    }
+
+    pub async fn read(&self, key: &str) -> Result<Option<String>, String> {
+        if key == TOKENS
+            && let Some(p) = &self.tokens
+        {
+            return match std::fs::read_to_string(p) {
+                Ok(s) => Ok(Some(s)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(format!("{}: {e}", p.display())),
+            };
+        }
+        self.state.read(key).await.map_err(err)
+    }
+
+    pub async fn write(&self, key: &str, body: &str) -> Result<(), String> {
+        if key == TOKENS
+            && let Some(p) = &self.tokens
+        {
+            if let Some(dir) = p.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            }
+            return write_private(&p.to_string_lossy(), body)
+                .map_err(|e| format!("{}: {e}", p.display()));
+        }
+        self.state.write(key, body).await.map_err(err)
+    }
+
+    pub async fn append(&self, key: &str, body: &str) -> Result<(), String> {
+        self.state.append(key, body).await.map_err(err)
+    }
+
+    /// Every (namespace, space) holding vectors: the database tables, and a
+    /// `vectors.jsonl` state key for a namespace the tables have nothing for.
+    pub async fn vector_layout(&self) -> Result<Vec<(String, SpaceHeader)>, String> {
+        let mut out = match &self.vectors {
+            Some(v) => v.layout().await.map_err(err)?,
+            None => Vec::new(),
+        };
+        let listed = self.state.list("").await.map_err(err)?;
+        for k in listed
+            .iter()
+            .filter(|k| k.ends_with(&format!("/{SIDECAR}")))
+        {
+            let Some((enc, _)) = k.split_once('/') else {
+                continue;
+            };
+            let ns = decode_namespace(enc);
+            if out.iter().any(|(n, _)| *n == ns) {
+                continue;
+            }
+            if let Some((space, _)) = self.sidecar(&ns).await? {
+                out.push((ns, space));
+            }
+        }
+        out.sort_by(|a, b| (&a.0, &a.1.id).cmp(&(&b.0, &b.1.id)));
+        Ok(out)
+    }
+
+    async fn sidecar(&self, ns: &str) -> Result<Option<(SpaceHeader, Vec<VectorRow>)>, String> {
+        let key = format!("{}/{SIDECAR}", encode_namespace(ns));
+        let Some(raw) = self.state.read(&key).await.map_err(err)? else {
+            return Ok(None);
+        };
+        Ok(parse_sidecar(ns, &raw))
+    }
+
+    pub async fn vector_rows(&self, ns: &str, space: &str) -> Result<Vec<VectorRow>, String> {
+        if let Some(v) = &self.vectors
+            && v.count(ns, space).await.map_err(err)? > 0
+        {
+            let mut out: Vec<VectorRow> = Vec::new();
+            loop {
+                let after = out.last().map(|r| r.hash.clone());
+                let page = v
+                    .iter(ns, space, after.as_deref(), PAGE)
+                    .await
+                    .map_err(err)?;
+                let n = page.len();
+                out.extend(page);
+                if n < PAGE {
+                    return Ok(out);
+                }
+            }
+        }
+        Ok(match self.sidecar(ns).await? {
+            Some((s, rows)) if s.id == space => rows,
+            _ => Vec::new(),
+        })
+    }
+}
+
+/// Each f32 is written as its shortest decimal, so a sidecar that came from
+/// f32-origin values is reproduced byte for byte.
+#[must_use]
+pub fn render_sidecar(space: &SpaceHeader, rows: &[VectorRow]) -> String {
+    let header = SidecarHeader {
+        version: SIDECAR_VERSION,
+        space: WireSpace {
+            id: space.id.clone(),
+            model: space.model.clone(),
+            dimensions: space.dimensions,
+            revision: space.revision.clone(),
+        },
+    };
+    let mut lines = vec![serde_json::to_string(&header).unwrap_or_default()];
+    for r in rows {
+        let row = SidecarRow {
+            hash: r.hash.clone(),
+            id: r.memory_id.clone(),
+            v: r.v
+                .iter()
+                .map(|x| x.to_string().parse::<f64>().unwrap_or(f64::from(*x)))
+                .collect(),
+        };
+        lines.push(serde_json::to_string(&row).unwrap_or_default());
+    }
+    format!("{}\n", lines.join("\n"))
+}

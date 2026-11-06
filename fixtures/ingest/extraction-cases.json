@@ -1,0 +1,697 @@
+{
+  "version": 1,
+  "generatedBy": "apps/server/scripts/generate-extraction-fixture.mjs",
+  "oracle": {
+    "commit": "6a841f0",
+    "node": "v22.22.0"
+  },
+  "instruction": "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement).",
+  "outputCases": [
+    {
+      "name": "empty-arrays",
+      "input": {
+        "facts": [],
+        "corrections": []
+      },
+      "ok": true,
+      "value": {
+        "facts": [],
+        "corrections": []
+      },
+      "issues": []
+    },
+    {
+      "name": "nulls-fold-to-empty",
+      "input": {
+        "facts": null,
+        "corrections": null
+      },
+      "ok": true,
+      "value": {
+        "facts": [],
+        "corrections": []
+      },
+      "issues": []
+    },
+    {
+      "name": "missing-keys-fold-to-empty",
+      "input": {},
+      "ok": true,
+      "value": {
+        "facts": [],
+        "corrections": []
+      },
+      "issues": []
+    },
+    {
+      "name": "full-fact-transforms",
+      "input": {
+        "facts": [
+          {
+            "content": "Rob prefers Postgres",
+            "category": "preference",
+            "subject": " USER ",
+            "confidence": 0.5,
+            "entityRef": "person:rob",
+            "structuredAttributes": {
+              "team": [
+                "a",
+                "b",
+                3
+              ],
+              "count": 2,
+              "flag": true
+            },
+            "tags": [
+              "stack"
+            ],
+            "validAt": "2026-01-01T00:00:00.000Z",
+            "quote": "I prefer Postgres"
+          }
+        ],
+        "corrections": []
+      },
+      "ok": true,
+      "value": {
+        "facts": [
+          {
+            "content": "Rob prefers Postgres",
+            "category": "preference",
+            "subject": "user",
+            "confidence": 0.5,
+            "entityRef": "person:rob",
+            "structuredAttributes": {
+              "team": "a, b, 3",
+              "count": "2",
+              "flag": "true"
+            },
+            "tags": [
+              "stack"
+            ],
+            "validAt": "2026-01-01T00:00:00.000Z",
+            "quote": "I prefer Postgres"
+          }
+        ],
+        "corrections": []
+      },
+      "issues": []
+    },
+    {
+      "name": "null-fields-fold-to-absent",
+      "input": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact",
+            "subject": null,
+            "confidence": null,
+            "entityRef": null,
+            "structuredAttributes": null,
+            "tags": null,
+            "validAt": null,
+            "quote": null
+          }
+        ]
+      },
+      "ok": true,
+      "value": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact"
+          }
+        ],
+        "corrections": []
+      },
+      "issues": []
+    },
+    {
+      "name": "unknown-subject-costs-only-attribution",
+      "input": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact",
+            "subject": "robot"
+          }
+        ],
+        "corrections": []
+      },
+      "ok": true,
+      "value": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact"
+          }
+        ],
+        "corrections": []
+      },
+      "issues": []
+    },
+    {
+      "name": "attribute-values-flatten",
+      "input": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact",
+            "structuredAttributes": {
+              "number": 1.5,
+              "bool": true,
+              "list": [
+                1,
+                true,
+                "x"
+              ],
+              "zero": 0
+            }
+          }
+        ]
+      },
+      "ok": true,
+      "value": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact",
+            "structuredAttributes": {
+              "number": "1.5",
+              "bool": "true",
+              "list": "1, true, x",
+              "zero": "0"
+            }
+          }
+        ],
+        "corrections": []
+      },
+      "issues": []
+    },
+    {
+      "name": "unknown-keys-are-stripped",
+      "input": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact",
+            "extra": 1
+          }
+        ],
+        "corrections": []
+      },
+      "ok": true,
+      "value": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact"
+          }
+        ],
+        "corrections": []
+      },
+      "issues": []
+    },
+    {
+      "name": "bad-category",
+      "input": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "vibe"
+          }
+        ],
+        "corrections": []
+      },
+      "ok": false,
+      "value": null,
+      "issues": [
+        {
+          "path": "facts.0.category",
+          "message": "Invalid enum value. Expected 'fact' | 'decision' | 'preference' | 'commitment' | 'relationship' | 'principle' | 'moment' | 'skill' | 'procedure', received 'vibe'"
+        }
+      ]
+    },
+    {
+      "name": "empty-content",
+      "input": {
+        "facts": [
+          {
+            "content": "",
+            "category": "fact"
+          }
+        ],
+        "corrections": []
+      },
+      "ok": false,
+      "value": null,
+      "issues": [
+        {
+          "path": "facts.0.content",
+          "message": "String must contain at least 1 character(s)"
+        }
+      ]
+    },
+    {
+      "name": "content-not-a-string",
+      "input": {
+        "facts": [
+          {
+            "content": 7,
+            "category": "fact"
+          }
+        ],
+        "corrections": []
+      },
+      "ok": false,
+      "value": null,
+      "issues": [
+        {
+          "path": "facts.0.content",
+          "message": "Expected string, received number"
+        }
+      ]
+    },
+    {
+      "name": "confidence-above-one",
+      "input": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact",
+            "confidence": 1.5
+          }
+        ],
+        "corrections": []
+      },
+      "ok": false,
+      "value": null,
+      "issues": [
+        {
+          "path": "facts.0.confidence",
+          "message": "Number must be less than or equal to 1"
+        }
+      ]
+    },
+    {
+      "name": "confidence-negative",
+      "input": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact",
+            "confidence": -0.1
+          }
+        ],
+        "corrections": []
+      },
+      "ok": false,
+      "value": null,
+      "issues": [
+        {
+          "path": "facts.0.confidence",
+          "message": "Number must be greater than or equal to 0"
+        }
+      ]
+    },
+    {
+      "name": "confidence-not-a-number",
+      "input": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact",
+            "confidence": "0.5"
+          }
+        ],
+        "corrections": []
+      },
+      "ok": false,
+      "value": null,
+      "issues": [
+        {
+          "path": "facts.0.confidence",
+          "message": "Expected number, received string"
+        }
+      ]
+    },
+    {
+      "name": "facts-not-an-array",
+      "input": {
+        "facts": {},
+        "corrections": []
+      },
+      "ok": false,
+      "value": null,
+      "issues": [
+        {
+          "path": "facts",
+          "message": "Expected array, received object"
+        }
+      ]
+    },
+    {
+      "name": "fact-not-an-object",
+      "input": {
+        "facts": [
+          "a fact"
+        ],
+        "corrections": []
+      },
+      "ok": false,
+      "value": null,
+      "issues": [
+        {
+          "path": "facts.0",
+          "message": "Expected object, received string"
+        }
+      ]
+    },
+    {
+      "name": "corrections-polarity-aliases",
+      "input": {
+        "facts": [],
+        "corrections": [
+          {
+            "targetHint": "the vendor",
+            "correctedAssertion": "we use Postgres",
+            "polarity": "corrected"
+          },
+          {
+            "targetHint": "the vendor",
+            "correctedAssertion": "no vendor chosen",
+            "polarity": "deleted"
+          },
+          {
+            "targetHint": "the vendor",
+            "correctedAssertion": "",
+            "polarity": "UPDATE"
+          }
+        ]
+      },
+      "ok": true,
+      "value": {
+        "facts": [],
+        "corrections": [
+          {
+            "targetHint": "the vendor",
+            "correctedAssertion": "we use Postgres",
+            "polarity": "update"
+          },
+          {
+            "targetHint": "the vendor",
+            "correctedAssertion": "no vendor chosen",
+            "polarity": "retract"
+          },
+          {
+            "targetHint": "the vendor",
+            "correctedAssertion": "",
+            "polarity": "update"
+          }
+        ]
+      },
+      "issues": []
+    },
+    {
+      "name": "corrections-polarity-unknown",
+      "input": {
+        "facts": [],
+        "corrections": [
+          {
+            "targetHint": "x",
+            "correctedAssertion": "y",
+            "polarity": "maybe"
+          }
+        ]
+      },
+      "ok": false,
+      "value": null,
+      "issues": [
+        {
+          "path": "corrections.0.polarity",
+          "message": "Invalid enum value. Expected 'update' | 'retract', received 'maybe'"
+        }
+      ]
+    },
+    {
+      "name": "corrections-target-hint-empty",
+      "input": {
+        "facts": [],
+        "corrections": [
+          {
+            "targetHint": "",
+            "correctedAssertion": "y",
+            "polarity": "update"
+          }
+        ]
+      },
+      "ok": false,
+      "value": null,
+      "issues": [
+        {
+          "path": "corrections.0.targetHint",
+          "message": "String must contain at least 1 character(s)"
+        }
+      ]
+    },
+    {
+      "name": "corrections-missing",
+      "input": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact"
+          }
+        ]
+      },
+      "ok": true,
+      "value": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact"
+          }
+        ],
+        "corrections": []
+      },
+      "issues": []
+    },
+    {
+      "name": "structured-attributes-object-value",
+      "input": {
+        "facts": [
+          {
+            "content": "a",
+            "category": "fact",
+            "structuredAttributes": {
+              "bad": {
+                "deep": 1
+              }
+            }
+          }
+        ]
+      },
+      "ok": false,
+      "value": null,
+      "issues": [
+        {
+          "path": "facts.0.structuredAttributes.bad",
+          "message": "Invalid input"
+        }
+      ]
+    },
+    {
+      "name": "tags-not-strings",
+      "input": {
+        "facts": [
+          {
+            "content": "a",
+            "category": "fact",
+            "tags": [
+              1
+            ]
+          }
+        ]
+      },
+      "ok": false,
+      "value": null,
+      "issues": [
+        {
+          "path": "facts.0.tags.0",
+          "message": "Expected string, received number"
+        }
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "name": "two-turns",
+      "turns": [
+        {
+          "role": "user",
+          "content": "I prefer Postgres for this"
+        },
+        {
+          "role": "assistant",
+          "content": "Noted."
+        }
+      ],
+      "knownEntities": [],
+      "instruction": null,
+      "messages": [
+        {
+          "role": "system",
+          "content": "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement)."
+        },
+        {
+          "role": "user",
+          "content": "USER: I prefer Postgres for this\n\nASSISTANT: Noted."
+        }
+      ]
+    },
+    {
+      "name": "known-entities",
+      "turns": [
+        {
+          "role": "user",
+          "content": "Rob prefers Postgres"
+        }
+      ],
+      "knownEntities": [
+        "person:rob",
+        "project:nevermem"
+      ],
+      "instruction": null,
+      "messages": [
+        {
+          "role": "system",
+          "content": "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement)."
+        },
+        {
+          "role": "user",
+          "content": "USER: Rob prefers Postgres\n\nEntities already known: person:rob, project:nevermem.\nReuse these slugs for entityRef when the fact is about one of them."
+        }
+      ]
+    },
+    {
+      "name": "operator-instruction",
+      "turns": [
+        {
+          "role": "user",
+          "content": "one turn"
+        }
+      ],
+      "knownEntities": [],
+      "instruction": "extract only decisions",
+      "messages": [
+        {
+          "role": "system",
+          "content": "extract only decisions"
+        },
+        {
+          "role": "user",
+          "content": "USER: one turn"
+        }
+      ]
+    },
+    {
+      "name": "empty-known-entities-omit-the-block",
+      "turns": [
+        {
+          "role": "user",
+          "content": "one turn"
+        }
+      ],
+      "knownEntities": [],
+      "instruction": null,
+      "messages": [
+        {
+          "role": "system",
+          "content": "You extract durable memories from a conversation between a user and an agent.\n\nReturn JSON only, matching this shape:\n{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],\n \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}\n\ncategory is one of: fact, decision, preference, commitment, relationship, principle, moment, skill, procedure.\nsubject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an\n  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.\n  Omit it when the turn does not make the asserter clear.\nconfidence is a number between 0 and 1.\nentityRef is a stable slug for the person, project, company or system the fact is about.\n  When the kind is one of person, project, company, prefix the slug with it\n  (person:, project:, company:); otherwise use the plain name.\nstructuredAttributes are the key/value pairs that identify what the fact is about,\n  so a later fact about the same thing can supersede this one.\nquote is the verbatim span from the turn that the fact came from.\nvalidAt is an ISO timestamp when the fact started being true, if the turn says so.\n\nExtract only what will still matter in a month. Skip pleasantries, restatements\nof the agent's own output, and anything the user is only speculating about.\nIf a turn contains nothing durable, return empty arrays.\n\ncorrections: when the user says something previously stored is wrong, put the\ncorrected assertion here with a hint naming what it is about. polarity must be\n\"update\" (the assertion replaces the old one) or \"retract\" (the old one is\nsimply no longer true, with no replacement)."
+        },
+        {
+          "role": "user",
+          "content": "USER: one turn"
+        }
+      ]
+    }
+  ],
+  "judge": {
+    "system": "You judge whether an extracted memory is worth storing long-term.\nReturn JSON only: {\"keep\": boolean, \"reason\": string}.\n\nKeep it when it will still be true and useful in a month.\nReject restatements of the agent's own output, transient status,\nspeculation the user has not committed to, and anything that only\nmade sense inside the turn it came from.",
+    "cases": [
+      {
+        "name": "keep",
+        "input": {
+          "keep": true,
+          "reason": "durable"
+        },
+        "ok": true,
+        "value": {
+          "keep": true,
+          "reason": "durable"
+        },
+        "issues": []
+      },
+      {
+        "name": "reject",
+        "input": {
+          "keep": false,
+          "reason": "restates the agent"
+        },
+        "ok": true,
+        "value": {
+          "keep": false,
+          "reason": "restates the agent"
+        },
+        "issues": []
+      },
+      {
+        "name": "missing-keep",
+        "input": {
+          "reason": "no keep"
+        },
+        "ok": false,
+        "value": null,
+        "issues": [
+          {
+            "path": "keep",
+            "message": "Required"
+          }
+        ]
+      },
+      {
+        "name": "empty-reason",
+        "input": {
+          "keep": true,
+          "reason": ""
+        },
+        "ok": false,
+        "value": null,
+        "issues": [
+          {
+            "path": "reason",
+            "message": "String must contain at least 1 character(s)"
+          }
+        ]
+      },
+      {
+        "name": "reason-not-a-string",
+        "input": {
+          "keep": true,
+          "reason": 7
+        },
+        "ok": false,
+        "value": null,
+        "issues": [
+          {
+            "path": "reason",
+            "message": "Expected string, received number"
+          }
+        ]
+      }
+    ]
+  },
+  "notes": {
+    "failOpen": "judge unavailable: {error.message}",
+    "policyCall": "judge disabled"
+  }
+}

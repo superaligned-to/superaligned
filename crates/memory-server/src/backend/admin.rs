@@ -1,0 +1,121 @@
+use memory_core::access::AccessContext;
+use memory_core::js_json::JsonValue;
+use memory_service::admin::connection_test::{
+    ConnectionTarget, ConnectionTestDeps, test_connections,
+};
+use memory_service::admin::eff::Eff;
+use memory_service::settings::describe_settings;
+use memory_store::port::StorageLike;
+
+use super::ServiceBackend;
+use super::admin_views::{alerts, diagnostics, settings_json};
+use crate::log;
+use crate::seam::{Call, Fail, Out};
+
+fn s(v: &str) -> JsonValue {
+    JsonValue::String(v.to_owned())
+}
+
+fn admin_of(access: &AccessContext<'_>, op: &str) -> Result<(), Fail> {
+    if access.capabilities.admin {
+        Ok(())
+    } else {
+        Err(Fail::new(403, format!("{op} is not authorized")))
+    }
+}
+
+fn target_of(raw: Option<&JsonValue>) -> Result<ConnectionTarget, Fail> {
+    match raw {
+        None | Some(JsonValue::Null) => Ok(ConnectionTarget::All),
+        Some(JsonValue::String(t)) => match t.as_str() {
+            "" | "all" => Ok(ConnectionTarget::All),
+            "provider" => Ok(ConnectionTarget::Provider),
+            "embeddings" => Ok(ConnectionTarget::Embeddings),
+            _ => Err(Fail::range(
+                "target takes one of: provider, embeddings, all",
+            )),
+        },
+        Some(_) => Err(Fail::range(
+            "target takes one of: provider, embeddings, all",
+        )),
+    }
+}
+
+pub(super) async fn handle<S: StorageLike + 'static>(
+    b: &ServiceBackend<S>,
+    call: &Call<'_>,
+) -> Option<Result<Out, Fail>> {
+    let access = call.access;
+    let json = |r: Result<JsonValue, Fail>| Some(r.map(Out::Json));
+    match call.key {
+        "GET /v1/diagnostics" => {
+            let eff = b.svc.settings().read().await;
+            json(diagnostics(&eff.0, access))
+        }
+        "GET /v1/alerts" => {
+            let eff = b.svc.settings().read().await;
+            json(alerts(&eff.0, access))
+        }
+        "GET /v1/settings" => {
+            if let Err(f) = admin_of(access, "settings") {
+                return Some(Err(f));
+            }
+            let view = match describe_settings(&b.cfg, &b.env).await {
+                Ok(v) => v,
+                Err(e) => return Some(Err(Fail::other(e.text().to_owned()))),
+            };
+            json(Ok(settings_json(&view)))
+        }
+        "PUT /v1/settings" => {
+            if let Err(f) = admin_of(access, "settings") {
+                return Some(Err(f));
+            }
+            let out = match b
+                .svc
+                .settings()
+                .write(call.body, access.token_id, &(b.clock.now)())
+                .await
+            {
+                Ok(o) => o,
+                Err(e) => return Some(Err(Fail::new(400, e.text().to_owned()))),
+            };
+            let changed = JsonValue::Array(out.changed.iter().map(|c| s(c)).collect());
+            log::info(
+                "settings updated",
+                &[
+                    ("tokenId", s(access.token_id)),
+                    ("changed", changed.clone()),
+                ],
+            );
+            let view = match describe_settings(&b.cfg, &b.env).await {
+                Ok(v) => v,
+                Err(e) => return Some(Err(Fail::other(e.text().to_owned()))),
+            };
+            let mut body = settings_json(&view);
+            body.object_insert("changed", changed);
+            json(Ok(body))
+        }
+        "POST /v1/connections/test" => {
+            if let Err(f) = admin_of(access, "settings") {
+                return Some(Err(f));
+            }
+            let target = match target_of(call.body.get("target")) {
+                Ok(t) => t,
+                Err(f) => return Some(Err(f)),
+            };
+            let eff = b.svc.settings().read().await;
+            let e = Eff(&eff.0);
+            let now_ms = || (b.clock.wall_ms)();
+            let deps = ConnectionTestDeps {
+                client: &b.client,
+                embeddings: b.embeddings.as_deref(),
+                provider: e.string("llmProvider"),
+                model_fast: e.string("modelFast"),
+                model_deep: e.string("modelDeep"),
+                now_ms: &now_ms,
+            };
+            json(Ok(test_connections(&deps, target).await))
+        }
+        _ => None,
+    }
+}

@@ -1,0 +1,59 @@
+name: Hermes
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/hermes/**"
+      - ".github/workflows/hermes.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/hermes/**"
+      - ".github/workflows/hermes.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hermes-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HERMES_AGENT_SHA: 7dcb1b4cfdb88fe870aab3b4fe13041a11207d15
+
+jobs:
+  provider:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14.0"
+
+      - name: Unit tests against a fake ACLP server
+        run: python -m unittest discover apps/hermes/tests -v
+
+      - name: Check out hermes-agent at the pinned commit
+        uses: actions/checkout@v7
+        with:
+          repository: NousResearch/hermes-agent
+          ref: ${{ env.HERMES_AGENT_SHA }}
+          path: hermes-agent
+
+      - name: Install the hermes-agent dependencies
+        run: |
+          python -c "import tomllib; print('\n'.join(tomllib.load(open('hermes-agent/pyproject.toml', 'rb'))['project']['dependencies']))" > "$RUNNER_TEMP/hermes-requirements.txt"
+          python -m pip install -r "$RUNNER_TEMP/hermes-requirements.txt"
+
+      - name: Load the provider through Hermes
+        working-directory: hermes-agent
+        env:
+          PYTHONPATH: ${{ github.workspace }}/hermes-agent
+        run: |
+          python "$GITHUB_WORKSPACE/apps/hermes/tests/load_check.py"
+          python -m unittest discover -s "$GITHUB_WORKSPACE/apps/hermes/tests" -v

@@ -1,0 +1,4 @@
+name: memory
+version: 0.1.0
+kind: exclusive
+description: "memory long-term memory over ACLP (spawns memory aclp serve)."
