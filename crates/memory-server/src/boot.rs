@@ -16,7 +16,7 @@ use memory_service::sanitize::{NeverStoreRule, parse_never_store};
 use memory_service::service::{
     Clock, IDLE_FLUSH_INTERVAL, MaintainRequest, MaintenanceRunner, MemoryService, ServiceDeps,
 };
-use memory_service::settings::{open_settings, read_store_async};
+use memory_service::settings::{StoreEntries, open_settings, read_store_async};
 use memory_service::token_usage::open_token_usage;
 use memory_service::vector_store::import_pg_sidecars;
 use memory_store::cache::{
@@ -35,12 +35,14 @@ use tokio::task::JoinHandle;
 
 use crate::backend::ServiceBackend;
 use crate::boot_llm::{build_client, build_decision, models_cell, sync_models};
-use crate::boot_maint::Maint;
+use crate::boot_maint::{Maint, configured_namespaces};
 use crate::boot_observe;
+use crate::local::LocalGate;
 use crate::log;
 use crate::pipeline::{Server, ServerCfg};
-use crate::seam::Backend;
+use crate::seam::{Backend, Gate};
 use crate::serve::{listen, serve};
+use crate::transport::{GuardPolicy, guard_policy_for};
 
 const WORKER_STACK: usize = 64 * 1024 * 1024;
 
@@ -119,6 +121,98 @@ pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .thread_stack_size(WORKER_STACK)
         .build()
 }
+/// What an edition adds to the shared boot: its exposure rule, its settings
+/// overlay, where namespaces come from, and the gate and backend it serves.
+pub trait Edition: Send + Sync + 'static {
+    type Gate: Gate;
+
+    /// Refuses to start a listener this edition must not expose.
+    ///
+    /// # Errors
+    ///
+    /// The message explains why boot stopped.
+    fn admit_exposure(&self, cfg: &Config, container: bool, env: &Env) -> Result<(), BootError> {
+        admit_unauthenticated(cfg, container, env)
+    }
+
+    fn resolve_settings(&self, cfg: &Config, store: &StoreEntries) -> StoreEntries {
+        memory_service::settings::resolve(cfg, store)
+    }
+
+    /// The namespaces requests may read, checked for stable directories at boot
+    /// and evaluated for alarms.
+    fn namespaces(&self, entries: &StoreEntries) -> Vec<String> {
+        configured_namespaces(&Eff(entries))
+    }
+
+    /// The namespaces journal sweeps and scheduled maintenance cover.
+    fn maintained_namespaces(&self, entries: &StoreEntries) -> Vec<String> {
+        self.namespaces(entries)
+    }
+
+    fn guard_policy(&self, cfg: &Config) -> GuardPolicy {
+        guard_policy_for(cfg)
+    }
+
+    /// Wraps the assembled engine backend in this edition's gate and backend.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the edition's own wiring cannot be built.
+    fn serve<S: StorageLike + 'static>(
+        &self,
+        engine: Engine<S>,
+    ) -> Result<Serving<Self::Gate>, BootError>;
+}
+
+/// The gate and backend an edition serves requests through.
+pub type Serving<G> = (G, Arc<dyn Backend<<G as Gate>::Principal>>);
+
+/// The engine boot assembled, handed to the edition before serving.
+pub struct Engine<S: StorageLike + 'static> {
+    pub backend: ServiceBackend<S>,
+    pub read_namespaces: Vec<String>,
+    pub port: u16,
+}
+
+/// The OSS edition: a loopback service where every caller is the local operator.
+pub struct Local;
+
+impl Edition for Local {
+    type Gate = LocalGate;
+
+    fn serve<S: StorageLike + 'static>(
+        &self,
+        engine: Engine<S>,
+    ) -> Result<Serving<LocalGate>, BootError> {
+        let write_namespace = engine.backend.cfg.default_namespace.clone();
+        let gate = LocalGate::new(engine.read_namespaces, write_namespace);
+        Ok((gate, Arc::new(engine.backend)))
+    }
+}
+
+/// Refuses an exposed bind unless the operator acknowledged serving it with
+/// no authentication.
+///
+/// # Errors
+///
+/// The refusal names the bind and how to acknowledge it.
+pub fn admit_unauthenticated(cfg: &Config, container: bool, env: &Env) -> Result<(), BootError> {
+    let acknowledged = acknowledged_in_env(env);
+    if let Some(message) =
+        crate::transport::exposure_refusal(&cfg.listen_address, container, acknowledged)
+    {
+        return Err(BootError(message));
+    }
+    if crate::transport::is_exposed(&cfg.listen_address, container) && acknowledged {
+        log::warn(
+            "serving without authentication on an exposed local server as acknowledged",
+            &[],
+        );
+    }
+    Ok(())
+}
+
 fn acknowledged_in_env(env: &Env) -> bool {
     let raw = env_value(env, "MEMORY_AUTH_EXPOSURE_ACKNOWLEDGED");
     matches!(
@@ -128,22 +222,31 @@ fn acknowledged_in_env(env: &Env) -> bool {
         Some("1" | "true" | "yes" | "on")
     )
 }
-pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> {
+/// Boots the OSS service.
+///
+/// # Errors
+///
+/// Fails when exposure, storage, settings or the listener cannot be set up.
+pub async fn boot(cfg: Config, opts: BootOpts) -> Result<Booted, BootError> {
+    boot_with(cfg, opts, Local).await
+}
+
+/// Boots the shared engine and serves it through `edition`.
+///
+/// # Errors
+///
+/// Fails when exposure, storage, settings, the edition's wiring or the
+/// listener cannot be set up.
+pub async fn boot_with<E: Edition>(
+    cfg: Config,
+    mut opts: BootOpts,
+    edition: E,
+) -> Result<Booted, BootError> {
     log::reset_problems();
     let env = opts.env.clone().unwrap_or_else(process_env);
-    let acknowledged = acknowledged_in_env(&env);
-    if let Some(message) =
-        crate::transport::exposure_refusal(&cfg.listen_address, opts.container, acknowledged)
-    {
-        return Err(BootError(message));
-    }
-    if crate::transport::is_exposed(&cfg.listen_address, opts.container) && acknowledged {
-        log::warn(
-            "serving without authentication on an exposed local server as acknowledged",
-            &[],
-        );
-    }
+    edition.admit_exposure(&cfg, opts.container, &env)?;
     opts.env = Some(env);
+    let edition = Arc::new(edition);
     memory_service::tls::install_crypto_provider();
     let dir = PathBuf::from(&cfg.data_dir);
     match cfg.storage_driver {
@@ -160,7 +263,7 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
             storage.ensure_directories().await.map_err(fail)?;
             let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> =
                 Box::new(move || tokio::spawn(async move { drop(binding) }));
-            assemble(cfg, opts, storage, closer).await
+            assemble(cfg, opts, storage, closer, Arc::clone(&edition)).await
         }
         StorageDriver::Postgres => {
             let url = cfg
@@ -206,7 +309,7 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
                     cache.close().await;
                 })
             });
-            assemble(cfg, opts, storage, closer).await
+            assemble(cfg, opts, storage, closer, Arc::clone(&edition)).await
         }
         StorageDriver::Sqlite => {
             let file = sqlite_file(cfg.database_url.as_deref(), &dir).map_err(fail)?;
@@ -219,7 +322,7 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
             let storage = Arc::new(store.storage());
             let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> =
                 Box::new(move || tokio::spawn(async move { drop(binding) }));
-            assemble(cfg, opts, storage, closer).await
+            assemble(cfg, opts, storage, closer, Arc::clone(&edition)).await
         }
     }
 }
@@ -247,16 +350,17 @@ fn embeddings_of(cfg: &Config) -> Result<Option<Arc<dyn Embeddings>>, BootError>
     .map_err(fail)
 }
 
-async fn assemble<S: StorageLike + 'static>(
+async fn assemble<S: StorageLike + 'static, E: Edition>(
     cfg: Config,
     opts: BootOpts,
     storage: Arc<S>,
     closer: Box<dyn FnOnce() -> JoinHandle<()> + Send>,
+    edition: Arc<E>,
 ) -> Result<Booted, BootError> {
     let env = opts.env.clone().unwrap_or_else(process_env);
     let store = open_settings(&cfg).await.map_err(fail)?;
     let entries = store.read().clone();
-    let read_namespaces = crate::boot_maint::configured_namespaces(&Eff(&entries));
+    let read_namespaces = edition.namespaces(&entries);
     assert_namespace_dirs_stable(&read_namespaces).map_err(fail)?;
     if let Some(note) = keyless_public_endpoint(&cfg) {
         log::warn(&note, &[]);
@@ -279,6 +383,7 @@ async fn assemble<S: StorageLike + 'static>(
         client: Arc::clone(&client),
         embeddings: embeddings.clone(),
         never_store: never_store.clone(),
+        edition: Arc::clone(&edition),
     });
     let clock = opts.clock.clone().unwrap_or_else(Clock::system);
     memory_service::costs::set_clock(opts.clock.as_ref().map(|c| Arc::clone(&c.now)));
@@ -300,7 +405,7 @@ async fn assemble<S: StorageLike + 'static>(
         .unwrap_or(u16::try_from(cfg.listen_port).map_err(fail)?);
     let listener = listen(&cfg.listen_address, port).await.map_err(fail)?;
     let addr = listener.local_addr().map_err(fail)?;
-    let backend = Arc::new(ServiceBackend {
+    let backend = ServiceBackend {
         svc: Arc::clone(&svc),
         cfg: cfg.clone(),
         client,
@@ -309,18 +414,21 @@ async fn assemble<S: StorageLike + 'static>(
         env,
         usage: Arc::new(Mutex::new(usage)),
         models: cell.clone(),
-    });
-    let dynamic: Arc<dyn Backend> = backend;
+    };
     let stats_namespaces = (!opts.quiet).then(|| read_namespaces.clone());
+    let (gate, backend) = edition.serve(Engine {
+        backend,
+        read_namespaces,
+        port: addr.port(),
+    })?;
     let http = Arc::new(
         Server::new(
-            dynamic,
+            gate,
+            backend,
             ServerCfg {
-                policy: crate::transport::guard_policy_for(&cfg),
+                policy: edition.guard_policy(&cfg),
                 ui_origins: cfg.ui_origins.clone(),
                 ui_dir: opts.ui_dir.clone(),
-                read_namespaces,
-                write_namespace: cfg.default_namespace.clone(),
             },
         )
         .map_err(fail)?,
@@ -358,9 +466,19 @@ async fn assemble<S: StorageLike + 'static>(
                 }
             }
         }));
-        tasks.push(spawn_observability(cfg.clone(), rx.clone()));
+        tasks.push(spawn_observability(
+            cfg.clone(),
+            Arc::clone(&edition),
+            rx.clone(),
+        ));
         tasks.push(spawn_idle_flush(Arc::clone(&svc), rx.clone()));
-        tasks.push(spawn_janitor(Arc::clone(&svc), cfg.clone(), cell, rx));
+        tasks.push(spawn_janitor(
+            Arc::clone(&svc),
+            cfg.clone(),
+            cell,
+            edition,
+            rx,
+        ));
     }
     Ok(Booted {
         addr,
@@ -382,19 +500,23 @@ fn dir_of(cfg: &Config) -> PathBuf {
     PathBuf::from(&cfg.data_dir)
 }
 
-fn spawn_observability(cfg: Config, mut rx: watch::Receiver<bool>) -> JoinHandle<()> {
+fn spawn_observability<E: Edition>(
+    cfg: Config,
+    edition: Arc<E>,
+    mut rx: watch::Receiver<bool>,
+) -> JoinHandle<()> {
     tokio::spawn(async move {
         let minutes = u64::from(cfg.observability_interval_minutes);
         if minutes == 0 {
             return;
         }
-        boot_observe::pass(&cfg).await;
+        boot_observe::pass(&cfg, &*edition).await;
         let mut tick = tokio::time::interval(Duration::from_secs(minutes * 60));
         tick.tick().await;
         loop {
             tokio::select! {
                 () = stopped(&mut rx) => return,
-                _ = tick.tick() => boot_observe::pass(&cfg).await,
+                _ = tick.tick() => boot_observe::pass(&cfg, &*edition).await,
             }
         }
     })
@@ -422,10 +544,11 @@ fn spawn_idle_flush<S: StorageLike + 'static>(
     })
 }
 
-fn spawn_janitor<S: StorageLike + 'static>(
+fn spawn_janitor<S: StorageLike + 'static, E: Edition>(
     svc: Arc<MemoryService<S>>,
     cfg: Config,
     cell: crate::boot_llm::ModelCell,
+    edition: Arc<E>,
     mut rx: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     let snap: Arc<RwLock<JsonValue>> = Arc::new(RwLock::new(JsonValue::Object(Vec::new())));
@@ -503,7 +626,7 @@ fn spawn_janitor<S: StorageLike + 'static>(
                 () = stopped(&mut rx) => return,
                 _ = tick.tick() => {
                     if let Ok(store) = read_store_async(&cfg.data_dir).await {
-                        let entries = memory_service::settings::resolve(&cfg, &store);
+                        let entries = edition.resolve_settings(&cfg, &store);
                         *snap.write().unwrap_or_else(|p| p.into_inner()) = JsonValue::Object(entries);
                     }
                     pass.tick(&deps).await;

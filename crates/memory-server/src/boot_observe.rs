@@ -15,10 +15,10 @@ use memory_service::ingest_journal::{read_dropped_appends, read_journal, sweep_j
 use memory_service::recall_feedback::{RecallFeedbackRetention, sweep_recall_feedback};
 use memory_service::recall_journal::{RecallSweepPolicy, sweep_recall_journals};
 use memory_service::rule_proposals::{RuleProposalRetention, sweep_rule_proposals};
-use memory_service::settings::{StoreEntries, read_store_async, resolve};
+use memory_service::settings::{StoreEntries, read_store_async};
 use memory_service::telegram::{TelegramConfig, is_telegram_configured};
 
-use crate::boot_maint::configured_namespaces;
+use crate::boot::Edition;
 use crate::log;
 
 fn now_ms() -> f64 {
@@ -27,10 +27,9 @@ fn now_ms() -> f64 {
         .map_or(0.0, |d| d.as_millis() as f64)
 }
 
-pub async fn sweep_all(entries: &StoreEntries, at: f64) {
+pub async fn sweep_all(entries: &StoreEntries, namespaces: Vec<String>, at: f64) {
     let e = Eff(entries);
     let dir = Path::new(e.str("dataDir").unwrap_or_default());
-    let namespaces = configured_namespaces(&e);
     let retention = e.num("journalRetentionDays");
     let max_age = e.num("journalMaxAgeDays");
     let recall = e
@@ -162,19 +161,19 @@ async fn evaluate(e: &Eff<'_>, tg: &TelegramConfig, namespace: &str, at: f64) {
     }
 }
 
-pub async fn pass(cfg: &Config) {
+pub async fn pass<E: Edition>(cfg: &Config, edition: &E) {
     let at = now_ms();
     let Ok(store) = read_store_async(&cfg.data_dir).await else {
         return;
     };
-    let entries = resolve(cfg, &store);
-    sweep_all(&entries, at).await;
+    let entries = edition.resolve_settings(cfg, &store);
+    sweep_all(&entries, edition.maintained_namespaces(&entries), at).await;
     let e = Eff(&entries);
     let tg = telegram_of(&e, &cfg.data_dir);
     if !is_telegram_configured(&tg) {
         return;
     }
-    for namespace in configured_namespaces(&e) {
+    for namespace in edition.namespaces(&entries) {
         evaluate(&e, &tg, &namespace, at).await;
     }
 }

@@ -168,6 +168,10 @@ path = "tests/contract/pg_move.rs"
 name = "wire_http_transport"
 path = "tests/wire/http_transport.rs"
 
+[[test]]
+name = "wire_gate_seam"
+path = "tests/wire/gate_seam.rs"
+
 
 [[test]]
 name = "service_rerank"

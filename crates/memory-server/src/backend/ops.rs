@@ -170,7 +170,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             async {
                 let req = StartImport {
                     body: body.clone(),
-                    agent: None,
+                    agent: c.agent.cloned(),
                 };
                 let id = svc.start_import(p, &req).await.map_err(|f| fail_of(&f))?;
                 Ok(Out::Json(obj(vec![("jobId", s(&id))])))

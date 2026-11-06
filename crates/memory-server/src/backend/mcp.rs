@@ -25,6 +25,7 @@ use crate::seam::{Call, Fail, McpCall, Out};
 
 struct Adapter<'a, S: StorageLike + 'static> {
     b: &'a ServiceBackend<S>,
+    agent: Option<&'a memory_service::agent_identity::AgentIdentity>,
 }
 
 fn fault_err(f: Fault) -> McpError {
@@ -99,7 +100,9 @@ impl<S: StorageLike + 'static> Adapter<'_, S> {
         let url = ParsedUrl::parse(path, qs).ok_or_else(|| McpError::internal("bad route"))?;
         let call = Call {
             key,
+            principal: &(),
             access,
+            agent: self.agent,
             body: &body,
             url: &url,
         };
@@ -181,7 +184,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             },
             content: req.content.clone(),
             flush: req.flush == Some(true),
-            agent: None,
+            agent: self.agent.cloned(),
         };
         let extracted = svc.observe(principal, &r).await.map_err(fault_err)?;
         Ok(obj(vec![("extracted", n(extracted as f64))]))
@@ -197,7 +200,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             entity_ref: req.entity_ref.clone(),
             structured_attributes: None,
             idempotency_key: req.idempotency_key.clone(),
-            agent: None,
+            agent: self.agent.cloned(),
         };
         let w = svc.write(principal, &r).await.map_err(fault_err)?;
         Ok(obj(vec![
@@ -460,7 +463,10 @@ pub(super) async fn dispatch<S: StorageLike + 'static>(
     b: &ServiceBackend<S>,
     call: &McpCall<'_>,
 ) -> Result<JsonValue, Fail> {
-    let adapter = Adapter { b };
+    let adapter = Adapter {
+        b,
+        agent: call.agent,
+    };
     let rpc = call.rpc;
     let id = rpc.get("id").cloned().unwrap_or(JsonValue::Null);
     let method = rpc

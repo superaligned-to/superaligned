@@ -18,6 +18,7 @@ use tokio::task::JoinSet;
 use crate::log;
 use crate::pipeline::{Handled, Head, Server, panic_reply};
 use crate::reply::Reply;
+use crate::seam::Gate;
 
 type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
@@ -72,8 +73,8 @@ fn to_response(reply: Reply, head_only: bool) -> Response<Full<Bytes>> {
     })
 }
 
-async fn respond(
-    server: Arc<Server>,
+async fn respond<G: Gate>(
+    server: Arc<Server<G>>,
     req: Request<Incoming>,
     peer: SocketAddr,
 ) -> Result<Response<Full<Bytes>>, BoxErr> {
@@ -117,8 +118,8 @@ pub async fn listen(addr: &str, port: u16) -> std::io::Result<TcpListener> {
     Ok(listener)
 }
 
-async fn conn(
-    server: Arc<Server>,
+async fn conn<G: Gate>(
+    server: Arc<Server<G>>,
     stream: TcpStream,
     peer: SocketAddr,
     mut shutdown: watch::Receiver<bool>,
@@ -136,13 +137,17 @@ async fn conn(
     }
 }
 
-pub async fn serve(listener: TcpListener, server: Arc<Server>, shutdown: impl Future<Output = ()>) {
+pub async fn serve<G: Gate>(
+    listener: TcpListener,
+    server: Arc<Server<G>>,
+    shutdown: impl Future<Output = ()>,
+) {
     serve_bounded(listener, server, shutdown, MAX_CONNECTIONS, SHUTDOWN_GRACE).await;
 }
 
-async fn serve_bounded(
+async fn serve_bounded<G: Gate>(
     listener: TcpListener,
-    server: Arc<Server>,
+    server: Arc<Server<G>>,
     shutdown: impl Future<Output = ()>,
     capacity: usize,
     grace: Duration,
@@ -201,6 +206,10 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
+        fn routes(&self) -> &[&str] {
+            &crate::routes::ROUTES
+        }
+
         fn call<'a>(&'a self, _call: &'a Call<'a>) -> Fut<'a, Result<Out, Fail>> {
             Box::pin(async move {
                 self.active.fetch_add(1, Ordering::SeqCst);
@@ -237,13 +246,12 @@ mod tests {
             "/home/test",
         )?;
         let server = Arc::new(Server::new(
+            crate::LocalGate::new(vec!["main".to_owned()], "main".to_owned()),
             backend.clone(),
             crate::ServerCfg {
                 policy: crate::transport::guard_policy_for(&cfg),
                 ui_origins: Vec::new(),
                 ui_dir: None,
-                read_namespaces: vec!["main".to_owned()],
-                write_namespace: "main".to_owned(),
             },
         )?);
         let (stop, stopped) = oneshot::channel();

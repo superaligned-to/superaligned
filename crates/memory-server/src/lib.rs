@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![recursion_limit = "512"]
 
+pub mod local;
 pub mod log;
 pub mod pipeline;
 pub mod reply;
@@ -10,9 +11,10 @@ pub mod serve;
 pub mod static_ui;
 pub mod transport;
 
-pub use pipeline::{Server, ServerCfg};
+pub use local::LocalGate;
+pub use pipeline::{Head, Server, ServerCfg};
 pub use reply::Reply;
-pub use seam::{Backend, Call, Fail, Fut, McpCall, Out};
+pub use seam::{AccessRequest, Admitted, Backend, Call, Fail, Fut, Gate, Grant, McpCall, Out};
 pub use serve::{listen, serve};
 
 pub mod backend;

@@ -1,11 +1,13 @@
 use std::sync::Arc;
 
-use memory_tests::http_bridge::{Stub, boot, exchange, fixture, parse, server_cfg, wire};
+use memory_tests::http_bridge::{
+    Stub, boot, exchange, fixture, local_gate, parse, server_cfg, wire,
+};
 
 #[tokio::test]
 async fn host_content_type_json_and_static_exposure_guards_are_preserved() {
     let doc = fixture();
-    let live = boot(Arc::new(Stub), server_cfg(&doc)).await;
+    let live = boot(local_gate(), Arc::new(Stub), server_cfg(&doc)).await;
     let host = format!("127.0.0.1:{}", live.port);
 
     let foreign_host = serde_json::json!({
@@ -82,7 +84,7 @@ async fn host_content_type_json_and_static_exposure_guards_are_preserved() {
 #[tokio::test]
 async fn cors_allows_only_content_type_and_rejects_foreign_origins() {
     let doc = fixture();
-    let live = boot(Arc::new(Stub), server_cfg(&doc)).await;
+    let live = boot(local_gate(), Arc::new(Stub), server_cfg(&doc)).await;
     let host = format!("127.0.0.1:{}", live.port);
     let preflight = serde_json::json!({
         "method": "OPTIONS",
@@ -134,6 +136,9 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
         fn refresh(&self) -> Fut<'_, Result<(), Fail>> {
             self.0.refresh()
         }
+        fn routes(&self) -> &[&str] {
+            self.0.routes()
+        }
         fn call<'a>(&'a self, _call: &'a Call<'a>) -> Fut<'a, Result<Out, Fail>> {
             Box::pin(async { panic!("handler exploded") })
         }
@@ -152,7 +157,7 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
 
     let doc = fixture();
     let backend = Arc::new(Panics(Stub));
-    let live = boot(backend, server_cfg(&doc)).await;
+    let live = boot(local_gate(), backend, server_cfg(&doc)).await;
     let host = format!("127.0.0.1:{}", live.port);
     let spec = serde_json::json!({
         "method": "GET", "target": "/v1/health", "headers": [["Host", "{host}"]]

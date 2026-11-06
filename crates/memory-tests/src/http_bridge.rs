@@ -5,7 +5,7 @@ use memory_core::js_json::JsonValue;
 use memory_core::pagination::{PageRequest, paginate};
 use memory_server::seam::ServiceCode;
 use memory_server::transport::{ParsedUrl, guard_policy_for};
-use memory_server::{Backend, Call, Fail, Fut, McpCall, Out, Server, ServerCfg};
+use memory_server::{Backend, Call, Fail, Fut, Gate, LocalGate, McpCall, Out, Server, ServerCfg};
 use memory_service::config::parse_config;
 use memory_service::env_compat::Env;
 use serde_json::Value;
@@ -100,6 +100,10 @@ impl Backend for Stub {
         Box::pin(async { Ok(()) })
     }
 
+    fn routes(&self) -> &[&str] {
+        &memory_server::routes::ROUTES
+    }
+
     fn call<'a>(&'a self, call: &'a Call<'a>) -> Fut<'a, Result<Out, Fail>> {
         Box::pin(async move {
             match call.key {
@@ -167,9 +171,12 @@ pub fn server_cfg(doc: &Value) -> ServerCfg {
         policy: guard_policy_for(&cfg),
         ui_origins: cfg.ui_origins.clone(),
         ui_dir: None,
-        read_namespaces: vec!["team".to_owned()],
-        write_namespace: "team".to_owned(),
     }
+}
+
+#[must_use]
+pub fn local_gate() -> LocalGate {
+    LocalGate::new(vec!["team".to_owned()], "team".to_owned())
 }
 
 pub struct Live {
@@ -183,8 +190,12 @@ impl Drop for Live {
     }
 }
 
-pub async fn boot(backend: Arc<dyn Backend>, cfg: ServerCfg) -> Live {
-    let server = Server::new(backend, cfg).unwrap_or_else(|err| panic!("{err}"));
+pub async fn boot<G: Gate>(
+    gate: G,
+    backend: Arc<dyn Backend<G::Principal>>,
+    cfg: ServerCfg,
+) -> Live {
+    let server = Server::new(gate, backend, cfg).unwrap_or_else(|err| panic!("{err}"));
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap_or_else(|err| panic!("{err}"));

@@ -13,15 +13,18 @@ use memory_service::llm::{LlmClient, TransportFuture};
 use memory_service::maintain::{JanitorPolicy, MaintainDeps, MaintainOptions, MaintenanceSweep};
 use memory_service::sanitize::NeverStoreRule;
 use memory_service::service::{MaintenanceRunner, never_store_rules};
-use memory_service::settings::{StoreEntries, read_store_async, resolve};
+use memory_service::settings::{StoreEntries, read_store_async};
 use memory_store::port::StorageLike;
 
-pub struct Maint<S: StorageLike + 'static> {
+use crate::boot::Edition;
+
+pub struct Maint<S: StorageLike + 'static, E: Edition> {
     pub storage: Arc<S>,
     pub cfg: Config,
     pub client: Arc<LlmClient>,
     pub embeddings: Option<Arc<dyn Embeddings>>,
     pub never_store: Vec<NeverStoreRule>,
+    pub edition: Arc<E>,
 }
 
 fn now() -> String {
@@ -56,7 +59,7 @@ pub(crate) fn configured_namespaces(e: &Eff<'_>) -> Vec<String> {
     namespaces.dedup();
     namespaces
 }
-pub fn sweep_of(entries: &StoreEntries) -> MaintenanceSweep {
+pub fn sweep_of(entries: &StoreEntries, namespaces: Vec<String>) -> MaintenanceSweep {
     let e = Eff(entries);
     MaintenanceSweep {
         journal_retention_days: e.num("journalRetentionDays"),
@@ -64,20 +67,20 @@ pub fn sweep_of(entries: &StoreEntries) -> MaintenanceSweep {
         recall_journal_retention_days: e
             .get("recallJournalRetentionDays")
             .and_then(JsonValue::as_f64),
-        namespaces: configured_namespaces(&e),
+        namespaces,
     }
 }
 
-impl<S: StorageLike + 'static> Maint<S> {
+impl<S: StorageLike + 'static, E: Edition> Maint<S, E> {
     async fn effective(&self) -> Result<StoreEntries, Fault> {
         let store = read_store_async(&self.cfg.data_dir)
             .await
             .map_err(|e| Fault::internal(e.text().to_owned()))?;
-        Ok(resolve(&self.cfg, &store))
+        Ok(self.edition.resolve_settings(&self.cfg, &store))
     }
 }
 
-impl<S: StorageLike + 'static> MaintenanceRunner for Maint<S> {
+impl<S: StorageLike + 'static, E: Edition> MaintenanceRunner for Maint<S, E> {
     fn run<'a>(
         &'a self,
         namespace: &'a str,
@@ -101,7 +104,10 @@ impl<S: StorageLike + 'static> MaintenanceRunner for Maint<S> {
                 now: &now_fn,
                 never_store: never_store_rules(&self.never_store, e.get("neverStorePatterns"))
                     .map_err(Fault::internal)?,
-                sweep: Some(sweep_of(&entries)),
+                sweep: Some(sweep_of(
+                    &entries,
+                    self.edition.maintained_namespaces(&entries),
+                )),
                 client: &self.client,
                 embeddings: self.embeddings.as_deref(),
                 semantic_dedup_threshold: e.num("semanticDedupThreshold"),
