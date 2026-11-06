@@ -10,14 +10,26 @@
   },
   "packageManager": "pnpm@10.30.3",
   "engines": {
-    "node": ">=22.12.0"
+    "node": "26.11.1",
+    "pnpm": "10.30.3"
   },
   "scripts": {
     "dev": "pnpm --filter memory-ui dev",
     "build": "pnpm -r build",
-    "check:ui": "pnpm --filter memory-ui build",
+    "check:ui": "pnpm --filter memory-ui check-types && pnpm --filter memory-ui test && pnpm --filter memory-ui build",
     "check:integrations": "pnpm --filter @superaligned-to/memory-openclaw check-types && pnpm --filter @superaligned-to/memory-openclaw test && node --test scripts/aclp/memory-provider-filter.test.mjs crates/memory-cli/assets/native/native.test.mjs crates/memory-cli/assets/native/process.test.mjs && python3 -m unittest discover -s apps/hermes/tests",
-    "check:rust": "node scripts/check-rust.mjs",
-    "check:all": "pnpm check:ui && pnpm check:integrations && pnpm check:rust"
+    "check:all": "node scripts/check-all.mjs",
+    "format": "biome check --write . && prettier --write pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}'",
+    "check:format": "biome check . && prettier --check pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}' && markdownlint-cli2",
+    "check:guards": "node scripts/check-module-size.mjs && node scripts/check-crates.mjs && node scripts/check-dependencies.mjs && node scripts/check-typescript.mjs",
+    "test:guards": "node --test scripts/*.test.mjs",
+    "check:types": "pnpm --filter memory-ui check-types && pnpm --filter @superaligned-to/memory-openclaw check-types"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.4",
+    "typescript": "5.9.3",
+    "markdownlint-cli2": "0.24.0",
+    "prettier": "3.9.10",
+    "@types/node": "26.6.6"
   }
 }
