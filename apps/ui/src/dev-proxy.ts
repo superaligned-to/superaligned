@@ -7,4 +7,4 @@ export const sameSite = (headers: Headers): false | undefined => {
 };
 
 export const proxyTarget = (env: Record<string, string | undefined>): string =>
-  env["MEMORY_URL"] ?? "http://127.0.0.1:8787";
+  env.MEMORY_URL ?? "http://127.0.0.1:8787";

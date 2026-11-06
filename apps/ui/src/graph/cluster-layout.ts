@@ -1,9 +1,9 @@
-import { bareEntityName } from "./inspect";
-import type { EntitySubtype, GraphPayload, RawNode } from "./types";
+import { bareEntityName } from "./inspect.ts";
+import type { EntitySubtype, GraphPayload, RawNode } from "./payload.ts";
 
-export type ClusterSub = EntitySubtype | "other";
+type ClusterSub = EntitySubtype | "other";
 
-export interface Sector {
+interface Sector {
   cat: string;
   a0: number;
   sp: number;
@@ -24,14 +24,14 @@ export interface Cluster {
   sectors: Sector[];
 }
 
-export interface Placed {
+interface Placed {
   x: number;
   y: number;
   z: number;
   cluster: number;
 }
 
-export interface ClusterLayout {
+interface ClusterLayout {
   clusters: Cluster[];
   pos: Map<string, Placed>;
 }
@@ -49,9 +49,20 @@ export const CATS: readonly string[] = [
 ];
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+
 const PHI = 0.6180339887;
+
 const UNASSIGNED = "unassigned";
+
 const ENT_PREFIX = "entity:";
+
+const defined = <T>(value: T | undefined, reason: string): T => {
+  if (value === undefined) {
+    throw new Error(reason);
+  }
+
+  return value;
+};
 
 interface Ent {
   name: string;
@@ -69,8 +80,7 @@ interface Ent {
   ry: number;
 }
 
-const entName = (id: string): string =>
-  (id.startsWith(ENT_PREFIX) ? id.slice(ENT_PREFIX.length) : id).toLowerCase();
+const entName = (id: string): string => (id.startsWith(ENT_PREFIX) ? id.slice(ENT_PREFIX.length) : id).toLowerCase();
 
 const byId = (a: RawNode, b: RawNode): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
@@ -87,8 +97,7 @@ const catRank = (c: string): number => {
   return i < 0 ? CATS.length : i;
 };
 
-const bySector = (a: string, b: string): number =>
-  catRank(a) - catRank(b) || (a < b ? -1 : a > b ? 1 : 0);
+const bySector = (a: string, b: string): number => catRank(a) - catRank(b) || (a < b ? -1 : a > b ? 1 : 0);
 
 const pack = (kids: Ent[], r0: number): [number, number][] | null => {
   const placed: [number, number, number][] = [];
@@ -141,11 +150,12 @@ const size = (e: Ent): void => {
     r0 *= 1.05;
     rel = pack(e.kids, r0);
   }
-  e.kids.forEach((c, i) => {
-    const q = rel[i] as [number, number];
-    c.rx = q[0];
-    c.ry = q[1];
-  });
+  for (let i = 0; i < e.kids.length; i++) {
+    const child = defined(e.kids[i], "Packed child index must exist");
+    const position = defined(rel[i], "Every packed child must have a position");
+    child.rx = position[0];
+    child.ry = position[1];
+  }
   e.r0 = r0;
   e.R = Math.sqrt(r0 * r0 + own * own * 0.5);
 };
@@ -169,7 +179,7 @@ const placeTops = (tops: Ent[]): void => {
     let k = 0;
     let x = 0;
     let y = 0;
-    for (;; k++) {
+    for (; ; k++) {
       const rad = Math.sqrt(k) * 38;
       const a = k * GOLDEN;
       x = Math.cos(a) * rad;
@@ -227,7 +237,21 @@ export const layoutClusters = (p: GraphPayload): ClusterLayout => {
   const mems = p.nodes.filter((n) => n.kind === "memory").sort(byAge);
   const ents = new Map<string, Ent>();
   const mk = (name: string, s: ClusterSub): Ent => {
-    const e: Ent = { name, sub: s, n: 0, parent: null, kids: [], mem: [], idx: 0, r0: 0, R: 0, x: 0, y: 0, rx: 0, ry: 0 };
+    const e: Ent = {
+      name,
+      sub: s,
+      n: 0,
+      parent: null,
+      kids: [],
+      mem: [],
+      idx: 0,
+      r0: 0,
+      R: 0,
+      x: 0,
+      y: 0,
+      rx: 0,
+      ry: 0,
+    };
     ents.set(name, e);
     return e;
   };
@@ -241,7 +265,9 @@ export const layoutClusters = (p: GraphPayload): ClusterLayout => {
     e.n++;
   }
   const list = [...ents.values()].sort((a, b) => b.n - a.n || (a.name < b.name ? -1 : 1));
-  list.forEach((e, i) => (e.idx = i));
+  list.forEach((e, i) => {
+    e.idx = i;
+  });
   for (const e of list) {
     let best: Ent | null = null;
     for (let i = e.name.lastIndexOf("-"); i > 0; i = e.name.lastIndexOf("-", i - 1)) {
@@ -260,7 +286,9 @@ export const layoutClusters = (p: GraphPayload): ClusterLayout => {
   for (const e of tops) placeKids(e);
 
   const gidx = new Map<string, number>();
-  mems.forEach((m, i) => gidx.set(m.id, i));
+  mems.forEach((m, i) => {
+    gidx.set(m.id, i);
+  });
   const pos = new Map<string, Placed>();
   const clusters: Cluster[] = list.map((e) => {
     const cats = new Map<string, number>();
@@ -287,14 +315,14 @@ export const layoutClusters = (p: GraphPayload): ClusterLayout => {
       const c = m.category ?? "";
       const r = seen.get(c) ?? 0;
       seen.set(c, r + 1);
-      const sp = spans.get(c) as [number, number];
-      const cn = cats.get(c) as number;
+      const sp = defined(spans.get(c), "Every memory category must have a sector");
+      const cn = defined(cats.get(c), "Every memory category must have a count");
       const frac = (r * PHI) % 1;
       const rad = rin + Math.sqrt((r + 1) / (cn + 1)) * (e.R - 4 - rin);
       const ang = sp[0] + sp[1] * (0.06 + 0.88 * frac);
       const x = Math.round((e.x + Math.cos(ang) * rad) * 10) / 10;
       const y = Math.round((e.y + Math.sin(ang) * rad) * 10) / 10;
-      const i = gidx.get(m.id) as number;
+      const i = defined(gidx.get(m.id), "Every memory must have a layout index");
       const d = Math.min(1, Math.hypot(x - e.x, y - e.y) / e.R);
       const side = (Math.imul(i, 2654435761) >>> 13) & 1 ? 1 : -1;
       const z = side * h * Math.sqrt(Math.max(0, 1 - d * d)) * (0.45 + 0.55 * ((i * PHI) % 1));
