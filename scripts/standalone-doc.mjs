@@ -32,9 +32,7 @@ const args = process.argv.slice(2);
 const [page, out, cover, footerArt] = args;
 
 if (page === undefined || out === undefined) {
-  process.stderr.write(
-    "usage: standalone-doc.mjs <rendered.html> <out.html> [cover.jpg] [footer.jpg]\n",
-  );
+  process.stderr.write("usage: standalone-doc.mjs <rendered.html> <out.html> [cover.jpg] [footer.jpg]\n");
   process.exit(1);
 }
 
@@ -44,9 +42,7 @@ const read = (name) => readFileSync(path.join(dir, name), "utf8");
 let html = readFileSync(page, "utf8");
 
 for (const css of [...html.matchAll(/<link[^>]+href="([^"]+\.css)"[^>]*>/g)].map((m) => m[1])) {
-  html = html.replace(new RegExp(`<link[^>]+href="${escapeRe(css)}"[^>]*>`), () =>
-    `<style>\n${read(css)}\n</style>`,
-  );
+  html = html.replace(new RegExp(`<link[^>]+href="${escapeRe(css)}"[^>]*>`), () => `<style>\n${read(css)}\n</style>`);
 }
 
 for (const js of [...html.matchAll(/<script[^>]+src="([^"]+\.js)"[^>]*><\/script>/g)].map((m) => m[1])) {
@@ -284,7 +280,7 @@ if (cover !== undefined) {
         `${readFileSync(footerArt).toString("base64")}" ` +
         `style="height:clamp(150px,24vh,280px);object-fit:cover;object-position:center 50%;` +
         `margin-top:4rem;margin-bottom:0">`;
-  html = html.replace(/<\/body>/, closing + "\n</body>");
+  html = html.replace(/<\/body>/, `${closing}\n</body>`);
 }
 
 writeFileSync(out, html, "utf8");

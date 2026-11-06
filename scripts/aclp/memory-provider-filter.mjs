@@ -35,7 +35,8 @@ function nativeConfigs(payload, env) {
   // Cursor collects all matching sources; project hooks do not override user
   // hooks. Raw workspace roots, not inherited project env, select project scope.
   return [join(env.HOME, ".cursor", "hooks.json"), ...new Set(roots.map((root) => join(root, ".cursor", "hooks.json")))]
-    .map(json).filter((config) => active(config) && config.version === 1);
+    .map(json)
+    .filter((config) => active(config) && config.version === 1);
 }
 
 function unquote(encoded) {
@@ -70,8 +71,12 @@ function installed(configs, event) {
     const handlers = config.hooks?.[event];
     if (!Array.isArray(handlers)) continue;
     for (const handler of handlers) {
-      if (!active(handler) || (handler.type && handler.type !== "command") ||
-          (handler.matcher && handler.matcher !== "*")) continue;
+      if (
+        !active(handler) ||
+        (handler.type && handler.type !== "command") ||
+        (handler.matcher && handler.matcher !== "*")
+      )
+        continue;
       if (nativeCommand(handler.command, event)) return true;
     }
   }
@@ -80,9 +85,14 @@ function installed(configs, event) {
 
 function owned(entry) {
   const transport = entry.manifest?.transport;
-  return entry.manifest?.server?.id === "memory" && transport?.type === "stdio" &&
-    absolute(transport.command) && transport.args?.length === 2 &&
-    transport.args[0] === "aclp" && transport.args[1] === "serve";
+  return (
+    entry.manifest?.server?.id === "memory" &&
+    transport?.type === "stdio" &&
+    absolute(transport.command) &&
+    transport.args?.length === 2 &&
+    transport.args[0] === "aclp" &&
+    transport.args[1] === "serve"
+  );
 }
 
 export function filterNativeProviders(entries, harness, payload, env = process.env) {

@@ -4,11 +4,7 @@
     "description": "Record one conversation turn. Buffering and extraction are server-side.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "sessionKey",
-        "role",
-        "content"
-      ],
+      "required": ["sessionKey", "role", "content"],
       "additionalProperties": false,
       "properties": {
         "namespace": {
@@ -21,10 +17,7 @@
         },
         "role": {
           "type": "string",
-          "enum": [
-            "user",
-            "assistant"
-          ]
+          "enum": ["user", "assistant"]
         },
         "content": {
           "type": "string",
@@ -36,12 +29,7 @@
         },
         "harnessEvent": {
           "type": "string",
-          "enum": [
-            "context.resolve",
-            "message.received",
-            "tool.completed",
-            "session.ended"
-          ],
+          "enum": ["context.resolve", "message.received", "tool.completed", "session.ended"],
           "description": "the harness lifecycle event behind this call; a no-op when the agent's observeEvents leave it out"
         }
       }
@@ -52,9 +40,7 @@
     "description": "Explain why a recall returned what it did: which ceiling bound the result and how the candidate scores were distributed. Mode 'sweep' compares parameter sets against one prompt; mode 'probe' scores them across the configured prompt set and returns a jobId to poll with recall_probe_status. Both require the generic admin capability. Returns measurements, and identifiers only for what the winning parameters selected. Use it to debug a recall; retrieve with recall_run, and use memory_search for an explicit lookup.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "prompt"
-      ],
+      "required": ["prompt"],
       "additionalProperties": false,
       "properties": {
         "prompt": {
@@ -63,11 +49,7 @@
         },
         "mode": {
           "type": "string",
-          "enum": [
-            "explain",
-            "sweep",
-            "probe"
-          ]
+          "enum": ["explain", "sweep", "probe"]
         },
         "namespace": {
           "type": "string",
@@ -88,9 +70,7 @@
     "description": "Progress of a probe run started by recall_diagnose in probe mode.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "jobId"
-      ],
+      "required": ["jobId"],
       "additionalProperties": false,
       "properties": {
         "jobId": {
@@ -105,10 +85,7 @@
     "description": "Import a document as memories. Chunking and extraction are server-side. Re-importing the same slug retires claims the new version no longer makes. Returns a jobId; poll document_import_status.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "slug",
-        "text"
-      ],
+      "required": ["slug", "text"],
       "additionalProperties": false,
       "properties": {
         "namespace": {
@@ -139,9 +116,7 @@
     "description": "Progress of an import started by document_import.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "jobId"
-      ],
+      "required": ["jobId"],
       "additionalProperties": false,
       "properties": {
         "jobId": {
@@ -156,10 +131,7 @@
     "description": "Store one memory directly, bypassing extraction. subject names who asserted it: user, agent, or world.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "content",
-        "category"
-      ],
+      "required": ["content", "category"],
       "additionalProperties": false,
       "properties": {
         "namespace": {
@@ -194,9 +166,7 @@
     "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; memory_search covers explicit lookups and recall_diagnose explains a recall.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "prompt"
-      ],
+      "required": ["prompt"],
       "additionalProperties": false,
       "properties": {
         "prompt": {
@@ -227,12 +197,7 @@
         },
         "harnessEvent": {
           "type": "string",
-          "enum": [
-            "context.resolve",
-            "message.received",
-            "tool.completed",
-            "session.ended"
-          ],
+          "enum": ["context.resolve", "message.received", "tool.completed", "session.ended"],
           "description": "the harness lifecycle event behind this call; a no-op when the agent's observeEvents leave it out"
         }
       }
@@ -243,10 +208,7 @@
     "description": "Record whether a recall_run's context helped, per memory it returned: used, irrelevant or wrong. Advisory only — it never changes ranking, corrections or forgetting. Ids outside the caller's read context are ignored; memoryIds holds at most 50 ids and writes are rate-bounded.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "memoryIds",
-        "verdict"
-      ],
+      "required": ["memoryIds", "verdict"],
       "additionalProperties": false,
       "properties": {
         "memoryIds": {
@@ -260,11 +222,7 @@
         },
         "verdict": {
           "type": "string",
-          "enum": [
-            "used",
-            "irrelevant",
-            "wrong"
-          ],
+          "enum": ["used", "irrelevant", "wrong"],
           "description": "how the recalled memories bore on the answer"
         },
         "sessionKey": {
@@ -279,9 +237,7 @@
     "description": "Return a page of ranked memory matches. Pass nextCursor with the same query to continue; cursors expire after 10 minutes. Each result carries id and content; verbose adds the record's category, subject, threadId, entityRef, namespace, timestamps, source, tags, importance, recurrence and provenance sources (their quoted text only where retained-text access permits). entityRef, category, subject, threadId, since and until narrow the result set. Filters select within the recalled candidate window (at most 100 rows) and never widen it, so a match ranked below it stays out of reach whatever the filters say. Results are ranked by relevance; sort=recent orders by observation time, newest first. Use for explicit lookups; recall_run packs context for a prompt.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "text"
-      ],
+      "required": ["text"],
       "additionalProperties": false,
       "properties": {
         "text": {
@@ -331,10 +287,7 @@
         },
         "sort": {
           "type": "string",
-          "enum": [
-            "relevance",
-            "recent"
-          ],
+          "enum": ["relevance", "recent"],
           "description": "relevance (default) keeps ranked order; recent orders newest first"
         }
       }
@@ -372,9 +325,7 @@
     "description": "Fetch one memory by id.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "id"
-      ],
+      "required": ["id"],
       "additionalProperties": false,
       "properties": {
         "namespace": {
@@ -393,9 +344,7 @@
     "description": "Fetch several memories by id in one call. Ids that are missing or outside the caller's scope are listed separately.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "ids"
-      ],
+      "required": ["ids"],
       "additionalProperties": false,
       "properties": {
         "namespace": {
@@ -419,9 +368,7 @@
     "description": "Mark one memory forgotten. Reversible only by an operator.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "id"
-      ],
+      "required": ["id"],
       "additionalProperties": false,
       "properties": {
         "namespace": {
@@ -476,12 +423,7 @@
         },
         "stage": {
           "type": "string",
-          "enum": [
-            "observed",
-            "buffer",
-            "extraction",
-            "persist"
-          ]
+          "enum": ["observed", "buffer", "extraction", "persist"]
         },
         "reason": {
           "type": "string",
@@ -535,23 +477,12 @@
     "description": "Count memories grouped by category, entityRef, source, tag, subject, threadId, UTC day or ISO week over the caller's read scope. total counts matching memories; groups come back largest first, capped at 100.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "groupBy"
-      ],
+      "required": ["groupBy"],
       "additionalProperties": false,
       "properties": {
         "groupBy": {
           "type": "string",
-          "enum": [
-            "category",
-            "entityRef",
-            "source",
-            "tag",
-            "subject",
-            "threadId",
-            "day",
-            "week"
-          ]
+          "enum": ["category", "entityRef", "source", "tag", "subject", "threadId", "day", "week"]
         },
         "namespace": {
           "type": "string",

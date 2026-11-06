@@ -2,19 +2,19 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { after, afterEach, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
+  type AgentEndEvent,
   config,
+  type HookCtx,
   hash,
   incognito,
   lastUserText,
-  register,
-  type AgentEndEvent,
-  type HookCtx,
   type PluginApi,
   type PromptEvent,
+  register,
   type SessionEndEvent,
 } from "./index.ts";
 
@@ -31,7 +31,11 @@ interface Rec {
     readonly input: { readonly currentTask?: string };
     readonly scope: { readonly kind: string; readonly id: string };
   };
-  readonly event?: { readonly type: string; readonly eventId: string; readonly data: { readonly messageText?: string } };
+  readonly event?: {
+    readonly type: string;
+    readonly eventId: string;
+    readonly data: { readonly messageText?: string };
+  };
   readonly receipt?: { readonly outcome: string };
 }
 
@@ -153,7 +157,14 @@ test("before_prompt_build resolves once and returns prependContext; agent_end th
   const res = await p.prompt({ prompt: "history...\nhow do we deploy?", currentUserMessage: "how do we deploy?" }, ctx);
   assert.deepEqual(res, { prependContext: "<memory-context>\ndeploy with make ship\n</memory-context>" });
   await p.end(
-    { runId: "r1", success: true, messages: [{ role: "user", content: "how do we deploy?" }, { role: "assistant", content: "ok" }] },
+    {
+      runId: "r1",
+      success: true,
+      messages: [
+        { role: "user", content: "how do we deploy?" },
+        { role: "assistant", content: "ok" },
+      ],
+    },
     ctx,
   );
   await p.prompt({ prompt: "next" }, ctx);
@@ -162,7 +173,10 @@ test("before_prompt_build resolves once and returns prependContext; agent_end th
   const starts = recs.filter((r) => r.kind === "start");
   assert.equal(starts.length, 1);
   assert.deepEqual(starts[0]?.argv, ["aclp", "serve"]);
-  assert.deepEqual(starts[0]?.env?.filter((k) => !k.startsWith("__CF")), ["HOME", "PATH"]);
+  assert.deepEqual(
+    starts[0]?.env?.filter((k) => !k.startsWith("__CF")),
+    ["HOME", "PATH"],
+  );
   const resolves = recs.filter((r) => r.kind === "resolve").map((r) => r.request);
   assert.equal(resolves.length, 2);
   assert.equal(resolves[0]?.input.currentTask, "how do we deploy?");

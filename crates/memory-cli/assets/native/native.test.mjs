@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-
-import { humanSubmission, withoutOwnedMemory } from "./omp.mjs";
 import { currentUser, insertMemory } from "./cline-cli.mjs";
+import { humanSubmission, withoutOwnedMemory } from "./omp.mjs";
 import { memoryContext, projectToolInput, textContent } from "./process.mjs";
 
 const user = (content, timestamp = 1, extra = {}) => ({
-  role: "user", attribution: "user", content, timestamp, ...extra,
+  role: "user",
+  attribution: "user",
+  content,
+  timestamp,
+  ...extra,
 });
 
 // Only the explicit human text is observable, not other modalities or origins.
@@ -23,10 +26,10 @@ test("OMP excludes synthetic, agent-attributed and unattributed user messages", 
 });
 
 test("OMP never falls back to an old request when the latest human lacks submission identity", () => {
-  assert.equal(humanSubmission([
-    user("Earlier request", 1),
-    { role: "user", attribution: "user", content: "Current request" },
-  ]), undefined);
+  assert.equal(
+    humanSubmission([user("Earlier request", 1), { role: "user", attribution: "user", content: "Current request" }]),
+    undefined,
+  );
 });
 
 test("OMP hidden agent companions cannot become the current human prompt", () => {
@@ -65,13 +68,21 @@ test("OMP keys identical text as distinct actual submissions", () => {
 
 test("safe mutation projection cannot retain tool code, commands, output or opaque metadata", () => {
   const dangerous = {
-    path: "src/main.rs", file_path: "src/lib.rs", filePath: "Cargo.toml",
-    content: "PRIVATE_SOURCE", diff: "PRIVATE_DIFF", patch: "PRIVATE_PATCH",
-    command: "TOKEN=PRIVATE_COMMAND deploy", output: "PRIVATE_OUTPUT",
-    tool_response: "PRIVATE_RESPONSE", metadata: { path: "PRIVATE_NESTED_PATH" },
+    path: "src/main.rs",
+    file_path: "src/lib.rs",
+    filePath: "Cargo.toml",
+    content: "PRIVATE_SOURCE",
+    diff: "PRIVATE_DIFF",
+    patch: "PRIVATE_PATCH",
+    command: "TOKEN=PRIVATE_COMMAND deploy",
+    output: "PRIVATE_OUTPUT",
+    tool_response: "PRIVATE_RESPONSE",
+    metadata: { path: "PRIVATE_NESTED_PATH" },
   };
   assert.deepEqual(projectToolInput("write", dangerous), {
-    path: "src/main.rs", file_path: "src/lib.rs", filePath: "Cargo.toml",
+    path: "src/main.rs",
+    file_path: "src/lib.rs",
+    filePath: "Cargo.toml",
   });
   for (const tool of ["bash", "shell", "read", "search", "unknown", ""]) {
     assert.equal(projectToolInput(tool, dangerous), undefined, tool);
@@ -119,8 +130,11 @@ test("Cline recalled facts precede the current request without disturbing earlie
   ];
   const original = structuredClone(messages);
   const memory = {
-    id: "memory", role: "user", content: [{ type: "text", text: memoryContext("Old preference") }],
-    createdAt: 0, metadata: { memory: true },
+    id: "memory",
+    role: "user",
+    content: [{ type: "text", text: memoryContext("Old preference") }],
+    createdAt: 0,
+    metadata: { memory: true },
   };
   const inserted = insertMemory(messages, memory, "current");
   assert.deepEqual(inserted, [messages[0], messages[1], memory, messages[2]]);
@@ -129,9 +143,7 @@ test("Cline recalled facts precede the current request without disturbing earlie
 });
 
 test("Cline does not attach recalled facts when the owning user request disappeared", () => {
-  const messages = [
-    { id: "other-branch", role: "user", content: [{ type: "text", text: "Different branch" }] },
-  ];
+  const messages = [{ id: "other-branch", role: "user", content: [{ type: "text", text: "Different branch" }] }];
   const original = structuredClone(messages);
   assert.equal(insertMemory(messages, { id: "memory", role: "user", content: [] }, "old-branch"), undefined);
   assert.deepEqual(messages, original);
@@ -139,20 +151,28 @@ test("Cline does not attach recalled facts when the owning user request disappea
 
 test("Cline generated user-role reminders and hook context cannot replace genuine input", () => {
   const genuine = {
-    id: "human", role: "user", content: [{ type: "text", text: "Actual human instructions" }],
+    id: "human",
+    role: "user",
+    content: [{ type: "text", text: "Actual human instructions" }],
     createdAt: 1,
   };
   const generated = [
     {
-      id: "reminder", role: "user", content: [{ type: "text", text: "PRIVATE_REMINDER" }],
+      id: "reminder",
+      role: "user",
+      content: [{ type: "text", text: "PRIVATE_REMINDER" }],
       metadata: { userRunSpan: 0 },
     },
     {
-      id: "hook-context", role: "user", content: [{ type: "text", text: "PRIVATE_HOOK_CONTEXT" }],
+      id: "hook-context",
+      role: "user",
+      content: [{ type: "text", text: "PRIVATE_HOOK_CONTEXT" }],
       metadata: { displayRole: "system" },
     },
     {
-      id: "memory", role: "user", content: [{ type: "text", text: "PRIVATE_RECALLED_MEMORY" }],
+      id: "memory",
+      role: "user",
+      content: [{ type: "text", text: "PRIVATE_RECALLED_MEMORY" }],
       metadata: { source: "memory" },
     },
   ];
@@ -165,10 +185,14 @@ test("Cline generated user-role reminders and hook context cannot replace genuin
 
 test("Cline selects current human text after older requests and generated companions", () => {
   const old = {
-    id: "old", role: "user", content: [{ type: "text", text: "Earlier human input" }],
+    id: "old",
+    role: "user",
+    content: [{ type: "text", text: "Earlier human input" }],
   };
   const genuine = {
-    id: "current", role: "user", content: [
+    id: "current",
+    role: "user",
+    content: [
       { type: "text", text: "Current human instructions" },
       { type: "image", data: "PRIVATE_IMAGE", text: "PRIVATE_IMAGE_ALT" },
       { type: "reasoning", text: "PRIVATE_REASONING" },
@@ -179,7 +203,12 @@ test("Cline selects current human text after older requests and generated compan
     old,
     { id: "assistant", role: "assistant", content: [{ type: "text", text: "PRIVATE_ASSISTANT" }] },
     genuine,
-    { id: "reminder", role: "user", content: [{ type: "text", text: "PRIVATE_REMINDER" }], metadata: { userRunSpan: 0 } },
+    {
+      id: "reminder",
+      role: "user",
+      content: [{ type: "text", text: "PRIVATE_REMINDER" }],
+      metadata: { userRunSpan: 0 },
+    },
   ]);
   assert.equal(selected, genuine);
   assert.equal(textContent(selected.content), "Current human instructions");
@@ -187,7 +216,9 @@ test("Cline selects current human text after older requests and generated compan
 
 test("Cline image-only current input cannot fall back to an earlier human request", () => {
   const image = {
-    id: "current-image", role: "user", content: [{ type: "image", data: "PRIVATE_IMAGE" }],
+    id: "current-image",
+    role: "user",
+    content: [{ type: "image", data: "PRIVATE_IMAGE" }],
   };
   const selected = currentUser([
     { id: "old", role: "user", content: [{ type: "text", text: "Do not recapture this old request" }] },
@@ -200,12 +231,15 @@ test("Cline image-only current input cannot fall back to an earlier human reques
 test("OMP recalled-context cleanup is scoped to exact synthetic agent ownership", () => {
   const marker = "memory-owner-a";
   const owned = {
-    role: "user", attribution: "agent", synthetic: true,
+    role: "user",
+    attribution: "agent",
+    synthetic: true,
     content: `${marker}\nHistorical memory from this factory`,
   };
   const human = user(`${marker}\nHuman text must not be removed`, 1);
   const anotherOwner = {
-    ...owned, content: "memory-owner-b\nMemory from another factory",
+    ...owned,
+    content: "memory-owner-b\nMemory from another factory",
   };
   const nonSynthetic = { ...owned, synthetic: false };
   const noSyntheticClaim = { ...owned };
@@ -229,8 +263,11 @@ test("OMP recalled-context cleanup is scoped to exact synthetic agent ownership"
 test("OMP repeated enrichment cannot accumulate its own recalled context", () => {
   const marker = "memory-owner-a";
   const human = user("Current user instructions", 1);
-  const memory = text => ({
-    role: "user", attribution: "agent", synthetic: true, content: `${marker}\n${text}`,
+  const memory = (text) => ({
+    role: "user",
+    attribution: "agent",
+    synthetic: true,
+    content: `${marker}\n${text}`,
   });
   const first = memory("First recalled facts");
   const second = memory("Updated recalled facts");

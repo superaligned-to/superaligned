@@ -1,16 +1,16 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import {
+  type ContextClient,
+  type ContextHost,
   connectClient,
   connectProcess,
   createContextHost,
   grantsMapping,
-  manifestMapping,
-  type ContextClient,
-  type ContextHost,
   type HostEvent,
   type HostSession,
   type ModelAdapter,
+  manifestMapping,
   type Scope,
 } from "../vendor/aclp-sdk.mjs";
 

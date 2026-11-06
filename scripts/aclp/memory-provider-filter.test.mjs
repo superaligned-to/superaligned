@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -11,15 +11,31 @@ function fixture(t, host = "cursor") {
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const project = join(home, "repo");
   const settings = join(home, ".memory", "harness.json");
-  const config = host === "cursor" ? join(home, ".cursor", "hooks.json") : join(home, ".config", "devin", "config.json");
+  const config =
+    host === "cursor" ? join(home, ".cursor", "hooks.json") : join(home, ".config", "devin", "config.json");
   function save(path, value) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify(value));
   }
   mkdirSync(join(project, ".git"), { recursive: true });
-  const env = { HOME: home, ...(host === "cursor" ? { CURSOR_VERSION: "2.0.0", CURSOR_PROJECT_DIR: project } : { DEVIN_PROJECT_DIR: project }) };
-  const payload = { session_id: "session", hook_event_name: "UserPromptSubmit", prompt: "private current text", cwd: project,
-    ...(host === "cursor" ? { cursor_version: "2.0.0", conversation_id: "conversation", generation_id: "generation", workspace_roots: [project] } : {}) };
+  const env = {
+    HOME: home,
+    ...(host === "cursor" ? { CURSOR_VERSION: "2.0.0", CURSOR_PROJECT_DIR: project } : { DEVIN_PROJECT_DIR: project }),
+  };
+  const payload = {
+    session_id: "session",
+    hook_event_name: "UserPromptSubmit",
+    prompt: "private current text",
+    cwd: project,
+    ...(host === "cursor"
+      ? {
+          cursor_version: "2.0.0",
+          conversation_id: "conversation",
+          generation_id: "generation",
+          workspace_roots: [project],
+        }
+      : {}),
+  };
   const event = host === "cursor" ? "beforeSubmitPrompt" : "UserPromptSubmit";
   const id = host === "cursor" ? host : "devin-cli";
   function install({ selected = settings, bin = process.execPath, enabled = true, matcher, timeoutMs = 9850 } = {}) {
@@ -30,11 +46,24 @@ function fixture(t, host = "cursor") {
     return handler;
   }
   const entry = {
-    id: "memory", installationId: "owned-install", order: 2,
-    manifest: { server: { id: "memory", name: "Memory" }, transport: { type: "stdio", command: process.execPath, args: ["aclp", "serve"] } },
-    env: {}, scope: { kind: "project", id: "work" }, grants: { events: ["message.received"], inputFields: ["message_text"] },
+    id: "memory",
+    installationId: "owned-install",
+    order: 2,
+    manifest: {
+      server: { id: "memory", name: "Memory" },
+      transport: { type: "stdio", command: process.execPath, args: ["aclp", "serve"] },
+    },
+    env: {},
+    scope: { kind: "project", id: "work" },
+    grants: { events: ["message.received"], inputFields: ["message_text"] },
   };
-  const foreign = { ...entry, id: "foreign", order: 1, env: { FOREIGN_SECRET: "not-logged" }, manifest: { ...entry.manifest, server: { id: "foreign", name: "Other" } } };
+  const foreign = {
+    ...entry,
+    id: "foreign",
+    order: 1,
+    env: { FOREIGN_SECRET: "not-logged" },
+    manifest: { ...entry.manifest, server: { id: "foreign", name: "Other" } },
+  };
   const registry = join(home, "registry.json");
   const run = (entries = [foreign, entry], harness = "claude-code") => {
     save(registry, { version: 1, servers: entries });
@@ -82,7 +111,13 @@ for (const host of ["cursor"]) {
     const f = fixture(t, host);
     const handler = f.install();
     handler.command = handler.command.replace(` --settings-file ${quote(f.settings)}`, "");
-    f.save(f.config, { version: 1, hooks: { [host === "cursor" ? "beforeSubmitPrompt" : "UserPromptSubmit"]: host === "cursor" ? [handler] : [{ hooks: [handler] }] } });
+    f.save(f.config, {
+      version: 1,
+      hooks: {
+        [host === "cursor" ? "beforeSubmitPrompt" : "UserPromptSubmit"]:
+          host === "cursor" ? [handler] : [{ hooks: [handler] }],
+      },
+    });
     assert.equal(f.run().length, 2);
   });
 }
@@ -117,7 +152,10 @@ test("ownership requires server identity and known Memory transport", (t) => {
 
 test("marker text and nonmatching native handler do not suppress any provider", (t) => {
   const f = fixture(t);
-  f.save(f.config, { version: 1, hooks: { beforeSubmitPrompt: [{ command: "echo 'memory hook cursor beforeSubmitPrompt' # memory-native:cursor" }] } });
+  f.save(f.config, {
+    version: 1,
+    hooks: { beforeSubmitPrompt: [{ command: "echo 'memory hook cursor beforeSubmitPrompt' # memory-native:cursor" }] },
+  });
   assert.equal(f.run().length, 2);
   f.install({ matcher: "DoesNotMatch" });
   assert.equal(f.run().length, 2);
@@ -126,7 +164,10 @@ test("marker text and nonmatching native handler do not suppress any provider", 
 test("Cursor sources collect rather than override user native hooks", (t) => {
   const f = fixture(t);
   f.install();
-  f.save(join(f.project, ".cursor", "hooks.json"), { version: 1, hooks: { beforeSubmitPrompt: [{ command: "/usr/bin/true" }] } });
+  f.save(join(f.project, ".cursor", "hooks.json"), {
+    version: 1,
+    hooks: { beforeSubmitPrompt: [{ command: "/usr/bin/true" }] },
+  });
   assert.deepEqual(f.run(), [f.foreign]);
 });
 
@@ -197,7 +238,10 @@ for (const timeoutMs of [0, 30001, -1, 1.5, "NaN", "1e3", "Infinity", "8 --timeo
 test("extra arguments after the selected profile do not establish native installation evidence", (t) => {
   const f = fixture(t);
   const handler = f.install();
-  handler.command = handler.command.replace(" # memory-native:cursor", ` --settings-file ${quote(join(f.home, "extra.json"))} # memory-native:cursor`);
+  handler.command = handler.command.replace(
+    " # memory-native:cursor",
+    ` --settings-file ${quote(join(f.home, "extra.json"))} # memory-native:cursor`,
+  );
   f.save(f.config, { version: 1, hooks: { beforeSubmitPrompt: [handler] } });
   assert.equal(f.run().length, 2);
 });

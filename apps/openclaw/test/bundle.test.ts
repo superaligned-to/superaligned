@@ -13,14 +13,21 @@ test("the embedded plugin is a fresh build of src/index.ts", async () => {
   const { output } = await b.generate(out);
   await b.close();
   assert.equal(output.length, 1);
-  assert.equal(output[0]?.code, readFileSync(asset, "utf8"), "run: pnpm --filter @superaligned-to/memory-openclaw build");
+  assert.equal(
+    output[0]?.code,
+    readFileSync(asset, "utf8"),
+    "run: pnpm --filter @superaligned-to/memory-openclaw build",
+  );
 });
 
 test("the embedded plugin imports only node: builtins", () => {
   const src = readFileSync(asset, "utf8");
   const specs = [...src.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"/gmu)].map((m) => m[1]);
   assert.ok(specs.length > 0);
-  assert.deepEqual(specs.filter((s) => !s?.startsWith("node:")), []);
+  assert.deepEqual(
+    specs.filter((s) => !s?.startsWith("node:")),
+    [],
+  );
   assert.doesNotMatch(src, /\bimport\(\s*["'](?!node:)/u);
   assert.doesNotMatch(src, /\brequire\(/u);
 });

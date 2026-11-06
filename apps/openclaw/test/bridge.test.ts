@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { register, type HookCtx, type PluginApi, type PromptEvent } from "../src/index.ts";
+import { type HookCtx, type PluginApi, type PromptEvent, register } from "../src/index.ts";
 
 const bin = process.env.MEMORY_BIN ?? fileURLToPath(new URL("../../../target/debug/memory", import.meta.url));
 
@@ -27,10 +27,14 @@ function body(req: IncomingMessage): Promise<string> {
 
 function reply(res: ServerResponse, val: unknown): void {
   res.writeHead(200, { "content-type": "application/json" });
-  res.end(JSON.stringify({ jsonrpc: "2.0", id: "aclp", result: { content: [{ type: "text", text: JSON.stringify(val) }] } }));
+  res.end(
+    JSON.stringify({ jsonrpc: "2.0", id: "aclp", result: { content: [{ type: "text", text: JSON.stringify(val) }] } }),
+  );
 }
 
-test("a real memory aclp serve answers before_prompt_build through a stub memory", { skip: !existsSync(bin) && `no memory binary at ${bin}` }, async () => {
+test("a real memory aclp serve answers before_prompt_build through a stub memory", {
+  skip: !existsSync(bin) && `no memory binary at ${bin}`,
+}, async () => {
   const calls: Call[] = [];
   const stub = createServer(async (req, res) => {
     if (req.method !== "POST" || req.url !== "/mcp") {
@@ -40,7 +44,8 @@ test("a real memory aclp serve answers before_prompt_build through a stub memory
     const rpc = JSON.parse(await body(req)) as { params: { name: string; arguments: Record<string, unknown> } };
     calls.push({ name: rpc.params.name, args: rpc.params.arguments });
     if (rpc.params.name === "recall_run") return reply(res, { includedMemories: [{ id: "m1" }] });
-    if (rpc.params.name === "memory_get_many") return reply(res, { memories: [{ id: "m1", content: "deploy with make ship" }] });
+    if (rpc.params.name === "memory_get_many")
+      return reply(res, { memories: [{ id: "m1", content: "deploy with make ship" }] });
     return reply(res, { ok: true });
   });
   await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
@@ -72,7 +77,11 @@ test("a real memory aclp serve answers before_prompt_build through a stub memory
     await svc?.start();
     const prompt = hooks.get("before_prompt_build") as (e: PromptEvent, c: HookCtx) => Promise<unknown>;
     const res = await prompt({ prompt: "how do we deploy?" }, { sessionKey: "agent:main:main", sessionId: "s1" });
-    assert.deepEqual(res, { prependContext: "<memory-context>\ndeploy with make ship\n</memory-context>" }, warns.join("\n"));
+    assert.deepEqual(
+      res,
+      { prependContext: "<memory-context>\ndeploy with make ship\n</memory-context>" },
+      warns.join("\n"),
+    );
     const recall = calls.find((c) => c.name === "recall_run");
     assert.equal(recall?.args.prompt, "how do we deploy?");
     assert.equal(recall?.args.namespace, "team");
