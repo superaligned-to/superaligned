@@ -13,16 +13,12 @@ __pycache__/
 # (KTD-3, GEN-EP-001) so it is not ignored here.
 target/
 
-# Never commit a live config, a token store, a corpus, or a key.
+# Never commit a live config, a corpus, or a key.
 .env
 .env.*
 !.env.example
 # The current config name, written by `memory init`.
 memory.json
-# Keep pre-rename credential files out of history during upgrades too.
-nevermem.json
-tokens.json
-*.tokens.json
 data/
 # ... except the UI's data layer, which is source: the pattern above is for a
 # runtime store, and it would otherwise swallow apps/ui/src/data/ wholesale.
