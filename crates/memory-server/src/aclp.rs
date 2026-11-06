@@ -1,0 +1,446 @@
+use std::convert::Infallible;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use aclp::events::{
+    ContentBlock, InputSubmittedParams, SessionEndedParams, ToolCompletion, ToolFinishedParams,
+};
+use aclp::{CallbackError, Callbacks, ResultSchema, Server, ServerOptions};
+use memory_core::access::{AccessContext, Capabilities};
+use memory_core::js_json::JsonValue;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+
+use crate::log;
+use crate::seam::{Backend, McpCall};
+
+/// The `input.submitted` result contract, shared with every ACLP client memory installs.
+pub const CONTEXT_SCHEMA: &str = r#"{"type":"object","properties":{"context":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","minLength":1},"content":{"type":"string"}},"required":["id","content"],"additionalProperties":false}}},"required":["context"],"additionalProperties":false}"#;
+
+const MAX_ITEMS: usize = 8;
+
+const MAX_BYTES: usize = 8192;
+
+const QUEUE: usize = 256;
+
+const DRAIN: Duration = Duration::from_secs(4);
+
+// Observe-policy names predate this transport; persisted `observeEvents`
+// settings still use them, so recall and capture keep their labels.
+const RECALL_EVENT: &str = "context.resolve";
+
+const MUTATING: [&str; 10] = [
+    "Write",
+    "Edit",
+    "MultiEdit",
+    "Bash",
+    "apply_patch",
+    "exec_command",
+    "edit",
+    "patch",
+    "write",
+    "shell",
+];
+
+const SUMMARY_KEYS: [&str; 6] = [
+    "file_path",
+    "filePath",
+    "path",
+    "command",
+    "description",
+    "pattern",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextItem {
+    pub id: String,
+    pub content: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextReply {
+    pub context: Vec<ContextItem>,
+}
+
+/// Compiles [`CONTEXT_SCHEMA`].
+///
+/// # Errors
+///
+/// Only if the constant stops being a valid Draft-07 schema, which the tests rule out.
+pub fn context_schema() -> Result<ResultSchema<ContextReply>, String> {
+    let schema = serde_json::from_str(CONTEXT_SCHEMA).map_err(|e| e.to_string())?;
+
+    ResultSchema::new(schema).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Job {
+    session: String,
+    role: &'static str,
+    content: String,
+    event: &'static str,
+    flush: bool,
+}
+
+struct Ctx {
+    backend: Arc<dyn Backend>,
+    read_namespaces: Vec<String>,
+    write_namespace: String,
+}
+
+struct Hooks {
+    ctx: Arc<Ctx>,
+    jobs: mpsc::Sender<Job>,
+}
+
+fn text(v: &str) -> JsonValue {
+    JsonValue::String(v.to_owned())
+}
+
+fn object(fields: Vec<(&str, JsonValue)>) -> JsonValue {
+    JsonValue::Object(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+}
+
+#[must_use]
+pub fn prompt(params: &InputSubmittedParams) -> String {
+    params
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn arg<'a>(args: Option<&'a Value>, key: &str) -> Option<&'a str> {
+    args?
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+#[must_use]
+pub fn summary(name: &str, args: Option<&Value>, status: Option<&str>) -> String {
+    let mut lines = vec![format!("tool: {name}")];
+
+    for k in SUMMARY_KEYS {
+        if let Some(v) = arg(args, k) {
+            lines.push(format!("{k}: {v}"));
+        } else if matches!(k, "path" | "file_path" | "filePath")
+            && let Some(paths) = args.and_then(|a| a.get(k)).and_then(Value::as_array)
+        {
+            let named = paths.iter().take(32).filter_map(Value::as_str);
+
+            for path in named.filter(|p| !p.is_empty()) {
+                lines.push(format!("{k}: {path}"));
+            }
+        }
+    }
+
+    if let Some(s) = status {
+        lines.push(format!("status: {s}"));
+    }
+
+    lines.join("\n")
+}
+
+/// The capture a tool observation queues, if the tool ran and can change the workspace.
+#[must_use]
+pub fn tool_job(params: &ToolFinishedParams) -> Option<Job> {
+    let name = params.call.name.as_str();
+
+    if !MUTATING.contains(&name) {
+        return None;
+    }
+
+    let status = match &params.outcome {
+        ToolCompletion::Succeeded { .. } => Some("success"),
+        ToolCompletion::Failed { .. } => Some("failure"),
+        ToolCompletion::Cancelled { .. } => Some("cancelled"),
+        ToolCompletion::Unknown { .. } => None,
+        ToolCompletion::Denied { .. } => return None,
+    };
+
+    Some(Job {
+        session: params.session_id.clone(),
+        role: "assistant",
+        content: summary(name, params.call.arguments.as_ref(), status),
+        event: "tool.completed",
+        flush: false,
+    })
+}
+
+#[must_use]
+pub fn build_items(
+    memories: Vec<ContextItem>,
+    max_items: usize,
+    max_bytes: usize,
+) -> Vec<ContextItem> {
+    let mut kept: Vec<ContextItem> = Vec::new();
+
+    let mut bytes = 2usize;
+
+    for item in memories.into_iter().filter(|m| !m.id.is_empty()) {
+        if kept.len() >= max_items {
+            break;
+        }
+
+        let len = serde_json::to_vec(&item).map_or(usize::MAX, |b| b.len());
+
+        let len = len.saturating_add(usize::from(!kept.is_empty()));
+
+        if bytes.saturating_add(len) > max_bytes {
+            break;
+        }
+
+        bytes += len;
+        kept.push(item);
+    }
+
+    kept
+}
+
+fn included(result: &JsonValue) -> Vec<JsonValue> {
+    let ids = result.get("includedMemories").and_then(JsonValue::as_array);
+
+    ids.into_iter()
+        .flatten()
+        .filter_map(|m| m.get("id").and_then(JsonValue::as_str).map(text))
+        .collect()
+}
+
+fn memories(result: &JsonValue) -> Vec<ContextItem> {
+    let entries = result.get("memories").and_then(JsonValue::as_array);
+
+    entries
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            Some(ContextItem {
+                id: m.get("id")?.as_str()?.to_owned(),
+                content: m.get("content")?.as_str()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+impl Ctx {
+    async fn tool(&self, name: &str, args: JsonValue) -> Result<JsonValue, String> {
+        self.backend.refresh().await.map_err(|f| f.message)?;
+
+        let access = AccessContext {
+            token_id: "local",
+            read_namespaces: &self.read_namespaces,
+            write_namespace: &self.write_namespace,
+            capabilities: Capabilities {
+                admin: true,
+                maintain: true,
+            },
+        };
+
+        let rpc = object(vec![
+            ("jsonrpc", text("2.0")),
+            ("id", text("aclp")),
+            ("method", text("tools/call")),
+            (
+                "params",
+                object(vec![("name", text(name)), ("arguments", args)]),
+            ),
+        ]);
+
+        let out = self
+            .backend
+            .mcp(&McpCall {
+                access: &access,
+                rpc: &rpc,
+            })
+            .await
+            .map_err(|f| f.message)?;
+
+        if let Some(err) = out.get("error") {
+            let msg = err.get("message").and_then(JsonValue::as_str);
+
+            return Err(format!("{name}: {}", msg.unwrap_or("failed")));
+        }
+
+        let body = out
+            .get("result")
+            .and_then(|r| r.get("content"))
+            .and_then(JsonValue::as_array)
+            .and_then(|c| c.first())
+            .and_then(|c| c.get("text"))
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| format!("{name}: empty result"))?;
+
+        JsonValue::from_json_str(body).map_err(|e| format!("{name}: {e}"))
+    }
+
+    async fn recall(&self, session: &str, prompt: &str) -> Result<Vec<ContextItem>, String> {
+        let args = object(vec![
+            ("prompt", text(prompt)),
+            ("limit", JsonValue::Number(MAX_ITEMS as f64)),
+            ("sessionKey", text(session)),
+            ("harnessEvent", text(RECALL_EVENT)),
+        ]);
+
+        let ids = included(&self.tool("recall_run", args).await?);
+
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let fetched = self
+            .tool(
+                "memory_get_many",
+                object(vec![("ids", JsonValue::Array(ids))]),
+            )
+            .await?;
+
+        Ok(build_items(memories(&fetched), MAX_ITEMS, MAX_BYTES))
+    }
+
+    async fn observe(&self, job: Job) {
+        let mut args = vec![
+            ("sessionKey", text(&job.session)),
+            ("role", text(job.role)),
+            ("content", JsonValue::String(job.content)),
+            ("harnessEvent", text(job.event)),
+        ];
+
+        if job.flush {
+            args.push(("flush", JsonValue::Bool(true)));
+        }
+
+        if let Err(err) = self.tool("turn_observe", object(args)).await {
+            log::warn(&format!("aclp: turn_observe: {err}"), &[]);
+        }
+    }
+}
+
+impl Hooks {
+    fn enqueue(&self, job: Job) {
+        if self.jobs.try_send(job).is_err() {
+            log::warn("aclp: capture queue full; dropped", &[]);
+        }
+    }
+
+    fn capture_prompt(&self, params: &InputSubmittedParams, prompt: &str) {
+        if prompt.is_empty() {
+            return;
+        }
+
+        self.enqueue(Job {
+            session: params.session_id.clone(),
+            role: "user",
+            content: prompt.to_owned(),
+            event: "message.received",
+            flush: false,
+        });
+    }
+}
+
+fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbacks {
+    let input = Arc::clone(hooks);
+
+    let tool = Arc::clone(hooks);
+
+    let end = Arc::clone(hooks);
+
+    Callbacks::new()
+        .request(schema, move |params: InputSubmittedParams| {
+            let hooks = Arc::clone(&input);
+
+            async move {
+                let prompt = prompt(&params);
+
+                hooks.capture_prompt(&params, &prompt);
+
+                if memory_core::recall::gated(&prompt) {
+                    return Ok(ContextReply::default());
+                }
+
+                let context = hooks.ctx.recall(&params.session_id, &prompt).await?;
+
+                Ok::<_, String>(ContextReply { context })
+            }
+        })
+        .notification(move |params: ToolFinishedParams| {
+            if let Some(job) = tool_job(&params) {
+                tool.enqueue(job);
+            }
+
+            async { Ok::<_, Infallible>(()) }
+        })
+        .notification(move |params: SessionEndedParams| {
+            end.enqueue(Job {
+                session: params.session_id,
+                role: "assistant",
+                content: String::new(),
+                event: "session.ended",
+                flush: true,
+            });
+
+            async { Ok::<_, Infallible>(()) }
+        })
+}
+
+/// Serves ACLP callbacks on `listener` until `shutdown`, then drains queued captures.
+///
+/// A prompt sent as a request is captured and answered with recalled context; sent as a
+/// notification it is only captured. Recall and capture run through the in-process MCP
+/// tools, so namespace scoping and `observeEvents` policy match the `/mcp` surface.
+pub async fn serve(
+    listener: TcpListener,
+    backend: Arc<dyn Backend>,
+    read_namespaces: Vec<String>,
+    write_namespace: String,
+    shutdown: impl Future<Output = ()>,
+) {
+    let (jobs, mut rx) = mpsc::channel(QUEUE);
+
+    let ctx = Arc::new(Ctx {
+        backend,
+        read_namespaces,
+        write_namespace,
+    });
+
+    let worker = Arc::clone(&ctx);
+
+    let mut forward = tokio::spawn(async move {
+        while let Some(job) = rx.recv().await {
+            worker.observe(job).await;
+        }
+    });
+
+    let opts = ServerOptions::new().on_error(|err: &CallbackError| {
+        log::warn(&format!("aclp: {err}"), &[]);
+    });
+
+    let schema = match context_schema() {
+        Ok(schema) => schema,
+        Err(err) => {
+            log::warn(&format!("aclp: server not started: {err}"), &[]);
+            return;
+        }
+    };
+
+    let callbacks = callbacks(&Arc::new(Hooks { ctx, jobs }), &schema);
+
+    match Server::new(callbacks, opts) {
+        Ok(server) => server.serve(listener, shutdown).await,
+        Err(err) => log::warn(&format!("aclp: server not started: {err}"), &[]),
+    }
+
+    if tokio::time::timeout(DRAIN, &mut forward).await.is_err() {
+        forward.abort();
+        log::warn("aclp: capture drain deadline elapsed", &[]);
+    }
+}
+
+#[cfg(test)]
+mod tests;

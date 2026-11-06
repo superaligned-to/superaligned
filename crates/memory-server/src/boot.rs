@@ -52,6 +52,8 @@ pub struct BootOpts {
     pub port: Option<u16>,
     pub clock: Option<Clock>,
     pub quiet: bool,
+    /// The ACLP callback port; unset follows `aclpListenPort`, then the HTTP port plus one.
+    pub aclp_port: Option<u16>,
 }
 
 #[derive(Debug)]
@@ -71,6 +73,7 @@ fn fail<E: std::fmt::Display>(e: E) -> BootError {
 
 pub struct Booted {
     pub addr: SocketAddr,
+    pub aclp_addr: SocketAddr,
     stop: watch::Sender<bool>,
     tasks: Vec<JoinHandle<()>>,
     closer: Option<Box<dyn FnOnce() -> JoinHandle<()> + Send>>,
@@ -303,6 +306,22 @@ async fn assemble<S: StorageLike + 'static>(
         .unwrap_or(u16::try_from(cfg.listen_port).map_err(fail)?);
     let listener = listen(&cfg.listen_address, port).await.map_err(fail)?;
     let addr = listener.local_addr().map_err(fail)?;
+    let aclp_port = match opts.aclp_port {
+        Some(p) => p,
+        None if cfg.aclp_listen_port.is_some() => cfg
+            .aclp_port()
+            .ok_or_else(|| fail("aclpListenPort is out of range"))?,
+        None if port == 0 => 0,
+        None => port
+            .checked_add(1)
+            .ok_or_else(|| fail("set aclpListenPort: listenPort has no next port"))?,
+    };
+    let aclp_listener = listen("127.0.0.1", aclp_port).await.map_err(|e| {
+        fail(format!(
+            "ACLP endpoint 127.0.0.1:{aclp_port} (aclpListenPort): {e}"
+        ))
+    })?;
+    let aclp_addr = aclp_listener.local_addr().map_err(fail)?;
     let backend = Arc::new(ServiceBackend {
         svc: Arc::clone(&svc),
         cfg: cfg.clone(),
@@ -314,6 +333,8 @@ async fn assemble<S: StorageLike + 'static>(
         models: cell.clone(),
     });
     let dynamic: Arc<dyn Backend> = backend;
+    let aclp_backend = Arc::clone(&dynamic);
+    let aclp_namespaces = read_namespaces.clone();
     let stats_namespaces = (!opts.quiet).then(|| read_namespaces.clone());
     let http = Arc::new(
         Server::new(
@@ -336,6 +357,18 @@ async fn assemble<S: StorageLike + 'static>(
         tasks.push(tokio::spawn(serve(listener, http, async move {
             stopped(&mut rx).await;
         })));
+    }
+    {
+        let mut rx = rx.clone();
+        tasks.push(tokio::spawn(crate::aclp::serve(
+            aclp_listener,
+            aclp_backend,
+            aclp_namespaces,
+            cfg.default_namespace.clone(),
+            async move {
+                stopped(&mut rx).await;
+            },
+        )));
     }
     if let Some(stats_namespaces) = stats_namespaces {
         let stats_svc = Arc::clone(&svc);
@@ -368,6 +401,7 @@ async fn assemble<S: StorageLike + 'static>(
     }
     Ok(Booted {
         addr,
+        aclp_addr,
         stop,
         tasks,
         closer: Some(closer),

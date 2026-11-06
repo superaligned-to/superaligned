@@ -40,6 +40,7 @@ below are the only supported ways to regenerate what is committed here.
 | Lifecycle matrix | `apps/server/scripts/generate-lifecycle-matrix.mjs` | `fixtures/lifecycle-matrix.json` | `tests/lifecycle/matrix.rs`, the Node matrix suite |
 | **Wire pairs** | `apps/server/scripts/generate-wire-fixture.mjs` | `fixtures/wire/local-surface.json` | `tests/wire/differential_replay.rs`, and the Rust HTTP lane |
 | **Synthetic journeys** | `nevermem-bench workload --journey-out …` (run time, not committed: they are generated, not recorded) | anywhere | `nevermem-bench diff --left … --right …`, `tests/wire/differential_replay.rs` |
+| ACLP context result schema | `CONTEXT_SCHEMA` in `crates/memory-server/src/aclp.rs` (hand-copied; the test compares them) | `fixtures/aclp/context-result.schema.json` | `crates/memory-server/src/aclp/tests.rs`, ACLP clients in hooks and plugins |
 
 A corpus is deterministic for a fixed oracle commit: regenerate it twice and
 the bytes match. `apps/server/test/golden/record.test.ts` asserts that for the

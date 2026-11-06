@@ -66,6 +66,9 @@ agent-context-lifecycle-protocol = { path = "vendor/aclp-rust", version = "0.1.0
   "server",
   "stdio",
 ] }
+# ACLP over loopback HTTP: the callback server `memory serve` hosts and the
+# client `memory hook` uses. Pinned to a reviewed revision until the crates.io release.
+aclp = { git = "https://github.com/superaligned-to/aclp-rs", rev = "fba8b8056e03d8be784777b74acd62c850fc8e1c", version = "0.1.0" }
 # Async runtime: net, time, signal, process (Codex CLI, daemon, graceful
 # shutdown). The feature list is deliberately trimmed, not `full`.
 tokio = { version = "1.53", features = [
