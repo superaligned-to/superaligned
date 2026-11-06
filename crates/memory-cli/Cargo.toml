@@ -36,3 +36,4 @@ chrono = { workspace = true }
 form_urlencoded = { workspace = true }
 rustls = { workspace = true }
 agent-context-lifecycle-protocol = { workspace = true }
+aclp = { workspace = true }

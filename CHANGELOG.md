@@ -45,6 +45,9 @@ The OSS repository is currently private.
 
 ### Changed
 
+- `memory hook` posts to the daemon's ACLP endpoint (`aclpUrl`, or the port
+  after a loopback `url`) instead of spawning `memory aclp serve`. A recalling
+  prompt is one `input.submitted` request; observations are notifications.
 - The local browser UI is an always-3D graph with independent floating islands.
   Effect schemas and tagged failures validate API boundaries; TanStack Query,
   XState, TanStack Form and thin file routes own their respective lifecycles.
