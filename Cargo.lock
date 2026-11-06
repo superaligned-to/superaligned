@@ -5,7 +5,8 @@ version = 4
 [[package]]
 name = "aclp"
 version = "0.1.0"
-source = "git+https://github.com/superaligned-to/aclp-rs?rev=fba8b8056e03d8be784777b74acd62c850fc8e1c#fba8b8056e03d8be784777b74acd62c850fc8e1c"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9887f17575d397ca38276732dc154e9c8675e4fb7fe42723a3754939fd6b3d30"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -19,17 +20,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "agent-context-lifecycle-protocol"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "url",
 ]
 
 [[package]]
@@ -1183,7 +1173,6 @@ name = "memory-cli"
 version = "0.1.0"
 dependencies = [
  "aclp",
- "agent-context-lifecycle-protocol",
  "base64 0.23.1",
  "chrono",
  "form_urlencoded",
@@ -1278,7 +1267,6 @@ name = "memory-tests"
 version = "0.1.0"
 dependencies = [
  "aclp",
- "agent-context-lifecycle-protocol",
  "chrono-tz",
  "form_urlencoded",
  "http-body-util",

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,76 +28,21 @@ export const INSTALL_SCRIPT_ALLOWLIST = Object.freeze({
     "Native Tailwind CSS scanner setup; the workspace explicitly permits this upstream binary installer.",
   esbuild: "Vite's esbuild binary setup; the workspace explicitly permits the platform binary installer.",
 });
-// Immutable snapshot identities, not a ratchet to refresh to match local edits.
-// An upstream update must deliberately review provenance, patches and this pin.
-export const VENDOR_PROVENANCE_SHA256 = Object.freeze({
-  aclpRust: "4ccbc96f7b0e685d2cafa1be9567871ee90798a7ae364fe0e58d4b039eb9a809",
-});
 const MANIFEST_IDENTITIES = Object.freeze({
   "package.json": "memory",
   "apps/ui/package.json": "memory-ui",
   "apps/openclaw/package.json": "@superaligned-to/memory-openclaw",
 });
 const LIFECYCLE = ["preinstall", "install", "postinstall"];
-const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const specifier = (value) => typeof value === "string" && value.trim() !== "";
 const runtimeNames = (manifest) => Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies });
-
-/** GEN-EP-004/005: required immutable manifest plus exact complete file set. */
-export function checkVendorProvenance(input = {}) {
-  const errors = [];
-  for (const name of Object.keys(VENDOR_PROVENANCE_SHA256)) {
-    const snapshot = input[name];
-    if (!snapshot || typeof snapshot.provenance !== "string") {
-      errors.push(`${name} is missing memory-provenance.json`);
-      continue;
-    }
-    if (sha256(snapshot.provenance) !== VENDOR_PROVENANCE_SHA256[name]) {
-      errors.push(`${name} immutable provenance hash changed`);
-    }
-    let manifest;
-    try {
-      manifest = JSON.parse(snapshot.provenance);
-    } catch {
-      errors.push(`${name} provenance is not valid JSON`);
-      continue;
-    }
-    if (!object(manifest)) {
-      errors.push(`${name} provenance must be a manifest object`);
-      continue;
-    }
-    const hashes = manifest.files;
-    if (!object(hashes) || Object.keys(hashes).length === 0) {
-      errors.push(`${name} provenance has no complete file hash manifest`);
-      continue;
-    }
-    if (
-      manifest.repository !== "https://github.com/superaligned-to/agent-context-lifecycle-protocol" ||
-      manifest.patch?.path !== "scripts/aclp/clean-eof-drain.patch"
-    ) {
-      errors.push(`${name} provenance has an invalid upstream or patch identity`);
-    }
-    if (!snapshot.patch || sha256(snapshot.patch) !== manifest.patch?.sha256) {
-      errors.push(`${name} patch is missing or its SHA256 changed`);
-    }
-    const files = snapshot.files ?? {};
-    for (const [path, expectedHash] of Object.entries(hashes)) {
-      if (!Object.hasOwn(files, path)) errors.push(`${name} missing vendored file ${path}`);
-      else if (sha256(files[path]) !== expectedHash) errors.push(`${name} vendored SHA256 mismatch for ${path}`);
-    }
-    for (const path of Object.keys(files)) {
-      if (!Object.hasOwn(hashes, path)) errors.push(`${name} extra vendored file absent from provenance: ${path}`);
-    }
-  }
-  return { ok: errors.length === 0, errors };
-}
 
 /** Pure dependency checker; installedPackages includes every installed version,
  * not just direct dependencies.
  * Missing required manifests/dependencies/inventory fails the positive half.
  */
-export function checkDependencies({ manifests = {}, installedPackages, onlyBuiltDependencies, vendor } = {}) {
+export function checkDependencies({ manifests = {}, installedPackages, onlyBuiltDependencies } = {}) {
   const errors = [];
   for (const [path, name] of Object.entries(MANIFEST_IDENTITIES)) {
     const manifest = manifests[path];
@@ -167,34 +111,7 @@ export function checkDependencies({ manifests = {}, installedPackages, onlyBuilt
       );
     }
   }
-  errors.push(...checkVendorProvenance(vendor).errors);
   return { ok: errors.length === 0, errors, counts };
-}
-
-function collectFiles(dir, prefix = "", files = {}) {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (path === "node_modules" || path === "memory-provenance.json") continue;
-    if (entry.isDirectory()) collectFiles(join(dir, entry.name), path, files);
-    else files[path] = readFileSync(join(dir, entry.name));
-  }
-  return files;
-}
-
-export function readVendorInputs(root) {
-  const snapshots = {};
-  for (const [name, dir] of [["aclpRust", "vendor/aclp-rust"]]) {
-    const full = join(root, dir);
-    snapshots[name] = {
-      provenance: existsSync(join(full, "memory-provenance.json"))
-        ? readFileSync(join(full, "memory-provenance.json"), "utf8")
-        : undefined,
-      files: existsSync(full) ? collectFiles(full) : {},
-    };
-  }
-  const patch = join(root, "scripts/aclp/clean-eof-drain.patch");
-  snapshots.aclpRust.patch = existsSync(patch) ? readFileSync(patch) : undefined;
-  return snapshots;
 }
 
 // Inspect every real package under each pnpm virtual-store child's node_modules,
@@ -249,14 +166,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       manifests,
       installedPackages: installedInventory(root),
       onlyBuiltDependencies,
-      vendor: readVendorInputs(root),
     });
     if (!result.ok) {
       for (const error of result.errors) console.error(`check:dependencies  ${error}`);
       process.exitCode = 1;
     } else {
       console.log(
-        `check:dependencies  ok - UI ${result.counts.ui}/${MAX_RUNTIME_DEPS}, Openclaw ${result.counts.openclaw}/${MAX_OPENCLAW_RUNTIME_DEPS}; installed lifecycle and immutable vendor provenance checked`,
+        `check:dependencies  ok - UI ${result.counts.ui}/${MAX_RUNTIME_DEPS}, Openclaw ${result.counts.openclaw}/${MAX_OPENCLAW_RUNTIME_DEPS}; installed lifecycle checked`,
       );
     }
   } catch (error) {

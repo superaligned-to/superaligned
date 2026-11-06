@@ -55,9 +55,9 @@ import { fileURLToPath } from "node:url";
 // Already in the locked closure via `postgres-protocol`, so `MAX_LOCK_CRATES`
 // stays; both additions are in one written raise rather than two silent ones.
 //
-// Raised to 28 (2026-10-21): `agent-context-lifecycle-protocol` replaces the
-// hand-written protocol code in memory-cli's ACLP bridge, so the wire types
-// and server loop follow the spec and the TypeScript SDK.
+// Raised to 28 (2026-10-21): the `aclp` crate (superaligned-to/aclp-rs)
+// replaces hand-written ACLP protocol code, so the wire types and callback
+// server follow the spec.
 //
 // Raised to 29 (2026-10-21): `rusqlite` with `bundled` gives a single-file,
 // zero-daemon store for installs that want neither embedded PostgreSQL nor a

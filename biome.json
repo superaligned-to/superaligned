@@ -2,15 +2,7 @@
   "$schema": "https://biomejs.dev/schemas/2.6.4/schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
-    "includes": [
-      "**",
-      "!!fixtures",
-      "!!vendor/aclp-rust",
-      "!!apps/openclaw/vendor",
-      "!!apps/ui/src/routeTree.gen.ts",
-      "!!crates/memory-cli/assets/aclp",
-      "!!crates/memory-cli/assets/openclaw/index.mjs"
-    ]
+    "includes": ["**", "!!fixtures", "!!apps/ui/src/routeTree.gen.ts", "!!crates/memory-cli/assets/openclaw/index.mjs"]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
   "linter": {

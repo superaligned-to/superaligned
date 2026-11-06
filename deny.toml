@@ -88,8 +88,4 @@ skip = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Allowed git sources: the ACLP crates, pinned by rev, until they are on crates.io.
-allow-git = [
-  "https://github.com/superaligned-to/agent-context-lifecycle-protocol",
-  "https://github.com/superaligned-to/aclp-rs",
-]
+allow-git = []

@@ -2,7 +2,7 @@
 
 `crates/` is the Rust engine, CLI and HTTP/MCP service. `apps/ui/` is the 3D
 graph viewer. `apps/openclaw/` and `apps/hermes/` are agent integrations.
-`fixtures/` holds recorded contracts; `vendor/` holds pinned upstream source.
+`fixtures/` holds recorded contracts.
 
 ## Toolchain
 

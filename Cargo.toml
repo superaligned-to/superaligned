@@ -12,7 +12,6 @@
 
 [workspace]
 resolver = "3"
-exclude = ["vendor/aclp-rust"]
 members = [
   "crates/memory-core",
   "crates/memory-store",
@@ -54,21 +53,9 @@ memory-store = { path = "crates/memory-store", version = "0.1.0" }
 memory-service = { path = "crates/memory-service", version = "0.1.0" }
 memory-server = { path = "crates/memory-server", version = "0.1.0" }
 memory-cli = { path = "crates/memory-cli", version = "0.1.0" }
-# Agent Context Lifecycle Protocol 0.1 wire types, stdio framing and server loop for
-# `memory aclp serve`; the hand-written protocol code it replaces (formerly
-# csp_bridge.rs) would drift from the spec and the TypeScript SDK.
-# The host feature also runs native agent hooks through the same SDK client,
-# accounting and stdio process lifecycle, without another protocol runtime.
-# Original upstream pin: 1389f3f3681bf618a9b7b6f7bed571319cef96db.
-# Maintained patch and reproducible provenance: scripts/aclp/vendor-rust.mjs.
-agent-context-lifecycle-protocol = { path = "vendor/aclp-rust", version = "0.1.0", features = [
-  "host",
-  "server",
-  "stdio",
-] }
 # ACLP over loopback HTTP: the callback server `memory serve` hosts and the
-# client `memory hook` uses. Pinned to a reviewed revision until the crates.io release.
-aclp = { git = "https://github.com/superaligned-to/aclp-rs", rev = "fba8b8056e03d8be784777b74acd62c850fc8e1c", version = "0.1.0" }
+# client `memory hook` uses. Loopback HTTP only, so the `tls` feature is off.
+aclp = { version = "0.1", default-features = false }
 # Async runtime: net, time, signal, process (Codex CLI, daemon, graceful
 # shutdown). The feature list is deliberately trimmed, not `full`.
 tokio = { version = "1.53", features = [

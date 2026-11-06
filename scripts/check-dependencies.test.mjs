@@ -1,22 +1,13 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import {
   checkDependencies,
-  checkVendorProvenance,
   INSTALL_SCRIPT_ALLOWLIST,
   MAX_OPENCLAW_RUNTIME_DEPS,
   MAX_RUNTIME_DEPS,
   REQUIRED_UI_DEPENDENCIES,
-  readVendorInputs,
-  VENDOR_PROVENANCE_SHA256,
 } from "./check-dependencies.mjs";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const vendor = readVendorInputs(root);
-const hash = (value) => createHash("sha256").update(value).digest("hex");
 function fixture() {
   const manifests = {
     "package.json": { name: "memory", private: true, type: "module" },
@@ -38,7 +29,7 @@ function fixture() {
   const installedPackages = [...names]
     .filter((name) => !workspaceNames.has(name))
     .map((name) => ({ name, version: "1.0.0" }));
-  return { manifests, installedPackages, onlyBuiltDependencies: ["@tailwindcss/oxide", "esbuild"], vendor };
+  return { manifests, installedPackages, onlyBuiltDependencies: ["@tailwindcss/oxide", "esbuild"] };
 }
 
 test("GEN-EP-006 exports the nine architectural dependencies and zero-dependency plugin ceilings", () => {
@@ -47,9 +38,6 @@ test("GEN-EP-006 exports the nine architectural dependencies and zero-dependency
   assert.equal(REQUIRED_UI_DEPENDENCIES.length, 9);
   assert.equal(new Set(REQUIRED_UI_DEPENDENCIES).size, 9);
   assert.deepEqual(Object.keys(INSTALL_SCRIPT_ALLOWLIST).sort(), ["@tailwindcss/oxide", "esbuild"]);
-  assert.deepEqual(VENDOR_PROVENANCE_SHA256, {
-    aclpRust: "4ccbc96f7b0e685d2cafa1be9567871ee90798a7ae364fe0e58d4b039eb9a809",
-  });
 });
 
 test("nine required dependencies pass, ten fail", () => {
@@ -123,37 +111,6 @@ test("only the two reasoned workspace lifecycle exceptions pass", () => {
   }
 });
 
-test("immutable vendor snapshots and every declared file pass", () => {
-  assert.equal(checkVendorProvenance(vendor).ok, true);
-});
-
-test("aclpRust rejects missing provenance, source additions, omissions, changes and baseline rewriting", () => {
-  for (const failure of ["provenance", "extra", "missing", "changed", "baseline"]) {
-    const input = structuredClone(vendor);
-    const snapshot = input.aclpRust;
-    const path = Object.keys(snapshot.files).find((file) => file.startsWith("src/"));
-    if (failure === "provenance") snapshot.provenance = undefined;
-    if (failure === "extra") snapshot.files["src/unrecorded.ts"] = "extra";
-    if (failure === "missing") delete snapshot.files[path];
-    if (failure === "changed") snapshot.files[path] = Buffer.from("changed");
-    if (failure === "baseline") {
-      const manifest = JSON.parse(snapshot.provenance);
-      manifest.files[path] = hash("changed");
-      snapshot.provenance = JSON.stringify(manifest);
-      snapshot.files[path] = Buffer.from("changed");
-    }
-    assert.equal(checkVendorProvenance(input).ok, false, failure);
-  }
-});
-
-test("ACLP patch bytes are immutable", () => {
-  const patch = structuredClone(vendor);
-  patch.aclpRust.patch = Buffer.from("changed patch");
-  assert.equal(checkVendorProvenance(patch).ok, false);
-  delete patch.aclpRust.patch;
-  assert.equal(checkVendorProvenance(patch).ok, false);
-});
-
 test("missing required installed dependency cannot pass a nonempty inventory", () => {
   const input = fixture();
   input.installedPackages = input.installedPackages.filter((pkg) => pkg.name !== "effect");
@@ -164,12 +121,4 @@ test("workspace manifests also refuse install lifecycle code", () => {
   const input = fixture();
   input.manifests["apps/ui/package.json"].scripts = { preinstall: "node local.js" };
   assert.match(checkDependencies(input).errors.join("\n"), /memory-ui.*lifecycle/);
-});
-
-test("malformed provenance fails closed rather than throwing", () => {
-  for (const provenance of ["not json", "null", "{}", "[]"]) {
-    const input = structuredClone(vendor);
-    input.aclpRust.provenance = provenance;
-    assert.equal(checkVendorProvenance(input).ok, false);
-  }
 });
