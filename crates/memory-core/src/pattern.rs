@@ -183,8 +183,9 @@ impl Pattern {
     }
 
     /// `RegExp.prototype.exec` with `lastIndex = start` (character index): the
-    /// next match at or after `start`. Used by the global replace in
-    /// [`crate::log_scrub::scrub_text`].
+    /// next match at or after `start`. The global replace in
+    /// `memory_service::log_scrub::scrub_text` uses this scan via
+    /// [`Pattern::find_in_chars`].
     #[must_use]
     pub fn find_from(&self, text: &str, start: usize) -> Option<(usize, usize)> {
         let chars: Vec<char> = text.chars().collect();

@@ -340,7 +340,7 @@ pub fn expand_via_graph(
     out
 }
 
-/// Merges the lexical and vector halves. Vector scores are cosine in [0,1];
+/// Merges the lexical and vector halves. Vector scores are cosine in `[0,1]`;
 /// lexical are unbounded BM25. Normalising the lexical side keeps one from
 /// swamping the other.
 #[must_use]

@@ -3,10 +3,10 @@
 //!
 //! Two flows share one client and one comparator:
 //!
-//! - [`replay_golden`] — the fixture flow: every entry must carry a recorded
+//! - [`Runner::replay_golden`]: the fixture flow: every entry must carry a recorded
 //!   response; the live answer is compared against it under the entry's
 //!   normalization.
-//! - [`differential`] — the shadow flow: the same requests go to two engines
+//! - [`Runner::differential`]: the shadow flow: the same requests go to two engines
 //!   (Node and Rust) and their answers are compared against each other; no
 //!   recording is involved.
 //!
