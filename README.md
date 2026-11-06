@@ -28,10 +28,10 @@ pnpm --filter memory-ui build
 memory init
 memory install claude-code
 memory doctor
-memory serve --ui-dir "$PWD/apps/ui/dist"
+memory serve
 ```
 
-`init` writes `~/.memory/memory.json` and chooses storage, inference and agent connections. Open <http://127.0.0.1:8787/graph> for the graph. Local access needs no login, so keep the service on loopback.
+`init` writes `~/.memory/memory.json` and chooses storage, inference and agent connections. The service is HTTP/MCP only at <http://127.0.0.1:8787>. Local access needs no login, so keep the service on loopback.
 
 ## Agents
 

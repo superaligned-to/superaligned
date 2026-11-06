@@ -72,6 +72,10 @@ The OSS repository is currently private.
 
 ### Removed
 
+- `memory ui`, `memory serve --ui-dir`, `MEMORY_UI_DIR` and the server's static
+  file handler. The `memory` server is HTTP/MCP only; the read-only dashboard
+  is the separate `memory-ui` program, which reads the HTTP API. Non-API browser
+  paths still answer with the hardened 404.
 - All authentication: `memory auth login|logout|status`, the stored harness
   credential and its renewal, bearer forwarding from the MCP and ACLP bridges,
   the ACLP auth profile, `GET /auth/status`, and the `tokenStorePath` and
