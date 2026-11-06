@@ -45,9 +45,6 @@ all = { level = "deny", priority = -1 }
 unwrap_used = "warn"
 expect_used = "warn"
 
-# Debt list for `unwrap_used`/`expect_used` allow sites. Format:
-#   crates/<crate>/src/<file>.rs — why the call is sound there
-
 [workspace.dependencies]
 # The workspace's own crates, declared once: a path dependency carries a
 # version so it is not a wildcard requirement (cargo-deny), and

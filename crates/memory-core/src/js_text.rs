@@ -120,14 +120,6 @@ pub(crate) fn split_on_non_word(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// ECMAScript's `\w` (and therefore `\b`): ASCII word characters only, even
-/// under the `u` flag. Exposed for the modules that match word boundaries the
-/// way JavaScript's regex engine does.
-#[allow(dead_code)]
-pub(crate) fn is_ecma_word(character: char) -> bool {
-    character.is_ascii_alphanumeric() || character == '_'
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,11 +206,5 @@ mod tests {
             "a cut inside the pair is a lone surrogate in JS and U+FFFD here"
         );
         assert_eq!(js_length(&js_utf16_slice("\u{1f600}\u{1f600}", 0, 3)), 3);
-    }
-
-    #[test]
-    fn the_ecma_word_set_is_ascii_only() {
-        assert!(is_ecma_word('a') && is_ecma_word('9') && is_ecma_word('_'));
-        assert!(!is_ecma_word('-') && !is_ecma_word('é'));
     }
 }

@@ -6,7 +6,7 @@ use std::time::Duration;
 use memory_core::access::{AccessContext, Capabilities};
 use memory_core::js_json::JsonValue;
 use memory_service::admin::eff::Eff;
-use memory_service::config::{CacheDriver, Config, EmbeddingDriver, StorageDriver};
+use memory_service::config::{CacheDriver, Config, StorageDriver};
 use memory_service::decide::rerank::RerankCfg;
 use memory_service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
 use memory_service::env_compat::{Env, env_value, process_env};
@@ -516,6 +516,3 @@ fn spawn_janitor<S: StorageLike + 'static>(
         }
     })
 }
-
-#[allow(dead_code)]
-fn _assert_driver(_: EmbeddingDriver) {}

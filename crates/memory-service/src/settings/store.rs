@@ -562,27 +562,6 @@ pub async fn read_audit_tail(
     Ok(tail)
 }
 
-/// Every key the audited store has ever been written with, so "never set" is
-/// decidable. The autonomy upgrade is its caller; nothing in this crate uses
-/// it yet, which is why the crate keeps it exported rather than private.
-#[allow(dead_code)]
-pub async fn audited_keys(data_dir: &str) -> Result<Vec<String>, SettingsError> {
-    let raw = match read_state(&audit_path(data_dir)).await {
-        Ok(Some(raw)) => raw,
-        Ok(None) => return Ok(Vec::new()),
-        Err(error) => return Err(SettingsError::message(error.to_string())),
-    };
-    let mut keys: Vec<String> = Vec::new();
-    for entry in parse_audit_lines(&raw) {
-        if let Some(key) = entry.get("key").and_then(JsonValue::as_str)
-            && !keys.iter().any(|existing| existing == key)
-        {
-            keys.push(key.to_owned());
-        }
-    }
-    Ok(keys)
-}
-
 const DAY_MS: f64 = 86_400_000.0;
 
 /// Drops lines older than the retention; returns how many went. Undated lines
