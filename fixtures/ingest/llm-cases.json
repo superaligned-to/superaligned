@@ -133,11 +133,11 @@
       "--sandbox",
       "read-only",
       "--cd",
-      "/tmp/nevermem-codex-abc",
+      "/tmp/memory-codex-abc",
       "--skip-git-repo-check",
       "--json",
       "--output-last-message",
-      "/tmp/nevermem-codex-abc/last-message.txt",
+      "/tmp/memory-codex-abc/last-message.txt",
       "-"
     ],
     "promptCases": [

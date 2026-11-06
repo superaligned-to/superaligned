@@ -21,9 +21,9 @@
         "status": 200,
         "headers": {
           "content-type": "application/json",
-          "content-length": "32"
+          "content-length": "30"
         },
-        "body": "{\"ok\":true,\"product\":\"nevermem\"}"
+        "body": "{\"ok\":true,\"product\":\"memory\"}"
       }
     },
     {

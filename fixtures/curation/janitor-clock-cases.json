@@ -60432,17 +60432,17 @@
         "newer": "mem-1"
       },
       {
-        "id": "act-e598e258f115269f",
+        "id": "act-3fb6df1500c86206",
         "kind": "entity_merge",
         "memberIds": [
-          "project:nevermem",
-          "nevermem"
+          "project:orbit",
+          "orbit"
         ],
         "reason": "entity_alias",
-        "detail": "project:nevermem is an alias of nevermem (0.80)",
+        "detail": "project:orbit is an alias of orbit (0.80)",
         "targets": [],
-        "from": "project:nevermem",
-        "to": "nevermem",
+        "from": "project:orbit",
+        "to": "orbit",
         "score": 0.8
       },
       {
@@ -60453,7 +60453,7 @@
           "mem-3"
         ],
         "reason": "consolidation",
-        "detail": "Nevermem stores memories as markdown",
+        "detail": "Orbit stores memories as markdown",
         "targets": [
           {
             "id": "mem-1",
@@ -60467,12 +60467,12 @@
           }
         ],
         "key": "abcdef0123456789",
-        "content": "Nevermem stores memories as markdown",
+        "content": "Orbit stores memories as markdown",
         "derivedFrom": [
           "mem-1",
           "mem-3"
         ],
-        "entityRef": "nevermem"
+        "entityRef": "orbit"
       },
       {
         "id": "act-638e22c70efa3239",
@@ -60590,17 +60590,17 @@
           "newer": "mem-1"
         },
         {
-          "id": "act-e598e258f115269f",
+          "id": "act-3fb6df1500c86206",
           "kind": "entity_merge",
           "memberIds": [
-            "project:nevermem",
-            "nevermem"
+            "project:orbit",
+            "orbit"
           ],
           "reason": "entity_alias",
-          "detail": "project:nevermem is an alias of nevermem (0.80)",
+          "detail": "project:orbit is an alias of orbit (0.80)",
           "targets": [],
-          "from": "project:nevermem",
-          "to": "nevermem",
+          "from": "project:orbit",
+          "to": "orbit",
           "score": 0.8
         },
         {
@@ -60611,7 +60611,7 @@
             "mem-3"
           ],
           "reason": "consolidation",
-          "detail": "Nevermem stores memories as markdown",
+          "detail": "Orbit stores memories as markdown",
           "targets": [
             {
               "id": "mem-1",
@@ -60625,12 +60625,12 @@
             }
           ],
           "key": "abcdef0123456789",
-          "content": "Nevermem stores memories as markdown",
+          "content": "Orbit stores memories as markdown",
           "derivedFrom": [
             "mem-1",
             "mem-3"
           ],
-          "entityRef": "nevermem"
+          "entityRef": "orbit"
         },
         {
           "id": "act-638e22c70efa3239",
@@ -60674,11 +60674,11 @@
       ],
       "applied": [
         "act-9d7355dcf159914b",
-        "act-e598e258f115269f"
+        "act-3fb6df1500c86206"
       ]
     },
     "proposalPath": "/var/folders/d4/7qk4b0cn7hlfd_d_6vx2g_2h0000gn/T/janitor-files-muzCFp/state/janitor-proposals/gov-0123456789abcdef.json",
-    "proposalBytes": "{\n  \"runId\": \"gov-0123456789abcdef\",\n  \"namespace\": \"main\",\n  \"at\": \"2026-06-15T03:00:00.000Z\",\n  \"mode\": \"apply\",\n  \"actions\": [\n    {\n      \"id\": \"act-9d7355dcf159914b\",\n      \"kind\": \"duplicate\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"mem-2\"\n      ],\n      \"reason\": \"semantic_duplicate\",\n      \"detail\": \"mem-2 duplicates mem-1 (0.94)\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        },\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"keep\": \"mem-1\",\n      \"drop\": \"mem-2\",\n      \"score\": 0.9384\n    },\n    {\n      \"id\": \"act-6a3a30fada152d74\",\n      \"kind\": \"duplicate\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"missing\"\n      ],\n      \"reason\": \"semantic_duplicate\",\n      \"detail\": \"missing duplicates mem-1 (1.00)\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"keep\": \"mem-1\",\n      \"drop\": \"missing\",\n      \"score\": 1\n    },\n    {\n      \"id\": \"act-24f6ba1c594d7fef\",\n      \"kind\": \"contradiction\",\n      \"memberIds\": [\n        \"mem-3\",\n        \"mem-1\"\n      ],\n      \"reason\": \"contradiction\",\n      \"detail\": \"mem-3 is superseded by mem-1\",\n      \"targets\": [\n        {\n          \"id\": \"mem-3\",\n          \"status\": \"archived\",\n          \"contentHash\": \"a159583e0730e3f92146e196aaa7c687a97770152057a5353db85eb6fc2538c8\"\n        },\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"older\": \"mem-3\",\n      \"newer\": \"mem-1\"\n    },\n    {\n      \"id\": \"act-e598e258f115269f\",\n      \"kind\": \"entity_merge\",\n      \"memberIds\": [\n        \"project:nevermem\",\n        \"nevermem\"\n      ],\n      \"reason\": \"entity_alias\",\n      \"detail\": \"project:nevermem is an alias of nevermem (0.80)\",\n      \"targets\": [],\n      \"from\": \"project:nevermem\",\n      \"to\": \"nevermem\",\n      \"score\": 0.8\n    },\n    {\n      \"id\": \"act-9b54d9ec545dab4e\",\n      \"kind\": \"derivation\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"mem-3\"\n      ],\n      \"reason\": \"consolidation\",\n      \"detail\": \"Nevermem stores memories as markdown\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        },\n        {\n          \"id\": \"mem-3\",\n          \"status\": \"archived\",\n          \"contentHash\": \"a159583e0730e3f92146e196aaa7c687a97770152057a5353db85eb6fc2538c8\"\n        }\n      ],\n      \"key\": \"abcdef0123456789\",\n      \"content\": \"Nevermem stores memories as markdown\",\n      \"derivedFrom\": [\n        \"mem-1\",\n        \"mem-3\"\n      ],\n      \"entityRef\": \"nevermem\"\n    },\n    {\n      \"id\": \"act-638e22c70efa3239\",\n      \"kind\": \"derivation\",\n      \"memberIds\": [\n        \"mem-2\"\n      ],\n      \"reason\": \"consolidation\",\n      \"detail\": \"no entity\",\n      \"targets\": [\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"key\": \"ffff\",\n      \"content\": \"no entity\",\n      \"derivedFrom\": [\n        \"mem-2\"\n      ]\n    },\n    {\n      \"id\": \"act-99089bd967f4abec\",\n      \"kind\": \"governance\",\n      \"memberIds\": [\n        \"mem-2\"\n      ],\n      \"reason\": \"decayed_unused\",\n      \"detail\": \"90 days, never read\",\n      \"targets\": [\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"memoryId\": \"mem-2\",\n      \"suggestedStatus\": \"archived\"\n    }\n  ],\n  \"applied\": [\n    \"act-9d7355dcf159914b\",\n    \"act-e598e258f115269f\"\n  ]\n}\n",
+    "proposalBytes": "{\n  \"runId\": \"gov-0123456789abcdef\",\n  \"namespace\": \"main\",\n  \"at\": \"2026-06-15T03:00:00.000Z\",\n  \"mode\": \"apply\",\n  \"actions\": [\n    {\n      \"id\": \"act-9d7355dcf159914b\",\n      \"kind\": \"duplicate\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"mem-2\"\n      ],\n      \"reason\": \"semantic_duplicate\",\n      \"detail\": \"mem-2 duplicates mem-1 (0.94)\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        },\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"keep\": \"mem-1\",\n      \"drop\": \"mem-2\",\n      \"score\": 0.9384\n    },\n    {\n      \"id\": \"act-6a3a30fada152d74\",\n      \"kind\": \"duplicate\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"missing\"\n      ],\n      \"reason\": \"semantic_duplicate\",\n      \"detail\": \"missing duplicates mem-1 (1.00)\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"keep\": \"mem-1\",\n      \"drop\": \"missing\",\n      \"score\": 1\n    },\n    {\n      \"id\": \"act-24f6ba1c594d7fef\",\n      \"kind\": \"contradiction\",\n      \"memberIds\": [\n        \"mem-3\",\n        \"mem-1\"\n      ],\n      \"reason\": \"contradiction\",\n      \"detail\": \"mem-3 is superseded by mem-1\",\n      \"targets\": [\n        {\n          \"id\": \"mem-3\",\n          \"status\": \"archived\",\n          \"contentHash\": \"a159583e0730e3f92146e196aaa7c687a97770152057a5353db85eb6fc2538c8\"\n        },\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"older\": \"mem-3\",\n      \"newer\": \"mem-1\"\n    },\n    {\n      \"id\": \"act-3fb6df1500c86206\",\n      \"kind\": \"entity_merge\",\n      \"memberIds\": [\n        \"project:orbit\",\n        \"orbit\"\n      ],\n      \"reason\": \"entity_alias\",\n      \"detail\": \"project:orbit is an alias of orbit (0.80)\",\n      \"targets\": [],\n      \"from\": \"project:orbit\",\n      \"to\": \"orbit\",\n      \"score\": 0.8\n    },\n    {\n      \"id\": \"act-9b54d9ec545dab4e\",\n      \"kind\": \"derivation\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"mem-3\"\n      ],\n      \"reason\": \"consolidation\",\n      \"detail\": \"Orbit stores memories as markdown\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        },\n        {\n          \"id\": \"mem-3\",\n          \"status\": \"archived\",\n          \"contentHash\": \"a159583e0730e3f92146e196aaa7c687a97770152057a5353db85eb6fc2538c8\"\n        }\n      ],\n      \"key\": \"abcdef0123456789\",\n      \"content\": \"Orbit stores memories as markdown\",\n      \"derivedFrom\": [\n        \"mem-1\",\n        \"mem-3\"\n      ],\n      \"entityRef\": \"orbit\"\n    },\n    {\n      \"id\": \"act-638e22c70efa3239\",\n      \"kind\": \"derivation\",\n      \"memberIds\": [\n        \"mem-2\"\n      ],\n      \"reason\": \"consolidation\",\n      \"detail\": \"no entity\",\n      \"targets\": [\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"key\": \"ffff\",\n      \"content\": \"no entity\",\n      \"derivedFrom\": [\n        \"mem-2\"\n      ]\n    },\n    {\n      \"id\": \"act-99089bd967f4abec\",\n      \"kind\": \"governance\",\n      \"memberIds\": [\n        \"mem-2\"\n      ],\n      \"reason\": \"decayed_unused\",\n      \"detail\": \"90 days, never read\",\n      \"targets\": [\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"memoryId\": \"mem-2\",\n      \"suggestedStatus\": \"archived\"\n    }\n  ],\n  \"applied\": [\n    \"act-9d7355dcf159914b\",\n    \"act-3fb6df1500c86206\"\n  ]\n}\n",
     "readBack": {
       "runId": "gov-0123456789abcdef",
       "namespace": "main",
@@ -60755,17 +60755,17 @@
           "newer": "mem-1"
         },
         {
-          "id": "act-e598e258f115269f",
+          "id": "act-3fb6df1500c86206",
           "kind": "entity_merge",
           "memberIds": [
-            "project:nevermem",
-            "nevermem"
+            "project:orbit",
+            "orbit"
           ],
           "reason": "entity_alias",
-          "detail": "project:nevermem is an alias of nevermem (0.80)",
+          "detail": "project:orbit is an alias of orbit (0.80)",
           "targets": [],
-          "from": "project:nevermem",
-          "to": "nevermem",
+          "from": "project:orbit",
+          "to": "orbit",
           "score": 0.8
         },
         {
@@ -60776,7 +60776,7 @@
             "mem-3"
           ],
           "reason": "consolidation",
-          "detail": "Nevermem stores memories as markdown",
+          "detail": "Orbit stores memories as markdown",
           "targets": [
             {
               "id": "mem-1",
@@ -60790,12 +60790,12 @@
             }
           ],
           "key": "abcdef0123456789",
-          "content": "Nevermem stores memories as markdown",
+          "content": "Orbit stores memories as markdown",
           "derivedFrom": [
             "mem-1",
             "mem-3"
           ],
-          "entityRef": "nevermem"
+          "entityRef": "orbit"
         },
         {
           "id": "act-638e22c70efa3239",
@@ -60839,7 +60839,7 @@
       ],
       "applied": [
         "act-9d7355dcf159914b",
-        "act-e598e258f115269f"
+        "act-3fb6df1500c86206"
       ]
     },
     "marked": {
@@ -60918,17 +60918,17 @@
           "newer": "mem-1"
         },
         {
-          "id": "act-e598e258f115269f",
+          "id": "act-3fb6df1500c86206",
           "kind": "entity_merge",
           "memberIds": [
-            "project:nevermem",
-            "nevermem"
+            "project:orbit",
+            "orbit"
           ],
           "reason": "entity_alias",
-          "detail": "project:nevermem is an alias of nevermem (0.80)",
+          "detail": "project:orbit is an alias of orbit (0.80)",
           "targets": [],
-          "from": "project:nevermem",
-          "to": "nevermem",
+          "from": "project:orbit",
+          "to": "orbit",
           "score": 0.8
         },
         {
@@ -60939,7 +60939,7 @@
             "mem-3"
           ],
           "reason": "consolidation",
-          "detail": "Nevermem stores memories as markdown",
+          "detail": "Orbit stores memories as markdown",
           "targets": [
             {
               "id": "mem-1",
@@ -60953,12 +60953,12 @@
             }
           ],
           "key": "abcdef0123456789",
-          "content": "Nevermem stores memories as markdown",
+          "content": "Orbit stores memories as markdown",
           "derivedFrom": [
             "mem-1",
             "mem-3"
           ],
-          "entityRef": "nevermem"
+          "entityRef": "orbit"
         },
         {
           "id": "act-638e22c70efa3239",
@@ -61003,10 +61003,10 @@
       "applied": [
         "act-9d7355dcf159914b",
         "act-6a3a30fada152d74",
-        "act-e598e258f115269f"
+        "act-3fb6df1500c86206"
       ]
     },
-    "markedBytes": "{\n  \"runId\": \"gov-0123456789abcdef\",\n  \"namespace\": \"main\",\n  \"at\": \"2026-06-15T03:00:00.000Z\",\n  \"mode\": \"apply\",\n  \"actions\": [\n    {\n      \"id\": \"act-9d7355dcf159914b\",\n      \"kind\": \"duplicate\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"mem-2\"\n      ],\n      \"reason\": \"semantic_duplicate\",\n      \"detail\": \"mem-2 duplicates mem-1 (0.94)\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        },\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"keep\": \"mem-1\",\n      \"drop\": \"mem-2\",\n      \"score\": 0.9384\n    },\n    {\n      \"id\": \"act-6a3a30fada152d74\",\n      \"kind\": \"duplicate\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"missing\"\n      ],\n      \"reason\": \"semantic_duplicate\",\n      \"detail\": \"missing duplicates mem-1 (1.00)\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"keep\": \"mem-1\",\n      \"drop\": \"missing\",\n      \"score\": 1\n    },\n    {\n      \"id\": \"act-24f6ba1c594d7fef\",\n      \"kind\": \"contradiction\",\n      \"memberIds\": [\n        \"mem-3\",\n        \"mem-1\"\n      ],\n      \"reason\": \"contradiction\",\n      \"detail\": \"mem-3 is superseded by mem-1\",\n      \"targets\": [\n        {\n          \"id\": \"mem-3\",\n          \"status\": \"archived\",\n          \"contentHash\": \"a159583e0730e3f92146e196aaa7c687a97770152057a5353db85eb6fc2538c8\"\n        },\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"older\": \"mem-3\",\n      \"newer\": \"mem-1\"\n    },\n    {\n      \"id\": \"act-e598e258f115269f\",\n      \"kind\": \"entity_merge\",\n      \"memberIds\": [\n        \"project:nevermem\",\n        \"nevermem\"\n      ],\n      \"reason\": \"entity_alias\",\n      \"detail\": \"project:nevermem is an alias of nevermem (0.80)\",\n      \"targets\": [],\n      \"from\": \"project:nevermem\",\n      \"to\": \"nevermem\",\n      \"score\": 0.8\n    },\n    {\n      \"id\": \"act-9b54d9ec545dab4e\",\n      \"kind\": \"derivation\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"mem-3\"\n      ],\n      \"reason\": \"consolidation\",\n      \"detail\": \"Nevermem stores memories as markdown\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        },\n        {\n          \"id\": \"mem-3\",\n          \"status\": \"archived\",\n          \"contentHash\": \"a159583e0730e3f92146e196aaa7c687a97770152057a5353db85eb6fc2538c8\"\n        }\n      ],\n      \"key\": \"abcdef0123456789\",\n      \"content\": \"Nevermem stores memories as markdown\",\n      \"derivedFrom\": [\n        \"mem-1\",\n        \"mem-3\"\n      ],\n      \"entityRef\": \"nevermem\"\n    },\n    {\n      \"id\": \"act-638e22c70efa3239\",\n      \"kind\": \"derivation\",\n      \"memberIds\": [\n        \"mem-2\"\n      ],\n      \"reason\": \"consolidation\",\n      \"detail\": \"no entity\",\n      \"targets\": [\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"key\": \"ffff\",\n      \"content\": \"no entity\",\n      \"derivedFrom\": [\n        \"mem-2\"\n      ]\n    },\n    {\n      \"id\": \"act-99089bd967f4abec\",\n      \"kind\": \"governance\",\n      \"memberIds\": [\n        \"mem-2\"\n      ],\n      \"reason\": \"decayed_unused\",\n      \"detail\": \"90 days, never read\",\n      \"targets\": [\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"memoryId\": \"mem-2\",\n      \"suggestedStatus\": \"archived\"\n    }\n  ],\n  \"applied\": [\n    \"act-9d7355dcf159914b\",\n    \"act-6a3a30fada152d74\",\n    \"act-e598e258f115269f\"\n  ]\n}\n",
+    "markedBytes": "{\n  \"runId\": \"gov-0123456789abcdef\",\n  \"namespace\": \"main\",\n  \"at\": \"2026-06-15T03:00:00.000Z\",\n  \"mode\": \"apply\",\n  \"actions\": [\n    {\n      \"id\": \"act-9d7355dcf159914b\",\n      \"kind\": \"duplicate\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"mem-2\"\n      ],\n      \"reason\": \"semantic_duplicate\",\n      \"detail\": \"mem-2 duplicates mem-1 (0.94)\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        },\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"keep\": \"mem-1\",\n      \"drop\": \"mem-2\",\n      \"score\": 0.9384\n    },\n    {\n      \"id\": \"act-6a3a30fada152d74\",\n      \"kind\": \"duplicate\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"missing\"\n      ],\n      \"reason\": \"semantic_duplicate\",\n      \"detail\": \"missing duplicates mem-1 (1.00)\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"keep\": \"mem-1\",\n      \"drop\": \"missing\",\n      \"score\": 1\n    },\n    {\n      \"id\": \"act-24f6ba1c594d7fef\",\n      \"kind\": \"contradiction\",\n      \"memberIds\": [\n        \"mem-3\",\n        \"mem-1\"\n      ],\n      \"reason\": \"contradiction\",\n      \"detail\": \"mem-3 is superseded by mem-1\",\n      \"targets\": [\n        {\n          \"id\": \"mem-3\",\n          \"status\": \"archived\",\n          \"contentHash\": \"a159583e0730e3f92146e196aaa7c687a97770152057a5353db85eb6fc2538c8\"\n        },\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"older\": \"mem-3\",\n      \"newer\": \"mem-1\"\n    },\n    {\n      \"id\": \"act-3fb6df1500c86206\",\n      \"kind\": \"entity_merge\",\n      \"memberIds\": [\n        \"project:orbit\",\n        \"orbit\"\n      ],\n      \"reason\": \"entity_alias\",\n      \"detail\": \"project:orbit is an alias of orbit (0.80)\",\n      \"targets\": [],\n      \"from\": \"project:orbit\",\n      \"to\": \"orbit\",\n      \"score\": 0.8\n    },\n    {\n      \"id\": \"act-9b54d9ec545dab4e\",\n      \"kind\": \"derivation\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"mem-3\"\n      ],\n      \"reason\": \"consolidation\",\n      \"detail\": \"Orbit stores memories as markdown\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        },\n        {\n          \"id\": \"mem-3\",\n          \"status\": \"archived\",\n          \"contentHash\": \"a159583e0730e3f92146e196aaa7c687a97770152057a5353db85eb6fc2538c8\"\n        }\n      ],\n      \"key\": \"abcdef0123456789\",\n      \"content\": \"Orbit stores memories as markdown\",\n      \"derivedFrom\": [\n        \"mem-1\",\n        \"mem-3\"\n      ],\n      \"entityRef\": \"orbit\"\n    },\n    {\n      \"id\": \"act-638e22c70efa3239\",\n      \"kind\": \"derivation\",\n      \"memberIds\": [\n        \"mem-2\"\n      ],\n      \"reason\": \"consolidation\",\n      \"detail\": \"no entity\",\n      \"targets\": [\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"key\": \"ffff\",\n      \"content\": \"no entity\",\n      \"derivedFrom\": [\n        \"mem-2\"\n      ]\n    },\n    {\n      \"id\": \"act-99089bd967f4abec\",\n      \"kind\": \"governance\",\n      \"memberIds\": [\n        \"mem-2\"\n      ],\n      \"reason\": \"decayed_unused\",\n      \"detail\": \"90 days, never read\",\n      \"targets\": [\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"memoryId\": \"mem-2\",\n      \"suggestedStatus\": \"archived\"\n    }\n  ],\n  \"applied\": [\n    \"act-9d7355dcf159914b\",\n    \"act-6a3a30fada152d74\",\n    \"act-3fb6df1500c86206\"\n  ]\n}\n",
     "unmarked": {
       "runId": "gov-0123456789abcdef",
       "namespace": "main",
@@ -61083,17 +61083,17 @@
           "newer": "mem-1"
         },
         {
-          "id": "act-e598e258f115269f",
+          "id": "act-3fb6df1500c86206",
           "kind": "entity_merge",
           "memberIds": [
-            "project:nevermem",
-            "nevermem"
+            "project:orbit",
+            "orbit"
           ],
           "reason": "entity_alias",
-          "detail": "project:nevermem is an alias of nevermem (0.80)",
+          "detail": "project:orbit is an alias of orbit (0.80)",
           "targets": [],
-          "from": "project:nevermem",
-          "to": "nevermem",
+          "from": "project:orbit",
+          "to": "orbit",
           "score": 0.8
         },
         {
@@ -61104,7 +61104,7 @@
             "mem-3"
           ],
           "reason": "consolidation",
-          "detail": "Nevermem stores memories as markdown",
+          "detail": "Orbit stores memories as markdown",
           "targets": [
             {
               "id": "mem-1",
@@ -61118,12 +61118,12 @@
             }
           ],
           "key": "abcdef0123456789",
-          "content": "Nevermem stores memories as markdown",
+          "content": "Orbit stores memories as markdown",
           "derivedFrom": [
             "mem-1",
             "mem-3"
           ],
-          "entityRef": "nevermem"
+          "entityRef": "orbit"
         },
         {
           "id": "act-638e22c70efa3239",
@@ -61167,9 +61167,9 @@
       ],
       "applied": [
         "act-6a3a30fada152d74",
-        "act-e598e258f115269f"
+        "act-3fb6df1500c86206"
       ]
     },
-    "unmarkedBytes": "{\n  \"runId\": \"gov-0123456789abcdef\",\n  \"namespace\": \"main\",\n  \"at\": \"2026-06-15T03:00:00.000Z\",\n  \"mode\": \"apply\",\n  \"actions\": [\n    {\n      \"id\": \"act-9d7355dcf159914b\",\n      \"kind\": \"duplicate\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"mem-2\"\n      ],\n      \"reason\": \"semantic_duplicate\",\n      \"detail\": \"mem-2 duplicates mem-1 (0.94)\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        },\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"keep\": \"mem-1\",\n      \"drop\": \"mem-2\",\n      \"score\": 0.9384\n    },\n    {\n      \"id\": \"act-6a3a30fada152d74\",\n      \"kind\": \"duplicate\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"missing\"\n      ],\n      \"reason\": \"semantic_duplicate\",\n      \"detail\": \"missing duplicates mem-1 (1.00)\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"keep\": \"mem-1\",\n      \"drop\": \"missing\",\n      \"score\": 1\n    },\n    {\n      \"id\": \"act-24f6ba1c594d7fef\",\n      \"kind\": \"contradiction\",\n      \"memberIds\": [\n        \"mem-3\",\n        \"mem-1\"\n      ],\n      \"reason\": \"contradiction\",\n      \"detail\": \"mem-3 is superseded by mem-1\",\n      \"targets\": [\n        {\n          \"id\": \"mem-3\",\n          \"status\": \"archived\",\n          \"contentHash\": \"a159583e0730e3f92146e196aaa7c687a97770152057a5353db85eb6fc2538c8\"\n        },\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"older\": \"mem-3\",\n      \"newer\": \"mem-1\"\n    },\n    {\n      \"id\": \"act-e598e258f115269f\",\n      \"kind\": \"entity_merge\",\n      \"memberIds\": [\n        \"project:nevermem\",\n        \"nevermem\"\n      ],\n      \"reason\": \"entity_alias\",\n      \"detail\": \"project:nevermem is an alias of nevermem (0.80)\",\n      \"targets\": [],\n      \"from\": \"project:nevermem\",\n      \"to\": \"nevermem\",\n      \"score\": 0.8\n    },\n    {\n      \"id\": \"act-9b54d9ec545dab4e\",\n      \"kind\": \"derivation\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"mem-3\"\n      ],\n      \"reason\": \"consolidation\",\n      \"detail\": \"Nevermem stores memories as markdown\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        },\n        {\n          \"id\": \"mem-3\",\n          \"status\": \"archived\",\n          \"contentHash\": \"a159583e0730e3f92146e196aaa7c687a97770152057a5353db85eb6fc2538c8\"\n        }\n      ],\n      \"key\": \"abcdef0123456789\",\n      \"content\": \"Nevermem stores memories as markdown\",\n      \"derivedFrom\": [\n        \"mem-1\",\n        \"mem-3\"\n      ],\n      \"entityRef\": \"nevermem\"\n    },\n    {\n      \"id\": \"act-638e22c70efa3239\",\n      \"kind\": \"derivation\",\n      \"memberIds\": [\n        \"mem-2\"\n      ],\n      \"reason\": \"consolidation\",\n      \"detail\": \"no entity\",\n      \"targets\": [\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"key\": \"ffff\",\n      \"content\": \"no entity\",\n      \"derivedFrom\": [\n        \"mem-2\"\n      ]\n    },\n    {\n      \"id\": \"act-99089bd967f4abec\",\n      \"kind\": \"governance\",\n      \"memberIds\": [\n        \"mem-2\"\n      ],\n      \"reason\": \"decayed_unused\",\n      \"detail\": \"90 days, never read\",\n      \"targets\": [\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"memoryId\": \"mem-2\",\n      \"suggestedStatus\": \"archived\"\n    }\n  ],\n  \"applied\": [\n    \"act-6a3a30fada152d74\",\n    \"act-e598e258f115269f\"\n  ]\n}\n"
+    "unmarkedBytes": "{\n  \"runId\": \"gov-0123456789abcdef\",\n  \"namespace\": \"main\",\n  \"at\": \"2026-06-15T03:00:00.000Z\",\n  \"mode\": \"apply\",\n  \"actions\": [\n    {\n      \"id\": \"act-9d7355dcf159914b\",\n      \"kind\": \"duplicate\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"mem-2\"\n      ],\n      \"reason\": \"semantic_duplicate\",\n      \"detail\": \"mem-2 duplicates mem-1 (0.94)\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        },\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"keep\": \"mem-1\",\n      \"drop\": \"mem-2\",\n      \"score\": 0.9384\n    },\n    {\n      \"id\": \"act-6a3a30fada152d74\",\n      \"kind\": \"duplicate\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"missing\"\n      ],\n      \"reason\": \"semantic_duplicate\",\n      \"detail\": \"missing duplicates mem-1 (1.00)\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"keep\": \"mem-1\",\n      \"drop\": \"missing\",\n      \"score\": 1\n    },\n    {\n      \"id\": \"act-24f6ba1c594d7fef\",\n      \"kind\": \"contradiction\",\n      \"memberIds\": [\n        \"mem-3\",\n        \"mem-1\"\n      ],\n      \"reason\": \"contradiction\",\n      \"detail\": \"mem-3 is superseded by mem-1\",\n      \"targets\": [\n        {\n          \"id\": \"mem-3\",\n          \"status\": \"archived\",\n          \"contentHash\": \"a159583e0730e3f92146e196aaa7c687a97770152057a5353db85eb6fc2538c8\"\n        },\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"older\": \"mem-3\",\n      \"newer\": \"mem-1\"\n    },\n    {\n      \"id\": \"act-3fb6df1500c86206\",\n      \"kind\": \"entity_merge\",\n      \"memberIds\": [\n        \"project:orbit\",\n        \"orbit\"\n      ],\n      \"reason\": \"entity_alias\",\n      \"detail\": \"project:orbit is an alias of orbit (0.80)\",\n      \"targets\": [],\n      \"from\": \"project:orbit\",\n      \"to\": \"orbit\",\n      \"score\": 0.8\n    },\n    {\n      \"id\": \"act-9b54d9ec545dab4e\",\n      \"kind\": \"derivation\",\n      \"memberIds\": [\n        \"mem-1\",\n        \"mem-3\"\n      ],\n      \"reason\": \"consolidation\",\n      \"detail\": \"Orbit stores memories as markdown\",\n      \"targets\": [\n        {\n          \"id\": \"mem-1\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        },\n        {\n          \"id\": \"mem-3\",\n          \"status\": \"archived\",\n          \"contentHash\": \"a159583e0730e3f92146e196aaa7c687a97770152057a5353db85eb6fc2538c8\"\n        }\n      ],\n      \"key\": \"abcdef0123456789\",\n      \"content\": \"Orbit stores memories as markdown\",\n      \"derivedFrom\": [\n        \"mem-1\",\n        \"mem-3\"\n      ],\n      \"entityRef\": \"orbit\"\n    },\n    {\n      \"id\": \"act-638e22c70efa3239\",\n      \"kind\": \"derivation\",\n      \"memberIds\": [\n        \"mem-2\"\n      ],\n      \"reason\": \"consolidation\",\n      \"detail\": \"no entity\",\n      \"targets\": [\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"key\": \"ffff\",\n      \"content\": \"no entity\",\n      \"derivedFrom\": [\n        \"mem-2\"\n      ]\n    },\n    {\n      \"id\": \"act-99089bd967f4abec\",\n      \"kind\": \"governance\",\n      \"memberIds\": [\n        \"mem-2\"\n      ],\n      \"reason\": \"decayed_unused\",\n      \"detail\": \"90 days, never read\",\n      \"targets\": [\n        {\n          \"id\": \"mem-2\",\n          \"status\": \"active\",\n          \"contentHash\": \"892b2cda94a352508c41ee95c5c1b2f2600b18dd71d8d79667b93e7bb5ee4643\"\n        }\n      ],\n      \"memoryId\": \"mem-2\",\n      \"suggestedStatus\": \"archived\"\n    }\n  ],\n  \"applied\": [\n    \"act-6a3a30fada152d74\",\n    \"act-3fb6df1500c86206\"\n  ]\n}\n"
   }
 }

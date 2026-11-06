@@ -536,20 +536,20 @@ fn an_alias_merge_reaches_the_entity_card_and_the_graph() {
     let source = source_of(&[
         mem(
             "shared",
-            "nevermem ships a single binary",
+            "orbit ships a single binary",
             "team",
-            &[("entityRef", "nevermem".into())],
+            &[("entityRef", "orbit".into())],
         ),
         mem(
             "mine",
             "my kettle notes for the project",
             "alpha",
-            &[("entityRef", "project:nevermem".into())],
+            &[("entityRef", "project:orbit".into())],
         ),
     ]);
     let table = crate::entity_alias::build_alias_table(&[crate::entity_alias::AliasEntry {
-        from: "project:nevermem".to_owned(),
-        to: "nevermem".to_owned(),
+        from: "project:orbit".to_owned(),
+        to: "orbit".to_owned(),
         verdict: crate::entity_alias::Verdict::Same,
         at: String::new(),
         reason: None,

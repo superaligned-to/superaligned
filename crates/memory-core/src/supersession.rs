@@ -339,7 +339,7 @@ mod tests {
                 "x",
                 &[
                     ("namespace", "team".into()),
-                    ("entityRef", "nevermem".into()),
+                    ("entityRef", "orbit".into()),
                     ("structuredAttributes", attrs("{\"field\":\"x\"}")),
                 ],
             ),
@@ -350,7 +350,7 @@ mod tests {
                 "x",
                 &[
                     ("namespace", "team".into()),
-                    ("entityRef", "project:nevermem".into()),
+                    ("entityRef", "project:orbit".into()),
                     ("structuredAttributes", attrs("{\"field\":\"x\"}")),
                 ],
             ),

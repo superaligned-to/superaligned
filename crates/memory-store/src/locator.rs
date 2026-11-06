@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn locators_resolve_relative_to_the_root_and_escapes_are_refused() {
-        let base = resolve_path(Path::new("/tmp/nevermem-locator-tests"));
+        let base = resolve_path(Path::new("/tmp/memory-locator-tests"));
         assert_eq!(
             ok(
                 locator_to_absolute(&base, Path::new("default/memories/2026-03-01/mem-1.md")),
@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn a_locator_round_trips_back_to_the_same_relative_handle() {
-        let base = resolve_path(Path::new("/tmp/nevermem-locator-round-trip"));
+        let base = resolve_path(Path::new("/tmp/memory-locator-round-trip"));
         let absolute = base
             .join("default")
             .join("memories")

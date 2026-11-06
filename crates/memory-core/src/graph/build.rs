@@ -879,8 +879,8 @@ mod tests {
 
     #[test]
     fn an_untyped_entity_carries_no_subtype_at_all() {
-        let g = build_graph(&[mem("m1", &[("entityRef", "nevermem".into())])], None);
-        let node = match g.nodes.get(&entity_node_id("nevermem", None)) {
+        let g = build_graph(&[mem("m1", &[("entityRef", "orbit".into())])], None);
+        let node = match g.nodes.get(&entity_node_id("orbit", None)) {
             Some(node) => node,
             None => panic!("the entity node is missing"),
         };

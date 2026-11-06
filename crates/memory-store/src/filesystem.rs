@@ -1005,7 +1005,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_state_store_persists_across_instances_and_serializes_appends() {
-        let dir = crate::tests_support::temp_dir("nevermem-state-");
+        let dir = crate::tests_support::temp_dir("memory-state-");
         let store = FilesystemStateStore::new(dir.path());
         assert_eq!(store.read("state/settings.json").await.ok().flatten(), None);
         store
@@ -1048,7 +1048,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_reentrant_acquisition_of_a_held_lock_runs_inline() {
-        let dir = crate::tests_support::temp_dir("nevermem-lock-");
+        let dir = crate::tests_support::temp_dir("memory-lock-");
         let store = FilesystemStateStore::new(dir.path());
         let outcome = store
             .with_lock("state/settings.json", || async {
@@ -1066,7 +1066,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_memory_revision_moves_on_writes_but_not_on_use_counters() {
-        let dir = crate::tests_support::temp_dir("nevermem-memory-revision-");
+        let dir = crate::tests_support::temp_dir("memory-memory-revision-");
         let store = FsStorage::new(dir.path());
         let rev = || async {
             store
@@ -1114,7 +1114,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_revision_advances_on_mutations_and_starts_at_zero() {
-        let dir = crate::tests_support::temp_dir("nevermem-revision-");
+        let dir = crate::tests_support::temp_dir("memory-revision-");
         let store = FilesystemStateStore::new(dir.path());
         assert_eq!(
             store.revision().await.unwrap_or_else(|e| panic!("{e}")),
@@ -1145,7 +1145,7 @@ mod tests {
 
     #[tokio::test]
     async fn read_tail_reads_the_last_bytes_and_flags_a_whole_file() {
-        let dir = crate::tests_support::temp_dir("nevermem-tail-");
+        let dir = crate::tests_support::temp_dir("memory-tail-");
         let store = FilesystemStateStore::new(dir.path());
         let body = "line-one\nline-two\nline-three\n";
         store
@@ -1178,7 +1178,7 @@ mod tests {
 
     #[tokio::test]
     async fn list_only_reports_the_directory_asked_for() {
-        let dir = crate::tests_support::temp_dir("nevermem-list-");
+        let dir = crate::tests_support::temp_dir("memory-list-");
         let store = FilesystemStateStore::new(dir.path());
         store
             .write("costs/2026-10.json", "{}")
@@ -1219,7 +1219,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_memory_written_through_one_instance_reads_through_the_next() {
-        let dir = crate::tests_support::temp_dir("nevermem-fs-");
+        let dir = crate::tests_support::temp_dir("memory-fs-");
         let factory = FS_STORAGE_FACTORY;
         let first = factory.create(dir.path());
         first
@@ -1253,7 +1253,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_namespace_scoped_read_never_sees_another_tenants_record() {
-        let dir = crate::tests_support::temp_dir("nevermem-ns-");
+        let dir = crate::tests_support::temp_dir("memory-ns-");
         let store = FS_STORAGE_FACTORY.create(dir.path());
         store
             .ensure_directories()
@@ -1288,7 +1288,7 @@ mod tests {
         // The audit path appends a line and a later request reads the file; the
         // write must have reached the OS by the time the append resolves, not
         // when the handle drops (see `atomic.rs`).
-        let dir = crate::tests_support::temp_dir("nevermem-store-append-visible-");
+        let dir = crate::tests_support::temp_dir("memory-store-append-visible-");
         let store = FilesystemStateStore::new(dir.path());
         for line in ["first\n", "second\n"] {
             store

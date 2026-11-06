@@ -137,7 +137,7 @@ mod tests {
 
     #[tokio::test]
     async fn filesystem_and_sqlite_deltas_match_rebuilds() {
-        let dir = crate::tests_support::temp_dir("nevermem-stats-");
+        let dir = crate::tests_support::temp_dir("memory-stats-");
         check(crate::filesystem::FS_STORAGE_FACTORY.create(&dir.path().join("fs"))).await;
         let db = crate::sqlite::open_sqlite(&dir.path().join("sqlite.db"))
             .unwrap_or_else(|err| panic!("{err}"));

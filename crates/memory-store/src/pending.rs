@@ -49,7 +49,7 @@ pub fn queue_pending_journal<J: Any + Send + 'static>(item: J) -> bool {
         .unwrap_or(false)
 }
 
-/// The buffer surface `with_pending_turns` drives; `nevermem-service`'s turn
+/// The buffer surface `with_pending_turns` drives; `memory-service`'s turn
 /// buffer implements it. `restore` replaces what the key holds, `snapshot`
 /// clones what it holds now — the same pair the Node buffer exposes.
 pub trait PendingBuffer {
@@ -236,7 +236,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_successful_run_writes_the_screened_batch_to_disk() {
-        let dir = crate::tests_support::temp_dir("nevermem-pending-write-");
+        let dir = crate::tests_support::temp_dir("memory-pending-write-");
         let buffer = TestBuffer::new();
         let key = "default\u{0}session-1";
         let outcome: Result<u32, PendingError> = with_pending_turns(
@@ -265,7 +265,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_restores_the_previous_batch_and_writes_the_merged_one() {
-        let dir = crate::tests_support::temp_dir("nevermem-pending-restore-");
+        let dir = crate::tests_support::temp_dir("memory-pending-restore-");
         let key = "default\u{0}session-2";
         // Seed a previous batch through a real run.
         let first = TestBuffer::new();
@@ -328,7 +328,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_batch_that_screens_empty_removes_the_file() {
-        let dir = crate::tests_support::temp_dir("nevermem-pending-empty-");
+        let dir = crate::tests_support::temp_dir("memory-pending-empty-");
         let key = "default\u{0}session-3";
         let buffer = TestBuffer::new();
         let seed: Result<(), PendingError> = with_pending_turns(
@@ -377,7 +377,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_run_restores_the_previous_batch_and_leaves_the_file() {
-        let dir = crate::tests_support::temp_dir("nevermem-pending-fail-");
+        let dir = crate::tests_support::temp_dir("memory-pending-fail-");
         let key = "default\u{0}session-4";
         let buffer = TestBuffer::new();
         let seed: Result<(), PendingError> = with_pending_turns(
@@ -441,7 +441,7 @@ mod tests {
 
     #[tokio::test]
     async fn queued_journal_items_flush_even_when_the_work_fails() {
-        let dir = crate::tests_support::temp_dir("nevermem-pending-journal-");
+        let dir = crate::tests_support::temp_dir("memory-pending-journal-");
         let key = "default\u{0}session-5";
         let buffer = TestBuffer::new();
         let received: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));

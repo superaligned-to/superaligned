@@ -84,7 +84,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_write_replaces_the_target_and_leaves_no_temp_file() {
-        let dir = crate::tests_support::temp_dir("nevermem-atomic-");
+        let dir = crate::tests_support::temp_dir("memory-atomic-");
         let target = dir.path().join("state").join("settings.json");
         atomic_write_file(&target, "first")
             .await
@@ -110,7 +110,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_rename_leaves_no_temp_file() {
-        let dir = crate::tests_support::temp_dir("nevermem-atomic-fail-");
+        let dir = crate::tests_support::temp_dir("memory-atomic-fail-");
         let target = dir.path().join("blocked");
         // A non-empty directory at the target makes the rename fail.
         tokio::fs::create_dir_all(&target)

@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn ae3_equal_peaks_with_different_medians_produce_different_verdicts() {
-        // Measured: "what is superaligned" against "what is nevermem" at
+        // Measured: two "what is <product>" prompts for two products at
         // identical parameters -- same maximum, medians 0.739 and 0.389.
         let strong = analyse_bind(&BindInput {
             scores: vec![1.5, 1.1, 0.9, 0.739, 0.6, 0.5, 0.45],

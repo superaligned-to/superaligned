@@ -32,7 +32,7 @@ pub fn default_resolve(entity_ref: &str) -> String {
 /// Cards are keyed on resolved identity, so two spellings of one entity produce
 /// one card rather than two half-populated ones. The card carries the resolved
 /// name too: labelling it with whichever spelling came first put
-/// `project:nevermem` in the assembled context long after the merge.
+/// `project:orbit` in the assembled context long after the merge.
 ///
 /// `corpus` is the read set's memories, in read order — the caller reads them
 /// exactly as `buildEntitySection` did in Node, and passing them in keeps this
@@ -359,26 +359,26 @@ mod tests {
         let corpus = [
             mem(
                 "m1",
-                "nevermem stores atomic claims",
+                "orbit stores atomic claims",
                 "team",
-                &[("entityRef", "nevermem")],
+                &[("entityRef", "orbit")],
             ),
             mem(
                 "m2",
                 "the project ships an mcp surface",
                 "team",
-                &[("entityRef", "project:nevermem")],
+                &[("entityRef", "project:orbit")],
             ),
             mem(
                 "m3",
                 "the project runs a nightly pass",
                 "team",
-                &[("entityRef", "project:nevermem")],
+                &[("entityRef", "project:orbit")],
             ),
         ];
         let table = crate::entity_alias::build_alias_table(&[crate::entity_alias::AliasEntry {
-            from: "project:nevermem".to_owned(),
-            to: "nevermem".to_owned(),
+            from: "project:orbit".to_owned(),
+            to: "orbit".to_owned(),
             verdict: crate::entity_alias::Verdict::Same,
             at: String::new(),
             reason: None,
@@ -393,7 +393,7 @@ mod tests {
             &BTreeSet::new(),
         );
         assert_eq!(cards.len(), 1);
-        assert_eq!(cards[0].entity_ref, "nevermem");
+        assert_eq!(cards[0].entity_ref, "orbit");
         assert_eq!(cards[0].supporting.len(), 2);
     }
 
@@ -428,13 +428,13 @@ mod tests {
                 "seed",
                 "the seed",
                 "team",
-                &[("entityRef", "project:nevermem")],
+                &[("entityRef", "project:orbit")],
             ),
             mem(
                 "other",
-                "nevermem ships weekly",
+                "orbit ships weekly",
                 "team",
-                &[("entityRef", "project:nevermem")],
+                &[("entityRef", "project:orbit")],
             ),
         ];
         let seeds = vec![corpus[0].clone()];
@@ -446,7 +446,7 @@ mod tests {
                 None,
                 &BTreeSet::new()
             ),
-            "### nevermem\n- nevermem ships weekly"
+            "### orbit\n- orbit ships weekly"
         );
     }
 

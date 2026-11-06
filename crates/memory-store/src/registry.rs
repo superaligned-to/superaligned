@@ -410,7 +410,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unbound_path_gets_a_filesystem_store_at_its_parent_directory() {
-        let dir = crate::tests_support::temp_dir("nevermem-registry-");
+        let dir = crate::tests_support::temp_dir("memory-registry-");
         let target = dir.path().join("state").join("settings.json");
         write_state_file(&target, "{}")
             .await
@@ -427,7 +427,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_bound_root_routes_reads_and_writes_through_its_store() {
-        let dir = crate::tests_support::temp_dir("nevermem-registry-bound-");
+        let dir = crate::tests_support::temp_dir("memory-registry-bound-");
         let store = FilesystemStateStore::new(dir.path());
         let probe = store.clone();
         let binding = bind_state_store(dir.path(), AnyStateStore::Filesystem(store), None);
@@ -459,7 +459,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_most_specific_bound_root_wins() {
-        let dir = crate::tests_support::temp_dir("nevermem-registry-specific-");
+        let dir = crate::tests_support::temp_dir("memory-registry-specific-");
         let outer = FilesystemStateStore::new(dir.path());
         let inner = FilesystemStateStore::new(&dir.path().join("sub"));
         let outer_probe = outer.clone();
@@ -492,7 +492,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_resource_reads_as_none_and_reads_as_an_error_when_forced() {
-        let dir = crate::tests_support::temp_dir("nevermem-registry-missing-");
+        let dir = crate::tests_support::temp_dir("memory-registry-missing-");
         let target = dir.path().join("state").join("never.json");
         assert_eq!(read_state(&target).await.ok().flatten(), None);
         let error = match read_state_file(&target).await {
@@ -504,7 +504,7 @@ mod tests {
 
     #[tokio::test]
     async fn listing_reports_only_direct_children() {
-        let dir = crate::tests_support::temp_dir("nevermem-registry-listing-");
+        let dir = crate::tests_support::temp_dir("memory-registry-listing-");
         write_state_file(&dir.path().join("costs").join("a.json"), "{}")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
@@ -522,7 +522,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_sqlite_root_routes_state_and_vectors_until_unbound() {
-        let dir = crate::tests_support::temp_dir("nevermem-registry-sqlite-");
+        let dir = crate::tests_support::temp_dir("memory-registry-sqlite-");
         let root = dir.path().join("data");
         let store = crate::sqlite::open_sqlite(&dir.path().join("db.sqlite3"))
             .unwrap_or_else(|e| panic!("{e}"));

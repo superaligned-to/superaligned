@@ -513,7 +513,7 @@ pub(crate) mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn filesystem_queue_is_leased_idempotent_and_revision_safe() {
-        let dir = crate::tests_support::temp_dir("nevermem-jobs-");
+        let dir = crate::tests_support::temp_dir("memory-jobs-");
         let state = Arc::new(AnyStateStore::Filesystem(
             crate::filesystem::FilesystemStateStore::new(dir.path()),
         ));
@@ -526,7 +526,7 @@ pub(crate) mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn sqlite_queue_is_leased_idempotent_and_revision_safe() {
-        let dir = crate::tests_support::temp_dir("nevermem-jobs-sqlite-");
+        let dir = crate::tests_support::temp_dir("memory-jobs-sqlite-");
         let store = crate::sqlite::open_sqlite(&dir.path().join("test.sqlite"))
             .unwrap_or_else(|e| panic!("{e}"));
         let state = Arc::new(AnyStateStore::Sqlite(store.state()));

@@ -62,7 +62,7 @@ pub fn is_entity_subtype(value: &str) -> bool {
 /// The kind a single `entityRef` spelling declares, if any.
 ///
 /// Three conventions, most explicit first: a colon qualifier
-/// (`project:nevermem`), a dash prefix (`project-endurance`), and a dash suffix
+/// (`project:orbit`), a dash prefix (`project-endurance`), and a dash suffix
 /// (`superaligned-company`). A qualifier outside the vocabulary (`system:codex`,
 /// `repo:…`) declares nothing but does not block the other forms, so
 /// `repo:acme-company` still reads as a company. Everything else is untyped.
@@ -145,12 +145,12 @@ mod tests {
 
     #[test]
     fn bare_entity_name_strips_only_vocabulary_qualifiers() {
-        assert_eq!(bare_entity_name("project:nevermem"), "nevermem");
-        assert_eq!(bare_entity_name("PROJECT:Nevermem"), "Nevermem");
+        assert_eq!(bare_entity_name("project:orbit"), "orbit");
+        assert_eq!(bare_entity_name("PROJECT:Orbit"), "Orbit");
         assert_eq!(bare_entity_name(" person: ada "), "ada");
         assert_eq!(bare_entity_name("system:codex"), "system:codex");
         assert_eq!(bare_entity_name("project:"), "project:");
-        assert_eq!(bare_entity_name("  nevermem "), "nevermem");
+        assert_eq!(bare_entity_name("  orbit "), "orbit");
     }
 
     #[test]
@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn a_colon_qualifier_is_most_explicit() {
         assert_eq!(
-            classify_entity_subtype("project:nevermem"),
+            classify_entity_subtype("project:orbit"),
             Some(EntitySubtype::Project)
         );
         assert_eq!(
@@ -226,7 +226,7 @@ mod tests {
 
     #[test]
     fn everything_else_is_untyped_including_a_leading_colon() {
-        assert_eq!(classify_entity_subtype("nevermem"), None);
+        assert_eq!(classify_entity_subtype("orbit"), None);
         assert_eq!(classify_entity_subtype(""), None);
         assert_eq!(classify_entity_subtype("   "), None);
         assert_eq!(classify_entity_subtype(":project"), None);
