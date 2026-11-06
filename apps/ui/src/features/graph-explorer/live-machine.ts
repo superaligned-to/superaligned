@@ -1,6 +1,7 @@
 import { assign, fromPromise, setup } from "xstate";
+import { apiErrorMessage, isApiError } from "../../api/errors.ts";
 import type { JournalQuery, RecallJournalEntry, RecallJournalSlice } from "./api.ts";
-import { apiErrorMessage, compareEntries, isApiError, journalId } from "./api.ts";
+import { compareEntries, journalId } from "./api.ts";
 
 const PAGE_LIMIT = 10;
 
