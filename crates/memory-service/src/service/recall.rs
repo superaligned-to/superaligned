@@ -25,7 +25,7 @@ use super::recall_json::recall_json;
 use super::settings::Eff;
 
 use super::recorder::Served;
-use super::vectors::{ArmedSearch, arm_one};
+use super::vectors::{ArmedSearch, EXCEEDED, arm_one};
 use super::{MemoryService, MsFn, require_text};
 
 pub type Stages = Vec<(&'static str, f64)>;
@@ -277,12 +277,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 self.graph,
             )
             .await?;
+        let late = semantic_deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
         let lexical = proj.bm25.search(&prompt, width);
         let prep_ms = (self.clock.mono_ms)() - at;
-        let (vectors, embed_ms) = embed.await.unwrap_or_else(|e| {
+        let (mut vectors, embed_ms) = embed.await.unwrap_or_else(|e| {
             let failed = format!("query embedding failed: {e}");
             (HashMap::from([(prompt.clone(), Err(failed))]), 0.0)
         });
+        let warming = matches!(vectors.get(&prompt), Some(Err(e)) if e == super::warm::WARMING);
+        if late && self.embeddings.is_some() && !warming {
+            vectors = HashMap::from([(prompt.clone(), Err(EXCEEDED.to_owned()))]);
+        }
         laps.overlapped(&[("projection", prep_ms), ("vectors", embed_ms)]);
         let now_ms = (self.clock.wall_ms)();
         let (result, seeded) = {

@@ -549,7 +549,7 @@ impl StorageLike for SlowProjection {
 }
 
 #[tokio::test]
-async fn projection_setup_consumes_budget_before_embedding_is_started() {
+async fn projection_setup_past_the_budget_degrades_even_when_the_overlapped_embedding_finished() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-budget-projection-");
     let storage = Arc::new(SlowProjection {
@@ -563,10 +563,9 @@ async fn projection_setup_consumes_budget_before_embedding_is_started() {
         .await
         .expect("setup exhaustion degrades instead of skipping memory");
     assert_lexical_graph(&out);
-    assert_eq!(
-        provider.calls.load(Ordering::SeqCst),
-        0,
-        "an already expired semantic budget must not start embedding"
+    assert!(
+        provider.calls.load(Ordering::SeqCst) <= 1,
+        "the query embeds at most once, alongside the projection"
     );
 }
 

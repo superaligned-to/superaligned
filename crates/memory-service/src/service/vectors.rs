@@ -86,6 +86,8 @@ pub async fn snapshot<S: StorageLike>(
 
 pub type VectorHalf = Result<Vec<SearchHit>, String>;
 
+pub const EXCEEDED: &str = "query embedding exceeded semantic budget";
+
 pub async fn vector_half(
     data_dir: &Path,
     embeddings: &dyn Embeddings,
@@ -99,7 +101,7 @@ pub async fn vector_half(
             Some(deadline) => {
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                 if remaining.is_zero() {
-                    return Err("query embedding exceeded semantic budget".to_owned());
+                    return Err(EXCEEDED.to_owned());
                 }
                 EmbedOpts {
                     timeout_ms: Some((remaining.as_millis() as u64).max(1)),
@@ -119,7 +121,7 @@ pub async fn vector_half(
     let vectors = match semantic_deadline {
         Some(deadline) => tokio::time::timeout_at(deadline, embed)
             .await
-            .map_err(|_| "query embedding exceeded semantic budget".to_owned())??,
+            .map_err(|_| EXCEEDED.to_owned())??,
         None => embed.await?,
     };
     let Some(query) = vectors.first() else {
