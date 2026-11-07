@@ -72,12 +72,12 @@ Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `
 
 ## Storage
 
-| `storageDriver`               | Data location                                         |
-| ----------------------------- | ----------------------------------------------------- |
+| `storageDriver`               | Data location                                                                                  |
+| ----------------------------- | ---------------------------------------------------------------------------------------------- |
 | `postgres-embedded` (default) | Managed PostgreSQL cluster under `<dataDir>/postgres`; binaries shared in `~/.memory/postgres` |
-| `postgres`                    | The database named by `databaseUrl`                   |
-| `sqlite`                      | `<dataDir>/memory.sqlite3`                            |
-| `filesystem`                  | Markdown memories and JSONL state under `dataDir`     |
+| `postgres`                    | The database named by `databaseUrl`                                                            |
+| `sqlite`                      | `<dataDir>/memory.sqlite3`                                                                     |
+| `filesystem`                  | Markdown memories and JSONL state under `dataDir`                                              |
 
 `memory migrate-store --to <driver>` copies and verifies the store before switching. Inference and embedding calls go to the providers you configure; embeddings are optional.
 
