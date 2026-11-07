@@ -10,6 +10,7 @@ content, prompts, credentials or tokens.
 
 | Corpus | Consumed by |
 | --- | --- |
+| `aclp/context-result.schema.json`: the `input.submitted` result schema, hand-copied from `CONTEXT_SCHEMA` | `memory-server/src/aclp/tests.rs`, ACLP clients in hooks and plugins |
 | `config/config-cases.json`: `~` expansion and host classification | `memory-tests/tests/config/round_trip.rs` |
 | `config/settings-cases.json`: cron corpus, pattern compilation, refusals | `memory-tests/tests/config/settings_round_trip.rs` |
 | `config/doctor-cases.json` | `memory-tests/tests/config/doctor_golden.rs` |

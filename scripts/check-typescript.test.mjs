@@ -76,8 +76,8 @@ function rejects(input, pattern) {
 
 test("exports the exact historical ceiling, strict profile, and explained UI exception", () => {
   assert.deepEqual(LEGACY_UNSAFE_BASELINE, {
-    "apps/openclaw/src/index.test.ts": { typeAssertion: 4 },
-    "apps/openclaw/test/bridge.test.ts": { typeAssertion: 3 },
+    "apps/openclaw/src/index.test.ts": { typeAssertion: 2 },
+    "apps/openclaw/test/bridge.test.ts": { typeAssertion: 2 },
   });
   assert.deepEqual(REQUIRED_COMPILER_FLAGS, [
     "strict",
@@ -303,11 +303,8 @@ test("checks TSX and declaration files, including test files", () => {
   }
 });
 
-test("excludes only locked vendor files and the exact generated route tree", () => {
-  const input = fixture([
-    file("apps/openclaw/vendor/aclp-sdk.d.mts", "export type Vendor = any;"),
-    file("apps/ui/src/routeTree.gen.ts", "export const route = value!;"),
-  ]);
+test("excludes only the exact generated route tree", () => {
+  const input = fixture([file("apps/ui/src/routeTree.gen.ts", "export const route = value!;")]);
   assert.deepEqual(checkTypeScript(input).errors, []);
   rejects(fixture([file("apps/ui/src/nested/routeTree.gen.ts", "value!;")]), /nonNull/);
   rejects(fixture([file("apps/other/vendor/authored.ts", "let value: any;")]), /any/);
@@ -315,13 +312,13 @@ test("excludes only locked vendor files and the exact generated route tree", () 
 
 test("accepts only exact per-file historical counts", () => {
   const path = "apps/openclaw/src/index.test.ts";
-  const input = fixture([file(path, "value as A; value as B; value as C; value as D;")]);
-  input.baseline = { [path]: { typeAssertion: 4 } };
+  const input = fixture([file(path, "value as A; value as B;")]);
+  input.baseline = { [path]: { typeAssertion: 2 } };
   assert.deepEqual(checkTypeScript(input).errors, []);
-  input.files.at(-1).source += "value as E;";
-  rejects(input, /typeAssertion.*5.*4/);
+  input.files.at(-1).source += "value as C;";
+  rejects(input, /typeAssertion.*3.*2/);
   input.files.at(-1).source = "value as A;";
-  rejects(input, /stale.*typeAssertion.*1.*4/);
+  rejects(input, /stale.*typeAssertion.*1.*2/);
   input.baseline = { [path]: { typeAssertion: 1 } };
   assert.deepEqual(checkTypeScript(input).errors, []);
 });
@@ -368,14 +365,12 @@ test("accepts explicit TS/TSX, actual JavaScript, assets, package imports, and d
       import "./style.css";
       import "package/subpath";
       import "node:fs";
-      import sdk from "../../openclaw/vendor/aclp-sdk.mjs";
     `,
     ),
     file("apps/ui/src/other.ts"),
     file("apps/ui/src/view.tsx"),
     file("apps/ui/src/actual.js"),
     file("apps/ui/src/style.css", "body {}"),
-    file("apps/openclaw/vendor/aclp-sdk.d.mts", "export default function sdk(): void;"),
   ]);
   assert.deepEqual(checkTypeScript(input).errors, []);
 });

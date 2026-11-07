@@ -38,9 +38,9 @@ const result = (metadata) => checkCrates({ metadata });
 
 test("GEN-EP-006 preserves every documented Rust ceiling", () => {
   assert.equal(MAX_RUNTIME_CRATES, 25);
-  assert.equal(MAX_LOCK_CRATES, 270);
-  assert.equal(MAX_BUILD_SCRIPT_CRATES, 44);
-  assert.equal(MAX_PROC_MACRO_CRATES, 19);
+  assert.equal(MAX_LOCK_CRATES, 298);
+  assert.equal(MAX_BUILD_SCRIPT_CRATES, 50);
+  assert.equal(MAX_PROC_MACRO_CRATES, 24);
 });
 
 test("complete shipped and tools workspace passes; empty metadata does not", () => {

@@ -1,3 +1,4 @@
+mod cursor;
 mod host;
 mod input;
 
@@ -21,7 +22,11 @@ struct Options<'a> {
 
 fn valid_event(harness: &str, event: &str) -> bool {
     match harness {
-        "omp" | "amp" | "cline-cli" => matches!(event, "prompt" | "tool" | "session-end"),
+        "omp" | "amp" | "cline-cli" | "opencode" => {
+            matches!(event, "prompt" | "tool" | "session-end")
+        }
+        "claude-code" => matches!(event, "UserPromptSubmit" | "PostToolUse" | "SessionEnd"),
+        "codex" => matches!(event, "UserPromptSubmit" | "PostToolUse"),
         "cursor" => matches!(
             event,
             "sessionStart"
@@ -125,6 +130,15 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
         Ok(Err(reason)) => return fail_open(input::empty(opts.harness, opts.event), reason),
         Err(_) => return fail_open(input::empty(opts.harness, opts.event), "stdin_deadline"),
     };
+    if opts.harness == "claude-code" && cursor::superseded(opts.event, &bytes, &sys.home) {
+        let output = input::empty(opts.harness, opts.event);
+
+        return CommandResult::ok(if output.is_empty() {
+            Vec::new()
+        } else {
+            vec![output]
+        });
+    }
     let mut action = match input::parse(opts.harness, opts.event, &bytes) {
         Ok(action) => action,
         Err(_) => {

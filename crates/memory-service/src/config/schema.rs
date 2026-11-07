@@ -183,7 +183,7 @@ const DEFAULT_PROTECTED: [&str; 5] = [
     "procedure",
 ];
 
-pub(crate) const FIELDS: [Field; 77] = [
+pub(crate) const FIELDS: [Field; 78] = [
     Field {
         key: "dataDir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -243,6 +243,15 @@ pub(crate) const FIELDS: [Field; 77] = [
         mutability: Mutability::ReadOnly { registry: 5 },
         scope: Scope::Config,
         default: Default::Int(8787),
+        validator: Validator::Intish { min: 1, max: 65535 },
+    },
+    // Unset means listenPort + 1, so the ACLP callback endpoint follows a moved
+    // HTTP port without a second edit.
+    Field {
+        key: "aclpListenPort",
+        mutability: Mutability::ReadOnly { registry: 27 },
+        scope: Scope::Config,
+        default: Default::None,
         validator: Validator::Intish { min: 1, max: 65535 },
     },
     Field {
@@ -1072,10 +1081,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(READ_ONLY_KEYS.len(), 27);
+        assert_eq!(READ_ONLY_KEYS.len(), 28);
         assert_eq!(SECRET_KEYS.len(), 6);
         assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
         assert_eq!(editable_keys().len(), 47);
-        assert_eq!(config_keys().len(), 64);
+        assert_eq!(config_keys().len(), 65);
     }
 }

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![recursion_limit = "512"]
 
+pub mod aclp;
 pub mod local;
 pub mod log;
 pub mod pipeline;

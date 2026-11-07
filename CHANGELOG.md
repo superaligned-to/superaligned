@@ -14,11 +14,11 @@ The OSS repository is currently private.
   agent-recall playback.
 - A Labels switch with viewport culling and distance-based detail.
 - A shared local/CI gate for formatting, strict TypeScript, Rust feature lanes,
-  tested structural guards, immutable vendor provenance and real native/portable
+  tested structural guards and real native/portable
   PostgreSQL, Redis and embedded PostgreSQL contracts.
 - Rust native integrations for OMP, Cursor desktop, Gemini CLI, Copilot CLI,
   current Kiro CLI V3, Amp, Cline CLI/SDK and Devin CLI/Local. The compiled
-  `memory hook` host reuses the pinned ACLP SDK/provider without an additional
+  `memory hook` host speaks ACLP through the `aclp` crate without an additional
   Node runtime; managed native plugins use their hosts' embedded runtimes.
 
   Cursor injects initial workspace context only; Kiro captures user turns but
@@ -28,16 +28,31 @@ The OSS repository is currently private.
   without disabling foreign hooks or falling back to a different account.
   Devin refuses conflicting inherited memory Claude hooks rather than
   filtering providers on ambiguous environment markers.
-- Minimal exact-pin Rust ACLP SDK vendor with reproducible provenance and a
-  maintained clean-EOF drain patch, preventing queued final notifications from
-  being dropped on normal stdio close. This is not a durable delivery guarantee.
 - Optional `semanticBudgetMs` on Rust HTTP/MCP recall. Budgeted query embedding
   gets one bounded attempt, then uses fresh authorized lexical/BM25+graph
   retrieval with degraded status if time expires. Native hooks opt in using
   remaining work time; unbudgeted calls are unchanged.
+- `memory serve` hosts an ACLP callback endpoint on `127.0.0.1:<listenPort + 1>/aclp`
+  (`aclpListenPort` overrides the port). `input.submitted` requests return recalled
+  context; prompts, mutating tool results and session ends are captured.
+  `GET /.well-known/aclp` publishes its discovery document: no auth methods,
+  the events it accepts and `input.submitted` as its one request.
+- `memory service` installs a systemd user unit on Linux, and `memory init`
+  offers to install the service (and, on Linux, boot-time lingering).
+  `memory install` records the ACLP endpoint as `aclpUrl` in `harness.json`, and
+  `memory doctor` checks that it admits notifications.
 
 ### Changed
 
+- `memory hook` posts to the daemon's ACLP endpoint (`aclpUrl`, or the port
+  after a loopback `url`). A recalling prompt is one `input.submitted` request;
+  observations are notifications.
+- Claude Code, Codex and OpenCode run `memory hook` natively, like the other
+  native integrations; reinstalling removes their earlier ACLP adapter hooks
+  and plugins, and `memory doctor` flags any that remain.
+- The OpenClaw plugin bundles `@superaligned/aclp` and posts to `aclpUrl`;
+  the Hermes provider is a standard-library HTTP client of the same endpoint
+  (`endpoint` in `memory.json`).
 - The local browser UI is an always-3D graph with independent floating islands.
   Effect schemas and tagged failures validate API boundaries; TanStack Query,
   XState, TanStack Form and thin file routes own their respective lifecycles.
@@ -72,6 +87,8 @@ The OSS repository is currently private.
 
 ### Removed
 
+- `memory aclp serve`, the vendored ACLP 0.1 Rust SDK, the generated ACLP hook
+  adapters and their stdio registry. The `aclp` crate comes from crates.io.
 - `memory ui`, `memory serve --ui-dir`, `MEMORY_UI_DIR` and the server's static
   file handler. The `memory` server is HTTP/MCP only; the read-only dashboard
   is the separate `memory-ui` program, which reads the HTTP API. Non-API browser

@@ -12,7 +12,6 @@ use memory_service::llm::{
 };
 
 use super::*;
-use crate::harness::install::{filter_hooks, merge_registry};
 use crate::harness::plan::{InstallOpts, Merge, plan_for};
 
 struct Stub {
@@ -97,7 +96,6 @@ fn probe(files: BTreeMap<String, String>, answer: Answer) -> HarnessProbe<Fake> 
         env: Env::new(),
         read_text: Box::new(move |p| files.get(p).cloned()),
         executable: Box::new(|p| p == "/opt/memory/bin/memory"),
-        handshake: Box::new(|_| Ok(12)),
         fetch: Fake(answer),
         timeout_ms: 1000,
     }
@@ -116,24 +114,8 @@ fn install_into(files: &mut BTreeMap<String, String>, harness: &str) {
         panic!("plan");
     };
     for t in plan.targets {
-        let cur = files
-            .get(&t.path)
-            .and_then(|r| match JsonValue::from_json_str(r) {
-                Ok(JsonValue::Object(o)) => Some(o),
-                _ => None,
-            });
-        let inc = match JsonValue::from_json_str(&t.contents) {
-            Ok(JsonValue::Object(o)) => o,
-            _ => Vec::new(),
-        };
         let body = match t.merge {
-            Merge::JsonFilterHooks => {
-                JsonValue::Object(filter_hooks(cur.as_deref(), &inc)).to_json_string()
-            }
-            Merge::JsonMergeAclpRegistry => JsonValue::Object(
-                merge_registry(cur.as_deref(), &inc, &|| "i-1".to_owned()).unwrap_or_default(),
-            )
-            .to_json_string(),
+            Merge::RemoveLegacy => continue,
             _ => t.contents,
         };
         files.insert(t.path, body);
@@ -269,7 +251,9 @@ async fn native_installs_report_their_environment_selected_registration() {
             .expect("native harness should have an environment-selected configuration path");
         let mut files = BTreeMap::new();
         for target in plan.targets {
-            files.insert(target.path, target.contents);
+            if target.merge != Merge::RemoveLegacy {
+                files.insert(target.path, target.contents);
+            }
         }
         files.insert(
             format!("{HOME}/.memory/harness.json"),
@@ -286,12 +270,6 @@ async fn native_installs_report_their_environment_selected_registration() {
                 .any(|line| line.contains(harness) && line.contains(&path)),
             "{harness}: {:?}",
             result.out
-        );
-        assert!(
-            !result
-                .out
-                .iter()
-                .any(|line| line.starts_with("aclp handshake"))
         );
     }
 }
@@ -333,7 +311,9 @@ async fn native_doctor_probes_selected_settings_not_the_default_profile() {
     .expect("Cursor install plan with selected settings should be valid");
     let mut files = BTreeMap::new();
     for target in plan.targets {
-        files.insert(target.path, target.contents);
+        if target.merge != Merge::RemoveLegacy {
+            files.insert(target.path, target.contents);
+        }
     }
     files.insert(
         selected.to_owned(),
@@ -430,12 +410,14 @@ async fn native_plugin_loader_must_import_the_managed_factory() {
 }
 
 #[tokio::test]
-async fn a_fresh_install_reports_the_adapter_hooks_registry_and_handshake() {
+async fn a_fresh_install_reports_its_native_hooks() {
     let r = run_harness_doctor_with(&probe(installed_files(), ok_answer())).await;
     assert_eq!(r.exit_code, 0, "{:?}", r.err);
     let text = r.out.join("\n");
-    assert!(text.contains("aclp adapter: /home/op/.config/aclp/bin/aclp-hook.mjs (@superaligned/aclp-harness 0.1.0"), "{text}");
-    assert!(text.contains("aclp handshake (memory): /opt/memory/bin/memory aclp serve initialized, resolved and exited in 12 ms"), "{text}");
+    assert!(
+        text.contains("native hooks (claude-code): /home/op/.claude/settings.json; settings: /home/op/.memory/harness.json"),
+        "{text}"
+    );
 }
 
 #[tokio::test]
@@ -471,63 +453,36 @@ async fn a_hermes_or_openclaw_only_install_reaches_the_bridge_checks() {
     }
 }
 
-#[tokio::test]
-async fn only_a_token_in_a_memory_registry_entry_is_a_leak() {
-    let reg = format!("{HOME}/.config/aclp/servers.json");
-    let run = |edit: &dyn Fn(&str) -> String| {
-        let mut files = installed_files();
-        let raw = files.get(&reg).cloned().unwrap_or_default();
-        files.insert(reg.clone(), edit(&raw));
-        probe(files, ok_answer())
-    };
-    let foreign =
-        r#"{"id":"other","manifest":{"server":{"id":"other"}},"env":{"token":"x"},"harnesses":[]}"#;
-    let h = run(&|raw: &str| {
-        raw.replacen("\"servers\":[", &format!("\"servers\":[{foreign},"), 1)
-            .replacen("\"id\":\"memory\"", "\"id\":\"column_store\"", 1)
-    });
-    let r = run_harness_doctor_with(&h).await;
-    assert!(
-        !r.err.iter().any(|e| e.contains("carries a credential")),
-        "{:?}",
-        r.err
-    );
-    let token = format!("mn_{}", "0a".repeat(20));
-    let h = run(&|raw: &str| raw.replacen("\"id\":\"memory\"", &format!("\"id\":\"{token}\""), 1));
-    let r = run_harness_doctor_with(&h).await;
-    assert!(
-        r.err
-            .iter()
-            .any(|e| e.starts_with("aclp registry: ") && e.contains("carries a credential")),
-        "{:?}",
-        r.err
-    );
+fn add_claude_hook(m: &mut BTreeMap<String, String>, event: &str, args: serde_json::Value) {
+    let p = format!("{HOME}/.claude/settings.json");
+    let mut doc: serde_json::Value =
+        serde_json::from_str(m.get(&p).map(String::as_str).unwrap_or("{}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+    doc["hooks"][event] = serde_json::json!([{
+        "matcher": "*",
+        "hooks": [{"type": "command", "command": "node", "args": args}],
+    }]);
+    m.insert(p, doc.to_string());
 }
 
 type Breaker = Box<dyn Fn(&mut BTreeMap<String, String>)>;
 
 #[tokio::test]
 async fn broken_install_components_are_rejected() {
-    let reg = format!("{HOME}/.config/aclp/servers.json");
-    let adapter = format!("{HOME}/.config/aclp/bin/aclp-hook.mjs");
-    let cases: Vec<(&str, Breaker)> = vec![
-        (
-            "registry command",
-            Box::new(move |m| {
-                let raw = m.get(&reg).cloned().unwrap_or_default();
-                m.insert(
-                    reg.clone(),
-                    raw.replace("/opt/memory/bin/memory", "/gone/memory"),
-                );
-            }),
-        ),
-        (
-            "adapter",
-            Box::new(move |m| {
-                m.remove(&adapter);
-            }),
-        ),
-    ];
+    let cases: Vec<(&str, Breaker)> = vec![(
+        "earlier adapter handler",
+        Box::new(|m| {
+            add_claude_hook(
+                m,
+                "Stop",
+                serde_json::json!([
+                    "/home/op/.config/aclp/bin/aclp-hook.mjs",
+                    "--harness",
+                    "claude-code"
+                ]),
+            )
+        }),
+    )];
     for (name, break_it) in cases {
         let mut files = installed_files();
         break_it(&mut files);
@@ -538,46 +493,20 @@ async fn broken_install_components_are_rejected() {
 }
 
 #[tokio::test]
-async fn a_failed_handshake_shows_the_bridge_stderr() {
-    let mut h = probe(installed_files(), ok_answer());
-    h.handshake = Box::new(|_| Err("exited with 1; stderr: boom".to_owned()));
+async fn leftover_opencode_plugins_are_flagged() {
+    let mut files = installed_files();
+    files.insert(
+        format!("{HOME}/.config/opencode/plugins/aclp.js"),
+        "// generated by memory install (0.1.0); do not edit\n".to_owned(),
+    );
+    let h = probe(files, ok_answer());
     let r = run_harness_doctor_with(&h).await;
     assert_eq!(r.exit_code, 1);
+    let errs = r.err.join("\n");
     assert!(
-        r.err
-            .iter()
-            .any(|l| l.contains("aclp handshake (memory)") && l.contains("stderr: boom")),
-        "{:?}",
-        r.err
+        errs.contains("/home/op/.config/opencode/plugins/aclp.js still run an earlier memory integration. Run: memory install opencode"),
+        "{errs}"
     );
-}
-
-#[test]
-fn the_live_handshake_talks_to_a_real_process() {
-    let env = vec![("PATH".to_owned(), "/bin:/usr/bin".to_owned())];
-    let ok = harness::Spawn {
-        argv: vec![
-            "/bin/sh".to_owned(),
-            "-c".to_owned(),
-            r#"while read l; do case "$l" in *initialize*) echo '{"jsonrpc":"2.0","id":"init","result":{}}';; *resolve*) echo '{"jsonrpc":"2.0","id":"probe","result":{"items":[]}}';; esac; done"#.to_owned(),
-        ],
-        env: env.clone(),
-        init: JsonValue::from_json_str(r#"{"method":"initialize"}"#).unwrap_or(JsonValue::Null),
-        resolve: JsonValue::from_json_str(r#"{"method":"context/resolve"}"#).unwrap_or(JsonValue::Null),
-    };
-    assert!(harness::live_handshake(&ok).is_ok());
-    let bad = harness::Spawn {
-        argv: vec![
-            "/bin/sh".to_owned(),
-            "-c".to_owned(),
-            "echo boom >&2; exit 1".to_owned(),
-        ],
-        env,
-        init: ok.init.clone(),
-        resolve: ok.resolve.clone(),
-    };
-    let e = harness::live_handshake(&bad).err().unwrap_or_default();
-    assert!(e.contains("stderr: boom"), "{e}");
 }
 
 #[tokio::test]
@@ -793,5 +722,48 @@ async fn the_cli_check_only_runs_for_the_cli_backends() {
     assert!(
         r.err()
             .is_some_and(|e| e.ends_with("set claudeExecutable to its full path")),
+    );
+}
+
+#[tokio::test]
+async fn a_configured_aclp_endpoint_must_admit_a_notification() {
+    let mut files = installed_files();
+    files.insert(
+        format!("{HOME}/.memory/harness.json"),
+        r#"{"version":2,"url":"http://127.0.0.1:8081","namespace":"default","aclpUrl":"http://127.0.0.1:8082/aclp"}"#.to_owned(),
+    );
+    let answer = |aclp: u16| -> Answer {
+        Arc::new(move |url| {
+            if url.ends_with("/aclp") {
+                Ok(ProbeResponse {
+                    ok: aclp < 300,
+                    status: aclp,
+                    json: None,
+                })
+            } else if url.contains("/v1/namespaces") {
+                json(true, 200, r#"["default"]"#)
+            } else {
+                json(true, 200, r#"{"memories":[]}"#)
+            }
+        })
+    };
+    let admitted = run_harness_doctor_with(&probe(files.clone(), answer(202))).await;
+    assert!(
+        admitted
+            .out
+            .iter()
+            .any(|l| l.contains("aclp endpoint: http://127.0.0.1:8082/aclp admitted")),
+        "{:?}",
+        admitted
+    );
+    let refused = run_harness_doctor_with(&probe(files, answer(400))).await;
+    assert_ne!(refused.exit_code, 0);
+    assert!(
+        refused
+            .err
+            .iter()
+            .any(|l| l.contains("answered 400 instead of 202")),
+        "{:?}",
+        refused.err
     );
 }

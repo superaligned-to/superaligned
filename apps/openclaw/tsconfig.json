@@ -15,5 +15,5 @@
     "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "rolldown.config.ts", "vendor/*.d.mts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "rolldown.config.ts"]
 }

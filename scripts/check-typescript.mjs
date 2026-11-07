@@ -8,8 +8,8 @@ import ts from "typescript";
 // These exact per-file counts may only shrink; moving debt to another file or
 // retaining a higher count after a cleanup fails. New UI code has no allowance.
 export const LEGACY_UNSAFE_BASELINE = Object.freeze({
-  "apps/openclaw/src/index.test.ts": Object.freeze({ typeAssertion: 4 }),
-  "apps/openclaw/test/bridge.test.ts": Object.freeze({ typeAssertion: 3 }),
+  "apps/openclaw/src/index.test.ts": Object.freeze({ typeAssertion: 2 }),
+  "apps/openclaw/test/bridge.test.ts": Object.freeze({ typeAssertion: 2 }),
 });
 export const REQUIRED_COMPILER_FLAGS = Object.freeze([
   "strict",
@@ -19,12 +19,6 @@ export const REQUIRED_COMPILER_FLAGS = Object.freeze([
   "verbatimModuleSyntax",
   "allowImportingTsExtensions",
   "noEmit",
-]);
-// This pair is a pinned upstream SDK bundle and its companion declaration, not
-// an exemption for arbitrary files placed in an apps/*/vendor directory.
-export const IMMUTABLE_VENDOR_FILES = Object.freeze([
-  "apps/openclaw/vendor/aclp-sdk.mjs",
-  "apps/openclaw/vendor/aclp-sdk.d.mts",
 ]);
 // GEN-TS-001: only framework-required files may be listed, with their reason.
 export const SCHEMA_LIBRARY_ALLOWLIST = Object.freeze([]);
@@ -43,7 +37,7 @@ const ALTERNATIVE_SCHEMA_LIBRARIES = new Set([
   "@vinejs/vine",
   "typia",
 ]);
-const EXCLUDED_FILES = new Set([...IMMUTABLE_VENDOR_FILES, "apps/ui/src/routeTree.gen.ts"]);
+const EXCLUDED_FILES = new Set(["apps/ui/src/routeTree.gen.ts"]);
 const CATEGORIES = ["any", "nonNull", "typeAssertion", "emptyCatch"];
 const STRICT_SUBFLAGS = [
   "noImplicitAny",

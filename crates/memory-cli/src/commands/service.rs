@@ -15,10 +15,10 @@ fn usage() -> Vec<String> {
     crate::args::strs(&[
         "usage: memory service <install|uninstall|restart|status>",
         "",
-        "  install     write a launchd agent that runs `memory serve` at login and after crashes",
-        "  uninstall   unload and remove that agent",
-        "  restart     stop the server and let the agent start it again, so it rereads the config",
-        "  status      is the agent loaded, and is the server answering",
+        "  install     run `memory serve` at login and after crashes (launchd agent or systemd user unit)",
+        "  uninstall   stop it and remove the agent or unit",
+        "  restart     stop the server and start it again, so it rereads the config",
+        "  status      is the service loaded, and is the server answering",
     ])
 }
 
@@ -29,7 +29,6 @@ pub struct Exec {
 }
 
 pub struct SvcCtx<'a, O: Ops> {
-    pub darwin: bool,
     pub home: String,
     pub uid: String,
     pub exe: String,
@@ -369,11 +368,6 @@ pub async fn run_service_with<O: Ops>(
     if sub == Some("--help") || sub == Some("-h") {
         return CommandResult::ok(usage());
     }
-    if !c.darwin {
-        return CommandResult::fail(vec![
-            "`memory service` manages a macOS launchd agent. On Linux, use the systemd units in deploy/.".to_owned(),
-        ]);
-    }
     match sub {
         Some("install") => install(cfg, config_path, c).await,
         Some("uninstall") => uninstall(c).await,
@@ -387,18 +381,53 @@ pub async fn run_service_with<O: Ops>(
     }
 }
 
+fn current_user(sys: &Sys) -> String {
+    sys.env
+        .get("USER")
+        .cloned()
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| {
+            super::systemd::exec("id", &["-un"])
+                .stdout
+                .trim()
+                .to_owned()
+        })
+}
+
 pub async fn run_service(
     cfg: &Config,
     argv: &[String],
     config_path: &str,
     sys: &Sys,
 ) -> CommandResult {
+    let env_path = sys.env.get("PATH").cloned().unwrap_or_default();
+    if !cfg!(target_os = "macos") {
+        let sub = argv.first().map(String::as_str);
+        if sub == Some("--help") || sub == Some("-h") {
+            return CommandResult::ok(usage());
+        }
+        let linux = super::systemd::Linux {
+            home: sys.home.clone(),
+            user: current_user(sys),
+            exe: crate::install_paths::hook_binary_path(),
+            env_path,
+            run: &super::systemd::exec,
+            ops: &RealOps,
+        };
+        return match super::systemd::run(cfg, sub, config_path, &linux).await {
+            Some(done) => done,
+            None => {
+                let mut e = vec![format!("unknown service command: {}", sub.unwrap_or(""))];
+                e.extend(usage());
+                CommandResult::fail(e)
+            }
+        };
+    }
     let ctx = SvcCtx {
-        darwin: cfg!(target_os = "macos"),
         home: sys.home.clone(),
         uid: current_uid(),
         exe: crate::install_paths::hook_binary_path(),
-        env_path: sys.env.get("PATH").cloned().unwrap_or_default(),
+        env_path,
         run: &launchctl,
         ops: &RealOps,
     };

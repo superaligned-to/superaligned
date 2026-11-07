@@ -5,8 +5,7 @@ use std::path::Path;
 
 use memory_core::js_json::JsonValue;
 
-use super::aclp::SERVER_ID;
-use super::hook_command::is_adapter_handler;
+use super::hook_command::is_generated_plugin;
 use super::plan::{InstallError, InstallPlan, InstallTarget, Merge, path_dirname};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -286,157 +285,6 @@ fn write_atomic(target: &str, contents: &str, mode: u32) -> Result<(), InstallEr
     Ok(())
 }
 
-fn obj_of(v: Option<&JsonValue>) -> Obj {
-    match v {
-        Some(JsonValue::Object(o)) => o.clone(),
-        _ => Vec::new(),
-    }
-}
-
-fn arr_of(v: Option<&JsonValue>) -> Vec<JsonValue> {
-    match v {
-        Some(JsonValue::Array(a)) => a.clone(),
-        _ => Vec::new(),
-    }
-}
-
-fn filter_group(group: &JsonValue) -> Option<JsonValue> {
-    let JsonValue::Object(o) = group else {
-        return Some(group.clone());
-    };
-    let Some(JsonValue::Array(inner)) = field(o, "hooks") else {
-        return Some(group.clone());
-    };
-    let kept: Vec<JsonValue> = inner
-        .iter()
-        .filter(|h| !is_adapter_handler(h))
-        .cloned()
-        .collect();
-    if kept.is_empty() {
-        return None;
-    }
-    let mut out = o.clone();
-    set(&mut out, "hooks", JsonValue::Array(kept));
-    Some(JsonValue::Object(out))
-}
-
-pub fn filter_hooks(
-    existing: Option<&[(String, JsonValue)]>,
-    incoming: &[(String, JsonValue)],
-) -> Obj {
-    let base = existing.unwrap_or(&[]);
-    let inc = obj_of(field(incoming, "hooks"));
-    let mut events: Obj = Vec::new();
-    for (event, groups) in obj_of(field(base, "hooks")) {
-        let wanted = arr_of(field(&inc, &event));
-        let kept: Vec<JsonValue> = arr_of(Some(&groups))
-            .iter()
-            .filter_map(|g| {
-                if wanted.contains(g) {
-                    return Some(g.clone());
-                }
-                filter_group(g)
-            })
-            .collect();
-        if !kept.is_empty() {
-            events.push((event, JsonValue::Array(kept)));
-        }
-    }
-    for (event, groups) in inc {
-        let mut cur = arr_of(field(&events, &event));
-        for g in arr_of(Some(&groups)) {
-            if !cur.contains(&g) {
-                cur.push(g);
-            }
-        }
-        set(&mut events, &event, JsonValue::Array(cur));
-    }
-    let mut out = base.to_vec();
-    set(&mut out, "hooks", JsonValue::Object(events));
-    out
-}
-
-fn str_field<'a>(o: &'a [(String, JsonValue)], k: &str) -> Option<&'a str> {
-    field(o, k).and_then(JsonValue::as_str)
-}
-
-pub(crate) fn is_memory_entry(o: &[(String, JsonValue)]) -> bool {
-    read_path(o, &["manifest", "server", "id"]).and_then(JsonValue::as_str) == Some(SERVER_ID)
-}
-
-fn with_installation(entry: &[(String, JsonValue)], id: String) -> JsonValue {
-    let mut out: Obj = Vec::new();
-    for (k, v) in entry {
-        if k == "installation_id" {
-            continue;
-        }
-        out.push((k.clone(), v.clone()));
-        if k == "id" {
-            out.push(("installation_id".to_owned(), JsonValue::String(id.clone())));
-        }
-    }
-    JsonValue::Object(out)
-}
-
-pub fn merge_registry(
-    existing: Option<&[(String, JsonValue)]>,
-    incoming: &[(String, JsonValue)],
-    new_id: &dyn Fn() -> String,
-) -> Result<Obj, InstallError> {
-    let base = existing.unwrap_or(&[]);
-    let Some(JsonValue::Object(entry)) = arr_of(field(incoming, "servers")).into_iter().next()
-    else {
-        return fail("planned registry has no server entry".to_owned());
-    };
-    let id = str_field(&entry, "id").unwrap_or_default().to_owned();
-    let harnesses = arr_of(field(&entry, "harnesses"));
-    let mut servers: Vec<JsonValue> = Vec::new();
-    let mut placed = false;
-    for s in arr_of(field(base, "servers")) {
-        let JsonValue::Object(o) = &s else {
-            servers.push(s);
-            continue;
-        };
-        if str_field(o, "id") == Some(id.as_str()) {
-            let mut union = arr_of(field(o, "harnesses"));
-            for h in &harnesses {
-                if !union.contains(h) {
-                    union.push(h.clone());
-                }
-            }
-            let mut next = entry.clone();
-            set(&mut next, "harnesses", JsonValue::Array(union));
-            let keep = str_field(o, "installation_id")
-                .map(str::to_owned)
-                .unwrap_or_else(new_id);
-            servers.push(with_installation(&next, keep));
-            placed = true;
-            continue;
-        }
-        if !is_memory_entry(o) {
-            servers.push(s);
-            continue;
-        }
-        let left: Vec<JsonValue> = arr_of(field(o, "harnesses"))
-            .into_iter()
-            .filter(|h| !harnesses.contains(h))
-            .collect();
-        if left.is_empty() {
-            continue;
-        }
-        let mut next = o.clone();
-        set(&mut next, "harnesses", JsonValue::Array(left));
-        servers.push(JsonValue::Object(next));
-    }
-    if !placed {
-        servers.push(with_installation(&entry, new_id()));
-    }
-    let mut out = base.to_vec();
-    set(&mut out, "version", JsonValue::from(1_i64));
-    set(&mut out, "servers", JsonValue::Array(servers));
-    Ok(out)
-}
-
 pub type Run<'a> = &'a dyn Fn(&[String]) -> Result<String, String>;
 
 pub fn run_command(argv: &[String], home: &str, path: &str) -> Result<String, String> {
@@ -461,8 +309,19 @@ pub fn run_command(argv: &[String], home: &str, path: &str) -> Result<String, St
     }
 }
 
-fn new_installation_id() -> String {
-    uuid::Uuid::new_v4().to_string()
+fn remove_target(t: &InstallTarget, notes: &mut Vec<String>) -> Result<bool, InstallError> {
+    let Ok(raw) = fs::read_to_string(&t.path) else {
+        return Ok(false);
+    };
+    if t.merge == Merge::RemoveLegacy && !is_generated_plugin(&raw) {
+        notes.push(format!(
+            "kept {}: it was not written by memory; remove it by hand if it still talks to memory",
+            t.path
+        ));
+        return Ok(false);
+    }
+    fs::remove_file(&t.path).map_err(|e| io_err(&t.path, e))?;
+    Ok(true)
 }
 
 fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
@@ -505,12 +364,8 @@ fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
                 _ => return fail("native hook merge produced a non-object".into()),
             }
         }
-        Merge::JsonFilterHooks => filter_hooks(existing.as_deref(), &incoming),
-        Merge::JsonMergeAclpRegistry => {
-            merge_registry(existing.as_deref(), &incoming, &new_installation_id)?
-        }
         Merge::JsonMergeMcp => merge_mcp_servers(existing.as_deref(), &incoming)?,
-        Merge::Replace | Merge::UpgradeManagedAclpHook => {
+        Merge::Replace | Merge::RemoveLegacy => {
             return fail(format!("invalid JSON merge for {}", t.path));
         }
     };
@@ -537,25 +392,9 @@ pub fn apply_with(plan: &InstallPlan, run: Run) -> Result<ApplyResult, InstallEr
     let mut written = Vec::new();
     let mut notes = Vec::new();
     for t in &plan.targets {
-        if t.merge == Merge::UpgradeManagedAclpHook {
-            let existing = match fs::read_to_string(&t.path) {
-                Ok(raw) => Some(raw),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => return Err(io_err(&t.path, error)),
-            };
-            match existing {
-                None => {
-                    write_atomic(&t.path, &t.contents, t.mode)?;
-                    written.push(t.path.clone());
-                }
-                Some(raw) if super::native::known_managed_adapter(&t.path, &raw) => {
-                    write_atomic(&t.path, &t.contents, t.mode)?;
-                    written.push(t.path.clone());
-                }
-                Some(_) => notes.push(format!(
-                    "kept {}: its shared SDK is locally customized or unrecognized",
-                    t.path
-                )),
+        if t.merge == Merge::RemoveLegacy {
+            if remove_target(t, &mut notes)? {
+                written.push(format!("removed {}", t.path));
             }
             continue;
         }
@@ -783,7 +622,8 @@ mod tests {
                 r#"{{"theme":"dark","hooks":{{
                   "SessionStart":[
                     {{"matcher":"*","hooks":[{{"type":"command","command":"/usr/bin/greet"}}]}}],
-                  "PostToolUse":[{{"matcher":"Bash","hooks":[{{"type":"command","command":"MEMORY_HARNESS_CONFIG='{home}/.memory/x.json' /usr/bin/audit"}}]}}]}}}}"#
+                  "PostToolUse":[{{"matcher":"Bash","hooks":[{{"type":"command","command":"MEMORY_HARNESS_CONFIG='{home}/.memory/x.json' /usr/bin/audit"}}]}},
+                    {{"matcher":"Write","hooks":[{{"type":"command","command":"node","args":["{home}/.config/aclp/bin/aclp-hook.mjs","--harness","claude-code"]}}]}}]}}}}"#
             ),
         );
         assert!(h.install("claude-code", None).is_ok());
@@ -794,19 +634,22 @@ mod tests {
             handlers(&cfg, "SessionStart"),
             vec![r#"{"type":"command","command":"/usr/bin/greet"}"#.to_owned()]
         );
+        let end = handlers(&cfg, "SessionEnd");
+        assert_eq!(end.len(), 1, "{end:?}");
+        assert!(end[0].contains(" hook claude-code SessionEnd "), "{end:?}");
         let post = handlers(&cfg, "PostToolUse");
         assert_eq!(post.len(), 2, "{post:?}");
         assert!(post[0].contains(&format!(
             "MEMORY_HARNESS_CONFIG='{home}/.memory/x.json' /usr/bin/audit"
         )));
-        assert!(post[1].contains("aclp-hook.mjs") && post[1].contains("\"--timeout-ms\",\"5000\""));
+        assert!(
+            post[1].contains(" hook claude-code PostToolUse "),
+            "{post:?}"
+        );
+        assert!(!first.contains("aclp-hook.mjs"));
         assert_eq!(handlers(&cfg, "UserPromptSubmit").len(), 1);
         assert!(h.install("claude-code", None).is_ok());
         assert_eq!(h.read(".claude/settings.json"), first);
-        assert!(
-            h.read(".config/aclp/bin/aclp-hook.mjs")
-                .starts_with("#!/usr/bin/env node\n// @superaligned/aclp-harness")
-        );
     }
 
     #[test]
@@ -843,85 +686,46 @@ mod tests {
     }
 
     #[test]
-    fn registry_entries_follow_the_settings_file_and_keep_their_installation() {
+    fn generated_aclp_plugins_are_removed_and_foreign_ones_kept() {
         let h = Home::new();
+        let path = ".config/opencode/plugins/aclp.js";
         h.put(
-            ".config/aclp/servers.json",
-            r#"{"version":1,"servers":[{"id":"notes","manifest":{"server":{"id":"notes"}},"harnesses":["codex"]}]}"#,
+            path,
+            "// generated by memory install (0.1.0); do not edit\nimport plugin from \"x\";\n",
         );
+        let r = h.install("opencode", None);
+        assert!(r.is_ok(), "{r:?}");
+        assert!(!h.0.join(path).exists());
         assert!(
-            h.install("opencode", Some(&format!("{}/a.json", h.s())))
-                .is_ok()
+            h.read(".config/opencode/plugins/memory.js")
+                .starts_with("// Managed by memory.\nimport create from ")
         );
-        assert!(
-            h.install("codex", Some(&format!("{}/b.json", h.s())))
-                .is_ok()
-        );
-        let reg = h.json(".config/aclp/servers.json");
-        let servers = reg
-            .get("servers")
-            .and_then(JsonValue::as_array)
-            .unwrap_or_default()
-            .to_vec();
-        assert_eq!(servers.len(), 3);
-        assert_eq!(
-            servers[0].get("id").and_then(JsonValue::as_str),
-            Some("notes")
-        );
-        let a = &servers[1];
-        let b = &servers[2];
-        assert_eq!(
-            a.get("env")
-                .and_then(|e| e.get("MEMORY_HARNESS_CONFIG"))
-                .and_then(JsonValue::as_str),
-            Some(format!("{}/a.json", h.s()).as_str())
-        );
-        assert_eq!(
-            b.get("env")
-                .and_then(|e| e.get("MEMORY_HARNESS_CONFIG"))
-                .and_then(JsonValue::as_str),
-            Some(format!("{}/b.json", h.s()).as_str())
-        );
-        assert_eq!(
-            a.get("harnesses"),
-            Some(&JsonValue::Array(vec![JsonValue::String(
-                "opencode".to_owned()
-            )]))
-        );
-        let id = a.get("installation_id").cloned();
-        assert!(
-            id.as_ref()
-                .and_then(JsonValue::as_str)
-                .is_some_and(|s| s.len() == 36)
-        );
-        assert!(
-            h.install("codex", Some(&format!("{}/a.json", h.s())))
-                .is_ok()
-        );
-        let reg = h.json(".config/aclp/servers.json");
-        let servers = reg
-            .get("servers")
-            .and_then(JsonValue::as_array)
-            .unwrap_or_default()
-            .to_vec();
-        assert_eq!(servers.len(), 2, "{servers:?}");
-        assert_eq!(
-            servers[1].get("harnesses"),
-            Some(&JsonValue::Array(vec![
-                JsonValue::String("opencode".to_owned()),
-                JsonValue::String("codex".to_owned())
-            ]))
-        );
-        assert_eq!(servers[1].get("installation_id").cloned(), id);
-        assert_eq!(
-            servers[1]
-                .get("manifest")
-                .and_then(|m| m.get("transport"))
-                .and_then(|t| t.get("command"))
-                .and_then(JsonValue::as_str),
-            Some(BIN)
-        );
-        assert!(!h.read(".config/aclp/servers.json").contains("\"token\""));
+
+        let foreign = "export default { id: \"mine\" };";
+        h.put(path, foreign);
+        let again = h.install("opencode", None);
+        assert!(again.is_ok(), "{again:?}");
+        assert_eq!(h.read(path), foreign);
+    }
+
+    #[test]
+    fn codex_hooks_run_memory_hook_with_the_selected_settings() {
+        let h = Home::new();
+        let settings = format!("{}/work.json", h.s());
+        assert!(h.install("codex", Some(&settings)).is_ok());
+        let cfg = h.json(".codex/hooks.json");
+        for event in ["UserPromptSubmit", "PostToolUse"] {
+            let found = handlers(&cfg, event);
+            assert_eq!(found.len(), 1, "{event}: {found:?}");
+            assert!(
+                found[0].contains(&format!(" hook codex {event} ")),
+                "{found:?}"
+            );
+            assert!(found[0].contains("work.json"), "{found:?}");
+        }
+        assert!(handlers(&cfg, "SessionEnd").is_empty());
+        assert!(!h.0.join(".config/aclp").exists());
+        assert!(!h.read(".codex/hooks.json").contains("\"token\""));
     }
 
     #[test]

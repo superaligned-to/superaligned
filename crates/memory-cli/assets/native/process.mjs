@@ -103,7 +103,7 @@ export async function invoke(config, harness, event, payload, { timeoutMs = 1200
       const grouped = process.platform !== "win32";
       const terminate = () => {
         if (!child) return;
-        // The ACLP provider is a descendant. Kill the whole group, not only its parent.
+        // Kill the whole process group, not only its parent.
         try {
           if (grouped && child.pid) process.kill(-child.pid, "SIGKILL");
         } catch {}

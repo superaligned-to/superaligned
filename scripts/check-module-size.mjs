@@ -9,15 +9,8 @@ export const MAX_LINES = 1500;
 export const EXTS = [".ts", ".tsx", ".mts", ".cts", ".mjs", ".js", ".rs"];
 const ROOTS = ["apps", "crates", "scripts"];
 const SKIP = ["node_modules", "target", "dist", "build"];
-// External snapshots have separate immutable provenance checks. Only these
-// generated bundles are exempt; authored native adapters remain in scope.
-export const EXCLUDED_PATHS = [
-  "vendor/aclp-rust/",
-  "apps/openclaw/vendor/aclp-sdk.mjs",
-  "crates/memory-cli/assets/aclp/aclp-hook.mjs",
-  "crates/memory-cli/assets/aclp/aclp-opencode.js",
-  "crates/memory-cli/assets/openclaw/index.mjs",
-];
+// Only the generated bundle is exempt; authored native adapters remain in scope.
+export const EXCLUDED_PATHS = ["crates/memory-cli/assets/openclaw/index.mjs"];
 
 export function countLines(source) {
   return source.split("\n").filter((line) => line.trim() !== "").length;

@@ -156,10 +156,9 @@ fn init_settings_file(
     let default =
         crate::harness::settings::settings_path(&memory_service::env_compat::Env::default(), home);
     if std::path::Path::new(&selected) != std::path::Path::new(&default)
-        && let Some(harness) = harnesses.iter().find(|harness| {
-            !crate::harness::native::IDS.contains(harness)
-                && !matches!(**harness, "codex" | "opencode" | "hermes")
-        })
+        && let Some(harness) = harnesses
+            .iter()
+            .find(|harness| !crate::harness::native::IDS.contains(harness) && **harness != "hermes")
     {
         return Err(format!(
             "{harness} cannot share a custom native settings profile; install it separately."
@@ -259,6 +258,7 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
                 namespace: namespace.clone(),
                 home: home.to_owned(),
                 settings_file: target_settings_file(h, selected_settings.as_deref(), home),
+                aclp_url: crate::install_paths::aclp_url(&server, None),
                 ..InstallOpts::default()
             },
             &sys.env,
@@ -354,12 +354,10 @@ mod tests {
     fn custom_native_profile_rejects_incompatible_mixed_targets() {
         let env =
             memory_service::env_compat::env_of([("MEMORY_HARNESS_CONFIG", "/accounts/work.json")]);
-        for harness in ["claude-code", "openclaw"] {
-            let error = init_settings_file(&["omp", harness], "/home/test", &env)
-                .expect_err("incompatible legacy target must reject a custom native profile");
-            assert!(error.contains(harness));
-            assert!(error.contains("separate"));
-        }
+        let error = init_settings_file(&["omp", "openclaw"], "/home/test", &env)
+            .expect_err("incompatible legacy target must reject a custom native profile");
+        assert!(error.contains("openclaw"));
+        assert!(error.contains("separate"));
     }
 
     #[test]
@@ -377,7 +375,7 @@ mod tests {
         );
         assert_eq!(
             target_settings_file("claude-code", selected.as_deref(), "/home/test"),
-            None
+            selected
         );
         assert_eq!(
             target_settings_file("openclaw", selected.as_deref(), "/home/test"),

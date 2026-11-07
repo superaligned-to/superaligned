@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 #![recursion_limit = "512"]
 
-pub mod aclp_bridge;
 pub mod args;
 pub mod backend;
 pub mod commands;
@@ -26,17 +25,6 @@ use result::CommandResult;
 pub async fn run(argv: &[String]) -> i32 {
     memory_service::tls::install_crypto_provider();
     let sys = sys::Sys::process();
-    if argv.len() == 2 && argv[0] == "aclp" && argv[1] == "serve" {
-        let mut stderr = std::io::stderr().lock();
-        return aclp_bridge::run(
-            tokio::io::stdin(),
-            tokio::io::stdout(),
-            &mut stderr,
-            &sys.env,
-            &sys.home,
-        )
-        .await;
-    }
     if argv.len() == 1 && argv[0] == "mcp-bridge" {
         let mut stderr = std::io::stderr().lock();
         return mcp_bridge::run(

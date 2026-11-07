@@ -10,6 +10,7 @@ pub const DEFAULT_TIMEOUT_MS: u64 = 8000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HarnessSettings {
     pub url: Option<String>,
+    pub aclp_url: Option<String>,
     pub namespace: String,
     pub timeout_ms: u64,
 }
@@ -52,6 +53,7 @@ pub fn parse_settings_with(env: &Env, raw: Option<&str>) -> HarnessSettings {
     };
     HarnessSettings {
         url: env_value(env, "MEMORY_URL").or_else(|| str_of(&file, "url")),
+        aclp_url: env_value(env, "MEMORY_ACLP_URL").or_else(|| str_of(&file, "aclpUrl")),
         namespace: env_value(env, "MEMORY_NAMESPACE")
             .or_else(|| str_of(&file, "namespace"))
             .unwrap_or_else(|| "default".to_owned()),
@@ -68,4 +70,31 @@ pub fn read_settings(env: &Env, home: &str) -> HarnessSettings {
         .ok()
         .map(|b| String::from_utf8_lossy(&b).into_owned());
     parse_settings_with(env, raw.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_aclp_endpoint_comes_from_the_file_unless_the_environment_overrides_it() {
+        let raw = Some(r#"{"url":"http://127.0.0.1:8787","aclpUrl":"http://127.0.0.1:8788/aclp"}"#);
+
+        assert_eq!(
+            parse_settings(&Env::new(), raw).aclp_url.as_deref(),
+            Some("http://127.0.0.1:8788/aclp")
+        );
+
+        let mut env = Env::new();
+
+        env.insert(
+            "MEMORY_ACLP_URL".to_owned(),
+            "http://127.0.0.1:9/aclp".to_owned(),
+        );
+        assert_eq!(
+            parse_settings(&env, raw).aclp_url.as_deref(),
+            Some("http://127.0.0.1:9/aclp")
+        );
+        assert_eq!(parse_settings(&Env::new(), Some("{}")).aclp_url, None);
+    }
 }

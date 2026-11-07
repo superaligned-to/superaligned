@@ -3,7 +3,7 @@ use std::process::{Command, Stdio};
 
 use memory_core::js_json::JsonValue;
 
-use super::aclp::shell_quote;
+use super::plan::shell_quote;
 use super::plan::{obj, s};
 
 pub const BUNDLE: &str = include_str!("../../assets/openclaw/index.mjs");
@@ -53,9 +53,7 @@ pub fn manifest() -> JsonValue {
                 (
                     "properties",
                     obj(vec![
-                        ("bin", obj(vec![("type", s("string"))])),
-                        ("namespace", obj(vec![("type", s("string"))])),
-                        ("maxItems", ranged(50)),
+                        ("aclpUrl", obj(vec![("type", s("string"))])),
                         ("timeoutMs", ranged(9000)),
                     ]),
                 ),
@@ -72,20 +70,17 @@ fn set(key: &str, val: &JsonValue) -> Vec<String> {
         .collect()
 }
 
-pub fn activation(namespace: &str, bin: Option<&str>) -> Vec<Vec<String>> {
-    let mut cmds = vec![
+pub fn activation(aclp_url: Option<&str>) -> Vec<Vec<String>> {
+    let cfg = obj(aclp_url.map(|u| ("aclpUrl", s(u))).into_iter().collect());
+    vec![
         set("plugins.slots.memory", &s("memory")),
         set("plugins.entries.memory.enabled", &JsonValue::Bool(true)),
         set(
             "plugins.entries.memory.hooks.allowConversationAccess",
             &JsonValue::Bool(true),
         ),
-        set("plugins.entries.memory.config.namespace", &s(namespace)),
-    ];
-    if let Some(b) = bin {
-        cmds.push(set("plugins.entries.memory.config.bin", &s(b)));
-    }
-    cmds
+        set("plugins.entries.memory.config", &cfg),
+    ]
 }
 
 fn executable(p: &Path) -> bool {
@@ -169,6 +164,23 @@ mod tests {
         let _ = std::fs::write(&cli, script);
         let _ = std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755));
         dir
+    }
+
+    #[test]
+    fn activation_replaces_the_plugin_config_with_the_aclp_endpoint() {
+        let cmds = activation(Some("http://127.0.0.1:8788/aclp"));
+        assert_eq!(
+            cmds.last().map(|c| c[3..].to_vec()),
+            Some(vec![
+                "plugins.entries.memory.config".to_owned(),
+                r#"{"aclpUrl":"http://127.0.0.1:8788/aclp"}"#.to_owned(),
+                "--strict-json".to_owned(),
+            ])
+        );
+        assert_eq!(
+            activation(None).last().map(|c| c[4].clone()),
+            Some("{}".to_owned())
+        );
     }
 
     #[test]

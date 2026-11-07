@@ -4,9 +4,9 @@ use memory_service::config::Config;
 use memory_service::env_compat::Env;
 
 use crate::args::read_flag;
-use crate::harness::aclp::shell_quote;
 use crate::harness::install::apply;
 use crate::harness::openclaw::{activate, activation, run_quiet};
+use crate::harness::plan::shell_quote;
 use crate::harness::plan::{
     HARNESS_IDS, InstallOpts, hermes_dir, is_absolute, is_harness_id, plan_for_env,
 };
@@ -177,6 +177,10 @@ async fn install_inner(
             None => settings.namespace,
         },
     };
+    let aclp = selected_native
+        .then(|| settings.aclp_url.clone())
+        .flatten()
+        .or_else(|| crate::install_paths::aclp_url(&server, cfg));
     let dry = rest.iter().any(|a| a == "--dry-run");
     let path = sys.env.get("PATH").map_or("", String::as_str);
     let hermes = hermes_home(&sys.env);
@@ -195,6 +199,7 @@ async fn install_inner(
                 home: sys.home.clone(),
                 settings_file: settings_file.clone(),
                 hermes_home: hermes.clone(),
+                aclp_url: aclp.clone(),
             },
             &sys.env,
         )
@@ -221,19 +226,15 @@ async fn install_inner(
         if harness == "openclaw" {
             out.push(String::new());
             out.push("would activate with:".to_owned());
-            out.extend(
-                activation(&namespace, Some(&hook_binary_path()))
-                    .iter()
-                    .map(|c| {
-                        format!(
-                            "  {}",
-                            c.iter()
-                                .map(|a| shell_quote(a, false))
-                                .collect::<Vec<_>>()
-                                .join(" ")
-                        )
-                    }),
-            );
+            out.extend(activation(aclp.as_deref()).iter().map(|c| {
+                format!(
+                    "  {}",
+                    c.iter()
+                        .map(|a| shell_quote(a, false))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )
+            }));
         }
         if harness == "hermes" {
             out.push(activate_hermes(&hdir, &sys.env, true));
@@ -252,7 +253,7 @@ async fn install_inner(
     if harness == "openclaw" {
         out.push(String::new());
         out.extend(activate(
-            &activation(&namespace, Some(&hook_binary_path())),
+            &activation(aclp.as_deref()),
             sys.env.get("PATH").map(String::as_str),
             &mut |a| run_quiet(a, &sys.home),
         ));

@@ -44,6 +44,11 @@ allow = ["BSL-1.0"]
 crate = "xxhash-rust"
 # Reason: redis's hashing helper; BSL-1.0 is OSI-approved and permissive, and
 # the crate is not replaceable from outside the redis client.
+[[licenses.exceptions]]
+allow = ["MIT-0"]
+crate = "borrow-or-share"
+# Reason: `jsonschema`'s reference resolver (via aclp); MIT-0 is MIT without
+# the attribution clause, so it is strictly more permissive than MIT.
 #
 # Platform-only packages are outside this check because `[graph] targets` is
 # the shipping set; e.g. the Mozilla root bundle (CDLA-Permissive-2.0 data)
@@ -70,6 +75,7 @@ skip = [
   { crate = "const-oid@0.9.6", reason = "x509-cert 0.2 via tokio-postgres-rustls; digest 0.11 uses const-oid 0.10" },
   { crate = "fallible-iterator@0.2.0", reason = "postgres-protocol 0.6 pins 0.2; rusqlite 0.40 uses 0.3" },
   { crate = "getrandom@0.2.17", reason = "ring 0.17 pins getrandom 0.2 internally; the workspace pins 0.4" },
+  { crate = "getrandom@0.3.4", reason = "ahash 0.8 (jsonschema's hasher, via aclp) pins getrandom 0.3; the workspace pins 0.4" },
 ]
 
 [sources]
@@ -78,5 +84,4 @@ skip = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Allowed git source: the ACLP crate, pinned by rev, until it is on crates.io.
-allow-git = ["https://github.com/superaligned-to/agent-context-lifecycle-protocol"]
+allow-git = []

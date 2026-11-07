@@ -46,7 +46,7 @@ pub(crate) enum NativeOutput {
     GeminiContext,
     CopilotPrompt(String),
     PlainContext,
-    DevinContext,
+    SubmitContext,
     QuietJson,
 }
 
@@ -313,7 +313,7 @@ fn selected_tool(
 
 pub(crate) fn parse(harness: &str, event: &str, bytes: &[u8]) -> Result<HookAction, String> {
     match harness {
-        "omp" | "amp" | "cline-cli" => {
+        "omp" | "amp" | "cline-cli" | "opencode" => {
             let input: Canonical = decode(bytes)?;
             let mut action = base(input.session_id, input.cwd, NativeOutput::ContextJson)?;
             match event {
@@ -385,22 +385,27 @@ pub(crate) fn parse(harness: &str, event: &str, bytes: &[u8]) -> Result<HookActi
             }
             Ok(action)
         }
-        "gemini-cli" | "devin-cli" => {
+        "gemini-cli" | "devin-cli" | "claude-code" | "codex" => {
             let input: SnakeHook = decode(bytes)?;
             let mut action = base(input.session_id, input.cwd, NativeOutput::QuietJson)?;
             match (harness, event) {
-                ("gemini-cli", "BeforeAgent") | ("devin-cli", "UserPromptSubmit") => {
+                ("gemini-cli", "BeforeAgent") | (_, "UserPromptSubmit") => {
                     submission(&mut action, input.prompt, true)?;
-                    if harness == "devin-cli" {
-                        action.turn_id = input.prompt_id.map(|id| id.0);
-                        action.output = NativeOutput::DevinContext;
-                    } else {
+                    if harness == "gemini-cli" {
                         action.output = NativeOutput::GeminiContext;
+                    } else {
+                        action.turn_id = input.prompt_id.map(|id| id.0);
+                        action.output = NativeOutput::SubmitContext;
                     }
                 }
-                ("gemini-cli", "AfterTool") | ("devin-cli", "PostToolUse") => {
+                ("gemini-cli", "AfterTool") | (_, "PostToolUse") => {
                     let success = match (harness, input.tool_response) {
                         ("devin-cli", Some(response)) => response.success,
+                        // Both hosts fire PostToolUse only after the tool ran;
+                        // an explicit failure flag still wins.
+                        ("claude-code" | "codex", response) => {
+                            Some(response.and_then(|r| r.success).unwrap_or(true))
+                        }
                         ("gemini-cli", Some(response)) if response.error.is_some() => Some(false),
                         ("gemini-cli", Some(response))
                             if response.llm_content.is_some()
@@ -556,11 +561,11 @@ pub(crate) fn render(output: &NativeOutput, context: Option<&str>) -> String {
                 })
             })
             .unwrap_or_else(|| "{}".to_owned()),
-        NativeOutput::GeminiContext | NativeOutput::DevinContext => context
+        NativeOutput::GeminiContext | NativeOutput::SubmitContext => context
             .map(|c| {
                 encode(Response::Hook {
                     hook_specific_output: HookContext {
-                        hook_event_name: matches!(output, NativeOutput::DevinContext)
+                        hook_event_name: matches!(output, NativeOutput::SubmitContext)
                             .then_some("UserPromptSubmit"),
                         additional_context: &delimited_context(c, ""),
                     },
@@ -572,7 +577,7 @@ pub(crate) fn render(output: &NativeOutput, context: Option<&str>) -> String {
 
 pub(crate) fn empty(harness: &str, event: &str) -> String {
     match (harness, event) {
-        ("omp" | "amp" | "cline-cli", _) => render(&NativeOutput::ContextJson, None),
+        ("omp" | "amp" | "cline-cli" | "opencode", _) => render(&NativeOutput::ContextJson, None),
         ("cursor", "beforeSubmitPrompt") => render(&NativeOutput::CursorContinue, None),
         ("kiro-cli", _) => String::new(),
         _ => "{}".to_owned(),

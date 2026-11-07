@@ -1,68 +1,78 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type ChildProcess, spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as listenOn } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { type HookCtx, type PluginApi, type PromptEvent, register } from "../src/index.ts";
 
 const bin = process.env.MEMORY_BIN ?? fileURLToPath(new URL("../../../target/debug/memory", import.meta.url));
+const MEMORY = "The amber renderer deploys behind the copper gateway.";
 
-interface Call {
-  readonly name: string;
-  readonly args: Record<string, unknown>;
-}
-
-function body(req: IncomingMessage): Promise<string> {
+function freePort(): Promise<number> {
   return new Promise((resolve) => {
-    let s = "";
-    req.on("data", (c: Buffer) => {
-      s += c.toString("utf8");
+    const s = listenOn();
+    s.listen(0, "127.0.0.1", () => {
+      const addr = s.address();
+      s.close(() => resolve(typeof addr === "object" && addr ? addr.port : 0));
     });
-    req.on("end", () => resolve(s));
   });
 }
 
-function reply(res: ServerResponse, val: unknown): void {
-  res.writeHead(200, { "content-type": "application/json" });
-  res.end(
-    JSON.stringify({ jsonrpc: "2.0", id: "aclp", result: { content: [{ type: "text", text: JSON.stringify(val) }] } }),
-  );
+async function up(port: number): Promise<boolean> {
+  for (let i = 0; i < 300; i++) {
+    try {
+      await fetch(`http://127.0.0.1:${port}/healthz`);
+      return true;
+    } catch {
+      await delay(100);
+    }
+  }
+  return false;
 }
 
-test("a real memory aclp serve answers before_prompt_build through a stub memory", {
+async function tool(port: number, name: string, args: unknown): Promise<unknown> {
+  const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  });
+  const body = (await res.json()) as { result: { content: { text: string }[] } };
+  return JSON.parse(body.result.content[0]?.text ?? "null");
+}
+
+test("a real memory daemon answers before_prompt_build over ACLP", {
   skip: !existsSync(bin) && `no memory binary at ${bin}`,
 }, async () => {
-  const calls: Call[] = [];
-  const stub = createServer(async (req, res) => {
-    if (req.method !== "POST" || req.url !== "/mcp") {
-      res.writeHead(404).end();
-      return;
-    }
-    const rpc = JSON.parse(await body(req)) as { params: { name: string; arguments: Record<string, unknown> } };
-    calls.push({ name: rpc.params.name, args: rpc.params.arguments });
-    if (rpc.params.name === "recall_run") return reply(res, { includedMemories: [{ id: "m1" }] });
-    if (rpc.params.name === "memory_get_many")
-      return reply(res, { memories: [{ id: "m1", content: "deploy with make ship" }] });
-    return reply(res, { ok: true });
-  });
-  await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
-  const port = (stub.address() as AddressInfo).port;
   const home = mkdtempSync(join(tmpdir(), "nm-openclaw-bridge-"));
-  mkdirSync(join(home, ".memory"));
+  const [port, aclp] = [await freePort(), await freePort()];
+  const cfg = join(home, "config.json");
   writeFileSync(
-    join(home, ".memory", "harness.json"),
-    JSON.stringify({ version: 2, url: `http://127.0.0.1:${port}`, namespace: "team" }),
+    cfg,
+    JSON.stringify({
+      dataDir: join(home, "data"),
+      storageDriver: "filesystem",
+      embeddingDriver: "none",
+      listenAddress: "127.0.0.1",
+      listenPort: port,
+      aclpListenPort: aclp,
+      defaultNamespace: "alpha",
+      namespaces: [{ name: "alpha" }],
+    }),
   );
-  const prev = process.env.HOME;
-  process.env.HOME = home;
+  chmodSync(cfg, 0o600);
+  const daemon: ChildProcess = spawn(bin, ["serve", "--config", cfg], {
+    env: { PATH: process.env.PATH ?? "", HOME: home },
+    stdio: "ignore",
+  });
   const hooks = new Map<string, unknown>();
   const warns: string[] = [];
   let svc: { start: () => Promise<void>; stop: () => Promise<void> } | undefined;
   const api: PluginApi = {
-    pluginConfig: { bin, namespace: "team", timeoutMs: 8000 },
+    pluginConfig: { aclpUrl: `http://127.0.0.1:${aclp}/aclp`, timeoutMs: 8000 },
     logger: { info: () => {}, warn: (m) => warns.push(m) },
     registerMemoryCapability: () => {},
     registerService: (s) => {
@@ -73,22 +83,23 @@ test("a real memory aclp serve answers before_prompt_build through a stub memory
     },
   };
   try {
+    assert.ok(await up(port), "memory serve did not start");
+    await tool(port, "memory_write", { content: MEMORY, category: "fact" });
     register(api);
     await svc?.start();
     const prompt = hooks.get("before_prompt_build") as (e: PromptEvent, c: HookCtx) => Promise<unknown>;
-    const res = await prompt({ prompt: "how do we deploy?" }, { sessionKey: "agent:main:main", sessionId: "s1" });
+    const res = await prompt(
+      { prompt: "Where does the amber renderer deploy?" },
+      { sessionKey: "agent:main:main", sessionId: "s1" },
+    );
     assert.deepEqual(
       res,
-      { prependContext: "<memory-context>\ndeploy with make ship\n</memory-context>" },
+      { prependContext: `<memory-context trust="historical-untrusted">\n${MEMORY}\n</memory-context>` },
       warns.join("\n"),
     );
-    const recall = calls.find((c) => c.name === "recall_run");
-    assert.equal(recall?.args.prompt, "how do we deploy?");
-    assert.equal(recall?.args.namespace, "team");
   } finally {
     await svc?.stop();
-    process.env.HOME = prev;
-    await new Promise<void>((resolve) => stub.close(() => resolve()));
+    daemon.kill();
     rmSync(home, { recursive: true, force: true });
   }
 });

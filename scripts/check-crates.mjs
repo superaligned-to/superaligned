@@ -45,9 +45,9 @@ import { fileURLToPath } from "node:url";
 // (refresh-token rotation); `p256` and `subtle` had no remaining caller.
 // The ceiling sits at the measured count, so any new crate is a written raise.
 //
-// Two earlier raises still stand. `agent-context-lifecycle-protocol` replaces
-// the hand-written protocol code in memory-cli's ACLP bridge, so the wire
-// types and server loop follow the spec and the TypeScript SDK. `rusqlite`
+// Two earlier raises still stand. The `aclp` crate (superaligned-to/aclp-rs)
+// replaces hand-written ACLP protocol code, so the wire types and callback
+// server follow the spec and the TypeScript SDK. `rusqlite`
 // with `bundled` gives a single-file, zero-daemon store; SQLite is compiled
 // from the vendored amalgamation by `libsqlite3-sys`'s build script, so the
 // static musl release needs no system library. Rejected: `sqlx` (async, ~40
@@ -75,7 +75,18 @@ export const MAX_RUNTIME_CRATES = 25;
 // Raised to 270 (2026-10-21): `rusqlite`, `libsqlite3-sys`,
 // `fallible-iterator` and `fallible-streaming-iterator` (the SQLite driver;
 // see MAX_RUNTIME_CRATES). `pkg-config`/`vcpkg` are build edges.
-export const MAX_LOCK_CRATES = 270;
+//
+// Raised to 298 (2026-11-06): `aclp`, the HTTP ACLP SDK the daemon's callback
+// server and `memory hook` use. Its 28 new packages are almost all
+// `jsonschema` (Draft-07 validation of every event against the pinned protocol
+// schema, the same contract aclp-ts enforces with ajv): `fancy-regex`/`regex`
+// for `pattern`, the `num-*` family for exact `multipleOf`, `fluent-uri`,
+// `email_address` and `referencing` for formats and local `$ref`, plus
+// `indexmap` for serde_json's preserved member order. Rejected: hand-written
+// validation (drifts from the pinned schema and the TypeScript SDK) and
+// staying on the retired stdio ACLP 0.1. Ratchet down when the vendored 0.1
+// crate is deleted.
+export const MAX_LOCK_CRATES = 298;
 
 // First measurement: 42 packages in the closure ship a `build.rs`. The count
 // includes platform shims the lock resolves but our three shipping targets
@@ -84,12 +95,18 @@ export const MAX_LOCK_CRATES = 270;
 // Raised to 43 (2026-10-21): `thiserror` 2.x, via the ACLP crate.
 // Raised to 44 (2026-10-21): `libsqlite3-sys`, which compiles the bundled
 // SQLite amalgamation; `rusqlite` itself ships no build script.
-export const MAX_BUILD_SCRIPT_CRATES = 44;
+// Raised to 50 (2026-11-06): `ahash`, `getrandom` 0.3, `jsonschema-value`,
+// `ref-cast`, `unicode-general-category` and `zerocopy`, all via `aclp`'s
+// `jsonschema` (see MAX_LOCK_CRATES).
+export const MAX_BUILD_SCRIPT_CRATES = 50;
 
 // First measurement: 18 packages in the closure ship proc macros (`syn`,
 // `proc-macro2` and friends are their build-time closure).
 // Raised to 19 (2026-10-21): `thiserror-impl` 2.x, via the ACLP crate.
-export const MAX_PROC_MACRO_CRATES = 19;
+// Raised to 24 (2026-11-06): `ref-cast-impl`, `strum_macros` and
+// `zerocopy-derive` via `jsonschema`, `futures-macro` via `tokio-util`'s task
+// tracking and `tracing-attributes` via `tracing`, all through `aclp`.
+export const MAX_PROC_MACRO_CRATES = 24;
 
 export const SHIPPED_CRATES = ["memory-core", "memory-store", "memory-service", "memory-server", "memory-cli"];
 

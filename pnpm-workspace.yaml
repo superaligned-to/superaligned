@@ -1,8 +1,10 @@
 packages:
   - "apps/*"
 
-# GEN-EP-008: mature releases only; no age exceptions.
+# GEN-EP-008: mature releases only, except packages we publish ourselves.
 minimumReleaseAge: 10080
+minimumReleaseAgeExclude:
+  - "@superaligned/aclp"
 engineStrict: true
 
 # Native Tailwind CSS scanner and Vite's esbuild binary require their install

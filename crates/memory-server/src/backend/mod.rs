@@ -30,6 +30,21 @@ pub struct ServiceBackend<S: StorageLike + 'static> {
     pub models: crate::boot_llm::ModelCell,
 }
 
+impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
+    fn clone(&self) -> Self {
+        Self {
+            svc: Arc::clone(&self.svc),
+            cfg: self.cfg.clone(),
+            client: Arc::clone(&self.client),
+            embeddings: self.embeddings.clone(),
+            clock: self.clock.clone(),
+            env: self.env.clone(),
+            usage: Arc::clone(&self.usage),
+            models: self.models.clone(),
+        }
+    }
+}
+
 pub fn fail_of(fault: &Fault) -> Fail {
     match fault {
         Fault::Service(e) => Fail::new(

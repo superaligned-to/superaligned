@@ -17,5 +17,6 @@ pub mod serve;
 pub mod service;
 pub mod stats;
 pub mod store_write;
+pub mod systemd;
 #[cfg(test)]
 pub mod test_http;

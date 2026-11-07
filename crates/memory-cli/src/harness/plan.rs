@@ -1,9 +1,8 @@
 use std::fmt;
 
 use memory_core::js_json::JsonValue;
-use sha2::{Digest as _, Sha256};
 
-use super::{aclp, openclaw, templates};
+use super::openclaw;
 
 const HERMES_TIMEOUT_MS: u64 = 120_000;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -46,22 +45,18 @@ pub fn is_harness_id(raw: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Merge {
     Replace,
-    JsonFilterHooks,
     JsonMergeMcp,
     JsonMergeNativeHooks,
-    JsonMergeAclpRegistry,
-    UpgradeManagedAclpHook,
+    RemoveLegacy,
 }
 
 impl Merge {
     pub fn as_str(self) -> &'static str {
         match self {
             Merge::Replace => "replace",
-            Merge::JsonFilterHooks => "json-filter-hooks",
             Merge::JsonMergeMcp => "json-merge-mcp",
             Merge::JsonMergeNativeHooks => "json-merge-native-hooks",
-            Merge::JsonMergeAclpRegistry => "json-merge-aclp-registry",
-            Merge::UpgradeManagedAclpHook => "upgrade-managed-aclp-hook",
+            Merge::RemoveLegacy => "remove-legacy",
         }
     }
 }
@@ -91,6 +86,7 @@ pub struct InstallOpts {
     pub home: String,
     pub settings_file: Option<String>,
     pub hermes_home: Option<String>,
+    pub aclp_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,13 +188,8 @@ fn validate(opts: &InstallOpts) -> Result<(), InstallError> {
     }
     if let Some(sf) = &opts.settings_file {
         require_absolute("settings file", sf)?;
-        if !matches!(opts.harness.as_str(), "codex" | "opencode" | "hermes")
-            && !super::native::IDS.contains(&opts.harness.as_str())
-        {
-            return err(
-                "--settings-file is supported for codex, opencode, hermes and native integrations"
-                    .to_owned(),
-            );
+        if opts.harness == "openclaw" {
+            return err("--settings-file is not supported for openclaw".to_owned());
         }
     }
     if opts.namespace.trim().is_empty() {
@@ -224,16 +215,31 @@ pub fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
     )
 }
 
+pub fn shell_quote(arg: &str, always: bool) -> String {
+    let plain = !always
+        && !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_./:=@%+-".contains(c));
+    if plain {
+        return arg.to_owned();
+    }
+    format!("'{}'", arg.replace('\'', "'\"'\"'"))
+}
+
 fn pretty(v: &JsonValue) -> String {
     format!("{}\n", v.to_json_pretty_string())
 }
 
 pub fn secret_target(opts: &InstallOpts) -> InstallTarget {
-    let entries = vec![
+    let mut entries = vec![
         ("version", JsonValue::from(2_i64)),
         ("url", s(&opts.url)),
         ("namespace", s(&opts.namespace)),
     ];
+    if let Some(aclp) = &opts.aclp_url {
+        entries.push(("aclpUrl", s(aclp)));
+    }
     InstallTarget {
         path: opts
             .settings_file
@@ -262,28 +268,17 @@ pub fn hermes_dir(opts: &InstallOpts) -> String {
         .unwrap_or_else(|| path_join(&[&opts.home, ".hermes"]))
 }
 
-pub fn hermes_installation_id(dir: &str, settings_file: Option<&str>) -> String {
-    let digest = Sha256::digest(format!("{dir}\n{}", settings_file.unwrap_or_default()));
-    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-    format!("hermes-{}", &hex[..32])
-}
-
-pub fn hermes_config(opts: &InstallOpts, dir: &str) -> JsonValue {
-    let env = match &opts.settings_file {
-        None => obj(Vec::new()),
-        Some(f) => obj(vec![("MEMORY_HARNESS_CONFIG", s(f))]),
-    };
-    obj(vec![
-        (
-            "installation_id",
-            s(&hermes_installation_id(dir, opts.settings_file.as_deref())),
-        ),
-        ("namespace", s(&opts.namespace)),
-        ("command", s(&opts.bin)),
-        ("args", JsonValue::Array(vec![s("aclp"), s("serve")])),
-        ("env", env),
-        ("timeout_ms", JsonValue::from(HERMES_TIMEOUT_MS)),
-    ])
+pub fn hermes_config(opts: &InstallOpts) -> JsonValue {
+    let endpoint = opts
+        .aclp_url
+        .clone()
+        .or_else(|| crate::install_paths::aclp_url(&opts.url, None));
+    let mut entries = Vec::new();
+    if let Some(endpoint) = endpoint {
+        entries.push(("endpoint", s(&endpoint)));
+    }
+    entries.push(("timeout_ms", JsonValue::from(HERMES_TIMEOUT_MS)));
+    obj(entries)
 }
 
 fn hermes_plan(opts: &InstallOpts, secret: InstallTarget) -> InstallPlan {
@@ -299,7 +294,7 @@ fn hermes_plan(opts: &InstallOpts, secret: InstallTarget) -> InstallPlan {
     }
     targets.push(target(
         path_join(&[&dir, "memory.json"]),
-        pretty(&hermes_config(opts, &dir)),
+        pretty(&hermes_config(opts)),
         0o644,
         Merge::Replace,
     ));
@@ -309,7 +304,7 @@ fn hermes_plan(opts: &InstallOpts, secret: InstallTarget) -> InstallPlan {
         commands: Vec::new(),
         notes: vec![
             format!("Hermes loads the provider from {dir}/plugins/memory and reads {dir}/memory.json."),
-            "The provider runs `memory aclp serve` with your privileges; ACLP grants do not sandbox it.".to_owned(),
+            "The provider posts each turn to memory's local ACLP endpoint; it fails open when memory is not running.".to_owned(),
             "Activate with: hermes config set memory.provider memory, restart Hermes, then confirm with: hermes memory status".to_owned(),
         ],
     }
@@ -326,20 +321,6 @@ fn target(path: String, contents: String, mode: u32, merge: Merge) -> InstallTar
 
 fn notes(items: &[&str]) -> Vec<String> {
     items.iter().map(|n| (*n).to_owned()).collect()
-}
-
-fn registry_target(opts: &InstallOpts) -> InstallTarget {
-    target(
-        aclp::registry_path(&opts.home),
-        pretty(&aclp::registry_entry(
-            &opts.harness,
-            &opts.bin,
-            &opts.namespace,
-            opts.settings_file.as_deref(),
-        )),
-        0o644,
-        Merge::JsonMergeAclpRegistry,
-    )
 }
 
 pub fn plan_for(opts: &InstallOpts) -> Result<InstallPlan, InstallError> {
@@ -362,87 +343,23 @@ pub fn plan_for_env(
         let secret = secret_target(&resolved);
         let mut plan = super::native::plan(&resolved, env)?;
         plan.targets.insert(0, secret);
+        if opts.harness == "claude-code" {
+            plan.targets.push(target(
+                path_join(&[&opts.home, ".claude.json"]),
+                pretty(&obj(vec![(
+                    "mcpServers",
+                    claude_code_mcp_servers(&opts.bin),
+                )])),
+                0o600,
+                Merge::JsonMergeMcp,
+            ));
+        }
         return Ok(plan);
     }
     let secret = secret_target(opts);
     let home = opts.home.as_str();
-    let h = opts.harness.as_str();
-    let plan = match h {
+    let plan = match opts.harness.as_str() {
         "hermes" => hermes_plan(opts, secret),
-        "claude-code" | "codex" => {
-            let mut targets = vec![
-                secret,
-                target(
-                    aclp::hook_adapter_path(home),
-                    templates::HOOK_ADAPTER.to_owned(),
-                    0o755,
-                    Merge::Replace,
-                ),
-                registry_target(opts),
-                target(
-                    aclp::hook_config_path(h, home),
-                    pretty(&obj(vec![("hooks", aclp::hooks(h, home))])),
-                    0o644,
-                    Merge::JsonFilterHooks,
-                ),
-            ];
-            if h == "claude-code" {
-                targets.push(target(
-                    path_join(&[home, ".claude.json"]),
-                    pretty(&obj(vec![(
-                        "mcpServers",
-                        claude_code_mcp_servers(&opts.bin),
-                    )])),
-                    0o600,
-                    Merge::JsonMergeMcp,
-                ));
-            }
-            InstallPlan {
-                harness: h.to_owned(),
-                targets,
-                commands: Vec::new(),
-                notes: if h == "claude-code" {
-                    notes(&[
-                        "Claude Code reads user hooks from ~/.claude/settings.json and MCP servers from ~/.claude.json.",
-                        "The hooks run the ACLP adapter in ~/.config/aclp/bin, which starts `memory aclp serve` from ~/.config/aclp/servers.json.",
-                        "Quit Claude Code before installing; it rewrites ~/.claude.json while running.",
-                        "Restart Claude Code, then confirm with: memory doctor and /mcp",
-                    ])
-                } else {
-                    notes(&[
-                        "Codex reads hooks from ~/.codex/hooks.json; they run the ACLP adapter in ~/.config/aclp/bin.",
-                        "Hook discovery varies by Codex version - verify with: codex --version and memory doctor",
-                    ])
-                },
-            }
-        }
-        "opencode" => {
-            let targets = vec![
-                secret,
-                registry_target(opts),
-                target(
-                    aclp::opencode_adapter_path(home),
-                    templates::OPENCODE_ADAPTER.to_owned(),
-                    0o644,
-                    Merge::UpgradeManagedAclpHook,
-                ),
-                target(
-                    aclp::opencode_plugin_path(home),
-                    aclp::opencode_plugin(home, VERSION),
-                    0o644,
-                    Merge::Replace,
-                ),
-            ];
-            InstallPlan {
-                harness: "opencode".to_owned(),
-                targets,
-                commands: Vec::new(),
-                notes: notes(&[
-                    "OpenCode V2 discovers the ACLP plugin from ~/.config/opencode/plugins/aclp.js.",
-                    "Restart OpenCode, then confirm with: memory doctor",
-                ]),
-            }
-        }
         _ => {
             let dir = path_join(&[home, ".openclaw", "extensions", "memory"]);
             InstallPlan {
@@ -470,7 +387,7 @@ pub fn plan_for_env(
                 ],
                 commands: Vec::new(),
                 notes: notes(&[
-                    "OpenClaw loads the plugin from ~/.openclaw/extensions/memory; it reaches memory through `memory aclp serve`.",
+                    "OpenClaw loads the plugin from ~/.openclaw/extensions/memory; it reaches memory through its local ACLP endpoint.",
                     "Activation sets plugins.slots.memory, the plugin entry, conversation access and its config with openclaw config set, which needs the gateway stopped.",
                     "Restart the gateway, then confirm with: openclaw plugins inspect memory --runtime --json",
                 ]),
@@ -478,4 +395,38 @@ pub fn plan_for_env(
         }
     };
     Ok(plan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn harness_settings_carry_the_aclp_endpoint_only_when_one_is_known() {
+        let opts = InstallOpts {
+            url: "http://127.0.0.1:8787".to_owned(),
+            namespace: "team".to_owned(),
+            home: "/home/test".to_owned(),
+            aclp_url: Some("http://127.0.0.1:8788/aclp".to_owned()),
+            ..InstallOpts::default()
+        };
+
+        let body = JsonValue::from_json_str(&secret_target(&opts).contents)
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(
+            body.get("aclpUrl").and_then(JsonValue::as_str),
+            Some("http://127.0.0.1:8788/aclp")
+        );
+
+        let remote = InstallOpts {
+            aclp_url: None,
+            ..opts
+        };
+
+        let body = JsonValue::from_json_str(&secret_target(&remote).contents)
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        assert!(body.get("aclpUrl").is_none());
+    }
 }

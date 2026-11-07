@@ -29,7 +29,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-agent-context-lifecycle-protocol = { workspace = true }
+aclp = { workspace = true }
 memory-bench = { path = "../memory-bench", version = "0.1.0" }
 tokio-postgres = { workspace = true }
 # A lane is a file under `tests/<lane>/`; Cargo only autodiscovers top-level
@@ -193,6 +193,10 @@ name = "wire_boot_admin"
 path = "tests/wire/boot_admin.rs"
 
 [[test]]
+name = "wire_aclp_endpoint"
+path = "tests/wire/aclp_endpoint.rs"
+
+[[test]]
 name = "wire_recall_budget"
 path = "tests/wire/recall_budget.rs"
 
@@ -205,6 +209,3 @@ path = "tests/cli/smoke.rs"
 name = "curation_mutation_races"
 path = "tests/curation/mutation_races.rs"
 
-[[example]]
-name = "aclp_clean_eof_fixture"
-path = "examples/aclp_clean_eof_fixture.rs"

@@ -3,10 +3,14 @@
 use memory_service::env_compat::Env;
 use serde_json::{Value, json};
 
-use super::aclp::shell_quote;
-use super::plan::{InstallError, InstallOpts, InstallPlan, InstallTarget, Merge, path_join};
+use super::plan::{
+    InstallError, InstallOpts, InstallPlan, InstallTarget, Merge, path_join, shell_quote,
+};
 
-pub const IDS: [&str; 8] = [
+pub const IDS: [&str; 11] = [
+    "claude-code",
+    "codex",
+    "opencode",
     "omp",
     "cursor",
     "gemini-cli",
@@ -19,51 +23,6 @@ pub const IDS: [&str; 8] = [
 
 // Shell hosts grant 10 seconds; reserve only the process handoff margin.
 const SHELL_HOOK_TIMEOUT_MS: u64 = 9_850;
-
-pub const SELECTIVE_FILTER_CAPABILITY: &str = "// Memory local patch: selective-native-provider-filter-v1; source scripts/aclp/memory-provider-filter.mjs; regenerate node scripts/aclp/vendor-hook.mjs";
-
-/// Only byte-identical shipped assets may be upgraded. A provenance comment
-/// alone does not authorize overwriting a locally customized SDK.
-pub fn known_shared_adapter(raw: &str) -> bool {
-    use sha2::{Digest as _, Sha256};
-    const PRE_FILTER_SHA256: [u8; 32] = [
-        0x92, 0xe2, 0xe8, 0xf9, 0xc9, 0x37, 0xff, 0xf6, 0x66, 0xab, 0x1d, 0xf9, 0x70, 0xc5, 0xda,
-        0x76, 0x6e, 0xa8, 0xd0, 0x2a, 0xde, 0xd5, 0xe1, 0x9f, 0x2e, 0xdd, 0xd1, 0x63, 0xd9, 0x75,
-        0x15, 0x8b,
-    ];
-    // 2026-11-06: exact previous production hook SDK bytes.
-    const PREVIOUS_PRODUCTION_SHA256: [u8; 32] = [
-        0x31, 0x00, 0x02, 0x07, 0xdf, 0x2a, 0x42, 0xae, 0xf1, 0x27, 0x42, 0xb6, 0x5e, 0xaf, 0x79,
-        0xb5, 0xb1, 0xda, 0xf4, 0x80, 0x1b, 0x3e, 0xe4, 0xc3, 0xf4, 0x3f, 0x03, 0x46, 0x22, 0xff,
-        0x48, 0xaa,
-    ];
-    if raw == super::templates::HOOK_ADAPTER {
-        return true;
-    }
-    let digest = Sha256::digest(raw.as_bytes());
-    digest.as_slice() == PRE_FILTER_SHA256 || digest.as_slice() == PREVIOUS_PRODUCTION_SHA256
-}
-
-/// Only byte-identical known installer assets may be refreshed. The dated
-/// digest is the previous production OpenCode SDK from 2026-11-06.
-pub fn known_managed_adapter(path: &str, raw: &str) -> bool {
-    use sha2::{Digest as _, Sha256};
-    if std::path::Path::new(path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        == Some("aclp-opencode.js")
-    {
-        const PREVIOUS_OPENCODE_SHA256: [u8; 32] = [
-            0x3d, 0xf8, 0x98, 0x78, 0x5b, 0xa0, 0xb0, 0x32, 0x76, 0x72, 0xa8, 0xae, 0x26, 0x56,
-            0x76, 0x87, 0x37, 0x9e, 0x07, 0xdc, 0xa2, 0x0b, 0xe9, 0xd7, 0xee, 0x9b, 0xc8, 0x2f,
-            0xed, 0x0b, 0x27, 0x6a,
-        ];
-        raw == super::templates::OPENCODE_ADAPTER
-            || Sha256::digest(raw.as_bytes()).as_slice() == PREVIOUS_OPENCODE_SHA256
-    } else {
-        known_shared_adapter(raw)
-    }
-}
 
 fn value<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
     env.get(name).map(String::as_str).filter(|v| !v.is_empty())
@@ -123,6 +82,9 @@ pub fn config_path(harness: &str, home: &str, env: &Env) -> Result<String, Insta
             };
             path_join(&[&agent, "extensions", "memory.ts"])
         }
+        "claude-code" => path_join(&[home, ".claude", "settings.json"]),
+        "codex" => path_join(&[home, ".codex", "hooks.json"]),
+        "opencode" => path_join(&[&xdg, "opencode", "plugins", "memory.js"]),
         "amp" => path_join(&[&xdg, "amp", "plugins", "memory.ts"]),
         "cline-cli" => path_join(&[home, ".cline", "plugins", "memory.ts"]),
         "cursor" => path_join(&[home, ".cursor", "hooks.json"]),
@@ -210,7 +172,8 @@ fn shell_events(harness: &str) -> &'static [&'static str] {
         ],
         "gemini-cli" => &["BeforeAgent", "AfterTool", "SessionEnd"],
         "kiro-cli" => &["UserPromptSubmit", "SessionEnd"],
-        "devin-cli" => &["UserPromptSubmit", "PostToolUse", "SessionEnd"],
+        "devin-cli" | "claude-code" => &["UserPromptSubmit", "PostToolUse", "SessionEnd"],
+        "codex" => &["UserPromptSubmit", "PostToolUse"],
         _ => &[],
     }
 }
@@ -324,21 +287,17 @@ mod managed_exec_tests {
 pub fn plan(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, InstallError> {
     let path = config_path(&opts.harness, &opts.home, env)?;
     let mut targets = Vec::new();
-    if opts.harness == "cursor" {
-        targets.push(InstallTarget {
-            path: super::aclp::hook_adapter_path(&opts.home),
-            contents: super::templates::HOOK_ADAPTER.into(),
-            mode: 0o755,
-            merge: Merge::UpgradeManagedAclpHook,
-        });
-    }
     let mut notes = Vec::new();
-    if matches!(opts.harness.as_str(), "omp" | "amp" | "cline-cli") {
+    if matches!(
+        opts.harness.as_str(),
+        "omp" | "amp" | "cline-cli" | "opencode"
+    ) {
         let dir = path_join(&[&opts.home, ".memory", "agents", "native"]);
         let factory = format!("{}.mjs", opts.harness);
         let source = match opts.harness.as_str() {
             "omp" => include_str!("../../assets/native/omp.mjs"),
             "amp" => include_str!("../../assets/native/amp.mjs"),
+            "opencode" => include_str!("../../assets/native/opencode.mjs"),
             _ => include_str!("../../assets/native/cline-cli.mjs"),
         };
         targets.push(target(
@@ -370,6 +329,19 @@ pub fn plan(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, InstallError> 
                 "Cline support is for the CLI/SDK, not the VSCode or JetBrains extension.".into(),
             );
         }
+        if opts.harness == "opencode" {
+            let dir = std::path::Path::new(&path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+
+            targets.push(InstallTarget {
+                path: path_join(&[&dir, "aclp.js"]),
+                contents: String::new(),
+                mode: 0,
+                merge: Merge::RemoveLegacy,
+            });
+        }
     } else {
         let events: &[&str] = match opts.harness.as_str() {
             "cursor" => &[
@@ -382,6 +354,7 @@ pub fn plan(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, InstallError> 
             "gemini-cli" => &["BeforeAgent", "AfterTool", "SessionEnd"],
             "copilot-cli" => &["userPromptTransformed", "postToolUse", "sessionEnd"],
             "kiro-cli" => &["UserPromptSubmit", "SessionEnd"],
+            "codex" => &["UserPromptSubmit", "PostToolUse"],
             _ => &["UserPromptSubmit", "PostToolUse", "SessionEnd"],
         };
         let document = if opts.harness == "kiro-cli" {
@@ -395,6 +368,7 @@ pub fn plan(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, InstallError> 
                     "copilot-cli" => json!({"type":"command","exec":opts.bin,"args":hook_args(opts,event),"timeoutSec":10}),
                     "cursor" => json!({"command":command(opts,event),"timeout":10}),
                     "gemini-cli" => json!({"hooks":[{"type":"command","name":format!("memory:{event}"),"command":command(opts,event),"timeout":10000}]}),
+                    "claude-code" | "codex" => json!({"matcher":matcher(&opts.harness,event),"hooks":[{"type":"command","command":command(opts,event),"timeout":10}]}),
                     _ => json!({"hooks":[{"type":"command","command":command(opts,event),"timeout":10}]}),
                 };
                 ((*event).into(), json!([hook]))
@@ -426,6 +400,12 @@ pub fn plan(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, InstallError> 
         if opts.harness == "devin-cli" {
             notes.push("Installation refuses active inherited Memory Claude hooks. Devin hook identity cannot safely distinguish nested Claude invocations; keep one integration active or explicitly disable read_config_from.claude, which also disables other Claude imports.".into());
         }
+        if opts.harness == "claude-code" {
+            notes.push("Quit Claude Code before installing; it rewrites ~/.claude.json while running. Restart it, then confirm with: memory doctor and /mcp".into());
+        }
+        if opts.harness == "codex" {
+            notes.push("Hook discovery varies by Codex version; verify with: codex --version and memory doctor".into());
+        }
         if opts.harness == "kiro-cli" {
             notes.push("Requires Kiro CLI V3 standalone hooks. Supports prompt recall and user-turn capture, not tool-mutation capture; tool success is not documented. The old V2 hook schema is not installed.".into());
         }
@@ -438,7 +418,24 @@ pub fn plan(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, InstallError> 
     })
 }
 
+// Claude Code only spawns the hook for tools that can write files.
+fn matcher(harness: &str, event: &str) -> &'static str {
+    if harness == "claude-code" && event == "PostToolUse" {
+        "Write|Edit|MultiEdit"
+    } else {
+        "*"
+    }
+}
+
+fn stale(value: &Value) -> bool {
+    memory_core::js_json::JsonValue::from_json_str(&value.to_string())
+        .is_ok_and(|hook| super::hook_command::is_adapter_handler(&hook))
+}
+
 fn owned(value: &Value) -> bool {
+    if stale(value) {
+        return true;
+    }
     if value
         .get("name")
         .and_then(Value::as_str)
@@ -602,101 +599,17 @@ fn handlers_match(
     Ok(false)
 }
 
-fn normalized_config_path(path: &std::path::Path) -> std::path::PathBuf {
-    path.canonicalize()
-        .or_else(|_| {
-            let parent = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
-            let name = path.file_name().ok_or(std::io::ErrorKind::NotFound)?;
-            parent.canonicalize().map(|parent| parent.join(name))
-        })
-        .unwrap_or_else(|_| std::path::PathBuf::from(path_join(&[&path.to_string_lossy()])))
-}
-
-fn inherited_memory_handler(
-    hook: &memory_core::js_json::JsonValue,
-    home: &str,
-    cwd: &str,
-    env: &Env,
-    allow_selective: bool,
-    pending_claude: bool,
-) -> Result<bool, InstallError> {
-    if !super::hook_command::is_adapter_handler(hook) {
-        return Ok(false);
+fn inherited_memory_handler(hook: &memory_core::js_json::JsonValue, allow_selective: bool) -> bool {
+    if super::hook_command::is_adapter_handler(hook) {
+        return true;
     }
-    let tokens = super::hook_command::tokens_of(hook);
-    let registry = tokens
-        .windows(2)
-        .find(|pair| pair[0] == "--config")
-        .map(|pair| pair[1].clone())
-        .unwrap_or_else(|| {
-            let root = value(env, "XDG_CONFIG_HOME")
-                .map(str::to_owned)
-                .unwrap_or_else(|| path_join(&[home, ".config"]));
-            path_join(&[&root, "aclp", "servers.json"])
-        });
-    let path = if std::path::Path::new(&registry).is_absolute() {
-        std::path::PathBuf::from(registry)
-    } else {
-        std::path::Path::new(cwd).join(registry)
-    };
-    let pending_registry = std::path::PathBuf::from(super::aclp::registry_path(home));
-    let pending_active = pending_claude
-        && normalized_config_path(&path) == normalized_config_path(&pending_registry);
-    let registry = read_config(&path)?;
-    let mut active = pending_active;
-    let servers = registry
-        .as_ref()
-        .filter(|registry| registry.get("version").and_then(|v| v.as_f64()) == Some(1.0))
-        .and_then(|registry| registry.get("servers"))
-        .and_then(|v| v.as_array())
-        .unwrap_or_default();
-    for server in servers {
-        if !server
-            .as_object()
-            .is_some_and(super::install::is_memory_entry)
-            || !server
-                .get("harnesses")
-                .and_then(|v| v.as_array())
-                .unwrap_or_default()
-                .iter()
-                .any(|h| h.as_str() == Some("claude-code"))
-        {
-            continue;
-        }
-        active = true;
-        let transport = server.get("manifest").and_then(|v| v.get("transport"));
-        let supported = transport.is_some_and(|transport| {
-            let args = transport
-                .get("args")
-                .and_then(|v| v.as_array())
-                .unwrap_or_default();
-            transport.get("type").and_then(|v| v.as_str()) == Some("stdio")
-                && transport
-                    .get("command")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|path| path.starts_with('/'))
-                && args.len() == 2
-                && args[0].as_str() == Some("aclp")
-                && args[1].as_str() == Some("serve")
-        });
-        if !supported {
-            return Ok(true);
-        }
-    }
-    if !active {
-        return Ok(false);
-    }
-    if !allow_selective {
-        return Ok(true);
-    }
-    let canonical = super::aclp::hook_adapter_path(home);
-    let owned_path = tokens.iter().any(|token| token == &canonical);
-    let managed = owned_path
-        && match std::fs::read_to_string(&canonical) {
-            Ok(raw) => known_shared_adapter(&raw),
-            Err(error) => pending_active && error.kind() == std::io::ErrorKind::NotFound,
-        };
-    Ok(!managed || !super::templates::HOOK_ADAPTER.contains(SELECTIVE_FILTER_CAPABILITY))
+    // `memory hook claude-code` stands down under Cursor when native Cursor
+    // hooks exist, so only hosts that cannot tell the invocations apart conflict.
+    hook.get("command")
+        .and_then(memory_core::js_json::JsonValue::as_str)
+        .and_then(|cmd| managed_command_settings_file(cmd, "claude-code"))
+        .is_some()
+        && !allow_selective
 }
 
 /// Refuse known duplicate capture without disabling imported user hooks or
@@ -791,13 +704,18 @@ fn preflight_host(
         paths.push(dir.join(".claude/settings.json"));
         paths.push(dir.join(".claude/settings.local.json"));
     }
+    // A pending Claude Code install rewrites memory's handlers in its user settings.
+    let replaced = std::path::Path::new(home).join(".claude/settings.json");
     for path in paths {
+        if pending_claude && path == replaced {
+            continue;
+        }
         let Some(config) = read_config(&path)? else {
             continue;
         };
         if let Some(hooks) = config.get("hooks")
             && handlers_match(hooks, &mut |hook| {
-                inherited_memory_handler(hook, home, cwd, env, host == "cursor", pending_claude)
+                Ok(inherited_memory_handler(hook, host == "cursor"))
             })?
         {
             return Err(coexistence_conflict(host));
@@ -808,7 +726,7 @@ fn preflight_host(
 
 fn coexistence_conflict(host: &str) -> InstallError {
     let remedy = if host == "cursor" {
-        "The handler is unmanaged or unsupported; keep one integration active or replace it with the maintained Memory ACLP adapter."
+        "The handler is unmanaged or from an older memory; keep one integration active or run: memory install claude-code"
     } else {
         "A distinct Devin invocation cannot be established safely; keep one integration active or explicitly disable Devin's read_config_from.claude (which also disables other Claude imports)."
     };
@@ -1125,20 +1043,23 @@ mod coexistence_tests {
     }
 
     #[test]
-    fn foreign_aclp_provider_does_not_conflict() {
+    fn earlier_memory_adapter_hooks_conflict_until_claude_is_reinstalled() {
         let home = Home::new();
         home.put(
             ".claude/settings.json",
             &json!({"hooks":{"UserPromptSubmit":[{"hooks":[{
-                "type":"command","command":format!("node '{}' --harness claude-code --config '{}'",
-                    home.0.join(".config/aclp/bin/aclp-hook.mjs").display(),
-                    home.0.join(".config/aclp/servers.json").display())
+                "type":"command","command":format!("node '{}' --harness claude-code",
+                    home.0.join(".config/aclp/bin/aclp-hook.mjs").display())
             }]}]}}),
         );
-        home.put(".config/aclp/servers.json", &json!({"version":1,"servers":[{
-            "id":"foreign","manifest":{"server":{"id":"foreign-provider"}},"harnesses":["claude-code"]
-        }]}));
-        assert!(preflight("devin-cli", &home.s(), &home.s(), &Env::default()).is_ok());
+        home.install("cursor");
+        assert!(preflight("cursor", &home.s(), &home.s(), &Env::default()).is_err());
+        assert!(preflight("claude-code", &home.s(), &home.s(), &Env::default()).is_ok());
+        home.install("claude-code");
+        let settings = std::fs::read_to_string(home.0.join(".claude/settings.json"))
+            .expect("Claude settings should be readable");
+        assert!(!settings.contains("aclp-hook.mjs"), "{settings}");
+        assert!(preflight("cursor", &home.s(), &home.s(), &Env::default()).is_ok());
     }
 
     #[test]
@@ -1239,44 +1160,13 @@ mod coexistence_tests {
     }
 
     #[test]
-    fn managed_sdk_coexists_but_customized_adapter_is_preserved_and_refused() {
+    fn native_claude_hooks_coexist_with_cursor_but_not_devin() {
         let home = Home::new();
         home.install("claude-code");
         assert!(preflight("cursor", &home.s(), &home.s(), &Env::default()).is_ok());
         assert!(preflight("devin-cli", &home.s(), &home.s(), &Env::default()).is_err());
         home.install("cursor");
-        let adapter = home.0.join(".config/aclp/bin/aclp-hook.mjs");
-        let customized = format!(
-            "{}\n// local user customization",
-            super::super::templates::HOOK_ADAPTER
-        );
-        std::fs::write(&adapter, &customized)
-            .expect("customized adapter fixture should be written");
-        for host in ["cursor", "devin-cli"] {
-            assert!(preflight(host, &home.s(), &home.s(), &Env::default()).is_err());
-            home.install(host);
-            assert_eq!(
-                std::fs::read_to_string(&adapter)
-                    .expect("customized adapter should remain readable"),
-                customized
-            );
-        }
-    }
-
-    #[test]
-    fn maintained_sdk_cannot_silently_allow_an_unsupported_memory_transport() {
-        let home = Home::new();
-        home.install("claude-code");
-        let path = home.0.join(".config/aclp/servers.json");
-        let mut registry: Value = serde_json::from_str(
-            &std::fs::read_to_string(&path).expect("installed ACLP registry should be readable"),
-        )
-        .expect("installed ACLP registry should be JSON");
-        registry["servers"][0]["manifest"]["transport"]["args"] = json!(["custom-provider-mode"]);
-        home.put(".config/aclp/servers.json", &registry);
-        for host in ["cursor", "devin-cli"] {
-            assert!(preflight(host, &home.s(), &home.s(), &Env::default()).is_err());
-        }
+        assert!(preflight("claude-code", &home.s(), &home.s(), &Env::default()).is_ok());
     }
 
     #[test]
@@ -1303,11 +1193,14 @@ mod coexistence_tests {
                 let plan = super::super::plan::plan_for_env(&opts, &env)
                     .expect("native install plan should resolve selected settings");
                 assert_eq!(plan.targets[0].path, selected, "{harness}");
+                let path = config_path(harness, &home.s(), &env)
+                    .expect("native harness should have a config path");
                 let registration = plan
                     .targets
-                    .last()
+                    .iter()
+                    .find(|target| target.path == path)
                     .expect("native plan should contain a registration");
-                if matches!(harness, "omp" | "amp" | "cline-cli") {
+                if matches!(harness, "omp" | "amp" | "cline-cli" | "opencode") {
                     let config = registration
                         .contents
                         .lines()
@@ -1339,150 +1232,78 @@ mod coexistence_tests {
             }
         }
     }
-
-    #[tokio::test]
-    async fn reverse_claude_install_rejects_pending_activation_in_a_shared_custom_registry() {
-        for host in ["cursor", "devin-cli"] {
-            let home = Home::new();
-            home.install(host);
-            std::fs::create_dir_all(home.0.join("repo/.git"))
-                .expect("project repository directory should be created");
-            let registry = home.0.join(".config/aclp/servers.json");
-            home.put(".config/aclp/servers.json", &json!({"version":1,"servers":[{
-                "id":"foreign","manifest":{"server":{"id":"foreign"}},"harnesses":["claude-code"]
-            }]}));
-            home.put("repo/.claude/settings.json", &json!({"hooks":{"UserPromptSubmit":[{"hooks":[{
-                "type":"command","command":format!("node /custom/aclp-hook.mjs --harness claude-code --config '{}'", registry.display())
-            }]}]}}));
-            let cwd = home.0.join("repo").to_string_lossy().into_owned();
-            assert!(
-                preflight(host, &home.s(), &cwd, &Env::default()).is_ok(),
-                "foreign-only native install remains allowed"
-            );
-            let before = std::fs::read(&registry).expect("shared ACLP registry should be readable");
-            let result = crate::commands::install::run_install(
-                None,
-                &[
-                    "claude-code".into(),
-                    "--url".into(),
-                    "http://127.0.0.1:1".into(),
-                ],
-                &crate::sys::Sys {
-                    home: home.s(),
-                    cwd: cwd.clone(),
-                    env: Env::default(),
-                },
-            )
-            .await;
-            assert_eq!(result.exit_code, 1);
-            assert!(
-                result
-                    .err
-                    .iter()
-                    .any(|line| line.contains("inherited Memory Claude hooks"))
-            );
-            assert_eq!(
-                std::fs::read(&registry)
-                    .expect("shared ACLP registry should remain readable after refusal"),
-                before
-            );
-
-            let alias = home.0.join("registry-alias.json");
-            std::os::unix::fs::symlink(&registry, &alias)
-                .expect("registry alias fixture should be created");
-            home.put("repo/.claude/settings.json", &json!({"hooks":{"UserPromptSubmit":[{"hooks":[{
-                "type":"command","command":format!("node /custom/aclp-hook.mjs --harness claude-code --config '{}'", alias.display())
-            }]}]}}));
-            assert!(
-                preflight("claude-code", &home.s(), &cwd, &Env::default()).is_err(),
-                "registry aliases must not bypass pending activation"
-            );
-        }
-    }
-
-    #[test]
-    fn reverse_cursor_claude_install_does_not_activate_a_distinct_foreign_registry() {
-        let home = Home::new();
-        home.install("cursor");
-        home.put(
-            "foreign-servers.json",
-            &json!({"version":1,"servers":[{
-                "id":"foreign","manifest":{"server":{"id":"foreign"}},"harnesses":["claude-code"]
-            }]}),
-        );
-        home.put(".claude/settings.json", &json!({"hooks":{"UserPromptSubmit":[{"hooks":[{
-            "type":"command","command":format!("node /custom/aclp-hook.mjs --harness claude-code --config '{}'", home.0.join("foreign-servers.json").display())
-        }]}]}}));
-        assert!(preflight("claude-code", &home.s(), &home.s(), &Env::default()).is_ok());
-    }
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used)]
-mod managed_upgrade_tests {
+mod plan_tests {
     use super::*;
 
-    #[test]
-    fn opencode_adapter_refresh_requires_the_current_or_explicit_legacy_bytes() {
-        assert!(known_managed_adapter(
-            "/home/test/.config/aclp/bin/aclp-opencode.js",
-            super::super::templates::OPENCODE_ADAPTER
-        ));
-        assert!(!known_managed_adapter(
-            "/home/test/.config/aclp/bin/aclp-opencode.js",
-            "// @superaligned/aclp-harness managed\ncustomized"
-        ));
-        assert!(!known_managed_adapter(
-            "/home/test/.config/aclp/bin/aclp-hook.mjs",
-            super::super::templates::OPENCODE_ADAPTER
-        ));
-    }
-    #[test]
-    fn native_shell_plans_refresh_only_the_conditional_managed_shared_adapter() {
-        for harness in ["cursor", "devin-cli"] {
-            let opts = InstallOpts {
-                harness: harness.into(),
-                home: "/home/test".into(),
-                bin: "/opt/memory/bin/memory".into(),
-                url: "http://localhost:8787".into(),
-                namespace: "work".into(),
-                ..InstallOpts::default()
-            };
-            let plan = super::super::plan::plan_for(&opts)
-                .expect("native shell install plan should succeed");
-            let upgrade = plan
-                .targets
-                .iter()
-                .find(|target| target.merge == Merge::UpgradeManagedAclpHook);
-            if harness == "cursor" {
-                let upgrade =
-                    upgrade.expect("Cursor plan should upgrade the managed shared adapter");
-                assert_eq!(upgrade.path, "/home/test/.config/aclp/bin/aclp-hook.mjs");
-                assert_eq!(upgrade.contents, super::super::templates::HOOK_ADAPTER);
-            } else {
-                assert!(upgrade.is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn opencode_plan_manages_only_the_verified_adapter_path() {
-        let opts = InstallOpts {
-            harness: "opencode".into(),
+    fn plan_of(harness: &str) -> InstallPlan {
+        super::super::plan::plan_for(&InstallOpts {
+            harness: harness.into(),
             home: "/home/test".into(),
             bin: "/opt/memory/bin/memory".into(),
             url: "http://localhost:8787".into(),
             namespace: "work".into(),
             ..InstallOpts::default()
-        };
-        let plan =
-            super::super::plan::plan_for(&opts).expect("OpenCode install plan should succeed");
+        })
+        .expect("install plan should succeed")
+    }
+
+    #[test]
+    fn opencode_loads_the_native_factory_and_retires_earlier_plugins() {
+        let plan = plan_of("opencode");
+        let loader = plan
+            .targets
+            .iter()
+            .find(|t| t.path == "/home/test/.config/opencode/plugins/memory.js")
+            .expect("OpenCode loader target");
+        assert!(
+            loader
+                .contents
+                .contains("/.memory/agents/native/opencode.mjs")
+        );
         let target = plan
             .targets
             .iter()
-            .find(|target| target.path == "/home/test/.config/aclp/bin/aclp-opencode.js")
-            .expect("OpenCode adapter target");
-        assert_eq!(target.merge, Merge::UpgradeManagedAclpHook);
-        assert_eq!(target.contents, super::super::templates::OPENCODE_ADAPTER);
+            .find(|t| t.path == "/home/test/.config/opencode/plugins/aclp.js")
+            .expect("stale plugin target");
+        assert_eq!(target.merge, Merge::RemoveLegacy);
+        assert!(
+            !plan
+                .targets
+                .iter()
+                .any(|t| t.path.contains("/.config/aclp/"))
+        );
+    }
+
+    #[test]
+    fn claude_code_hooks_run_memory_hook_and_keep_the_mcp_entry() {
+        let plan = plan_of("claude-code");
+        let hooks = plan
+            .targets
+            .iter()
+            .find(|t| t.path == "/home/test/.claude/settings.json")
+            .expect("Claude settings target");
+        let config: Value = serde_json::from_str(&hooks.contents).expect("hooks are JSON");
+        for event in ["UserPromptSubmit", "PostToolUse", "SessionEnd"] {
+            let command = config["hooks"][event][0]["hooks"][0]["command"]
+                .as_str()
+                .expect("hook command");
+            assert!(
+                command.contains(&format!(" hook claude-code {event} ")),
+                "{command}"
+            );
+        }
+        assert_eq!(
+            config["hooks"]["PostToolUse"][0]["matcher"],
+            "Write|Edit|MultiEdit"
+        );
+        assert!(
+            plan.targets
+                .iter()
+                .any(|t| t.path == "/home/test/.claude.json")
+        );
     }
 }

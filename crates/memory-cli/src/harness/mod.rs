@@ -1,11 +1,9 @@
-pub mod aclp;
 pub mod hook_command;
 pub mod install;
 pub mod native;
 pub mod openclaw;
 pub mod plan;
 pub mod settings;
-pub mod templates;
 
 pub use plan::{
     HARNESS_IDS, InstallError, InstallOpts, InstallPlan, InstallTarget, Merge, plan_for,

@@ -85,6 +85,7 @@ pub struct Config {
     pub ui_origins: Vec<String>,
     pub probe_set_path: Option<String>,
     pub listen_port: u32,
+    pub aclp_listen_port: Option<u32>,
     pub storage_driver: StorageDriver,
     pub database_url: Option<String>,
     pub cache_driver: CacheDriver,
@@ -235,6 +236,7 @@ impl Config {
             ui_origins: strings_of(object, "uiOrigins"),
             probe_set_path: optional_string_of(object, "probeSetPath"),
             listen_port: number_of(object, "listenPort"),
+            aclp_listen_port: optional_number_of(object, "aclpListenPort"),
             storage_driver: StorageDriver::parse(enum_of("storageDriver"))
                 .unwrap_or(StorageDriver::PostgresEmbedded),
             database_url: optional_string_of(object, "databaseUrl"),
@@ -457,6 +459,15 @@ pub fn config_invariant(
 }
 
 impl Config {
+    /// The ACLP callback port: `aclpListenPort`, else the port after `listenPort`.
+    #[must_use]
+    pub fn aclp_port(&self) -> Option<u16> {
+        let port = self
+            .aclp_listen_port
+            .unwrap_or(self.listen_port.saturating_add(1));
+        u16::try_from(port).ok()
+    }
+
     /// `configInvariant(cfg)` over the seven keys it reads.
     #[must_use]
     pub fn invariant(&self) -> Option<String> {
@@ -723,6 +734,9 @@ impl Config {
         put("uiOrigins", string_array(&self.ui_origins));
         put_optional(&mut put, "probeSetPath", self.probe_set_path.as_deref());
         put("listenPort", JsonValue::Number(f64::from(self.listen_port)));
+        if let Some(value) = self.aclp_listen_port {
+            put("aclpListenPort", JsonValue::Number(f64::from(value)));
+        }
         put(
             "storageDriver",
             JsonValue::String(self.storage_driver.as_str().to_owned()),
@@ -958,17 +972,17 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_is_sixty_six_fields_and_keys() {
-        assert_eq!(config_fields().count(), 64);
-        assert_eq!(config_key_count(), 64);
-        assert_eq!(schema_shape().len(), 64);
+    fn the_schema_is_sixty_five_fields_and_keys() {
+        assert_eq!(config_fields().count(), 65);
+        assert_eq!(config_key_count(), 65);
+        assert_eq!(schema_shape().len(), 65);
         let object_arrays: Vec<&str> = schema_shape()
             .iter()
             .filter(|field| field.object_array_properties.is_some())
             .map(|field| field.name)
             .collect();
         assert_eq!(object_arrays, ["namespaces"]);
-        assert_eq!(config_keys().len(), 64);
+        assert_eq!(config_keys().len(), 65);
     }
 
     #[test]
