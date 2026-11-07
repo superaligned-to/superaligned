@@ -203,18 +203,19 @@ pub fn unit_dot(a: &[f32], b: &[f32]) -> f64 {
         return 0.0;
     }
     let mut acc = [0.0_f32; LANES];
-    let (ca, ra) = a.as_chunks::<LANES>();
-    let (cb, rb) = b.as_chunks::<LANES>();
-    for (x, y) in ca.iter().zip(cb) {
-        for i in 0..LANES {
-            acc[i] += x[i] * y[i];
+    let (xa, ya) = (a.chunks_exact(LANES), b.chunks_exact(LANES));
+    let rest: f32 = xa
+        .remainder()
+        .iter()
+        .zip(ya.remainder())
+        .map(|(x, y)| x * y)
+        .sum();
+    for (x, y) in xa.zip(ya) {
+        for ((s, x), y) in acc.iter_mut().zip(x).zip(y) {
+            *s += x * y;
         }
     }
-    let mut sum: f32 = acc.iter().sum();
-    for (x, y) in ra.iter().zip(rb) {
-        sum += x * y;
-    }
-    f64::from(sum)
+    f64::from(acc.iter().sum::<f32>() + rest)
 }
 
 pub(crate) type Entry = std::sync::Arc<(String, String, Vec<f32>)>;
