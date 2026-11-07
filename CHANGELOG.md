@@ -44,6 +44,40 @@ The OSS repository is currently private.
 
 ### Changed
 
+- The HTTP API is reshaped in place under `/v1`; the old paths no longer
+  answer (breaking). Ids go in the path, the namespace only in `?namespace=`
+  (a body `namespace` is refused), reads are `GET`:
+  `POST /v1/turns` (was `/v1/observe`), `POST /v1/memories` (`/v1/write`),
+  `GET|DELETE /v1/memories/{id}` (`/v1/get`, `/v1/forget`),
+  `GET /v1/memories?q=` (`POST /v1/search`), `GET /v1/memories?ids=`
+  (new batch get), `GET /v1/memories/counts` (`/v1/count`),
+  `GET /v1/memories/changes` (`/v1/changes`), `POST /v1/memories/confirm`,
+  `POST /v1/recalls` (`/v1/recall`), `GET /v1/recalls` (`/v1/recall-journal`),
+  `POST /v1/recalls/feedback`, `POST /v1/recalls/diagnoses` and
+  `GET /v1/recalls/diagnoses/{id}` (`/v1/diagnose`), `POST /v1/imports` and
+  `GET /v1/imports/{id}` (`/v1/import`), `GET /v1/ingest-queue` and
+  `GET /v1/ingest-queue/health` (`/v1/ingest-journal`, `/v1/ingest-health`),
+  `PATCH /v1/settings` (`PUT`), `POST /v1/settings/connection-tests`
+  (`/v1/connections/test`), `POST /v1/corrections/{id}/undo`,
+  `POST /v1/purges`. `GET /v1/capabilities` is new.
+- Every list answers `{items, nextCursor, total?}`; the `x-next-cursor`,
+  `x-total-count` and `x-page-limit` headers are gone. Activity pages its
+  events with one cursor and returns every session in the window.
+- Errors answer `{error: {code, message}}` with stable codes
+  (`invalid_request`, `not_found`, `cursor_invalid`,
+  `not_available_on_edition`, ...); MCP errors carry the code in
+  `error.data.code`.
+- The ingest journal is the ingest queue everywhere: `memory ingest-queue`
+  (was `memory journal`), MCP `ingest_queue` (was `ingest_journal`), and the
+  `memory export` streams `--ingest-queue` and `--recalls`. Existing
+  `ingest-journal.jsonl` files are read as before. A queue page reads from
+  `since`, or a bounded window at the end of the file, instead of the whole
+  file.
+- MCP `memory_write` takes `sessionKey` and `structuredAttributes`; new MCP
+  tools `system_diagnostics`, `system_overview`, `settings_get`,
+  `recall_history`, `activity`, `rule_proposals`, `document_list` and
+  `correction_undo`. `memory_get_many` answers `{items, missing}`.
+- The graph payload uses `validAt` and `invalidAt`.
 - `memory hook` posts to the daemon's ACLP endpoint (`aclpUrl`, or the port
   after a loopback `url`). A recalling prompt is one `input.submitted` request;
   observations are notifications.
@@ -84,6 +118,9 @@ The OSS repository is currently private.
 
 ### Removed
 
+- `GET /v1/digest`, `GET /v1/traffic`, `POST /v1/ingest-journal/keep` and the
+  refused-fact `factIndex`, `GET /v1/import-sources` (now a `capabilities`
+  field) and `GET /v1/alerts` (now the `alerts` section of `GET /v1/health`).
 - `memory aclp serve`, the vendored ACLP 0.1 Rust SDK, the generated ACLP hook
   adapters and their stdio registry. The `aclp` crate comes from crates.io.
 - The janitor and `maintain`: the scheduled and on-demand curation pass

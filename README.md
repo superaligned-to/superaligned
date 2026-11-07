@@ -61,14 +61,14 @@ The service also accepts MCP JSON-RPC at `http://127.0.0.1:8787/mcp`. Tool schem
 ## HTTP API
 
 ```bash
-curl -fsS http://127.0.0.1:8787/v1/write -H 'Content-Type: application/json' \
+curl -fsS http://127.0.0.1:8787/v1/memories -H 'Content-Type: application/json' \
   -d '{"content":"Use PostgreSQL for the project datastore.","category":"decision"}'
 
-curl -fsS http://127.0.0.1:8787/v1/recall -H 'Content-Type: application/json' \
+curl -fsS http://127.0.0.1:8787/v1/recalls -H 'Content-Type: application/json' \
   -d '{"prompt":"Which datastore should this project use?","trace":true}'
 ```
 
-The served routes are listed in `crates/memory-server/src/routes.rs`.
+Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `?namespace=`. Lists answer `{items, nextCursor, total?}` and take `?limit=&cursor=`. Errors answer `{error: {code, message}}` with a stable `code`; an enterprise-only route answers `404 not_available_on_edition`. `GET /v1/capabilities` lists the routes and MCP tools this server serves; the table is `crates/memory-server/src/routes.rs`.
 
 ## Storage
 
