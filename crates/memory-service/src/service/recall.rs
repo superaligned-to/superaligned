@@ -50,6 +50,11 @@ impl Laps {
         self.stages.push((name, now - self.at));
         self.at = now;
     }
+
+    fn overlapped(&mut self, parts: &[(&'static str, f64)]) {
+        self.stages.extend_from_slice(parts);
+        self.at = (self.mono)();
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -230,6 +235,39 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             include_derived: req.overrides.include_derived,
         };
         laps.lap("context");
+        let width = seed_width(limit, settings.budget_tokens as i64);
+        let embed = {
+            let warming = self.embeddings.is_some() && self.is_warming();
+            let (dir, emb, mono) = (
+                self.data_dir.clone(),
+                self.embeddings.clone(),
+                self.clock.mono_ms.clone(),
+            );
+            let (write, read, text) = (
+                context.write_namespace.to_owned(),
+                context.read_namespaces.to_vec(),
+                prompt.clone(),
+            );
+            tokio::spawn(crate::costs::carried(async move {
+                let at = mono();
+                let vectors = if warming {
+                    HashMap::from([(text, Err(super::warm::WARMING.to_owned()))])
+                } else {
+                    arm_one(
+                        &dir,
+                        emb.as_deref(),
+                        &write,
+                        Some(&read),
+                        &text,
+                        width,
+                        semantic_deadline,
+                    )
+                    .await
+                };
+                (vectors, mono() - at)
+            }))
+        };
+        let at = (self.clock.mono_ms)();
         let proj = self
             .projections
             .get(
@@ -239,26 +277,18 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 self.graph,
             )
             .await?;
-        laps.lap("projection");
-        let vectors = if self.embeddings.is_some() && self.is_warming() {
-            HashMap::from([(prompt.clone(), Err(super::warm::WARMING.to_owned()))])
-        } else {
-            arm_one(
-                &self.data_dir,
-                self.embeddings.as_deref(),
-                context.write_namespace,
-                Some(context.read_namespaces),
-                &prompt,
-                seed_width(limit, settings.budget_tokens as i64),
-                semantic_deadline,
-            )
-            .await
-        };
-        laps.lap("vectors");
+        let lexical = proj.bm25.search(&prompt, width);
+        let prep_ms = (self.clock.mono_ms)() - at;
+        let (vectors, embed_ms) = embed.await.unwrap_or_else(|e| {
+            let failed = format!("query embedding failed: {e}");
+            (HashMap::from([(prompt.clone(), Err(failed))]), 0.0)
+        });
+        laps.overlapped(&[("projection", prep_ms), ("vectors", embed_ms)]);
         let now_ms = (self.clock.wall_ms)();
         let (result, seeded) = {
-            let mut search =
-                ArmedSearch::new(&proj.snap, vectors).primed(proj.key.clone(), proj.bm25.clone());
+            let mut search = ArmedSearch::new(&proj.snap, vectors)
+                .primed(proj.key.clone(), proj.bm25.clone())
+                .with_lexical(&proj.key, &prompt, width, lexical);
             let mut deps = RecallDeps {
                 source: &proj.snap,
                 search: &mut search,

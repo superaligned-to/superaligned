@@ -159,6 +159,14 @@ pub struct ArmedSearch<'a> {
     source: &'a MapSource,
     indexes: BTreeMap<String, Arc<Bm25Index>>,
     vectors: HashMap<String, VectorHalf>,
+    lexical: Option<Lexical>,
+}
+
+struct Lexical {
+    key: String,
+    text: String,
+    limit: i64,
+    hits: Vec<(String, f64)>,
 }
 
 impl<'a> ArmedSearch<'a> {
@@ -168,7 +176,27 @@ impl<'a> ArmedSearch<'a> {
             source,
             indexes: BTreeMap::new(),
             vectors,
+            lexical: None,
         }
+    }
+
+    /// Hits already computed for exactly this set, text and width, so the
+    /// lexical half can run while the query embeds.
+    #[must_use]
+    pub fn with_lexical(
+        mut self,
+        key: &str,
+        text: &str,
+        limit: i64,
+        hits: Vec<(String, f64)>,
+    ) -> Self {
+        self.lexical = Some(Lexical {
+            key: key.to_owned(),
+            text: text.to_owned(),
+            limit,
+            hits,
+        });
+        self
     }
 
     #[must_use]
@@ -213,8 +241,11 @@ impl SearchBackend for ArmedSearch<'_> {
                 error: "lexical search failed: index missing after a rebuild".to_owned(),
             };
         };
-        let lexical = index
-            .search(&query.text, query.limit)
+        let hits = match self.lexical.take() {
+            Some(l) if l.key == key && l.text == query.text && l.limit == query.limit => l.hits,
+            _ => index.search(&query.text, query.limit),
+        };
+        let lexical = hits
             .into_iter()
             .map(|(id, score)| SearchHit { id, score })
             .collect();
@@ -285,4 +316,46 @@ pub async fn arm_one(
         vector_half(data_dir, embeddings, &set, text, limit, semantic_deadline).await,
     );
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn armed(source: &MapSource) -> (ArmedSearch<'_>, String) {
+        let key = namespace_set_key(&namespace_set(&["ns".to_owned()]));
+        let mut index = Bm25Index::new();
+        index.replace(&[("m1", "amber renderer deploys to fly")]);
+        (
+            ArmedSearch::new(source, HashMap::new()).primed(key.clone(), Arc::new(index)),
+            key,
+        )
+    }
+
+    fn lexical_ids(search: &mut ArmedSearch<'_>, text: &str, limit: i64) -> Vec<String> {
+        let q = SearchQuery::new(text, "ns", limit);
+        match search.search(&q) {
+            SearchOutcome::Ok(ok) => ok.lexical.into_iter().map(|h| h.id).collect(),
+            SearchOutcome::Err { error } => panic!("{error}"),
+        }
+    }
+
+    #[test]
+    fn precomputed_lexical_hits_answer_the_matching_query() {
+        let source = MapSource::new();
+        let (search, key) = armed(&source);
+        let mut search = search.with_lexical(&key, "amber", 5, vec![("pre".to_owned(), 1.0)]);
+        assert_eq!(lexical_ids(&mut search, "amber", 5), ["pre"]);
+    }
+
+    #[test]
+    fn a_different_query_searches_the_index_instead() {
+        let source = MapSource::new();
+        let (search, key) = armed(&source);
+        let mut search = search.with_lexical(&key, "amber", 5, vec![("pre".to_owned(), 1.0)]);
+        assert_eq!(lexical_ids(&mut search, "renderer", 5), ["m1"]);
+        let (search, key) = armed(&source);
+        let mut search = search.with_lexical(&key, "amber", 3, vec![("pre".to_owned(), 1.0)]);
+        assert_eq!(lexical_ids(&mut search, "amber", 5), ["m1"]);
+    }
 }

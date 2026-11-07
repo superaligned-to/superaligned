@@ -160,6 +160,20 @@ pub(crate) fn capture_attempt(attempt: &UsageAttempt) {
     });
 }
 
+/// `work` under the calling task's attribution and spend capture, for work
+/// handed to another task: task-locals do not cross `tokio::spawn`.
+pub fn carried<F: std::future::Future>(work: F) -> impl std::future::Future<Output = F::Output> {
+    let context = current_cost_context();
+    let spend = CAPTURED_SPEND.try_with(std::sync::Arc::clone).ok();
+    async move {
+        let scoped = COST_CONTEXT.scope(context, work);
+        match spend {
+            Some(spend) => CAPTURED_SPEND.scope(spend, scoped).await,
+            None => scoped.await,
+        }
+    }
+}
+
 /// Runs work under a named pipeline stage, keeping whatever operation and
 /// namespace the caller already established. Nested stages overwrite only the
 /// stage, so an embedding made inside `observe` is attributed to `observe` at
@@ -319,5 +333,31 @@ impl UsageAttempt {
     #[must_use]
     pub fn to_value(&self) -> JsonValue {
         to_json_value(self)
+    }
+}
+
+#[cfg(test)]
+mod carried_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn spawned_work_keeps_the_request_attribution_and_spend() {
+        let body = JsonValue::Object(vec![(
+            "namespace".to_owned(),
+            JsonValue::String("ns".to_owned()),
+        )]);
+        let (seen, spend) = capture_spend(with_request_context("recalls", "tok", &body, async {
+            tokio::spawn(carried(async {
+                CAPTURED_SPEND
+                    .with(|s| s.lock().unwrap_or_else(|e| e.into_inner()).embed_calls += 1);
+                current_cost_context()
+            }))
+            .await
+            .unwrap_or_default()
+        }))
+        .await;
+        assert_eq!(seen.operation.as_deref(), Some("recalls"));
+        assert_eq!(seen.token_id.as_deref(), Some("tok"));
+        assert_eq!(spend.embed_calls, 1);
     }
 }
