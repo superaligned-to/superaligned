@@ -346,13 +346,9 @@ fn hit(id: &str, score: f64) -> SearchHit {
 }
 
 #[test]
-fn merging_fuses_ranks_so_raw_bm25_scale_cannot_swamp_vectors() {
+fn merging_scales_bm25_into_the_cosine_range() {
     let merged = merge_hits(&[hit("a", 40.0)], &[hit("b", 0.9)]);
-    assert_eq!(
-        merged,
-        [hit("a", 1.0), hit("b", 1.0)],
-        "rank one on either side is worth the same"
-    );
+    assert_eq!(merged, [hit("a", 1.0), hit("b", 0.9)]);
 }
 
 #[test]
@@ -363,18 +359,16 @@ fn merging_rewards_agreement_and_scales_the_top_hit_to_one() {
     );
     let order: Vec<&str> = merged.iter().map(|h| h.id.as_str()).collect();
     assert_eq!(order, ["b", "a", "c"]);
-    assert_eq!(merged[0].score, 1.0);
-    let top = 1.0 / 62.0 + 1.0 / 61.0;
-    assert!((merged[1].score - (1.0 / 61.0) / top).abs() < 1e-12);
-    assert!((merged[2].score - (1.0 / 62.0) / top).abs() < 1e-12);
+    let top = 0.75 + 0.9;
+    assert!((merged[0].score - 1.0).abs() < 1e-12);
+    assert!((merged[1].score - 1.0 / top).abs() < 1e-12);
+    assert!((merged[2].score - 0.8 / top).abs() < 1e-12);
 }
 
 #[test]
-fn merging_counts_an_id_once_per_side_at_its_best_rank() {
+fn merging_counts_an_id_once_per_side_at_its_best_score() {
     let merged = merge_hits(&[hit("a", 10.0), hit("a", 2.0), hit("b", 1.0)], &[]);
-    assert_eq!(merged.len(), 2);
-    assert_eq!(merged[0], hit("a", 1.0));
-    assert!((merged[1].score - 61.0 / 62.0).abs() < 1e-12);
+    assert_eq!(merged, [hit("a", 1.0), hit("b", 0.1)]);
 }
 
 #[test]

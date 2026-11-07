@@ -358,23 +358,23 @@ pub fn expand_via_graph(
     out
 }
 
-const RRF_K: f64 = 60.0;
-
-/// Reciprocal rank fusion of the lexical and vector halves, scaled so the top
-/// hit is 1.0. Ranks rather than raw scores: unbounded BM25 and cosine do not
-/// share a scale, and the walk floor, the boost and MMR all expect `[0,1]`.
+/// Sums the two halves, lexical scaled to its top hit and cosine as is, then
+/// scales the sum so the best hit is 1.0. A hit both halves found outranks one
+/// only BM25 found, and the score gaps inside each half survive; rank fusion
+/// threw those gaps away and lost recall on the labelled sets.
 #[must_use]
 pub fn merge_hits(lexical: &[SearchHit], vector: &[SearchHit]) -> Vec<SearchHit> {
+    let top_lexical = lexical.iter().map(|hit| hit.score).fold(0.0, f64::max);
     let mut fused: BTreeMap<String, f64> = BTreeMap::new();
-    for list in [lexical, vector] {
-        let mut ranked: Vec<&SearchHit> = list.iter().collect();
-        ranked.sort_by(|a, b| by_score_then_id(a, b));
-        let mut seen: HashSet<&str> = HashSet::new();
-        for hit in ranked {
-            if !seen.insert(hit.id.as_str()) {
-                continue;
-            }
-            *fused.entry(hit.id.clone()).or_insert(0.0) += 1.0 / (RRF_K + seen.len() as f64);
+    for (list, scale) in [(lexical, top_lexical), (vector, 1.0)] {
+        let mut best: BTreeMap<&str, f64> = BTreeMap::new();
+        for hit in list {
+            let score = if scale > 0.0 { hit.score / scale } else { 0.0 };
+            let prior = best.entry(hit.id.as_str()).or_insert(score);
+            *prior = prior.max(score);
+        }
+        for (id, score) in best {
+            *fused.entry(id.to_owned()).or_insert(0.0) += score;
         }
     }
     let top = fused.values().copied().fold(0.0, f64::max);
@@ -382,7 +382,7 @@ pub fn merge_hits(lexical: &[SearchHit], vector: &[SearchHit]) -> Vec<SearchHit>
         .into_iter()
         .map(|(id, score)| SearchHit {
             id,
-            score: score / top,
+            score: if top > 0.0 { score / top } else { 0.0 },
         })
         .collect();
     out.sort_by(by_score_then_id);
@@ -851,6 +851,7 @@ pub fn assembly_kept(
 
     let admit = |file: &MemoryFile| {
         rejection(file, &namespaces, as_of_ms, request.include_derived).is_none()
+            && keep.is_none_or(|k| file.frontmatter.id().is_some_and(|id| k.contains(id)))
     };
     let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit);
     let memory_chunks = chunks_for(&grouped(&selected));

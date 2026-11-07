@@ -1,5 +1,5 @@
 {
-  "generatedBy": "apps/server/scripts/generate-recall-vectors.mjs",
+  "generatedBy": "crates/memory-core recall, re-recorded 2026-11-07 for entity seeds and adjacent-turn packing",
   "corpusFile": [
     "test/parity/queries.json",
     "test/parity/graph-queries.json"
@@ -971,8 +971,8 @@
         },
         {
           "config": "graph-3-16",
-          "recallAtK": 0.7857142857142857,
-          "mrr": 0.35357142857142854,
+          "recallAtK": 0.8571428571428571,
+          "mrr": 0.37380952380952387,
           "queries": [
             {
               "query": "who handles escalations for checkout",
@@ -1134,13 +1134,14 @@
               ],
               "ranked": [
                 "thr-2",
+                "thr-1",
                 "con-kafka",
                 "thr-3",
                 "con-postgres",
                 "dwn-kafka"
               ],
               "hit": true,
-              "rank": 4,
+              "rank": 5,
               "seedCount": 4,
               "expandedCount": 5
             },
@@ -1169,12 +1170,13 @@
               "ranked": [
                 "dec-kafka",
                 "thr-2",
+                "thr-1",
                 "con-kafka",
                 "thr-3",
                 "con-postgres"
               ],
               "hit": true,
-              "rank": 3,
+              "rank": 4,
               "seedCount": 5,
               "expandedCount": 4
             },
@@ -1185,13 +1187,14 @@
               ],
               "ranked": [
                 "thr-1",
+                "thr-2",
                 "dec-kafka",
                 "dec-postgres",
                 "con-kafka",
                 "con-postgres"
               ],
-              "hit": false,
-              "rank": 0,
+              "hit": true,
+              "rank": 2,
               "seedCount": 14,
               "expandedCount": 7
             },
@@ -1202,13 +1205,14 @@
               ],
               "ranked": [
                 "thr-1",
+                "thr-2",
                 "con-postgres",
                 "thr-3",
                 "dwn-postgres",
                 "svc-billing-window"
               ],
               "hit": true,
-              "rank": 3,
+              "rank": 4,
               "seedCount": 15,
               "expandedCount": 6
             }
