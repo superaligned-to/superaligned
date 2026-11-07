@@ -17,14 +17,14 @@ use crate::decide::rerank;
 use crate::decide::select::DecisionConfig;
 use crate::fault::Fault;
 use crate::recall_journal::{
-    RecallInput, RecallParams, RecordedRerank, RecordedWalk, RerankProb, append_recall_entry,
-    recall_entry,
+    RecallInput, RecallParams, RecordedRerank, RecordedWalk, RerankProb, recall_entry,
 };
 
 use super::agent::{RecallOverrides, ResolvedSettings, graph_options_of, resolve_agent_settings};
 use super::recall_json::recall_json;
 use super::settings::Eff;
 
+use super::recorder::Served;
 use super::vectors::{ArmedSearch, arm_one};
 use super::{MemoryService, MsFn, require_text};
 
@@ -302,14 +302,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .iter()
             .map(|memory| memory.id.clone())
             .collect();
-        if let Err(err) = self
-            .storage
-            .record_access_many(&accessed_ids, &accessed)
-            .await
-        {
-            eprintln!("memory: could not record recall access error={err}");
-        }
-        laps.lap("access");
         let session_key = req
             .session_key
             .as_ref()
@@ -366,7 +358,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             never_store: policy.never_store,
             rerank: rerank.map(|(_, r)| r),
         });
-        append_recall_entry(&self.data_dir, &entry).await;
+        self.recorder.record(Served {
+            ids: accessed_ids,
+            at: accessed,
+            entry,
+        });
         laps.lap("journal");
         Ok(RecallOut {
             result,

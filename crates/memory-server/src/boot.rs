@@ -42,6 +42,8 @@ use crate::transport::{GuardPolicy, guard_policy_for};
 
 const WORKER_STACK: usize = 64 * 1024 * 1024;
 
+const RECORD_DRAIN: Duration = Duration::from_secs(4);
+
 #[derive(Clone, Default)]
 pub struct BootOpts {
     pub container: bool,
@@ -507,6 +509,14 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
         ));
         tasks.push(spawn_idle_flush(Arc::clone(&svc), rx));
     }
+    let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> = Box::new(move || {
+        tokio::spawn(async move {
+            if !svc.drain_records(RECORD_DRAIN).await {
+                log::warn("recall records still queued at shutdown were dropped", &[]);
+            }
+            let _ = closer().await;
+        })
+    });
     Ok(Booted {
         addr,
         aclp_addr,

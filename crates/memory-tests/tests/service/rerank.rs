@@ -207,6 +207,7 @@ async fn the_flag_off_never_calls_the_model_and_recall_is_unchanged() {
         hook.to_json().to_json_string(),
         bare.to_json().to_json_string()
     );
+    assert!(svc.drain_records(Duration::from_secs(5)).await);
     let journal = read_recall_journal(dir.path(), "alpha")
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -251,6 +252,7 @@ async fn the_model_narrows_the_pack_above_the_floor_and_is_journaled() {
         .count();
     assert!(shown <= 2, "{}", out.result.context);
 
+    assert!(svc.drain_records(Duration::from_secs(5)).await);
     let journal = read_recall_journal(dir.path(), "alpha")
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -308,6 +310,7 @@ async fn a_stalled_model_falls_back_to_the_deterministic_pack_within_the_deadlin
         out.to_json().to_json_string(),
         base.to_json().to_json_string()
     );
+    assert!(svc.drain_records(Duration::from_secs(5)).await);
     let journal = read_recall_journal(dir.path(), "alpha")
         .await
         .unwrap_or_else(|e| panic!("{e}"));

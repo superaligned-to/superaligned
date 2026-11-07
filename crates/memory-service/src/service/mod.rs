@@ -13,6 +13,7 @@ mod projection;
 mod read;
 mod recall;
 mod recall_json;
+mod recorder;
 mod scoped;
 mod settings;
 mod transfer;
@@ -168,6 +169,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) decision: Option<Arc<dyn DecisionModel>>,
     pub(crate) rerank: Option<(RerankCfg, Recent)>,
     pub(crate) projections: Arc<projection::Projections>,
+    pub(crate) recorder: recorder::Recorder,
 }
 
 pub fn require_text(field: &str, val: &JsonValue) -> Result<(), Fault> {
@@ -218,6 +220,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let now = deps.clock.now.clone();
         let probe_now = deps.clock.now.clone();
         let conc = deps.cfg.llm_concurrency as usize;
+        let recorder = recorder::Recorder::spawn(Arc::clone(&deps.storage), data_dir.clone());
         Ok(Self {
             imports: ImportJobs::new(&data_dir, move || now()),
             buffer: Arc::new(SharedBuffer::new(move || wall())),
@@ -238,7 +241,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             decision: deps.decision,
             rerank: deps.rerank.map(|c| (c, Recent::default())),
             projections: Arc::default(),
+            recorder,
         })
+    }
+
+    /// Waits for recall records queued so far to land, up to `deadline`.
+    pub async fn drain_records(&self, deadline: std::time::Duration) -> bool {
+        self.recorder.drain(deadline).await
     }
 
     #[must_use]
