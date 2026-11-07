@@ -135,7 +135,11 @@ fn installed_files() -> BTreeMap<String, String> {
 fn ok_answer() -> Answer {
     Arc::new(|url| {
         if url.contains("/v1/namespaces") {
-            json(true, 200, r#"["default"]"#)
+            json(
+                true,
+                200,
+                r#"{"items":["default"],"nextCursor":null,"total":1}"#,
+            )
         } else {
             json(true, 200, r#"{"memories":[]}"#)
         }
@@ -327,7 +331,11 @@ async fn native_doctor_probes_selected_settings_not_the_default_profile() {
         assert!(url.starts_with("http://selected:8081/"), "{url}");
         assert!(!url.contains("wrong-account"), "{url}");
         if url.contains("/v1/namespaces") {
-            json(true, 200, r#"["default"]"#)
+            json(
+                true,
+                200,
+                r#"{"items":["default"],"nextCursor":null,"total":1}"#,
+            )
         } else {
             json(true, 200, r#"{"memories":[]}"#)
         }
@@ -354,7 +362,11 @@ async fn native_doctor_ignores_the_ambient_namespace() {
     let answer: Answer = Arc::new(|url| {
         assert!(url.starts_with("http://127.0.0.1:8081/"), "{url}");
         if url.contains("/v1/namespaces") {
-            json(true, 200, r#"["default"]"#)
+            json(
+                true,
+                200,
+                r#"{"items":["default"],"nextCursor":null,"total":1}"#,
+            )
         } else {
             assert!(url.contains("namespace=default"), "{url}");
             assert!(!url.contains("scope="), "{url}");
@@ -511,7 +523,13 @@ async fn leftover_opencode_plugins_are_flagged() {
 
 #[tokio::test]
 async fn an_unreachable_namespace_is_a_failure() {
-    let answer: Answer = Arc::new(|_| json(true, 200, r#"["other"]"#));
+    let answer: Answer = Arc::new(|_| {
+        json(
+            true,
+            200,
+            r#"{"items":["other"],"nextCursor":null,"total":1}"#,
+        )
+    });
     let r = run_harness_doctor_with(&probe(installed_files(), answer)).await;
     assert_eq!(r.exit_code, 1);
     assert!(r.err[0].contains("does not reach namespace default - it reaches other, so every observation it posts is refused"), "{:?}", r.err);
@@ -742,7 +760,11 @@ async fn a_configured_aclp_endpoint_must_admit_a_notification() {
                     json: None,
                 })
             } else if url.contains("/v1/namespaces") {
-                json(true, 200, r#"["default"]"#)
+                json(
+                    true,
+                    200,
+                    r#"{"items":["default"],"nextCursor":null,"total":1}"#,
+                )
             } else {
                 json(true, 200, r#"{"memories":[]}"#)
             }

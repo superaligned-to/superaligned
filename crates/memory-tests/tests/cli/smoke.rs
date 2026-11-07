@@ -187,7 +187,7 @@ async fn the_store_commands_refuse_bad_arguments_with_their_usage() {
     let ws = workspace();
     let cfg = ws.cfg();
     for (cmd, bad, usage) in [
-        ("journal", "--limit", "usage: memory journal"),
+        ("ingest-queue", "--limit", "usage: memory ingest-queue"),
         ("export", "--bogus", "usage: memory export"),
         ("purge", "--bogus", "usage: memory purge"),
     ] {
@@ -201,7 +201,7 @@ async fn the_store_commands_refuse_bad_arguments_with_their_usage() {
     assert!(joined(&short.err).contains("at least 30"));
     let inverted = ws
         .run(&[
-            "journal",
+            "ingest-queue",
             "--since",
             "2026-02-01",
             "--until",
@@ -233,15 +233,15 @@ async fn export_writes_a_header_and_a_private_file() {
         .map(|m| m.permissions().mode() & 0o777)
         .unwrap_or(0);
     assert_eq!(mode, 0o600);
-    let empty = ws.run(&["journal", "--config", &cfg]).await;
+    let empty = ws.run(&["ingest-queue", "--config", &cfg]).await;
     assert_eq!((empty.exit_code, empty.out.len()), (0, 0));
 }
 
 #[tokio::test]
-async fn the_removed_janitor_commands_are_unknown() {
+async fn removed_commands_are_unknown() {
     let ws = workspace();
     let cfg = ws.cfg();
-    for command in ["janitor", "maintain"] {
+    for command in ["janitor", "maintain", "journal"] {
         let res = ws.run(&[command, "--config", &cfg]).await;
         assert_eq!(res.exit_code, 1, "{command}");
         assert!(

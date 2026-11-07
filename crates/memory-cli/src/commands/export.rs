@@ -17,8 +17,8 @@ use crate::result::CommandResult;
 
 pub const EXPORT_STREAMS: [&str; 6] = [
     "memories",
-    "ingest-journal",
-    "recall-journal",
+    "ingest-queue",
+    "recalls",
     "feedback",
     "proposals",
     "corrections",
@@ -28,14 +28,14 @@ pub const EXPORT_FORMAT_VERSION: u32 = 1;
 
 const STREAM_FLAGS: [(&str, &str); 6] = [
     ("--memories", "memories"),
-    ("--ingest-journal", "ingest-journal"),
-    ("--recall-journal", "recall-journal"),
+    ("--ingest-queue", "ingest-queue"),
+    ("--recalls", "recalls"),
     ("--feedback", "feedback"),
     ("--proposals", "proposals"),
     ("--corrections", "corrections"),
 ];
 
-pub const EXPORT_USAGE: &str = "usage: memory export [--namespace <ns>] [--since <iso>] [--until <iso>] [--memories] [--ingest-journal] [--recall-journal] [--feedback] [--proposals] [--corrections] [--out <file>]\n       memory export --format markdown --out <dir> [--namespace <ns>] [--since <iso>] [--until <iso>]";
+pub const EXPORT_USAGE: &str = "usage: memory export [--namespace <ns>] [--since <iso>] [--until <iso>] [--memories] [--ingest-queue] [--recalls] [--feedback] [--proposals] [--corrections] [--out <file>]\n       memory export --format markdown --out <dir> [--namespace <ns>] [--since <iso>] [--until <iso>]";
 
 fn bad(msg: String) -> CommandResult {
     CommandResult::fail(vec![msg, EXPORT_USAGE.to_owned()])
@@ -100,7 +100,7 @@ async fn read_stream<S: StorageLike>(
                 JsonValue::Object(m).to_json_string()
             })
             .collect(),
-        "ingest-journal" => {
+        "ingest-queue" => {
             let mut entries = read_journal(dir, ns, usize::MAX).await.map_err(e)?;
             entries.reverse();
             entries
@@ -109,7 +109,7 @@ async fn read_stream<S: StorageLike>(
                 .map(|x| json_of(&x))
                 .collect()
         }
-        "recall-journal" => {
+        "recalls" => {
             let mut entries = read_recall_journal(dir, ns).await.map_err(e)?;
             entries.reverse();
             entries
@@ -397,7 +397,7 @@ mod tests {
         }
         let again = run_export_with(&cfg, &argv, &s).await;
         assert_eq!(again.exit_code, 1);
-        let bad: Vec<String> = ["--format", "markdown", "--out", &o, "--recall-journal"]
+        let bad: Vec<String> = ["--format", "markdown", "--out", &o, "--recalls"]
             .iter()
             .map(|x| (*x).to_owned())
             .collect();

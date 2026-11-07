@@ -223,7 +223,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_refusal_and_an_empty_listing() {
-        let denied = serve(|_| (403, r#"{"error":"no owner"}"#.to_owned())).await;
+        let denied = serve(|_| {
+            (
+                403,
+                r#"{"error":{"code":"forbidden","message":"no owner"}}"#.to_owned(),
+            )
+        })
+        .await;
         let h = home_with(Some(&denied.url)).to_string_lossy().into_owned();
         let r = run_with(&[], &h, &Env::new()).await;
         assert!(r.err[0].contains("refused the listing (HTTP 403) - no owner"));

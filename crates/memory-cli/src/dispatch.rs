@@ -8,8 +8,8 @@ use memory_service::env_compat::{Env, env_value};
 
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
-    container, doctor, export, init, install, journal, memories, migrate_store, postgres, purge,
-    serve, service, stats,
+    container, doctor, export, ingest_queue, init, install, memories, migrate_store, postgres,
+    purge, serve, service, stats,
 };
 use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
@@ -42,7 +42,7 @@ pub fn usage() -> Vec<String> {
         [
             "  purge                     remove confirmed, long-invisible records from disk",
             "  stats rebuild [--namespace <name>]  rebuild the overview counts",
-            "  journal                   export raw ingest journal entries as JSONL",
+            "  ingest-queue              print ingest queue entries, newest first, as JSONL",
             "  export                    stream memories and ledgers as JSONL",
             "  backup now|list|verify <id>|restore <id> [--into <config>] [--dry-run]",
             "                            snapshot the store, list or check snapshots, or restore one",
@@ -55,7 +55,7 @@ pub fn usage() -> Vec<String> {
     v
 }
 
-const STORE_BOUND: [&str; 4] = ["purge", "journal", "export", "stats"];
+const STORE_BOUND: [&str; 4] = ["purge", "ingest-queue", "export", "stats"];
 const COMMANDS: [&str; 19] = [
     "init",
     "container",
@@ -70,7 +70,7 @@ const COMMANDS: [&str; 19] = [
     "status",
     "service",
     "purge",
-    "journal",
+    "ingest-queue",
     "export",
     "migrate-store",
     "backup",
@@ -273,7 +273,7 @@ async fn run_bound(
         }
         "service" => service::run_service(cfg, rest, config_path, sys).await,
         "purge" => purge::run_purge(cfg, rest, backend).await,
-        "journal" => journal::run_journal(cfg, rest).await,
+        "ingest-queue" => ingest_queue::run_ingest_queue(cfg, rest).await,
         "export" => export::run_export(cfg, rest, backend).await,
         "migrate-store" => migrate_store::run_migrate_store(cfg, rest, config_path, sys).await,
         "backup" => crate::commands::backup::run_backup(cfg, rest, sys).await,

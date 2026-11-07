@@ -2,7 +2,8 @@ use memory_core::js_json::JsonValue;
 use memory_core::temporal::parse_instant;
 use memory_service::config::Config;
 use memory_service::ingest_queue::{
-    JOURNAL_STAGES, JOURNAL_VERDICTS, JournalMatch, read_journal, select_journal_entries,
+    JOURNAL_STAGES, JOURNAL_VERDICTS, JournalMatch, journal_matches, read_queue_tail,
+    select_journal_entries,
 };
 
 use crate::args::{last_of, parse_long};
@@ -22,10 +23,10 @@ const FLAGS: [&str; 9] = [
 
 const DEFAULT_LIMIT: usize = 1000;
 
-pub const JOURNAL_USAGE: &str = "usage: memory journal [--namespace <ns>] [--stage <stage>] [--reason <reason>] [--session <key>] [--token <id>] [--limit <n>] [--since <iso>] [--until <iso>]";
+pub const INGEST_QUEUE_USAGE: &str = "usage: memory ingest-queue [--namespace <ns>] [--stage <stage>] [--reason <reason>] [--session <key>] [--token <id>] [--limit <n>] [--since <iso>] [--until <iso>]";
 
 fn bad(msg: String) -> CommandResult {
-    CommandResult::fail(vec![msg, JOURNAL_USAGE.to_owned()])
+    CommandResult::fail(vec![msg, INGEST_QUEUE_USAGE.to_owned()])
 }
 
 fn filters(parsed: &[(String, String)]) -> Result<JournalMatch, String> {
@@ -81,7 +82,7 @@ fn filters(parsed: &[(String, String)]) -> Result<JournalMatch, String> {
     })
 }
 
-pub async fn run_journal(cfg: &Config, argv: &[String]) -> CommandResult {
+pub async fn run_ingest_queue(cfg: &Config, argv: &[String]) -> CommandResult {
     let parsed = match parse_long(argv, &FLAGS, &[]) {
         Ok(p) => p,
         Err(e) => return bad(e),
@@ -91,10 +92,13 @@ pub async fn run_journal(cfg: &Config, argv: &[String]) -> CommandResult {
         Err(e) => return bad(e),
     };
     let ns = last_of(&parsed, "--namespace").unwrap_or(&cfg.default_namespace);
-    let entries = match read_journal(std::path::Path::new(&cfg.data_dir), ns, usize::MAX).await {
+    let enough =
+        |rows: &[_]| journal_matches(rows, &sel).iter().filter(|k| **k).count() >= sel.limit;
+    let mut entries = match read_queue_tail(std::path::Path::new(&cfg.data_dir), ns, enough).await {
         Ok(e) => e,
         Err(e) => return CommandResult::fail(vec![e.to_string()]),
     };
+    entries.reverse();
     let out = select_journal_entries(&entries, &sel)
         .iter()
         .filter_map(|e| serde_json::to_string(e).ok())

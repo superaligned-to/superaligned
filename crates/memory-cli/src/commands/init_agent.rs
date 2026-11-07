@@ -83,13 +83,18 @@ pub async fn namespaces_for(url: &str) -> Vec<String> {
     let Ok(text) = res.text().await else {
         return Vec::new();
     };
-    match JsonValue::from_json_str(&text) {
-        Ok(JsonValue::Array(items)) => items
-            .iter()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
-    }
+    let Ok(page) = JsonValue::from_json_str(&text) else {
+        return Vec::new();
+    };
+    page.get("items")
+        .and_then(JsonValue::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn labels() -> Vec<(&'static str, &'static str)> {
