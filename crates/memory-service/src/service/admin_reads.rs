@@ -341,7 +341,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let to = now_ms;
         let from = now_ms - hours * HOUR_MS;
         let base_from = from - eff.num("alarmBaselineDays") * DAY_MS;
-        let entries = read_journal(&self.data_dir, &ns, usize::MAX).await?;
+        let entries = read_journal_since(&self.data_dir, &ns, base_from).await?;
         let dropped = read_dropped_appends(&self.data_dir, &ns).await?;
         let alarms = read_alarm_cooldowns(&self.data_dir).await;
         let mut out = vec![
