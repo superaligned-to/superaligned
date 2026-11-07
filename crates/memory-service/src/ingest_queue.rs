@@ -624,6 +624,10 @@ pub struct SweepOutcome {
     pub removed: i64,
 }
 
+/// Lines past the text window beyond this many go, oldest first, so a busy
+/// store's journal stays a bounded read. Lines inside the window always stay.
+pub const JOURNAL_MAX_ROWS: usize = 100_000;
+
 /// What the sweep does to one file body. A line the sweep cannot date is a
 /// line it cannot bound, so it goes: `read_journal` already reads past it, and
 /// keeping it would make it the one thing in the file that never expires.
@@ -641,7 +645,7 @@ pub fn sweep_body_archived(
     drop_cutoff_ms: f64,
 ) -> (String, i64, i64, Vec<String>) {
     let mut archived: Vec<String> = Vec::new();
-    let mut kept: Vec<String> = Vec::new();
+    let mut kept: Vec<(String, bool)> = Vec::new();
     let mut stripped = 0i64;
     let mut removed = 0i64;
     for line in raw.split('\n') {
@@ -702,13 +706,26 @@ pub fn sweep_body_archived(
                 }
                 rebuilt.push((key.clone(), value.clone()));
             }
-            kept.push(JsonValue::Object(rebuilt).to_json_string());
+            kept.push((JsonValue::Object(rebuilt).to_json_string(), true));
             archived.push(trimmed.to_owned());
             stripped += 1;
             continue;
         }
-        kept.push(trimmed.to_owned());
+        kept.push((trimmed.to_owned(), at < text_cutoff_ms));
     }
+    let mut over = kept.len().saturating_sub(JOURNAL_MAX_ROWS);
+    if over > 0 {
+        kept.retain(|(line, old)| {
+            if over == 0 || !*old {
+                return true;
+            }
+            over -= 1;
+            archived.push(line.clone());
+            removed += 1;
+            false
+        });
+    }
+    let kept: Vec<String> = kept.into_iter().map(|(line, _)| line).collect();
     let body = if kept.is_empty() {
         String::new()
     } else {
@@ -1155,5 +1172,47 @@ mod tests {
         assert!(got.contains("ancient") && got.contains("\"text\":\"kept\""));
         let after = std::fs::read_to_string(&file).unwrap_or_default();
         assert_eq!(after.matches("\"text\"").count(), 1);
+    }
+
+    #[test]
+    fn the_row_cap_drops_the_oldest_lines_outside_the_text_window_only() {
+        let day = 86_400_000.0;
+        let now = 1_780_000_000_000.0;
+        let line = |ms: f64, n: usize| {
+            format!(
+                r#"{{"at":"{}","stage":"observed","namespace":"team","n":{n}}}"#,
+                memory_core::temporal::iso_instant(ms).unwrap_or_default()
+            )
+        };
+        let old = JOURNAL_MAX_ROWS + 10;
+        let mut raw = String::new();
+        for n in 0..old {
+            raw.push_str(&line(now - 20.0 * day + n as f64, n));
+            raw.push('\n');
+        }
+        for n in 0..5 {
+            raw.push_str(&line(now - day + n as f64, old + n));
+            raw.push('\n');
+        }
+        let (body, _, removed, archived) =
+            sweep_body_archived(&raw, now - 14.0 * day, now - 90.0 * day);
+        let kept: Vec<&str> = body.lines().collect();
+        assert_eq!(kept.len(), JOURNAL_MAX_ROWS);
+        assert_eq!(removed, 15);
+        assert_eq!(archived.len(), 15);
+        assert!(kept[0].contains(r#""n":15}"#));
+        assert!(
+            kept.last()
+                .is_some_and(|l| l.contains(&format!(r#""n":{}}}"#, old + 4)))
+        );
+
+        let mut fresh = String::new();
+        for n in 0..JOURNAL_MAX_ROWS + 3 {
+            fresh.push_str(&line(now - day + n as f64, n));
+            fresh.push('\n');
+        }
+        let (body, _, removed, _) = sweep_body_archived(&fresh, now - 14.0 * day, now - 90.0 * day);
+        assert_eq!(removed, 0, "lines inside the text window are never capped");
+        assert_eq!(body.lines().count(), JOURNAL_MAX_ROWS + 3);
     }
 }

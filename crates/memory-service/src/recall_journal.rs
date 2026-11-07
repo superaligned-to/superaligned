@@ -411,7 +411,7 @@ pub struct RecallSweepOutcome {
 /// `sweepBody`: strips prompt/context, then drops whole lines.
 #[must_use]
 pub fn sweep_body(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) -> (String, u64, u64) {
-    let mut kept: Vec<String> = Vec::new();
+    let mut kept: Vec<(String, bool)> = Vec::new();
     let mut stripped = 0u64;
     let mut removed = 0u64;
     for line in raw.split('\n') {
@@ -432,12 +432,27 @@ pub fn sweep_body(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) -> (Strin
             continue;
         }
         if at < text_cutoff_ms && (entry.prompt.is_some() || entry.context.is_some()) {
-            kept.push(serde_json::to_string(&without_prompt(&entry)).unwrap_or_default());
+            kept.push((
+                serde_json::to_string(&without_prompt(&entry)).unwrap_or_default(),
+                true,
+            ));
             stripped += 1;
             continue;
         }
-        kept.push(trimmed.to_owned());
+        kept.push((trimmed.to_owned(), at < text_cutoff_ms));
     }
+    let mut over = kept
+        .len()
+        .saturating_sub(crate::ingest_queue::JOURNAL_MAX_ROWS);
+    kept.retain(|(_, old)| {
+        if over == 0 || !*old {
+            return true;
+        }
+        over -= 1;
+        removed += 1;
+        false
+    });
+    let kept: Vec<String> = kept.into_iter().map(|(line, _)| line).collect();
     let body = if kept.is_empty() {
         String::new()
     } else {

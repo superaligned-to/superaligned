@@ -11,7 +11,7 @@ use memory_service::alarm::{
 };
 use memory_service::config::Config;
 use memory_service::correction_ledger::{CorrectionRetention, sweep_corrections};
-use memory_service::ingest_queue::{read_dropped_appends, read_journal, sweep_journals};
+use memory_service::ingest_queue::{read_dropped_appends, read_journal_since, sweep_journals};
 use memory_service::recall_feedback::{RecallFeedbackRetention, sweep_recall_feedback};
 use memory_service::recall_journal::{RecallSweepPolicy, sweep_recall_journals};
 use memory_service::rule_proposals::{RuleProposalRetention, sweep_rule_proposals};
@@ -104,9 +104,11 @@ fn telegram_of(e: &Eff<'_>, dir: &str) -> TelegramConfig {
 
 async fn evaluate(e: &Eff<'_>, tg: &TelegramConfig, namespace: &str, at: f64) {
     let dir = Path::new(e.str("dataDir").unwrap_or_default());
-    let bounds = window_bounds(at, e.num("alarmWindowHours"), e.num("alarmBaselineDays"));
+    let (hours, days) = (e.num("alarmWindowHours"), e.num("alarmBaselineDays"));
+    let bounds = window_bounds(at, hours, days);
     let state = read_namespace_alarm_state(dir).await;
-    let entries = read_journal(dir, namespace, usize::MAX)
+    let since = at - hours * 3_600_000.0 - days * 86_400_000.0;
+    let entries = read_journal_since(dir, namespace, since)
         .await
         .unwrap_or_default();
     let dropped = read_dropped_appends(dir, namespace).await.unwrap_or(0.0);
