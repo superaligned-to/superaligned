@@ -173,6 +173,29 @@ pub async fn open_bench(
     dims: u32,
     clock: Clock,
 ) -> Result<Bench, String> {
+    let storage = Arc::new(FsStorage::new(work));
+    let embeddings = Arc::new(HashEmbeddings::new(model, dims)?);
+    let svc = open_service(work, storage.clone(), ns, embeddings.clone(), clock).await?;
+    Ok(Bench {
+        svc,
+        storage,
+        embeddings,
+        token_id: "tok-bench".to_owned(),
+        read_namespaces: vec![ns.to_owned()],
+        write_namespace: ns.to_owned(),
+        data_dir: work.to_path_buf(),
+    })
+}
+
+/// The service over `storage` with no model and deterministic hash
+/// embeddings, its state kept under `work`.
+pub async fn open_service<S: StorageLike + 'static>(
+    work: &Path,
+    storage: Arc<S>,
+    ns: &str,
+    embeddings: Arc<HashEmbeddings>,
+    clock: Clock,
+) -> Result<MemoryService<S>, String> {
     let s = |v: &str| JsonValue::String(v.to_owned());
     let raw = JsonValue::Object(vec![
         ("dataDir".to_owned(), s(&work.to_string_lossy())),
@@ -186,7 +209,6 @@ pub async fn open_bench(
         ),
     ]);
     let cfg = parse_config(&raw, &Env::new(), "/nonexistent-home").map_err(|e| e.to_string())?;
-    let storage = Arc::new(FsStorage::new(work));
     storage
         .ensure_directories()
         .await
@@ -197,20 +219,10 @@ pub async fn open_bench(
         max_queue: 1,
         models: Box::new(|| ("none".to_owned(), "none".to_owned())),
     });
-    let embeddings = Arc::new(HashEmbeddings::new(model, dims)?);
-    let mut deps = ServiceDeps::new(cfg, storage.clone(), Arc::new(client));
-    deps.embeddings = Some(embeddings.clone());
+    let mut deps = ServiceDeps::new(cfg, storage, Arc::new(client));
+    deps.embeddings = Some(embeddings);
     deps.clock = clock;
-    let svc = MemoryService::open(deps).await.map_err(|e| e.to_string())?;
-    Ok(Bench {
-        svc,
-        storage,
-        embeddings,
-        token_id: "tok-bench".to_owned(),
-        read_namespaces: vec![ns.to_owned()],
-        write_namespace: ns.to_owned(),
-        data_dir: work.to_path_buf(),
-    })
+    MemoryService::open(deps).await.map_err(|e| e.to_string())
 }
 
 impl Bench {

@@ -283,21 +283,35 @@ pub async fn write_corpus(
     write_corpus_with(dir, corpus, false).await
 }
 
-/// `write_corpus`, optionally giving each record an `entityRef` (one entity per
-/// twenty records, shared across namespaces) and, for every third record, a
-/// `supports` link to the previous record of its namespace, so graph traversal
-/// has edges to follow.
+/// `write_corpus`, optionally with graph structure (see [`corpus_writes`]).
 pub async fn write_corpus_with(
     dir: &Path,
     corpus: &[CorpusMemory],
     graph: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let mut last: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
     FS_STORAGE_FACTORY.clear_all_static_caches();
     let storage = FS_STORAGE_FACTORY.create(dir);
     storage.ensure_directories().await?;
+    for write in corpus_writes(corpus, graph) {
+        storage.write_memory(write).await?;
+    }
+    Ok(())
+}
+
+/// The records `write_corpus_with` stores. With `graph`, each record gets an
+/// `entityRef` (one entity per twenty records, shared across namespaces), a
+/// `threadId` (four consecutive records of a namespace per thread) and, for
+/// every third record, a `supports` link to the previous record of its
+/// namespace, so graph traversal has edges to follow.
+#[must_use]
+pub fn corpus_writes(corpus: &[CorpusMemory], graph: bool) -> Vec<MemoryWrite> {
+    let mut last: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
+    let mut seen: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    let mut out = Vec::with_capacity(corpus.len());
     for (idx, memory) in corpus.iter().enumerate() {
         let prev = last.insert(memory.namespace.as_str(), memory.id.as_str());
+        let nth = seen.entry(memory.namespace.as_str()).or_default();
+        *nth += 1;
         let mut frontmatter = MemoryFrontmatter::new(
             memory.id.clone(),
             MemoryCategory::Fact,
@@ -331,6 +345,7 @@ pub async fn write_corpus_with(
         });
         if graph {
             frontmatter.set("entityRef", format!("svc-{:04}", idx / 20));
+            frontmatter.set("threadId", format!("thread-{:05}", (*nth - 1) / 4));
             if let (true, Some(prev)) = (idx % 3 == 0, prev) {
                 frontmatter.set(
                     "links",
@@ -347,14 +362,12 @@ pub async fn write_corpus_with(
             frontmatter.set("status", "superseded");
             frontmatter.set("supersededAt", timestamp(BASE_MS, 240));
         }
-        storage
-            .write_memory(MemoryWrite {
-                frontmatter,
-                content: memory.content.clone(),
-            })
-            .await?;
+        out.push(MemoryWrite {
+            frontmatter,
+            content: memory.content.clone(),
+        });
     }
-    Ok(())
+    out
 }
 
 /// A per-id seed for the attribute draw, so attributes are stable per memory
