@@ -99,7 +99,11 @@ test("a real memory daemon answers before_prompt_build over ACLP", {
     );
   } finally {
     await svc?.stop();
+    const exited = new Promise((r) =>
+      daemon.exitCode === null && daemon.signalCode === null ? daemon.once("exit", r) : r(null),
+    );
     daemon.kill();
+    await exited;
     rmSync(home, { recursive: true, force: true });
   }
 });
