@@ -203,14 +203,9 @@ pub fn unit_dot(a: &[f32], b: &[f32]) -> f64 {
         return 0.0;
     }
     let mut acc = [0.0_f32; LANES];
-    let (xa, ya) = (a.chunks_exact(LANES), b.chunks_exact(LANES));
-    let rest: f32 = xa
-        .remainder()
-        .iter()
-        .zip(ya.remainder())
-        .map(|(x, y)| x * y)
-        .sum();
-    for (x, y) in xa.zip(ya) {
+    let ((ca, ra), (cb, rb)) = (a.as_chunks::<LANES>(), b.as_chunks::<LANES>());
+    let rest: f32 = ra.iter().zip(rb).map(|(x, y)| x * y).sum();
+    for (x, y) in ca.iter().zip(cb) {
         for ((s, x), y) in acc.iter_mut().zip(x).zip(y) {
             *s += x * y;
         }
