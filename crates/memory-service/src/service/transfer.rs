@@ -79,7 +79,9 @@ async fn fallback_move<S: StorageLike>(
                     .ok_or_else(|| {
                         StoreError::message("Memory changed before transfer; retry the request")
                     })?;
-                if current.frontmatter != source.frontmatter || current.content != source.content {
+                if !current.frontmatter.same_ignoring_use(&source.frontmatter)
+                    || current.content != source.content
+                {
                     return Err(StoreError::message(
                         "Memory changed before transfer; retry the request",
                     ));

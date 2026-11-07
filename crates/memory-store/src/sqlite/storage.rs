@@ -490,7 +490,7 @@ impl StorageLike for SqliteStorage {
                 let cur = this.file(row)?;
                 if Some(cur_ns.as_str()) != src_ns
                     || cur.content != src.content
-                    || cur.frontmatter != src.frontmatter
+                    || !cur.frontmatter.same_ignoring_use(&src.frontmatter)
                 {
                     return Err(StoreError::message(
                         "Memory changed before promotion; retry the request",

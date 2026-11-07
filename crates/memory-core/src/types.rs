@@ -325,6 +325,16 @@ impl MemoryFrontmatter {
         self.fields.remove(key)
     }
 
+    /// Equal apart from the use counters a recall bumps after answering.
+    #[must_use]
+    pub fn same_ignoring_use(&self, other: &Self) -> bool {
+        let used = |k: &str| k == "accessCount" || k == "lastAccessed";
+        self.fields
+            .iter()
+            .filter(|(k, _)| !used(k))
+            .eq(other.fields.iter().filter(|(k, _)| !used(k)))
+    }
+
     pub fn entries(&self) -> impl Iterator<Item = (&str, &JsonValue)> {
         self.fields.iter().map(|(key, value)| (key.as_str(), value))
     }
@@ -423,6 +433,17 @@ pub const PROTECTED_CATEGORIES: [MemoryCategory; 5] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn use_counters_do_not_make_a_frontmatter_different() {
+        let a = MemoryFrontmatter::from_entries([("id".to_owned(), JsonValue::from("m"))]);
+        let mut used = a.clone();
+        used.set("accessCount", 3.0);
+        used.set("lastAccessed", "2026-01-01T00:00:00.000Z");
+        assert!(a.same_ignoring_use(&used));
+        used.set("status", "archived");
+        assert!(!a.same_ignoring_use(&used));
+    }
 
     fn frontmatter() -> MemoryFrontmatter {
         MemoryFrontmatter::new(

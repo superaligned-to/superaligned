@@ -1027,7 +1027,7 @@ impl Backend {
             let current = self.file_from_row(row)?;
             if Some(current_namespace.as_str()) != src_namespace
                 || current.content != src.content
-                || current.frontmatter != src.frontmatter
+                || !current.frontmatter.same_ignoring_use(&src.frontmatter)
             {
                 return Err(StoreError::message(
                     "Memory changed before promotion; retry the request",
