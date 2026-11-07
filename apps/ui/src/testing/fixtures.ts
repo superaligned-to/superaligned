@@ -5,19 +5,6 @@ export const overview = {
   lastWriteAt: "2026-11-06T23:02:26.174Z",
   today: { arrived: 3025, kept: 286 },
   weekAverage: { arrived: 12013.4, kept: 9.1 },
-  janitor: {
-    state: "ran",
-    run: {
-      at: "2026-11-06T02:01:51.927Z",
-      namespace: "team",
-      runId: "janitor-4410bbad",
-      applied: true,
-      trigger: "schedule",
-      jobsLeft: 25524,
-      stoppedAtBudget: true,
-    },
-    pendingActions: 0,
-  },
   agents: [],
   needsYou: [{ kind: "refused_today", count: 143, text: "143 facts refused today", view: "pipeline", query: {} }],
   days: [
@@ -87,16 +74,6 @@ export const alerts = {
 };
 
 export const diagnostics = { dataDir: "/tmp/memory", namespaces: 1, modelFast: "deepseek-v4.1-flash", modelDeep: null };
-
-export const settings = {
-  values: {},
-  sources: {},
-  readOnly: {},
-  secrets: {},
-  janitorClock: { timeZone: "Europe/Rome", nextRunAt: "2026-11-07T02:00:00.000Z" },
-  narrative: [],
-  audit: [],
-};
 
 export const memories = {
   namespace: "team",
@@ -221,45 +198,6 @@ export const ingestJournal = {
   ],
 };
 
-export const janitorRuns = [
-  {
-    at: "2026-11-06T02:01:51.927Z",
-    namespace: "team",
-    runId: "janitor-4410bbad",
-    applied: true,
-    trigger: "schedule",
-    duplicates: 2,
-    contradictions: 0,
-    entityMerges: 1,
-    derivations: 0,
-    governanceActions: 0,
-    jobsLeft: 25524,
-  },
-];
-
-export const janitorRun = {
-  entry: janitorRuns[0],
-  proposal: {
-    runId: "janitor-4410bbad",
-    namespace: "team",
-    at: "2026-11-06T02:01:51.927Z",
-    mode: "apply",
-    applied: ["act-1"],
-    actions: [
-      {
-        id: "act-1",
-        kind: "duplicate",
-        memberIds: ["mem-a", "mem-b"],
-        reason: "same content",
-        detail: "Two memories state the same datastore choice.",
-        targets: [],
-        applied: true,
-        reversible: true,
-      },
-    ],
-  },
-};
-
 export const changes = {
   namespace: "team",
   namespaces: ["team"],
@@ -288,15 +226,12 @@ export const dashboard = {
   "/v1/count": categories,
   "/v1/alerts": alerts,
   "/v1/diagnostics": diagnostics,
-  "/v1/settings": settings,
   "/v1/memories": memories,
   "/v1/get": memoryFile,
   "/v1/activity": activity,
   "/v1/recall-journal": recallJournal,
   "/v1/ingest-health": ingestHealth,
   "/v1/ingest-journal": ingestJournal,
-  "/v1/janitor/runs": janitorRuns,
-  "/v1/janitor/run": janitorRun,
   "/v1/changes": changes,
   "/v1/rule-proposals": noRuleProposals,
 };

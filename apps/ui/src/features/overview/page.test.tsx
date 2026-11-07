@@ -7,7 +7,7 @@ let view: Rendered | undefined;
 
 afterEach(() => view?.unmount());
 
-test("the overview shows memory totals, categories, attention items and the janitor", async () => {
+test("the overview shows memory totals, categories and attention items", async () => {
   view = await renderRoute("/", dashboard);
 
   const { host } = view;
@@ -21,7 +21,6 @@ test("the overview shows memory totals, categories, attention items and the jani
 
   expect(host.textContent).toContain("3,025");
   expect(host.textContent).toContain("143 facts refused today");
-  expect(host.textContent).toContain("25,524");
   expect(host.textContent).toContain("deepseek-v4.1-flash");
   expect(host.querySelector('[aria-label="Memories by category"]')).not.toBeNull();
   expect(view.calls).toContain("/v1/count?groupBy=category");

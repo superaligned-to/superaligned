@@ -9,25 +9,11 @@ const Opt = <A, I>(schema: Schema.Schema<A, I>) => Schema.optionalWith(schema, {
 
 const Arrivals = Schema.Struct({ arrived: Num, kept: Num });
 
-export const JanitorRun = Schema.Struct({
-  at: Schema.String,
-  runId: Schema.String,
-  trigger: Schema.String,
-  applied: Schema.Boolean,
-  jobsLeft: Opt(Num),
-  stoppedAtBudget: Opt(Schema.Boolean),
-});
-
 export const Overview = Schema.Struct({
   namespace: Schema.String,
   lastWriteAt: Schema.NullOr(Schema.String),
   today: Arrivals,
   weekAverage: Arrivals,
-  janitor: Schema.Struct({
-    state: Schema.String,
-    run: Opt(Schema.NullOr(JanitorRun)),
-    pendingActions: Opt(Num),
-  }),
   needsYou: Schema.Array(Schema.Struct({ kind: Schema.String, count: Num, text: Schema.String })),
   days: Schema.Array(Schema.Struct({ day: Schema.String, arrived: Num, kept: Num })),
   memories: Opt(
@@ -83,13 +69,6 @@ export const Diagnostics = Schema.Struct({ dataDir: Schema.String, namespaces: N
 
 export type Diagnostics = typeof Diagnostics.Type;
 
-export const Settings = Schema.Struct({
-  janitorClock: Schema.Struct({ timeZone: Schema.String, nextRunAt: Opt(Schema.String) }),
-  narrative: Schema.Array(Schema.String),
-});
-
-export type Settings = typeof Settings.Type;
-
 export const overviewQueries = (request: Request, namespace: string | undefined) => ({
   overview: readOptions(["overview", namespace], () => request(Overview, path("/v1/overview", { namespace }))),
   categories: readOptions(["count", "category", namespace], () =>
@@ -97,5 +76,4 @@ export const overviewQueries = (request: Request, namespace: string | undefined)
   ),
   alerts: readOptions(["alerts"], () => request(Alerts, "/v1/alerts")),
   diagnostics: readOptions(["diagnostics"], () => request(Diagnostics, "/v1/diagnostics")),
-  settings: readOptions(["settings"], () => request(Settings, "/v1/settings")),
 });

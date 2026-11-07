@@ -101,9 +101,7 @@ describe("the read-only forwarder", () => {
       ["POST", "/v1/forget"],
       ["POST", "/v1/observe"],
       ["PUT", "/v1/settings"],
-      ["POST", "/v1/janitor/apply"],
       ["POST", "/v1/purge"],
-      ["POST", "/v1/maintain"],
       ["DELETE", "/v1/memories"],
       ["GET", "/v1/unknown"],
     ]) {

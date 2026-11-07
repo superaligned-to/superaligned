@@ -13,7 +13,6 @@ import { formatCount, formatPercent } from "../../format/count.ts";
 import type { HealthWindow, IngestHealth } from "./api.ts";
 import { HEALTH_WINDOWS, ingestionQueries } from "./api.ts";
 import { RecentChanges, RuleProposals } from "./changes.tsx";
-import { JanitorRuns } from "./janitor.tsx";
 import { IngestJournal } from "./journal.tsx";
 
 export type IngestionPageProps = { namespace: string | undefined };
@@ -80,7 +79,6 @@ export function IngestionPage({ namespace }: IngestionPageProps): ReactElement {
         <QueryState query={health} slow>
           {(data) => <Health data={data} />}
         </QueryState>
-        <JanitorRuns namespace={namespace} />
         <Panel title="Changes this week">
           <RecentChanges namespace={namespace} />
         </Panel>

@@ -52,45 +52,6 @@ export const JournalPage = Schema.Struct({
   total: Num,
 });
 
-export const JanitorRunEntry = Schema.Struct({
-  at: Schema.String,
-  runId: Schema.String,
-  trigger: Schema.String,
-  applied: Schema.Boolean,
-  duplicates: Num,
-  contradictions: Num,
-  entityMerges: Num,
-  derivations: Num,
-  governanceActions: Num,
-  jobsDone: Opt(Num),
-  jobsLeft: Opt(Num),
-  stoppedAtBudget: Opt(Schema.Boolean),
-});
-
-export type JanitorRunEntry = typeof JanitorRunEntry.Type;
-
-export const JanitorRun = Schema.Struct({
-  entry: JanitorRunEntry,
-  proposal: Opt(
-    Schema.Struct({
-      mode: Schema.String,
-      actions: Schema.Array(
-        Schema.Struct({
-          id: Schema.String,
-          kind: Schema.String,
-          reason: Schema.String,
-          detail: Schema.String,
-          memberIds: Schema.Array(Schema.String),
-          applied: Schema.Boolean,
-          reversible: Schema.Boolean,
-        }),
-      ),
-    }),
-  ),
-});
-
-export type JanitorRun = typeof JanitorRun.Type;
-
 export const Changes = Schema.Struct({
   total: Num,
   totals: Tally,
@@ -160,11 +121,6 @@ export const ingestionQueries = (request: Request, namespace: string | undefined
     readOptions(["ingest-health", namespace, hours], () =>
       request(IngestHealth, path("/v1/ingest-health", { namespace, windowHours: hours })),
     ),
-  runs: readOptions(["janitor-runs", namespace], () =>
-    request(Schema.Array(JanitorRunEntry), path("/v1/janitor/runs", { namespace, limit: 10 })),
-  ),
-  run: (runId: string) =>
-    readOptions(["janitor-run", runId], () => request(JanitorRun, path("/v1/janitor/run", { runId }))),
   changes: readOptions(["changes", namespace], () => request(Changes, path("/v1/changes", { namespace, limit: 12 }))),
   proposals: readOptions(["rule-proposals", namespace], () =>
     request(RuleProposals, path("/v1/rule-proposals", { namespace })),

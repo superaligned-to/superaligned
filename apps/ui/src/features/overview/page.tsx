@@ -9,7 +9,7 @@ import { Badge } from "../../controls/badge.tsx";
 import { Panel } from "../../controls/panel.tsx";
 import { QueryState } from "../../controls/query-state.tsx";
 import { Stat } from "../../controls/stat.tsx";
-import { formatAge, formatStamp } from "../../format/age.ts";
+import { formatAge } from "../../format/age.ts";
 import { formatBytes } from "../../format/bytes.ts";
 import { formatCount, formatPercent } from "../../format/count.ts";
 import type { CategoryCount, Overview } from "./api.ts";
@@ -102,34 +102,6 @@ function Attention({ data }: { data: Overview }): ReactElement {
   );
 }
 
-function Janitor({ data, nextRun }: { data: Overview; nextRun: string | undefined }): ReactElement {
-  const run = data.janitor.run;
-
-  return (
-    <dl className="facts">
-      <dt>State</dt>
-      <dd>
-        <Badge tone={data.janitor.state === "ran" ? "ok" : "neutral"}>{data.janitor.state}</Badge>
-      </dd>
-      <dt>Last run</dt>
-      <dd>{run ? `${formatAge(run.at)} · ${run.trigger}${run.applied ? " · applied" : " · proposed"}` : "never"}</dd>
-      {run?.jobsLeft !== undefined ? (
-        <>
-          <dt>Jobs left</dt>
-          <dd>
-            {formatCount(run.jobsLeft)}
-            {run.stoppedAtBudget ? <span className="muted"> · stopped at budget</span> : null}
-          </dd>
-        </>
-      ) : null}
-      <dt>Pending actions</dt>
-      <dd>{formatCount(data.janitor.pendingActions ?? 0)}</dd>
-      <dt>Next run</dt>
-      <dd>{nextRun ? formatStamp(nextRun) : "not scheduled"}</dd>
-    </dl>
-  );
-}
-
 export function OverviewPage({ namespace }: OverviewPageProps): ReactElement {
   const request = useRequest();
 
@@ -138,8 +110,6 @@ export function OverviewPage({ namespace }: OverviewPageProps): ReactElement {
   const overview = useQuery(q.overview);
 
   const categories = useQuery(q.categories);
-
-  const settings = useQuery(q.settings);
 
   return (
     <div className="page">
@@ -165,9 +135,6 @@ export function OverviewPage({ namespace }: OverviewPageProps): ReactElement {
                 <Attention data={data} />
               </Panel>
             ) : null}
-            <Panel title="Janitor">
-              <Janitor data={data} nextRun={settings.data?.janitorClock.nextRunAt} />
-            </Panel>
             <Panel title="Memory age">
               <BarList
                 label="Memories by age"

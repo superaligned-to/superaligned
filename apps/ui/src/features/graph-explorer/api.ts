@@ -44,15 +44,6 @@ export const RecallResult = Schema.Struct({
   seedCount: Count,
   expandedCount: Count,
   omitted: Schema.optionalWith(Schema.mutable(Schema.Array(Schema.String)), { exact: true }),
-  janitor: Schema.optionalWith(
-    Schema.Struct({
-      at: Schema.String,
-      runId: Schema.String,
-      archived: Count,
-      entityMerges: Count,
-    }),
-    { exact: true },
-  ),
   trace: Schema.optionalWith(
     Schema.Struct({
       lexical: Schema.optionalWith(Scores, { exact: true }),

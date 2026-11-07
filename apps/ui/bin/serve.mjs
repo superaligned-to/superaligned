@@ -10,7 +10,6 @@ const READ_PATHS = new Set([
   "/v1/count",
   "/v1/alerts",
   "/v1/diagnostics",
-  "/v1/settings",
   "/v1/namespaces",
   "/v1/memories",
   "/v1/get",
@@ -19,8 +18,6 @@ const READ_PATHS = new Set([
   "/v1/recall-journal",
   "/v1/ingest-health",
   "/v1/ingest-journal",
-  "/v1/janitor/runs",
-  "/v1/janitor/run",
   "/v1/rule-proposals",
   "/v1/changes",
 ]);

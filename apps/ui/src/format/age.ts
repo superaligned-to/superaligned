@@ -27,13 +27,3 @@ export function formatAge(iso: string, now: number = Date.now()): string {
 
   return `${Math.floor(span / DAY)}d ago`;
 }
-
-export function formatStamp(iso: string): string {
-  const at = new Date(iso);
-
-  if (Number.isNaN(at.getTime())) {
-    return iso;
-  }
-
-  return at.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
-}

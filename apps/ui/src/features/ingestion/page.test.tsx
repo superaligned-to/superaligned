@@ -34,23 +34,6 @@ test("filtering the journal by stage reads only that stage", async () => {
   await until(() => view?.calls.includes("/v1/ingest-journal?stage=persist&limit=30") === true);
 });
 
-test("a janitor run opens to its read-only actions", async () => {
-  view = await renderRoute("/ingestion", dashboard);
-
-  const { host } = view;
-
-  await until(() => host.querySelector(".run__row") !== null);
-
-  expect(host.querySelector(".run__row")?.textContent).toContain("3 actions");
-
-  await click(host.querySelector(".run__row"));
-
-  await until(() => host.textContent?.includes("Two memories state the same datastore choice.") === true);
-
-  expect(view.calls).toContain("/v1/janitor/run?runId=janitor-4410bbad");
-  expect([...host.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Apply");
-});
-
 test("with no rule proposals the panel does not render", async () => {
   view = await renderRoute("/ingestion", dashboard);
 
