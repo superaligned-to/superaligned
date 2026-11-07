@@ -89,7 +89,7 @@ async fn vectors_conform_in_the_mode_the_database_allows() {
 }
 
 #[tokio::test]
-async fn the_ladder_stays_at_v3_and_the_mode_is_chosen_once() {
+async fn the_ladder_stays_at_the_core_version_and_the_mode_is_chosen_once() {
     let Some(url) = database_url() else {
         eprintln!("note: PostgreSQL vector lane skipped (set MEMORY_TEST_DATABASE_URL)");
         return;
@@ -105,7 +105,11 @@ async fn the_ladder_stays_at_v3_and_the_mode_is_chosen_once() {
         .await
         .unwrap_or_else(|err| panic!("{err}"))
         .get(0);
-    assert_eq!(version, 3, "vectors must not move the Node-readable ladder");
+    assert_eq!(
+        version,
+        memory_store::schema::CURRENT_VERSION,
+        "vectors must not move the core ladder"
+    );
     let _ = store.close().await;
     let _ = a
         .execute(&format!("drop schema if exists {s} cascade"), &[])
