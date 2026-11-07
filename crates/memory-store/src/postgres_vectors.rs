@@ -14,7 +14,7 @@ use crate::postgres::{Backend, PostgresStore, detached, store_error};
 use crate::schema::ADVISORY_XACT_LOCK;
 use crate::vectors::{
     Entry, ScoredRow, SpaceHeader, SpaceStatus, VectorOp, VectorRow, normalized, overlay, rank,
-    score_unit, touches, unit_rows,
+    score_unit, touches,
 };
 
 pub const VECTOR_SCHEMA_VERSION: i32 = 1;
@@ -252,7 +252,6 @@ impl PgVectors {
         if rows.is_empty() {
             return Ok(());
         }
-        let rows = unit_rows(rows);
         let dims = i32::try_from(space.dimensions).unwrap_or(i32::MAX);
         let sql = format!(
             "insert into vectors(namespace, space_id, hash, memory_id, embedding) \
@@ -537,8 +536,8 @@ mod tests {
         assert_eq!(
             ids(&overlay(&base, &ops, "a", "s")),
             vec![
-                ("h1".to_owned(), "m9".to_owned(), 9.0),
-                ("h3".to_owned(), "m3".to_owned(), 3.0)
+                ("h1".to_owned(), "m9".to_owned(), 1.0),
+                ("h3".to_owned(), "m3".to_owned(), 1.0)
             ]
         );
     }

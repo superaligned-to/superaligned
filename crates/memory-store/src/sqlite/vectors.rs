@@ -7,7 +7,7 @@ use super::{Bump, Db};
 use crate::port::StoreError;
 use crate::vectors::{
     Entry, ScoredRow, SpaceHeader, SpaceStatus, VectorOp, VectorRow, decode_f32le, encode_f32le,
-    normalized, overlay, rank, score_unit, touches, unit_rows,
+    normalized, overlay, rank, score_unit, touches,
 };
 
 const VECTORS: Bump = Bump {
@@ -104,7 +104,6 @@ impl SqliteVectors {
         if rows.is_empty() {
             return Ok(());
         }
-        let rows = unit_rows(rows);
         let space = space.clone();
         let op = VectorOp::Upsert(rows.clone());
         let pre = self

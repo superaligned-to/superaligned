@@ -233,8 +233,7 @@ pub(crate) fn touches(ops: &[VectorOp], ns: &str, space_id: &str) -> bool {
     })
 }
 
-/// A cached (namespace, space) list with `ops` applied; upserted rows are
-/// already unit length.
+/// A cached (namespace, space) list with `ops` applied, rows unit length.
 pub(crate) fn overlay(base: &[Entry], ops: &[VectorOp], ns: &str, space_id: &str) -> Vec<Entry> {
     let mut v: Vec<Entry> = base.to_vec();
     let mut at: std::collections::HashMap<String, usize> = v
@@ -249,7 +248,11 @@ pub(crate) fn overlay(base: &[Entry], ops: &[VectorOp], ns: &str, space_id: &str
                     .iter()
                     .filter(|r| r.namespace == ns && r.space_id == space_id)
                 {
-                    let e = std::sync::Arc::new((r.hash.clone(), r.memory_id.clone(), r.v.clone()));
+                    let e = std::sync::Arc::new((
+                        r.hash.clone(),
+                        r.memory_id.clone(),
+                        normalized(&r.v),
+                    ));
                     match at.get(&r.hash) {
                         Some(&i) => v[i] = e,
                         None => {
@@ -274,17 +277,6 @@ pub(crate) fn overlay(base: &[Entry], ops: &[VectorOp], ns: &str, space_id: &str
         }
     }
     v
-}
-
-/// Normalizes rows on their way into a store, so every stored vector is unit
-/// length and a search is one dot product per row.
-pub(crate) fn unit_rows(rows: Vec<VectorRow>) -> Vec<VectorRow> {
-    rows.into_iter()
-        .map(|r| VectorRow {
-            v: normalized(&r.v),
-            ..r
-        })
-        .collect()
 }
 
 /// Exact cosine of `query` over cached unit rows, best first.
