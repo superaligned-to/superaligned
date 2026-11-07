@@ -712,8 +712,7 @@ pub fn page_rule_proposals(
 
     let limit = match &request.limit {
         None => RULE_PROPOSAL_PAGE_DEFAULT,
-        Some(JsonValue::Number(number)) => *number,
-        Some(_) => f64::NAN,
+        Some(value) => value.to_number(),
     };
     if !limit.is_finite() || limit.fract() != 0.0 || limit < 1.0 || limit > RULE_PROPOSAL_PAGE_MAX {
         return Err(invalid(format!(
@@ -948,5 +947,39 @@ mod tests {
             false,
         );
         assert!(refused.is_err());
+    }
+
+    #[test]
+    fn a_query_string_limit_pages_like_a_number() {
+        let proposals = vec![RuleProposal {
+            id: "rul_a".to_owned(),
+            at: "2026-06-14T00:00:00.000Z".to_owned(),
+            namespace: "main".to_owned(),
+            target_key: None,
+            target_hint: None,
+            occurrence_count: 3,
+            sessions: None,
+            suggested_rule: None,
+            state: "proposed".to_owned(),
+        }];
+        let namespaces = vec!["main".to_owned()];
+        let page_with = |limit: &str| {
+            page_rule_proposals(
+                &proposals,
+                &RuleProposalsRequest {
+                    limit: Some(JsonValue::String(limit.to_owned())),
+                    ..RuleProposalsRequest::default()
+                },
+                &namespaces,
+                true,
+            )
+        };
+
+        let page = page_with("5").unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(page.limit, 5);
+        assert_eq!(page.proposals.len(), 1);
+
+        assert!(page_with("0").is_err());
+        assert!(page_with("abc").is_err());
     }
 }
