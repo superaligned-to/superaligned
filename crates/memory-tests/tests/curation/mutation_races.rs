@@ -127,7 +127,7 @@ async fn sqlite_janitor_serializes_validation_with_recent_access() {
     let dir = memory_tests::temp_dir("memory-sqlite-race-");
     let store = memory_store::sqlite::open_sqlite(&dir.path().join("race.sqlite"))
         .unwrap_or_else(|e| panic!("{e}"));
-    let _binding = bind_state_store(dir.path(), AnyStateStore::Sqlite(store.state()), None, None);
+    let _binding = bind_state_store(dir.path(), AnyStateStore::Sqlite(store.state()), None);
     access_race(Arc::new(store.storage()), dir.path()).await;
 }
 
@@ -147,12 +147,7 @@ async fn postgres_janitor_locks_fresh_rows_before_validating_targets() {
         })
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let binding = bind_state_store(
-        dir.path(),
-        AnyStateStore::Postgres(store.state()),
-        None,
-        None,
-    );
+    let binding = bind_state_store(dir.path(), AnyStateStore::Postgres(store.state()), None);
     let storage = Arc::new(store.storage());
     access_race(Arc::clone(&storage), dir.path()).await;
     let before = storage

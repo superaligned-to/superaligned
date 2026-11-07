@@ -123,7 +123,7 @@ async fn same_key_waiters_never_starve_the_lock_holder_of_connections() {
     let schema = format!("test_turns_{}", uuid::Uuid::new_v4().simple());
     let store = Arc::new(
         open_postgres_storage(PostgresOptions {
-            url,
+            url: url.clone(),
             schema: Some(schema.clone()),
             cache: None,
         })
@@ -175,13 +175,6 @@ async fn same_key_waiters_never_starve_the_lock_holder_of_connections() {
     })
     .await
     .unwrap_or_else(|_| panic!("same-key waiters starved the holder"));
-    store
-        .backend()
-        .work_client()
-        .await
-        .unwrap_or_else(|err| panic!("{err}"))
-        .client()
-        .batch_execute(&format!("drop schema {schema} cascade"))
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
+    store.close().await.unwrap_or_else(|err| panic!("{err}"));
+    crate::tests_support::drop_schema(&url, &schema).await;
 }

@@ -16,7 +16,7 @@ use super::agent_search::{SearchPageReq, search_page};
 use super::{ServiceBackend, fail_of};
 use crate::seam::{Call, Fail, Out};
 
-pub(super) fn memory_file_json(file: &memory_core::types::MemoryFile) -> JsonValue {
+pub fn memory_file_json(file: &memory_core::types::MemoryFile) -> JsonValue {
     obj(vec![
         ("locator", s(&file.locator)),
         (
@@ -102,7 +102,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     role,
                     content: need_text(body, "content")?,
                     flush: bflag(body, "flush"),
-                    agent: None,
+                    agent: c.agent.cloned(),
                 };
                 let extracted = svc.observe(access, &req).await.map_err(|f| fail_of(&f))?;
                 Ok(Out::Json(obj(vec![("extracted", n(extracted as f64))])))
@@ -119,7 +119,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     entity_ref: bstr(body, "entityRef"),
                     structured_attributes: pairs_of(body.get("structuredAttributes")),
                     idempotency_key: bstr(body, "idempotencyKey"),
-                    agent: None,
+                    agent: c.agent.cloned(),
                 };
                 let w = svc.write(access, &req).await.map_err(|f| fail_of(&f))?;
                 Ok(Out::Json(obj(vec![

@@ -46,7 +46,7 @@ fn put(root: &Path, rel: &str, body: &str) {
     std::fs::write(&p, body).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
 }
 
-async fn fixture(data: &Path, tokens: &Path) {
+async fn fixture(data: &Path) {
     let s = FsStorage::new(data);
     for (id, ns) in [("a1", "team"), ("a2", "team"), ("b1", "ops")] {
         ok(s.write_memory(write_in(id, ns)).await, "write");
@@ -71,10 +71,6 @@ async fn fixture(data: &Path, tokens: &Path) {
     put(data, "ops/vectors.jsonl", OPS_SIDECAR);
     put(data, "logs/server.log", "not store content\n");
     put(data, "state/server.json", "{}");
-    if let Some(d) = tokens.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(tokens, "{\"version\":1,\"entries\":[]}\n");
 }
 
 fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
@@ -119,7 +115,7 @@ async fn migrate(src: &Side, dst: &Side) {
         b.unwrap_or_else(|e| panic!("{e}")),
     );
     assert_eq!(compare(&a, &b), None, "{} -> {}", src.label, dst.label);
-    assert_eq!(a.totals(), (3, 6, 3));
+    assert_eq!(a.totals(), (3, 5, 3));
 }
 
 fn sqlite(dir: &Path) -> Side {
@@ -146,19 +142,14 @@ async fn filesystem_to_sqlite_and_back_is_byte_identical() {
         root.path().join("s"),
         root.path().join("b"),
     );
-    let (ta, tb) = (
-        root.path().join("ta/tokens.json"),
-        root.path().join("tb/tokens.json"),
-    );
-    fixture(&a, &ta).await;
+    fixture(&a).await;
     let _ = std::fs::create_dir_all(&s);
-    let fs_a = Side::filesystem(&a, &ta);
+    let fs_a = Side::filesystem(&a);
     let db = sqlite(&s);
     migrate(&fs_a, &db).await;
-    let fs_b = Side::filesystem(&b, &tb);
+    let fs_b = Side::filesystem(&b);
     migrate(&db, &fs_b).await;
     assert_same_tree(&a, &b);
-    assert_eq!(std::fs::read(&ta).ok(), std::fs::read(&tb).ok());
     assert_eq!(
         std::fs::read_to_string(b.join("ops/vectors.jsonl"))
             .ok()
@@ -173,10 +164,9 @@ async fn filesystem_to_sqlite_and_back_is_byte_identical() {
 async fn a_destination_that_holds_data_is_refused_without_resume() {
     let root = temp_dir("memory-migrate-");
     let (a, s) = (root.path().join("a"), root.path().join("s"));
-    let ta = root.path().join("tokens.json");
-    fixture(&a, &ta).await;
+    fixture(&a).await;
     let _ = std::fs::create_dir_all(&s);
-    let (src, dst) = (Side::filesystem(&a, &ta), sqlite(&s));
+    let (src, dst) = (Side::filesystem(&a), sqlite(&s));
     migrate(&src, &dst).await;
     let e = preflight(&src, &dst, false).await.err().unwrap_or_default();
     assert!(e.contains("already holds data"), "{e}");
@@ -191,11 +181,10 @@ async fn several_spaces_in_one_namespace_cannot_become_a_sidecar() {
         root.path().join("s"),
         root.path().join("b"),
     );
-    let ta = root.path().join("tokens.json");
-    fixture(&a, &ta).await;
+    fixture(&a).await;
     let _ = std::fs::create_dir_all(&s);
     let db = sqlite(&s);
-    migrate(&Side::filesystem(&a, &ta), &db).await;
+    migrate(&Side::filesystem(&a), &db).await;
     let other = memory_store::vectors::SpaceHeader {
         id: "m1@1".into(),
         model: "m1".into(),
@@ -212,7 +201,7 @@ async fn several_spaces_in_one_namespace_cannot_become_a_sidecar() {
     if let Some(v) = &db.vectors {
         ok(v.upsert(&other, vec![row]).await, "upsert");
     }
-    let e = preflight(&db, &Side::filesystem(&b, &ta), false)
+    let e = preflight(&db, &Side::filesystem(&b), false)
         .await
         .err()
         .unwrap_or_default();
@@ -224,18 +213,17 @@ async fn several_spaces_in_one_namespace_cannot_become_a_sidecar() {
 
 #[tokio::test]
 async fn an_interrupted_copy_resumes_to_the_same_digest() {
-    for k in [0, 1, 3, 4, 7, 9, 10] {
+    for k in [0, 1, 3, 4, 7, 9] {
         let root = temp_dir("memory-migrate-kill-");
         let (a, s, b) = (
             root.path().join("a"),
             root.path().join("s"),
             root.path().join("b"),
         );
-        let (ta, tb) = (root.path().join("ta.json"), root.path().join("tb.json"));
-        fixture(&a, &ta).await;
+        fixture(&a).await;
         let _ = std::fs::create_dir_all(&s);
-        let src = Side::filesystem(&a, &ta);
-        for dst in [sqlite(&s), Side::filesystem(&b, &tb)] {
+        let src = Side::filesystem(&a);
+        for dst in [sqlite(&s), Side::filesystem(&b)] {
             let cut = copy(
                 &src,
                 &dst,
@@ -267,16 +255,12 @@ fn free_port() -> u16 {
         .map_or(1, |a| a.port())
 }
 
-fn config(home: &Path, data: &Path, tokens: &Path) -> PathBuf {
+fn config(home: &Path, data: &Path) -> PathBuf {
     let path = home.join("memory.json");
     let body = JsonValue::Object(vec![
         (
             "dataDir".into(),
             JsonValue::String(data.to_string_lossy().into()),
-        ),
-        (
-            "tokenStorePath".into(),
-            JsonValue::String(tokens.to_string_lossy().into()),
         ),
         (
             "storageDriver".into(),
@@ -312,9 +296,9 @@ async fn cli(home: &Path, args: &[&str]) -> (u32, Vec<String>, Vec<String>) {
 #[tokio::test]
 async fn the_cli_switches_after_verifying_and_verify_only_catches_a_planted_change() {
     let home = temp_dir("memory-migrate-home-");
-    let (data, tokens) = (home.path().join("data"), home.path().join("tokens.json"));
-    fixture(&data, &tokens).await;
-    let cfg = config(home.path(), &data, &tokens);
+    let data = home.path().join("data");
+    fixture(&data).await;
+    let cfg = config(home.path(), &data);
     let c = cfg.to_string_lossy().into_owned();
     let before = std::fs::read_to_string(&cfg).unwrap_or_default();
 
@@ -433,18 +417,17 @@ async fn filesystem_through_postgres_and_sqlite_back_to_filesystem() {
         root.path().join("s"),
         root.path().join("b"),
     );
-    let (ta, tb) = (root.path().join("ta.json"), root.path().join("tb.json"));
-    fixture(&a, &ta).await;
+    fixture(&a).await;
     let _ = std::fs::create_dir_all(&s);
     let sch = schema();
     let pg = Side::postgres("postgres test", &url, Some(&sch))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let fs_a = Side::filesystem(&a, &ta);
+    let fs_a = Side::filesystem(&a);
     migrate(&fs_a, &pg).await;
     let db = sqlite(&s);
     migrate(&pg, &db).await;
-    let fs_b = Side::filesystem(&b, &tb);
+    let fs_b = Side::filesystem(&b);
     migrate(&db, &fs_b).await;
     assert_same_tree(&a, &b);
     pg.close().await;

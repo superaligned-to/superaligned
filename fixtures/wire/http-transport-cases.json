@@ -21,9 +21,9 @@
         "status": 200,
         "headers": {
           "content-type": "application/json",
-          "content-length": "32"
+          "content-length": "30"
         },
-        "body": "{\"ok\":true,\"product\":\"nevermem\"}"
+        "body": "{\"ok\":true,\"product\":\"memory\"}"
       }
     },
     {
@@ -348,7 +348,7 @@
       }
     },
     {
-      "name": "static class without a ui dir is a hardened 404",
+      "name": "non-API path is a hardened 404",
       "server": "transport",
       "request": {
         "method": "GET",
@@ -373,7 +373,7 @@
       }
     },
     {
-      "name": "static class without a ui dir: deep link",
+      "name": "non-API path: deep link",
       "server": "transport",
       "request": {
         "method": "GET",
@@ -398,7 +398,7 @@
       }
     },
     {
-      "name": "static class without a ui dir: HEAD",
+      "name": "non-API path: HEAD",
       "server": "transport",
       "request": {
         "method": "HEAD",

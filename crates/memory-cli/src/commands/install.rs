@@ -8,7 +8,7 @@ use crate::harness::install::apply;
 use crate::harness::openclaw::{activate, activation, run_quiet};
 use crate::harness::plan::shell_quote;
 use crate::harness::plan::{
-    HARNESS_IDS, InstallOpts, Merge, hermes_dir, is_absolute, is_harness_id, plan_for_env,
+    HARNESS_IDS, InstallOpts, hermes_dir, is_absolute, is_harness_id, plan_for_env,
 };
 use crate::harness::settings::read_settings;
 use crate::install_paths::{default_url, hook_binary_path, normalize_server_url};
@@ -208,13 +208,11 @@ async fn install_inner(
     if dry {
         let plan = plan_for_namespace()?;
         let mut out = vec![format!("would install memory hooks for {}:", plan.harness)];
-        out.extend(plan.targets.iter().map(|t| match t.merge {
-            Merge::Remove => format!("  {} (remove)", t.path),
-            Merge::RemoveLegacy => {
-                format!("  {} (remove-legacy, only when memory wrote it)", t.path)
-            }
-            _ => format!("  {} ({:o}, {})", t.path, t.mode, t.merge.as_str()),
-        }));
+        out.extend(
+            plan.targets
+                .iter()
+                .map(|t| format!("  {} ({:o}, {})", t.path, t.mode, t.merge.as_str())),
+        );
         out.extend(
             plan.commands
                 .iter()

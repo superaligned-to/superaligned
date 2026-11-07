@@ -314,15 +314,11 @@ mod tests {
     #[test]
     fn an_alias_table_folds_two_spellings_onto_one_entity_node() {
         let mut source = MapSource::new();
-        source.push(mem("m1", "team", &[("entityRef", "nevermem".into())]));
-        source.push(mem(
-            "m2",
-            "team",
-            &[("entityRef", "project:nevermem".into())],
-        ));
+        source.push(mem("m1", "team", &[("entityRef", "orbit".into())]));
+        source.push(mem("m2", "team", &[("entityRef", "project:orbit".into())]));
         let table = crate::entity_alias::build_alias_table(&[crate::entity_alias::AliasEntry {
-            from: "project:nevermem".to_owned(),
-            to: "nevermem".to_owned(),
+            from: "project:orbit".to_owned(),
+            to: "orbit".to_owned(),
             verdict: crate::entity_alias::Verdict::Same,
             at: "2026-03-01T00:00:00.000Z".to_owned(),
             reason: None,
@@ -355,7 +351,7 @@ mod tests {
         assert!(
             after
                 .nodes
-                .contains_key(&entity_node_id("nevermem", Some(&resolve)))
+                .contains_key(&entity_node_id("orbit", Some(&resolve)))
         );
     }
 

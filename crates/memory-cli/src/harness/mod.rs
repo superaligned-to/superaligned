@@ -1,5 +1,5 @@
+pub mod hook_command;
 pub mod install;
-pub mod legacy;
 pub mod native;
 pub mod openclaw;
 pub mod plan;

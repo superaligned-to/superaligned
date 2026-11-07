@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { Effect } from "effect";
 import { test } from "vitest";
 import { createActor, waitFor } from "xstate";
+import { ApiHttpError } from "../../api/errors.ts";
 import type { RecallResult } from "./api.ts";
-import { ApiHttpError } from "./api.ts";
 import { manualMachine } from "./manual-machine.ts";
 
 const result: RecallResult = {

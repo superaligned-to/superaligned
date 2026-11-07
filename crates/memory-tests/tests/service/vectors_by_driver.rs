@@ -152,7 +152,6 @@ async fn every_driver_answers_like_the_sidecar() {
         lite.path(),
         AnyStateStore::Sqlite(db.state()),
         Some(AnyVectorStore::Sqlite(db.vectors())),
-        None,
     );
     assert_eq!(script(lite.path()).await, want, "sqlite");
     assert!(!sidecar_path(lite.path(), "team").exists());
@@ -186,7 +185,6 @@ async fn every_driver_answers_like_the_sidecar() {
         pg.path(),
         AnyStateStore::Postgres(store.state()),
         Some(AnyVectorStore::Postgres(vecs)),
-        None,
     );
     let got = script(pg.path()).await;
     drop(binding);

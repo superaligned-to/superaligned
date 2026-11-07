@@ -88,7 +88,6 @@ fn a_rust_written_config_reads_back_identically() {
             "namespaces": [{"name": "team"}],
             "listenPort": "9090",
             "graphEnabled": "off",
-            "publicUrl": "https://memory.example.com/",
             "storageDriver": "postgres",
             "databaseUrl": "postgres://user@host/db",
             "mmrLambda": 0.5,

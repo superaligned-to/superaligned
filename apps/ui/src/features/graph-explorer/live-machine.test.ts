@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { setImmediate as settle } from "node:timers/promises";
 import { onTestFinished, test } from "vitest";
 import { createActor, SimulatedClock } from "xstate";
+import { ApiTransportError } from "../../api/errors.ts";
 import type { JournalQuery, RecallJournalEntry, RecallJournalSlice } from "./api.ts";
-import { ApiTransportError } from "./api.ts";
 import { liveMachine } from "./live-machine.ts";
 
 interface Deferred<T> {

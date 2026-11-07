@@ -48,6 +48,28 @@ pub(crate) mod tests_support {
         }
     }
 
+    /// Drops a test schema over its own connection, after the store that owns
+    /// it has closed: the store's background index build would otherwise race
+    /// the drop and fail it with "tuple concurrently updated".
+    pub(crate) async fn drop_schema(url: &str, schema: &str) {
+        let config: tokio_postgres::Config = url
+            .parse()
+            .unwrap_or_else(|err| panic!("test database URL: {err}"));
+        let (client, connection) = config
+            .connect(tokio_postgres::NoTls)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let driver = tokio::spawn(connection);
+
+        client
+            .batch_execute(&format!("drop schema {schema} cascade"))
+            .await
+            .unwrap_or_else(|err| panic!("{err:?}"));
+
+        drop(client);
+        let _ = driver.await;
+    }
+
     pub(crate) fn temp_dir(prefix: &str) -> TempDir {
         let path = std::env::temp_dir().join(format!("{prefix}{}", uuid::Uuid::new_v4()));
         match std::fs::create_dir_all(&path) {

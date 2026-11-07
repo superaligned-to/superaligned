@@ -62,7 +62,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_recorded_fingerprint_is_found_and_an_unknown_one_is_not() {
-        let dir = crate::tests_support::temp_dir("nevermem-idempotency-");
+        let dir = crate::tests_support::temp_dir("memory-idempotency-");
         assert!(
             !has_fingerprint(dir.path(), "fp-1")
                 .await

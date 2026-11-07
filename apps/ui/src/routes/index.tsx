@@ -1,4 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { GraphExplorer } from "../features/graph-explorer/index.ts";
+import { OverviewPage } from "../features/overview/index.ts";
 
-export const Route = createFileRoute("/")({ component: GraphExplorer });
+export const Route = createFileRoute("/")({
+  component: function Overview() {
+    const { namespace } = Route.useSearch();
+
+    return <OverviewPage namespace={namespace} />;
+  },
+});

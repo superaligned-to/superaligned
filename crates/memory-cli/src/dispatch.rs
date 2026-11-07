@@ -9,7 +9,7 @@ use memory_service::env_compat::{Env, env_value};
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
     container, doctor, export, init, install, janitor, journal, maintain, memories, migrate_store,
-    postgres, purge, serve, service, stats, ui,
+    postgres, purge, serve, service, stats,
 };
 use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
@@ -23,13 +23,12 @@ pub fn usage() -> Vec<String> {
         "usage: memory <command> [options]",
         "",
         "  init                      interactive setup, writes memory.json",
-        "  serve [--ui-dir <dir>]    start the local HTTP and MCP server in the foreground",
-        "  container [--ui-dir <dir>]  run the local service in a container",
+        "  serve                     start the local HTTP and MCP server in the foreground",
+        "  container                 run the local service in a container",
         "  start|stop|restart        run that server as a background daemon",
         "  status                    is the background server up, and is it answering",
         "  service install|uninstall|status",
         "                            run that server as a macOS launchd agent that survives reboots",
-        "  ui                        serve the browser graph UI",
         "  doctor                    check local service and model configuration",
         "  memories [--namespace <ns>]",
         "                            list memories available to the local access context",
@@ -56,8 +55,8 @@ pub fn usage() -> Vec<String> {
     v
 }
 
-const STORE_BOUND: [&str; 6] = ["ui", "janitor", "purge", "journal", "export", "stats"];
-const COMMANDS: [&str; 21] = [
+const STORE_BOUND: [&str; 5] = ["janitor", "purge", "journal", "export", "stats"];
+const COMMANDS: [&str; 20] = [
     "init",
     "container",
     "memories",
@@ -76,7 +75,6 @@ const COMMANDS: [&str; 21] = [
     "journal",
     "export",
     "migrate-store",
-    "ui",
     "doctor",
     "stats",
 ];
@@ -173,7 +171,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     }
     let rest: Vec<String> = argv[1..].to_vec();
     if command == "container" {
-        return container::run_container(&rest, sys).await;
+        return container::run_container(sys).await;
     }
     if command == "memories" {
         return memories::run_memories(&rest, sys).await;
@@ -269,7 +267,7 @@ async fn run_bound(
                 embedded_home: Some(sys.home.clone()),
                 ..serve::ServeOpts::default()
             };
-            serve::run_serve(cfg, rest, &opts).await
+            serve::run_serve(cfg, &opts).await
         }
         "start" | "stop" | "restart" | "status" => {
             crate::daemon::run_daemon_command(cfg, command, config_path).await
@@ -280,7 +278,6 @@ async fn run_bound(
         "journal" => journal::run_journal(cfg, rest).await,
         "export" => export::run_export(cfg, rest, backend).await,
         "migrate-store" => migrate_store::run_migrate_store(cfg, rest, config_path, sys).await,
-        "ui" => ui::run_ui(cfg, rest).await,
         "stats" => stats::run(cfg, rest, backend).await,
         "doctor" => doctor::run_doctor_cli(cfg, rest, config_path, sys).await,
         _ => {

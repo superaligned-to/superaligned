@@ -48,7 +48,6 @@ pub enum Merge {
     JsonMergeMcp,
     JsonMergeNativeHooks,
     RemoveLegacy,
-    Remove,
 }
 
 impl Merge {
@@ -58,7 +57,6 @@ impl Merge {
             Merge::JsonMergeMcp => "json-merge-mcp",
             Merge::JsonMergeNativeHooks => "json-merge-native-hooks",
             Merge::RemoveLegacy => "remove-legacy",
-            Merge::Remove => "remove",
         }
     }
 }
@@ -325,17 +323,6 @@ fn notes(items: &[&str]) -> Vec<String> {
     items.iter().map(|n| (*n).to_owned()).collect()
 }
 
-fn remove(path: String, merge: Merge) -> InstallTarget {
-    target(path, String::new(), 0, merge)
-}
-
-fn cache_target(secret: &InstallTarget) -> InstallTarget {
-    remove(
-        path_join(&[&path_dirname(&secret.path), "harness-cache.json"]),
-        Merge::Remove,
-    )
-}
-
 pub fn plan_for(opts: &InstallOpts) -> Result<InstallPlan, InstallError> {
     plan_for_env(opts, &memory_service::env_compat::Env::default())
 }
@@ -354,10 +341,8 @@ pub fn plan_for_env(
         );
         validate(&resolved)?;
         let secret = secret_target(&resolved);
-        let cache = cache_target(&secret);
         let mut plan = super::native::plan(&resolved, env)?;
         plan.targets.insert(0, secret);
-        plan.targets.insert(1, cache);
         if opts.harness == "claude-code" {
             plan.targets.push(target(
                 path_join(&[&opts.home, ".claude.json"]),

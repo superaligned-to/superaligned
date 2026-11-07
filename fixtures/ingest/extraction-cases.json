@@ -558,7 +558,7 @@
       ],
       "knownEntities": [
         "person:rob",
-        "project:nevermem"
+        "project:orbit"
       ],
       "instruction": null,
       "messages": [
@@ -568,7 +568,7 @@
         },
         {
           "role": "user",
-          "content": "USER: Rob prefers Postgres\n\nEntities already known: person:rob, project:nevermem.\nReuse these slugs for entityRef when the fact is about one of them."
+          "content": "USER: Rob prefers Postgres\n\nEntities already known: person:rob, project:orbit.\nReuse these slugs for entityRef when the fact is about one of them."
         }
       ]
     },

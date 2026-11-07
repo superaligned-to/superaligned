@@ -257,7 +257,9 @@ impl Ctx {
         let out = self
             .backend
             .mcp(&McpCall {
+                principal: &(),
                 access: &access,
+                agent: None,
                 rpc: &rpc,
             })
             .await

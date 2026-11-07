@@ -2,27 +2,12 @@ use std::collections::BTreeSet;
 
 use memory_service::config::Config;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RouteClass {
-    Protected,
-    Static,
-}
-
 #[must_use]
-pub fn classify_request(method: &str, pathname: &str) -> RouteClass {
-    if pathname == "/auth/status"
-        || pathname == "/v1"
+pub fn is_api_path(pathname: &str) -> bool {
+    pathname == "/v1"
         || pathname.starts_with("/v1/")
         || pathname == "/mcp"
         || pathname.starts_with("/mcp/")
-    {
-        return RouteClass::Protected;
-    }
-    if method == "GET" || method == "HEAD" {
-        RouteClass::Static
-    } else {
-        RouteClass::Protected
-    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -297,8 +282,8 @@ pub fn is_loopback_bind(address: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        BrowserGuardInput, GuardPolicy, ParsedUrl, RouteClass, browser_guard_refusal,
-        classify_request, exposure_refusal, host_refusal,
+        BrowserGuardInput, GuardPolicy, ParsedUrl, browser_guard_refusal, exposure_refusal,
+        host_refusal, is_api_path,
     };
 
     #[test]
@@ -332,11 +317,9 @@ mod tests {
             .unwrap_or_else(|| panic!("valid request URL"));
         assert_eq!(url.pathname, "/v1/write");
         assert_eq!(url.get("namespace"), Some("alpha"));
-        assert_eq!(classify_request("POST", "/mcp"), RouteClass::Protected);
-        assert_eq!(
-            classify_request("GET", "/auth/status"),
-            RouteClass::Protected
-        );
-        assert_eq!(classify_request("GET", "/"), RouteClass::Static);
+        assert!(is_api_path("/mcp"));
+        assert!(is_api_path("/v1/write"));
+        assert!(!is_api_path("/"));
+        assert!(!is_api_path("/v1x"));
     }
 }

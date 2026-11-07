@@ -159,9 +159,6 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         .await
         .unwrap_or_else(|error| panic!("{error}"));
         let port = live.port();
-        let (status, auth) = call(port, "GET", "/auth/status", None).await;
-        assert_eq!(status, 200);
-        assert_eq!(auth["mode"], "none");
         let (status, health) = call(port, "GET", "/v1/health", None).await;
         assert_eq!((status, health), (200, json!({"ok": true})));
 

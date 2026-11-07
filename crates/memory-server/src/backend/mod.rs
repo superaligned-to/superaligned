@@ -1,8 +1,8 @@
 mod admin;
 mod admin_views;
-mod agent;
-mod agent_conv;
-mod agent_search;
+pub mod agent;
+pub mod agent_conv;
+pub mod agent_search;
 mod mcp;
 mod ops;
 
@@ -30,6 +30,21 @@ pub struct ServiceBackend<S: StorageLike + 'static> {
     pub models: crate::boot_llm::ModelCell,
 }
 
+impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
+    fn clone(&self) -> Self {
+        Self {
+            svc: Arc::clone(&self.svc),
+            cfg: self.cfg.clone(),
+            client: Arc::clone(&self.client),
+            embeddings: self.embeddings.clone(),
+            clock: self.clock.clone(),
+            env: self.env.clone(),
+            usage: Arc::clone(&self.usage),
+            models: self.models.clone(),
+        }
+    }
+}
+
 pub fn fail_of(fault: &Fault) -> Fail {
     match fault {
         Fault::Service(e) => Fail::new(
@@ -48,7 +63,9 @@ pub fn fail_of(fault: &Fault) -> Fail {
     }
 }
 
-impl<S: StorageLike + 'static> Backend for ServiceBackend<S> {
+/// Serves every edition's principal: the engine needs only the granted access,
+/// so each call is narrowed to the principal-free shape the handlers read.
+impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceBackend<S> {
     fn refresh(&self) -> Fut<'_, Result<(), Fail>> {
         Box::pin(async move {
             self.svc.refresh().await.map_err(|f| fail_of(&f))?;
@@ -58,8 +75,20 @@ impl<S: StorageLike + 'static> Backend for ServiceBackend<S> {
         })
     }
 
-    fn call<'a>(&'a self, call: &'a Call<'a>) -> Fut<'a, Result<Out, Fail>> {
+    fn routes(&self) -> &[&str] {
+        &crate::routes::ROUTES
+    }
+
+    fn call<'a>(&'a self, call: &'a Call<'a, P>) -> Fut<'a, Result<Out, Fail>> {
         Box::pin(async move {
+            let call = &Call {
+                key: call.key,
+                principal: &(),
+                access: call.access,
+                agent: call.agent,
+                body: call.body,
+                url: call.url,
+            };
             let op = call
                 .key
                 .rsplit_once(' ')
@@ -82,7 +111,15 @@ impl<S: StorageLike + 'static> Backend for ServiceBackend<S> {
         })
     }
 
-    fn mcp<'a>(&'a self, call: &'a McpCall<'a>) -> Fut<'a, Result<JsonValue, Fail>> {
-        Box::pin(mcp::dispatch(self, call))
+    fn mcp<'a>(&'a self, call: &'a McpCall<'a, P>) -> Fut<'a, Result<JsonValue, Fail>> {
+        Box::pin(async move {
+            let call = McpCall {
+                principal: &(),
+                access: call.access,
+                agent: call.agent,
+                rpc: call.rpc,
+            };
+            mcp::dispatch(self, &call).await
+        })
     }
 }

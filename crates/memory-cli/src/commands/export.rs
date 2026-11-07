@@ -260,14 +260,10 @@ pub async fn run_export_with<S: StorageLike>(
     let Some(out) = last_of(&parsed, "--out") else {
         return CommandResult::ok(lines);
     };
-    let tmp = format!("{out}.{}.tmp", uuid::Uuid::new_v4());
     let body = format!("{}\n", lines.join("\n"));
-    match write_private(&tmp, &body).and_then(|()| std::fs::rename(&tmp, out)) {
+    match crate::private_file::write_private(out, &body) {
         Ok(()) => CommandResult::ok(Vec::new()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            CommandResult::fail(vec![format!("could not write {out}: {e}")])
-        }
+        Err(e) => CommandResult::fail(vec![format!("could not write {out}: {e}")]),
     }
 }
 
@@ -326,17 +322,6 @@ async fn export_markdown<S: StorageLike>(
         "wrote {} memories in {} namespace(s) to {out}",
         count, namespace_count
     )])
-}
-
-fn write_private(path: &str, body: &str) -> std::io::Result<()> {
-    use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    f.write_all(body.as_bytes())
 }
 
 pub async fn run_export(cfg: &Config, argv: &[String], backend: Option<&Backend>) -> CommandResult {

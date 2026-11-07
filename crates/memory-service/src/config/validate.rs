@@ -46,7 +46,6 @@ fn apply_transform(transform: Transform, value: &str) -> String {
         // `home` a caller passes steers discovery only. The lane's recorded
         // defaults depend on that split.
         Transform::ExpandTilde => expand_tilde(value),
-        Transform::StripTrailingSlashes => value.trim_end_matches('/').to_owned(),
     }
 }
 
@@ -805,18 +804,5 @@ mod tests {
         assert_eq!(type_name(&JsonValue::String("x".to_owned())), "string");
         assert_eq!(type_name(&JsonValue::Array(Vec::new())), "array");
         assert_eq!(type_name(&JsonValue::Object(Vec::new())), "object");
-    }
-
-    #[test]
-    fn the_trailing_slash_transform_strips_every_slash() {
-        assert_eq!(
-            apply_transform(Transform::StripTrailingSlashes, "https://x/"),
-            "https://x"
-        );
-        assert_eq!(
-            apply_transform(Transform::StripTrailingSlashes, "https://x///"),
-            "https://x"
-        );
-        assert_eq!(apply_transform(Transform::Keep, "https://x/"), "https://x/");
     }
 }

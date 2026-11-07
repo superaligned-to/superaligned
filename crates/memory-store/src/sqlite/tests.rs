@@ -26,7 +26,7 @@ fn sqlite_urls_name_a_file() {
 
 #[tokio::test]
 async fn a_reopened_file_keeps_its_identity_and_refuses_a_newer_schema() {
-    let dir = crate::tests_support::temp_dir("nevermem-sqlite-");
+    let dir = crate::tests_support::temp_dir("memory-sqlite-");
     let first = open(dir.path()).identity().to_owned();
     assert_eq!(open(dir.path()).identity(), first);
     #[cfg(unix)]
@@ -54,7 +54,7 @@ async fn a_reopened_file_keeps_its_identity_and_refuses_a_newer_schema() {
 
 #[tokio::test]
 async fn counters_bump_in_sql_and_move_only_the_plain_revision() {
-    let dir = crate::tests_support::temp_dir("nevermem-sqlite-");
+    let dir = crate::tests_support::temp_dir("memory-sqlite-");
     let store = open(dir.path());
     let storage = store.storage();
     let mut fm = MemoryFrontmatter::new(
@@ -116,7 +116,7 @@ async fn counters_bump_in_sql_and_move_only_the_plain_revision() {
 
 #[tokio::test]
 async fn a_memory_id_cannot_move_namespaces_by_writing() {
-    let dir = crate::tests_support::temp_dir("nevermem-sqlite-");
+    let dir = crate::tests_support::temp_dir("memory-sqlite-");
     let storage = open(dir.path()).storage();
     let w = |ns: &str| MemoryWrite {
         frontmatter: MemoryFrontmatter::new(
@@ -149,7 +149,7 @@ async fn a_memory_id_cannot_move_namespaces_by_writing() {
 
 #[tokio::test]
 async fn aliases_move_the_projection_revision_and_journals_do_not() {
-    let dir = crate::tests_support::temp_dir("nevermem-sqlite-");
+    let dir = crate::tests_support::temp_dir("memory-sqlite-");
     let state = open(dir.path()).state();
     let p0 = state.projection_revision().await.ok().flatten();
     state
@@ -166,7 +166,7 @@ async fn aliases_move_the_projection_revision_and_journals_do_not() {
 
 #[tokio::test]
 async fn state_reads_mixed_text_and_blob_as_one_byte_stream() {
-    let dir = crate::tests_support::temp_dir("nevermem-sqlite-bytes-");
+    let dir = crate::tests_support::temp_dir("memory-sqlite-bytes-");
     let store = open(dir.path());
     let conn = Connection::open(store.path()).unwrap_or_else(|err| panic!("{err}"));
     let prefix = " {\"label\":\"é\\u0000\"}\n\0";
@@ -211,7 +211,7 @@ async fn state_reads_mixed_text_and_blob_as_one_byte_stream() {
 
 #[tokio::test]
 async fn state_rejects_numeric_bodies_in_documents_and_streams() {
-    let dir = crate::tests_support::temp_dir("nevermem-sqlite-types-");
+    let dir = crate::tests_support::temp_dir("memory-sqlite-types-");
     let store = open(dir.path());
     let conn = Connection::open(store.path()).unwrap_or_else(|err| panic!("{err}"));
     for table in ["documents", "stream_entries"] {

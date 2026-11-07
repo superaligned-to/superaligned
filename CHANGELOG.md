@@ -2,8 +2,8 @@
 
 memory is pre-1.0 and has no tagged release. This file records changes to the
 repository and the state a reader can rely on today. Dated entries before the
-2026-11-06 repository split describe the former Nevermem monorepo, not the
-current OSS checkout. Dates are the date the change landed on `main`.
+2026-11-06 repository split describe the former monorepo. Dates are the date
+the change landed on `main`.
 The OSS repository is currently private.
 
 ## Unreleased
@@ -24,9 +24,9 @@ The OSS repository is currently private.
   Cursor injects initial workspace context only; Kiro captures user turns but
   not mutations. Cline editor support is not included. Capture and lifecycle
   cleanup remain bounded best effort, with no durable client offline outbox.
-  Managed Cursor coexistence filters inherited Nevermem Claude providers
+  Managed Cursor coexistence filters inherited memory Claude providers
   without disabling foreign hooks or falling back to a different account.
-  Devin refuses conflicting inherited Nevermem Claude hooks rather than
+  Devin refuses conflicting inherited memory Claude hooks rather than
   filtering providers on ambiguous environment markers.
 - Optional `semanticBudgetMs` on Rust HTTP/MCP recall. Budgeted query embedding
   gets one bounded attempt, then uses fresh authorized lexical/BM25+graph
@@ -57,13 +57,13 @@ The OSS repository is currently private.
   Effect schemas and tagged failures validate API boundaries; TanStack Query,
   XState, TanStack Form and thin file routes own their respective lifecycles.
   The full 2D/3D graph and recall dashboard belongs to EE.
-- Generic OAuth device authorization and Bearer tokens remain optional remote
-  client authentication for connecting to an operator-secured service. OSS
-  loopback access requires no login; hosted OAuth server and Google sign-in are
-  EE responsibilities.
 - The OSS repository is private and has no tagged binary releases. Build from
   this private checkout using the source commands in `README.md`.
 - Rewrote the README around the current CLI, storage choices and local graph.
+- The PostgreSQL job queue's trigger, function, savepoint and advisory-lock
+  keys use `memory_` names. Opening the queue drops the former trigger and
+  function and creates the new pair, idempotently.
+- Direct runtime crates are capped at the measured 25.
 
 ### Fixed
 
@@ -80,8 +80,6 @@ The OSS repository is currently private.
   embedded NUL, and UTF-8 is decoded after row bytes are joined.
 - HTTP and MCP capture honor persisted personal projects as well as projects
   declared in the configuration file, without requiring local login.
-- Doctor checks the server's authentication mode before looking for cached
-  credentials, including installations with a selected native-agent profile.
 - Observation extraction no longer expands the shared HTTP/MCP dispatch future
   enough to overflow a default Tokio worker stack.
 - Personal settings upgrades discard retired hosted policy fields while
@@ -91,6 +89,22 @@ The OSS repository is currently private.
 
 - `memory aclp serve`, the vendored ACLP 0.1 Rust SDK, the generated ACLP hook
   adapters and their stdio registry. The `aclp` crate comes from crates.io.
+- `memory ui`, `memory serve --ui-dir`, `MEMORY_UI_DIR` and the server's static
+  file handler. The `memory` server is HTTP/MCP only; the read-only dashboard
+  is the separate `memory-ui` program, which reads the HTTP API. Non-API browser
+  paths still answer with the hardened 404.
+- All authentication: `memory auth login|logout|status`, the stored harness
+  credential and its renewal, bearer forwarding from the MCP and ACLP bridges,
+  the ACLP auth profile, `GET /auth/status`, and the `tokenStorePath` and
+  `publicUrl` configuration keys with `MEMORY_TOKEN_STORE`, `MEMORY_TOKEN`,
+  `MEMORY_CLIENT_ID` and `MEMORY_PUBLIC_URL`. OSS is local and loopback-only;
+  existing configs that still carry the two keys load and drop them.
+- Detection and cleanup of installs made under the product's former name:
+  its hooks, plugins, MCP keys and cache files are no longer recognized.
+- The `p256`, `subtle`, `hmac` and direct `ring` dependencies authentication
+  needed.
+- Recorded fixtures no test read, and the unread sections of the config and
+  settings corpora.
 - Retired logo assets and README branding imagery.
 - Long-form docs, architecture notes, research records, screenshots and demo
   media. The README is a short entry point; full documentation moves to the
@@ -107,44 +121,3 @@ The OSS repository is currently private.
   END-1362. MCP now advertises 21 tools instead of 26; the 18 legacy aliases are
   unchanged. Ordinary memory capture, recall and procedure-category memories
   remain.
-
-### Historical monorepo state (before 2026-11-06 split)
-
-The following claims describe the former Nevermem monorepo and its deployment
-transition. They do not describe the current OSS checkout.
-
-- The Rust workspace in `crates/` was the product, with `nevermem-*` crate names,
-  the `nevermem` binary and dependencies `core <- store <- service <- server <- cli`.
-- The Node server in `apps/server/` was the frozen legacy engine and fixture
-  oracle; both engines could serve the same store during cutover.
-- `apps/ui/` was the browser graph explorer, backed by HTTP.
-- Four `storageDriver` values over three implementations were available, and
-  `nevermem migrate-store` moved data between them with count and digest checks.
-- The Rust server advertised 21 MCP tools; the Node surface supplied matching
-  behavior and 18 legacy bare-name aliases.
-- The monorepo installed five harnesses through the CLI, with OpenClaw using a
-  memory plugin.
-- Recall combined lexical and embedding search with graph expansion. A rerank
-  pass used `NEVERMEM_RECALL_RERANK` and was experimental.
-- Corrections closed a validity window, and the janitor curated memories and
-  proposed rules.
-- Self-hosted monorepo installs used Google sign-in, per-machine credentials
-  and an ES256 authorization server. The server was removed from OSS during
-  the split; hosted authentication belongs to EE.
-
-### Historical known limits
-
-These limits describe the former monorepo and its verification setup, not
-current OSS:
-
-- Pre-1.0. Interfaces may change, with a migration path for stored memory.
-- There is no published measure of recall quality. The latency figures in
-  `docs/perf/2026-10-19-readme-benchmarks.md` came from one machine and one
-  synthetic workload.
-- The PostgreSQL lane that downloads PostgreSQL ran nightly in the former
-  monorepo. Its historical test configuration used `NEVERMEM_TEST_DATABASE_URL`
-  and `NEVERMEM_TEST_REDIS_URL`.
-- The former monorepo published a synthetic graph capture in `docs/media/`;
-  it had no recording of a live harness session or recall graph.
-- The former monorepo had no Cursor or Gemini CLI integration.
-- The former monorepo had no Jev integration or claim.

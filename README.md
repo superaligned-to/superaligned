@@ -2,7 +2,7 @@
 
 memory is a local memory engine for agents. It extracts reusable knowledge from agent sessions, links memories through shared entities, and recalls the relevant context before the next model call.
 
-This repository contains the Rust engine, the `memory` CLI, an HTTP/MCP service, agent integrations, and a browser 3D graph for exploring your memory. Full documentation lives on the memory website.
+This repository contains the Rust engine, the `memory` CLI, an HTTP/MCP service, agent integrations, and `memory-ui`, a read-only dashboard and 3D graph of your memory. Full documentation lives on the memory website.
 
 ## Build
 
@@ -15,23 +15,28 @@ cargo build --release --locked -p memory-cli
 export PATH="$PWD/target/release:$PATH"
 ```
 
-The graph viewer is optional. Build it with Node.js 26.11.1 and pnpm 10.30.3:
-
-```bash
-pnpm install --frozen-lockfile
-pnpm --filter memory-ui build
-```
-
 ## Run
 
 ```bash
 memory init
 memory install claude-code
 memory doctor
-memory serve --ui-dir "$PWD/apps/ui/dist"
+memory serve
 ```
 
-`init` writes `~/.memory/memory.json` and chooses storage, inference and agent connections. Open <http://127.0.0.1:8787/graph> for the graph. Local access needs no login, so keep the service on loopback.
+`init` writes `~/.memory/memory.json` and chooses storage, inference and agent connections. The service is HTTP/MCP only at <http://127.0.0.1:8787>. Local access needs no login, so keep the service on loopback.
+
+## Dashboard
+
+`memory-ui` is a separate, read-only dashboard over the HTTP API: overview, memories, activity and recalls, ingestion and the janitor, and the 3D graph. Writes and admin changes go through the CLI and MCP. Build it with Node.js 26.11.1 and pnpm 10.30.3, then start it next to a running server:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter memory-ui build
+pnpm --filter memory-ui start -- --url http://127.0.0.1:8787
+```
+
+Open <http://127.0.0.1:8788>.
 
 ## Agents
 

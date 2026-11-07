@@ -1,10 +1,8 @@
 use memory_core::js_json::JsonValue;
 use memory_service::env_compat::Env;
 
+use crate::harness::hook_command::{is_adapter_handler, is_generated_plugin};
 use crate::harness::install::strip_jsonc;
-use crate::harness::legacy::{
-    is_adapter_handler, is_generated_plugin, is_legacy_handler, is_legacy_plugin,
-};
 use crate::harness::native::{IDS, config_path};
 use crate::harness::plan::{HERMES_FILES, path_join};
 
@@ -162,12 +160,7 @@ fn opencode_plugins(i: &Install) -> Vec<String> {
                 .parent()
                 .map(|d| d.to_string_lossy().into_owned())
         })
-        .map(|dir| {
-            vec![
-                path_join(&[&dir, "aclp.js"]),
-                path_join(&[&dir, "nevermem.ts"]),
-            ]
-        })
+        .map(|dir| vec![path_join(&[&dir, "aclp.js"])])
         .unwrap_or_default()
 }
 
@@ -181,20 +174,14 @@ fn stale(i: &Install, harness: &str) -> Vec<String> {
             .map(|cfg| {
                 events(&cfg)
                     .into_iter()
-                    .filter(|e| {
-                        handlers(&cfg, e)
-                            .iter()
-                            .any(|x| is_adapter_handler(x) || is_legacy_handler(x))
-                    })
+                    .filter(|e| handlers(&cfg, e).iter().any(is_adapter_handler))
                     .map(|e| format!("{path} ({e})"))
                     .collect()
             })
             .unwrap_or_default(),
         "opencode" => opencode_plugins(i)
             .into_iter()
-            .filter(|p| {
-                (i.read)(p).is_some_and(|raw| is_generated_plugin(&raw) || is_legacy_plugin(&raw))
-            })
+            .filter(|p| (i.read)(p).is_some_and(|raw| is_generated_plugin(&raw)))
             .collect(),
         _ => Vec::new(),
     }
@@ -263,7 +250,6 @@ fn check_plugins(i: &Install, out: &mut Vec<String>) {
     for p in opencode_plugins(i) {
         if let Some(raw) = (i.read)(&p)
             && !is_generated_plugin(&raw)
-            && !is_legacy_plugin(&raw)
         {
             out.push(format!(
                 "warning: {p} was not written by memory; remove it if it still talks to memory"

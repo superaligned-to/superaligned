@@ -71,7 +71,7 @@ async fn sql_pages_and_tallies_match_the_rust_current_rule() {
     };
     let schema = format!("test_listing_{}", uuid::Uuid::new_v4().simple());
     let store = open_postgres_storage(PostgresOptions {
-        url,
+        url: url.clone(),
         schema: Some(schema.clone()),
         cache: None,
     })
@@ -211,10 +211,7 @@ async fn sql_pages_and_tallies_match_the_rust_current_rule() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     assert_eq!(valid, 4, "lazy list indexes");
-    conn.client()
-        .batch_execute(&format!("drop schema {schema} cascade"))
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
     drop(conn);
     store.close().await.unwrap_or_else(|err| panic!("{err}"));
+    crate::tests_support::drop_schema(&url, &schema).await;
 }

@@ -1232,7 +1232,6 @@ dependencies = [
  "memory-core",
  "memory-store",
  "reqwest",
- "ring",
  "rustls",
  "serde",
  "serde_json",

@@ -137,7 +137,7 @@ mod tests {
 
     #[tokio::test]
     async fn filesystem_and_sqlite_deltas_match_rebuilds() {
-        let dir = crate::tests_support::temp_dir("nevermem-stats-");
+        let dir = crate::tests_support::temp_dir("memory-stats-");
         check(crate::filesystem::FS_STORAGE_FACTORY.create(&dir.path().join("fs"))).await;
         let db = crate::sqlite::open_sqlite(&dir.path().join("sqlite.db"))
             .unwrap_or_else(|err| panic!("{err}"));
@@ -486,7 +486,7 @@ mod tests {
         };
         let schema = format!("test_stats_{}", uuid::Uuid::new_v4().simple());
         let store = crate::postgres::open_postgres_storage(crate::postgres::PostgresOptions {
-            url,
+            url: url.clone(),
             schema: Some(schema.clone()),
             cache: None,
         })
@@ -509,11 +509,8 @@ mod tests {
             .unwrap_or_else(|err| panic!("{err}"))
             .get(0);
         assert_eq!(body_type, "bytea");
-        conn.client()
-            .batch_execute(&format!("drop schema {schema} cascade"))
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
         drop(conn);
         store.close().await.unwrap_or_else(|err| panic!("{err}"));
+        crate::tests_support::drop_schema(&url, &schema).await;
     }
 }

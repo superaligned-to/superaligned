@@ -1,8 +1,8 @@
 //! Which entity names mean the same thing, and which deliberately do not
 //! (ported from `apps/server/src/entity-alias.ts`).
 //!
-//! An entity's identity used to be its lowercased name, so `nevermem` and
-//! `project:nevermem` were unrelated with no way to say otherwise. Merging
+//! An entity's identity used to be its lowercased name, so `orbit` and
+//! `project:orbit` were unrelated with no way to say otherwise. Merging
 //! resolves on read rather than rewriting records, which is what makes a wrong
 //! merge correctable by editing one line instead of restoring a corpus.
 //!
@@ -246,23 +246,20 @@ mod tests {
     #[test]
     fn a_name_resolves_to_itself_without_a_table() {
         let table = build_alias_table(&[]);
-        assert_eq!(table.resolve("Nevermem"), "nevermem");
-        assert_eq!(table.resolve("  project:Nevermem "), "project:nevermem");
+        assert_eq!(table.resolve("Orbit"), "orbit");
+        assert_eq!(table.resolve("  project:Orbit "), "project:orbit");
         assert!(!table.decided("a", "b"));
         assert!(table.entries().is_empty());
     }
 
     #[test]
     fn a_same_verdict_folds_two_names_and_a_distinct_verdict_does_not() {
-        let table = build_alias_table(&[same("project:nevermem", "nevermem")]);
-        assert_eq!(table.resolve("project:nevermem"), "nevermem");
-        assert_eq!(table.resolve("Project:Nevermem"), "nevermem");
-        assert_eq!(table.resolve("nevermem"), "nevermem");
-        assert!(table.decided("nevermem", "project:nevermem"));
-        assert!(
-            table.decided("project:nevermem", "nevermem"),
-            "either direction"
-        );
+        let table = build_alias_table(&[same("project:orbit", "orbit")]);
+        assert_eq!(table.resolve("project:orbit"), "orbit");
+        assert_eq!(table.resolve("Project:Orbit"), "orbit");
+        assert_eq!(table.resolve("orbit"), "orbit");
+        assert!(table.decided("orbit", "project:orbit"));
+        assert!(table.decided("project:orbit", "orbit"), "either direction");
         assert_eq!(table.entries().len(), 1);
 
         let distinct = build_alias_table(&[AliasEntry {
@@ -276,28 +273,17 @@ mod tests {
 
     #[test]
     fn a_later_entry_for_a_pair_supersedes_an_earlier_one() {
-        let table = build_alias_table(&[
-            same("project:nevermem", "nevermem"),
-            same("nevermem", "core"),
-        ]);
-        assert_eq!(
-            table.resolve("project:nevermem"),
-            "core",
-            "the chain settles"
-        );
+        let table = build_alias_table(&[same("project:orbit", "orbit"), same("orbit", "core")]);
+        assert_eq!(table.resolve("project:orbit"), "core", "the chain settles");
         let reversed = build_alias_table(&[
-            same("nevermem", "core"),
+            same("orbit", "core"),
             AliasEntry {
                 verdict: Verdict::Distinct,
-                ..same("nevermem", "core")
+                ..same("orbit", "core")
             },
         ]);
-        assert_eq!(
-            reversed.resolve("nevermem"),
-            "nevermem",
-            "the later verdict wins"
-        );
-        assert!(reversed.decided("nevermem", "core"));
+        assert_eq!(reversed.resolve("orbit"), "orbit", "the later verdict wins");
+        assert!(reversed.decided("orbit", "core"));
     }
 
     #[test]
@@ -312,16 +298,16 @@ mod tests {
 
     #[test]
     fn pair_decisions_ignore_order_and_case() {
-        let table = build_alias_table(&[same("Nevermem", "Project:Nevermem")]);
-        assert!(table.decided("project:nevermem", "nevermem"));
-        assert!(table.decided("nevermem", "PROJECT:NEVERMEM"));
-        assert!(!table.decided("nevermem", "endurance"));
+        let table = build_alias_table(&[same("Orbit", "Project:Orbit")]);
+        assert!(table.decided("project:orbit", "orbit"));
+        assert!(table.decided("orbit", "PROJECT:ORBIT"));
+        assert!(!table.decided("orbit", "endurance"));
     }
 
     #[test]
     fn the_reader_accepts_the_shape_and_drops_one_bad_line() {
         let raw = concat!(
-            "{\"from\":\"project:nevermem\",\"to\":\"nevermem\",\"verdict\":\"same\",\"at\":\"t\"}\n",
+            "{\"from\":\"project:orbit\",\"to\":\"orbit\",\"verdict\":\"same\",\"at\":\"t\"}\n",
             "not json\n",
             "{\"from\":\"a\",\"verdict\":\"same\"}\n",
             "{\"from\":\"a\",\"to\":\"b\",\"verdict\":\"maybe\"}\n",
@@ -330,7 +316,7 @@ mod tests {
         );
         let entries = parse_alias_entries(raw);
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].from, "project:nevermem");
+        assert_eq!(entries[0].from, "project:orbit");
         assert_eq!(entries[0].at, "t");
         assert_eq!(entries[0].reason, None);
         assert_eq!(entries[1].reason.as_deref(), Some("two people"));
@@ -352,14 +338,14 @@ mod tests {
     fn an_alias_line_round_trips_through_the_reader() {
         let entry = AliasEntry {
             reason: Some("one person, two spellings".to_owned()),
-            ..same("project:nevermem", "nevermem")
+            ..same("project:orbit", "orbit")
         };
         let line = alias_line(&entry);
         assert!(line.ends_with('\n'));
         assert_eq!(parse_alias_line(&line), Some(entry.clone()));
         assert_eq!(
             line,
-            "{\"from\":\"project:nevermem\",\"to\":\"nevermem\",\"verdict\":\"same\",\"at\":\"2026-03-01T00:00:00.000Z\",\"reason\":\"one person, two spellings\"}\n"
+            "{\"from\":\"project:orbit\",\"to\":\"orbit\",\"verdict\":\"same\",\"at\":\"2026-03-01T00:00:00.000Z\",\"reason\":\"one person, two spellings\"}\n"
         );
     }
 

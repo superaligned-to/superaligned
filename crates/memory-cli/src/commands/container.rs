@@ -26,10 +26,6 @@ pub fn container_config(env: &Env, data_dir: &str) -> JsonValue {
     let mut m: Vec<(String, JsonValue)> = vec![
         ("dataDir".to_owned(), str_val(data_dir)),
         ("storageDriver".to_owned(), str_val("filesystem")),
-        (
-            "tokenStorePath".to_owned(),
-            str_val(&path_join(&[data_dir, "tokens.json"])),
-        ),
         ("defaultNamespace".to_owned(), str_val(&namespace)),
         (
             "namespaces".to_owned(),
@@ -43,9 +39,6 @@ pub fn container_config(env: &Env, data_dir: &str) -> JsonValue {
             str_val(&path_join(&[data_dir, "codex"])),
         ),
     ];
-    if let Some(u) = trimmed(env, "MEMORY_PUBLIC_URL") {
-        m.push(("publicUrl".to_owned(), str_val(u.trim_end_matches('/'))));
-    }
     for (key, name) in [
         ("modelFast", "MEMORY_MODEL_FAST"),
         ("modelDeep", "MEMORY_MODEL_DEEP"),
@@ -87,14 +80,14 @@ fn write_container_config(env: &Env, data_dir: &str, file: &str) -> Result<(), S
     std::io::Write::write_all(&mut f, body.as_bytes()).map_err(|e| e.to_string())
 }
 
-pub async fn run_container(argv: &[String], sys: &Sys) -> CommandResult {
-    match container(argv, &sys.env, &sys.home).await {
+pub async fn run_container(sys: &Sys) -> CommandResult {
+    match container(&sys.env, &sys.home).await {
         Ok(r) => r,
         Err(e) => CommandResult::fail(vec![e]),
     }
 }
 
-async fn container(argv: &[String], env: &Env, home: &str) -> Result<CommandResult, String> {
+async fn container(env: &Env, home: &str) -> Result<CommandResult, String> {
     let data_dir = trimmed(env, "MEMORY_DATA_DIR").unwrap_or_else(|| DATA_DIR.to_owned());
     let postgres = env_value(env, "MEMORY_STORAGE_DRIVER").as_deref() == Some("postgres");
     let mut created: Option<String> = None;
@@ -124,11 +117,9 @@ async fn container(argv: &[String], env: &Env, home: &str) -> Result<CommandResu
     }
     Ok(run_serve(
         &cfg,
-        argv,
         &ServeOpts {
             container: true,
             env: Some(env.clone()),
-            ui_dir: None,
             serve_lock: None,
             embedded_home: None,
         },

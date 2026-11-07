@@ -185,8 +185,8 @@ pub struct GraphNode {
 pub const ENTITY_PREFIX: &str = "entity:";
 
 /// `resolve` folds aliased names onto one identity. Without it two spellings of
-/// the same thing are two nodes, which is how `nevermem` and
-/// `project:nevermem` sat unconnected in a graph that had every fact to link
+/// the same thing are two nodes, which is how `orbit` and
+/// `project:orbit` sat unconnected in a graph that had every fact to link
 /// them.
 #[must_use]
 pub fn entity_node_id(entity_ref: &str, resolve: Option<&dyn Fn(&str) -> String>) -> String {
@@ -286,10 +286,10 @@ mod tests {
         assert_eq!(entity_node_id("  ACME  ", None), "entity:acme");
         let resolve = |ref_: &str| ref_.replace("project:", "");
         assert_eq!(
-            entity_node_id("project:nevermem", Some(&resolve)),
-            "entity:nevermem"
+            entity_node_id("project:orbit", Some(&resolve)),
+            "entity:orbit"
         );
-        assert_eq!(resolved_entity_ref(" Nevermem ", None), "nevermem");
+        assert_eq!(resolved_entity_ref(" Orbit ", None), "orbit");
         assert!(is_entity_node("entity:acme"));
         assert!(!is_entity_node("mem-1"));
     }

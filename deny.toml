@@ -72,11 +72,7 @@ skip = [
   { crate = "phf_shared@0.11.3", reason = "follows phf 0.11" },
   { crate = "phf_shared@0.12.1", reason = "follows phf 0.12" },
   { crate = "syn@2.0.119", reason = "proc-macro toolchain split: async-trait (via tokio-postgres) uses syn 3" },
-  # The TLS/X.509 generation split: tokio-postgres-rustls pins x509-cert 0.2
-  # (the der 0.7 family); p256 0.14 uses the 0.8/0.10 family.
-  { crate = "const-oid@0.9.6", reason = "x509-cert 0.2 via tokio-postgres-rustls" },
-  { crate = "der@0.7.10", reason = "x509-cert 0.2 via tokio-postgres-rustls" },
-  { crate = "spki@0.7.3", reason = "x509-cert 0.2 via tokio-postgres-rustls" },
+  { crate = "const-oid@0.9.6", reason = "x509-cert 0.2 via tokio-postgres-rustls; digest 0.11 uses const-oid 0.10" },
   { crate = "fallible-iterator@0.2.0", reason = "postgres-protocol 0.6 pins 0.2; rusqlite 0.40 uses 0.3" },
   { crate = "getrandom@0.2.17", reason = "ring 0.17 pins getrandom 0.2 internally; the workspace pins 0.4" },
   { crate = "getrandom@0.3.4", reason = "ahash 0.8 (jsonschema's hasher, via aclp) pins getrandom 0.3; the workspace pins 0.4" },

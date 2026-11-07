@@ -997,31 +997,31 @@
   "formatted": [
     {
       "kind": "stage_error",
-      "text": "nevermem: ingest stage failed\nnamespace: main\nstage: extraction (RangeError)\nat: 2026-03-01T10:00:00.000Z"
+      "text": "memory: ingest stage failed\nnamespace: main\nstage: extraction (RangeError)\nat: 2026-03-01T10:00:00.000Z"
     },
     {
       "kind": "correction_burst",
-      "text": "nevermem: correction bursts - applications paused\nnamespace: main\nwindow: 24h\ncorrections 4\nat: 2026-03-01T10:00:00.000Z"
+      "text": "memory: correction bursts - applications paused\nnamespace: main\nwindow: 24h\ncorrections 4\nat: 2026-03-01T10:00:00.000Z"
     },
     {
       "kind": "text_read_budget",
-      "text": "nevermem: retained-text reads hit the per-token budget\nnamespace: main\nwindow: 24h\nat: 2026-03-01T10:00:00.000Z"
+      "text": "memory: retained-text reads hit the per-token budget\nnamespace: main\nwindow: 24h\nat: 2026-03-01T10:00:00.000Z"
     },
     {
       "kind": "arrivals_stopped",
-      "text": "nevermem: ingest stopped - no observations in the window\nnamespace: main\nwindow: 24h\nobservations 0, baselineObservations 10\nat: 2026-03-01T10:00:00.000Z"
+      "text": "memory: ingest stopped - no observations in the window\nnamespace: main\nwindow: 24h\nobservations 0, baselineObservations 10\nat: 2026-03-01T10:00:00.000Z"
     },
     {
       "kind": "arrivals_stopped",
-      "text": "nevermem: ingest stopped - no observations in the window\nnamespace: main\nwindow: 24h\nobservations 0, baselineObservations 0\nat: 2026-03-01T10:00:00.000Z"
+      "text": "memory: ingest stopped - no observations in the window\nnamespace: main\nwindow: 24h\nobservations 0, baselineObservations 0\nat: 2026-03-01T10:00:00.000Z"
     },
     {
       "kind": "zero_yield",
-      "text": "nevermem: zero extraction yield\nnamespace: main\nwindow: 24h\nobservations 10, facts 0\nat: 2026-03-01T10:00:00.000Z"
+      "text": "memory: zero extraction yield\nnamespace: main\nwindow: 24h\nobservations 10, facts 0\nat: 2026-03-01T10:00:00.000Z"
     },
     {
       "kind": "rejection_mix",
-      "text": "nevermem: abnormal rejection mix - nothing written\nnamespace: main\nwindow: 24h\nobservations 10, facts 3, written 0, rejected 4, duplicateShare 0.1\nrejections: duplicate 3, judge 1\nat: 2026-03-01T10:00:00.000Z"
+      "text": "memory: abnormal rejection mix - nothing written\nnamespace: main\nwindow: 24h\nobservations 10, facts 3, written 0, rejected 4, duplicateShare 0.1\nrejections: duplicate 3, judge 1\nat: 2026-03-01T10:00:00.000Z"
     }
   ],
   "redact": [

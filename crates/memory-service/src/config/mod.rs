@@ -4,11 +4,12 @@
 //! `apps/server/src/cli/main.ts`. Configuration compatibility is a fixture, not
 //! an interpretation.
 //!
-//! What is reproduced verbatim, because Node is the oracle and
-//! `fixtures/config/config-cases.json` records it:
+//! What is reproduced verbatim from the Node implementation (the recorded
+//! `~`-expansion and host-classification cases live in
+//! `fixtures/config/config-cases.json`):
 //!
-//! - the 66-key schema with the same defaults, the same transforms (`~`
-//!   expansion, `publicUrl` trailing-slash stripping) and the same refusal
+//! - the 64-key schema with the same defaults, the same `~` expansion and the
+//!   same refusal
 //!   text, including zod's wording (`Expected string, received number`, `String
 //!   must contain at least 1 character(s)`, `Invalid enum value. Expected 'a' |
 //!   'b', received 'x'`, `Unrecognized key(s) in object: 'a'`, `Invalid input`,
@@ -27,10 +28,8 @@
 //! The one deliberate divergence: the parenthesised detail of `config file is
 //! not valid JSON: <path> (<detail>)` is the JSON engine's own text, and it
 //! differs (`serde_json` says `expected value at line 1 column 1` where V8 says
-//! `Expected property name or '}' in JSON at position 1`). The fixture records
-//! the Node text for evidence, marks it as engine detail, and the lane asserts
-//! the prefix and a non-empty detail. Same class as the store port's raw-OS
-//! text.
+//! `Expected property name or '}' in JSON at position 1`). Same class as the
+//! store port's raw-OS text.
 //!
 //! Date arithmetic, `Intl` and `statSync` have no counterpart here: `dataDir`
 //! is checked with `std::fs::metadata` (a stat error reads as "nothing to
@@ -54,7 +53,7 @@ pub struct SecretEnv {
 }
 
 /// Every one of these names can override the file.
-pub const SECRET_ENV: [SecretEnv; 7] = [
+pub const SECRET_ENV: [SecretEnv; 6] = [
     SecretEnv {
         key: "embeddingApiKey",
         name: "MEMORY_EMBEDDING_API_KEY",
@@ -70,10 +69,6 @@ pub const SECRET_ENV: [SecretEnv; 7] = [
     SecretEnv {
         key: "telegramBotToken",
         name: "MEMORY_TELEGRAM_BOT_TOKEN",
-    },
-    SecretEnv {
-        key: "tokenStorePath",
-        name: "MEMORY_TOKEN_STORE",
     },
     SecretEnv {
         key: "databaseUrl",

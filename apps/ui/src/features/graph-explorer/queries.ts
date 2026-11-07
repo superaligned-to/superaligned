@@ -1,23 +1,12 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { isCancelledError, queryOptions } from "@tanstack/react-query";
-import { Effect, Either } from "effect";
-import type { ApiError, GraphApi, GraphPayload, JournalQuery, RecallJournalSlice } from "./api.ts";
-import { ApiAborted } from "./api.ts";
+import { ApiAborted } from "../../api/errors.ts";
+import { runQuery } from "../../api/run-query.ts";
+import type { GraphApi, GraphPayload, JournalQuery, RecallJournalSlice } from "./api.ts";
 
 const GRAPH_CACHE_MS = 5 * 60 * 1000;
 
 const JOURNAL_CACHE_MS = 30 * 1000;
-
-function runQuery<A>(effect: Effect.Effect<A, ApiError>, signal: AbortSignal): Promise<A> {
-  return Effect.runPromise(Effect.either(effect), { signal }).then((result) => {
-    // Throw only expected tagged failures; defects remain rejected FiberFailures.
-    if (Either.isLeft(result)) {
-      throw result.left;
-    }
-
-    return result.right;
-  });
-}
 
 export function graphQueryOptions(api: GraphApi, namespace?: string) {
   return queryOptions({

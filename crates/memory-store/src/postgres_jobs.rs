@@ -46,12 +46,10 @@ impl PgJobs {
         }
     }
 
-    // The legacy advisory-lock prefix and trigger identifiers are PostgreSQL
-    // coordination/schema names; retain them for existing installations.
     pub(crate) async fn ensure(&self) -> Result<(), StoreError> {
         self.ready.get_or_try_init(|| detached(self.backend.transaction_result(|| async {
             let c = self.backend.active_client()?;
-            let key = format!("nevermem:jobs:{}", self.backend.schema());
+            let key = format!("memory:jobs:{}", self.backend.schema());
             c.query(crate::schema::ADVISORY_XACT_LOCK, &[&key]).await.map_err(store_error)?;
             c.batch_execute("create table if not exists janitor_jobs (
                 id text primary key, namespace text not null, kind text not null, key text not null,
@@ -65,7 +63,11 @@ impl PgJobs {
                 create index if not exists memories_supersession_bucket on memories(namespace,(lower(btrim(frontmatter->>'entityRef'))),(frontmatter->'structuredAttributes'));
 "
             ).await.map_err(store_error)?;
-            c.batch_execute(r#"create or replace function nevermem_enqueue_dirty() returns trigger language plpgsql as $$
+            // Schemas created before the rename carry the trigger and function under
+            // the project's former name; replace them so only one trigger enqueues.
+            c.batch_execute("drop trigger if exists nevermem_dirty on memories;
+                drop function if exists nevermem_enqueue_dirty();").await.map_err(store_error)?;
+            c.batch_execute(r#"create or replace function memory_enqueue_dirty() returns trigger language plpgsql as $$
                 declare m memories%rowtype; names text[]; name text; payload jsonb; stamp bigint;
                 begin
                     if TG_OP='UPDATE' and NEW.namespace=OLD.namespace and NEW.content=OLD.content and
@@ -117,9 +119,9 @@ impl PgJobs {
                     end loop;
                     if TG_OP='DELETE' then return OLD; else return NEW; end if;
                 end $$;
-                drop trigger if exists nevermem_dirty on memories;
-                create trigger nevermem_dirty after insert or update or delete on memories
-                    for each row execute function nevermem_enqueue_dirty()"#).await.map_err(store_error)?;
+                drop trigger if exists memory_dirty on memories;
+                create trigger memory_dirty after insert or update or delete on memories
+                    for each row execute function memory_enqueue_dirty()"#).await.map_err(store_error)?;
             Ok(())
         }))).await?;
         Ok(())
@@ -318,7 +320,7 @@ mod tests {
         };
         let schema = format!("test_jobs_{}", uuid::Uuid::new_v4().simple());
         let store = crate::postgres::open_postgres_storage(crate::postgres::PostgresOptions {
-            url,
+            url: url.clone(),
             schema: Some(schema.clone()),
             cache: None,
         })
@@ -444,12 +446,9 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"))
             .get(0);
         assert_eq!(version, 3);
-        conn.client()
-            .batch_execute(&format!("drop schema {schema} cascade"))
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
         drop(conn);
         store.close().await.unwrap_or_else(|e| panic!("{e}"));
+        crate::tests_support::drop_schema(&url, &schema).await;
     }
 
     use crate::jobs::AnyJobQueue;

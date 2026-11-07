@@ -1,24 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createRouter, RouterProvider } from "@tanstack/react-router";
+import { RouterProvider } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { Component, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { routeTree } from "./routeTree.gen.ts";
+import { createAppRouter } from "./router.ts";
 import "@fontsource-variable/geist";
 import "./controls/styles.css";
+import "./charts/charts.css";
+import "./shell/layout.css";
 import "./index.css";
 
 const queryClient = new QueryClient();
 
 document.documentElement.dataset.theme = "dark";
 
-const router = createRouter({ routeTree });
-
-declare module "@tanstack/react-router" {
-  interface Register {
-    router: typeof router;
-  }
-}
+const router = createAppRouter();
 
 class AppBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   override state: { error: Error | null } = { error: null };

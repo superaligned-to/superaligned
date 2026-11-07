@@ -112,8 +112,8 @@ fn filters_of(url: &ParsedUrl) -> String {
         .join("&")
 }
 
-pub fn list_response<T: Clone>(
-    call: &Call<'_>,
+pub fn list_response<T: Clone, P>(
+    call: &Call<'_, P>,
     items: &[T],
     key: impl Fn(&T) -> String,
     descending: bool,
