@@ -49,6 +49,7 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
         None => None,
     };
     let mut cfg = cfg.clone();
+    let started = std::time::Instant::now();
     let pg = match opts.embedded_home.as_deref() {
         Some(home) => match resolve(&mut cfg, home).await {
             Ok(r) => r,
@@ -56,6 +57,18 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
         },
         None => None,
     };
+    if pg.is_some() {
+        memory_server::log::info(
+            "startup phase",
+            &[
+                ("phase", JsonValue::String("embedded cluster".to_owned())),
+                (
+                    "ms",
+                    JsonValue::Number((started.elapsed().as_secs_f64() * 1000.0).round()),
+                ),
+            ],
+        );
+    }
     let backups = opts
         .config_path
         .clone()

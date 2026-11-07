@@ -240,16 +240,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             )
             .await?;
         laps.lap("projection");
-        let vectors = arm_one(
-            &self.data_dir,
-            self.embeddings.as_deref(),
-            context.write_namespace,
-            Some(context.read_namespaces),
-            &prompt,
-            seed_width(limit, settings.budget_tokens as i64),
-            semantic_deadline,
-        )
-        .await;
+        let vectors = if self.embeddings.is_some() && self.is_warming() {
+            HashMap::from([(prompt.clone(), Err(super::warm::WARMING.to_owned()))])
+        } else {
+            arm_one(
+                &self.data_dir,
+                self.embeddings.as_deref(),
+                context.write_namespace,
+                Some(context.read_namespaces),
+                &prompt,
+                seed_width(limit, settings.budget_tokens as i64),
+                semantic_deadline,
+            )
+            .await
+        };
         laps.lap("vectors");
         let now_ms = (self.clock.wall_ms)();
         let (result, seeded) = {

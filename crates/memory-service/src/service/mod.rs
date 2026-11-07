@@ -18,6 +18,7 @@ mod scoped;
 mod settings;
 mod transfer;
 mod vectors;
+mod warm;
 mod write;
 
 use std::path::PathBuf;
@@ -170,6 +171,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) rerank: Option<(RerankCfg, Recent)>,
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) recorder: recorder::Recorder,
+    pub(crate) warming: std::sync::atomic::AtomicBool,
 }
 
 pub fn require_text(field: &str, val: &JsonValue) -> Result<(), Fault> {
@@ -242,6 +244,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             rerank: deps.rerank.map(|c| (c, Recent::default())),
             projections: Arc::default(),
             recorder,
+            warming: std::sync::atomic::AtomicBool::new(false),
         })
     }
 

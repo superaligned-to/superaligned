@@ -612,3 +612,37 @@ async fn outer_semantic_deadline_bounds_custom_providers_that_ignore_timeout_opt
     assert_lexical_graph(&out);
     assert_eq!(embeddings.calls.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn a_cold_service_answers_lexical_graph_until_warmed_then_semantic() {
+    let provider = Provider::start().await;
+    let dir = temp_dir("memory-semantic-warm-");
+    let storage = Arc::new(FsStorage::new(dir.path()));
+    let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
+    seed(storage.as_ref(), dir.path()).await;
+    svc.begin_warm();
+    let before = provider.calls.load(Ordering::SeqCst);
+    let cold = svc
+        .recall(&access(), &request("quartz gateway", None))
+        .await
+        .expect("cold recall succeeds");
+    assert_lexical_graph(&cold);
+    assert_eq!(
+        provider.calls.load(Ordering::SeqCst),
+        before,
+        "a cold service does not embed the query"
+    );
+    let laps = svc.warm(&["team".to_owned()]).await;
+    assert_eq!(
+        laps.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+        ["projection", "vectors"]
+    );
+    assert!(!svc.is_warming());
+    let warm = svc
+        .recall(&access(), &request("quartz gateway", None))
+        .await
+        .expect("warm recall succeeds");
+    assert!(!warm.result.degraded, "{:?}", warm.result.degraded_reason);
+    let trace = warm.result.trace.as_ref().expect("requested recall trace");
+    assert!(trace.vector.iter().any(|hit| hit.id == SEMANTIC));
+}

@@ -44,6 +44,19 @@ const WORKER_STACK: usize = 64 * 1024 * 1024;
 
 const RECORD_DRAIN: Duration = Duration::from_secs(4);
 
+/// Logs one boot step's duration and starts the next step's clock.
+fn phase(name: &str, at: &mut std::time::Instant) {
+    let ms = at.elapsed().as_secs_f64() * 1000.0;
+    log::info(
+        "startup phase",
+        &[
+            ("phase", JsonValue::String(name.to_owned())),
+            ("ms", JsonValue::Number((ms * 10.0).round() / 10.0)),
+        ],
+    );
+    *at = std::time::Instant::now();
+}
+
 #[derive(Clone, Default)]
 pub struct BootOpts {
     pub container: bool,
@@ -269,6 +282,7 @@ pub async fn boot_with<E: Edition>(
     let edition = Arc::new(edition);
     memory_service::tls::install_crypto_provider();
     let dir = PathBuf::from(&cfg.data_dir);
+    let mut at = std::time::Instant::now();
     match cfg.storage_driver {
         StorageDriver::PostgresEmbedded => Err(BootError(
             "postgres-embedded storage must be resolved to its socket DSN before boot".into(),
@@ -312,10 +326,13 @@ pub async fn boot_with<E: Edition>(
             })
             .await
             .map_err(fail)?;
+            phase("store open", &mut at);
             let vectors = ensure_vector_schema(&store).await.map_err(fail)?;
+            phase("vector schema", &mut at);
             import_pg_sidecars(&store.state(), &vectors)
                 .await
                 .map_err(fail)?;
+            phase("sidecar import", &mut at);
             let binding = bind_state_store(
                 &dir,
                 AnyStateStore::Postgres(store.state()),
@@ -334,6 +351,7 @@ pub async fn boot_with<E: Edition>(
         StorageDriver::Sqlite => {
             let file = sqlite_file(cfg.database_url.as_deref(), &dir).map_err(fail)?;
             let store = open_sqlite(&file).map_err(fail)?;
+            phase("store open", &mut at);
             let binding = bind_state_store(
                 &dir,
                 AnyStateStore::Sqlite(store.state()),
@@ -378,7 +396,9 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     edition: Arc<E>,
 ) -> Result<Booted, BootError> {
     let env = opts.env.clone().unwrap_or_else(process_env);
+    let mut at = std::time::Instant::now();
     let store = open_settings(&cfg).await.map_err(fail)?;
+    phase("settings", &mut at);
     let entries = store.read().clone();
     let read_namespaces = edition.namespaces(&entries);
     assert_namespace_dirs_stable(&read_namespaces).map_err(fail)?;
@@ -408,6 +428,8 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     deps.decision = Some(decision);
     deps.rerank = RerankCfg::from_env(&env).map_err(fail)?;
     let svc = Arc::new(MemoryService::open(deps).await.map_err(fail)?);
+    svc.begin_warm();
+    phase("service", &mut at);
 
     let usage = open_token_usage(&dir_of(&cfg)).await.map_err(fail)?;
 
@@ -432,6 +454,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
         ))
     })?;
     let aclp_addr = aclp_listener.local_addr().map_err(fail)?;
+    phase("listen", &mut at);
     let backend = ServiceBackend {
         svc: Arc::clone(&svc),
         cfg: cfg.clone(),
@@ -444,6 +467,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     };
     let aclp_backend: Arc<dyn Backend> = Arc::new(backend.clone());
     let aclp_namespaces = read_namespaces.clone();
+    let warm_namespaces = read_namespaces.clone();
     let stats_namespaces = (!opts.quiet).then(|| read_namespaces.clone());
     let (gate, backend) = edition.serve(Engine {
         backend,
@@ -508,6 +532,22 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
             rx.clone(),
         ));
         tasks.push(spawn_idle_flush(Arc::clone(&svc), rx));
+    }
+    {
+        let svc = Arc::clone(&svc);
+        tokio::spawn(async move {
+            let mut started = std::time::Instant::now();
+            for (name, ms) in svc.warm(&warm_namespaces).await {
+                log::info(
+                    "startup phase",
+                    &[
+                        ("phase", JsonValue::String(format!("warm {name}"))),
+                        ("ms", JsonValue::Number(ms.round())),
+                    ],
+                );
+            }
+            phase("warm", &mut started);
+        });
     }
     let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> = Box::new(move || {
         tokio::spawn(async move {
