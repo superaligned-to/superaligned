@@ -371,16 +371,24 @@ async fn an_unpinned_install_with_data_keeps_its_files_and_a_fresh_one_needs_pos
 #[tokio::test]
 async fn postgres_status_reports_a_missing_install() {
     let ws = workspace();
-    let st = ws.run(&["postgres", "status"]).await;
-    assert_eq!(st.exit_code, 0);
+    let cfg = ws.cfg();
+    let st = ws.run(&["postgres", "status", "--config", &cfg]).await;
+    assert_eq!(st.exit_code, 0, "{st:?}");
+    assert!(
+        joined(&st.out).contains(&format!(
+            "cluster directory: {}",
+            ws.dir.path().join("data/postgres").display()
+        )),
+        "{st:?}"
+    );
     assert!(
         joined(&st.out).contains("memory postgres install"),
         "{st:?}"
     );
-    let bad = ws.run(&["postgres"]).await;
+    let bad = ws.run(&["postgres", "--config", &cfg]).await;
     assert_eq!(bad.exit_code, 1);
     assert!(joined(&bad.err).contains("install|status|upgrade"));
-    let up = ws.run(&["postgres", "upgrade"]).await;
+    let up = ws.run(&["postgres", "upgrade", "--config", &cfg]).await;
     assert_eq!(up.exit_code, 1);
     assert!(joined(&up.err).contains("not installed"), "{up:?}");
 }

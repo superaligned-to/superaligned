@@ -52,14 +52,20 @@ pub async fn run_install(l: &Layout) -> Result<Vec<String>, String> {
 }
 
 async fn status(l: &Layout) -> Vec<String> {
+    let mut out = vec![format!("cluster directory: {}", l.cluster.display())];
     let inst = match read_install(l) {
         Ok(Some(i)) => i,
-        Ok(None) => return vec!["not installed; run `memory postgres install`".to_owned()],
-        Err(e) => return vec![e],
+        Ok(None) => {
+            out.push("not installed; run `memory postgres install`".to_owned());
+            return out;
+        }
+        Err(e) => {
+            out.push(e);
+            return out;
+        }
     };
     let dist = l.dist(&inst.pg, &inst.target);
-    let mut out = vec![
-        format!("cluster directory: {}", l.cluster.display()),
+    out.extend([
         format!(
             "binaries: PostgreSQL {} ({}) in {}",
             inst.pg,
@@ -70,7 +76,7 @@ async fn status(l: &Layout) -> Vec<String> {
             "binaries present: {}",
             if dist::installed(&dist) { "yes" } else { "no" }
         ),
-    ];
+    ]);
     let data = l.data_version();
     out.push(format!(
         "cluster: {}",
