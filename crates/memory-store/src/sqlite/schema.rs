@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
 
 use crate::port::StoreError;
 
-pub(crate) const VERSION: i64 = 1;
+pub(crate) const VERSION: i64 = 2;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -57,6 +57,7 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<String, StoreError> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch(DDL)?;
+    tx.execute_batch(super::graph::DDL)?;
     let existing: Option<(i64, String)> = tx
         .query_row(
             "select version, identity from schema_version where singleton = 1",
@@ -68,7 +69,16 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<String, StoreError> {
         Some((version, _)) if version > VERSION => {
             return Err(StoreError::message(unsupported_version_message(version)));
         }
-        Some((_, identity)) => identity,
+        Some((version, identity)) => {
+            if version < VERSION {
+                super::graph::backfill(&tx)?;
+                tx.execute(
+                    "update schema_version set version = ?1 where singleton = 1",
+                    [VERSION],
+                )?;
+            }
+            identity
+        }
         None => {
             let identity = uuid::Uuid::new_v4().to_string();
             tx.execute(

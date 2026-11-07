@@ -403,10 +403,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
             if self.graph {
                 let read = std::slice::from_ref(ns);
-                let snap = snapshot(&*self.storage, read).await?;
+                let facts = match self.storage.graph_facts(read).await? {
+                    Some(facts) => facts,
+                    None => self
+                        .storage
+                        .read_all_memories(Some(ns))
+                        .await?
+                        .iter()
+                        .filter_map(memory_core::graph::build::graph_facts)
+                        .collect(),
+                };
                 let aliases = read_alias_table_for_namespaces(&self.data_dir, read).await?;
-                let mut store = GraphStore::new(&snap, Some(aliases));
-                let view = store.view(read);
+                let view = memory_core::graph::store::facts_view(
+                    &memory_core::graph::store::live_facts(&facts, read),
+                    Some(&aliases),
+                );
                 let count = view
                     .adjacency
                     .values()

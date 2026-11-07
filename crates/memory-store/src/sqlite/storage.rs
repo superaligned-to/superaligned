@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use rusqlite::{OptionalExtension as _, Row, Transaction};
 
+use memory_core::graph::build::GraphFacts;
 use memory_core::js_json::JsonValue;
 use memory_core::js_text::js_trim;
 use memory_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
@@ -69,7 +70,7 @@ fn frontmatter_json(fm: &MemoryFrontmatter) -> String {
     .to_json_string()
 }
 
-fn frontmatter_from_json(text: &str) -> Result<MemoryFrontmatter, StoreError> {
+pub(super) fn frontmatter_from_json(text: &str) -> Result<MemoryFrontmatter, StoreError> {
     match JsonValue::from_json_str(text).map_err(|err| StoreError::message(err.to_string()))? {
         JsonValue::Object(entries) => Ok(MemoryFrontmatter::from_entries(entries)),
         _ => Err(StoreError::message(
@@ -230,6 +231,9 @@ impl StorageLike for SqliteStorage {
                 }
                 let after = select_for(tx, &id)?.map(metric_file).transpose()?;
                 stats_delta(tx, before.as_ref(), after.as_ref())?;
+                if let Some(after) = &after {
+                    super::graph::put(tx, after)?;
+                }
                 Ok(((), Some(MEMORY)))
             })
             .await?;
@@ -285,6 +289,28 @@ impl StorageLike for SqliteStorage {
         rows.into_iter().map(|r| self.file(r)).collect()
     }
 
+    async fn graph_facts(
+        &self,
+        namespaces: &[String],
+    ) -> Result<Option<Vec<GraphFacts>>, StoreError> {
+        let namespaces = namespaces.to_vec();
+        self.db
+            .call(move |conn| super::graph::read(conn, "namespace", &namespaces))
+            .await
+            .map(Some)
+    }
+
+    async fn graph_facts_by_ids(
+        &self,
+        ids: &[String],
+    ) -> Result<Option<Vec<GraphFacts>>, StoreError> {
+        let ids = ids.to_vec();
+        self.db
+            .call(move |conn| super::graph::read(conn, "id", &ids))
+            .await
+            .map(Some)
+    }
+
     async fn update_memory(
         &self,
         id: &str,
@@ -337,6 +363,7 @@ impl StorageLike for SqliteStorage {
                     content: row.content,
                 };
                 stats_delta(tx, Some(&before), Some(&file))?;
+                super::graph::put(tx, &file)?;
                 Ok((Some(file), Some(MEMORY)))
             })
             .await
@@ -419,6 +446,7 @@ impl StorageLike for SqliteStorage {
                 };
                 stats_delta(tx, Some(&cur), None)?;
                 stats_delta(tx, None, Some(&file))?;
+                super::graph::put(tx, &file)?;
                 Ok((Some(file), Some(MEMORY)))
             })
             .await

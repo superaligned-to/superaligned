@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use memory_core::entity_alias::AliasTable;
-use memory_core::graph::store::GraphStore;
+use memory_core::graph::build::{GraphFacts, graph_facts};
+use memory_core::graph::store::{facts_view, live_facts, source_facts};
 use memory_core::graph::traverse::GraphView;
 use memory_core::js_json::JsonValue;
 use memory_core::namespaces::{namespace_set, namespace_set_key};
@@ -29,6 +30,7 @@ pub struct Projection {
     pub versions: Option<HashMap<String, String>>,
     pub aliases: AliasTable,
     pub bm25: Arc<Bm25Index>,
+    pub facts: Vec<GraphFacts>,
     pub graph: Option<GraphView>,
 }
 
@@ -68,9 +70,9 @@ impl Projections {
             return Ok(p.clone());
         }
         let prev = held.sets.remove(&key).map(|(_, p)| p);
-        let (snap, versions) = refreshed(storage, read, prev).await?;
-        let (snap, aliases, bm25, graph) =
-            tokio::task::spawn_blocking(move || build(snap, aliases, &set, graph))
+        let (snap, versions, facts) = refreshed(storage, read, prev, graph).await?;
+        let (snap, aliases, bm25, facts, graph) =
+            tokio::task::spawn_blocking(move || build(snap, aliases, facts, &set, graph))
                 .await
                 .map_err(|e| Fault::internal(e.to_string()))?;
         let p = Arc::new(Projection {
@@ -81,6 +83,7 @@ impl Projections {
             versions,
             aliases,
             bm25: Arc::new(bm25),
+            facts,
             graph,
         });
         if p.rev.is_none() {
@@ -148,21 +151,46 @@ fn namespace_of(file: &MemoryFile) -> &str {
         .unwrap_or_default()
 }
 
+type Refreshed = (MapSource, Option<HashMap<String, String>>, Vec<GraphFacts>);
+
+async fn full<S: StorageLike>(
+    storage: &S,
+    read: &[String],
+    graph: bool,
+    versions: Option<HashMap<String, String>>,
+) -> Result<Refreshed, Fault> {
+    let stored = async {
+        if graph {
+            storage.graph_facts(read).await
+        } else {
+            Ok(Some(Vec::new()))
+        }
+    };
+    let (snap, stored) = tokio::try_join!(snapshot(storage, read), stored)?;
+    let facts = stored.unwrap_or_else(|| source_facts(&snap, read));
+    Ok((snap, versions, facts))
+}
+
 async fn refreshed<S: StorageLike>(
     storage: &S,
     read: &[String],
     prev: Option<Arc<Projection>>,
-) -> Result<(MapSource, Option<HashMap<String, String>>), Fault> {
+    graph: bool,
+) -> Result<Refreshed, Fault> {
     let Some(scan) = storage.memory_versions(read).await? else {
-        return Ok((snapshot(storage, read).await?, None));
+        return full(storage, read, graph, None).await;
     };
     let now: HashMap<String, String> = scan.into_iter().collect();
     let base = prev.map(|p| match Arc::try_unwrap(p) {
-        Ok(p) => (p.snap, p.versions),
-        Err(shared) => (shared.snap.clone(), shared.versions.clone()),
+        Ok(p) => (p.snap, p.versions, p.facts),
+        Err(shared) => (
+            shared.snap.clone(),
+            shared.versions.clone(),
+            shared.facts.clone(),
+        ),
     });
-    let Some((old, Some(seen))) = base else {
-        return Ok((snapshot(storage, read).await?, Some(now)));
+    let Some((old, Some(seen), old_facts)) = base else {
+        return full(storage, read, graph, Some(now)).await;
     };
     let changed: Vec<String> = now
         .iter()
@@ -170,20 +198,23 @@ async fn refreshed<S: StorageLike>(
         .map(|(id, _)| id.clone())
         .collect();
     if changed.len() * 4 > now.len() {
-        return Ok((snapshot(storage, read).await?, Some(now)));
+        return full(storage, read, graph, Some(now)).await;
     }
     let fresh = storage.memories_by_ids(&changed).await?;
-    let kept = |f: &MemoryFile| {
-        f.frontmatter
-            .id()
-            .is_some_and(|id| now.get(id).is_some_and(|v| seen.get(id) == Some(v)))
-    };
-    let mut files: Vec<MemoryFile> = old.into_files().into_iter().filter(kept).collect();
-    files.extend(
-        fresh
-            .into_iter()
-            .filter(|f| read.iter().any(|ns| ns == namespace_of(f))),
-    );
+    let fresh_facts = if graph {
+        storage.graph_facts_by_ids(&changed).await?
+    } else {
+        Some(Vec::new())
+    }
+    .unwrap_or_else(|| fresh.iter().filter_map(graph_facts).collect());
+    let kept = |id: &str| now.get(id).is_some_and(|v| seen.get(id) == Some(v));
+    let in_read = |ns: &str| read.iter().any(|r| r == ns);
+    let mut files: Vec<MemoryFile> = old
+        .into_files()
+        .into_iter()
+        .filter(|f| f.frontmatter.id().is_some_and(kept))
+        .collect();
+    files.extend(fresh.into_iter().filter(|f| in_read(namespace_of(f))));
     files.sort_by(|a, b| {
         namespace_of(a)
             .cmp(namespace_of(b))
@@ -193,24 +224,35 @@ async fn refreshed<S: StorageLike>(
     for f in files {
         snap.push(f);
     }
-    Ok((snap, Some(now)))
+    let mut facts: Vec<GraphFacts> = old_facts.into_iter().filter(|f| kept(&f.id)).collect();
+    facts.extend(fresh_facts.into_iter().filter(|f| in_read(&f.namespace)));
+    Ok((snap, Some(now), facts))
 }
+
+type Built = (
+    MapSource,
+    AliasTable,
+    Bm25Index,
+    Vec<GraphFacts>,
+    Option<GraphView>,
+);
 
 fn build(
     snap: MapSource,
     aliases: AliasTable,
+    facts: Vec<GraphFacts>,
     set: &[String],
     graph: bool,
-) -> (MapSource, AliasTable, Bm25Index, Option<GraphView>) {
+) -> Built {
     let (bm25, view) = std::thread::scope(|s| {
         let h = s.spawn(|| bm25_of(&snap, set));
-        let view = graph.then(|| GraphStore::new(&snap, Some(aliases.clone())).view(set));
+        let view = graph.then(|| facts_view(&live_facts(&facts, set), Some(&aliases)));
         (
             h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
             view,
         )
     });
-    (snap, aliases, bm25, view)
+    (snap, aliases, bm25, facts, view)
 }
 
 #[cfg(test)]
@@ -361,12 +403,24 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let set = namespace_set(read);
-        let (_, _, bm25, graph) = build(full, aliases, &set, true);
+        let derived =
+            memory_core::graph::store::GraphStore::new(&full, Some(aliases.clone())).view(&set);
+        let stored = st
+            .graph_facts(read)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| source_facts(&full, read));
+        let by_id = |mut v: Vec<GraphFacts>| {
+            v.sort_by(|a, b| a.id.cmp(&b.id));
+            v
+        };
+        assert_eq!(by_id(p.facts.clone()), by_id(stored));
+        let (_, _, bm25, _, _) = build(full, aliases, Vec::new(), &set, false);
         assert_eq!(p.bm25.size(), bm25.size());
         for q in ["note svc", "rewritten", "brand new", "svc-3"] {
             assert_eq!(p.bm25.search(q, 100), bm25.search(q, 100), "{q}");
         }
-        assert_eq!(p.graph, graph);
+        assert_eq!(p.graph, Some(derived));
     }
 
     #[tokio::test]

@@ -1,19 +1,18 @@
 use std::collections::BTreeMap;
 
 use memory_core::access::AccessContext;
-use memory_core::graph::store::GraphStore;
+use memory_core::graph::store::{facts_as_of, facts_view};
 use memory_core::graph::types::{GraphEdge, NodeKind, edge_id, edge_weight};
 use memory_core::js_json::JsonValue;
+use memory_core::source::MemorySource as _;
 use memory_core::temporal::parse_as_of_timestamp;
+use memory_core::types::MemoryFile;
 use memory_store::port::StorageLike;
 
-use crate::entity_alias::read_alias_table_for_namespaces;
 use crate::fault::Fault;
 use crate::sha1::sha1_hex;
 
 use super::MemoryService;
-
-use super::vectors::snapshot;
 
 fn s(v: &str) -> JsonValue {
     JsonValue::String(v.to_owned())
@@ -41,23 +40,26 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 Some(parse_as_of_timestamp(Some(raw)).map_err(|e| Fault::range(e.message()))?)
             }
         };
-        let snap = snapshot(&*self.storage, read).await?;
-        let aliases = read_alias_table_for_namespaces(&self.data_dir, read).await?;
-        let view = {
-            let mut store = GraphStore::new(&snap, Some(aliases));
-            match as_of_ms {
-                None => store.view(read),
-                Some(ms) => store.view_as_of(read, ms),
+        let proj = self
+            .projections
+            .get(&*self.storage, &self.data_dir, read, true)
+            .await?;
+        let past;
+        let view = match as_of_ms {
+            None => proj
+                .graph
+                .as_ref()
+                .ok_or_else(|| Fault::internal("the projection has no graph"))?,
+            Some(ms) => {
+                past = facts_view(&facts_as_of(&proj.facts, read, ms), Some(&proj.aliases));
+                &past
             }
         };
-        drop(snap);
-        let mut corpus = Vec::new();
-        for ns in read {
-            corpus.extend(self.storage.read_all_memories(Some(ns)).await?);
-        }
-        let by_id: BTreeMap<&str, &memory_core::types::MemoryFile> = corpus
+        let parts: Vec<_> = read.iter().map(|ns| proj.snap.memories(ns)).collect();
+        let corpus: Vec<&MemoryFile> = parts.iter().flat_map(|p| p.iter()).collect();
+        let by_id: BTreeMap<&str, &MemoryFile> = corpus
             .iter()
-            .filter_map(|m| m.frontmatter.id().map(|id| (id, m)))
+            .filter_map(|m| m.frontmatter.id().map(|id| (id, *m)))
             .collect();
         let mut earliest: Option<&str> = None;
         for file in &corpus {

@@ -94,6 +94,8 @@ export function gateSteps(environment) {
         "--test",
         "contract_pg_round_trip",
         "--test",
+        "contract_stored_graph",
+        "--test",
         "service_vectors_by_driver",
       ],
       env: {

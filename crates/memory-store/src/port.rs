@@ -20,6 +20,7 @@ use std::fmt;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 
+use memory_core::graph::build::GraphFacts;
 use memory_core::js_json::JsonValue;
 use memory_core::types::{MemoryFile, MemoryWrite};
 
@@ -267,6 +268,25 @@ pub trait StorageLike: Send + Sync {
             }
             Ok(out)
         }
+    }
+
+    /// Each record's [`GraphFacts`] in `namespaces`, from the rows a database
+    /// store writes next to its records. `None` means the store keeps no such
+    /// rows and a caller derives the facts from the records it read.
+    fn graph_facts(
+        &self,
+        namespaces: &[String],
+    ) -> impl Future<Output = Result<Option<Vec<GraphFacts>>, StoreError>> + Send {
+        let _ = namespaces;
+        std::future::ready(Ok(None))
+    }
+
+    fn graph_facts_by_ids(
+        &self,
+        ids: &[String],
+    ) -> impl Future<Output = Result<Option<Vec<GraphFacts>>, StoreError>> + Send {
+        let _ = ids;
+        std::future::ready(Ok(None))
     }
 
     fn current_entity_counts(

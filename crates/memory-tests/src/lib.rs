@@ -8,6 +8,7 @@
 pub mod conformance;
 pub mod http_bridge;
 pub mod lifecycle;
+pub mod stored_graph;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

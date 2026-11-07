@@ -1,12 +1,13 @@
 //! Derives the graph from what memories already carry (ported from
 //! `apps/server/src/graph/build.ts`).
 //!
-//! Nothing new is persisted: every edge here is recomputed from frontmatter on
-//! rebuild, so the graph can never disagree with the records it describes.
+//! A record's own contribution is [`GraphFacts`], which database stores keep
+//! next to the record and rewrite in the same transaction. Every edge is then
+//! assembled from those facts, so the graph can never disagree with the
+//! records it describes.
 //!
-//! `supersedes` is derived rather than stored for exactly that reason. It is
-//! already on the record as `supersededBy`, and a second copy is a second
-//! thing to keep correct.
+//! `supersedes` comes from the record's own `supersededBy`; there is no second
+//! copy on the newer record to keep correct.
 
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap};
@@ -66,9 +67,86 @@ pub fn importance_of(file: &MemoryFile) -> f64 {
         .unwrap_or(0.4)
 }
 
+/// What one record contributes to the graph, read from its frontmatter alone.
+///
+/// This is the stored form: a database store keeps one of these next to each
+/// record, written in the same transaction, and [`assemble`] turns any set of
+/// them into the graph. Everything that depends on more than one record (link
+/// targets, thread order, entity kind and weight, aliases) is left to assembly,
+/// so a write never has to touch another record's row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphFacts {
+    pub id: String,
+    pub namespace: String,
+    pub created_ms: Option<f64>,
+    pub indexable: bool,
+    pub valid_at: Option<String>,
+    pub invalid_at: Option<String>,
+    pub importance: f64,
+    pub confidence: f64,
+    pub entity: Option<String>,
+    pub thread: Option<String>,
+    pub superseded_by: Option<String>,
+    pub links: Vec<(MemoryLinkKind, String)>,
+}
+
+fn trimmed(fm: &crate::types::MemoryFrontmatter, key: &str) -> Option<String> {
+    fm.get(key)
+        .and_then(crate::js_json::JsonValue::as_str)
+        .map(js_trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+}
+
+#[must_use]
+pub fn graph_facts(file: &MemoryFile) -> Option<GraphFacts> {
+    let fm = &file.frontmatter;
+    let interval = node_interval_of(fm);
+    Some(GraphFacts {
+        id: fm.id()?.to_owned(),
+        namespace: fm
+            .get("namespace")
+            .and_then(crate::js_json::JsonValue::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        created_ms: fm.created().and_then(crate::temporal::parse_instant),
+        indexable: crate::temporal::is_indexable(fm),
+        valid_at: interval.valid_at,
+        invalid_at: interval.invalid_at,
+        importance: importance_of(file),
+        confidence: fm
+            .get("confidence")
+            .and_then(crate::js_json::JsonValue::as_f64)
+            .unwrap_or(0.8),
+        entity: trimmed(fm, "entityRef"),
+        thread: trimmed(fm, "threadId"),
+        superseded_by: fm
+            .superseded_by()
+            .map(js_trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned),
+        links: memory_links(file),
+    })
+}
+
 #[must_use]
 pub fn build_graph<M: Borrow<MemoryFile>>(
     corpus: &[M],
+    resolve: Option<&dyn Fn(&str) -> String>,
+) -> BuiltGraph {
+    let facts: Vec<GraphFacts> = corpus
+        .iter()
+        .filter_map(|m| graph_facts(m.borrow()))
+        .collect();
+    assemble(&facts, resolve)
+}
+
+/// The graph a set of records' facts make. An entity node takes the namespace
+/// of the first record that names it, so `facts` come grouped by namespace in
+/// the order the view lists them; order inside a namespace does not matter.
+#[must_use]
+pub fn assemble<F: Borrow<GraphFacts>>(
+    facts: &[F],
     resolve: Option<&dyn Fn(&str) -> String>,
 ) -> BuiltGraph {
     let mut nodes: BTreeMap<String, GraphNode> = BTreeMap::new();
@@ -90,55 +168,33 @@ pub fn build_graph<M: Borrow<MemoryFile>>(
         }
     };
 
-    let mut namespace_of: BTreeMap<String, String> = BTreeMap::new();
-    for memory in corpus {
-        let memory = memory.borrow();
-        if let Some(id) = memory.frontmatter.id() {
-            namespace_of.insert(
-                id.to_owned(),
-                memory
-                    .frontmatter
-                    .get("namespace")
-                    .and_then(crate::js_json::JsonValue::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-            );
-        }
-    }
+    let namespace_of: HashMap<&str, &str> = facts
+        .iter()
+        .map(|f| {
+            let f = f.borrow();
+            (f.id.as_str(), f.namespace.as_str())
+        })
+        .collect();
     let known = |id: &str| namespace_of.contains_key(id);
     let mut entities: HashMap<&str, (String, Option<EntitySubtype>)> = HashMap::new();
 
-    for memory in corpus {
-        let memory = memory.borrow();
-        let fm = &memory.frontmatter;
-        let Some(id) = fm.id() else {
-            continue;
-        };
-        let namespace = fm
-            .get("namespace")
-            .and_then(crate::js_json::JsonValue::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let interval = node_interval_of(fm);
+    for f in facts {
+        let f = f.borrow();
+        let id = f.id.as_str();
         nodes.insert(
-            id.to_owned(),
+            f.id.clone(),
             GraphNode {
-                id: id.to_owned(),
+                id: f.id.clone(),
                 kind: NodeKind::Memory,
-                namespace: namespace.clone(),
-                valid_at: interval.valid_at,
-                invalid_at: interval.invalid_at,
-                importance: importance_of(memory),
+                namespace: f.namespace.clone(),
+                valid_at: f.valid_at.clone(),
+                invalid_at: f.invalid_at.clone(),
+                importance: f.importance,
                 subtype: None,
             },
         );
 
-        let entity_ref = fm
-            .get("entityRef")
-            .and_then(crate::js_json::JsonValue::as_str)
-            .map(js_trim)
-            .filter(|entity_ref| !entity_ref.is_empty());
-        if let Some(entity_ref) = entity_ref {
+        if let Some(entity_ref) = f.entity.as_deref() {
             let (entity, subtype) = entities
                 .entry(entity_ref)
                 .or_insert_with(|| {
@@ -161,7 +217,7 @@ pub fn build_graph<M: Borrow<MemoryFile>>(
                     GraphNode {
                         id: entity.clone(),
                         kind: NodeKind::Entity,
-                        namespace: namespace.clone(),
+                        namespace: f.namespace.clone(),
                         valid_at: None,
                         invalid_at: None,
                         importance: ENTITY_IMPORTANCE,
@@ -175,23 +231,20 @@ pub fn build_graph<M: Borrow<MemoryFile>>(
             add(GraphEdge::new(id, entity, EdgeKind::About));
         }
 
-        let confidence = fm
-            .get("confidence")
-            .and_then(crate::js_json::JsonValue::as_f64)
-            .unwrap_or(0.8);
-        for (link_kind, target_id) in memory_links(memory) {
+        for (link_kind, target_id) in &f.links {
             // A link to a record that is not in this corpus is a dangling
             // reference. Following it would either miss or, worse, cross a
             // namespace.
-            if !known(&target_id) {
+            if !known(target_id) {
                 continue;
             }
             // A cross-namespace link is walked only from where it was written.
             // The target cannot lead back across the namespace boundary.
-            let same_namespace = namespace_of.get(&target_id) == Some(&namespace);
+            let same_namespace =
+                namespace_of.get(target_id.as_str()) == Some(&f.namespace.as_str());
             let mut edge = GraphEdge::new(
                 id,
-                target_id,
+                target_id.clone(),
                 match link_kind {
                     MemoryLinkKind::Supports => EdgeKind::Supports,
                     MemoryLinkKind::Contradicts => EdgeKind::Contradicts,
@@ -199,16 +252,12 @@ pub fn build_graph<M: Borrow<MemoryFile>>(
                     MemoryLinkKind::Corrects => EdgeKind::Corrects,
                 },
             )
-            .confident(confidence);
-            edge.bidirectional = link_kind == MemoryLinkKind::Contradicts && same_namespace;
+            .confident(f.confidence);
+            edge.bidirectional = *link_kind == MemoryLinkKind::Contradicts && same_namespace;
             add(edge);
         }
 
-        let successor = fm
-            .superseded_by()
-            .map(js_trim)
-            .filter(|successor| !successor.is_empty());
-        if let Some(successor) = successor
+        if let Some(successor) = f.superseded_by.as_deref()
             && known(successor)
         {
             // Directed from the newer record to the one it replaced, so walking
@@ -229,12 +278,12 @@ pub fn build_graph<M: Borrow<MemoryFile>>(
         }
     }
 
-    for edge in thread_edges(corpus) {
+    for edge in thread_edges(facts) {
         add(edge);
     }
 
-    let mut edges: Vec<GraphEdge> = seen.into_values().collect();
-    edges.sort_by_key(edge_id);
+    // Keyed by `edge_id`, so the edges come out in id order.
+    let edges: Vec<GraphEdge> = seen.into_values().collect();
     let mut mentions: BTreeMap<&str, usize> = BTreeMap::new();
     for edge in edges.iter().filter(|edge| edge.kind == EdgeKind::About) {
         *mentions.entry(edge.to.as_str()).or_default() += 1;
@@ -256,65 +305,37 @@ pub fn build_graph<M: Borrow<MemoryFile>>(
 
 /// The `co_occurs` chain a thread produces.
 #[must_use]
-pub fn thread_edges<M: Borrow<MemoryFile>>(corpus: &[M]) -> Vec<GraphEdge> {
-    let mut by_thread: BTreeMap<String, Vec<&MemoryFile>> = BTreeMap::new();
-    for memory in corpus {
-        let memory = memory.borrow();
-        let thread = memory
-            .frontmatter
-            .get("threadId")
-            .and_then(crate::js_json::JsonValue::as_str)
-            .map(js_trim)
-            .filter(|thread| !thread.is_empty());
-        let (Some(thread), Some(namespace)) = (
-            thread,
-            memory
-                .frontmatter
-                .get("namespace")
-                .and_then(crate::js_json::JsonValue::as_str),
-        ) else {
-            continue;
-        };
-        // Include the namespace so threads never chain across namespaces.
-        by_thread
-            .entry(format!("{namespace}\u{0}{thread}"))
-            .or_default()
-            .push(memory);
+pub fn thread_edges<F: Borrow<GraphFacts>>(facts: &[F]) -> Vec<GraphEdge> {
+    let mut by_thread: BTreeMap<(&str, &str), Vec<&GraphFacts>> = BTreeMap::new();
+    for f in facts {
+        let f = f.borrow();
+        if let Some(thread) = f.thread.as_deref() {
+            // Keyed by namespace too, so threads never chain across namespaces.
+            by_thread
+                .entry((f.namespace.as_str(), thread))
+                .or_default()
+                .push(f);
+        }
     }
 
     let mut out: Vec<GraphEdge> = Vec::new();
-    for bucket in by_thread.values() {
-        let mut keyed: Vec<(f64, &MemoryFile)> = bucket
-            .iter()
-            .map(|m| {
-                let at = m
-                    .frontmatter
-                    .created()
-                    .and_then(crate::temporal::parse_instant)
-                    .unwrap_or(0.0);
-                (at, *m)
-            })
-            .collect();
-        keyed.sort_by(|(at, a), (bt, b)| {
+    for bucket in by_thread.values_mut() {
+        bucket.sort_by(|a, b| {
+            let (at, bt) = (a.created_ms.unwrap_or(0.0), b.created_ms.unwrap_or(0.0));
             if at != bt {
-                return at.partial_cmp(bt).unwrap_or(std::cmp::Ordering::Equal);
+                return at.partial_cmp(&bt).unwrap_or(std::cmp::Ordering::Equal);
             }
             // Equal timestamps are common inside one turn; id keeps the order
             // stable so a rebuild produces the same graph.
-            a.frontmatter.id().cmp(&b.frontmatter.id())
+            a.id.cmp(&b.id)
         });
-        let ordered: Vec<&MemoryFile> = keyed.into_iter().map(|(_, m)| m).collect();
-        for (index, memory) in ordered.iter().enumerate() {
+        for (index, f) in bucket.iter().enumerate() {
             for step in 1..=THREAD_NEIGHBOUR_SPAN {
-                let Some(next) = ordered.get(index + step) else {
+                let Some(next) = bucket.get(index + step) else {
                     break;
                 };
-                let (Some(from), Some(to)) = (memory.frontmatter.id(), next.frontmatter.id())
-                else {
-                    continue;
-                };
                 out.push(
-                    GraphEdge::new(from, to, EdgeKind::CoOccurs)
+                    GraphEdge::new(f.id.clone(), next.id.clone(), EdgeKind::CoOccurs)
                         // Adjacency in a thread is weaker evidence the further
                         // apart the two turns are, so a chain link two steps
                         // out is worth less than one.
@@ -348,6 +369,11 @@ mod tests {
             frontmatter,
             content: format!("content of {id}"),
         }
+    }
+
+    fn chain(corpus: &[MemoryFile]) -> Vec<GraphEdge> {
+        let facts: Vec<GraphFacts> = corpus.iter().filter_map(graph_facts).collect();
+        thread_edges(&facts)
     }
 
     fn kinds_between(edges: &[GraphEdge], a: &str, b: &str) -> Vec<EdgeKind> {
@@ -498,7 +524,7 @@ mod tests {
                 )
             })
             .collect();
-        let edges = thread_edges(&many);
+        let edges = chain(&many);
         let clique = many.len() * (many.len() - 1) / 2;
         assert!(
             edges.len() < clique,
@@ -534,7 +560,7 @@ mod tests {
                 )
             })
             .collect();
-        let edges = thread_edges(&many);
+        let edges = chain(&many);
         let (Some(adjacent), Some(two_apart)) = (
             edges
                 .iter()
@@ -550,7 +576,7 @@ mod tests {
 
     #[test]
     fn memories_in_different_threads_are_never_joined_by_co_occurrence() {
-        let edges = thread_edges(&[
+        let edges = chain(&[
             mem("a", &[("threadId", "s-1".into())]),
             mem("b", &[("threadId", "s-2".into())]),
         ]);
@@ -559,7 +585,7 @@ mod tests {
 
     #[test]
     fn a_memory_with_no_thread_id_joins_no_chain() {
-        assert!(thread_edges(&[mem("a", &[]), mem("b", &[])]).is_empty());
+        assert!(chain(&[mem("a", &[]), mem("b", &[])]).is_empty());
     }
 
     #[test]
@@ -721,7 +747,7 @@ mod tests {
 
     #[test]
     fn thread_edges_stay_inside_their_namespace() {
-        let edges = thread_edges(&[
+        let edges = chain(&[
             mem(
                 "p1",
                 &[("namespace", "alpha".into()), ("threadId", "t".into())],

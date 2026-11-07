@@ -1,5 +1,5 @@
 //! The SQLite backend: one file holding memories, state documents, append
-//! streams and vectors, in the PostgreSQL v3 shapes.
+//! streams, vectors and the stored graph, in the PostgreSQL v4 shapes.
 //!
 //! One `rusqlite::Connection` per open store behind a mutex, every call on the
 //! blocking pool. Each mutation is one `BEGIN IMMEDIATE` transaction that also
@@ -13,6 +13,7 @@
 //! windows count bytes for both representations. Numeric and NULL bodies are
 //! not serialized state and remain type errors.
 
+mod graph;
 mod schema;
 mod state;
 mod storage;

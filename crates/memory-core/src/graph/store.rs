@@ -1,9 +1,9 @@
 //! The derived graph for a namespace set (ported from
 //! `apps/server/src/graph/store.ts`).
 //!
-//! Nothing here is persisted. The graph is a projection of the corpus, and
-//! recomputing it costs one pass the corpus read already paid for, so a stored
-//! copy would only be a second thing that can go stale.
+//! A view is assembled from per-record [`GraphFacts`]: database stores keep
+//! them next to each record, and [`GraphStore`] derives them from a corpus
+//! already in memory.
 //!
 //! A namespace-set view is built over the union of its namespaces' corpora and
 //! keyed by the sorted set. Selection at build time ensures walks cannot reach
@@ -18,7 +18,7 @@ use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
 use crate::entity_alias::AliasTable;
-use crate::graph::build::build_graph;
+use crate::graph::build::{GraphFacts, assemble, graph_facts};
 use crate::graph::traverse::{GraphView, build_adjacency};
 use crate::namespaces::{namespace_set, namespace_set_key};
 use crate::source::MemorySource;
@@ -83,15 +83,66 @@ type Resolver = Box<dyn Fn(&str) -> String>;
 /// table folded in when it has one.
 #[must_use]
 pub fn build_view<M: Borrow<MemoryFile>>(corpus: &[M], aliases: Option<&AliasTable>) -> GraphView {
+    let facts: Vec<GraphFacts> = corpus
+        .iter()
+        .filter_map(|m| graph_facts(m.borrow()))
+        .collect();
+    facts_view(&facts, aliases)
+}
+
+/// The view stored facts build, as [`build_view`] builds it from the records.
+#[must_use]
+pub fn facts_view<F: Borrow<GraphFacts>>(facts: &[F], aliases: Option<&AliasTable>) -> GraphView {
     let resolve: Option<Resolver> = aliases.map(|table| {
         let table = table.clone();
         Box::new(move |reference: &str| table.resolve(reference)) as Resolver
     });
-    let built = build_graph(corpus, resolve.as_deref());
+    let built = assemble(facts, resolve.as_deref());
     GraphView {
         nodes: built.nodes,
         adjacency: build_adjacency(&built.edges),
     }
+}
+
+/// Every record's facts in a namespace set, derived from the records.
+#[must_use]
+pub fn source_facts(source: &dyn MemorySource, set: &[String]) -> Vec<GraphFacts> {
+    let mut out = Vec::new();
+    for ns in namespace_set(set) {
+        out.extend(source.memories(&ns).iter().filter_map(graph_facts));
+    }
+    out
+}
+
+/// The facts behind the live view of a namespace set: indexable records,
+/// grouped by namespace in set order, as [`live_corpus`] selects records.
+#[must_use]
+pub fn live_facts<'a>(facts: &'a [GraphFacts], key: &[String]) -> Vec<&'a GraphFacts> {
+    select(facts, key, |f| f.indexable)
+}
+
+/// The facts behind a past view, as [`corpus_as_of`] selects records.
+#[must_use]
+pub fn facts_as_of<'a>(
+    facts: &'a [GraphFacts],
+    key: &[String],
+    learned_by_ms: f64,
+) -> Vec<&'a GraphFacts> {
+    select(facts, key, |f| {
+        f.created_ms.is_some_and(|created| created <= learned_by_ms)
+    })
+}
+
+fn select<'a>(
+    facts: &'a [GraphFacts],
+    key: &[String],
+    keep: impl Fn(&GraphFacts) -> bool,
+) -> Vec<&'a GraphFacts> {
+    let mut out = Vec::new();
+    for ns in namespace_set(key) {
+        out.extend(facts.iter().filter(|f| f.namespace == ns && keep(f)));
+    }
+    out
 }
 
 /// A cached per-namespace-set view.

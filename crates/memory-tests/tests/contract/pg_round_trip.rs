@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use memory_core::graph::build::{GraphFacts, graph_facts};
 use memory_core::js_json::JsonValue;
 use memory_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
 use memory_store::cache::{
@@ -595,6 +596,8 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
         format!(
             "alter table {schema}.stream_entries alter column body type text using convert_from(body, 'UTF8')"
         ),
+        format!("drop table {schema}.graph_edges"),
+        format!("drop table {schema}.graph_nodes"),
         format!("alter table {schema}.schema_version drop column projection_revision"),
         format!("alter table {schema}.memories drop column version"),
         format!("update {schema}.schema_version set version = 1"),
@@ -656,6 +659,89 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
     cache.close().await;
     drop_schema(&admin, &schema).await;
     drop_schema(&admin, &other_schema).await;
+}
+
+async fn stored_and_derived(store: &PostgresStore) -> (Vec<GraphFacts>, Vec<GraphFacts>) {
+    let ns = ["team".to_owned()];
+    let sorted = |mut v: Vec<GraphFacts>| {
+        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v
+    };
+    let stored = ok(store.storage().graph_facts(&ns).await, "graph facts")
+        .unwrap_or_else(|| panic!("PostgreSQL keeps graph rows"));
+    let derived = ok(
+        store.storage().read_all_memories(Some("team")).await,
+        "read",
+    )
+    .iter()
+    .filter_map(graph_facts)
+    .collect();
+    (sorted(stored), sorted(derived))
+}
+
+/// A version-3 store gains its graph rows on open: written in committed
+/// batches, so a backfill cut short resumes on the next open, and a complete
+/// one is left alone.
+#[tokio::test]
+async fn opening_a_version_three_store_backfills_its_graph_and_resumes() {
+    let Some(url) = database_url() else {
+        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        return;
+    };
+    let schema = format!("test_{}", unique_suffix());
+    let admin = admin_client(&url).await;
+    ok(open(&url, &schema, None).await.close().await, "close fresh");
+    for statement in [
+        format!("drop table {schema}.graph_edges"),
+        format!("drop table {schema}.graph_nodes"),
+        format!("update {schema}.schema_version set version = 3"),
+        format!(
+            "insert into {schema}.memories(id, namespace, frontmatter, content) \
+             select 'g' || lpad(i::text, 4, '0'), 'team', jsonb_build_object( \
+               'id', 'g' || lpad(i::text, 4, '0'), 'namespace', 'team', 'category', 'fact', \
+               'created', '2026-03-01T00:00:00.000Z', 'updated', '2026-03-01T00:00:00.000Z', \
+               'source', 'test', 'entityRef', 'svc-' || (i / 20), 'threadId', 't' || (i / 4), \
+               'status', case when i % 50 = 0 then 'archived' else 'active' end, \
+               'supersededBy', case when i % 7 = 0 then 'g' || lpad((i + 1)::text, 4, '0') end, \
+               'links', case when i % 3 = 0 and i > 0 then jsonb_build_array(jsonb_build_object( \
+                 'kind', 'supports', 'targetId', 'g' || lpad((i - 1)::text, 4, '0'))) else '[]'::jsonb end), \
+               'content ' || i from generate_series(0, 1233) as i"
+        ),
+    ] {
+        admin
+            .execute(&statement, &[])
+            .await
+            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+    }
+
+    let store = open(&url, &schema, None).await;
+    let (stored, derived) = stored_and_derived(&store).await;
+    assert_eq!(stored.len(), 1234);
+    assert_eq!(stored, derived);
+    let version = admin
+        .query_one(&format!("select version from {schema}.schema_version"), &[])
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(version.get::<_, i32>(0), 4);
+    ok(store.close().await, "close backfilled");
+
+    admin
+        .execute(
+            &format!("delete from {schema}.graph_nodes where id >= 'g0600'"),
+            &[],
+        )
+        .await
+        .unwrap_or_else(|error| panic!("cut the backfill short: {error}"));
+    let store = open(&url, &schema, None).await;
+    let (stored, derived) = stored_and_derived(&store).await;
+    assert_eq!(stored, derived, "the resumed backfill fills the rest");
+    ok(store.close().await, "close resumed");
+
+    let store = open(&url, &schema, None).await;
+    let (again, _) = stored_and_derived(&store).await;
+    assert_eq!(again, stored, "a complete backfill is left alone");
+    ok(store.close().await, "close again");
+    drop_schema(&admin, &schema).await;
 }
 
 /// The Node suite's third test: a held workflow lock must not block unrelated

@@ -44,6 +44,14 @@ The OSS repository is currently private.
 
 ### Changed
 
+- PostgreSQL (schema version 4) and SQLite (schema version 2) store the graph:
+  `graph_nodes` holds one row per memory and `graph_edges` one row per declared
+  link, both written in the memory's own transaction and deleted with it.
+  Recall and `GET /v1/graph` assemble the graph from these rows rather than from
+  every record's frontmatter. Opening an older store backfills the rows (about
+  0.9 s for 26k memories on PostgreSQL, resumable if interrupted); an older
+  engine then refuses the upgraded schema. The filesystem driver keeps no rows
+  and derives the same facts from the records it already holds.
 - The HTTP API is reshaped in place under `/v1`; the old paths no longer
   answer (breaking). Ids go in the path, the namespace only in `?namespace=`
   (a body `namespace` is refused), reads are `GET`:

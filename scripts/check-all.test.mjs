@@ -65,6 +65,7 @@ test("the gate orders format and lint, types, builds, guards and all test lanes"
   assert.equal(portable.env.MEMORY_TEST_DATABASE_URL, environment.MEMORY_TEST_PORTABLE_DATABASE_URL);
   assert.equal(portable.env.MEMORY_TEST_PG_VECTOR_MODE, "portable");
   assert.ok(portable.command.includes("contract_pg_round_trip"));
+  assert.ok(portable.command.includes("contract_stored_graph"));
   assert.ok(portable.command.includes("service_vectors_by_driver"));
 });
 

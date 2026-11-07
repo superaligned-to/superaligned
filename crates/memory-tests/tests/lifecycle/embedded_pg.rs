@@ -176,6 +176,17 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
     let backend = open_backend(&cfg).await.unwrap_or_else(|e| panic!("{e}"));
     backend.close().await;
 
+    let store =
+        memory_store::postgres::open_postgres_storage(memory_store::postgres::PostgresOptions {
+            url: first.dsn.clone(),
+            schema: Some("stored_graph".to_owned()),
+            cache: None,
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    memory_tests::stored_graph::run(&store.storage(), 3, 60).await;
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+
     query(
         &first.dsn,
         "create table probe (id int primary key, note text)",

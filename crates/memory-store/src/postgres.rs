@@ -27,6 +27,7 @@
 //! state adapter is exposed only as [`PostgresStateStore`].
 
 mod encoding;
+mod graph;
 mod listing;
 mod locking;
 mod memory_stats;
@@ -48,6 +49,7 @@ use tokio_postgres::row::Row;
 use tokio_postgres::{Client, Config, NoTls};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
+use memory_core::graph::build::GraphFacts;
 use memory_core::js_json::JsonValue;
 use memory_core::js_text::js_trim;
 use memory_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
@@ -922,6 +924,9 @@ impl Backend {
             }
             let after = self.read_id(id).await?;
             self.stats_delta(before.as_ref(), after.as_ref()).await?;
+            if let Some(after) = &after {
+                self.graph_put(after).await?;
+            }
             self.mark_dirty(true);
             Ok(())
         })
@@ -980,6 +985,7 @@ impl Backend {
                 content,
             };
             self.stats_delta(Some(&before), Some(&after)).await?;
+            self.graph_put(&after).await?;
             self.mark_dirty(true);
             Ok(Some(after))
         })
@@ -1042,6 +1048,7 @@ impl Backend {
                 .await?;
             self.stats_delta(Some(&current), None).await?;
             self.stats_delta(None, Some(&after)).await?;
+            self.graph_put(&after).await?;
             self.mark_dirty(true);
             Ok(after)
         })
@@ -1183,6 +1190,7 @@ pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresS
         .execute(COMMIT, &[])
         .await
         .map_err(store_error)?;
+    graph::backfill(migration.client()).await?;
     migration.keep();
     drop(migration);
     let backend = Arc::new(Backend {
@@ -1331,6 +1339,20 @@ impl StorageLike for PostgresStorage {
 
     async fn list_page(&self, query: ListQuery<'_>) -> Result<Option<ListPage>, StoreError> {
         self.list_current(query).await
+    }
+
+    async fn graph_facts(
+        &self,
+        namespaces: &[String],
+    ) -> Result<Option<Vec<GraphFacts>>, StoreError> {
+        self.stored_graph("namespace", namespaces).await.map(Some)
+    }
+
+    async fn graph_facts_by_ids(
+        &self,
+        ids: &[String],
+    ) -> Result<Option<Vec<GraphFacts>>, StoreError> {
+        self.stored_graph("id", ids).await.map(Some)
     }
 
     async fn current_entity_counts(
