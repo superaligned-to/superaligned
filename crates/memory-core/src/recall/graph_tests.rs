@@ -281,7 +281,7 @@ fn an_archived_record_leaves_the_graph_and_the_read_path_backstops_a_stale_one()
     };
     assert!(ids(&before).contains(&"doomed".to_owned()));
 
-    // What an applied maintenance pass does to a record it retires, with
+    // What archiving does to a record, with
     // the graph deliberately left stale: the read-path filter is the
     // second line of defence.
     let mut archived = files.clone();
@@ -513,7 +513,7 @@ fn with_namespaces_unset_a_recall_behaves_exactly_as_a_single_namespace_one() {
 }
 
 #[test]
-fn the_profile_rides_ahead_of_the_memories_and_the_janitor_notice_does_not() {
+fn the_profile_rides_ahead_of_the_memories() {
     let source = source_of(&[mem("m", "the release train leaves on tuesday", "team", &[])]);
     let result = match run_full(
         &source,
@@ -567,24 +567,6 @@ fn an_alias_merge_reaches_the_entity_card_and_the_graph() {
         result.context.contains("single binary"),
         "the entity alias folds the two spellings onto the same entity"
     );
-}
-
-#[test]
-fn a_recall_after_a_run_that_changed_something_carries_a_notice_only_when_the_caller_has_one() {
-    // The notice is the service's read of the janitor ledger; the pipeline
-    // never carries one, which is what `JanitorNotice` being absent here
-    // asserts.
-    let source = source_of(&[mem(
-        "m1",
-        "the release train leaves on tuesday",
-        "team",
-        &[],
-    )]);
-    let result = match run(&source, &RecallRequest::new("release train", "team")) {
-        Ok(result) => result,
-        Err(error) => panic!("{error}"),
-    };
-    assert!(result.context.contains("release train"));
 }
 
 #[test]

@@ -114,19 +114,10 @@ pub(crate) fn validate_entries(
 
 /// The transforms zod applies after the checks, and the *shape* of the parsed
 /// value: a nested object comes back in the order its schema declares, not in
-/// the order the patch wrote it — `janitorSchedule` is always `enabled`,
-/// `cron`, `daysOfWeek`, `windowMinutes`, `namespaces`, `timeOfDay`, whatever
-/// order the caller used. The stored bytes depend on it.
+/// the order the patch wrote it. The stored bytes depend on it.
 fn normalize_store_only(key: &str, value: &JsonValue) -> JsonValue {
     fn entries_of(value: &JsonValue) -> &[(String, JsonValue)] {
         value.as_object().unwrap_or(&[])
-    }
-    fn text_of(entries: &[(String, JsonValue)], key: &str) -> Option<String> {
-        entries
-            .iter()
-            .find(|(entry_key, _)| entry_key == key)
-            .and_then(|(_, value)| value.as_str())
-            .map(|text| text.trim().to_owned())
     }
     fn number_or_bool(entries: &[(String, JsonValue)], key: &str) -> Option<JsonValue> {
         entries
@@ -165,32 +156,6 @@ fn normalize_store_only(key: &str, value: &JsonValue) -> JsonValue {
                     })
                     .collect(),
             )
-        }
-        "janitorSchedule" => {
-            let entries = entries_of(value);
-            let mut out: Vec<(String, JsonValue)> = Vec::new();
-            for key in [
-                "enabled",
-                "cron",
-                "daysOfWeek",
-                "windowMinutes",
-                "namespaces",
-                "timeOfDay",
-            ] {
-                match key {
-                    "cron" => {
-                        if let Some(text) = text_of(entries, key) {
-                            out.push((key.to_owned(), JsonValue::String(text)));
-                        }
-                    }
-                    _ => {
-                        if let Some(found) = number_or_bool(entries, key) {
-                            out.push((key.to_owned(), found));
-                        }
-                    }
-                }
-            }
-            JsonValue::Object(out)
         }
         "agentOverrides" => {
             let entries = entries_of(value);
@@ -245,33 +210,16 @@ mod tests {
     }
 
     #[test]
-    fn janitor_modes_and_finite_budgets_validate() {
-        for raw in [
-            r#"{"janitorMode":"off"}"#,
-            r#"{"janitorBudget":{"maxLlmCalls":25,"maxUsd":0.25}}"#,
-        ] {
-            assert!(parse_patch(&patch(raw)).is_ok());
-        }
-        for raw in [
-            r#"{"janitorMode":"apply"}"#,
-            r#"{"janitorBudget":{"maxLlmCalls":-1,"maxUsd":1}}"#,
-            r#"{"janitorBudget":{"maxLlmCalls":3}}"#,
-        ] {
-            assert!(parse_patch(&patch(raw)).is_err());
-        }
-    }
-
-    #[test]
     fn the_key_space_contains_only_generic_settings() {
-        assert_eq!(editable_keys().len(), 47);
+        assert_eq!(editable_keys().len(), 41);
         assert_eq!(SECRET_KEYS.len(), 6);
         assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
         assert_eq!(READ_ONLY_KEYS.len(), 28);
         assert_eq!(editable_keys()[0], "namespaces");
-        assert_eq!(editable_keys()[33], "embeddingApiKey");
-        assert_eq!(editable_keys()[34], "decisionApiKey");
-        assert_eq!(editable_keys()[35], "signalWords");
-        assert_eq!(editable_keys()[46], "agentOverrides");
+        assert_eq!(editable_keys()[30], "embeddingApiKey");
+        assert_eq!(editable_keys()[31], "decisionApiKey");
+        assert_eq!(editable_keys()[32], "signalWords");
+        assert_eq!(editable_keys()[40], "agentOverrides");
     }
 
     #[test]
@@ -294,12 +242,6 @@ mod tests {
     #[test]
     fn store_only_values_are_checked() {
         assert!(parse_patch(&patch(r#"{"judgeEnabled":"yes"}"#)).is_err());
-        assert!(
-            parse_patch(&patch(
-                r#"{"janitorSchedule":{"enabled":true,"timeOfDay":"25:00"}}"#
-            ))
-            .is_err()
-        );
         assert!(parse_patch(&patch(r#"{"recallJournalRetentionDays":"7"}"#)).is_err());
     }
 }

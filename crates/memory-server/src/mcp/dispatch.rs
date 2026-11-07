@@ -13,8 +13,8 @@ use super::tools::{
 };
 use super::{
     ChangesReq, CountReq, DiagnoseRecallReq, ErrKind, ImportReq, IngestHealthReq, IngestJournalReq,
-    ListReq, MaintainReq, McpBackend, McpError, McpResult, ObserveReq, RecallFeedbackReq,
-    RecallReq, Role, SearchReq, ServiceCode, WriteReq,
+    ListReq, McpBackend, McpError, McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role,
+    SearchReq, ServiceCode, WriteReq,
 };
 
 const INVALID_PARAMS: i64 = -32602;
@@ -451,16 +451,6 @@ async fn run_tool<B: McpBackend>(
                         entity_ref: a.s("entityRef"),
                         since: a.s("since"),
                         until: a.s("until"),
-                    },
-                )
-                .await
-        }
-        "system_maintain" => {
-            backend
-                .maintain(
-                    principal,
-                    &MaintainReq {
-                        apply: a.b("apply"),
                     },
                 )
                 .await

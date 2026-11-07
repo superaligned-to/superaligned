@@ -17,9 +17,6 @@ use super::schema::{
 /// `state/settings.json`, the resource the store is bound to.
 pub const SETTINGS_RESOURCE: &str = "settings.json";
 
-/// The audit trail's note about the optional systemd timer.
-pub const SYSTEMD_TIMER_NOTE: &str = "The systemd timer in deploy/ is optional; disable it while the in-process schedule is on, or the janitor runs twice a day.";
-
 #[must_use]
 pub fn settings_path(data_dir: &str) -> PathBuf {
     Path::new(data_dir).join("state").join("settings.json")
@@ -61,24 +58,6 @@ pub fn store_defaults() -> StoreEntries {
     put("judgeEnabled", JsonValue::Bool(true));
     put("correctionsEnabled", JsonValue::Bool(true));
     put("neverStorePatterns", JsonValue::Array(Vec::new()));
-    put(
-        "janitorSchedule",
-        JsonValue::Object(vec![
-            ("enabled".to_owned(), JsonValue::Bool(true)),
-            (
-                "timeOfDay".to_owned(),
-                JsonValue::String("03:00".to_owned()),
-            ),
-        ]),
-    );
-    put("janitorMode", JsonValue::String("auto".to_owned()));
-    put(
-        "janitorBudget",
-        JsonValue::Object(vec![
-            ("maxLlmCalls".to_owned(), JsonValue::Number(25.0)),
-            ("maxUsd".to_owned(), JsonValue::Number(1.0)),
-        ]),
-    );
     put("recallJournalRetentionDays", JsonValue::Number(7.0));
     put("agentSilenceHours", JsonValue::Number(24.0));
     put("auditRetentionDays", JsonValue::Number(90.0));
@@ -123,14 +102,6 @@ pub fn resolve(config: &Config, store: &StoreEntries) -> StoreEntries {
             None => out.push((key.clone(), value.clone())),
         }
     }
-    if !store.iter().any(|(k, _)| k == "janitorMode")
-        && store
-            .iter()
-            .any(|(k, v)| k == "maintenanceProposalOnly" && v.as_bool() == Some(true))
-        && let Some((_, mode)) = out.iter_mut().find(|(k, _)| k == "janitorMode")
-    {
-        *mode = JsonValue::String("propose".to_owned());
-    }
     out
 }
 
@@ -164,6 +135,12 @@ pub fn upgraded_store(raw: &JsonValue) -> JsonValue {
                     | "credentialIndex"
                     | "tokenLabels"
                     | "machineClients"
+                    | "janitorSchedule"
+                    | "janitorMode"
+                    | "janitorBudget"
+                    | "maintenanceProposalOnly"
+                    | "retentionArchiveDays"
+                    | "retentionProtectedCategories"
             )
         })
         .cloned()
@@ -188,15 +165,7 @@ pub fn upgraded_store(raw: &JsonValue) -> JsonValue {
             _ => {}
         }
     }
-    let mut kept = JsonValue::Object(personal);
-    if raw.get("janitorMode").is_none()
-        && raw
-            .get("maintenanceProposalOnly")
-            .and_then(JsonValue::as_bool)
-            == Some(true)
-    {
-        kept.object_insert("janitorMode", JsonValue::String("propose".to_owned()));
-    }
+    let kept = JsonValue::Object(personal);
     migrate_stored_settings(&kept).unwrap_or(kept)
 }
 
@@ -637,20 +606,7 @@ pub struct SettingsView {
     pub read_only: Vec<(String, JsonValue)>,
     pub secrets: Vec<(String, &'static str)>,
     pub narrative: Vec<String>,
-    /// The janitor's clock: the zone this process resolves, the next
-    /// fire after now with the ledger's last fired day taken into account, and
-    /// the upcoming runs when the schedule is a cron expression.
-    pub janitor_clock: JanitorClock,
     pub audit: Vec<JsonValue>,
-}
-
-/// `janitorClock` on the wire: `timeZone`, `nextRunAt` and, for a cron
-/// schedule, `upcomingRuns`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct JanitorClock {
-    pub time_zone: String,
-    pub next_run_at: Option<String>,
-    pub upcoming_runs: Option<Vec<String>>,
 }
 
 #[must_use]
@@ -701,48 +657,14 @@ pub async fn describe_settings(
         .iter()
         .map(|key| ((*key).to_owned(), secret_presence(key, &effective)))
         .collect();
-    let janitor_clock = janitor_clock_of(config, &effective).await;
     Ok(SettingsView {
         values,
         sources,
         read_only,
         secrets,
         narrative: narrative(&effective),
-        janitor_clock,
         audit: read_audit_tail(&config.data_dir, AUDIT_TAIL).await?,
     })
-}
-
-/// The clock Node renders from `Intl.DateTimeFormat().resolvedOptions()
-/// .timeZone`, `nextScheduledAt(schedule, Date.now(), await
-/// lastScheduledDay(...))` and — for a cron schedule — `nextCronRuns`.
-async fn janitor_clock_of(config: &Config, effective: &StoreEntries) -> JanitorClock {
-    use crate::janitor::schedule::{
-        cron_of, default_zone, enabled, last_scheduled_day, next_scheduled_at, schedule_of,
-    };
-    let zone = default_zone();
-    let schedule = schedule_of(&json_of_effective(effective)).clone();
-    let now_ms = now_epoch_ms();
-    // An unreadable ledger seeds as "unknown", the same as no run: the clock
-    // describes the next fire rather than failing the description view over it.
-    let data_dir = std::path::Path::new(&config.data_dir);
-    let last_day = last_scheduled_day(data_dir, zone).await.ok().flatten();
-    let next_run_at = next_scheduled_at(&schedule, now_ms, last_day.as_deref(), zone);
-    let upcoming_runs = match (enabled(&schedule), cron_of(&schedule)) {
-        (true, Some(cron)) => Some(crate::janitor_cron::next_cron_runs(cron, now_ms, 3, zone)),
-        _ => None,
-    };
-    JanitorClock {
-        time_zone: zone.name().to_owned(),
-        next_run_at,
-        upcoming_runs,
-    }
-}
-
-/// The effective store as one JSON object; the janitor clock reads the
-/// schedule out of it the way every other schedule consumer does.
-fn json_of_effective(effective: &StoreEntries) -> JsonValue {
-    JsonValue::Object(effective.clone())
 }
 
 /// `Date.now`.
@@ -858,7 +780,6 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
         dedup,
         journal,
         corrections,
-        janitor_narrative(effective),
     ]
 }
 
@@ -884,64 +805,6 @@ fn render_number(value: Option<&JsonValue>) -> String {
         Some(JsonValue::Number(number)) => JsonValue::Number(*number).to_json_string(),
         _ => "0".to_owned(),
     }
-}
-
-/// The janitor's clock as a sentence, with the timer note the UI shows beside
-/// the toggle.
-#[must_use]
-pub fn janitor_narrative(effective: &StoreEntries) -> String {
-    if effective_get(effective, "janitorMode").and_then(JsonValue::as_str) == Some("off") {
-        return "The janitor is off. Pending jobs stay queued.".to_owned();
-    }
-    let schedule = effective_get(effective, "janitorSchedule");
-    let field =
-        |name: &str| -> Option<JsonValue> { schedule.and_then(|value| value.get(name)).cloned() };
-    let enabled = matches!(field("enabled"), Some(JsonValue::Bool(true)));
-    let posture =
-        if effective_get(effective, "janitorMode").and_then(JsonValue::as_str) == Some("propose") {
-            "proposes its changes for review"
-        } else {
-            "applies its decisions on its own"
-        };
-    if !enabled {
-        return format!(
-            "The in-process janitor schedule is off; runs happen on demand, or from the optional systemd timer in deploy/, and each one {posture}."
-        );
-    }
-    if let Some(JsonValue::String(cron)) = field("cron") {
-        return format!(
-            "The janitor follows cron {cron} on the server clock and {posture}. {SYSTEMD_TIMER_NOTE}"
-        );
-    }
-    let days = field("daysOfWeek").and_then(|value| value.as_array().map(<[JsonValue]>::to_vec));
-    let cadence = match days {
-        None => "every day".to_owned(),
-        Some(days) => {
-            let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-            format!(
-                "on {}",
-                days.iter()
-                    .filter_map(|day| day.as_f64())
-                    .map(|day| names.get(day as usize).copied().unwrap_or_default())
-                    .collect::<Vec<&str>>()
-                    .join(", ")
-            )
-        }
-    };
-    let window = match field("windowMinutes") {
-        Some(JsonValue::Number(minutes)) => format!(
-            " It starts only within {} minutes of that time.",
-            render_number(Some(&JsonValue::Number(minutes)))
-        ),
-        _ => String::new(),
-    };
-    let time_of_day = match field("timeOfDay") {
-        Some(JsonValue::String(text)) => text,
-        _ => String::new(),
-    };
-    format!(
-        "The janitor runs in-process {cadence} at {time_of_day} local time and {posture}.{window} {SYSTEMD_TIMER_NOTE}"
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1350,6 +1213,24 @@ mod tests {
                 | "machineClients"
         )));
         assert!(parse_store(&patch(r#"{"unknownFutureSetting":1}"#)).is_err());
+    }
+
+    #[test]
+    fn a_settings_file_written_before_the_janitor_was_removed_still_loads() {
+        let legacy = patch(
+            r#"{
+            "modelFast": "preserved-fast-model",
+            "janitorSchedule": {"enabled": true, "timeOfDay": "03:00"},
+            "janitorMode": "apply",
+            "janitorBudget": {"maxJobs": 500},
+            "maintenanceProposalOnly": false,
+            "retentionArchiveDays": 365,
+            "retentionProtectedCategories": ["decision"]
+        }"#,
+        );
+        let store = parse_store(&legacy).unwrap_or_else(|error| panic!("{error}"));
+        let keys: Vec<&str> = store.iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, ["modelFast"]);
     }
     #[tokio::test]
     async fn concurrent_agent_override_updates_and_reset_preserve_other_identities() {

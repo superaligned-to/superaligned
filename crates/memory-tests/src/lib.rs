@@ -55,7 +55,7 @@ pub fn is_rust_projection_file(path: &str) -> bool {
 
     let parts: Vec<_> = path.split('/').collect();
     match parts.as_slice() {
-        ["state", "janitor", "jobs.json"] | ["stats", "feedback.json"] => true,
+        ["stats", "feedback.json"] => true,
         ["stats", namespace, "memories.json" | "ingest.json"] => encoded_namespace(namespace),
         ["stats", namespace, "ingest-hours", file] => {
             encoded_namespace(namespace)
@@ -343,7 +343,6 @@ mod projection_tests {
     #[test]
     fn projection_filter_preserves_user_data_in_stats_namespace() {
         for path in [
-            "state/janitor/jobs.json",
             "stats/feedback.json",
             "stats/bad~003anamespace/memories.json",
             "stats/main/ingest.json",
@@ -362,7 +361,6 @@ mod projection_tests {
             "stats/main/ingest-hours/01.json",
             "stats/bad:alice/memories.json",
             "stats/~bad/memories.json",
-            "state/janitor/proposals.json",
         ] {
             assert!(!is_rust_projection_file(path), "{path}");
         }

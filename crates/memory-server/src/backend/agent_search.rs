@@ -212,7 +212,6 @@ pub async fn search_page<S: StorageLike + 'static>(
         JsonValue::Array(access.read_namespaces.iter().map(|n| s(n)).collect()),
         s(access.write_namespace),
         JsonValue::Bool(access.capabilities.admin),
-        JsonValue::Bool(access.capabilities.maintain),
         req.text.clone(),
         opt(&filters.entity_ref),
         opt(&filters.category),

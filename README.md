@@ -28,7 +28,7 @@ memory serve
 
 ## Dashboard
 
-`memory-ui` is a separate, read-only dashboard over the HTTP API: overview, memories, activity and recalls, ingestion and the janitor, and the 3D graph. Writes and admin changes go through the CLI and MCP. Build it with Node.js 26.11.1 and pnpm 10.30.3, then start it next to a running server:
+`memory-ui` is a separate, read-only dashboard over the HTTP API: overview, memories, activity and recalls, ingestion, and the 3D graph. Writes and admin changes go through the CLI and MCP. Build it with Node.js 26.11.1 and pnpm 10.30.3, then start it next to a running server:
 
 ```bash
 pnpm install --frozen-lockfile

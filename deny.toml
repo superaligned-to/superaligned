@@ -65,12 +65,6 @@ wildcards = "deny"
 skip = [
   # The PostgreSQL client family pins its own older generations.
   { crate = "base64@0.22.1", reason = "postgres-protocol's internal encoding; the workspace's own use is base64 0.23" },
-  { crate = "rand@0.8.8", reason = "phf_generator 0.11 (cron's table macros) pins rand 0.8; postgres-protocol uses rand 0.10" },
-  { crate = "rand_core@0.6.4", reason = "follows rand 0.8" },
-  { crate = "phf@0.11.3", reason = "cron 0.17's table macros" },
-  { crate = "phf@0.12.1", reason = "chrono-tz 0.10's table macros" },
-  { crate = "phf_shared@0.11.3", reason = "follows phf 0.11" },
-  { crate = "phf_shared@0.12.1", reason = "follows phf 0.12" },
   { crate = "syn@2.0.119", reason = "proc-macro toolchain split: async-trait (via tokio-postgres) uses syn 3" },
   { crate = "const-oid@0.9.6", reason = "x509-cert 0.2 via tokio-postgres-rustls; digest 0.11 uses const-oid 0.10" },
   { crate = "fallible-iterator@0.2.0", reason = "postgres-protocol 0.6 pins 0.2; rusqlite 0.40 uses 0.3" },

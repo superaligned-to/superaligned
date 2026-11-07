@@ -3,8 +3,8 @@ use std::collections::{BTreeSet, HashMap};
 use memory_core::access::AccessContext;
 use memory_core::js_json::JsonValue;
 use memory_core::recall::{
-    JanitorNotice, RecallDeps, RecallRequest, RecallResult, Surface, assembly_kept, assembly_stage,
-    gated, seed_stage, seed_width,
+    RecallDeps, RecallRequest, RecallResult, Surface, assembly_kept, assembly_stage, gated,
+    seed_stage, seed_width,
 };
 use memory_core::recall_sections::estimate_tokens;
 use memory_core::source::{MapSource, MemorySource};
@@ -16,7 +16,6 @@ use memory_store::port::StorageLike;
 use crate::decide::rerank;
 use crate::decide::select::DecisionConfig;
 use crate::fault::Fault;
-use crate::janitor::ledger::read_ledger;
 use crate::recall_journal::{
     RecallInput, RecallParams, RecordedRerank, RecordedWalk, RerankProb, append_recall_entry,
     recall_entry,
@@ -28,8 +27,6 @@ use super::settings::Eff;
 
 use super::vectors::{ArmedSearch, arm_one};
 use super::{MemoryService, MsFn, require_text};
-
-const NOTICE_WINDOW_MS: f64 = 86_400_000.0;
 
 pub type Stages = Vec<(&'static str, f64)>;
 
@@ -86,7 +83,6 @@ impl RecallIn {
 #[derive(Clone, Debug)]
 pub struct RecallOut {
     pub result: RecallResult,
-    pub janitor: Option<JanitorNotice>,
     pub settings: ResolvedSettings,
     pub trace: bool,
     pub stages: Stages,
@@ -95,42 +91,8 @@ pub struct RecallOut {
 impl RecallOut {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
-        recall_json(
-            &self.result,
-            self.janitor.as_ref(),
-            &self.settings,
-            self.trace,
-        )
+        recall_json(&self.result, &self.settings, self.trace)
     }
-}
-
-async fn recent_janitor_notice(
-    data_dir: &std::path::Path,
-    namespace: &str,
-    now_ms: f64,
-) -> Option<JanitorNotice> {
-    let entries = read_ledger(data_dir, 20, None).await.ok()?;
-    for entry in entries {
-        if entry.namespace != namespace || !entry.applied {
-            continue;
-        }
-        if entry.governance_actions == 0 && entry.entity_merges == 0 {
-            continue;
-        }
-        let at = memory_core::temporal::parse_instant(&entry.at);
-        match at {
-            Some(at) if at.is_finite() && now_ms - at <= NOTICE_WINDOW_MS => {
-                return Some(JanitorNotice {
-                    at: entry.at,
-                    run_id: entry.run_id,
-                    archived: entry.governance_actions.max(0) as u64,
-                    entity_merges: entry.entity_merges.max(0) as u64,
-                });
-            }
-            _ => return None,
-        }
-    }
-    None
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
@@ -334,13 +296,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         if rerank.is_some() {
             laps.lap("rerank");
         }
-        let janitor = recent_janitor_notice(
-            &self.data_dir,
-            context.write_namespace,
-            (self.clock.wall_ms)(),
-        )
-        .await;
-        laps.lap("janitor");
         let accessed = iso_instant((self.clock.wall_ms)()).unwrap_or_default();
         let accessed_ids: Vec<_> = result
             .included_memories
@@ -415,7 +370,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         laps.lap("journal");
         Ok(RecallOut {
             result,
-            janitor,
             settings,
             trace: req.overrides.trace,
             stages: laps.stages,

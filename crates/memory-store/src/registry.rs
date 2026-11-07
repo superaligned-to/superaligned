@@ -20,12 +20,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::filesystem::FilesystemStateStore;
-use crate::jobs::{AnyJobQueue, LocalJobs};
 use crate::locator::{path_to_locator, resolve_path};
 use crate::port::{StateStore, StateStoreKind, StoreError, TailRead};
 use crate::postgres::PostgresStateStore;
 pub use crate::postgres::detached;
-use crate::postgres_jobs::PgJobs;
 use crate::sqlite::SqliteStateStore;
 use crate::vectors::AnyVectorStore;
 
@@ -170,7 +168,6 @@ struct Registry {
     bindings: Vec<(PathBuf, Arc<AnyStateStore>)>,
     filesystem: Vec<(PathBuf, Arc<AnyStateStore>)>,
     vectors: Vec<(PathBuf, Arc<AnyVectorStore>)>,
-    jobs: Vec<(PathBuf, Arc<AnyJobQueue>, Arc<AnyStateStore>)>,
 }
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(|| {
@@ -178,7 +175,6 @@ static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(|| {
         bindings: Vec::new(),
         filesystem: Vec::new(),
         vectors: Vec::new(),
-        jobs: Vec::new(),
     })
 });
 
@@ -301,26 +297,6 @@ pub fn state_resource(target: &Path) -> (Arc<AnyStateStore>, String) {
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     (store, key)
-}
-
-pub fn job_queue_at(data_dir: &Path) -> Arc<AnyJobQueue> {
-    let path = data_dir.join("state").join("janitor").join("jobs.json");
-    let (store, key) = state_resource(&path);
-    let mut registry = registry();
-    if let Some((_, jobs, _)) = registry
-        .jobs
-        .iter()
-        .find(|(p, _, bound)| p == &path && Arc::ptr_eq(bound, &store))
-    {
-        return Arc::clone(jobs);
-    }
-    registry.jobs.retain(|(p, _, _)| p != &path);
-    let jobs = Arc::new(match &*store {
-        AnyStateStore::Postgres(pg) => AnyJobQueue::Postgres(PgJobs::new(pg.backend())),
-        _ => AnyJobQueue::Local(LocalJobs::new(Arc::clone(&store), key)),
-    });
-    registry.jobs.push((path, Arc::clone(&jobs), store));
-    jobs
 }
 
 pub async fn read_state(target: &Path) -> Result<Option<String>, StoreError> {

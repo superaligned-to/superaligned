@@ -27,7 +27,6 @@
 //! state adapter is exposed only as [`PostgresStateStore`].
 
 mod encoding;
-mod entity;
 mod listing;
 mod locking;
 mod memory_stats;
@@ -1294,37 +1293,6 @@ impl StorageLike for PostgresStorage {
             .collect()
     }
 
-    async fn archive_candidates(
-        &self,
-        namespace: &str,
-        older_than: &str,
-        now: &str,
-        protected: &[String],
-        limit: usize,
-    ) -> Result<Vec<MemoryFile>, StoreError> {
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let rows = self.backend.work_client().await?.client().query(
-            "select id,namespace,frontmatter::text,content from memories where namespace=$1
-                and coalesce(frontmatter->>'lastAccessed',frontmatter->>'created','') < $2
-                and coalesce(frontmatter->>'status','active')='active'
-                and not(coalesce(frontmatter->>'category','')=any($3))
-                and coalesce(frontmatter->'importance'->>'level','') not in ('high','critical')
-                and coalesce(frontmatter->>'derivedFrom','[]') in ('[]','', 'null')
-                and coalesce(frontmatter->>'valid_at',frontmatter->>'created','') <= $4
-                and (nullif(frontmatter->>'invalid_at','') is null or frontmatter->>'invalid_at' > $4)
-                order by coalesce(frontmatter->>'lastAccessed',frontmatter->>'created',''),id limit $5",
-            &[&namespace,&older_than,&protected,&now,&limit]).await.map_err(store_error)?;
-        rows.iter().map(|r| self.backend.file_from_row(r)).collect()
-    }
-
-    async fn memories_for_entity(
-        &self,
-        namespace: &str,
-        names: &[String],
-    ) -> Result<Vec<MemoryFile>, StoreError> {
-        self.read_entity(namespace, names).await
-    }
-
     async fn memory_versions(
         &self,
         namespaces: &[String],
@@ -1371,16 +1339,6 @@ impl StorageLike for PostgresStorage {
         now_ms: f64,
     ) -> Result<Option<Vec<(String, usize)>>, StoreError> {
         self.entity_counts(namespace, now_ms).await
-    }
-
-    async fn supersession_candidates(
-        &self,
-        namespace: &str,
-        names: &[String],
-        attributes: &JsonValue,
-    ) -> Result<Vec<MemoryFile>, StoreError> {
-        self.read_supersession_bucket(namespace, names, attributes)
-            .await
     }
 
     async fn update_memory(

@@ -1,16 +1,14 @@
-//! `memory-service` — generic engine configuration, pipelines and maintenance.
+//! `memory-service` — generic engine configuration and pipelines.
 //!
 //! Config, extraction/recall/observe pipelines, LLM and embedding clients,
-//! alarms, Telegram delivery, the janitor and maintenance work.
+//! alarms and Telegram delivery.
 
 #![forbid(unsafe_code)]
 #![recursion_limit = "512"]
 
-/// `Date.prototype.toISOString` for the instant types the janitor clock
-/// renders; the same formatter the rest of the port uses.
+/// `Date.prototype.toISOString`; the formatter the rest of the port uses.
 pub use memory_core::iso_instant;
-/// `Date.parse` for the bounded timestamps the janitor ledger and the
-/// scheduler write and read.
+/// `Date.parse` for the bounded timestamps journals and ledgers write and read.
 pub use memory_core::temporal::parse_instant;
 
 pub mod activity;
@@ -31,17 +29,13 @@ pub mod entity_alias;
 pub mod env_compat;
 pub mod extraction;
 pub mod fault;
-pub mod governance;
 pub mod import;
 pub mod import_admin;
 pub mod import_sources;
 pub mod ingest_journal;
-pub mod janitor;
-pub mod janitor_cron;
 pub mod judge;
 pub mod llm;
 pub mod log_scrub;
-pub mod maintain;
 pub mod memory_fields;
 pub mod memory_summary;
 pub mod observe;

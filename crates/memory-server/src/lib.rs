@@ -20,6 +20,5 @@ pub use serve::{listen, serve};
 pub mod backend;
 pub mod boot;
 mod boot_llm;
-mod boot_maint;
 mod boot_observe;
 pub mod mcp;

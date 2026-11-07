@@ -35,7 +35,7 @@ use memory_store::cache::{
 use memory_store::port::{MemoryPatch, StateStore, StorageLike, StoreError};
 use memory_store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
 use memory_store::registry::{
-    AnyStateStore, bind_state_store, job_queue_at, list_state_files, read_state, write_state_file,
+    AnyStateStore, bind_state_store, list_state_files, read_state, write_state_file,
 };
 use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
@@ -1062,63 +1062,61 @@ async fn detached_state_writes_commit_before_the_outer_transaction_ends() {
     drop_schema(&admin, &schema).await;
 }
 
-/// A schema created before the rename carries the dirty-memory trigger and its
-/// function under the former names; opening the job queue leaves only the
-/// `memory_*` pair, and the new trigger still enqueues a changed memory.
+/// A schema the removed janitor ran against carries its dirty trigger (under
+/// both names), the queue tables and the entity indexes; the next open drops
+/// all of them and writes still land.
 #[tokio::test]
-async fn a_schema_with_the_former_dirty_trigger_keeps_only_the_memory_names() {
+async fn a_schema_left_by_the_janitor_is_cleaned_on_open() {
     let Some(url) = database_url() else {
         eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
         return;
     };
     let schema = format!("test_{}", unique_suffix());
     let admin = admin_client(&url).await;
-    let store = open(&url, &schema, None).await;
+    ok(open(&url, &schema, None).await.close().await, "close seed");
 
-    let former = "nevermem";
+    let mut seed = String::new();
+    for name in ["memory", "nevermem"] {
+        seed.push_str(&format!(
+            "create function {schema}.{name}_enqueue_dirty() returns trigger language plpgsql
+                as $$ begin insert into {schema}.janitor_jobs values (NEW.id); return NEW; end $$;
+             create trigger {name}_dirty after insert or update on {schema}.memories
+                for each row execute function {schema}.{name}_enqueue_dirty();"
+        ));
+    }
     admin
         .batch_execute(&format!(
-            "create function {schema}.{former}_enqueue_dirty() returns trigger language plpgsql
-                as $$ begin return NEW; end $$;
-             create trigger {former}_dirty after insert or update or delete on {schema}.memories
-                for each row execute function {schema}.{former}_enqueue_dirty();"
+            "create table {schema}.janitor_jobs (id text);
+             create table {schema}.janitor_watermarks (namespace text primary key);
+             create index memories_entity_normalized on {schema}.memories (namespace, id);
+             create index memories_supersession_bucket on {schema}.memories (id);
+             {seed}"
         ))
         .await
-        .unwrap_or_else(|error| panic!("seed the former trigger: {error}"));
+        .unwrap_or_else(|error| panic!("seed the janitor schema: {error}"));
 
-    let dir = memory_tests::temp_dir("memory-pg-trigger-");
-    let root = dir.path().join("data");
-    let binding = bind_state_store(&root, AnyStateStore::Postgres(store.state()), None);
-    let queue = job_queue_at(&root);
-
-    ok(queue.count("alpha").await, "initialize the job queue");
-
-    let triggers: Vec<String> = admin
+    let store = open(&url, &schema, None).await;
+    let leftovers: Vec<String> = admin
         .query(
             "select t.tgname::text from pg_trigger t join pg_class c on c.oid = t.tgrelid
              join pg_namespace n on n.oid = c.relnamespace
-             where n.nspname = $1 and c.relname = 'memories' and not t.tgisinternal order by 1",
+             where n.nspname = $1 and c.relname = 'memories' and not t.tgisinternal
+             union all
+             select p.proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = $1 and p.proname like '%enqueue_dirty'
+             union all
+             select c.relname::text from pg_class c join pg_namespace n on n.oid = c.relnamespace
+             where n.nspname = $1 and (c.relname like 'janitor_%'
+                or c.relname in ('memories_entity_normalized', 'memories_supersession_bucket'))
+             order by 1",
             &[&schema],
         )
         .await
-        .unwrap_or_else(|error| panic!("list triggers: {error}"))
+        .unwrap_or_else(|error| panic!("list leftovers: {error}"))
         .iter()
         .map(|row| row.get(0))
         .collect();
-    let functions: Vec<String> = admin
-        .query(
-            "select p.proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-             where n.nspname = $1 and p.proname like '%enqueue_dirty' order by 1",
-            &[&schema],
-        )
-        .await
-        .unwrap_or_else(|error| panic!("list functions: {error}"))
-        .iter()
-        .map(|row| row.get(0))
-        .collect();
-
-    assert_eq!(triggers, ["memory_dirty"]);
-    assert_eq!(functions, ["memory_enqueue_dirty"]);
+    assert!(leftovers.is_empty(), "left behind: {leftovers:?}");
 
     ok(
         store
@@ -1127,10 +1125,15 @@ async fn a_schema_with_the_former_dirty_trigger_keeps_only_the_memory_names() {
             .await,
         "write",
     );
+    assert!(
+        ok(
+            store.storage().get_memory_by_id("one", Some("alpha")).await,
+            "read"
+        )
+        .is_some(),
+        "the write must land"
+    );
 
-    assert!(ok(queue.count("alpha").await, "count after write") >= 1);
-
-    drop(binding);
-    drop(store);
+    ok(store.close().await, "close");
     drop_schema(&admin, &schema).await;
 }

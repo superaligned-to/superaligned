@@ -12,11 +12,10 @@ content, prompts, credentials or tokens.
 | --- | --- |
 | `aclp/context-result.schema.json`: the `input.submitted` result schema, hand-copied from `CONTEXT_SCHEMA` | `memory-server/src/aclp/tests.rs`, ACLP clients in hooks and plugins |
 | `config/config-cases.json`: `~` expansion and host classification | `memory-tests/tests/config/round_trip.rs` |
-| `config/settings-cases.json`: cron corpus, pattern compilation, refusals | `memory-tests/tests/config/settings_round_trip.rs` |
+| `config/settings-cases.json`: pattern compilation, refusals | `memory-tests/tests/config/settings_round_trip.rs` |
 | `config/doctor-cases.json` | `memory-tests/tests/config/doctor_golden.rs` |
-| `curation/curation-cases.json` | `memory-tests/tests/curation/{governance,ledgers}.rs` |
+| `curation/curation-cases.json` | `memory-tests/tests/curation/{vectors,ledgers}.rs` |
 | `curation/import-cases.json` | `memory-tests/tests/curation/import.rs` |
-| `curation/janitor-clock-cases.json` | `memory-tests/tests/curation/janitor_files.rs`, `tests/schedule/dst.rs` |
 | `curation/memory-ops-cases.json` | `memory-tests/tests/curation/{correction,purge,sweep}.rs` |
 | `ingest/costs-cases.json` | `memory-tests/tests/ingest/costs_golden.rs` |
 | `ingest/embeddings-cases.json` | `memory-tests/tests/ingest/embeddings_golden.rs` |

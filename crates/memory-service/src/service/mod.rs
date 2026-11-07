@@ -35,7 +35,6 @@ use crate::embeddings::Embeddings;
 use crate::import_admin::ImportJobs;
 use crate::import_sources::UrlFetchOptions;
 use crate::ingest_journal::{JournalEntry, append_journal_entry};
-use crate::janitor::admin::RunLock;
 use crate::llm::{LlmClient, TransportFuture};
 use crate::sanitize::NeverStoreRule;
 use crate::settings::{SettingsStore, open_settings};
@@ -50,9 +49,7 @@ pub use diagnose::Diagnosis;
 pub use idle_flush::IDLE_FLUSH_INTERVAL;
 pub use imports::StartImport;
 pub use observe::ObserveRequest;
-pub use ops::{
-    ConfirmRequest, FeedbackWindows, MIN_PURGE_WINDOW_DAYS, MaintainRequest, PurgeRequest,
-};
+pub use ops::{ConfirmRequest, FeedbackWindows, MIN_PURGE_WINDOW_DAYS, PurgeRequest};
 pub use policy::{IngestPolicy, PolicyReader, never_store_rules};
 pub use read::{CountRequest, ListRequest, SearchRequest};
 pub use recall::{RecallIn, RecallOut};
@@ -68,11 +65,8 @@ pub const AGENT_OPERATIONS: [&str; 7] = [
     "observe", "write", "recall", "search", "get", "forget", "health",
 ];
 
-pub const ADMIN_OPERATIONS: [&str; 8] = [
+pub const ADMIN_OPERATIONS: [&str; 5] = [
     "list_namespaces",
-    "maintain",
-    "maintain_proposal",
-    "restore",
     "confirm",
     "purge",
     "diagnostics",
@@ -120,17 +114,6 @@ impl Clock {
     }
 }
 
-pub trait MaintenanceRunner: Send + Sync {
-    fn run<'a>(
-        &'a self,
-        namespace: &'a str,
-        apply: bool,
-        trigger: &'a str,
-    ) -> TransportFuture<'a, Result<JsonValue, Fault>>;
-
-    fn restore<'a>(&'a self, run_id: &'a str) -> TransportFuture<'a, Result<JsonValue, Fault>>;
-}
-
 pub struct ServiceDeps<S: StorageLike + 'static> {
     pub cfg: Config,
     pub storage: Arc<S>,
@@ -138,7 +121,6 @@ pub struct ServiceDeps<S: StorageLike + 'static> {
     pub embeddings: Option<Arc<dyn Embeddings>>,
     pub graph: bool,
     pub never_store: Vec<NeverStoreRule>,
-    pub maintenance: Option<Arc<dyn MaintenanceRunner>>,
     pub journal: Option<JournalSink>,
     pub settings: Option<SettingsStore>,
     pub import_fetch: Option<UrlFetchOptions>,
@@ -157,7 +139,6 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
             embeddings: None,
             graph: true,
             never_store: Vec::new(),
-            maintenance: None,
             journal: None,
             settings: None,
             import_fetch: None,
@@ -175,7 +156,6 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) client: Arc<LlmClient>,
     pub(crate) embeddings: Option<Arc<dyn Embeddings>>,
     pub(crate) graph: bool,
-    pub(crate) maintenance: Option<Arc<dyn MaintenanceRunner>>,
     pub(crate) sink: JournalSink,
     pub(crate) settings: Arc<SharedSettings>,
     pub(crate) policy: PolicyReader,
@@ -183,7 +163,6 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) buffer: Arc<SharedBuffer>,
     pub(crate) writers: std::sync::Mutex<idle_flush::Writers>,
     pub(crate) imports: ImportJobs,
-    pub(crate) lock: RunLock,
     pub(crate) import_fetch: Option<UrlFetchOptions>,
     pub(crate) feedback: FeedbackWindows,
     pub(crate) probes: crate::admin::probe_jobs::ProbeJobs,
@@ -223,9 +202,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             None => open_settings(&deps.cfg).await?,
         };
         let data_dir = PathBuf::from(&deps.cfg.data_dir);
-        memory_store::registry::job_queue_at(&data_dir)
-            .initialize()
-            .await?;
         let sink: JournalSink = match deps.journal {
             Some(sink) => sink,
             None => {
@@ -253,12 +229,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             client: deps.client,
             embeddings: deps.embeddings,
             graph: deps.graph,
-            maintenance: deps.maintenance,
             sink,
             settings: Arc::new(SharedSettings::new(store)),
             policy: PolicyReader::new(deps.never_store),
             clock: deps.clock,
-            lock: RunLock::new(),
             import_fetch: deps.import_fetch,
             feedback: FeedbackWindows::new(),
             probes: crate::admin::probe_jobs::ProbeJobs::new(conc.max(1), probe_now),
@@ -323,7 +297,7 @@ mod tests {
 
     #[test]
     fn the_operation_split_is_seven_agent_and_eight_administrative() {
-        assert_eq!(AGENT_OPERATIONS.len() + ADMIN_OPERATIONS.len(), 15);
+        assert_eq!(AGENT_OPERATIONS.len() + ADMIN_OPERATIONS.len(), 12);
         assert!(ADMIN_OPERATIONS.contains(&"purge"));
         assert!(!AGENT_OPERATIONS.contains(&"purge"));
     }

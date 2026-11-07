@@ -71,7 +71,6 @@ pub struct InitAnswers {
     pub namespaces: Vec<String>,
     pub listen_address: String,
     pub listen_port: u16,
-    pub janitor_applies: Option<bool>,
     pub decision_provider: DecisionProvider,
     pub decision_base_url: Option<String>,
     pub decision_model: Option<String>,
@@ -180,7 +179,7 @@ impl CliBackend {
     }
 }
 
-pub const CLAUDE_TERMS_NOTE: &str = "memory will run `claude -p` in the background with this machine's Claude Code login,\nwith no tools, no MCP servers and no hooks. Every observer and janitor call counts\nagainst that plan's usage limits, and Anthropic's terms for the plan govern automated\nuse: read the Consumer Terms (https://www.anthropic.com/legal/consumer-terms) or your\norganization's agreement before leaving it on.";
+pub const CLAUDE_TERMS_NOTE: &str = "memory will run `claude -p` in the background with this machine's Claude Code login,\nwith no tools, no MCP servers and no hooks. Every observer call counts\nagainst that plan's usage limits, and Anthropic's terms for the plan govern automated\nuse: read the Consumer Terms (https://www.anthropic.com/legal/consumer-terms) or your\norganization's agreement before leaving it on.";
 
 pub fn terms_note(provider: &str) -> Option<(&'static str, &'static str)> {
     (provider == "claude").then_some((CLAUDE_TERMS_NOTE, "Anthropic terms"))
@@ -398,9 +397,6 @@ pub fn build_config(a: &InitAnswers) -> JsonValue {
     if let StorageChoice::Postgres(url) = &a.storage {
         c.push(("databaseUrl", str_val(url.trim())));
     }
-    if a.janitor_applies != Some(true) {
-        c.push(("maintenanceProposalOnly", JsonValue::Bool(true)));
-    }
     c.push(("embeddingBaseUrl", str_val(&a.embedding_base_url)));
     c.push(("embeddingModel", str_val(&a.embedding_model)));
     if let Some(n) = a.embedding_dimensions {
@@ -493,7 +489,6 @@ mod tests {
             namespaces: vec!["team".to_owned()],
             listen_address: "127.0.0.1".to_owned(),
             listen_port: 8787,
-            janitor_applies: None,
             decision_provider: DecisionProvider::None,
             decision_base_url: None,
             decision_model: None,
@@ -521,16 +516,10 @@ mod tests {
         );
         assert!(cfg.get("databaseUrl").is_none());
         assert_eq!(
-            cfg.get("maintenanceProposalOnly"),
-            Some(&JsonValue::Bool(true))
-        );
-        assert_eq!(
             cfg.get("llmApiKey").and_then(JsonValue::as_str),
             Some("sk-llm")
         );
         let mut a = answers();
-        a.janitor_applies = Some(true);
-        assert!(build_config(&a).get("maintenanceProposalOnly").is_none());
         a.llm_provider = "codex".to_owned();
         let c = build_config(&a);
         assert!(c.get("llmApiKey").is_none());

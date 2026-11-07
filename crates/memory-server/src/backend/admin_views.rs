@@ -24,16 +24,6 @@ pub(super) fn settings_json(view: &SettingsView) -> JsonValue {
         .iter()
         .map(|(k, v)| (k.clone(), s(v)))
         .collect();
-    let mut clock = vec![("timeZone", s(&view.janitor_clock.time_zone))];
-    if let Some(at) = &view.janitor_clock.next_run_at {
-        clock.push(("nextRunAt", s(at)));
-    }
-    if let Some(runs) = &view.janitor_clock.upcoming_runs {
-        clock.push((
-            "upcomingRuns",
-            JsonValue::Array(runs.iter().map(|r| s(r)).collect()),
-        ));
-    }
     obj(vec![
         ("values", JsonValue::Object(view.values.clone())),
         ("sources", JsonValue::Object(sources)),
@@ -47,7 +37,6 @@ pub(super) fn settings_json(view: &SettingsView) -> JsonValue {
                     .collect(),
             ),
         ),
-        ("janitorClock", obj(clock)),
         (
             "narrative",
             JsonValue::Array(view.narrative.iter().map(|n| s(n)).collect()),

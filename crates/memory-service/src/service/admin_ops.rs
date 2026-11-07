@@ -646,7 +646,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         });
         self.journal(persist_entry(&kept)).await;
         self.reindex(&ns).await;
-        crate::janitor::queue::enqueue_dirty(&self.data_dir, &ns, &outcome.written).await;
         Ok(obj(vec![("memoryId", s(memory_id))]))
     }
 }

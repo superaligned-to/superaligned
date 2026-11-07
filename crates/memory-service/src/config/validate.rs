@@ -380,23 +380,6 @@ pub(crate) fn validate(
             validate_signal_words(path, value, issues);
             store_validated(issues, before, value)
         }
-        Validator::JanitorSchedule => {
-            let before = issues.len();
-            validate_janitor_schedule(path, value, issues);
-            store_validated(issues, before, value)
-        }
-        Validator::JanitorMode => match value.as_str() {
-            Some("auto" | "propose" | "off") => Some(value.clone()),
-            _ => {
-                issue(issues, path, "Expected auto, propose, or off");
-                None
-            }
-        },
-        Validator::JanitorBudget => {
-            let before = issues.len();
-            validate_janitor_budget(path, value, issues);
-            store_validated(issues, before, value)
-        }
         Validator::AgentOverrides => {
             let before = issues.len();
             crate::agent_settings::validate_agent_overrides(path, value, issues);
@@ -428,12 +411,6 @@ pub(crate) fn default_value(field: &Field) -> Option<JsonValue> {
         Default::Int(value) => Some(JsonValue::Number(value as f64)),
         Default::Ratio(value) => Some(JsonValue::Number(value)),
         Default::EmptyList => Some(JsonValue::Array(Vec::new())),
-        Default::StrList(values) => Some(JsonValue::Array(
-            values
-                .iter()
-                .map(|value| JsonValue::String((*value).to_owned()))
-                .collect(),
-        )),
     }
 }
 
@@ -606,169 +583,6 @@ fn validate_signal_words(path: &mut Vec<String>, value: &JsonValue, issues: &mut
             path,
             format!("Unrecognized key(s) in object: {}", unknown.join(", ")),
         );
-    }
-}
-
-fn validate_janitor_schedule(path: &mut Vec<String>, value: &JsonValue, issues: &mut Vec<String>) {
-    let JsonValue::Object(entries) = value else {
-        issue(
-            issues,
-            path,
-            format!("Expected object, received {}", type_name(value)),
-        );
-        return;
-    };
-    path.push("enabled".to_owned());
-    match entries.iter().find(|(key, _)| key == "enabled") {
-        None => issue(issues, path, "Required"),
-        Some((_, value)) => validate_store_bool(path, value, issues),
-    }
-    path.pop();
-    if let Some((_, cron)) = entries.iter().find(|(key, _)| key == "cron") {
-        path.push("cron".to_owned());
-        match cron {
-            JsonValue::String(text) => {
-                let trimmed = text.trim();
-                if trimmed.len() > 120 {
-                    issue(issues, path, "String must contain at most 120 character(s)");
-                } else if !crate::janitor_cron::valid_cron(trimmed) {
-                    issue(
-                        issues,
-                        path,
-                        "Use a valid five-field cron expression: minute hour day month weekday",
-                    );
-                }
-            }
-            other => issue(
-                issues,
-                path,
-                format!("Expected string, received {}", type_name(other)),
-            ),
-        }
-        path.pop();
-    }
-    if let Some((_, days)) = entries.iter().find(|(key, _)| key == "daysOfWeek") {
-        path.push("daysOfWeek".to_owned());
-        match days {
-            JsonValue::Array(items) => {
-                if items.is_empty() {
-                    issue(issues, path, "Array must contain at least 1 element(s)");
-                }
-                if items.len() > 7 {
-                    issue(issues, path, "Array must contain at most 7 element(s)");
-                }
-                for (index, item) in items.iter().enumerate() {
-                    path.push(index.to_string());
-                    match item {
-                        JsonValue::Number(number) => {
-                            if *number < 0.0 {
-                                issue(issues, path, "Number must be greater than or equal to 0");
-                            } else if *number > 6.0 {
-                                issue(issues, path, "Number must be less than or equal to 6");
-                            } else if number.fract() != 0.0 {
-                                issue(issues, path, "Expected integer, received float");
-                            }
-                        }
-                        other => issue(
-                            issues,
-                            path,
-                            format!("Expected number, received {}", type_name(other)),
-                        ),
-                    }
-                    path.pop();
-                }
-            }
-            other => issue(
-                issues,
-                path,
-                format!("Expected array, received {}", type_name(other)),
-            ),
-        }
-        path.pop();
-    }
-    if let Some((_, window)) = entries.iter().find(|(key, _)| key == "windowMinutes") {
-        path.push("windowMinutes".to_owned());
-        validate_store_number(path, window, 1.0, 1440.0, issues);
-        path.pop();
-    }
-    if let Some((_, namespaces)) = entries.iter().find(|(key, _)| key == "namespaces") {
-        path.push("namespaces".to_owned());
-        validate_string_list(path, namespaces, 1, usize::MAX, 100, false, issues);
-        path.pop();
-    }
-    path.push("timeOfDay".to_owned());
-    match entries.iter().find(|(key, _)| key == "timeOfDay") {
-        None => issue(issues, path, "Required"),
-        Some((_, value)) => match value {
-            JsonValue::String(text) => {
-                if !is_hh_mm(text) {
-                    issue(issues, path, "takes HH:MM, 24-hour");
-                }
-            }
-            other => issue(
-                issues,
-                path,
-                format!("Expected string, received {}", type_name(other)),
-            ),
-        },
-    }
-    path.pop();
-    let known = [
-        "enabled",
-        "cron",
-        "daysOfWeek",
-        "windowMinutes",
-        "namespaces",
-        "timeOfDay",
-    ];
-    let unknown: Vec<String> = entries
-        .iter()
-        .map(|(key, _)| key)
-        .filter(|key| !known.contains(&key.as_str()))
-        .map(|key| format!("'{key}'"))
-        .collect();
-    if !unknown.is_empty() {
-        issue(
-            issues,
-            path,
-            format!("Unrecognized key(s) in object: {}", unknown.join(", ")),
-        );
-    }
-}
-
-/// `^([01]\d|2[0-3]):[0-5]\d$` — ASCII digits, no trim.
-fn is_hh_mm(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if bytes.len() != 5 || bytes[2] != b':' {
-        return false;
-    }
-    let hour_ok = (bytes[0] == b'0' || bytes[0] == b'1') && bytes[1].is_ascii_digit()
-        || (bytes[0] == b'2' && matches!(bytes[1], b'0' | b'1' | b'2' | b'3'));
-    hour_ok && bytes[3].is_ascii_digit() && (b'0'..=b'5').contains(&bytes[4])
-}
-
-fn validate_janitor_budget(path: &mut Vec<String>, value: &JsonValue, issues: &mut Vec<String>) {
-    let JsonValue::Object(entries) = value else {
-        issue(issues, path, "Expected object");
-        return;
-    };
-    for (key, max) in [("maxLlmCalls", 10000.0), ("maxUsd", 1000.0)] {
-        path.push(key.to_owned());
-        match entries.iter().find(|(k, _)| k == key) {
-            None => issue(issues, path, "Required"),
-            Some((_, v)) if key == "maxUsd" => match v.as_f64() {
-                Some(n) if n.is_finite() && (0.0..=max).contains(&n) => {}
-                _ => issue(issues, path, "Expected a finite budget between 0 and 1000"),
-            },
-            Some((_, v)) => validate_store_number(path, v, 0.0, max, issues),
-        }
-        path.pop();
-    }
-    if entries
-        .iter()
-        .any(|(k, _)| k != "maxLlmCalls" && k != "maxUsd")
-    {
-        issue(issues, path, "Unrecognized budget key");
     }
 }
 

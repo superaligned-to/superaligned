@@ -18,8 +18,8 @@ use super::agent_search::{SearchPageReq, search_page};
 use super::{ServiceBackend, admin, ops};
 use crate::mcp::{
     ChangesReq, CountReq, DiagnoseRecallReq, ErrKind, ImportReq, IngestHealthReq, IngestJournalReq,
-    ListReq, MaintainReq, McpBackend, McpError, McpResult, ObserveReq, RecallFeedbackReq,
-    RecallReq, Role, SearchReq, ServiceCode, WriteReq, dispatch_mcp,
+    ListReq, McpBackend, McpError, McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role,
+    SearchReq, ServiceCode, WriteReq, dispatch_mcp,
 };
 use crate::seam::{Call, Fail, McpCall, Out};
 
@@ -235,7 +235,6 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
                     trace: None,
                     bind: None,
                 },
-                janitor: None,
                 settings: resolve_agent_settings(&eff, principal.token_id, &overrides),
                 trace: false,
                 stages: Vec::new(),
@@ -427,12 +426,6 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             .map_err(fault_err)
     }
 
-    async fn maintain(&self, principal: &AccessContext<'_>, req: &MaintainReq) -> McpResult {
-        let mut f: Vec<(&'static str, JsonValue)> = Vec::new();
-        put(&mut f, "apply", req.apply.map(JsonValue::Bool));
-        self.route(principal, "POST /v1/maintain", "/v1/maintain", "", obj(f))
-            .await
-    }
     async fn changes(&self, principal: &AccessContext<'_>, req: &ChangesReq) -> McpResult {
         let svc = &*self.b.svc;
         let ns = opt_s(&req.namespace);

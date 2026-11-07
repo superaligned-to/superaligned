@@ -43,6 +43,8 @@ import { fileURLToPath } from "node:url";
 // Lowered from 29 to 25 (2026-11-06): removing client and server
 // authentication orphaned `ring` (Google id_token verification) and `hmac`
 // (refresh-token rotation); `p256` and `subtle` had no remaining caller.
+// Lowered to 23 (2026-11-07): removing the janitor orphaned `cron` (its
+// schedule) and `chrono-tz` (its DST-correct local time).
 // The ceiling sits at the measured count, so any new crate is a written raise.
 //
 // Two earlier raises still stand. The `aclp` crate (superaligned-to/aclp-rs)
@@ -54,7 +56,7 @@ import { fileURLToPath } from "node:url";
 // crates and proc macros), `sqlite-vec` (registration needs `unsafe`, which
 // the workspace forbids) and `postgresql_embedded`. No `cache` feature, so
 // `hashlink`/`hashbrown`/`foldhash` stay out.
-export const MAX_RUNTIME_CRATES = 25;
+export const MAX_RUNTIME_CRATES = 23;
 
 // First measurement: 262 external packages in the normal-edge closure of the
 // five shipped crates. A ceiling on direct deps alone would let the
@@ -86,7 +88,9 @@ export const MAX_RUNTIME_CRATES = 25;
 // validation (drifts from the pinned schema and the TypeScript SDK) and
 // staying on the retired stdio ACLP 0.1. Ratchet down when the vendored 0.1
 // crate is deleted.
-export const MAX_LOCK_CRATES = 298;
+// Lowered to 286 (2026-11-07): the janitor's removal dropped `cron` and
+// `chrono-tz` and their closure.
+export const MAX_LOCK_CRATES = 286;
 
 // First measurement: 42 packages in the closure ship a `build.rs`. The count
 // includes platform shims the lock resolves but our three shipping targets
@@ -98,7 +102,8 @@ export const MAX_LOCK_CRATES = 298;
 // Raised to 50 (2026-11-06): `ahash`, `getrandom` 0.3, `jsonschema-value`,
 // `ref-cast`, `unicode-general-category` and `zerocopy`, all via `aclp`'s
 // `jsonschema` (see MAX_LOCK_CRATES).
-export const MAX_BUILD_SCRIPT_CRATES = 50;
+// Lowered to 49 (2026-11-07) with the janitor's removal.
+export const MAX_BUILD_SCRIPT_CRATES = 49;
 
 // First measurement: 18 packages in the closure ship proc macros (`syn`,
 // `proc-macro2` and friends are their build-time closure).
@@ -106,7 +111,8 @@ export const MAX_BUILD_SCRIPT_CRATES = 50;
 // Raised to 24 (2026-11-06): `ref-cast-impl`, `strum_macros` and
 // `zerocopy-derive` via `jsonschema`, `futures-macro` via `tokio-util`'s task
 // tracking and `tracing-attributes` via `tracing`, all through `aclp`.
-export const MAX_PROC_MACRO_CRATES = 24;
+// Lowered to 23 (2026-11-07) with the janitor's removal.
+export const MAX_PROC_MACRO_CRATES = 23;
 
 export const SHIPPED_CRATES = ["memory-core", "memory-store", "memory-service", "memory-server", "memory-cli"];
 
@@ -119,8 +125,6 @@ export const BUILD_SCRIPT_ALLOWLIST = {
     "serde's cfg-probe build script; the `derive` feature is enabled deliberately and its proc macro is allowlisted separately.",
   serde_json: "the serde family's build script; JSON is the wire and frontmatter format.",
   rustls: "provider/feature detection for the TLS engine used by PostgreSQL DSNs and outbound HTTPS.",
-  "chrono-tz":
-    "generates the timezone tables; a hand-rolled tz database was rejected because DST correctness is a fixture-tested contract.",
   getrandom: "OS-backend detection for `OsRng`; the full `rand` suite was rejected as unneeded.",
   libc: "feature-detection script; `setsid` and pid liveness probes.",
   ring: "the TLS crypto provider this workspace pins; its C/asm build is the reason aws-lc-rs (cmake toolchain) and native-tls (system OpenSSL) were rejected.",

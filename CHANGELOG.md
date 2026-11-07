@@ -60,10 +60,7 @@ The OSS repository is currently private.
 - The OSS repository is private and has no tagged binary releases. Build from
   this private checkout using the source commands in `README.md`.
 - Rewrote the README around the current CLI, storage choices and local graph.
-- The PostgreSQL job queue's trigger, function, savepoint and advisory-lock
-  keys use `memory_` names. Opening the queue drops the former trigger and
-  function and creates the new pair, idempotently.
-- Direct runtime crates are capped at the measured 25.
+- Direct runtime crates are capped at the measured 23.
 
 ### Fixed
 
@@ -89,6 +86,21 @@ The OSS repository is currently private.
 
 - `memory aclp serve`, the vendored ACLP 0.1 Rust SDK, the generated ACLP hook
   adapters and their stdio registry. The `aclp` crate comes from crates.io.
+- The janitor and `maintain`: the scheduled and on-demand curation pass
+  (deduplication, archival, supersession, entity merges, derived summaries),
+  its job queue, ledger, leases, budgets, proposals and posture,
+  `memory janitor`, `memory maintain`, `POST /v1/maintain`, `/v1/janitor/*`,
+  `POST /v1/restore`, the `system_maintain` MCP tool, the `maintain`
+  capability, the recall response's `janitor` notice, the overview and
+  settings janitor fields and the dashboard's janitor views. Its replacement
+  is designed in END-2338. Configs and settings files that still carry
+  `retentionArchiveDays`, `retentionProtectedCategories`,
+  `maintenanceProposalOnly`, `janitorSchedule`, `janitorMode` or
+  `janitorBudget` load and drop them. Opening a PostgreSQL store drops the
+  `janitor_jobs` and `janitor_watermarks` tables, the dirty-memory trigger and
+  function under both names, and the janitor's entity indexes. Existing
+  derived, archived and superseded memories stay as data; corrections, rule
+  proposals, `confirm` and `purge` remain.
 - `memory ui`, `memory serve --ui-dir`, `MEMORY_UI_DIR` and the server's static
   file handler. The `memory` server is HTTP/MCP only; the read-only dashboard
   is the separate `memory-ui` program, which reads the HTTP API. Non-API browser

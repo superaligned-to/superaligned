@@ -138,15 +138,3 @@ impl From<ServiceError> for Fault {
         Fault::Service(err)
     }
 }
-
-impl From<crate::janitor::admin::JanitorError> for Fault {
-    fn from(err: crate::janitor::admin::JanitorError) -> Self {
-        use crate::janitor::admin::JanitorErrorCode;
-        let code = match err.code {
-            JanitorErrorCode::NotFound => ServiceCode::NotFound,
-            JanitorErrorCode::Conflict => ServiceCode::Conflict,
-            JanitorErrorCode::BadRequest => ServiceCode::BadRequest,
-        };
-        Fault::service(code, err.message)
-    }
-}

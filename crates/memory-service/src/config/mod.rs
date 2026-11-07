@@ -8,7 +8,7 @@
 //! `~`-expansion and host-classification cases live in
 //! `fixtures/config/config-cases.json`):
 //!
-//! - the 64-key schema with the same defaults, the same `~` expansion and the
+//! - the 61-key schema with the same defaults, the same `~` expansion and the
 //!   same refusal
 //!   text, including zod's wording (`Expected string, received number`, `String
 //!   must contain at least 1 character(s)`, `Invalid enum value. Expected 'a' |

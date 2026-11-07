@@ -238,10 +238,7 @@ impl Ctx {
             token_id: "local",
             read_namespaces: &self.read_namespaces,
             write_namespace: &self.write_namespace,
-            capabilities: Capabilities {
-                admin: true,
-                maintain: true,
-            },
+            capabilities: Capabilities { admin: true },
         };
 
         let rpc = object(vec![

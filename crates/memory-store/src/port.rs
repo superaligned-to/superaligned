@@ -238,71 +238,6 @@ pub trait StorageLike: Send + Sync {
         &self,
         namespace: Option<&str>,
     ) -> impl Future<Output = Result<Vec<MemoryFile>, StoreError>> + Send;
-    fn archive_candidates(
-        &self,
-        namespace: &str,
-        older_than: &str,
-        now: &str,
-        protected: &[String],
-        limit: usize,
-    ) -> impl Future<Output = Result<Vec<MemoryFile>, StoreError>> + Send {
-        async move {
-            let now_ms = memory_core::temporal::parse_instant(now).unwrap_or(f64::NAN);
-            let cutoff =
-                memory_core::temporal::parse_instant(older_than).unwrap_or(f64::NEG_INFINITY);
-            Ok(self
-                .read_all_memories(Some(namespace))
-                .await?
-                .into_iter()
-                .filter(|file| {
-                    let fm = &file.frontmatter;
-                    let text = |key| fm.get(key).and_then(JsonValue::as_str);
-                    memory_core::temporal::is_current(fm, now_ms)
-                        && !memory_core::temporal::is_derived(fm)
-                        && !protected
-                            .iter()
-                            .any(|c| Some(c.as_str()) == text("category"))
-                        && !matches!(
-                            fm.get("importance")
-                                .and_then(|v| v.get("level"))
-                                .and_then(JsonValue::as_str),
-                            Some("high" | "critical")
-                        )
-                        && text("lastAccessed")
-                            .or_else(|| text("created"))
-                            .and_then(memory_core::temporal::parse_instant)
-                            .is_some_and(|at| at < cutoff)
-                })
-                .take(limit)
-                .collect())
-        }
-    }
-
-    fn memories_for_entity(
-        &self,
-        namespace: &str,
-        names: &[String],
-    ) -> impl Future<Output = Result<Vec<MemoryFile>, StoreError>> + Send {
-        async move {
-            Ok(self
-                .read_all_memories(Some(namespace))
-                .await?
-                .into_iter()
-                .filter(|m| {
-                    m.frontmatter
-                        .get("entityRef")
-                        .and_then(JsonValue::as_str)
-                        .is_some_and(|name| {
-                            names.iter().any(|n| {
-                                memory_core::entity_alias::normalize_entity(n)
-                                    == memory_core::entity_alias::normalize_entity(name)
-                            })
-                        })
-                })
-                .collect())
-        }
-    }
-
     fn list_page(
         &self,
         query: ListQuery<'_>,
@@ -341,32 +276,6 @@ pub trait StorageLike: Send + Sync {
     ) -> impl Future<Output = Result<Option<Vec<(String, usize)>>, StoreError>> + Send {
         let _ = (namespace, now_ms);
         async { Ok(None) }
-    }
-
-    fn supersession_candidates(
-        &self,
-        namespace: &str,
-        names: &[String],
-        attributes: &JsonValue,
-    ) -> impl Future<Output = Result<Vec<MemoryFile>, StoreError>> + Send {
-        async move {
-            let signature = |value: &JsonValue| {
-                let mut entries = value.as_object().unwrap_or(&[]).to_vec();
-                entries.sort_by(|a, b| a.0.cmp(&b.0));
-                JsonValue::Object(entries).to_json_string()
-            };
-            let expected = signature(attributes);
-            Ok(self
-                .memories_for_entity(namespace, names)
-                .await?
-                .into_iter()
-                .filter(|m| {
-                    m.frontmatter
-                        .get("structuredAttributes")
-                        .is_some_and(|a| signature(a) == expected)
-                })
-                .collect())
-        }
     }
 
     /// Applies patch entries, removes the `clear` fields outright, and dates an

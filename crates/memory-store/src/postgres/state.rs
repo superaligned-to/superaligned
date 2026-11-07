@@ -69,10 +69,6 @@ impl PostgresStateStore {
         Self { backend }
     }
 
-    pub(crate) fn backend(&self) -> Arc<Backend> {
-        Arc::clone(&self.backend)
-    }
-
     /// The installation identity a revision is prefixed with.
     #[must_use]
     pub fn identity(&self) -> &str {

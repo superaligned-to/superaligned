@@ -369,15 +369,6 @@ fn collect(env: &Env, ready: &[CliBackend]) -> Ask<InitAnswers> {
         validate_port,
     )?;
     a.listen_port = port.trim().parse().unwrap_or(d.listen_port);
-    a.janitor_applies = Some(
-        select(
-            "The janitor curates the corpus nightly. What should it do?",
-            vec![
-                "Apply on its own  (archives, merges and concludes unattended; all of it reversible)".to_owned(),
-                "Propose only  (records what it would do; change it later with `memory janitor`)".to_owned(),
-            ],
-        )? == 0,
-    );
     Ok(a)
 }
 
@@ -449,7 +440,6 @@ async fn collect_quick(sys: &Sys) -> Ask<Quick> {
             .collect(),
         listen_address: d.listen_address.to_owned(),
         listen_port: d.listen_port,
-        janitor_applies: Some(false),
         llm_provider: prov,
         llm_base_url: base,
         llm_api_key: key,

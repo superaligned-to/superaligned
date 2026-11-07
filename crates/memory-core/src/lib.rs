@@ -10,7 +10,6 @@
 
 pub mod access;
 pub mod base64url;
-pub mod consolidate;
 pub mod content_hash;
 pub mod correction;
 pub mod digest;

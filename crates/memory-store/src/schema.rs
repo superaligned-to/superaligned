@@ -100,6 +100,21 @@ pub const VERSION_2_STATEMENTS: [&str; 3] = [
     "update schema_version set version = 2 where singleton",
 ];
 
+/// The removed janitor's queue: the trigger that filled it on every memory
+/// write (under its current and former names), the tables and their indexes.
+/// Dropped on every open, outside the version ladder, so an older engine can
+/// still open the schema and recreate them for itself.
+pub const RETIRED_JANITOR_STATEMENTS: [&str; 8] = [
+    "drop trigger if exists memory_dirty on memories",
+    "drop trigger if exists nevermem_dirty on memories",
+    "drop function if exists memory_enqueue_dirty()",
+    "drop function if exists nevermem_enqueue_dirty()",
+    "drop table if exists janitor_jobs",
+    "drop table if exists janitor_watermarks",
+    "drop index if exists memories_entity_normalized",
+    "drop index if exists memories_supersession_bucket",
+];
+
 /// The version-3 steps: the projection revision and the per-memory uuid.
 pub const VERSION_3_STATEMENTS: [&str; 3] = [
     "alter table schema_version add column projection_revision bigint not null default 0",
@@ -171,6 +186,12 @@ pub async fn migrate(client: &Client, schema: &str) -> Result<String, StoreError
                 .await
                 .map_err(|error| StoreError::message(error.to_string()))?;
         }
+    }
+    for statement in RETIRED_JANITOR_STATEMENTS {
+        client
+            .execute(statement, &[])
+            .await
+            .map_err(|error| StoreError::message(error.to_string()))?;
     }
     Ok(identity)
 }

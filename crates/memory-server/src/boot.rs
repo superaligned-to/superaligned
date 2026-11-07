@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use memory_core::access::{AccessContext, Capabilities};
@@ -10,13 +10,10 @@ use memory_service::config::{CacheDriver, Config, StorageDriver};
 use memory_service::decide::rerank::RerankCfg;
 use memory_service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
 use memory_service::env_compat::{Env, env_value, process_env};
-use memory_service::janitor::schedule::{JanitorPass, JanitorPassDeps, JanitorRun, default_zone};
 use memory_service::llm::select::keyless_public_endpoint;
 use memory_service::sanitize::{NeverStoreRule, parse_never_store};
-use memory_service::service::{
-    Clock, IDLE_FLUSH_INTERVAL, MaintainRequest, MaintenanceRunner, MemoryService, ServiceDeps,
-};
-use memory_service::settings::{StoreEntries, open_settings, read_store_async};
+use memory_service::service::{Clock, IDLE_FLUSH_INTERVAL, MemoryService, ServiceDeps};
+use memory_service::settings::{StoreEntries, open_settings};
 use memory_service::token_usage::open_token_usage;
 use memory_service::vector_store::import_pg_sidecars;
 use memory_store::cache::{
@@ -35,7 +32,6 @@ use tokio::task::JoinHandle;
 
 use crate::backend::ServiceBackend;
 use crate::boot_llm::{build_client, build_decision, models_cell, sync_models};
-use crate::boot_maint::{Maint, configured_namespaces};
 use crate::boot_observe;
 use crate::local::LocalGate;
 use crate::log;
@@ -147,8 +143,8 @@ pub trait Edition: Send + Sync + 'static {
         configured_namespaces(&Eff(entries))
     }
 
-    /// The namespaces journal sweeps and scheduled maintenance cover.
-    fn maintained_namespaces(&self, entries: &StoreEntries) -> Vec<String> {
+    /// The namespaces the journal retention sweeps cover.
+    fn swept_namespaces(&self, entries: &StoreEntries) -> Vec<String> {
         self.namespaces(entries)
     }
 
@@ -165,6 +161,23 @@ pub trait Edition: Send + Sync + 'static {
         &self,
         engine: Engine<S>,
     ) -> Result<Serving<Self::Gate>, BootError>;
+}
+
+fn configured_namespaces(e: &Eff<'_>) -> Vec<String> {
+    let mut namespaces: Vec<String> = e
+        .list("namespaces")
+        .iter()
+        .filter_map(|namespace| namespace.get("name").and_then(JsonValue::as_str))
+        .map(str::to_owned)
+        .collect();
+    if let Some(default) = e.str("defaultNamespace")
+        && !namespaces.iter().any(|namespace| namespace == default)
+    {
+        namespaces.push(default.to_owned());
+    }
+    namespaces.sort_unstable();
+    namespaces.dedup();
+    namespaces
 }
 
 /// The gate and backend an edition serves requests through.
@@ -381,20 +394,11 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     }
     let embeddings = embeddings_of(&cfg)?;
     let never_store = never_store_of(&cfg)?;
-    let maint: Arc<dyn MaintenanceRunner> = Arc::new(Maint {
-        storage: Arc::clone(&storage),
-        cfg: cfg.clone(),
-        client: Arc::clone(&client),
-        embeddings: embeddings.clone(),
-        never_store: never_store.clone(),
-        edition: Arc::clone(&edition),
-    });
     let clock = opts.clock.clone().unwrap_or_else(Clock::system);
     memory_service::costs::set_clock(opts.clock.as_ref().map(|c| Arc::clone(&c.now)));
     let mut deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage), Arc::clone(&client));
     deps.embeddings = embeddings.clone();
     deps.never_store = never_store;
-    deps.maintenance = Some(maint);
     deps.settings = Some(store);
     deps.graph = cfg.graph_enabled;
     deps.clock = clock.clone();
@@ -482,10 +486,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
                 token_id: &token_id,
                 read_namespaces: &stats_namespaces,
                 write_namespace: &stats_write_namespace,
-                capabilities: Capabilities {
-                    admin: true,
-                    maintain: true,
-                },
+                capabilities: Capabilities { admin: true },
             };
             loop {
                 if let Err(err) = stats_svc.refresh_overview_stats(&access).await {
@@ -502,14 +503,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
             Arc::clone(&edition),
             rx.clone(),
         ));
-        tasks.push(spawn_idle_flush(Arc::clone(&svc), rx.clone()));
-        tasks.push(spawn_janitor(
-            Arc::clone(&svc),
-            cfg.clone(),
-            cell,
-            edition,
-            rx,
-        ));
+        tasks.push(spawn_idle_flush(Arc::clone(&svc), rx));
     }
     Ok(Booted {
         addr,
@@ -570,98 +564,6 @@ fn spawn_idle_flush<S: StorageLike + 'static>(
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0.0, |d| d.as_millis() as f64);
                     svc.flush_idle(now_ms).await;
-                }
-            }
-        }
-    })
-}
-
-fn spawn_janitor<S: StorageLike + 'static, E: Edition>(
-    svc: Arc<MemoryService<S>>,
-    cfg: Config,
-    cell: crate::boot_llm::ModelCell,
-    edition: Arc<E>,
-    mut rx: watch::Receiver<bool>,
-) -> JoinHandle<()> {
-    let snap: Arc<RwLock<JsonValue>> = Arc::new(RwLock::new(JsonValue::Object(Vec::new())));
-    tokio::spawn(async move {
-        let zone = default_zone();
-        let mut pass = JanitorPass::new(Path::new(&cfg.data_dir), zone).await;
-        let refresh_svc = Arc::clone(&svc);
-        let refresh_snap = Arc::clone(&snap);
-        let refresh_cell = cell.clone();
-        let run_svc = Arc::clone(&svc);
-        let busy_svc = Arc::clone(&svc);
-        let deps = JanitorPassDeps {
-            data_dir: PathBuf::from(&cfg.data_dir),
-            zone,
-            settings: {
-                let snap = Arc::clone(&snap);
-                Arc::new(move || snap.read().unwrap_or_else(|p| p.into_inner()).clone())
-            },
-            refresh: Some(Arc::new(move || {
-                let svc = Arc::clone(&refresh_svc);
-                let snap = Arc::clone(&refresh_snap);
-                let cell = refresh_cell.clone();
-                Box::pin(async move {
-                    let _ = svc.refresh().await;
-                    let entries = svc.settings().read().await.0;
-                    sync_models(&cell, &entries);
-                    *snap.write().unwrap_or_else(|p| p.into_inner()) = JsonValue::Object(entries);
-                })
-            })),
-            busy: Arc::new(move || busy_svc.janitor_busy()),
-            run: Arc::new(move |namespace: String, run: JanitorRun| {
-                let svc = Arc::clone(&run_svc);
-                Box::pin(async move {
-                    let token_id = "system:schedule".to_owned();
-                    let namespaces = vec![namespace.clone()];
-                    let access = AccessContext {
-                        token_id: &token_id,
-                        read_namespaces: &namespaces,
-                        write_namespace: &namespace,
-                        capabilities: Capabilities {
-                            admin: false,
-                            maintain: true,
-                        },
-                    };
-                    let req = MaintainRequest {
-                        apply: run.apply,
-                        trigger: Some(run.trigger.to_owned()),
-                    };
-                    if let Err(err) = svc.maintain(&access, &req).await {
-                        log::warn(
-                            "scheduled maintenance failed",
-                            &[
-                                ("namespace", JsonValue::String(namespace.clone())),
-                                ("error", JsonValue::String(err.to_string())),
-                            ],
-                        );
-                    }
-                })
-            }),
-            now: Arc::new(|| {
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0.0, |d| d.as_millis() as f64)
-            }),
-            marker_store_is_filesystem: memory_store::registry::state_resource(Path::new(
-                &cfg.data_dir,
-            ))
-            .0
-            .kind()
-                == memory_store::port::StateStoreKind::Filesystem,
-        };
-        let mut tick = tokio::time::interval(Duration::from_secs(60));
-        loop {
-            tokio::select! {
-                () = stopped(&mut rx) => return,
-                _ = tick.tick() => {
-                    if let Ok(store) = read_store_async(&cfg.data_dir).await {
-                        let entries = edition.resolve_settings(&cfg, &store);
-                        *snap.write().unwrap_or_else(|p| p.into_inner()) = JsonValue::Object(entries);
-                    }
-                    pass.tick(&deps).await;
                 }
             }
         }

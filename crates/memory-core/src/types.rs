@@ -200,7 +200,7 @@ impl MemoryLinkKind {
 }
 
 /// How a closure happened. `dependency` closures are import revisions (or a
-/// janitor-resolved contradiction), never retractions.
+/// contradiction an earlier engine resolved), never retractions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SupersessionCause {

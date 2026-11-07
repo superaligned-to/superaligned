@@ -83,9 +83,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             with_state_lock(&lock, || self.write_inner(req, namespace, &namespaces)).await?;
         if !duplicate {
             self.reindex(namespace).await;
-            if let Some(file) = self.storage.get_memory_by_id(&id, Some(namespace)).await? {
-                crate::janitor::queue::enqueue_dirty(&self.data_dir, namespace, &[file]).await;
-            }
         }
         Ok(Written { id, duplicate })
     }

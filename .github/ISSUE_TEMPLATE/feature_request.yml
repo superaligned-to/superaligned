@@ -39,7 +39,6 @@ body:
         - Storage driver or migration
         - Harness or MCP surface
         - Browser control plane
-        - Janitor
         - Auth or self-hosting
         - Documentation or tooling
     validations:

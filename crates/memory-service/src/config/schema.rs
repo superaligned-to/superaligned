@@ -19,7 +19,6 @@ pub(crate) enum Default {
     Int(i64),
     Ratio(f64),
     EmptyList,
-    StrList(&'static [&'static str]),
 }
 
 #[derive(Clone, Copy)]
@@ -70,9 +69,6 @@ pub(crate) enum Validator {
         trim: bool,
     },
     SignalWords,
-    JanitorSchedule,
-    JanitorMode,
-    JanitorBudget,
     AgentOverrides,
     /// A settings value with no schema check of its own; preserved as written.
     Any,
@@ -175,15 +171,8 @@ const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const LLM_PROVIDERS: [&str; 4] = ["codex", "openai", "claude", "opencode"];
 const DECISION_PROVIDERS: [&str; 4] = ["none", "jev", "openai", "chat"];
 const LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
-const DEFAULT_PROTECTED: [&str; 5] = [
-    "decision",
-    "principle",
-    "commitment",
-    "preference",
-    "procedure",
-];
 
-pub(crate) const FIELDS: [Field; 78] = [
+pub(crate) const FIELDS: [Field; 72] = [
     Field {
         key: "dataDir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -624,27 +613,6 @@ pub(crate) const FIELDS: [Field; 78] = [
         validator: Validator::Ratio,
     },
     Field {
-        key: "retentionArchiveDays",
-        mutability: Mutability::Mutable { settings: 21 },
-        scope: Scope::Config,
-        default: Default::Int(365),
-        validator: Validator::Intish { min: 0, max: 36500 },
-    },
-    Field {
-        key: "retentionProtectedCategories",
-        mutability: Mutability::Mutable { settings: 22 },
-        scope: Scope::Config,
-        default: Default::StrList(&DEFAULT_PROTECTED),
-        validator: Validator::StrList { min1: true },
-    },
-    Field {
-        key: "maintenanceProposalOnly",
-        mutability: Mutability::Mutable { settings: 23 },
-        scope: Scope::Config,
-        default: Default::Bool(false),
-        validator: Validator::Boolish,
-    },
-    Field {
         key: "neverStorePatternsPath",
         mutability: Mutability::ReadOnly { registry: 24 },
         scope: Scope::Config,
@@ -790,27 +758,6 @@ pub(crate) const FIELDS: [Field; 78] = [
             trim: false,
         },
         mutability: Mutability::Mutable { settings: 39 },
-        scope: Scope::Settings,
-    },
-    Field {
-        key: "janitorSchedule",
-        default: Default::None,
-        validator: Validator::JanitorSchedule,
-        mutability: Mutability::Mutable { settings: 40 },
-        scope: Scope::Settings,
-    },
-    Field {
-        key: "janitorMode",
-        default: Default::None,
-        validator: Validator::JanitorMode,
-        mutability: Mutability::Mutable { settings: 41 },
-        scope: Scope::Settings,
-    },
-    Field {
-        key: "janitorBudget",
-        default: Default::None,
-        validator: Validator::JanitorBudget,
-        mutability: Mutability::Mutable { settings: 42 },
         scope: Scope::Settings,
     },
     Field {
@@ -1084,7 +1031,7 @@ mod tests {
         assert_eq!(READ_ONLY_KEYS.len(), 28);
         assert_eq!(SECRET_KEYS.len(), 6);
         assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
-        assert_eq!(editable_keys().len(), 47);
-        assert_eq!(config_keys().len(), 65);
+        assert_eq!(editable_keys().len(), 41);
+        assert_eq!(config_keys().len(), 62);
     }
 }

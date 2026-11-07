@@ -689,9 +689,10 @@ async fn a_ready_claude_backend_reports_its_binary_and_login() {
 async fn a_signed_out_or_missing_cli_fails_the_check() {
     let r = doctor_cli("claude", Ok(ready(false, false))).await;
     assert_eq!(r.exit_code, 1);
-    assert!(r.err.contains(
-        &"claude is not authenticated - extraction and maintenance cannot run".to_owned()
-    ));
+    assert!(
+        r.err
+            .contains(&"claude is not authenticated - extraction cannot run".to_owned())
+    );
     let r = doctor_cli(
         "opencode",
         Err("opencode was not found on PATH; set opencodeExecutable to its full path".to_owned()),

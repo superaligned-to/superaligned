@@ -64,15 +64,6 @@ impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
     fn retire<'a>(&'a self, id: &'a str, at: &'a str) -> BoxFut<'a, Result<(), String>> {
         Box::pin(async move {
             retire_memory(&*self.storage, id, at).await?;
-            if let Some(file) = self
-                .storage
-                .get_memory_by_id(id, Some(&self.namespace))
-                .await
-                .map_err(|e| e.to_string())?
-            {
-                crate::janitor::queue::enqueue_dirty(&self.data_dir, &self.namespace, &[file])
-                    .await;
-            }
             Ok(())
         })
     }
@@ -117,18 +108,6 @@ impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
                 chunk,
             )
             .await?;
-            let mut files = Vec::new();
-            for id in &result.written_ids {
-                if let Some(file) = self
-                    .storage
-                    .get_memory_by_id(id, Some(&self.namespace))
-                    .await
-                    .map_err(|e| e.to_string())?
-                {
-                    files.push(file);
-                }
-            }
-            crate::janitor::queue::enqueue_dirty(&self.data_dir, &self.namespace, &files).await;
             Ok(result)
         })
     }

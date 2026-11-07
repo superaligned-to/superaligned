@@ -50,10 +50,7 @@ impl LocalGate {
             read_namespaces: selected
                 .map_or_else(|| self.read_namespaces.clone(), |n| vec![n.clone()]),
             write_namespace: selected.unwrap_or(&self.write_namespace).clone(),
-            capabilities: Capabilities {
-                admin: true,
-                maintain: true,
-            },
+            capabilities: Capabilities { admin: true },
             agent: None,
         })
     }

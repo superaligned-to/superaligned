@@ -7,7 +7,7 @@
 //! Filtering precedes capping. Capping first fills the user-facing budget with
 //! results that policy would have discarded.
 //!
-//! Three Node responsibilities stay on the service side, because each is I/O
+//! Two Node responsibilities stay on the service side, because each is I/O
 //! or a write:
 //!
 //! - **Access counting.** `includedMemories` is what reached the context, and
@@ -15,10 +15,6 @@
 //!   on an agent's behalf, where an operator's look is not the agent's use
 //!   (`request.count_access` is that decision; it changes nothing here).
 //!   A failure to record costs the signal, never the answer.
-//! - **The janitor notice**, read from the ledger and carried on the result
-//!   rather than inside the assembled context: the section set is frozen at
-//!   five on purpose, and an agent's token budget should not pay for a notice
-//!   meant for the person watching.
 //! - **The profile text** and the **alias table**: both are provided by the
 //!   caller, so this module never reads a file or a clock.
 //!
@@ -70,20 +66,10 @@ pub fn seed_width(limit: i64) -> i64 {
 /// Traversal knobs, minus the instant, which every recall supplies itself.
 pub type GraphRecallOptions = TraversalOptions;
 
-/// What the caller read off the janitor ledger, when it was recent.
-#[derive(Clone, Debug, PartialEq)]
-pub struct JanitorNotice {
-    pub at: String,
-    pub run_id: String,
-    pub archived: u64,
-    pub entity_merges: u64,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecallRequest {
     pub prompt: String,
-    /// The write namespace: what journals, the profile and the janitor notice
-    /// key on.
+    /// The write namespace: what journals and the profile key on.
     pub namespace: String,
     /// The namespaces to read, defaulting to `[namespace]`. A hit from any
     /// namespace in the set is kept.

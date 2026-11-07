@@ -419,8 +419,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         if applied || !outcome.written.is_empty() {
             self.reindex(&namespace).await;
-            crate::janitor::queue::enqueue_dirty(&self.data_dir, &namespace, &outcome.written)
-                .await;
         }
         self.buffer.lock().take(&key);
         Ok(outcome.written.len())
@@ -626,25 +624,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 CorrectionApplyOutcome::Applied | CorrectionApplyOutcome::Relabelled
             ) {
                 mutated = true;
-                if let Some(before) = &result.target
-                    && let Some(id) = before.frontmatter.id()
-                    && let Some(after) = self.storage.get_memory_by_id(id, Some(&namespace)).await?
-                {
-                    crate::janitor::queue::enqueue_dirty(
-                        &self.data_dir,
-                        &namespace,
-                        &[before.clone(), after],
-                    )
-                    .await;
-                }
-                if let Some(file) = &result.successor {
-                    crate::janitor::queue::enqueue_dirty(
-                        &self.data_dir,
-                        &namespace,
-                        std::slice::from_ref(file),
-                    )
-                    .await;
-                }
             }
         }
         Ok(mutated)

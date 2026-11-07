@@ -538,23 +538,5 @@
         }
       }
     }
-  },
-  {
-    "name": "system_maintain",
-    "description": "Run local memory maintenance for the selected project. Requires the generic maintain capability.",
-    "adminOnly": true,
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional configured project namespace"
-        },
-        "apply": {
-          "type": "boolean"
-        }
-      }
-    }
   }
 ]

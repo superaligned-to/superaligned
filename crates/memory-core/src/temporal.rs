@@ -143,10 +143,7 @@ pub fn is_administratively_removed(frontmatter: &MemoryFrontmatter) -> bool {
     !is_indexable(frontmatter)
 }
 
-/// A conclusion the store drew, rather than something anyone observed. Every
-/// janitor arm skips these: a derived memory carries its cluster's entityRef
-/// and is always the newest record in it, so an unfenced contradiction pass
-/// would supersede the very observations it summarised.
+/// A conclusion the store drew, rather than something anyone observed.
 pub fn is_derived(frontmatter: &MemoryFrontmatter) -> bool {
     // The Node check is `fm.derivedFrom !== undefined && fm.derivedFrom.length
     // > 0`, which a non-empty string satisfies too; this keeps that rather
@@ -162,8 +159,8 @@ pub fn is_derived(frontmatter: &MemoryFrontmatter) -> bool {
 /// current set and the instant that happened.
 ///
 /// Cause decides between a replacement, a withdrawal and a document revision:
-/// `dependency` closures are import revisions (or a janitor-resolved
-/// contradiction), never retractions; `direct`/`correction` closures are a
+/// `dependency` closures are import revisions (or a contradiction an earlier
+/// engine resolved), never retractions; `direct`/`correction` closures are a
 /// replacement when a successor is named and a retraction when none is.
 /// Legacy lines predate `supersessionCause`, so a named successor still means
 /// replaced.

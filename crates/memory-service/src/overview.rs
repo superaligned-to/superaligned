@@ -13,8 +13,6 @@ use serde::Serialize;
 use crate::agent_identity::AgentIdentity;
 use crate::alarm::{cooldowns_for, read_namespace_alarm_state};
 use crate::ingest_journal::JournalEntry;
-use crate::janitor::ledger::{LedgerEntry, read_ledger};
-use crate::janitor::proposals::{JanitorProposal, read_proposal};
 use crate::memory_summary::MemorySummary;
 use crate::token_usage::TokenUsageMap;
 use crate::usage::{UsageReport, cached_usage};
@@ -66,17 +64,6 @@ pub struct OverviewDay {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(tag = "state", rename_all = "lowercase")]
-pub enum JanitorSummary {
-    Never,
-    #[serde(rename_all = "camelCase")]
-    Ran {
-        run: Box<LedgerEntry>,
-        pending_actions: usize,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct StorageView {
     #[serde(flatten)]
     pub usage: UsageReport,
@@ -90,7 +77,6 @@ pub struct Overview {
     pub last_write_at: Option<String>,
     pub today: DayCounts,
     pub week_average: DayCounts,
-    pub janitor: JanitorSummary,
     pub agents: Vec<OverviewAgent>,
     pub needs_you: Vec<NeedsYouItem>,
     pub days: Vec<OverviewDay>,
@@ -112,8 +98,6 @@ pub struct OverviewInput {
     pub now_ms: f64,
     pub entries: Vec<JournalEntry>,
     pub memory_write_at: Option<String>,
-    pub ledger: Option<LedgerEntry>,
-    pub proposal: Option<JanitorProposal>,
     pub agents: Vec<AgentIdentity>,
     pub usage: TokenUsageMap,
     pub silence_hours: f64,
@@ -153,17 +137,6 @@ fn agent_of(
         last_used_at: last.cloned(),
         state,
     }
-}
-
-fn pending_of(proposal: Option<&JanitorProposal>) -> usize {
-    let Some(proposal) = proposal else {
-        return 0;
-    };
-    proposal
-        .actions
-        .iter()
-        .filter(|action| !proposal.applied.contains(&action.id))
-        .count()
 }
 
 fn summary_entries(entries: &[JournalEntry]) -> Vec<SummaryEntry> {
@@ -235,15 +208,6 @@ pub fn summarize_overview(input: &OverviewInput) -> Overview {
         .map(|agent| agent_of(agent, &input.usage, input.now_ms, input.silence_hours))
         .collect();
 
-    let pending = pending_of(input.proposal.as_ref());
-    let janitor = match &input.ledger {
-        None => JanitorSummary::Never,
-        Some(run) => JanitorSummary::Ran {
-            run: Box::new(run.clone()),
-            pending_actions: pending,
-        },
-    };
-
     let from_ms = ms_of(&window.from);
     let in_window = |at: &str| {
         let time = ms_of(at);
@@ -293,17 +257,6 @@ pub fn summarize_overview(input: &OverviewInput) -> Overview {
             ),
             view: "agents",
             query: query(&[("agentId", &agent.agent.id)]),
-        });
-    }
-    if let Some(proposal) = &input.proposal
-        && pending > 0
-    {
-        needs_you.push(NeedsYouItem {
-            kind: "proposals_pending",
-            count: pending as f64,
-            text: format!("{} await apply", plural(pending as f64, "janitor action")),
-            view: "janitor",
-            query: query(&[("runId", &proposal.run_id)]),
         });
     }
     if refused > 0.0 {
@@ -356,7 +309,6 @@ pub fn summarize_overview(input: &OverviewInput) -> Overview {
             arrived: week.observations / BASELINE_DAYS,
             kept: week.written / BASELINE_DAYS,
         },
-        janitor,
         agents,
         needs_you,
         days: days_of(&entries, input.now_ms, &baseline),
@@ -416,25 +368,14 @@ pub async fn build_overview<S: StorageLike>(
     let (memories, memory_write_at) =
         crate::overview_stats::memory_summary(deps.storage, deps.data_dir, namespace, now_ms)
             .await?;
-    let runs = read_ledger(deps.data_dir, 1, Some(namespace)).await?;
     let alarm_state = read_namespace_alarm_state(deps.data_dir).await;
     let usage = cached_usage(deps.data_dir);
-    let ledger = runs.into_iter().next();
-    let proposal = match &ledger {
-        None => None,
-        Some(run) => {
-            let id = run.parent_run_id.as_deref().unwrap_or(&run.run_id);
-            read_proposal(deps.data_dir, id).await?
-        }
-    };
     let alarms = cooldowns_for(&alarm_state, namespace);
     let mut res = summarize_overview(&OverviewInput {
         namespace: namespace.to_owned(),
         now_ms,
         entries,
         memory_write_at,
-        ledger,
-        proposal,
         agents: deps.agents.clone(),
         usage: deps.usage.clone(),
         silence_hours: deps.silence_hours,
@@ -549,8 +490,6 @@ mod tests {
             now_ms: ms_of("2026-01-02T00:00:00.000Z"),
             entries: Vec::new(),
             memory_write_at: None,
-            ledger: None,
-            proposal: None,
             agents: vec![AgentIdentity {
                 kind: "local".to_owned(),
                 id: "worker-1".to_owned(),

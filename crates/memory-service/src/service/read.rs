@@ -14,11 +14,9 @@ use memory_store::port::{MemoryPatch, StorageLike};
 use crate::fault::{Fault, ServiceCode};
 use crate::import_admin::{DocumentView, ImportJob, list_documents};
 use crate::import_sources::IMPORT_SOURCE_KINDS;
-use crate::janitor::admin::{RunView, list_runs, view_run};
-use crate::janitor::ledger::LedgerEntry;
 use crate::vector_store::vector_store_for;
 
-use super::agent::{RecallOverrides, clamp};
+use super::agent::RecallOverrides;
 use super::recall::RecallIn;
 use super::{MemoryService, assert_safe_id, require_text};
 
@@ -190,16 +188,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let mut patch = MemoryPatch::new();
         patch.set("status", "forgotten");
         patch.set("forgottenAt", self.now());
-        let changed = self.storage.update_memory(&id, &patch, &[]).await?;
+        self.storage.update_memory(&id, &patch, &[]).await?;
         let ns = file
             .frontmatter
             .get("namespace")
             .and_then(JsonValue::as_str)
             .unwrap_or_default();
         self.reindex(ns).await;
-        if let Some(changed) = changed {
-            crate::janitor::queue::enqueue_dirty(&self.data_dir, ns, &[changed]).await;
-        }
         Ok(())
     }
 
@@ -256,52 +251,5 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ));
         }
         Ok(IMPORT_SOURCE_KINDS.to_vec())
-    }
-
-    pub async fn list_janitor_runs(
-        &self,
-        context: &AccessContext<'_>,
-        namespace: Option<&str>,
-        limit: Option<f64>,
-        all: bool,
-    ) -> Result<Vec<LedgerEntry>, Fault> {
-        if !context.capabilities.admin {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "janitor is not authorized",
-            ));
-        }
-        let limit = if all {
-            usize::MAX
-        } else {
-            clamp(limit, 1.0, 500.0, 50.0) as usize
-        };
-        Ok(list_runs(&self.data_dir, namespace, limit, |ns| {
-            context.capabilities.maintain && context.can_write(ns)
-        })
-        .await?)
-    }
-
-    pub async fn get_janitor_run(
-        &self,
-        context: &AccessContext<'_>,
-        run_id: &JsonValue,
-    ) -> Result<RunView, Fault> {
-        if !context.capabilities.admin {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "janitor is not authorized",
-            ));
-        }
-        require_text("runId", run_id)?;
-        let id = text_of(run_id);
-        let view = view_run(&self.data_dir, &id).await?;
-        if !context.capabilities.maintain || !context.can_write(&view.entry.namespace) {
-            return Err(Fault::service(
-                ServiceCode::NotFound,
-                format!("no such janitor run: {id}"),
-            ));
-        }
-        Ok(view)
     }
 }

@@ -1,13 +1,12 @@
 use memory_core::js_json::JsonValue;
 use memory_service::activity::{ActivityRequest, UnlinkedInput};
 use memory_service::service::{
-    ConfirmRequest, Diagnosis, IngestJournalIn, MaintainRequest, PurgeRequest, RecallJournalIn,
-    StartImport,
+    ConfirmRequest, Diagnosis, IngestJournalIn, PurgeRequest, RecallJournalIn, StartImport,
 };
 use memory_store::port::StorageLike;
 
 use super::agent::recall_in;
-use super::agent_conv::{bflag, bnum, braw, bstr, json_of, list_response, n, obj, qstr, s, strs};
+use super::agent_conv::{bflag, bnum, braw, bstr, json_of, list_response, n, obj, qstr, s};
 use super::{ServiceBackend, fail_of};
 use crate::seam::{Call, Fail, Out};
 
@@ -45,13 +44,6 @@ fn undo_json(o: &memory_service::correction_apply::CorrectionUndoOutcome) -> Jso
         out.push(("ledgerDropped", JsonValue::Bool(true)));
     }
     obj(out)
-}
-
-fn run_id_of(body: &JsonValue) -> String {
-    match body.get("runId") {
-        None | Some(JsonValue::Null) => String::new(),
-        Some(v) => v.to_display_string(),
-    }
 }
 
 pub(super) async fn handle<S: StorageLike + 'static>(
@@ -200,71 +192,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     "kinds",
                     JsonValue::Array(kinds.iter().map(|k| s(k)).collect()),
                 )]))
-            })
-            .map_err(|f| fail_of(&f)),
-        "POST /v1/maintain" => svc
-            .maintain(
-                p,
-                &MaintainRequest {
-                    apply: bflag(body, "apply"),
-                    trigger: bstr(body, "trigger"),
-                },
-            )
-            .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
-        "POST /v1/restore" => svc
-            .restore(p, &run_id_of(body))
-            .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
-        "GET /v1/janitor/runs" => match svc
-            .list_janitor_runs(p, url.get("namespace"), None, true)
-            .await
-        {
-            Err(f) => Err(fail_of(&f)),
-            Ok(runs) => list_response(
-                c,
-                &runs,
-                |r| format!("{}:{}", r.at, r.run_id),
-                true,
-                |page| JsonValue::Array(page.iter().map(json_of).collect()),
-                None,
-            ),
-        },
-        "GET /v1/janitor/run" => svc
-            .get_janitor_run(p, &q_or_null(c, "runId"))
-            .await
-            .map(|view| {
-                let mut out = vec![("entry", json_of(&view.entry))];
-                if let Some(proposal) = &view.proposal {
-                    out.push(("proposal", proposal.to_json()));
-                }
-                Out::Json(obj(out))
-            })
-            .map_err(|f| fail_of(&f)),
-        "POST /v1/janitor/apply" => svc
-            .apply_janitor_actions(
-                p,
-                body.get("runId").unwrap_or(&null),
-                body.get("actionIds").unwrap_or(&null),
-            )
-            .await
-            .map(|res| {
-                Out::Json(obj(vec![
-                    ("childRunId", s(&res.child_run_id)),
-                    ("applied", strs(&res.applied)),
-                    (
-                        "skipped",
-                        JsonValue::Array(
-                            res.skipped
-                                .iter()
-                                .map(|k| obj(vec![("id", s(&k.id)), ("reason", s(k.reason))]))
-                                .collect(),
-                        ),
-                    ),
-                    ("remaining", n(res.remaining as f64)),
-                ]))
             })
             .map_err(|f| fail_of(&f)),
         "POST /v1/confirm" => svc

@@ -179,11 +179,6 @@ pub struct CountReq {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct MaintainReq {
-    pub apply: Option<bool>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChangesReq {
     pub namespace: Option<String>,
     pub since: Option<String>,
@@ -277,11 +272,6 @@ pub trait McpBackend: Send + Sync {
         &self,
         access: &AccessContext<'_>,
         req: &CountReq,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn maintain(
-        &self,
-        access: &AccessContext<'_>,
-        req: &MaintainReq,
     ) -> impl Future<Output = McpResult> + Send;
     fn changes(
         &self,

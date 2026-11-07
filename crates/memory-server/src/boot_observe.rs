@@ -167,7 +167,7 @@ pub async fn pass<E: Edition>(cfg: &Config, edition: &E) {
         return;
     };
     let entries = edition.resolve_settings(cfg, &store);
-    sweep_all(&entries, edition.maintained_namespaces(&entries), at).await;
+    sweep_all(&entries, edition.swept_namespaces(&entries), at).await;
     let e = Eff(&entries);
     let tg = telegram_of(&e, &cfg.data_dir);
     if !is_telegram_configured(&tg) {

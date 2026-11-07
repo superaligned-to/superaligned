@@ -128,9 +128,6 @@ pub struct Config {
     pub graph_hop_decay: f64,
     pub semantic_dedup_threshold: f64,
     pub correction_confidence_floor: f64,
-    pub retention_archive_days: u32,
-    pub retention_protected_categories: Vec<String>,
-    pub maintenance_proposal_only: bool,
     pub never_store_patterns_path: Option<String>,
     pub journal_retention_days: u32,
     pub journal_max_age_days: u32,
@@ -282,9 +279,6 @@ impl Config {
             graph_hop_decay: ratio_of(object, "graphHopDecay"),
             semantic_dedup_threshold: ratio_of(object, "semanticDedupThreshold"),
             correction_confidence_floor: ratio_of(object, "correctionConfidenceFloor"),
-            retention_archive_days: number_of(object, "retentionArchiveDays"),
-            retention_protected_categories: strings_of(object, "retentionProtectedCategories"),
-            maintenance_proposal_only: bool_of(object, "maintenanceProposalOnly"),
             never_store_patterns_path: optional_string_of(object, "neverStorePatternsPath"),
             journal_retention_days: number_of(object, "journalRetentionDays"),
             journal_max_age_days: number_of(object, "journalMaxAgeDays"),
@@ -577,10 +571,17 @@ fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
 
 // The parser.
 
-// Every config `memory init` wrote before OSS dropped authentication carries
-// these; refusing them as unrecognized would stop each existing install from
-// starting, so they are discarded on read and never written.
-const RETIRED_AUTH_KEYS: [&str; 2] = ["tokenStorePath", "publicUrl"];
+// Every config `memory init` wrote before OSS dropped authentication and the
+// janitor carries some of these; refusing them as unrecognized would stop each
+// existing install from starting, so they are discarded on read and never
+// written.
+const RETIRED_KEYS: [&str; 5] = [
+    "tokenStorePath",
+    "publicUrl",
+    "retentionArchiveDays",
+    "retentionProtectedCategories",
+    "maintenanceProposalOnly",
+];
 
 fn has_key(object: &[(String, JsonValue)], key: &str) -> bool {
     object.iter().any(|(name, _)| name == key)
@@ -601,7 +602,7 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
         return Err(ConfigError::message("config must be a JSON object"));
     };
     let mut merged = input.clone();
-    merged.retain(|(key, _)| !RETIRED_AUTH_KEYS.contains(&key.as_str()));
+    merged.retain(|(key, _)| !RETIRED_KEYS.contains(&key.as_str()));
     if !has_key(&merged, "dataDir") {
         set_key(
             &mut merged,
@@ -864,18 +865,6 @@ impl Config {
             "correctionConfidenceFloor",
             JsonValue::Number(self.correction_confidence_floor),
         );
-        put(
-            "retentionArchiveDays",
-            JsonValue::Number(f64::from(self.retention_archive_days)),
-        );
-        put(
-            "retentionProtectedCategories",
-            string_array(&self.retention_protected_categories),
-        );
-        put(
-            "maintenanceProposalOnly",
-            JsonValue::Bool(self.maintenance_proposal_only),
-        );
         put_optional(
             &mut put,
             "neverStorePatternsPath",
@@ -972,17 +961,17 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_is_sixty_five_fields_and_keys() {
-        assert_eq!(config_fields().count(), 65);
-        assert_eq!(config_key_count(), 65);
-        assert_eq!(schema_shape().len(), 65);
+    fn the_schema_is_sixty_two_fields_and_keys() {
+        assert_eq!(config_fields().count(), 62);
+        assert_eq!(config_key_count(), 62);
+        assert_eq!(schema_shape().len(), 62);
         let object_arrays: Vec<&str> = schema_shape()
             .iter()
             .filter(|field| field.object_array_properties.is_some())
             .map(|field| field.name)
             .collect();
         assert_eq!(object_arrays, ["namespaces"]);
-        assert_eq!(config_keys().len(), 65);
+        assert_eq!(config_keys().len(), 62);
     }
 
     #[test]
@@ -1024,6 +1013,19 @@ mod tests {
     }
 
     #[test]
+    fn a_config_written_before_the_janitor_was_removed_still_loads() {
+        let config = parse(
+            r#"{"retentionArchiveDays":365,"retentionProtectedCategories":["decision"],"maintenanceProposalOnly":true}"#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+
+        let written = config.to_json_value().to_json_string();
+
+        assert!(!written.contains("retention"), "{written}");
+        assert!(!written.contains("maintenanceProposalOnly"), "{written}");
+    }
+
+    #[test]
     fn the_defaults_are_the_node_defaults() {
         let config = parse("{}").unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(config.data_dir, "/fixture-home/.memory/data");
@@ -1034,16 +1036,6 @@ mod tests {
         assert_eq!(config.log_level, LogLevel::Info);
         assert!(config.graph_enabled);
         assert_eq!(config.mmr_lambda, 0.7);
-        assert_eq!(
-            config.retention_protected_categories,
-            [
-                "decision",
-                "principle",
-                "commitment",
-                "preference",
-                "procedure"
-            ]
-        );
         assert_eq!(
             config.codex_home,
             format!("{}/.codex", crate::config::default_home())

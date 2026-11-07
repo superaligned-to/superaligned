@@ -7,7 +7,7 @@
 //! the results must arrive in — and the discipline that no protocol scenario
 //! may quietly disappear:
 //!
-//! - every scenario in the protocol (S1–S10) gets a section whether or not a
+//! - every scenario in the protocol (S1–S10, S8 retired) gets a section whether or not a
 //!   measurement exists; a scenario with no rows is printed as `unmeasured`,
 //!   because "unmeasured" is a finding and omission is not;
 //! - expected-versus-measured for each hypothesis (H1–H6): a verdict is
@@ -27,7 +27,7 @@ use memory_core::js_json::JsonValue;
 use crate::diff::canonical_text;
 
 /// The scenario list, in protocol order. The report always renders all of them.
-pub const SCENARIOS: [(&str, &str); 10] = [
+pub const SCENARIOS: [(&str, &str); 9] = [
     ("S1", "startup: cold process to `GET /healthz` 200"),
     (
         "S2",
@@ -46,10 +46,6 @@ pub const SCENARIOS: [(&str, &str); 10] = [
     (
         "S7",
         "write path: `POST /v1/observe` against a local stub provider, 1k turns",
-    ),
-    (
-        "S8",
-        "maintenance: one janitor/maintain pass over the corpus",
     ),
     ("S9", "memory: peak RSS at S2 steady state and after S7"),
     (
@@ -368,7 +364,7 @@ mod tests {
                 "{id} section missing"
             );
         }
-        assert!(markdown.contains("Unmeasured scenarios: S4, S5, S6, S7, S8, S9, S10"));
+        assert!(markdown.contains("Unmeasured scenarios: S4, S5, S6, S7, S9, S10"));
         assert!(markdown.contains("unmeasured - no measurement recorded."));
         assert!(markdown.contains("| node | ms | 20 | 412 | 520 | 400 | 560 | 3.1% | - |"));
         assert!(markdown.contains("docs/research/s1-node.json"));

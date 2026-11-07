@@ -24,7 +24,6 @@ hyper-util = { workspace = true }
 reqwest = { workspace = true }
 tokio = { workspace = true }
 form_urlencoded = { workspace = true }
-chrono-tz = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
@@ -122,24 +121,12 @@ name = "wire_observe_golden"
 path = "tests/wire/observe_golden.rs"
 
 [[test]]
-name = "schedule_dst"
-path = "tests/schedule/dst.rs"
-
-[[test]]
-name = "curation_janitor_files"
-path = "tests/curation/janitor_files.rs"
-
-[[test]]
-name = "curation_governance"
-path = "tests/curation/governance.rs"
+name = "curation_vectors"
+path = "tests/curation/vectors.rs"
 
 [[test]]
 name = "curation_ledgers"
 path = "tests/curation/ledgers.rs"
-
-[[test]]
-name = "curation_sweeper"
-path = "tests/curation/sweeper.rs"
 
 [[test]]
 name = "curation_import"
@@ -204,8 +191,4 @@ path = "tests/wire/recall_budget.rs"
 name = "cli_smoke"
 path = "tests/cli/smoke.rs"
 
-
-[[test]]
-name = "curation_mutation_races"
-path = "tests/curation/mutation_races.rs"
 

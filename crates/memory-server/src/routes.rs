@@ -2,7 +2,7 @@ pub const MAX_BODY: usize = 1_000_000;
 
 pub const HEALTHZ_PRODUCT: &str = "memory";
 
-pub const ROUTES: [&str; 41] = [
+pub const ROUTES: [&str; 36] = [
     "POST /v1/observe",
     "POST /v1/write",
     "POST /v1/recall",
@@ -36,11 +36,6 @@ pub const ROUTES: [&str; 41] = [
     "GET /v1/import",
     "GET /v1/documents",
     "GET /v1/import-sources",
-    "POST /v1/maintain",
-    "POST /v1/restore",
-    "GET /v1/janitor/runs",
-    "GET /v1/janitor/run",
-    "POST /v1/janitor/apply",
     "POST /v1/confirm",
     "POST /v1/purge",
     "POST /v1/corrections/undo",

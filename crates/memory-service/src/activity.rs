@@ -814,10 +814,7 @@ mod access_tests {
             token_id: "alice",
             read_namespaces: &namespaces,
             write_namespace: "team",
-            capabilities: Capabilities {
-                admin: false,
-                maintain: true,
-            },
+            capabilities: Capabilities { admin: false },
         };
         assert!(matches!(
             resolve_query(&access, "team", &ActivityFilters::default(), 1_000.0),
@@ -848,10 +845,7 @@ mod access_tests {
             token_id: "alice",
             read_namespaces: &namespaces,
             write_namespace: "team",
-            capabilities: Capabilities {
-                admin: true,
-                maintain: true,
-            },
+            capabilities: Capabilities { admin: true },
         };
         let other = ActivityFilters {
             token_id: Some("bob".to_owned()),

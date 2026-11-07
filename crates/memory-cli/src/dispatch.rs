@@ -8,8 +8,8 @@ use memory_service::env_compat::{Env, env_value};
 
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
-    container, doctor, export, init, install, janitor, journal, maintain, memories, migrate_store,
-    postgres, purge, serve, service, stats,
+    container, doctor, export, init, install, journal, memories, migrate_store, postgres, purge,
+    serve, service, stats,
 };
 use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
@@ -34,16 +34,14 @@ pub fn usage() -> Vec<String> {
         "                            list memories available to the local access context",
         "  install <harness>         inject local memory hooks into a supported harness",
         "  hook <harness> <event>    native memory context and capture",
-        "  maintain                  run the local engine maintenance pass",
     ]
     .iter()
     .map(|s| (*s).to_owned())
     .collect();
     v.extend(
         [
-            "  janitor [--status|--posture propose|apply|off]  tune the curation pass, or turn it off",
             "  purge                     remove confirmed, long-invisible records from disk",
-            "  stats rebuild [--namespace <name>]  rebuild maintained overview counts",
+            "  stats rebuild [--namespace <name>]  rebuild the overview counts",
             "  journal                   export raw ingest journal entries as JSONL",
             "  export                    stream memories and ledgers as JSONL",
             "",
@@ -55,22 +53,20 @@ pub fn usage() -> Vec<String> {
     v
 }
 
-const STORE_BOUND: [&str; 5] = ["janitor", "purge", "journal", "export", "stats"];
-const COMMANDS: [&str; 20] = [
+const STORE_BOUND: [&str; 4] = ["purge", "journal", "export", "stats"];
+const COMMANDS: [&str; 18] = [
     "init",
     "container",
     "memories",
     "postgres",
     "install",
     "hook",
-    "maintain",
     "serve",
     "start",
     "stop",
     "restart",
     "status",
     "service",
-    "janitor",
     "purge",
     "journal",
     "export",
@@ -260,7 +256,6 @@ async fn run_bound(
 ) -> CommandResult {
     match command {
         "install" => install::run_install(Some(cfg), rest, sys).await,
-        "maintain" => maintain::run_maintain(Some(cfg), rest, sys).await,
         "serve" => {
             let opts = serve::ServeOpts {
                 serve_lock: Some(serve_lock_path(&sys.home)),
@@ -273,7 +268,6 @@ async fn run_bound(
             crate::daemon::run_daemon_command(cfg, command, config_path).await
         }
         "service" => service::run_service(cfg, rest, config_path, sys).await,
-        "janitor" => janitor::run_janitor(cfg, rest).await,
         "purge" => purge::run_purge(cfg, rest, backend).await,
         "journal" => journal::run_journal(cfg, rest).await,
         "export" => export::run_export(cfg, rest, backend).await,

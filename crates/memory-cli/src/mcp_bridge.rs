@@ -14,7 +14,7 @@ const PARSE_ERROR: i64 = -32700;
 const INTERNAL: i64 = -32603;
 const TIMEOUT_MS: u64 = 120_000;
 
-const LEGACY_TOOL_ALIASES: [(&str, &str); 18] = [
+const LEGACY_TOOL_ALIASES: [(&str, &str); 17] = [
     ("count", "memory_count"),
     ("get", "memory_get"),
     ("get_many", "memory_get_many"),
@@ -31,7 +31,6 @@ const LEGACY_TOOL_ALIASES: [(&str, &str); 18] = [
     ("probe_status", "recall_probe_status"),
     ("list_namespaces", "namespace_list"),
     ("health", "system_health"),
-    ("maintain", "system_maintain"),
     ("diagnostics", "system_diagnostics"),
 ];
 

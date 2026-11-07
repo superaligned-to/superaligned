@@ -8,7 +8,7 @@
 //!
 //! Two modes. Operator- or system-built input composes strict: an invalid value
 //! is a caller bug and must surface. Machine-generated input (extraction,
-//! consolidation, replay) composes with salvage: an invalid optional field is
+//! replay) composes with salvage: an invalid optional field is
 //! dropped with a note, because losing one attribute beats losing the memory.
 //! Content, category, source, namespace, and both interval bounds are fatal in
 //! both modes — those are identity, not decoration.

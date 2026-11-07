@@ -15,7 +15,6 @@ pub struct AccessContext<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
     pub admin: bool,
-    pub maintain: bool,
 }
 
 impl AccessContext<'_> {
@@ -43,10 +42,7 @@ mod tests {
             token_id: "token",
             read_namespaces: &namespaces,
             write_namespace: "alpha",
-            capabilities: Capabilities {
-                admin: false,
-                maintain: false,
-            },
+            capabilities: Capabilities { admin: false },
         };
 
         assert!(access.can_read("alpha"));
@@ -61,10 +57,7 @@ mod tests {
             token_id: "token",
             read_namespaces: &namespaces,
             write_namespace: "beta",
-            capabilities: Capabilities {
-                admin: false,
-                maintain: false,
-            },
+            capabilities: Capabilities { admin: false },
         };
 
         assert!(access.can_write("beta"));

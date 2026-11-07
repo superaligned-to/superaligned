@@ -452,7 +452,7 @@ fn report_cli(
     out.push(format!("{name} auth: {}", r.login.detail));
     if !r.ready() {
         err.push(format!(
-            "{name} is not authenticated - extraction and maintenance cannot run"
+            "{name} is not authenticated - extraction cannot run"
         ));
         return true;
     }
@@ -496,9 +496,7 @@ pub async fn run_doctor_with<F: ProbeFetch>(
         };
         out.push(format!("codex auth: {}", login.detail));
         if !login.authenticated {
-            err.push(
-                "codex is not authenticated - extraction and maintenance cannot run".to_owned(),
-            );
+            err.push("codex is not authenticated - extraction cannot run".to_owned());
             failed = true;
         } else if !login.subscription {
             out.push("warning: authenticated by API key, so calls bill credits rather than the subscription".to_owned());

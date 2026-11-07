@@ -13,11 +13,6 @@ use crate::correction_apply::{
     undo_correction,
 };
 use crate::fault::{Fault, ServiceCode};
-use crate::governance::ApplyDeps;
-use crate::janitor::admin::{
-    ApplyResult, apply_proposal, load_proposal, select_actions, unmark_restored,
-};
-use crate::janitor::ledger::find_ledger_entry;
 use crate::llm::TransportFuture;
 use crate::purge::{PurgeDeps, PurgeOptions, PurgeReport, run_purge};
 use crate::recall_feedback::{
@@ -28,12 +23,6 @@ use crate::recall_feedback::{
 use crate::settings::{AuditEntry, append_audit_strict};
 
 pub const MIN_PURGE_WINDOW_DAYS: f64 = 30.0;
-
-#[derive(Clone, Debug)]
-pub struct MaintainRequest {
-    pub apply: bool,
-    pub trigger: Option<String>,
-}
 
 #[derive(Clone, Debug)]
 pub struct ConfirmRequest {
@@ -106,45 +95,6 @@ fn json_of<T: serde::Serialize>(val: &T) -> JsonValue {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    #[must_use]
-    pub fn janitor_busy(&self) -> bool {
-        self.lock.busy()
-    }
-
-    pub async fn maintain(
-        &self,
-        access: &AccessContext<'_>,
-        req: &MaintainRequest,
-    ) -> Result<JsonValue, Fault> {
-        if !access.capabilities.maintain {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "maintenance is not authorized",
-            ));
-        }
-        let Some(maintenance) = self.maintenance.as_ref() else {
-            return Err(Fault::bad_request("maintenance is not wired"));
-        };
-        let eff = self.settings.read().await;
-        let namespace = access.write_namespace.to_owned();
-        let apply = req.apply && eff.str("janitorMode") != Some("propose");
-        let trigger = if req.trigger.as_deref() == Some("schedule") {
-            "schedule"
-        } else {
-            "manual"
-        };
-        let report = self
-            .lock
-            .run(Some(&self.data_dir), Some(&namespace), || {
-                maintenance.run(&namespace, apply, trigger)
-            })
-            .await??;
-        if apply {
-            self.reindex(&namespace).await;
-        }
-        Ok(report)
-    }
-
     pub async fn confirm(
         &self,
         access: &AccessContext<'_>,
@@ -305,95 +255,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             self.reindex(namespace).await;
         }
         Ok(outcome)
-    }
-
-    pub async fn restore(
-        &self,
-        access: &AccessContext<'_>,
-        run_id: &str,
-    ) -> Result<JsonValue, Fault> {
-        if !access.capabilities.admin {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "restore is not authorized",
-            ));
-        }
-        let Some(maintenance) = self.maintenance.as_ref() else {
-            return Err(Fault::bad_request("maintenance is not wired"));
-        };
-        let entry = find_ledger_entry(&self.data_dir, run_id).await?;
-        let Some(entry) = entry else {
-            return Err(Fault::not_found("maintenance run not found"));
-        };
-        if !access.can_write(&entry.namespace) {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "maintenance namespace is not writable",
-            ));
-        }
-        let namespace = Some(entry.namespace.clone());
-        let outcome = self
-            .lock
-            .run(Some(&self.data_dir), namespace.as_deref(), || {
-                maintenance.restore(run_id)
-            })
-            .await??;
-        match outcome.get("namespace").and_then(JsonValue::as_str) {
-            Some(ns) => self.reindex(ns).await,
-            None => {
-                if outcome
-                    .get("restored")
-                    .and_then(JsonValue::as_f64)
-                    .is_some_and(|n| n > 0.0)
-                {
-                    eprintln!(
-                        "memory: restore ran without a namespace in its manifest runId={run_id}"
-                    );
-                }
-            }
-        }
-        unmark_restored(&self.data_dir, &entry).await?;
-        Ok(outcome)
-    }
-
-    pub async fn apply_janitor_actions(
-        &self,
-        access: &AccessContext<'_>,
-        run_id: &JsonValue,
-        action_ids: &JsonValue,
-    ) -> Result<ApplyResult, Fault> {
-        if !access.capabilities.admin {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "janitor is not authorized",
-            ));
-        }
-        let proposal = load_proposal(&self.data_dir, run_id).await?;
-        let namespace = proposal.namespace.clone();
-        if !access.can_write(&namespace) {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "janitor namespace is not writable",
-            ));
-        }
-        let selected = select_actions(&proposal, action_ids)?;
-        let now = || self.now();
-        let deps = ApplyDeps {
-            storage: &*self.storage,
-            data_dir: &self.data_dir,
-            now: &now,
-        };
-        let result = self
-            .lock
-            .run(Some(&self.data_dir), Some(&namespace), || {
-                apply_proposal(&deps, &proposal, &selected)
-            })
-            .await?
-            .map_err(Fault::internal)?;
-        if !result.applied.is_empty() {
-            self.reindex(&namespace).await;
-        }
-        Ok(result)
     }
 
     pub async fn recall_feedback(

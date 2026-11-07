@@ -285,51 +285,6 @@ impl StorageLike for SqliteStorage {
         rows.into_iter().map(|r| self.file(r)).collect()
     }
 
-    async fn archive_candidates(
-        &self,
-        namespace: &str,
-        older_than: &str,
-        now: &str,
-        protected: &[String],
-        limit: usize,
-    ) -> Result<Vec<MemoryFile>, StoreError> {
-        let ns = namespace.to_owned();
-        let older = older_than.to_owned();
-        let now = now.to_owned();
-        let protected =
-            serde_json::to_string(protected).map_err(|e| StoreError::message(e.to_string()))?;
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let rows = self.db.call(move |conn| {
-            Ok(conn.prepare(&format!("{COLUMNS} where namespace=?1
-                and coalesce(json_extract(frontmatter,'$.lastAccessed'),json_extract(frontmatter,'$.created'),'') < ?2
-                and coalesce(json_extract(frontmatter,'$.status'),'active')='active'
-                and coalesce(json_extract(frontmatter,'$.category'),'') not in(select value from json_each(?3))
-                and coalesce(json_extract(frontmatter,'$.importance.level'),'') not in ('high','critical')
-                and coalesce(json_extract(frontmatter,'$.derivedFrom'),'[]') in ('[]','')
-                and coalesce(json_extract(frontmatter,'$.valid_at'),json_extract(frontmatter,'$.created'),'') <= ?4
-                and (nullif(json_extract(frontmatter,'$.invalid_at'),'') is null or json_extract(frontmatter,'$.invalid_at') > ?4)
-                order by coalesce(json_extract(frontmatter,'$.lastAccessed'),json_extract(frontmatter,'$.created'),''),id limit ?5"))?
-                .query_map(rusqlite::params![ns,older,protected,now,limit],raw)?.collect::<Result<Vec<_>,_>>()?)
-        }).await?;
-        rows.into_iter().map(|r| self.file(r)).collect()
-    }
-
-    async fn memories_for_entity(
-        &self,
-        namespace: &str,
-        names: &[String],
-    ) -> Result<Vec<MemoryFile>, StoreError> {
-        let ns = namespace.to_owned();
-        let names: Vec<String> = names.iter().map(|n| n.trim().to_lowercase()).collect();
-        let names =
-            serde_json::to_string(&names).map_err(|e| StoreError::message(e.to_string()))?;
-        let rows = self.db.call(move |conn| {
-            Ok(conn.prepare(&format!("{COLUMNS} where namespace = ?1 and lower(trim(json_extract(frontmatter, '$.entityRef'))) in (select value from json_each(?2)) order by id"))?
-                .query_map(rusqlite::params![ns, names], raw)?.collect::<Result<Vec<_>, _>>()?)
-        }).await?;
-        rows.into_iter().map(|r| self.file(r)).collect()
-    }
-
     async fn update_memory(
         &self,
         id: &str,

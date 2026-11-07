@@ -507,10 +507,7 @@ mod tests {
             token_id: "tok-a",
             read_namespaces: &namespaces,
             write_namespace: "alpha",
-            capabilities: crate::access::Capabilities {
-                admin: false,
-                maintain: false,
-            },
+            capabilities: crate::access::Capabilities { admin: false },
         };
         let scope = snapshot_scope(&access, "staging port", &filters, SortOrder::Relevance);
         assert_eq!(

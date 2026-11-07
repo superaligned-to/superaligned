@@ -238,34 +238,18 @@ async fn export_writes_a_header_and_a_private_file() {
 }
 
 #[tokio::test]
-async fn janitor_never_prompts_without_a_terminal_and_posture_round_trips() {
+async fn the_removed_janitor_commands_are_unknown() {
     let ws = workspace();
     let cfg = ws.cfg();
-    let bare = ws.run(&["janitor", "--config", &cfg]).await;
-    assert_eq!(bare.exit_code, 1);
-    assert!(joined(&bare.err).contains("needs a terminal to ask questions"));
-    let bad = ws
-        .run(&["janitor", "--posture", "maybe", "--config", &cfg])
-        .await;
-    assert!(joined(&bad.err).contains("--posture takes propose, apply or off, not maybe"));
-    let off = ws
-        .run(&["janitor", "--posture", "off", "--config", &cfg])
-        .await;
-    assert_eq!(off.exit_code, 0, "{:?}", off.err);
-    let status = ws.run(&["janitor", "--status", "--config", &cfg]).await;
-    let text = joined(&status.out);
-    assert!(text.contains("off; pending jobs stay queued"), "{text}");
-    assert!(
-        text.contains("archives anything unread for 365 days"),
-        "{text}"
-    );
-    let on = ws
-        .run(&["janitor", "--posture", "apply", "--config", &cfg])
-        .await;
-    assert_eq!(on.exit_code, 0, "{:?}", on.err);
-    assert!(joined(&on.out).contains("Mode         auto"));
-    assert!(joined(&on.out).contains("365 days"));
-    assert!(text.contains("No run has been recorded yet."), "{text}");
+    for command in ["janitor", "maintain"] {
+        let res = ws.run(&[command, "--config", &cfg]).await;
+        assert_eq!(res.exit_code, 1, "{command}");
+        assert!(
+            joined(&res.err).contains(&format!("unknown command: {command}")),
+            "{command}: {:?}",
+            res.err
+        );
+    }
 }
 
 #[tokio::test]

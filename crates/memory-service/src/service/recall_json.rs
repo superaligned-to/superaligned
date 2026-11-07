@@ -1,6 +1,6 @@
 use memory_core::graph::traverse::TraversalHit;
 use memory_core::js_json::JsonValue;
-use memory_core::recall::{DroppedCandidate, JanitorNotice, RecallResult, RecallTrace, Scored};
+use memory_core::recall::{DroppedCandidate, RecallResult, RecallTrace, Scored};
 use memory_core::search::port::SearchHit;
 
 use super::agent::ResolvedSettings;
@@ -88,7 +88,6 @@ fn from_serde<T: serde::Serialize>(val: &T) -> JsonValue {
 
 pub fn recall_json(
     result: &RecallResult,
-    janitor: Option<&JanitorNotice>,
     settings: &ResolvedSettings,
     with_trace: bool,
 ) -> JsonValue {
@@ -110,17 +109,6 @@ pub fn recall_json(
             JsonValue::Array(result.omitted.iter().map(|o| s(o.as_str())).collect()),
         ),
     ];
-    if let Some(j) = janitor {
-        out.push((
-            "janitor",
-            obj(vec![
-                ("at", s(&j.at)),
-                ("runId", s(&j.run_id)),
-                ("archived", n(j.archived as f64)),
-                ("entityMerges", n(j.entity_merges as f64)),
-            ]),
-        ));
-    }
     out.push(("degraded", JsonValue::Bool(result.degraded)));
     if let Some(reason) = &result.degraded_reason {
         out.push(("degradedReason", s(reason)));
