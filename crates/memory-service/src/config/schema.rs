@@ -544,7 +544,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         key: "recallTokenBudget",
         mutability: Mutability::Mutable { settings: 11 },
         scope: Scope::Config,
-        default: Default::Int(2000),
+        default: Default::Int(4000),
         validator: Validator::Intish {
             min: 0,
             max: 100000,
