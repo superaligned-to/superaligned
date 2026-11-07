@@ -320,7 +320,7 @@ mod tests {
         };
         let schema = format!("test_jobs_{}", uuid::Uuid::new_v4().simple());
         let store = crate::postgres::open_postgres_storage(crate::postgres::PostgresOptions {
-            url,
+            url: url.clone(),
             schema: Some(schema.clone()),
             cache: None,
         })
@@ -446,12 +446,9 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"))
             .get(0);
         assert_eq!(version, 3);
-        conn.client()
-            .batch_execute(&format!("drop schema {schema} cascade"))
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
         drop(conn);
         store.close().await.unwrap_or_else(|e| panic!("{e}"));
+        crate::tests_support::drop_schema(&url, &schema).await;
     }
 
     use crate::jobs::AnyJobQueue;
