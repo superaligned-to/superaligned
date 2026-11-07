@@ -19,7 +19,7 @@ use crate::llm::{
 };
 
 /// The judge's system text, joined as the TypeScript array's `join("\n")`.
-pub const JUDGE_SYSTEM: &str = "You judge whether an extracted memory is worth storing long-term.\nReturn JSON only: {\"keep\": boolean, \"reason\": string}.\n\nKeep it when it will still be true and useful in a month.\nReject restatements of the agent's own output, transient status,\nspeculation the user has not committed to, and anything that only\nmade sense inside the turn it came from.";
+pub const JUDGE_SYSTEM: &str = "You judge whether an extracted memory is worth storing.\nReturn JSON only: {\"keep\": boolean, \"reason\": string}.\n\nKeep concrete facts about people, projects and the world, including one-time\nevents: what happened and when is worth remembering later.\nReject restatements of the agent's own output, the status of the task in\nprogress, speculation the user has not committed to, and fragments that only\nmade sense inside the turn they came from.";
 
 /// The judge's answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,7 +188,9 @@ mod tests {
     fn the_system_text_is_the_recorded_string() {
         assert!(JUDGE_SYSTEM.starts_with("You judge whether an extracted memory"));
         assert!(JUDGE_SYSTEM.contains("{\"keep\": boolean, \"reason\": string}"));
-        assert_eq!(JUDGE_SYSTEM.lines().count(), 7);
+        assert_eq!(JUDGE_SYSTEM.lines().count(), 8);
+        assert!(JUDGE_SYSTEM.contains("including one-time\nevents"));
+        assert!(!JUDGE_SYSTEM.contains("in a month"));
     }
 
     #[test]

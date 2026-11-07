@@ -726,5 +726,55 @@ fn a_winner_packs_with_its_adjacent_turns_in_time_order_and_dated() {
         got.context
             .contains("- [2026-03-02] the staging port is 4000")
     );
-    assert!(got.context.contains("- [2026-06-01] bring the badge"));
+    assert!(
+        got.context
+            .contains("- [2026-06-01, said 2026-03-02] bring the badge")
+    );
+}
+
+#[test]
+fn a_line_dates_what_happened_then_when_it_was_said() {
+    let backfilled = |id: &str, content: &str, over: &[(&str, JsonValue)]| {
+        let mut fields = vec![("created", "2026-06-07T16:42:03.238Z".into())];
+        fields.extend(over.iter().cloned());
+        mem(id, content, "team", &fields)
+    };
+    let source = source_of(&[
+        backfilled(
+            "both",
+            "caroline went to the support group",
+            &[
+                ("valid_at", "2023-05-07T00:00:00.000Z".into()),
+                ("observedAt", "2023-05-08T13:56:00.000Z".into()),
+            ],
+        ),
+        backfilled(
+            "same",
+            "caroline painted a sunrise",
+            &[
+                ("valid_at", "2023-05-08T00:00:00.000Z".into()),
+                ("observedAt", "2023-05-08T13:56:00.000Z".into()),
+            ],
+        ),
+        backfilled(
+            "said",
+            "caroline researched adoption agencies",
+            &[("observedAt", "2023-05-08T13:56:00.000Z".into())],
+        ),
+        backfilled("bare", "caroline likes the beach", &[]),
+    ]);
+    let ask = RecallRequest::new("caroline", "team").with_budget(6000, 1500);
+    let got = run_full(&source, &ask, None, None, None, None).unwrap_or_else(|e| panic!("{e}"));
+    for line in [
+        "- [2023-05-07, said 2023-05-08] caroline went to the support group",
+        "- [2023-05-08] caroline painted a sunrise",
+        "- [2023-05-08] caroline researched adoption agencies",
+        "- [2026-06-07] caroline likes the beach",
+    ] {
+        assert!(
+            got.context.contains(line),
+            "{line} missing from {}",
+            got.context
+        );
+    }
 }

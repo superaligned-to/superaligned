@@ -138,6 +138,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 source: "write".to_owned(),
                 document_ref: None,
                 chunk_hash: None,
+                observed_at: None,
             },
             &mut |_| {},
         )

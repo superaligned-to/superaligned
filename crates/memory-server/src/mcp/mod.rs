@@ -116,6 +116,7 @@ pub struct ObserveReq {
     pub content: String,
     pub flush: Option<bool>,
     pub harness_event: Option<String>,
+    pub observed_at: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WriteReq {

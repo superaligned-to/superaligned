@@ -308,6 +308,16 @@ async fn idle_service(
     Svc,
     Arc<Mutex<Vec<memory_service::ingest_queue::JournalEntry>>>,
 ) {
+    service_with(dir, Arc::new(NoFacts)).await
+}
+
+async fn service_with(
+    dir: &std::path::Path,
+    transport: Arc<dyn memory_service::llm::Transport>,
+) -> (
+    Svc,
+    Arc<Mutex<Vec<memory_service::ingest_queue::JournalEntry>>>,
+) {
     use memory_store::port::{StorageFactory as _, StorageLike as _};
     let raw = JsonValue::from_json_str(&format!(
         r#"{{"dataDir":"{}","embeddingApiKey":"sk-test","namespaces":[{{"name":"alpha"}}],"bufferMaxMinutes":15}}"#,
@@ -326,7 +336,7 @@ async fn idle_service(
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let client = memory_service::llm::create_llm_client(memory_service::llm::LlmOptions {
-        transport: Arc::new(NoFacts),
+        transport,
         max_in_flight: 4,
         max_queue: 16,
         models: Box::new(|| ("stub-fast".to_owned(), "stub-deep".to_owned())),
@@ -355,6 +365,7 @@ fn idle_turn(content: &str, role: Role, flush: bool) -> memory_service::service:
         content: content.to_owned(),
         flush,
         agent: None,
+        observed_at: None,
     }
 }
 
@@ -425,5 +436,107 @@ fn a_buffer_flushed_by_session_ended_is_not_extracted_again() {
         assert_eq!(extractions(&journal), 1);
         assert_eq!(svc.flush_idle(AT_MS + MAX_MS).await, 0);
         assert_eq!(extractions(&journal), 1);
+    });
+}
+
+#[derive(Default)]
+struct OneDatedFact {
+    prompts: Mutex<Vec<String>>,
+}
+
+impl memory_service::llm::Transport for OneDatedFact {
+    fn complete<'a>(
+        &'a self,
+        request: memory_service::llm::TransportRequest,
+    ) -> memory_service::llm::TransportFuture<
+        'a,
+        Result<memory_service::llm::CompletionResult, memory_service::llm::LlmError>,
+    > {
+        let prompt = request
+            .messages
+            .last()
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        self.prompts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(prompt);
+        Box::pin(async {
+            Ok(memory_service::llm::CompletionResult {
+                content: r#"{"facts":[{"content":"Caroline went to the LGBTQ support group on 7 May 2023","category":"moment","quote":"I went to the LGBTQ support group yesterday","validAt":"the day before"}],"corrections":[]}"#.to_owned(),
+                usage: None,
+            })
+        })
+    }
+}
+
+#[test]
+fn a_backfilled_turn_keeps_the_instant_it_was_said() {
+    on_worker(async {
+        use memory_store::port::{StorageFactory as _, StorageLike as _};
+        let dir = memory_tests::temp_dir("memory-observed-at-");
+        let llm = Arc::new(OneDatedFact::default());
+        let (svc, _) = service_with(dir.path(), llm.clone()).await;
+        let who = idle_agent();
+        let said = "2023-05-08T13:56:00.000Z";
+        let turn = memory_service::service::ObserveRequest {
+            observed_at: Some(said.to_owned()),
+            ..idle_turn(
+                "I went to the LGBTQ support group yesterday",
+                Role::User,
+                true,
+            )
+        };
+        assert_eq!(
+            svc.observe(&who, &turn)
+                .await
+                .unwrap_or_else(|e| panic!("{e}")),
+            1
+        );
+        let prompts = llm
+            .prompts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        assert!(
+            prompts[0].starts_with("[2023-05-08 13:56 UTC] USER: I went to the LGBTQ"),
+            "{}",
+            prompts[0]
+        );
+        let stored = memory_store::filesystem::FS_STORAGE_FACTORY
+            .create(dir.path())
+            .read_all_memories(Some("alpha"))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(stored.len(), 1);
+        let fm = &stored[0].frontmatter;
+        assert_eq!(fm.get("observedAt").and_then(JsonValue::as_str), Some(said));
+        assert_eq!(fm.valid_at(), None);
+        let source = fm
+            .get("sources")
+            .and_then(JsonValue::as_array)
+            .and_then(|s| s.first())
+            .and_then(|s| s.get("observedAt"))
+            .and_then(JsonValue::as_str);
+        assert_eq!(source, Some(said));
+    });
+}
+
+#[test]
+fn a_turn_with_an_unparseable_observed_at_is_refused() {
+    on_worker(async {
+        let dir = memory_tests::temp_dir("memory-observed-at-");
+        let (svc, journal) = idle_service(dir.path()).await;
+        let turn = memory_service::service::ObserveRequest {
+            observed_at: Some("8 May, 2023".to_owned()),
+            ..idle_turn("hello there", Role::User, true)
+        };
+        let err = svc
+            .observe(&idle_agent(), &turn)
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("an unparseable observedAt is refused"));
+        assert!(err.to_string().contains("observedAt"), "{err}");
+        assert_eq!(extractions(&journal), 0);
     });
 }

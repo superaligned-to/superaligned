@@ -458,6 +458,7 @@ async fn run_tool<B: McpBackend>(
                         content: a.s("content").unwrap_or_default(),
                         flush: a.b("flush"),
                         harness_event: harness_event(a)?,
+                        observed_at: a.s("observedAt"),
                     },
                 )
                 .await

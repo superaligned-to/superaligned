@@ -17,6 +17,7 @@
 
 use memory_core::js_json::JsonValue;
 use memory_core::js_text::js_trim;
+use memory_core::temporal::{iso_instant, parse_instant};
 
 use crate::llm::{ChatMessage, Schema, system_message, user_message};
 
@@ -69,11 +70,23 @@ pub fn extraction_instruction() -> String {
         "structuredAttributes are the key/value pairs that identify what the fact is about,".to_owned(),
         "  so a later fact about the same thing can supersede this one.".to_owned(),
         "quote is the verbatim span from the turn that the fact came from.".to_owned(),
-        "validAt is an ISO timestamp when the fact started being true, if the turn says so.".to_owned(),
+        "validAt is the ISO date (YYYY-MM-DD) when the event happened or the fact started".to_owned(),
+        "  being true. Set it for every event or moment whose date the turn states or implies;".to_owned(),
+        "  omit it when the date is unknown. Never invent a date.".to_owned(),
         String::new(),
-        "Extract only what will still matter in a month. Skip pleasantries, restatements".to_owned(),
-        "of the agent's own output, and anything the user is only speculating about.".to_owned(),
-        "If a turn contains nothing durable, return empty arrays.".to_owned(),
+        "Each turn starts with the date and time it was said, in brackets. Resolve relative".to_owned(),
+        "dates (\"yesterday\", \"last Sunday\", \"last year\", \"next month\", \"two weeks ago\")".to_owned(),
+        "against the date of the turn that says them, and write the absolute date into both".to_owned(),
+        "content and validAt, e.g. \"Melanie ran a charity race on 21 May 2023\".".to_owned(),
+        String::new(),
+        "Write one fact per distinct detail. Keep names, titles, numbers, places, activities,".to_owned(),
+        "list items, and what happened and when, each as its own fact. Do not merge distinct".to_owned(),
+        "details into a summary, and do not drop a detail because it seems minor.".to_owned(),
+        "Each fact must stand alone: replace pronouns and vague references (\"she\", \"they\",".to_owned(),
+        "\"that trip\", \"the project\") with the names they refer to.".to_owned(),
+        String::new(),
+        "Skip pleasantries, restatements of the agent's own output, and anything the user is".to_owned(),
+        "only speculating about. If a turn contains nothing worth remembering, return empty arrays.".to_owned(),
         String::new(),
         "corrections: when the user says something previously stored is wrong, put the".to_owned(),
         "corrected assertion here with a hint naming what it is about. polarity must be".to_owned(),
@@ -478,10 +491,9 @@ fn validate_fact(value: &JsonValue) -> Result<ExtractedFact, Issues> {
         None => None,
         Some(value) => Some(validate_string_array(value).map_err(|issues| at("tags", issues))?),
     };
-    let valid_at = match field("validAt").and_then(absent) {
-        None => None,
-        Some(value) => Some(validate_string(value).map_err(|issues| at("validAt", issues))?),
-    };
+    let valid_at = field("validAt")
+        .and_then(absent)
+        .and_then(normalize_valid_at);
     let quote = match field("quote").and_then(absent) {
         None => None,
         Some(value) => Some(validate_string(value).map_err(|issues| at("quote", issues))?),
@@ -624,6 +636,28 @@ pub struct ExtractOptions {
     pub instruction: Option<String>,
 }
 
+/// A turn's instant as the prompt shows it: `2023-05-08 13:56 UTC`.
+fn turn_stamp(at: &str) -> String {
+    match parse_instant(at).and_then(iso_instant) {
+        Some(iso) => format!("{} {} UTC", &iso[..10], &iso[11..16]),
+        None => at.to_owned(),
+    }
+}
+
+/// The model's validAt as an ISO instant, or `None` when it is not a date.
+/// A slip here drops the field rather than failing the batch.
+fn normalize_valid_at(value: &JsonValue) -> Option<String> {
+    let text = js_trim(value.as_str()?);
+    let padded = match text.len() {
+        4 => format!("{text}-01-01"),
+        7 => format!("{text}-01"),
+        _ => text.to_owned(),
+    };
+    parse_instant(&padded)
+        .or_else(|| parse_instant(&format!("{padded}Z")))
+        .and_then(iso_instant)
+}
+
 /// `buildExtractionMessages`.
 #[must_use]
 pub fn build_extraction_messages(
@@ -633,7 +667,14 @@ pub fn build_extraction_messages(
 ) -> Vec<ChatMessage> {
     let transcript = turns
         .iter()
-        .map(|turn| format!("{}: {}", turn.role.as_str().to_uppercase(), turn.content))
+        .map(|turn| {
+            format!(
+                "[{}] {}: {}",
+                turn_stamp(&turn.at),
+                turn.role.as_str().to_uppercase(),
+                turn.content
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n\n");
     let entities = if known_entities.is_empty() {
@@ -714,10 +755,59 @@ mod tests {
         assert_eq!(messages[0].content, "instruction");
         assert_eq!(
             messages[1].content,
-            "USER: hello\n\nASSISTANT: hi\n\nEntities already known: person:rob, project:memory.\nReuse these slugs for entityRef when the fact is about one of them."
+            "[2026-03-01 00:00 UTC] USER: hello\n\n[2026-03-01 00:00 UTC] ASSISTANT: hi\n\nEntities already known: person:rob, project:memory.\nReuse these slugs for entityRef when the fact is about one of them."
         );
         let without = build_extraction_messages(&[turn(Role::User, "hello")], &[], "i");
-        assert_eq!(without[1].content, "USER: hello");
+        assert_eq!(without[1].content, "[2026-03-01 00:00 UTC] USER: hello");
+    }
+
+    #[test]
+    fn each_turn_carries_the_instant_it_was_said() {
+        let said = Turn {
+            at: "2023-05-08T13:56:00.000Z".to_owned(),
+            ..turn(Role::User, "I went to the support group yesterday")
+        };
+        let messages = build_extraction_messages(&[said], &[], "i");
+        assert_eq!(
+            messages[1].content,
+            "[2023-05-08 13:56 UTC] USER: I went to the support group yesterday"
+        );
+        let instruction = extraction_instruction();
+        assert!(instruction.contains("Resolve relative"));
+        assert!(instruction.contains("against the date of the turn that says them"));
+        assert!(instruction.contains("Never invent a date."));
+        assert!(!instruction.contains("still matter in a month"));
+    }
+
+    #[test]
+    fn a_partial_valid_at_widens_and_a_bad_one_drops_without_failing() {
+        let parse = |raw: &str| {
+            let value = JsonValue::from_json_str(&format!(
+                r#"{{"facts":[{{"content":"a","category":"moment","validAt":{raw}}}]}}"#
+            ))
+            .unwrap_or_else(|error| panic!("{error}"));
+            let output = parse_extraction_output(&value).unwrap_or_else(|error| panic!("{error}"));
+            output.facts[0].valid_at.clone()
+        };
+        assert_eq!(
+            parse(r#""2023-05-08""#).as_deref(),
+            Some("2023-05-08T00:00:00.000Z")
+        );
+        assert_eq!(
+            parse(r#""2023-05""#).as_deref(),
+            Some("2023-05-01T00:00:00.000Z")
+        );
+        assert_eq!(
+            parse(r#""2023""#).as_deref(),
+            Some("2023-01-01T00:00:00.000Z")
+        );
+        assert_eq!(
+            parse(r#""2023-05-08T09:30:00""#).as_deref(),
+            Some("2023-05-08T09:30:00.000Z")
+        );
+        assert_eq!(parse(r#""last Sunday""#), None);
+        assert_eq!(parse("7"), None);
+        assert_eq!(parse("null"), None);
     }
 
     #[test]

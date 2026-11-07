@@ -27,6 +27,10 @@
           "type": "boolean",
           "description": "extract now regardless of the trigger"
         },
+        "observedAt": {
+          "type": "string",
+          "description": "ISO 8601 instant the turn was said; defaults to now"
+        },
         "harnessEvent": {
           "type": "string",
           "enum": ["context.resolve", "message.received", "tool.completed", "session.ended"],

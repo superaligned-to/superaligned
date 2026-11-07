@@ -105,6 +105,8 @@ pub struct PersistRequest {
     /// Set for an import; every fact in the batch came from the same document.
     pub document_ref: Option<String>,
     pub chunk_hash: Option<String>,
+    /// When the batch's turns were said; the persist instant otherwise.
+    pub observed_at: Option<String>,
 }
 
 /// The dependencies the write path runs with. `S` is the concrete store: the
@@ -312,11 +314,12 @@ pub async fn persist_facts<S: StorageLike>(
                 structured_attributes: fact.structured_attributes.clone(),
                 tags: fact.tags.clone(),
                 valid_at: fact.valid_at.clone(),
+                observed_at: request.observed_at.clone(),
                 sources: fact.quote.as_ref().map(|quote| {
                     vec![memory_core::types::ProvenanceSource {
                         session_key: request.session_key.clone(),
                         turn_id: None,
-                        observed_at: at.clone(),
+                        observed_at: request.observed_at.clone().unwrap_or_else(|| at.clone()),
                         quote: quote.clone(),
                         char_start: None,
                         char_end: None,

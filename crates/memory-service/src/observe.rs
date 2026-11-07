@@ -291,6 +291,7 @@ pub async fn observe<S: StorageLike>(
                 source: "observe".to_owned(),
                 document_ref: None,
                 chunk_hash: None,
+                observed_at: turns.last().map(|t| t.at.clone()),
             },
             &mut sink,
         )

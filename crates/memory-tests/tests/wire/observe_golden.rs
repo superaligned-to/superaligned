@@ -315,6 +315,7 @@ async fn the_recorded_persist_cases_replay() {
                 source: "observe".to_owned(),
                 document_ref: None,
                 chunk_hash: None,
+                observed_at: None,
             },
             &mut |record| records.push(record),
         )

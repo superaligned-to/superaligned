@@ -519,14 +519,22 @@ fn with_neighbours(
 /// `co_occurs` confidence of turns one step apart in a thread.
 const ADJACENT_TURN: f64 = 0.5;
 
-fn day_of(file: &MemoryFile) -> Option<String> {
-    let fm = &file.frontmatter;
-    [fm.valid_at(), fm.created()]
-        .into_iter()
-        .flatten()
-        .find_map(|at| parse_instant(at.trim()))
+fn day(at: Option<&str>) -> Option<String> {
+    parse_instant(at?.trim())
         .and_then(iso_instant)
         .map(|iso| iso.chars().take(10).collect())
+}
+
+/// When it happened, then when it was said if that differs: `2023-05-08, said 2023-05-15`.
+fn day_of(file: &MemoryFile) -> Option<String> {
+    let fm = &file.frontmatter;
+    let happened = day(fm.valid_at());
+    let said = day(fm.get("observedAt").and_then(JsonValue::as_str)).or_else(|| day(fm.created()));
+    match (happened, said) {
+        (Some(h), Some(s)) if h != s => Some(format!("{h}, said {s}")),
+        (Some(h), _) => Some(h),
+        (None, s) => s,
+    }
 }
 
 #[must_use]

@@ -47,6 +47,7 @@ pub struct ObserveRequest {
     pub content: String,
     pub flush: bool,
     pub agent: Option<AgentIdentity>,
+    pub observed_at: Option<String>,
 }
 
 struct Pending {
@@ -71,6 +72,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         context: &AccessContext<'_>,
         req: &ObserveRequest,
     ) -> Result<usize, Fault> {
+        if let Some(at) = &req.observed_at
+            && parse_instant(at).is_none()
+        {
+            return Err(Fault::bad_request(
+                "observedAt must be an ISO 8601 timestamp",
+            ));
+        }
         self.refresh().await?;
         let key = format!("{}\u{0}{}", context.write_namespace, req.session_key);
         self.remember_writer(&key, context, req);
@@ -218,7 +226,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     Turn {
                         role: req.role,
                         content: req.content.clone(),
-                        at: self.now(),
+                        at: req.observed_at.clone().unwrap_or_else(|| self.now()),
                         token_id: Some(context.token_id.to_owned()),
                     },
                     &policy.buffer,
@@ -358,6 +366,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     source: "observe".to_owned(),
                     document_ref: None,
                     chunk_hash: None,
+                    observed_at: turns.last().map(|t| t.at.clone()),
                 },
                 &mut sink,
             )
@@ -583,6 +592,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         source: "observe".to_owned(),
                         document_ref: None,
                         chunk_hash: None,
+                        observed_at: None,
                     },
                     &mut |_| {},
                 )

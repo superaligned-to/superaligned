@@ -143,6 +143,7 @@ pub async fn persist_via_facts<S: StorageLike>(
         source: "import".to_owned(),
         document_ref: Some(slug.to_owned()),
         chunk_hash: Some(chunk.hash.clone()),
+        observed_at: None,
     };
     let out = persist_facts(deps, &req, &mut |_| {}).await?;
     let kept_ids = out
