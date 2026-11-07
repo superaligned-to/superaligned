@@ -193,7 +193,7 @@ pub async fn open_service<S: StorageLike + 'static>(
     work: &Path,
     storage: Arc<S>,
     ns: &str,
-    embeddings: Arc<HashEmbeddings>,
+    embeddings: Arc<dyn Embeddings>,
     clock: Clock,
 ) -> Result<MemoryService<S>, String> {
     let s = |v: &str| JsonValue::String(v.to_owned());

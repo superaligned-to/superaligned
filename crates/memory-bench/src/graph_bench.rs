@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use memory_core::access::{AccessContext, Capabilities};
+use memory_service::embeddings::{Embeddings, OpenAiEmbeddingConfig, OpenAiEmbeddings};
 use memory_service::service::{Clock, MemoryService, RecallIn, WriteRequest};
 use memory_store::port::StorageLike;
 
@@ -10,6 +11,7 @@ use crate::recall_bench::{HashEmbeddings, Timings, open_service, pct};
 use crate::workload::{self, Spec};
 
 pub struct Opts {
+    pub embed: Option<(String, String)>,
     pub memories: usize,
     pub recalls: usize,
     pub writes: usize,
@@ -86,7 +88,24 @@ pub async fn run<S: StorageLike + 'static>(
         .into_iter()
         .map(|q| q.prompt)
         .collect();
-    let embeddings = Arc::new(HashEmbeddings::new("qwen3-embedding:0.6b", 1024)?);
+    let embeddings: Arc<dyn Embeddings> = match &opts.embed {
+        None => Arc::new(HashEmbeddings::new("qwen3-embedding:0.6b", 1024)?),
+        Some((url, model)) => Arc::new(
+            OpenAiEmbeddings::new(OpenAiEmbeddingConfig {
+                base_url: url.clone(),
+                api_key: None,
+                model: model.clone(),
+                dimensions: Some(1024),
+                revision: None,
+                batch_size: None,
+                timeout_ms: Some(30_000),
+                max_retries: Some(0),
+                client: None,
+                data_dir: None,
+            })
+            .map_err(|e| e.to_string())?,
+        ),
+    };
     let svc: MemoryService<S> =
         open_service(work, storage, NS, embeddings, Clock::system()).await?;
     let read = vec![NS.to_owned()];
@@ -114,6 +133,9 @@ pub async fn run<S: StorageLike + 'static>(
         steady.push(t, &stages);
     }
     out.push_str(&row("recall", &steady.total));
+    for k in &steady.order {
+        out.push_str(&row(&format!("  {k}"), &steady.stages[k]));
+    }
     let mut after = Timings::default();
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

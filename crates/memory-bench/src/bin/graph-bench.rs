@@ -9,6 +9,7 @@ use memory_bench::graph_bench::{Opts, run};
 const USAGE: &str = "\
 graph-bench --driver fs|sqlite|postgres --work DIR [--url URL] [--memories N]
             [--recalls N] [--writes N] [--graphs N]
+            [--embed-url URL --embed-model MODEL]
 
 Seeds the store with the synthetic graph corpus when it is empty, then times
 recall, recall right after a write, and the graph view through the service.
@@ -32,12 +33,14 @@ fn num(name: &str, dflt: usize) -> Result<usize, String> {
 }
 
 async fn main_inner() -> Result<String, String> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let (Some(driver), Some(work)) = (arg("--driver"), arg("--work")) else {
         return Err(USAGE.to_owned());
     };
     let work = PathBuf::from(work);
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let opts = Opts {
+        embed: arg("--embed-url").zip(arg("--embed-model")),
         memories: num("--memories", 26_000)?,
         recalls: num("--recalls", 100)?,
         writes: num("--writes", 50)?,
