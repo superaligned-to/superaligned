@@ -448,7 +448,7 @@ struct ActiveTx {
     projection: bool,
     rollback: bool,
     committed: Vec<Box<dyn FnOnce() + Send>>,
-    vector_ops: Vec<crate::postgres_vectors::VectorOp>,
+    vector_ops: Vec<crate::vectors::VectorOp>,
 }
 
 tokio::task_local! {
@@ -649,7 +649,7 @@ impl Backend {
         self.active_client_if_any().is_some()
     }
 
-    pub(crate) fn push_vector_op(&self, op: crate::postgres_vectors::VectorOp) {
+    pub(crate) fn push_vector_op(&self, op: crate::vectors::VectorOp) {
         let _ = ACTIVE_TX.try_with(|slot| {
             if let Some(tx) = slot.borrow_mut().as_mut() {
                 tx.vector_ops.push(op);
@@ -657,7 +657,7 @@ impl Backend {
         });
     }
 
-    pub(crate) fn vector_ops(&self) -> Vec<crate::postgres_vectors::VectorOp> {
+    pub(crate) fn vector_ops(&self) -> Vec<crate::vectors::VectorOp> {
         ACTIVE_TX
             .try_with(|slot| {
                 slot.borrow()

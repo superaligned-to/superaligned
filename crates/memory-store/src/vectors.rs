@@ -177,6 +177,133 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
     dot / (na.sqrt() * nb.sqrt())
 }
 
+/// `v` scaled to unit length; a zero vector stays zero, so its dot with
+/// anything is 0, as its cosine is.
+#[must_use]
+pub fn normalized(v: &[f32]) -> Vec<f32> {
+    let norm = v
+        .iter()
+        .map(|x| f64::from(*x) * f64::from(*x))
+        .sum::<f64>()
+        .sqrt();
+    if norm == 0.0 {
+        return v.to_vec();
+    }
+    v.iter().map(|x| (f64::from(*x) / norm) as f32).collect()
+}
+
+const LANES: usize = 16;
+
+/// The dot product of two unit vectors, which is their cosine. Independent
+/// accumulators let the loop vectorize; the lane order is fixed, so the score
+/// is the same on every run.
+#[must_use]
+pub fn unit_dot(a: &[f32], b: &[f32]) -> f64 {
+    if a.len() != b.len() || a.is_empty() {
+        return 0.0;
+    }
+    let mut acc = [0.0_f32; LANES];
+    let (ca, ra) = a.as_chunks::<LANES>();
+    let (cb, rb) = b.as_chunks::<LANES>();
+    for (x, y) in ca.iter().zip(cb) {
+        for i in 0..LANES {
+            acc[i] += x[i] * y[i];
+        }
+    }
+    let mut sum: f32 = acc.iter().sum();
+    for (x, y) in ra.iter().zip(rb) {
+        sum += x * y;
+    }
+    f64::from(sum)
+}
+
+pub(crate) type Entry = std::sync::Arc<(String, String, Vec<f32>)>;
+
+#[derive(Clone, Debug)]
+pub(crate) enum VectorOp {
+    Upsert(Vec<VectorRow>),
+    Forget {
+        namespace: String,
+        memory_id: String,
+    },
+}
+
+pub(crate) fn touches(ops: &[VectorOp], ns: &str, space_id: &str) -> bool {
+    ops.iter().any(|op| match op {
+        VectorOp::Upsert(rows) => rows
+            .iter()
+            .any(|r| r.namespace == ns && r.space_id == space_id),
+        VectorOp::Forget { namespace, .. } => namespace == ns,
+    })
+}
+
+/// A cached (namespace, space) list with `ops` applied; upserted rows are
+/// already unit length.
+pub(crate) fn overlay(base: &[Entry], ops: &[VectorOp], ns: &str, space_id: &str) -> Vec<Entry> {
+    let mut v: Vec<Entry> = base.to_vec();
+    let mut at: std::collections::HashMap<String, usize> = v
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.0.clone(), i))
+        .collect();
+    for op in ops {
+        match op {
+            VectorOp::Upsert(rows) => {
+                for r in rows
+                    .iter()
+                    .filter(|r| r.namespace == ns && r.space_id == space_id)
+                {
+                    let e = std::sync::Arc::new((r.hash.clone(), r.memory_id.clone(), r.v.clone()));
+                    match at.get(&r.hash) {
+                        Some(&i) => v[i] = e,
+                        None => {
+                            at.insert(r.hash.clone(), v.len());
+                            v.push(e);
+                        }
+                    }
+                }
+            }
+            VectorOp::Forget {
+                namespace,
+                memory_id,
+            } if namespace == ns => {
+                v.retain(|e| e.1 != *memory_id);
+                at = v
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| (e.0.clone(), i))
+                    .collect();
+            }
+            VectorOp::Forget { .. } => {}
+        }
+    }
+    v
+}
+
+/// Normalizes rows on their way into a store, so every stored vector is unit
+/// length and a search is one dot product per row.
+pub(crate) fn unit_rows(rows: Vec<VectorRow>) -> Vec<VectorRow> {
+    rows.into_iter()
+        .map(|r| VectorRow {
+            v: normalized(&r.v),
+            ..r
+        })
+        .collect()
+}
+
+/// Exact cosine of `query` over cached unit rows, best first.
+pub(crate) fn score_unit<'a>(
+    query: &[f32],
+    rows: impl Iterator<Item = &'a Entry>,
+    out: &mut Vec<ScoredRow>,
+) {
+    let q = normalized(query);
+    out.extend(rows.map(|e| ScoredRow {
+        memory_id: e.1.clone(),
+        score: unit_dot(&q, &e.2),
+    }));
+}
+
 pub(crate) fn rank(scored: &mut Vec<ScoredRow>, limit: usize) {
     scored.sort_by(|a, b| {
         b.score

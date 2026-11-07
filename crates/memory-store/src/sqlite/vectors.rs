@@ -6,7 +6,8 @@ use rusqlite::Row;
 use super::{Bump, Db};
 use crate::port::StoreError;
 use crate::vectors::{
-    ScoredRow, SpaceHeader, SpaceStatus, VectorRow, cosine, decode_f32le, encode_f32le, rank,
+    Entry, ScoredRow, SpaceHeader, SpaceStatus, VectorOp, VectorRow, decode_f32le, encode_f32le,
+    normalized, overlay, rank, score_unit, touches, unit_rows,
 };
 
 const VECTORS: Bump = Bump {
@@ -14,15 +15,24 @@ const VECTORS: Bump = Bump {
     vectors: true,
 };
 
-type Loaded = Arc<Vec<(String, Vec<f32>)>>;
+type Loaded = Arc<Vec<Entry>>;
 type Cache = (String, HashMap<(String, String), Loaded>);
 
 /// Search is exact, over the vectors of each (namespace, space) cached in
-/// process and dropped whenever the stored vector revision moves.
+/// process. This process's own writes patch the cache in place; a revision
+/// moved by anyone else drops it.
 #[derive(Clone)]
 pub struct SqliteVectors {
     db: Arc<Db>,
-    cache: Arc<Mutex<Cache>>,
+    pub(super) cache: Arc<Mutex<Cache>>,
+}
+
+fn vector_revision(tx: &rusqlite::Transaction<'_>) -> Result<i64, StoreError> {
+    Ok(tx.query_row(
+        "select vector_revision from schema_version where singleton = 1",
+        [],
+        |r| r.get(0),
+    )?)
 }
 
 fn row_of(row: &Row<'_>) -> Result<VectorRow, StoreError> {
@@ -93,9 +103,13 @@ impl SqliteVectors {
         if rows.is_empty() {
             return Ok(());
         }
+        let rows = unit_rows(rows);
         let space = space.clone();
-        self.db
+        let op = VectorOp::Upsert(rows.clone());
+        let pre = self
+            .db
             .mutate(move |tx| {
+                let pre = vector_revision(tx)?;
                 tx.execute(
                     "insert into vector_spaces(space_id, model, dimensions, revision) values (?1, ?2, ?3, ?4) \
                      on conflict(space_id) do update set model = excluded.model, \
@@ -110,9 +124,25 @@ impl SqliteVectors {
                 for r in &rows {
                     stmt.execute((&r.namespace, &r.space_id, &r.hash, &r.memory_id, encode_f32le(&r.v)))?;
                 }
-                Ok(((), Some(VECTORS)))
+                Ok((pre, Some(VECTORS)))
             })
-            .await
+            .await?;
+        self.advance(pre, &op);
+        Ok(())
+    }
+
+    fn advance(&self, pre: i64, op: &VectorOp) {
+        let mut cache = self.cache.lock().unwrap_or_else(|p| p.into_inner());
+        if cache.0 != format!("{}:{pre}", self.db.identity) {
+            return;
+        }
+        let ops = std::slice::from_ref(op);
+        for ((ns, space_id), list) in &mut cache.1 {
+            if touches(ops, ns, space_id) {
+                *list = Arc::new(overlay(list, ops, ns, space_id));
+            }
+        }
+        cache.0 = format!("{}:{}", self.db.identity, pre + 1);
     }
 
     pub async fn lookup(
@@ -157,12 +187,13 @@ impl SqliteVectors {
             .db
             .call(move |conn| {
                 let mut stmt = conn.prepare(
-                    "select memory_id, embedding from vectors where namespace = ?1 and space_id = ?2",
+                    "select hash, memory_id, embedding from vectors where namespace = ?1 and space_id = ?2",
                 )?;
                 let mut rows = stmt.query((&n, &s))?;
                 let mut out = Vec::new();
                 while let Some(row) = rows.next()? {
-                    out.push((row.get::<_, String>(0)?, decode_f32le(&row.get::<_, Vec<u8>>(1)?)?));
+                    let v = normalized(&decode_f32le(&row.get::<_, Vec<u8>>(2)?)?);
+                    out.push(Arc::new((row.get::<_, String>(0)?, row.get::<_, String>(1)?, v)));
                 }
                 Ok(out)
             })
@@ -187,28 +218,33 @@ impl SqliteVectors {
         }
         let mut scored = Vec::new();
         for ns in namespaces {
-            for (id, v) in self.loaded(ns, space_id).await?.iter() {
-                scored.push(ScoredRow {
-                    memory_id: id.clone(),
-                    score: cosine(query, v),
-                });
-            }
+            score_unit(query, self.loaded(ns, space_id).await?.iter(), &mut scored);
         }
         rank(&mut scored, limit);
         Ok(scored)
     }
 
     pub async fn forget(&self, ns: &str, memory_id: &str) -> Result<(), StoreError> {
+        let op = VectorOp::Forget {
+            namespace: ns.to_owned(),
+            memory_id: memory_id.to_owned(),
+        };
         let (ns, id) = (ns.to_owned(), memory_id.to_owned());
-        self.db
+        let pre = self
+            .db
             .mutate(move |tx| {
+                let pre = vector_revision(tx)?;
                 let n = tx.execute(
                     "delete from vectors where namespace = ?1 and memory_id = ?2",
                     (&ns, &id),
                 )?;
-                Ok(((), (n > 0).then_some(VECTORS)))
+                Ok(((n > 0).then_some(pre), (n > 0).then_some(VECTORS)))
             })
-            .await
+            .await?;
+        if let Some(pre) = pre {
+            self.advance(pre, &op);
+        }
+        Ok(())
     }
 
     pub async fn count(&self, ns: &str, space_id: &str) -> Result<u64, StoreError> {

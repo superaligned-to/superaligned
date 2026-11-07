@@ -12,7 +12,10 @@ use tokio_postgres::{Client, Row};
 use crate::port::StoreError;
 use crate::postgres::{Backend, PostgresStore, detached, store_error};
 use crate::schema::ADVISORY_XACT_LOCK;
-use crate::vectors::{ScoredRow, SpaceHeader, SpaceStatus, VectorRow, cosine, rank};
+use crate::vectors::{
+    Entry, ScoredRow, SpaceHeader, SpaceStatus, VectorOp, VectorRow, normalized, overlay, rank,
+    score_unit, touches, unit_rows,
+};
 
 pub const VECTOR_SCHEMA_VERSION: i32 = 1;
 
@@ -39,54 +42,9 @@ impl VectorMode {
     }
 }
 
-type Entry = Arc<(String, String, Vec<f32>)>;
 type Loaded = Arc<Vec<Entry>>;
 type Spaces = HashMap<(String, String), Loaded>;
 type Cache = (Option<i64>, Spaces);
-
-#[derive(Clone, Debug)]
-pub(crate) enum VectorOp {
-    Upsert(Vec<VectorRow>),
-    Forget {
-        namespace: String,
-        memory_id: String,
-    },
-}
-
-fn touches(ops: &[VectorOp], ns: &str, space_id: &str) -> bool {
-    ops.iter().any(|op| match op {
-        VectorOp::Upsert(rows) => rows
-            .iter()
-            .any(|r| r.namespace == ns && r.space_id == space_id),
-        VectorOp::Forget { namespace, .. } => namespace == ns,
-    })
-}
-
-fn overlay(base: &[Entry], ops: &[VectorOp], ns: &str, space_id: &str) -> Vec<Entry> {
-    let mut v: Vec<Entry> = base.to_vec();
-    for op in ops {
-        match op {
-            VectorOp::Upsert(rows) => {
-                for r in rows
-                    .iter()
-                    .filter(|r| r.namespace == ns && r.space_id == space_id)
-                {
-                    let e = Arc::new((r.hash.clone(), r.memory_id.clone(), r.v.clone()));
-                    match v.iter().position(|x| x.0 == e.0) {
-                        Some(i) => v[i] = e,
-                        None => v.push(e),
-                    }
-                }
-            }
-            VectorOp::Forget {
-                namespace,
-                memory_id,
-            } if namespace == ns => v.retain(|e| e.1 != *memory_id),
-            VectorOp::Forget { .. } => {}
-        }
-    }
-    v
-}
 
 fn advance(cache: &Mutex<Cache>, new: i64, ops: &[VectorOp]) {
     let mut c = cache.lock().unwrap_or_else(|p| p.into_inner());
@@ -294,6 +252,7 @@ impl PgVectors {
         if rows.is_empty() {
             return Ok(());
         }
+        let rows = unit_rows(rows);
         let dims = i32::try_from(space.dimensions).unwrap_or(i32::MAX);
         let sql = format!(
             "insert into vectors(namespace, space_id, hash, memory_id, embedding) \
@@ -379,7 +338,7 @@ impl PgVectors {
             .await?;
         let rows: Loaded = Arc::new(
             rows.iter()
-                .map(|r| Arc::new((r.get(0), r.get(1), r.get(2))))
+                .map(|r| Arc::new((r.get(0), r.get(1), normalized(&r.get::<_, Vec<f32>>(2)))))
                 .collect(),
         );
         let mut cache = self.cache.lock().unwrap_or_else(|p| p.into_inner());
@@ -426,12 +385,7 @@ impl PgVectors {
         }
         let mut scored = Vec::new();
         for ns in namespaces {
-            for e in self.loaded(ns, space_id).await?.iter() {
-                scored.push(ScoredRow {
-                    memory_id: e.1.clone(),
-                    score: cosine(query, &e.2),
-                });
-            }
+            score_unit(query, self.loaded(ns, space_id).await?.iter(), &mut scored);
         }
         rank(&mut scored, limit);
         Ok(scored)

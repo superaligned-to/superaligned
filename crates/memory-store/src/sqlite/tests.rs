@@ -239,3 +239,100 @@ async fn state_rejects_numeric_bodies_in_documents_and_streams() {
         }
     }
 }
+
+fn vrow(hash: &str, id: &str, v: Vec<f32>) -> crate::vectors::VectorRow {
+    crate::vectors::VectorRow {
+        namespace: "team".to_owned(),
+        space_id: "m@3".to_owned(),
+        hash: hash.to_owned(),
+        memory_id: id.to_owned(),
+        v,
+    }
+}
+
+#[tokio::test]
+async fn own_vector_writes_patch_the_cache_and_foreign_ones_drop_it() {
+    let dir = crate::tests_support::temp_dir("memory-sqlite-vcache-");
+    let store = open(dir.path());
+    let vx = store.vectors();
+    let space = crate::vectors::SpaceHeader {
+        id: "m@3".to_owned(),
+        model: "m".to_owned(),
+        dimensions: 3,
+        revision: None,
+    };
+    let ns = vec!["team".to_owned()];
+    let ok = |r: Result<(), StoreError>| r.unwrap_or_else(|e| panic!("{e}"));
+    ok(vx
+        .upsert(&space, vec![vrow("h1", "m1", vec![3.0, 0.0, 0.0])])
+        .await);
+    let hits = vx
+        .search(&ns, "m@3", &[1.0, 0.0, 0.0], 5)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(hits.len(), 1);
+    assert!((hits[0].score - 1.0).abs() < 1e-6);
+    let held = |vx: &SqliteVectors| vx.cache.lock().map(|c| c.0.clone()).unwrap_or_default();
+    let before = held(&vx);
+
+    ok(vx
+        .upsert(&space, vec![vrow("h2", "m2", vec![0.0, 2.0, 0.0])])
+        .await);
+    let after = held(&vx);
+    assert_ne!(before, after);
+    assert_eq!(after, vx.revision().await.unwrap_or_else(|e| panic!("{e}")));
+    let cached = vx
+        .cache
+        .lock()
+        .map(|c| c.1.values().map(|l| l.len()).sum::<usize>())
+        .unwrap_or(0);
+    assert_eq!(
+        cached, 2,
+        "the write patched the cached list instead of dropping it"
+    );
+
+    ok(vx.forget("team", "m1").await);
+    let hits = vx
+        .search(&ns, "m@3", &[1.0, 1.0, 0.0], 5)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        hits.iter()
+            .map(|h| h.memory_id.as_str())
+            .collect::<Vec<_>>(),
+        ["m2"]
+    );
+
+    let other = store.vectors();
+    ok(other
+        .upsert(&space, vec![vrow("h3", "m3", vec![0.0, 0.0, 1.0])])
+        .await);
+    let hits = vx
+        .search(&ns, "m@3", &[0.0, 0.0, 1.0], 5)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        hits[0].memory_id, "m3",
+        "a write this cache did not see reloads it"
+    );
+}
+
+#[test]
+fn unit_dot_over_normalized_rows_is_cosine() {
+    use crate::vectors::{cosine, normalized, unit_dot};
+    let mut seed = 7u64;
+    let mut next = || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        ((seed >> 33) as f32 / (1u64 << 31) as f32) - 0.5
+    };
+    for dims in [1usize, 3, 16, 17, 1024] {
+        let a: Vec<f32> = (0..dims).map(|_| next()).collect();
+        let b: Vec<f32> = (0..dims).map(|_| next()).collect();
+        let got = unit_dot(&normalized(&a), &normalized(&b));
+        assert!((got - cosine(&a, &b)).abs() < 1e-5, "{dims}: {got}");
+    }
+    assert_eq!(
+        unit_dot(&normalized(&[0.0, 0.0]), &normalized(&[1.0, 0.0])),
+        0.0
+    );
+}
