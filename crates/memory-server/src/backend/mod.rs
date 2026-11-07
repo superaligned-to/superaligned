@@ -1,4 +1,5 @@
 mod admin;
+pub use admin::capabilities;
 mod admin_views;
 pub mod agent;
 pub mod agent_conv;
