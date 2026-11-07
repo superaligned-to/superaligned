@@ -1,5 +1,16 @@
 use super::*;
 
+// Locks the rows in id order, then rewrites only frontmatter; content is never
+// read. `version` still moves because it keys the row cache.
+const RECORD_ACCESS_SQL: &str = "with bumps as (select * from unnest($1::text[], $2::bigint[]) as b(id, n)),
+  locked as (select m.id, m.frontmatter from memories m join bumps using (id) order by m.id collate \"C\" for update of m)
+update memories as m set frontmatter = m.frontmatter || jsonb_build_object(
+    'accessCount', coalesce((m.frontmatter->>'accessCount')::bigint, 0) + bumps.n,
+    'lastAccessed', greatest(coalesce(m.frontmatter->>'lastAccessed', ''), $3::text)),
+  version = gen_random_uuid()
+from bumps, locked where m.id = bumps.id and locked.id = m.id
+returning m.namespace, locked.frontmatter::text, m.frontmatter::text";
+
 pub(super) const RECORD_RECURRENCE_SQL: &str =
     "update memories set frontmatter = frontmatter || jsonb_build_object(
   'recurrence', jsonb_build_object(
@@ -21,50 +32,53 @@ impl Backend {
         for id in ids {
             *multiplicities.entry(id.clone()).or_default() += 1;
         }
-        let ids: Vec<_> = multiplicities.keys().cloned().collect();
+        let (ids, increments): (Vec<String>, Vec<i64>) = multiplicities.into_iter().unzip();
         self.transaction_result(|| async {
             let client = self.active_client()?;
-            let rows = client.query(
-                "select id,namespace,frontmatter::text,content from memories where id=any($1) order by id collate \"C\" for update",
-                &[&ids],
-            ).await.map_err(store_error)?;
-            if rows.is_empty() { return Ok(()); }
-            let before = rows.iter().map(|row| self.file_from_row(row)).collect::<Result<Vec<_>, _>>()?;
-            let locked_ids: Vec<_> = before.iter().filter_map(|file| file.frontmatter.id().map(str::to_owned)).collect();
-            let increments: Vec<_> = locked_ids.iter().map(|id| multiplicities[id]).collect();
-            let rows = client.query(
-                "with bumps as (select * from unnest($1::text[], $2::bigint[]) as changes(id,n))
-                 update memories as m set frontmatter=m.frontmatter || jsonb_build_object(
-                   'accessCount', coalesce((m.frontmatter->>'accessCount')::bigint,0)+bumps.n,
-                   'lastAccessed', greatest(coalesce(m.frontmatter->>'lastAccessed',''),$3::text)),
-                   version=gen_random_uuid()
-                 from bumps where m.id=bumps.id returning m.id,m.namespace,m.frontmatter::text,m.content",
-                &[&locked_ids,&increments,&at_iso],
-            ).await.map_err(store_error)?;
-            let after = rows.iter().map(|row| self.file_from_row(row)).collect::<Result<Vec<_>, _>>()?;
-            let before_by_id: std::collections::BTreeMap<_, _> = before.iter().filter_map(|file| file.frontmatter.id().map(|id| (id,file))).collect();
-            let mut namespaces = std::collections::BTreeMap::<String, Vec<(&MemoryFile,&MemoryFile)>>::new();
-            for file in &after {
-                if let Some(old) = file.frontmatter.id().and_then(|id| before_by_id.get(id)) {
-                    let namespace = file.frontmatter.get("namespace").and_then(JsonValue::as_str).unwrap_or_default();
-                    namespaces.entry(crate::stats::key(namespace)).or_default().push((old,file));
-                }
+            let rows = client
+                .query(RECORD_ACCESS_SQL, &[&ids, &increments, &at_iso])
+                .await
+                .map_err(store_error)?;
+            let mut namespaces = std::collections::BTreeMap::<
+                String,
+                Vec<(MemoryFrontmatter, MemoryFrontmatter)>,
+            >::new();
+            for row in &rows {
+                let namespace: String = row.get(0);
+                let before = frontmatter_from_json(&row.get::<_, String>(1))?;
+                let after = frontmatter_from_json(&row.get::<_, String>(2))?;
+                namespaces
+                    .entry(crate::stats::key(&namespace))
+                    .or_default()
+                    .push((before, after));
             }
             let now = crate::stats::now_ms();
             for (key, changes) in namespaces {
                 self.lock(&format!("state:{key}")).await?;
-                let rows = client.query("select body from documents where key=$1", &[&key]).await.map_err(store_error)?;
-                let Some(row) = rows.first() else { continue; };
+                let rows = client
+                    .query("select body from documents where key=$1", &[&key])
+                    .await
+                    .map_err(store_error)?;
+                let Some(row) = rows.first() else {
+                    continue;
+                };
                 let bytes: Vec<u8> = row.get(0);
-                let raw = std::str::from_utf8(&bytes).map_err(|err| StoreError::message(err.to_string()))?;
+                let raw = std::str::from_utf8(&bytes)
+                    .map_err(|err| StoreError::message(err.to_string()))?;
                 let mut stats = crate::stats::decode(raw)?;
-                for (old, new) in changes { stats.apply(Some(old),Some(new),now); }
+                for (before, after) in &changes {
+                    stats.apply_access(before, after, now);
+                }
                 let body = crate::stats::encode(&stats)?.into_bytes();
-                client.execute(INSERT_DOCUMENT, &[&key,&body]).await.map_err(store_error)?;
+                client
+                    .execute(INSERT_DOCUMENT, &[&key, &body])
+                    .await
+                    .map_err(store_error)?;
             }
             self.mark_dirty(false);
             Ok(())
-        }).await
+        })
+        .await
     }
 
     pub(super) async fn lock_stats_namespaces(

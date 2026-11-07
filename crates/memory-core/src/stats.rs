@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::js_text::is_js_whitespace;
 use crate::temporal::{effective_invalid_at, effective_valid_at, is_current, parse_instant};
-use crate::types::MemoryFile;
+use crate::types::{MemoryFile, MemoryFrontmatter};
 
 pub const DAY_MS: f64 = 86_400_000.0;
 const EXTREMES: usize = 32;
@@ -52,20 +52,24 @@ impl StatsItem {
                 .and_then(|value| value.as_str())
                 .unwrap_or_default()
                 .to_owned(),
-            access_count: file
-                .frontmatter
-                .get("accessCount")
-                .and_then(|n| n.as_f64())
-                .filter(|n| n.is_finite())
-                .map_or(0.0, |n| n.max(0.0)),
-            last_accessed: file
-                .frontmatter
-                .get("lastAccessed")
-                .and_then(|s| s.as_str())
-                .and_then(parse_instant),
+            access_count: access_of(&file.frontmatter).0,
+            last_accessed: access_of(&file.frontmatter).1,
             subject: file.frontmatter.get("subject").is_some(),
         }
     }
+}
+
+fn access_of(fm: &MemoryFrontmatter) -> (f64, Option<f64>) {
+    let count = fm
+        .get("accessCount")
+        .and_then(|n| n.as_f64())
+        .filter(|n| n.is_finite())
+        .map_or(0.0, |n| n.max(0.0));
+    let last = fm
+        .get("lastAccessed")
+        .and_then(|s| s.as_str())
+        .and_then(parse_instant);
+    (count, last)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -135,14 +139,7 @@ fn instant_count(counts: &mut BTreeMap<i64, u64>, at: f64, add: bool) {
 impl MemoryStats {
     fn contribution(&mut self, item: &StatsItem, add: bool) {
         count(&mut self.current, add);
-        if item.access_count > 0.0 || item.last_accessed.is_some() {
-            count(&mut self.accessed, add);
-        }
-        self.recorded_accesses += if add {
-            item.access_count
-        } else {
-            -item.access_count
-        };
+        self.access_part(item.access_count, item.last_accessed, add);
         if item.subject {
             count(&mut self.subject_attributed, add);
         }
@@ -163,10 +160,6 @@ impl MemoryStats {
                 .updated_instants
                 .last_key_value()
                 .map(|(_, row)| row.at.clone());
-        }
-        if let Some(at) = item.last_accessed {
-            day_count(&mut self.accessed_days, at, add);
-            instant_count(&mut self.accessed_instants, at, add);
         }
         if let Some(at) = parse_instant(&item.created).filter(|at| *at <= self.at) {
             count(&mut self.dated, add);
@@ -192,6 +185,45 @@ impl MemoryStats {
             {
                 self.needs_rebuild = true;
             }
+        }
+    }
+
+    fn access_part(&mut self, access_count: f64, last_accessed: Option<f64>, add: bool) {
+        if access_count > 0.0 || last_accessed.is_some() {
+            count(&mut self.accessed, add);
+        }
+        self.recorded_accesses += if add { access_count } else { -access_count };
+        if let Some(at) = last_accessed {
+            day_count(&mut self.accessed_days, at, add);
+            instant_count(&mut self.accessed_instants, at, add);
+        }
+    }
+
+    /// An access bump: the same deltas `apply` would make for a change that
+    /// touched only `accessCount` and `lastAccessed`, without the content a
+    /// full item needs.
+    pub fn apply_access(
+        &mut self,
+        before: &MemoryFrontmatter,
+        after: &MemoryFrontmatter,
+        now: f64,
+    ) {
+        self.advance(now);
+        let (old_count, old_last) = access_of(before);
+        let (new_count, new_last) = access_of(after);
+        if is_current(after, now) {
+            self.access_part(old_count, old_last, false);
+            self.access_part(new_count, new_last, true);
+        }
+        let id = after.id().unwrap_or_default();
+        let items = self
+            .oldest
+            .iter_mut()
+            .chain(self.newest.iter_mut())
+            .chain(self.transitions.iter_mut().map(|t| &mut t.item));
+        for item in items.filter(|item| item.id == id) {
+            item.access_count = new_count;
+            item.last_accessed = new_last;
         }
     }
 
@@ -371,5 +403,24 @@ mod tests {
         let rebuilt = MemoryStats::rebuild(&[a, inactive, latest], now + DAY_MS);
         assert_eq!(row.last_write, rebuilt.last_write);
         assert_eq!(row.updated_instants, rebuilt.updated_instants);
+    }
+
+    #[test]
+    fn an_access_bump_matches_the_full_apply_without_content() {
+        let now = parse_instant("2026-01-05T00:00:00.000Z").unwrap_or(0.0);
+        let files: Vec<MemoryFile> = ["a", "b", "c"].iter().map(|id| file(id)).collect();
+        let mut bumped = files[1].clone();
+        bumped.frontmatter.set("accessCount", 3.0);
+        bumped
+            .frontmatter
+            .set("lastAccessed", "2026-01-04T00:00:00.000Z");
+        let mut full = MemoryStats::rebuild(&files, now);
+        let mut narrow = full.clone();
+        full.apply(Some(&files[1]), Some(&bumped), now);
+        narrow.apply_access(&files[1].frontmatter, &bumped.frontmatter, now);
+        narrow.needs_rebuild = full.needs_rebuild;
+        assert_eq!(full, narrow);
+        assert_eq!(narrow.recorded_accesses, 3.0);
+        assert_eq!(narrow.accessed, 1);
     }
 }

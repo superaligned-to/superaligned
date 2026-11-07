@@ -21,6 +21,11 @@ const RECORD_ACCESS: &str = "update memories set frontmatter = json_set(frontmat
   '$.lastAccessed', max(coalesce(json_extract(frontmatter, '$.lastAccessed'), ''), ?2))
   where id = ?1";
 
+const RECORD_ACCESS_N: &str = "update memories set frontmatter = json_set(frontmatter,
+  '$.accessCount', coalesce(json_extract(frontmatter, '$.accessCount'), 0) + ?3,
+  '$.lastAccessed', max(coalesce(json_extract(frontmatter, '$.lastAccessed'), ''), ?2))
+  where id = ?1 returning frontmatter";
+
 const RECORD_RECURRENCE: &str = "update memories set frontmatter = json_set(frontmatter,
   '$.recurrence', json_object(
     'count', coalesce(json_extract(frontmatter, '$.recurrence.count'), 0) + 1,
@@ -371,6 +376,63 @@ impl StorageLike for SqliteStorage {
 
     async fn record_access(&self, id: &str, at_iso: &str) -> Result<(), StoreError> {
         self.bump(RECORD_ACCESS, id, at_iso).await
+    }
+
+    async fn record_access_many(&self, ids: &[String], at_iso: &str) -> Result<(), StoreError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut bumps = std::collections::BTreeMap::<String, i64>::new();
+        for id in ids {
+            *bumps.entry(id.clone()).or_default() += 1;
+        }
+        let at = at_iso.to_owned();
+        self.db
+            .mutate(move |tx| {
+                let mut namespaces = std::collections::BTreeMap::<
+                    String,
+                    Vec<(MemoryFrontmatter, MemoryFrontmatter)>,
+                >::new();
+                for (id, n) in &bumps {
+                    let row: Option<(String, String)> = tx
+                        .query_row(
+                            "select namespace, frontmatter from memories where id = ?1",
+                            [id],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .optional()?;
+                    let Some((ns, before)) = row else { continue };
+                    let after: String =
+                        tx.query_row(RECORD_ACCESS_N, (id, &at, n), |r| r.get(0))?;
+                    namespaces.entry(ns).or_default().push((
+                        frontmatter_from_json(&before)?,
+                        frontmatter_from_json(&after)?,
+                    ));
+                }
+                let bumped = !namespaces.is_empty();
+                for (ns, changes) in namespaces {
+                    let key = crate::stats::key(&ns);
+                    let raw: Option<String> = tx
+                        .query_row(
+                            "select cast(body as text) from documents where key = ?1",
+                            [&key],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
+                    let Some(raw) = raw else { continue };
+                    let mut stats = crate::stats::decode(&raw)?;
+                    let now = crate::stats::now_ms();
+                    for (before, after) in &changes {
+                        stats.apply_access(before, after, now);
+                    }
+                    tx.execute(
+                        "update documents set body = ?2 where key = ?1",
+                        (&key, crate::stats::encode(&stats)?),
+                    )?;
+                }
+                Ok(((), bumped.then_some(COUNTERS)))
+            })
+            .await
     }
 
     async fn record_recurrence(&self, id: &str, at_iso: &str) -> Result<(), StoreError> {
