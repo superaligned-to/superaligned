@@ -1,22 +1,25 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use memory_core::entity_alias::AliasTable;
 use memory_core::graph::build::{GraphFacts, graph_facts};
-use memory_core::graph::store::{facts_view, live_facts, source_facts};
+use memory_core::graph::live::LiveGraph;
+use memory_core::graph::store::{live_facts, source_facts};
 use memory_core::graph::traverse::GraphView;
 use memory_core::js_json::JsonValue;
 use memory_core::namespaces::{namespace_set, namespace_set_key};
 use memory_core::search::bm25::Bm25Index;
-use memory_core::source::MapSource;
+use memory_core::source::{MapSource, MemorySource};
 use memory_core::types::MemoryFile;
 use memory_store::port::StorageLike;
 use tokio::sync::Mutex;
 
 use crate::entity_alias::read_alias_table_for_namespaces;
 use crate::fault::Fault;
+
+use memory_core::temporal::is_indexable;
 
 use super::vectors::{bm25_of, snapshot};
 
@@ -31,7 +34,14 @@ pub struct Projection {
     pub aliases: AliasTable,
     pub bm25: Arc<Bm25Index>,
     pub facts: Vec<GraphFacts>,
-    pub graph: Option<GraphView>,
+    pub live: Option<LiveGraph>,
+}
+
+impl Projection {
+    #[must_use]
+    pub fn graph(&self) -> Option<&GraphView> {
+        self.live.as_ref().map(LiveGraph::view)
+    }
 }
 
 #[derive(Default)]
@@ -70,22 +80,37 @@ impl Projections {
             return Ok(p.clone());
         }
         let prev = held.sets.remove(&key).map(|(_, p)| p);
-        let (snap, versions, facts) = refreshed(storage, read, prev, graph).await?;
-        let (snap, aliases, bm25, facts, graph) =
-            tokio::task::spawn_blocking(move || build(snap, aliases, facts, &set, graph))
-                .await
-                .map_err(|e| Fault::internal(e.to_string()))?;
-        let p = Arc::new(Projection {
-            rev,
-            key: key.clone(),
-            read: read.to_vec(),
-            snap,
-            versions,
-            aliases,
-            bm25: Arc::new(bm25),
-            facts,
-            graph,
+        let changes = prev.as_ref().and_then(|p| {
+            let (from, to) = (p.rev.as_deref()?, rev.as_deref()?);
+            (p.aliases == aliases && p.live.is_some() == graph)
+                .then(|| storage.memory_changes(from, to))
+                .flatten()
         });
+        let p = match (prev, changes) {
+            (Some(prev), Some(ids)) => {
+                let mut p = patched(storage, read, prev, &ids, graph).await?;
+                p.rev = rev;
+                Arc::new(p)
+            }
+            (prev, _) => {
+                let (snap, versions, facts) = refreshed(storage, read, prev, graph).await?;
+                let (snap, aliases, bm25, facts, live) =
+                    tokio::task::spawn_blocking(move || build(snap, aliases, facts, &set, graph))
+                        .await
+                        .map_err(|e| Fault::internal(e.to_string()))?;
+                Arc::new(Projection {
+                    rev,
+                    key: key.clone(),
+                    read: read.to_vec(),
+                    snap,
+                    versions,
+                    aliases,
+                    bm25: Arc::new(bm25),
+                    facts,
+                    live,
+                })
+            }
+        };
         if p.rev.is_none() {
             held.sets.remove(&key);
             return Ok(p);
@@ -229,12 +254,92 @@ async fn refreshed<S: StorageLike>(
     Ok((snap, Some(now), facts))
 }
 
+/// Applies the ids the store says changed since `prev` was read: only those
+/// records are read, and the index and graph take them as a delta.
+async fn patched<S: StorageLike>(
+    storage: &S,
+    read: &[String],
+    prev: Arc<Projection>,
+    ids: &[String],
+    graph: bool,
+) -> Result<Projection, Fault> {
+    let mut p = Arc::try_unwrap(prev).unwrap_or_else(|shared| Projection {
+        rev: shared.rev.clone(),
+        key: shared.key.clone(),
+        read: shared.read.clone(),
+        snap: shared.snap.clone(),
+        versions: shared.versions.clone(),
+        aliases: shared.aliases.clone(),
+        bm25: Arc::new((*shared.bm25).clone()),
+        facts: shared.facts.clone(),
+        live: shared.live.clone(),
+    });
+    if ids.is_empty() {
+        return Ok(p);
+    }
+    let in_read = |ns: &str| read.iter().any(|r| r == ns);
+    let fresh: Vec<MemoryFile> = storage
+        .memories_by_ids(ids)
+        .await?
+        .into_iter()
+        .filter(|f| in_read(namespace_of(f)))
+        .collect();
+    let fresh_facts: Vec<GraphFacts> = if graph {
+        storage.graph_facts_by_ids(ids).await?
+    } else {
+        Some(Vec::new())
+    }
+    .unwrap_or_else(|| fresh.iter().filter_map(graph_facts).collect())
+    .into_iter()
+    .filter(|f| in_read(&f.namespace))
+    .collect();
+    let ids = ids.to_vec();
+    let set = namespace_set(read);
+    tokio::task::spawn_blocking(move || {
+        let gone: HashSet<String> = ids.iter().cloned().collect();
+        let bm25 = Arc::make_mut(&mut p.bm25);
+        for id in &ids {
+            if bm25.contains(id)
+                && let Some(old) = p.snap.get_memory_by_id(id)
+            {
+                bm25.remove(id, &old.content);
+            }
+        }
+        p.snap.patch(&gone, fresh);
+        for id in &ids {
+            if let Some(f) = p.snap.get_memory_by_id(id)
+                && is_indexable(&f.frontmatter)
+            {
+                bm25.add(id, &f.content);
+            }
+        }
+        if bm25.dead() > bm25.size() / 4 {
+            *bm25 = bm25_of(&p.snap, &set);
+        }
+        p.facts.retain(|f| !gone.contains(&f.id));
+        p.facts.extend(fresh_facts);
+        if let Some(live) = &mut p.live {
+            let now: Vec<GraphFacts> = live_facts(&p.facts, &set)
+                .into_iter()
+                .filter(|f| gone.contains(&f.id))
+                .cloned()
+                .collect();
+            if !live.patch(&ids, now) {
+                *live = LiveGraph::build(live_facts(&p.facts, &set), &set, Some(&p.aliases));
+            }
+        }
+        p
+    })
+    .await
+    .map_err(|e| Fault::internal(e.to_string()))
+}
+
 type Built = (
     MapSource,
     AliasTable,
     Bm25Index,
     Vec<GraphFacts>,
-    Option<GraphView>,
+    Option<LiveGraph>,
 );
 
 fn build(
@@ -244,15 +349,15 @@ fn build(
     set: &[String],
     graph: bool,
 ) -> Built {
-    let (bm25, view) = std::thread::scope(|s| {
+    let (bm25, live) = std::thread::scope(|s| {
         let h = s.spawn(|| bm25_of(&snap, set));
-        let view = graph.then(|| facts_view(&live_facts(&facts, set), Some(&aliases)));
+        let live = graph.then(|| LiveGraph::build(live_facts(&facts, set), set, Some(&aliases)));
         (
             h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
-            view,
+            live,
         )
     });
-    (snap, aliases, bm25, facts, view)
+    (snap, aliases, bm25, facts, live)
 }
 
 #[cfg(test)]
@@ -260,7 +365,6 @@ mod tests {
     use std::path::Path;
 
     use memory_core::entity_alias::{AliasEntry, Verdict};
-    use memory_core::source::MemorySource;
     use memory_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
     use memory_store::filesystem::FsStorage;
     use memory_store::port::{MemoryPatch, StorageLike, StoreError};
@@ -370,7 +474,7 @@ mod tests {
         let after = proj(&p, &st, dir.path()).await;
         assert!(!Arc::ptr_eq(&before, &after));
         assert_eq!(after.aliases.resolve("svc-a"), "svc-b");
-        assert_ne!(before.graph, after.graph);
+        assert_ne!(before.graph(), after.graph());
     }
 
     #[tokio::test]
@@ -420,7 +524,7 @@ mod tests {
         for q in ["note svc", "rewritten", "brand new", "svc-3"] {
             assert_eq!(p.bm25.search(q, 100), bm25.search(q, 100), "{q}");
         }
-        assert_eq!(p.graph, Some(derived));
+        assert_eq!(p.graph(), Some(&derived));
     }
 
     #[tokio::test]

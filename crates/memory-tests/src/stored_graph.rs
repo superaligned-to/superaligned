@@ -11,8 +11,12 @@ use memory_core::graph::store::{
     build_view, corpus_as_of, facts_as_of, facts_view, live_corpus, live_facts, source_facts,
 };
 use memory_core::js_json::JsonValue;
+use memory_core::search::bm25::Bm25Index;
 use memory_core::source::MapSource;
+use memory_core::source::MemorySource;
+use memory_core::temporal::is_indexable;
 use memory_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+use memory_service::service::projection::Projections;
 use memory_store::port::{MemoryPatch, StorageLike};
 
 const NAMESPACES: [&str; 2] = ["alpha", "beta"];
@@ -174,6 +178,57 @@ async fn check<S: StorageLike>(storage: &S, step: &str) {
     );
 }
 
+/// A projection held across steps and refreshed from what changed must equal
+/// one built from scratch: the same records, the same BM25 ranking, the same
+/// graph.
+async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, dir: &Path, step: &str) {
+    let set: Vec<String> = NAMESPACES.iter().map(|ns| (*ns).to_owned()).collect();
+    let fresh = Projections::default();
+    let (got, want) = (
+        held.get(storage, dir, &set, true).await,
+        fresh.get(storage, dir, &set, true).await,
+    );
+    let (got, want) = (
+        got.unwrap_or_else(|e| panic!("{step}: {e}")),
+        want.unwrap_or_else(|e| panic!("{step}: {e}")),
+    );
+    let unused = |files: &[memory_core::types::MemoryFile]| -> Vec<memory_core::types::MemoryFile> {
+        files
+            .iter()
+            .cloned()
+            .map(|mut f| {
+                f.frontmatter.remove("accessCount");
+                f.frontmatter.remove("lastAccessed");
+                f
+            })
+            .collect()
+    };
+    for ns in &set {
+        assert_eq!(
+            unused(&got.snap.memories(ns)),
+            unused(&want.snap.memories(ns)),
+            "{step}: records in {ns}"
+        );
+    }
+    let docs: Vec<(String, String)> = set
+        .iter()
+        .flat_map(|ns| want.snap.memories(ns).into_owned())
+        .filter(|m| is_indexable(&m.frontmatter))
+        .map(|m| (m.frontmatter.id().unwrap_or_default().to_owned(), m.content))
+        .collect();
+    let mut bm25 = Bm25Index::new();
+    bm25.replace(&docs);
+    assert_eq!(got.bm25.size(), bm25.size(), "{step}: bm25 size");
+    for q in ["content", "content 3", "content 17 content", "nothing"] {
+        assert_eq!(
+            got.bm25.search(q, 50),
+            bm25.search(q, 50),
+            "{step}: bm25 {q}"
+        );
+    }
+    assert_eq!(got.graph(), want.graph(), "{step}: graph view");
+}
+
 /// Runs `steps` seeded operations through `storage`, checking after each.
 ///
 /// # Panics
@@ -181,6 +236,8 @@ async fn check<S: StorageLike>(storage: &S, step: &str) {
 /// When a store's graph rows or a view drift from the oracle.
 pub async fn run<S: StorageLike>(storage: &S, seed: u64, steps: usize) {
     let mut rng = Rng(seed | 1);
+    let held = Projections::default();
+    let dir = crate::temp_dir("memory-stored-graph-projection-");
     for step in 0..steps {
         let id = rng.id();
         let current = storage
@@ -261,6 +318,8 @@ pub async fn run<S: StorageLike>(storage: &S, seed: u64, steps: usize) {
                 "access"
             }
         };
-        check(storage, &format!("seed {seed} step {step} ({what} {id})")).await;
+        let label = format!("seed {seed} step {step} ({what} {id})");
+        check(storage, &label).await;
+        check_projection(storage, &held, dir.path(), &label).await;
     }
 }

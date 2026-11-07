@@ -47,8 +47,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let past;
         let view = match as_of_ms {
             None => proj
-                .graph
-                .as_ref()
+                .graph()
                 .ok_or_else(|| Fault::internal("the projection has no graph"))?,
             Some(ms) => {
                 past = facts_view(&facts_as_of(&proj.facts, read, ms), Some(&proj.aliases));

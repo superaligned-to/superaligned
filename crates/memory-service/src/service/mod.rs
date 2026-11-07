@@ -9,7 +9,7 @@ mod imports;
 mod observe;
 mod ops;
 mod policy;
-mod projection;
+pub mod projection;
 mod read;
 mod recall;
 mod recall_json;

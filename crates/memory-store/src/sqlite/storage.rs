@@ -36,11 +36,13 @@ const RECORD_RECURRENCE: &str = "update memories set frontmatter = json_set(fron
 const MEMORY: Bump = Bump {
     projection: true,
     vectors: false,
+    changed: None,
 };
 
 const COUNTERS: Bump = Bump {
     projection: false,
     vectors: false,
+    changed: None,
 };
 
 /// The `StorageLike` half. Locators are `sqlite:<identity>:<url-encoded id>`,
@@ -239,7 +241,7 @@ impl StorageLike for SqliteStorage {
                 if let Some(after) = &after {
                     super::graph::put(tx, after)?;
                 }
-                Ok(((), Some(MEMORY)))
+                Ok(((), Some(MEMORY.of(&id))))
             })
             .await?;
         Ok(PathBuf::from(locator))
@@ -369,7 +371,7 @@ impl StorageLike for SqliteStorage {
                 };
                 stats_delta(tx, Some(&before), Some(&file))?;
                 super::graph::put(tx, &file)?;
-                Ok((Some(file), Some(MEMORY)))
+                Ok((Some(file), Some(MEMORY.of(&id))))
             })
             .await
     }
@@ -446,7 +448,7 @@ impl StorageLike for SqliteStorage {
                 let before = select_for(tx, &id)?.map(metric_file).transpose()?;
                 let n = tx.execute("delete from memories where id = ?1", [&id])?;
                 stats_delta(tx, before.as_ref(), None)?;
-                Ok(((), (n > 0).then_some(MEMORY)))
+                Ok(((), (n > 0).then(|| MEMORY.of(&id))))
             })
             .await
     }
@@ -509,7 +511,7 @@ impl StorageLike for SqliteStorage {
                 stats_delta(tx, Some(&cur), None)?;
                 stats_delta(tx, None, Some(&file))?;
                 super::graph::put(tx, &file)?;
-                Ok((Some(file), Some(MEMORY)))
+                Ok((Some(file), Some(MEMORY.of(&id))))
             })
             .await
     }
@@ -597,5 +599,9 @@ impl StorageLike for SqliteStorage {
 
     async fn memory_revision(&self) -> Result<Option<String>, StoreError> {
         self.db.counter("projection_revision").await.map(Some)
+    }
+
+    fn memory_changes(&self, from: &str, to: &str) -> Option<Vec<String>> {
+        self.db.changes.since(from, to)
     }
 }

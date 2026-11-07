@@ -5,6 +5,7 @@
 //! out, and a walk over that view is deterministic.
 
 pub mod build;
+pub mod live;
 pub mod store;
 pub mod traverse;
 pub mod types;

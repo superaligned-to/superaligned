@@ -10,6 +10,7 @@
 pub mod atomic;
 pub mod backup;
 pub mod cache;
+pub(crate) mod changes;
 pub mod filesystem;
 pub mod idempotency;
 pub mod ledger;

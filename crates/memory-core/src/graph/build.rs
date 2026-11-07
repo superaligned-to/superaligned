@@ -54,9 +54,9 @@ pub fn memory_links(file: &MemoryFile) -> Vec<(MemoryLinkKind, String)> {
 
 /// The declared importance of a record, defaulting to 0.4 the way the builder
 /// does. A wrongly-shaped value reads as absent rather than failing a build.
-const ENTITY_IMPORTANCE: f64 = 0.5;
-const ACTOR_IMPORTANCE: f64 = 0.8;
-const MENTION_STEP: f64 = 0.02;
+pub(crate) const ENTITY_IMPORTANCE: f64 = 0.5;
+pub(crate) const ACTOR_IMPORTANCE: f64 = 0.8;
+pub(crate) const MENTION_STEP: f64 = 0.02;
 
 #[must_use]
 pub fn importance_of(file: &MemoryFile) -> f64 {

@@ -118,6 +118,9 @@ impl Backend {
             if updated > 0 {
                 let after = self.read_id(id).await?;
                 self.stats_delta(before.as_ref(), after.as_ref()).await?;
+                if projection {
+                    self.mark_changed(id);
+                }
                 self.mark_dirty(projection);
             }
             Ok(())

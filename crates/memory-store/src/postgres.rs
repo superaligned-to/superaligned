@@ -82,7 +82,7 @@ const BEGIN: &str = "begin";
 const COMMIT: &str = "commit";
 const ROLLBACK: &str = "rollback";
 const UPDATE_REVISION: &str = "update schema_version set revision = revision + 1 where singleton";
-const UPDATE_REVISION_AND_PROJECTION: &str = "update schema_version set revision = revision + 1, projection_revision = projection_revision + 1 where singleton";
+const UPDATE_REVISION_AND_PROJECTION: &str = "update schema_version set revision = revision + 1, projection_revision = projection_revision + 1 where singleton returning projection_revision::bigint";
 
 const SELECT_SCHEMA_REVISION: &str =
     "select revision::text as revision from schema_version where singleton";
@@ -449,6 +449,7 @@ struct ActiveTx {
     rollback: bool,
     committed: Vec<Box<dyn FnOnce() + Send>>,
     vector_ops: Vec<crate::vectors::VectorOp>,
+    changed: Vec<String>,
 }
 
 tokio::task_local! {
@@ -486,6 +487,7 @@ pub(crate) struct Backend {
     key_turns: std::sync::Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     locked: Arc<Semaphore>,
     list_indexes: AtomicBool,
+    pub(crate) changes: crate::changes::ChangeLog,
 }
 
 impl Backend {
@@ -670,6 +672,16 @@ impl Backend {
 
     /// Records that this transaction must bump the shared revision row at
     /// commit; only memory and entity-alias changes are projection moves.
+    /// Names a memory the current transaction changed, for
+    /// [`StorageLike::memory_changes`].
+    pub(crate) fn mark_changed(&self, id: &str) {
+        let _ = ACTIVE_TX.try_with(|slot| {
+            if let Some(tx) = slot.borrow_mut().as_mut() {
+                tx.changed.push(id.to_owned());
+            }
+        });
+    }
+
     pub(crate) fn mark_dirty(&self, projection: bool) {
         let _ = ACTIVE_TX.try_with(|slot| {
             if let Some(tx) = slot.borrow_mut().as_mut() {
@@ -742,21 +754,24 @@ impl Backend {
             rollback: false,
             committed: Vec::new(),
             vector_ops: Vec::new(),
+            changed: Vec::new(),
         }));
-        let (value, (dirty, projection, rollback, committed)) = ACTIVE_TX
+        let (value, (dirty, projection, rollback, committed, changed)) = ACTIVE_TX
             .scope(slot, async {
                 let value = work().await;
                 let flags = ACTIVE_TX.with(|slot| {
-                    slot.borrow_mut()
-                        .as_mut()
-                        .map_or((false, false, false, Vec::new()), |tx| {
+                    slot.borrow_mut().as_mut().map_or(
+                        (false, false, false, Vec::new(), Vec::new()),
+                        |tx| {
                             (
                                 tx.dirty,
                                 tx.projection,
                                 tx.rollback,
                                 std::mem::take(&mut tx.committed),
+                                std::mem::take(&mut tx.changed),
                             )
-                        })
+                        },
+                    )
                 });
                 (value, flags)
             })
@@ -764,15 +779,23 @@ impl Backend {
         if rollback {
             client.execute(ROLLBACK, &[]).await.map_err(store_error)?;
         } else {
-            if dirty {
-                let statement = if projection {
-                    UPDATE_REVISION_AND_PROJECTION
-                } else {
-                    UPDATE_REVISION
-                };
-                client.execute(statement, &[]).await.map_err(store_error)?;
+            let mut moved = None;
+            if dirty && projection {
+                let row = client
+                    .query_one(UPDATE_REVISION_AND_PROJECTION, &[])
+                    .await
+                    .map_err(store_error)?;
+                moved = Some(row.get::<_, i64>(0));
+            } else if dirty {
+                client
+                    .execute(UPDATE_REVISION, &[])
+                    .await
+                    .map_err(store_error)?;
             }
             client.execute(COMMIT, &[]).await.map_err(store_error)?;
+            if let Some(rev) = moved {
+                self.changes.record(rev, changed);
+            }
             for f in committed {
                 f();
             }
@@ -927,6 +950,7 @@ impl Backend {
             if let Some(after) = &after {
                 self.graph_put(after).await?;
             }
+            self.mark_changed(id);
             self.mark_dirty(true);
             Ok(())
         })
@@ -986,6 +1010,7 @@ impl Backend {
             };
             self.stats_delta(Some(&before), Some(&after)).await?;
             self.graph_put(&after).await?;
+            self.mark_changed(id);
             self.mark_dirty(true);
             Ok(Some(after))
         })
@@ -1049,6 +1074,7 @@ impl Backend {
             self.stats_delta(Some(&current), None).await?;
             self.stats_delta(None, Some(&after)).await?;
             self.graph_put(&after).await?;
+            self.mark_changed(&id);
             self.mark_dirty(true);
             Ok(after)
         })
@@ -1200,6 +1226,7 @@ pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresS
         key_turns: std::sync::Mutex::new(HashMap::new()),
         locked: Arc::new(Semaphore::new(MAX_CONNECTIONS - LOCKED_RESERVE)),
         list_indexes: AtomicBool::new(false),
+        changes: crate::changes::ChangeLog::default(),
     });
     Ok(PostgresStore {
         storage: PostgresStorage {
@@ -1408,6 +1435,7 @@ impl StorageLike for PostgresStorage {
                     .map_err(store_error)?;
                 if deleted > 0 {
                     self.backend.stats_delta(before.as_ref(), None).await?;
+                    self.backend.mark_changed(&id);
                     self.backend.mark_dirty(true);
                 }
                 Ok(())
@@ -1463,6 +1491,10 @@ impl StorageLike for PostgresStorage {
 
     async fn memory_revision(&self) -> Result<Option<String>, StoreError> {
         self.backend.read_revision(true).await.map(Some)
+    }
+
+    fn memory_changes(&self, from: &str, to: &str) -> Option<Vec<String>> {
+        self.backend.changes.since(from, to)
     }
 }
 

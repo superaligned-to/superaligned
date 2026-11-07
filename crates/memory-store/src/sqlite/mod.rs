@@ -43,12 +43,23 @@ pub(crate) struct Db {
     conn: Arc<Mutex<Connection>>,
     path: PathBuf,
     identity: String,
+    changes: crate::changes::ChangeLog,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Bump {
     pub(crate) projection: bool,
     pub(crate) vectors: bool,
+    pub(crate) changed: Option<String>,
+}
+
+impl Bump {
+    pub(crate) fn of(self, id: &str) -> Self {
+        Self {
+            changed: Some(id.to_owned()),
+            ..self
+        }
+    }
 }
 
 impl Db {
@@ -85,23 +96,34 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&Transaction<'_>) -> Result<(T, Option<Bump>), StoreError> + Send + 'static,
     {
-        self.with_memory_lock(|| {
-            self.call(move |conn| {
-                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                let (val, bump) = f(&tx)?;
-                if let Some(b) = bump {
-                    tx.execute(
-                        "update schema_version set revision = revision + 1, \
-                     projection_revision = projection_revision + ?1, \
-                     vector_revision = vector_revision + ?2 where singleton = 1",
-                        (i64::from(b.projection), i64::from(b.vectors)),
-                    )?;
-                }
-                tx.commit()?;
-                Ok(val)
+        let (val, moved) = self
+            .with_memory_lock(|| {
+                self.call(move |conn| {
+                    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                    let (val, bump) = f(&tx)?;
+                    let mut moved = None;
+                    if let Some(b) = bump {
+                        let rev: i64 = tx.query_row(
+                            "update schema_version set revision = revision + 1, \
+                         projection_revision = projection_revision + ?1, \
+                         vector_revision = vector_revision + ?2 where singleton = 1 \
+                         returning projection_revision",
+                            (i64::from(b.projection), i64::from(b.vectors)),
+                            |r| r.get(0),
+                        )?;
+                        if b.projection {
+                            moved = Some((rev, b.changed.into_iter().collect()));
+                        }
+                    }
+                    tx.commit()?;
+                    Ok((val, moved))
+                })
             })
-        })
-        .await
+            .await?;
+        if let Some((rev, ids)) = moved {
+            self.changes.record(rev, ids);
+        }
+        Ok(val)
     }
 
     pub(crate) async fn counter(&self, column: &'static str) -> Result<String, StoreError> {
@@ -164,6 +186,7 @@ pub fn open_sqlite(path: &Path) -> Result<SqliteStore, StoreError> {
             conn: Arc::new(Mutex::new(conn)),
             path: path.to_path_buf(),
             identity,
+            changes: crate::changes::ChangeLog::default(),
         }),
     })
 }

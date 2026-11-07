@@ -266,6 +266,13 @@ pub trait StorageLike: Send + Sync {
         async { Ok(None) }
     }
 
+    /// The ids changed between two [`StorageLike::memory_revision`] values,
+    /// when this handle knows them all without reading; `None` means scan.
+    fn memory_changes(&self, from: &str, to: &str) -> Option<Vec<String>> {
+        let _ = (from, to);
+        None
+    }
+
     fn memories_by_ids(
         &self,
         ids: &[String],

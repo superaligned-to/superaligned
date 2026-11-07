@@ -61,6 +61,7 @@ impl SqliteStateStore {
         let bump = Bump {
             projection: key.ends_with("/aliases.jsonl"),
             vectors: false,
+            changed: None,
         };
         with_key_lock(&self.lock_id(key), || {
             self.db.mutate(move |tx| {

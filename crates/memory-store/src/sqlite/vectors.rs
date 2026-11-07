@@ -13,6 +13,7 @@ use crate::vectors::{
 const VECTORS: Bump = Bump {
     projection: false,
     vectors: true,
+    changed: None,
 };
 
 type Loaded = Arc<Vec<Entry>>;

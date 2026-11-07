@@ -83,6 +83,38 @@ impl MapSource {
     }
 
     /// Replaces a record in place by id, the mutation `updateMemory` performs.
+    /// Drops the records `ids` name and adds `fresh`, for a source whose
+    /// namespaces hold records in id order, as database stores read them.
+    pub fn patch(&mut self, ids: &std::collections::HashSet<String>, fresh: Vec<MemoryFile>) {
+        for bucket in self.by_namespace.values_mut() {
+            bucket.retain(|f| f.frontmatter.id().is_none_or(|id| !ids.contains(id)));
+        }
+        for file in fresh {
+            let namespace = file
+                .frontmatter
+                .get("namespace")
+                .and_then(crate::js_json::JsonValue::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let bucket = self.by_namespace.entry(namespace).or_default();
+            let id = file.frontmatter.id().unwrap_or_default().to_owned();
+            let at =
+                bucket.partition_point(|f| f.frontmatter.id().unwrap_or_default() < id.as_str());
+            bucket.insert(at, file);
+        }
+        self.by_namespace.retain(|_, bucket| !bucket.is_empty());
+        self.ids.clear();
+        for (namespace, bucket) in &self.by_namespace {
+            for (idx, file) in bucket.iter().enumerate() {
+                if let Some(id) = file.frontmatter.id() {
+                    self.ids
+                        .entry(id.to_owned())
+                        .or_insert_with(|| (namespace.clone(), idx));
+                }
+            }
+        }
+    }
+
     pub fn replace(&mut self, file: MemoryFile) {
         for bucket in self.by_namespace.values_mut() {
             for entry in bucket.iter_mut() {
