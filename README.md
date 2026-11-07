@@ -74,7 +74,7 @@ Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `
 
 | `storageDriver`               | Data location                                         |
 | ----------------------------- | ----------------------------------------------------- |
-| `postgres-embedded` (default) | Managed PostgreSQL cluster under `~/.memory/postgres` |
+| `postgres-embedded` (default) | Managed PostgreSQL cluster under `<dataDir>/postgres`; binaries shared in `~/.memory/postgres` |
 | `postgres`                    | The database named by `databaseUrl`                   |
 | `sqlite`                      | `<dataDir>/memory.sqlite3`                            |
 | `filesystem`                  | Markdown memories and JSONL state under `dataDir`     |
