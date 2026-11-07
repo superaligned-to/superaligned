@@ -32,6 +32,7 @@ use crate::sys::Sys;
 use crate::sys::now_ms;
 
 pub mod harness;
+pub mod ollama;
 pub mod storage;
 
 use harness::{Install, check_install, is_executable};
@@ -76,6 +77,7 @@ pub struct DoctorOpts {
     pub rate_probe_calls: u32,
     pub decision: Option<Result<DecisionCheck, String>>,
     pub cli: Option<Result<Readiness, String>>,
+    pub ollama_keep_alive: bool,
 }
 
 impl Default for DoctorOpts {
@@ -87,6 +89,7 @@ impl Default for DoctorOpts {
             rate_probe_calls: 5,
             decision: None,
             cli: None,
+            ollama_keep_alive: false,
         }
     }
 }
@@ -540,6 +543,16 @@ pub async fn run_doctor_with<F: ProbeFetch>(
                     out.push(format!(
                         "embedding round-trip ok, {width} dimensions (space {space})"
                     ));
+                    if opts.ollama_keep_alive
+                        && let Some(w) = ollama::keep_alive_warning(
+                            &cfg.embedding_base_url,
+                            &cfg.embedding_model,
+                            (opts.now)(),
+                        )
+                        .await
+                    {
+                        out.push(format!("warning: {w}"));
+                    }
                 }
                 Err(e) => {
                     err.push(format!("embeddings: {e}"));
@@ -632,6 +645,7 @@ pub async fn run_doctor_login(
         login,
         decision: decision_check(cfg),
         cli: cli_check(cfg).await,
+        ollama_keep_alive: true,
         ..DoctorOpts::default()
     };
     run_doctor_with(cfg, &client, embeddings.as_deref(), &opts, &harness).await
