@@ -64,8 +64,8 @@ class DaemonTest(unittest.TestCase):
             return json.loads(json.loads(res.read())["result"]["content"][0]["text"])
 
     def observed(self):
-        res = self.tool("ingest_journal", {"stage": "observed"})
-        return [e.get("text") for e in res.get("entries", [])]
+        res = self.tool("ingest_queue", {"stage": "observed"})
+        return [e.get("text") for e in res.get("items", [])]
 
     def test_prefetch_recalls_and_the_turn_is_captured(self):
         text = self.p.prefetch("Where does the amber renderer deploy?", session_id="hermes-sess-1")

@@ -150,9 +150,20 @@
           "type": "string",
           "description": "user, agent or world; who asserted the fact"
         },
+        "sessionKey": {
+          "type": "string",
+          "description": "the conversation this memory came from"
+        },
         "entityRef": {
           "type": "string",
           "description": "stable slug this memory is about"
+        },
+        "structuredAttributes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "string key-value attributes; a later memory with the same entityRef and attribute supersedes this one"
         },
         "idempotencyKey": {
           "type": "string",
@@ -384,7 +395,41 @@
   },
   {
     "name": "system_health",
-    "description": "Liveness and namespace count.",
+    "description": "Liveness, plus the recent problems and provider settings for an admin caller.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  },
+  {
+    "name": "system_diagnostics",
+    "description": "The data directory, the configured models and the namespace count.",
+    "adminOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  },
+  {
+    "name": "system_overview",
+    "description": "The corpus, ingest and recall overview for the namespace.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "description": "optional configured project namespace"
+        }
+      }
+    }
+  },
+  {
+    "name": "settings_get",
+    "description": "Effective settings, where each value comes from, and the settings audit trail. Secrets are masked.",
+    "adminOnly": true,
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -411,8 +456,8 @@
     }
   },
   {
-    "name": "ingest_journal",
-    "description": "Slice the append-only ingest journal, newest first. It carries what the pipeline deliberately did not memorise — text refused by the judge, text under the importance floor, and turns dropped at the buffer gate — beside the verdict trail for everything else. Retained text is access-controlled: callers may read entries allowed by their access context, while the generic admin capability can read every entry. Text reads are budgeted and audited; a refused text read returns the entry redacted. See ingest_health for the aggregate the slices explain.",
+    "name": "ingest_queue",
+    "description": "Page through the ingest queue, newest first. Without since it reads a bounded window at the end of the queue. It carries what the pipeline deliberately did not memorise — text refused by the judge, text under the importance floor, and turns dropped at the buffer gate — beside the verdict trail for everything else. Retained text is access-controlled: callers may read entries allowed by their access context, while the generic admin capability can read every entry. Text reads are budgeted and audited; a refused text read returns the entry redacted. See ingest_health for the aggregate the slices explain.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -535,6 +580,156 @@
         "cursor": {
           "type": "string",
           "description": "nextCursor from the previous page"
+        }
+      }
+    }
+  },
+  {
+    "name": "recall_history",
+    "description": "Past recalls, newest first: prompt, packed memories, latency and scores.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "description": "optional configured project namespace"
+        },
+        "since": {
+          "type": "string",
+          "description": "ISO instant; entries at or after it"
+        },
+        "until": {
+          "type": "string",
+          "description": "ISO instant; entries at or before it"
+        },
+        "cursor": {
+          "type": "string",
+          "description": "nextCursor from the previous page"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "default 200, clamped at 1000"
+        }
+      }
+    }
+  },
+  {
+    "name": "activity",
+    "description": "Observe and recall events in a time window (paged), plus the sessions, days, agents and totals in that window.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "description": "optional configured project namespace"
+        },
+        "since": {
+          "type": "string",
+          "description": "ISO instant; entries at or after it"
+        },
+        "until": {
+          "type": "string",
+          "description": "ISO instant; entries at or before it"
+        },
+        "cursor": {
+          "type": "string",
+          "description": "nextCursor from the previous page"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["observe", "recall"]
+        },
+        "unlinked": {
+          "type": "boolean",
+          "description": "only events without a sessionKey"
+        },
+        "session": {
+          "type": "string",
+          "description": "only one sessionKey"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "default 50"
+        }
+      }
+    }
+  },
+  {
+    "name": "rule_proposals",
+    "description": "Rules proposed from repeated corrections, newest first.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "description": "optional configured project namespace"
+        },
+        "since": {
+          "type": "string",
+          "description": "ISO instant; entries at or after it"
+        },
+        "until": {
+          "type": "string",
+          "description": "ISO instant; entries at or before it"
+        },
+        "cursor": {
+          "type": "string",
+          "description": "nextCursor from the previous page"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
+    }
+  },
+  {
+    "name": "document_list",
+    "description": "Documents imported into the namespace, newest first.",
+    "adminOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "description": "optional configured project namespace"
+        },
+        "cursor": {
+          "type": "string",
+          "description": "nextCursor from the previous page"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
+    }
+  },
+  {
+    "name": "correction_undo",
+    "description": "Undo one applied correction: restore the memory it superseded.",
+    "adminOnly": true,
+    "inputSchema": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "description": "optional configured project namespace"
+        },
+        "id": {
+          "type": "string",
+          "description": "the correction id"
         }
       }
     }
