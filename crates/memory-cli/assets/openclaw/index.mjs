@@ -6682,7 +6682,7 @@ var require_formats = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 }));
 //#endregion
-//#region ../../node_modules/.pnpm/@superaligned-to+aclp@file+node_modules+.aclp+superaligned-to-aclp-0.1.0.tgz/node_modules/@superaligned-to/aclp/dist/protocol/schema-validator.js
+//#region ../../node_modules/.pnpm/@superaligned+aclp@0.1.0/node_modules/@superaligned/aclp/dist/protocol/schema-validator.js
 var import_ajv = require_ajv();
 var import_formats = require_formats();
 function checkComplexity(schema) {
@@ -6720,7 +6720,7 @@ function compileLocalSchema(schema) {
 	return validator;
 }
 //#endregion
-//#region ../../node_modules/.pnpm/@superaligned-to+aclp@file+node_modules+.aclp+superaligned-to-aclp-0.1.0.tgz/node_modules/@superaligned-to/aclp/dist/protocol/result.js
+//#region ../../node_modules/.pnpm/@superaligned+aclp@0.1.0/node_modules/@superaligned/aclp/dist/protocol/result.js
 function defineResult(schema) {
 	const frozenSchema = structuredClone(schema);
 	const validator = compileLocalSchema(frozenSchema);
@@ -6737,7 +6737,7 @@ function defineResult(schema) {
 	};
 }
 //#endregion
-//#region ../../node_modules/.pnpm/@superaligned-to+aclp@file+node_modules+.aclp+superaligned-to-aclp-0.1.0.tgz/node_modules/@superaligned-to/aclp/dist/protocol/generated.js
+//#region ../../node_modules/.pnpm/@superaligned+aclp@0.1.0/node_modules/@superaligned/aclp/dist/protocol/generated.js
 const eventDefinitions = {
 	"session.started": "#/definitions/SessionStartedParams",
 	"session.ended": "#/definitions/SessionEndedParams",
@@ -6784,7 +6784,7 @@ const eventDefinitions = {
 	"client.unregistered": "#/definitions/ClientUnregisteredParams"
 };
 //#endregion
-//#region ../../node_modules/.pnpm/@superaligned-to+aclp@file+node_modules+.aclp+superaligned-to-aclp-0.1.0.tgz/node_modules/@superaligned-to/aclp/dist/protocol/schema.json
+//#region ../../node_modules/.pnpm/@superaligned+aclp@0.1.0/node_modules/@superaligned/aclp/dist/protocol/schema.json
 var schema_default = {
 	$schema: "http://json-schema.org/draft-07/schema#",
 	$id: "urn:aclp:callbacks:v1",
@@ -8772,7 +8772,7 @@ var schema_default = {
 	}
 };
 //#endregion
-//#region ../../node_modules/.pnpm/@superaligned-to+aclp@file+node_modules+.aclp+superaligned-to-aclp-0.1.0.tgz/node_modules/@superaligned-to/aclp/dist/protocol/semantics.js
+//#region ../../node_modules/.pnpm/@superaligned+aclp@0.1.0/node_modules/@superaligned/aclp/dist/protocol/semantics.js
 const unstructuredKeys = /* @__PURE__ */ new Set([
 	"arguments",
 	"structuredContent",
@@ -8844,7 +8844,7 @@ function validateSemantics(method, params) {
 	return true;
 }
 //#endregion
-//#region ../../node_modules/.pnpm/@superaligned-to+aclp@file+node_modules+.aclp+superaligned-to-aclp-0.1.0.tgz/node_modules/@superaligned-to/aclp/dist/protocol/validation.js
+//#region ../../node_modules/.pnpm/@superaligned+aclp@0.1.0/node_modules/@superaligned/aclp/dist/protocol/validation.js
 const validator = createSchemaValidator();
 validator.addSchema(schema_default);
 validator.compile({ $ref: `${schema_default.$id}#/definitions/InvocationEnvelope` });
@@ -8878,7 +8878,7 @@ function isClientInfo(value) {
 	return jsonValue(value) && clientValidator(value);
 }
 //#endregion
-//#region ../../node_modules/.pnpm/@superaligned-to+aclp@file+node_modules+.aclp+superaligned-to-aclp-0.1.0.tgz/node_modules/@superaligned-to/aclp/dist/client-http.js
+//#region ../../node_modules/.pnpm/@superaligned+aclp@0.1.0/node_modules/@superaligned/aclp/dist/client-http.js
 function endpoint(value) {
 	const url = new URL(value);
 	if (url.protocol !== "http:" && url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.hash !== "") throw new Error("ACLP requires an HTTP or HTTPS endpoint without URL credentials or a fragment.");
@@ -8965,7 +8965,7 @@ async function send(url, exchange) {
 	});
 }
 //#endregion
-//#region ../../node_modules/.pnpm/@superaligned-to+aclp@file+node_modules+.aclp+superaligned-to-aclp-0.1.0.tgz/node_modules/@superaligned-to/aclp/dist/client.js
+//#region ../../node_modules/.pnpm/@superaligned+aclp@0.1.0/node_modules/@superaligned/aclp/dist/client.js
 const MAX_PENDING = 64;
 function asError(error) {
 	return error instanceof Error ? error : new Error(String(error));

@@ -26,7 +26,7 @@ importers:
 
   apps/openclaw:
     devDependencies:
-      '@superaligned-to/aclp':
+      '@superaligned/aclp':
         specifier: 0.1.0
         version: 0.1.0
       '@types/node':
@@ -767,9 +767,10 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@superaligned-to/aclp@0.1.0':
-    resolution: {integrity: sha512-1hS0VWGeN+UhVdIvG3/6+EFOwRByYlrJvIDZYbFe71FljQIlwCnDHECpDaamR8NJ4r0ta9CzhMfYpHr4LeygEg==}
+  '@superaligned/aclp@0.1.0':
+    resolution: {integrity: sha512-GwcnK31wiBqGtttybDGP0wwAcmJba0yaohESD2JeTXMf5m/BnTav/G8n2764GMaCrzpN9aLxzu4rmoz3WhDdtw==}
     engines: {node: '>=22'}
+    hasBin: true
 
   '@tailwindcss/node@4.3.3':
     resolution: {integrity: sha512-/T8IKEsf9VTU6tLjgC7+sv2mOPtQxzE2jMw7u4Tt40Tx+QSZxpzh95/H6cMKoja9XuW7iMdLJYBB0o9G1CaAgg==}
@@ -2367,7 +2368,7 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@superaligned-to/aclp@0.1.0':
+  '@superaligned/aclp@0.1.0':
     dependencies:
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)

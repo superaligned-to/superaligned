@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { createServer, defineResult } from "@superaligned-to/aclp";
+import { createServer, defineResult } from "@superaligned/aclp";
 import {
   type AgentEndEvent,
   config,

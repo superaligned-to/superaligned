@@ -1,4 +1,4 @@
-import { type Client, createClient, defineResult } from "@superaligned-to/aclp";
+import { type Client, createClient, defineResult } from "@superaligned/aclp";
 
 export interface Cfg {
   readonly aclpUrl: string;

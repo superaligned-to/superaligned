@@ -2,7 +2,7 @@
 
 An OpenClaw memory-slot plugin that reaches the memory daemon's local ACLP endpoint over HTTP. It never spawns memory and never calls the memory HTTP API.
 
-`pnpm --filter @superaligned-to/memory-openclaw build` bundles `src/index.ts` with `@superaligned-to/aclp` into one dependency-free file, `crates/memory-cli/assets/openclaw/index.mjs`. The Rust installer embeds that file. `test/bundle.test.ts` fails when the committed file is not a fresh build.
+`pnpm --filter @superaligned-to/memory-openclaw build` bundles `src/index.ts` with `@superaligned/aclp` into one dependency-free file, `crates/memory-cli/assets/openclaw/index.mjs`. The Rust installer embeds that file. `test/bundle.test.ts` fails when the committed file is not a fresh build.
 
 ## Mapping
 
@@ -20,7 +20,7 @@ Config (`plugins.entries.memory.config`): `aclpUrl` (default `http://127.0.0.1:8
 ## Pins
 
 - OpenClaw gateway: `openclaw/openclaw` at `27875c27cd14bb8dc488077f18edda5e1b7f98f3` (2026-10-21, `package.json` version `2026.10.5`). `openclaw.compat.pluginApi` is `>=2026.10.5`.
-- ACLP client: `@superaligned-to/aclp` `0.1.0`, exact, devDependency of this package only; the bundle inlines it.
+- ACLP client: `@superaligned/aclp` `0.1.0`, exact, devDependency of this package only; the bundle inlines it.
 - rolldown `1.2.14`, exact, devDependency of this package only. It declares no install lifecycle scripts, which the dependency guard requires (GEN-EP-008); esbuild declares a `postinstall` and is rejected for that reason.
 
 ## Citations, re-verified at the pinned gateway commit

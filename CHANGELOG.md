@@ -50,7 +50,7 @@ The OSS repository is currently private.
 - Claude Code, Codex and OpenCode run `memory hook` natively, like the other
   native integrations; reinstalling removes their earlier ACLP adapter hooks
   and plugins, and `memory doctor` flags any that remain.
-- The OpenClaw plugin bundles `@superaligned-to/aclp` and posts to `aclpUrl`;
+- The OpenClaw plugin bundles `@superaligned/aclp` and posts to `aclpUrl`;
   the Hermes provider is a standard-library HTTP client of the same endpoint
   (`endpoint` in `memory.json`).
 - The local browser UI is an always-3D graph with independent floating islands.
