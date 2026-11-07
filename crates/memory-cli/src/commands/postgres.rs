@@ -13,8 +13,8 @@ const USAGE: [&str; 4] = [
     "  upgrade   move the cluster to the pinned major with pg_upgrade (stop `memory serve` first)",
 ];
 
-pub async fn run_postgres(argv: &[String], sys: &Sys) -> CommandResult {
-    let l = Layout::at(&sys.home);
+pub async fn run_postgres(argv: &[String], data_dir: &str, sys: &Sys) -> CommandResult {
+    let l = Layout::at(&sys.home, data_dir);
     let res = match argv.first().map(String::as_str) {
         Some("install") => run_install(&l).await,
         Some("status") => Ok(status(&l).await),
@@ -59,6 +59,7 @@ async fn status(l: &Layout) -> Vec<String> {
     };
     let dist = l.dist(&inst.pg, &inst.target);
     let mut out = vec![
+        format!("cluster directory: {}", l.cluster.display()),
         format!(
             "binaries: PostgreSQL {} ({}) in {}",
             inst.pg,

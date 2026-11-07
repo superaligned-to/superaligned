@@ -18,13 +18,15 @@ use upgrade::Plan;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub root: PathBuf,
+    pub cluster: PathBuf,
 }
 
 impl Layout {
     #[must_use]
-    pub fn at(home: &str) -> Self {
+    pub fn at(home: &str, data_dir: &str) -> Self {
         Self {
-            root: Path::new(home).join(".memory").join("postgres"),
+            root: shared_root(home),
+            cluster: Path::new(data_dir).join("postgres"),
         }
     }
 
@@ -35,17 +37,17 @@ impl Layout {
 
     #[must_use]
     pub fn data(&self) -> PathBuf {
-        self.root.join("data")
+        self.cluster.join("data")
     }
 
     #[must_use]
     pub fn run(&self) -> PathBuf {
-        self.root.join("run")
+        self.cluster.join("run")
     }
 
     #[must_use]
     pub fn log(&self) -> PathBuf {
-        self.root.join("postgres.log")
+        self.cluster.join("postgres.log")
     }
 
     #[must_use]
@@ -55,7 +57,7 @@ impl Layout {
 
     #[must_use]
     pub fn stranded(&self) -> Option<PathBuf> {
-        let mut found: Vec<PathBuf> = std::fs::read_dir(&self.root)
+        let mut found: Vec<PathBuf> = std::fs::read_dir(&self.cluster)
             .ok()?
             .filter_map(Result::ok)
             .map(|e| e.path())
@@ -75,11 +77,16 @@ impl Layout {
     }
 
     pub fn socket_dir(&self) -> Result<PathBuf, String> {
-        let uid = private_dir(&self.root)?;
+        let uid = private_dir(&self.cluster)?;
         let dir = cluster::socket_dir(&self.run(), &std::env::temp_dir(), uid);
         owned_private_dir(&dir, uid)?;
         Ok(dir)
     }
+}
+
+#[must_use]
+pub fn shared_root(home: &str) -> PathBuf {
+    Path::new(home).join(".memory").join("postgres")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,7 +242,7 @@ pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
                     l.data().display()
                 ));
             }
-            private_dir(&l.root)?;
+            private_dir(&l.cluster)?;
             cluster::initdb(&dist, &l.data(), &[]).await?;
         }
         Plan::Same => {}
@@ -308,7 +315,7 @@ pub async fn resolve(cfg: &mut Config, home: &str) -> Result<Option<Running>, St
     if cfg.storage_driver != StorageDriver::PostgresEmbedded {
         return Ok(None);
     }
-    let run = ensure_running(&Layout::at(home)).await?;
+    let run = ensure_running(&Layout::at(home, &cfg.data_dir)).await?;
     cfg.storage_driver = StorageDriver::Postgres;
     cfg.database_url = Some(run.dsn.clone());
     Ok(Some(run))

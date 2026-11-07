@@ -60,7 +60,7 @@ impl Drop for Halt {
             return;
         };
         for d in dists.flatten() {
-            for data in [self.0.data(), self.0.root.join("data.next")] {
+            for data in [self.0.data(), self.0.cluster.join("data.next")] {
                 let _ = std::process::Command::new(d.path().join("bin/pg_ctl"))
                     .arg("-D")
                     .arg(&data)
@@ -69,7 +69,7 @@ impl Drop for Halt {
             }
         }
         if let Ok(uid) =
-            std::fs::metadata(&self.0.root).map(|m| std::os::unix::fs::MetadataExt::uid(&m))
+            std::fs::metadata(&self.0.cluster).map(|m| std::os::unix::fs::MetadataExt::uid(&m))
         {
             let sock = cluster::socket_dir(&self.0.run(), &std::env::temp_dir(), uid);
             if sock != self.0.run() {
@@ -139,7 +139,7 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
     }
     let d = long_home();
     let home = home_of(&d);
-    let l = Layout::at(&home);
+    let l = Layout::at(&home, &format!("{home}/data"));
     let _halt = Halt(l.clone());
     let pin = host_pin();
 
@@ -169,7 +169,7 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
     let sock = cluster::pid_socket(&l.data()).unwrap_or_else(|| panic!("no socket"));
     assert!(cluster::socket_len(&sock) <= cluster::SOCKET_MAX);
     assert!(cluster::socket_len(&l.run()) > cluster::SOCKET_MAX);
-    assert!(!sock.starts_with(&l.root), "{}", sock.display());
+    assert!(!sock.starts_with(&l.cluster), "{}", sock.display());
     let conf = std::fs::read_to_string(l.data().join(cluster::CONF)).unwrap_or_default();
     assert!(conf.contains("listen_addresses = ''"), "{conf}");
 
@@ -197,6 +197,25 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
         "insert into probe values (1, 'a'), (2, 'b'), (3, 'c')",
     )
     .await;
+
+    let other = Layout::at(&home, &format!("{home}/other-data"));
+    let _halt_other = Halt(other.clone());
+    let second = ensure_running(&other)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(second.started, "another dataDir gets its own cluster");
+    assert_ne!(second.dsn, first.dsn);
+    assert_ne!(other.data(), l.data());
+    assert_eq!(
+        query(
+            &second.dsn,
+            "select count(*) from pg_tables where tablename = 'probe'"
+        )
+        .await,
+        ["0"]
+    );
+    second.stop().await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(!stopped(&l, pin.version, pin.target).await);
 
     let again = ensure_running(&l).await.unwrap_or_else(|e| panic!("{e}"));
     assert!(!again.started);
@@ -254,7 +273,7 @@ async fn a_previous_major_cluster_upgrades_with_pg_upgrade_and_keeps_a_backup() 
     }
     let d = long_home();
     let home = home_of(&d);
-    let l = Layout::at(&home);
+    let l = Layout::at(&home, &format!("{home}/data"));
     let _halt = Halt(l.clone());
     let pin = host_pin();
     let old = Pin {
@@ -305,9 +324,9 @@ async fn a_previous_major_cluster_upgrades_with_pg_upgrade_and_keeps_a_backup() 
         read_install(&l).ok().flatten().map(|i| i.pg),
         Some(pin.version.to_owned())
     );
-    assert!(l.root.join("data.pg17-test/PG_VERSION").exists());
+    assert!(l.cluster.join("data.pg17-test/PG_VERSION").exists());
     assert!(dist::installed(&l.dist(old.version, old.target)));
-    assert!(!l.root.join("data.next").exists());
+    assert!(!l.cluster.join("data.next").exists());
 
     let after = ensure_running(&l).await.unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(

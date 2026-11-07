@@ -60,8 +60,27 @@ fn has_pgvector(dist: &Path) -> bool {
         .any(|d| dist.join(d).join("vector.control").is_file())
 }
 
-async fn embedded(home: &str, r: &mut Report) {
-    let l = Layout::at(home);
+/// A cluster left at the pre-`dataDir` location, `~/.memory/postgres/data`, and
+/// none where this install now keeps it: the move is the user's to make.
+#[must_use]
+pub fn stranded_cluster(l: &Layout) -> Option<String> {
+    let old = l.root.join("data");
+    if l.data().exists() || !old.join("PG_VERSION").is_file() {
+        return None;
+    }
+    Some(format!(
+        "storage: the embedded cluster is in {old} but this install keeps it in {new}. Stop `memory serve` and its PostgreSQL (`pg_ctl -D {old} stop` from the installed binaries), then run: mkdir -p {dir} && mv {old} {new}",
+        old = old.display(),
+        new = l.data().display(),
+        dir = l.cluster.display(),
+    ))
+}
+
+async fn embedded(home: &str, data_dir: &str, r: &mut Report) {
+    let l = Layout::at(home, data_dir);
+    if let Some(line) = stranded_cluster(&l) {
+        r.err.push(line);
+    }
     let inst = match read_install(&l) {
         Ok(Some(i)) => i,
         Ok(None) => {
@@ -167,7 +186,7 @@ pub async fn report(cfg: &Config, home: &str) -> Report {
                     .push(format!("storage: postgres {}: {e}", redact(&url))),
             }
         }
-        StorageDriver::PostgresEmbedded => embedded(home, &mut r).await,
+        StorageDriver::PostgresEmbedded => embedded(home, &cfg.data_dir, &mut r).await,
     }
     r
 }
@@ -201,6 +220,30 @@ pub fn offer(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn a_cluster_left_at_the_shared_root_is_reported_with_the_move() {
+        let h = std::env::temp_dir().join(format!("nm-stranded-{}", uuid::Uuid::new_v4()));
+        let hs = h.to_string_lossy().into_owned();
+        let data_dir = h.join("data").to_string_lossy().into_owned();
+        let l = Layout::at(&hs, &data_dir);
+        assert_eq!(stranded_cluster(&l), None);
+        let _ = std::fs::create_dir_all(l.root.join("data"));
+        let _ = std::fs::write(l.root.join("data/PG_VERSION"), "18\n");
+        let line = stranded_cluster(&l).unwrap_or_default();
+        assert!(line.contains("Stop `memory serve`"), "{line}");
+        assert!(
+            line.contains(&format!(
+                "mv {} {}",
+                l.root.join("data").display(),
+                l.data().display()
+            )),
+            "{line}"
+        );
+        let _ = std::fs::create_dir_all(l.data());
+        assert_eq!(stranded_cluster(&l), None);
+        let _ = std::fs::remove_dir_all(&h);
+    }
 
     #[test]
     fn the_doctor_never_moves_data_without_a_yes() {

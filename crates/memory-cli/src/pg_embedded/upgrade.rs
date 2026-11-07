@@ -87,7 +87,7 @@ pub async fn run(l: &Layout, u: &Upgrade, stamp: &str) -> Result<Vec<String>, St
         return Err("the embedded cluster is running; stop `memory serve` first".to_owned());
     }
     let sock = l.socket_dir()?;
-    let next = l.root.join("data.next");
+    let next = l.cluster.join("data.next");
     if next.exists() {
         std::fs::remove_dir_all(&next).map_err(|e| format!("{}: {e}", next.display()))?;
     }
@@ -104,7 +104,7 @@ pub async fn run(l: &Layout, u: &Upgrade, stamp: &str) -> Result<Vec<String>, St
         "--no-data-checksums"
     };
     let res = migrate(l, &old, &new, &next, &sock, flag, &before).await;
-    let _ = std::fs::remove_file(l.root.join("delete_old_cluster.sh"));
+    let _ = std::fs::remove_file(l.cluster.join("delete_old_cluster.sh"));
     if let Err(e) = res {
         let _ = std::fs::remove_dir_all(&next);
         return Err(format!(
@@ -114,7 +114,7 @@ pub async fn run(l: &Layout, u: &Upgrade, stamp: &str) -> Result<Vec<String>, St
         ));
     }
 
-    let backup = l.root.join(format!("data.pg{}-{stamp}", u.from));
+    let backup = l.cluster.join(format!("data.pg{}-{stamp}", u.from));
     std::fs::rename(&data, &backup).map_err(|e| format!("{}: {e}", backup.display()))?;
     if let Err(e) = std::fs::rename(&next, &data) {
         let back = std::fs::rename(&backup, &data).map_or_else(
@@ -156,7 +156,7 @@ async fn migrate(
     cluster::initdb(new, next, &[flag]).await?;
     let upgrade = |check: bool| {
         let mut c = Command::new(cluster::bin(new, "pg_upgrade"));
-        c.current_dir(&l.root)
+        c.current_dir(&l.cluster)
             .arg("-b")
             .arg(old.join("bin"))
             .arg("-B")
@@ -214,8 +214,10 @@ mod tests {
     }
 
     fn layout(tag: &str) -> Layout {
+        let root = std::env::temp_dir().join(format!("nm-up-{tag}-{}", uuid::Uuid::new_v4()));
         let l = Layout {
-            root: std::env::temp_dir().join(format!("nm-up-{tag}-{}", uuid::Uuid::new_v4())),
+            cluster: root.join("data-dir").join("postgres"),
+            root,
         };
         let _ = std::fs::create_dir_all(l.data());
         l

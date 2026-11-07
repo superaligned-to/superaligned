@@ -648,8 +648,8 @@ fn ask_yes(q: &str) -> bool {
         .unwrap_or(false)
 }
 
-async fn ensure_dist(home: &str) -> Result<Vec<String>, String> {
-    let l = crate::pg_embedded::Layout::at(home);
+async fn ensure_dist(home: &str, data_dir: &str) -> Result<Vec<String>, String> {
+    let l = crate::pg_embedded::Layout::at(home, data_dir);
     let ready = crate::pg_embedded::read_install(&l)?
         .is_some_and(|i| crate::pg_embedded::dist::installed(&l.dist(&i.pg, &i.target)));
     if ready {
@@ -667,7 +667,7 @@ pub async fn run_doctor_cli(
     let mut res = run_doctor(cfg, sys).await;
     let embedded = cfg.storage_driver == memory_service::config::StorageDriver::PostgresEmbedded;
     if embedded && argv.iter().any(|a| a == "--fix") {
-        match ensure_dist(&sys.home).await {
+        match ensure_dist(&sys.home, &cfg.data_dir).await {
             Ok(lines) => res.out.extend(lines),
             Err(e) => res.err.push(format!("doctor --fix: {e}")),
         }
@@ -700,7 +700,7 @@ pub async fn run_doctor_cli(
         };
     }
     let mut next = CommandResult::ok(Vec::new());
-    match ensure_dist(&sys.home).await {
+    match ensure_dist(&sys.home, &cfg.data_dir).await {
         Ok(lines) => next.out.extend(lines),
         Err(e) => return CommandResult::fail(vec![format!("could not install PostgreSQL: {e}")]),
     }

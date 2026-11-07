@@ -91,7 +91,7 @@ pub async fn open_side(t: &Target, home: &str) -> Result<(Side, Option<Running>)
             Ok((Side::postgres(&label, url, None).await?, None))
         }
         StorageDriver::PostgresEmbedded => {
-            let run = ensure_running(&Layout::at(home)).await?;
+            let run = ensure_running(&Layout::at(home, &t.data_dir)).await?;
             match Side::postgres("embedded PostgreSQL", &run.dsn, None).await {
                 Ok(s) => Ok((s, Some(run))),
                 Err(e) => {

@@ -472,8 +472,8 @@ async fn collect_quick(sys: &Sys) -> Ask<Quick> {
     })
 }
 
-async fn setup_embedded(home: &str) -> Ask<Result<(), String>> {
-    let l = Layout::at(home);
+async fn setup_embedded(home: &str, data_dir: &str) -> Ask<Result<(), String>> {
+    let l = Layout::at(home, data_dir);
     let ready = read_install(&l)
         .ok()
         .flatten()
@@ -525,7 +525,7 @@ async fn choose_storage(data_dir: &str, quick: bool, home: &str) -> Ask<StorageC
             )?,
         };
         match idx {
-            0 => match setup_embedded(home).await? {
+            0 => match setup_embedded(home, &expand_tilde(data_dir)).await? {
                 Ok(()) => return Ok(StorageChoice::Embedded),
                 Err(e) => {
                     println!("managed PostgreSQL is not available: {e}");

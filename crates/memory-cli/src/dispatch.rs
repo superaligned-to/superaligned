@@ -175,9 +175,6 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     if command == "memories" {
         return memories::run_memories(&rest, sys).await;
     }
-    if command == "postgres" {
-        return postgres::run_postgres(&rest, sys).await;
-    }
     let explicit = argv.iter().any(|a| a == "--config");
     let config_path = match read_config_path(argv, &sys.cwd, &sys.home) {
         Ok(p) => p,
@@ -189,6 +186,16 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         }
         if command == "doctor" {
             return doctor::run_harness_doctor(sys).await;
+        }
+        if command == "postgres" {
+            return match memory_service::config::parse_config(
+                &memory_core::js_json::JsonValue::Object(Vec::new()),
+                &sys.env,
+                &sys.home,
+            ) {
+                Ok(c) => postgres::run_postgres(&rest, &c.data_dir, sys).await,
+                Err(e) => CommandResult::fail(vec![e.text().to_owned()]),
+            };
         }
     }
     if !usage && let Some(line) = pin_driver(&resolved(&sys.cwd, &config_path), &sys.env, &sys.home)
@@ -205,6 +212,9 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
             return CommandResult::fail(e);
         }
     };
+    if command == "postgres" {
+        return postgres::run_postgres(&rest, &cfg.data_dir, sys).await;
+    }
     let bound = STORE_BOUND.contains(&command);
     let pg = if bound && cfg.storage_driver == StorageDriver::PostgresEmbedded {
         match pg_embedded::resolve(&mut cfg, &sys.home).await {

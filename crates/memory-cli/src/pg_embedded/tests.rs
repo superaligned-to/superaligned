@@ -11,29 +11,59 @@ fn mode(p: &Path) -> u32 {
 }
 
 #[test]
-fn the_layout_lives_under_the_memory_home() {
-    let l = Layout::at("/Users/me");
-    assert_eq!(l.root, Path::new("/Users/me/.memory/postgres"));
+fn binaries_are_shared_and_each_data_dir_gets_its_own_cluster() {
+    let a = Layout::at("/Users/me", "/Users/me/.memory/data");
+    let b = Layout::at("/Users/me", "/srv/bench/store");
+    assert_eq!(a.root, Path::new("/Users/me/.memory/postgres"));
+    assert_eq!(a.root, b.root);
     assert_eq!(
-        l.dist("18.6.1", "aarch64-apple-darwin"),
+        a.dist("18.6.1", "aarch64-apple-darwin"),
         Path::new("/Users/me/.memory/postgres/dist/18.6.1-aarch64-apple-darwin")
     );
-    assert_eq!(l.data(), Path::new("/Users/me/.memory/postgres/data"));
-    assert_eq!(l.run(), Path::new("/Users/me/.memory/postgres/run"));
+    assert_eq!(a.dist("18.6.1", "t"), b.dist("18.6.1", "t"));
     assert_eq!(
-        l.log(),
-        Path::new("/Users/me/.memory/postgres/postgres.log")
-    );
-    assert_eq!(
-        l.install_file(),
+        a.install_file(),
         Path::new("/Users/me/.memory/postgres/install.json")
     );
+    assert_eq!(a.install_file(), b.install_file());
+    assert_eq!(a.data(), Path::new("/Users/me/.memory/data/postgres/data"));
+    assert_eq!(a.run(), Path::new("/Users/me/.memory/data/postgres/run"));
+    assert_eq!(
+        a.log(),
+        Path::new("/Users/me/.memory/data/postgres/postgres.log")
+    );
+    assert_eq!(b.data(), Path::new("/srv/bench/store/postgres/data"));
+    assert_eq!(b.run(), Path::new("/srv/bench/store/postgres/run"));
+    assert_eq!(b.log(), Path::new("/srv/bench/store/postgres/postgres.log"));
+}
+
+#[test]
+fn each_cluster_gets_its_own_socket_dir() {
+    let h = home();
+    let hs = h.to_string_lossy().into_owned();
+    let long = "x".repeat(80);
+    let a = Layout::at(&hs, &h.join(&long).join("a").to_string_lossy());
+    let b = Layout::at(&hs, &h.join(&long).join("b").to_string_lossy());
+    let sa = a.socket_dir().unwrap_or_else(|e| panic!("{e}"));
+    let sb = b.socket_dir().unwrap_or_else(|e| panic!("{e}"));
+    assert_ne!(sa, sb);
+    assert_ne!(
+        sa,
+        a.run(),
+        "a long cluster path falls back to a hashed temp dir"
+    );
+    let short_a = Layout::at(&hs, &h.join("a").to_string_lossy());
+    let short_b = Layout::at(&hs, &h.join("b").to_string_lossy());
+    assert_ne!(short_a.socket_dir().ok(), short_b.socket_dir().ok());
+    let _ = std::fs::remove_dir_all(&sa);
+    let _ = std::fs::remove_dir_all(&sb);
+    let _ = std::fs::remove_dir_all(&h);
 }
 
 #[test]
 fn install_json_round_trips_privately() {
     let h = home();
-    let l = Layout::at(&h.to_string_lossy());
+    let l = Layout::at(&h.to_string_lossy(), &h.join("data").to_string_lossy());
     assert_eq!(read_install(&l), Ok(None));
     let pin = pins::pin("aarch64-apple-darwin").unwrap_or_else(|| panic!("no pin"));
     let i = Install::of(&pin);
@@ -77,7 +107,7 @@ fn private_dirs_are_tightened_and_symlinks_refused() {
 #[tokio::test]
 async fn serve_never_downloads_a_missing_dist() {
     let h = home();
-    let l = Layout::at(&h.to_string_lossy());
+    let l = Layout::at(&h.to_string_lossy(), &h.join("data").to_string_lossy());
     assert_eq!(
         ensure_running(&l).await.err().unwrap_or_default(),
         not_installed()
@@ -123,14 +153,14 @@ async fn resolve_leaves_other_drivers_alone_and_refuses_without_a_dist() {
 #[tokio::test]
 async fn a_missing_cluster_beside_an_upgrade_backup_is_not_reinitialized() {
     let h = home();
-    let l = Layout::at(&h.to_string_lossy());
+    let l = Layout::at(&h.to_string_lossy(), &h.join("data").to_string_lossy());
     let pin = pins::pin("aarch64-apple-darwin").unwrap_or_else(|| panic!("no pin"));
     let inst = Install::of(&pin);
     let _ = write_install(&l, &inst);
     let bin = l.dist(&inst.pg, &inst.target).join("bin");
     let _ = std::fs::create_dir_all(&bin);
     let _ = std::fs::write(bin.join("postgres"), "");
-    let backup = l.root.join("data.pg17-1700000000");
+    let backup = l.cluster.join("data.pg17-1700000000");
     let _ = std::fs::create_dir_all(&backup);
     let err = ensure_running(&l).await.err().unwrap_or_default();
     assert!(err.contains(&backup.display().to_string()), "{err}");
