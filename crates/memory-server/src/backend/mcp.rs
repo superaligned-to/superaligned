@@ -260,6 +260,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
                 settings: resolve_agent_settings(&eff, principal.token_id, &overrides),
                 trace: false,
                 stages: Vec::new(),
+                memories: req.with_memories.then(Vec::new),
             }
             .to_json());
         }
@@ -273,6 +274,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
                 Some("context.resolve") => Surface::Aclp,
                 _ => Surface::Mcp,
             }),
+            with_memories: req.with_memories,
         };
         let out = svc.recall(principal, &r).await.map_err(fault_err)?;
         Ok(out.to_json())

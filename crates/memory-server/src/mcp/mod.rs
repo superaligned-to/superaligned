@@ -138,6 +138,7 @@ pub struct RecallReq {
     pub as_of: Option<String>,
     pub limit: Option<f64>,
     pub harness_event: Option<String>,
+    pub with_memories: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

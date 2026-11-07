@@ -512,3 +512,54 @@ async fn concurrent_filesystem_transfers_leave_one_record_in_one_destination() {
         .is_some();
     assert_ne!(in_ops, in_archive);
 }
+
+#[tokio::test]
+async fn with_memories_returns_the_packed_records_in_packed_order() {
+    let dir = temp_dir("memory-recall-cache-");
+    let bench = open(dir.path()).await;
+    seed(&bench).await;
+    let mut req = bench.recall_in(&prompt("staging cluster deploy"));
+    let plain = bench
+        .svc
+        .recall(&bench.access_context(), &req)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(plain.memories.is_none());
+    assert!(plain.to_json().get("memories").is_none());
+
+    req.with_memories = true;
+    let out = bench
+        .svc
+        .recall(&bench.access_context(), &req)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let packed: Vec<String> = out
+        .result
+        .included_memories
+        .iter()
+        .map(|m| m.id.clone())
+        .collect();
+    assert!(!packed.is_empty(), "the fixture must pack something");
+    let got = out.memories.clone().unwrap_or_default();
+    assert_eq!(
+        got.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
+        packed
+    );
+    let stored: std::collections::HashMap<String, String> = bench
+        .storage
+        .read_all_memories(Some(NS))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .filter_map(|f| Some((f.frontmatter.id()?.to_owned(), f.content)))
+        .collect();
+    for (id, content) in &got {
+        assert_eq!(Some(content), stored.get(id), "{id}");
+    }
+    let json = out.to_json();
+    let listed = json
+        .get("memories")
+        .and_then(JsonValue::as_array)
+        .map_or(0, <[JsonValue]>::len);
+    assert_eq!(listed, packed.len());
+}

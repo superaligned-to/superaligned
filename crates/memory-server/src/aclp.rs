@@ -206,17 +206,8 @@ pub fn build_items(
     kept
 }
 
-fn included(result: &JsonValue) -> Vec<JsonValue> {
-    let ids = result.get("includedMemories").and_then(JsonValue::as_array);
-
-    ids.into_iter()
-        .flatten()
-        .filter_map(|m| m.get("id").and_then(JsonValue::as_str).map(text))
-        .collect()
-}
-
 fn memories(result: &JsonValue) -> Vec<ContextItem> {
-    let entries = result.get("items").and_then(JsonValue::as_array);
+    let entries = result.get("memories").and_then(JsonValue::as_array);
 
     entries
         .into_iter()
@@ -286,22 +277,12 @@ impl Ctx {
             ("limit", JsonValue::Number(MAX_ITEMS as f64)),
             ("sessionKey", text(session)),
             ("harnessEvent", text(RECALL_EVENT)),
+            ("withMemories", JsonValue::Bool(true)),
         ]);
 
-        let ids = included(&self.tool("recall_run", args).await?);
+        let recalled = self.tool("recall_run", args).await?;
 
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let fetched = self
-            .tool(
-                "memory_get_many",
-                object(vec![("ids", JsonValue::Array(ids))]),
-            )
-            .await?;
-
-        Ok(build_items(memories(&fetched), MAX_ITEMS, MAX_BYTES))
+        Ok(build_items(memories(&recalled), MAX_ITEMS, MAX_BYTES))
     }
 
     async fn observe(&self, job: Job) {

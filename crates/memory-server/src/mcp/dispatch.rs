@@ -491,6 +491,7 @@ async fn run_tool<B: McpBackend>(
                         as_of: a.s("asOf"),
                         limit: a.n("limit"),
                         harness_event: harness_event(a)?,
+                        with_memories: a.b("withMemories") == Some(true),
                     },
                 )
                 .await

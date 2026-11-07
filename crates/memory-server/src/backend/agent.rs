@@ -74,6 +74,7 @@ pub(super) fn recall_in(body: &JsonValue) -> RecallIn {
         },
         as_of: bstr(body, "asOf"),
         surface: Some(Surface::Hook),
+        with_memories: bflag(body, "withMemories"),
     }
 }
 

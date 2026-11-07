@@ -214,6 +214,10 @@
           "type": "string",
           "enum": ["context.resolve", "message.received", "tool.completed", "session.ended"],
           "description": "the harness lifecycle event behind this call; a no-op when the agent's observeEvents leave it out"
+        },
+        "withMemories": {
+          "type": "boolean",
+          "description": "also return each packed memory's id and content, in packed order"
         }
       }
     }

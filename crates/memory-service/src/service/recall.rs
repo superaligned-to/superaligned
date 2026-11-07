@@ -68,6 +68,8 @@ pub struct RecallIn {
     pub overrides: RecallOverrides,
     pub as_of: Option<String>,
     pub surface: Option<Surface>,
+    /// Return each packed memory's id and content with the result.
+    pub with_memories: bool,
 }
 
 impl RecallIn {
@@ -81,6 +83,7 @@ impl RecallIn {
             overrides: RecallOverrides::default(),
             as_of: None,
             surface: None,
+            with_memories: false,
         }
     }
 }
@@ -91,12 +94,27 @@ pub struct RecallOut {
     pub settings: ResolvedSettings,
     pub trace: bool,
     pub stages: Stages,
+    /// The packed memories as `(id, content)`, in packed order, when asked.
+    pub memories: Option<Vec<(String, String)>>,
 }
 
 impl RecallOut {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
-        recall_json(&self.result, &self.settings, self.trace)
+        let mut out = recall_json(&self.result, &self.settings, self.trace);
+        if let (Some(list), JsonValue::Object(fields)) = (&self.memories, &mut out) {
+            let items = list
+                .iter()
+                .map(|(id, content)| {
+                    JsonValue::Object(vec![
+                        ("id".to_owned(), JsonValue::String(id.clone())),
+                        ("content".to_owned(), JsonValue::String(content.clone())),
+                    ])
+                })
+                .collect();
+            fields.push(("memories".to_owned(), JsonValue::Array(items)));
+        }
+        out
     }
 }
 
@@ -403,11 +421,22 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             entry,
         });
         laps.lap("journal");
+        let memories = req.with_memories.then(|| {
+            result
+                .included_memories
+                .iter()
+                .filter_map(|m| {
+                    let file = proj.snap.get_memory_by_id(&m.id)?;
+                    Some((m.id.clone(), file.content))
+                })
+                .collect()
+        });
         Ok(RecallOut {
             result,
             settings,
             trace: req.overrides.trace,
             stages: laps.stages,
+            memories,
         })
     }
 }
