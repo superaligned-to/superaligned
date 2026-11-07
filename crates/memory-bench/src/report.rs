@@ -31,7 +31,7 @@ pub const SCENARIOS: [(&str, &str); 9] = [
     ("S1", "startup: cold process to `GET /healthz` 200"),
     (
         "S2",
-        "recall: `POST /v1/recall` over the 1k-query set, concurrency 8 and 32",
+        "recall: `POST /v1/recalls` over the 1k-query set, concurrency 8 and 32",
     ),
     (
         "S3",
@@ -45,7 +45,7 @@ pub const SCENARIOS: [(&str, &str); 9] = [
     ),
     (
         "S7",
-        "write path: `POST /v1/observe` against a local stub provider, 1k turns",
+        "write path: `POST /v1/turns` against a local stub provider, 1k turns",
     ),
     ("S9", "memory: peak RSS at S2 steady state and after S7"),
     (

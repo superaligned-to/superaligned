@@ -216,7 +216,7 @@ fn included(result: &JsonValue) -> Vec<JsonValue> {
 }
 
 fn memories(result: &JsonValue) -> Vec<ContextItem> {
-    let entries = result.get("memories").and_then(JsonValue::as_array);
+    let entries = result.get("items").and_then(JsonValue::as_array);
 
     entries
         .into_iter()

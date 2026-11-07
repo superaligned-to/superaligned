@@ -22,7 +22,7 @@ use crate::costs::with_cost_stage;
 use crate::entity_alias::read_alias_table_for_namespaces;
 use crate::extraction::{ExtractOptions, ExtractedCorrection, ExtractedFact, extract};
 use crate::fault::Fault;
-use crate::ingest_journal::{
+use crate::ingest_queue::{
     BufferInput, ExtractionInput, JournalEntry, ObservedInput, PersistInput, buffer_entry,
     extraction_entry, observed_entry, persist_entry, stage_error_entry,
 };
@@ -111,7 +111,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     async fn send_journal(&self, entry: JournalEntry) {
         let stage = entry.stage.clone();
         if let Err(reason) = (self.sink)(entry).await {
-            eprintln!("memory: ingest journal entry dropped stage={stage} reason={reason}");
+            eprintln!("memory: ingest queue entry dropped stage={stage} reason={reason}");
         }
     }
 
@@ -376,8 +376,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 detail: record.detail.clone(),
                 kept_id: record.kept_id.clone(),
                 memory_id: record.memory_id.clone(),
-                kept_by: None,
-                refused: None,
                 never_store: policy.never_store.clone(),
             }))
             .await;

@@ -424,7 +424,7 @@ mod tests {
         assert_eq!(diffs.len(), 1);
         assert_eq!(diffs[0].path, "body.total");
         assert_eq!(diffs[0].reason, Reason::BodyValueMismatch);
-        let patch = render_patches("GET /v1/count", &diffs);
+        let patch = render_patches("GET /v1/memories/counts", &diffs);
         assert!(
             patch.contains("body.total") && patch.contains("body-value-mismatch"),
             "{patch}"

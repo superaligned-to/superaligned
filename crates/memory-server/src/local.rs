@@ -114,14 +114,20 @@ fn requested_namespace<'a>(
     body: &'a JsonValue,
     rpc: bool,
 ) -> Result<Option<&'a str>, Fail> {
-    let input = if rpc {
-        body.get("params")
-            .and_then(|params| params.get("arguments"))
-    } else {
-        Some(body)
-    };
+    if !rpc {
+        if body.get("namespace").is_some() {
+            return Err(Fail::range(
+                "namespace goes in the query string (?namespace=)",
+            ));
+        }
+        return Ok(url.get("namespace"));
+    }
 
-    match input.and_then(|args| args.get("namespace")) {
+    match body
+        .get("params")
+        .and_then(|params| params.get("arguments"))
+        .and_then(|args| args.get("namespace"))
+    {
         None | Some(JsonValue::Null) => Ok(url.get("namespace")),
         Some(JsonValue::String(namespace)) => Ok(Some(namespace)),
         Some(_) => Err(Fail::range("namespace must be a string")),
@@ -144,13 +150,13 @@ mod tests {
         let empty = JsonValue::Object(Vec::new());
         for name in ["scope", "forceOwner", "force_owner", "owner", "tier"] {
             assert_eq!(
-                removed_policy_field(&url(&format!("/v1/write?{name}=x")), &empty, false),
+                removed_policy_field(&url(&format!("/v1/memories?{name}=x")), &empty, false),
                 Some(name)
             );
 
             let body = JsonValue::Object(vec![(name.to_owned(), JsonValue::Null)]);
             assert_eq!(
-                removed_policy_field(&url("/v1/write"), &body, false),
+                removed_policy_field(&url("/v1/memories"), &body, false),
                 Some(name)
             );
         }

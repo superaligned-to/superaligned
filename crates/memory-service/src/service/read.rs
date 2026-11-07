@@ -13,7 +13,6 @@ use memory_store::port::{MemoryPatch, StorageLike};
 
 use crate::fault::{Fault, ServiceCode};
 use crate::import_admin::{DocumentView, ImportJob, list_documents};
-use crate::import_sources::IMPORT_SOURCE_KINDS;
 use crate::vector_store::vector_store_for;
 
 use super::agent::RecallOverrides;
@@ -225,7 +224,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn list_documents(
         &self,
         context: &AccessContext<'_>,
-        raw_namespace: &JsonValue,
     ) -> Result<Vec<DocumentView>, Fault> {
         if !context.capabilities.admin {
             return Err(Fault::service(
@@ -233,23 +231,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 "documents is not authorized",
             ));
         }
-        require_text("namespace", raw_namespace)?;
-        let ns = text_of(raw_namespace);
-        if !context.can_read(&ns) {
-            return Err(Fault::not_found(format!("no such namespace: {ns}")));
-        }
-        list_documents(&self.data_dir, &*self.storage, &ns)
+        list_documents(&self.data_dir, &*self.storage, context.write_namespace)
             .await
             .map_err(Fault::internal)
-    }
-
-    pub fn import_sources(&self, context: &AccessContext<'_>) -> Result<Vec<&'static str>, Fault> {
-        if !context.capabilities.admin {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "import_sources is not authorized",
-            ));
-        }
-        Ok(IMPORT_SOURCE_KINDS.to_vec())
     }
 }

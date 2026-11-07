@@ -20,6 +20,7 @@ pub enum ServiceCode {
     Conflict,
     RateLimited,
     TooLarge,
+    CursorInvalid,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +54,21 @@ impl McpError {
 
     pub fn internal(msg: impl Into<String>) -> Self {
         Self::new(ErrKind::Internal, msg)
+    }
+
+    /// The stable code clients match on, the same one the HTTP error carries.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self.kind {
+            ErrKind::Range | ErrKind::Service(ServiceCode::BadRequest) => "invalid_request",
+            ErrKind::Service(ServiceCode::Forbidden) => "forbidden",
+            ErrKind::Service(ServiceCode::NotFound) => "not_found",
+            ErrKind::Service(ServiceCode::Conflict) => "conflict",
+            ErrKind::Service(ServiceCode::RateLimited) => "rate_limited",
+            ErrKind::Service(ServiceCode::TooLarge) => "too_large",
+            ErrKind::Service(ServiceCode::CursorInvalid) => "cursor_invalid",
+            ErrKind::Internal => "internal",
+        }
     }
 
     #[must_use]
@@ -106,7 +122,9 @@ pub struct WriteReq {
     pub content: String,
     pub category: String,
     pub subject: Option<String>,
+    pub session_key: Option<String>,
     pub entity_ref: Option<String>,
+    pub structured_attributes: Option<Vec<(String, String)>>,
     pub idempotency_key: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -151,24 +169,6 @@ pub struct ListReq {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct IngestHealthReq {
-    pub namespace: Option<String>,
-    pub window_hours: Option<f64>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct IngestJournalReq {
-    pub cursor: Option<String>,
-    pub namespace: Option<String>,
-    pub stage: Option<String>,
-    pub reason: Option<String>,
-    pub session: Option<String>,
-    pub limit: Option<f64>,
-    pub since: Option<String>,
-    pub until: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
 pub struct CountReq {
     pub group_by: String,
     pub namespace: Option<String>,
@@ -185,6 +185,13 @@ pub struct ChangesReq {
     pub until: Option<String>,
     pub cursor: Option<String>,
     pub limit: Option<f64>,
+}
+
+pub struct RouteCall<'a> {
+    pub key: &'static str,
+    pub id: Option<&'a str>,
+    pub query: Vec<(&'static str, String)>,
+    pub body: JsonValue,
 }
 
 pub trait McpBackend: Send + Sync {
@@ -253,16 +260,11 @@ pub trait McpBackend: Send + Sync {
         access: &AccessContext<'_>,
         id: Option<&JsonValue>,
     ) -> impl Future<Output = Result<(), McpError>> + Send;
-    fn health(&self) -> impl Future<Output = McpResult> + Send;
-    fn ingest_health(
+    /// Runs one HTTP route for a tool that is a plain view of it.
+    fn route(
         &self,
         access: &AccessContext<'_>,
-        req: &IngestHealthReq,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn ingest_journal(
-        &self,
-        access: &AccessContext<'_>,
-        req: &IngestJournalReq,
+        call: &RouteCall<'_>,
     ) -> impl Future<Output = McpResult> + Send;
     fn list_namespaces(
         &self,

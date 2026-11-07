@@ -238,6 +238,29 @@ async fn a_backend_serves_its_own_routes_with_the_admitted_principal() {
     )
     .await;
     assert_eq!(unregistered.status, 404);
+    assert!(
+        unregistered.body.contains("\"code\":\"not_found\""),
+        "{}",
+        unregistered.body
+    );
+
+    let enterprise_only = request(
+        live.port,
+        &host,
+        serde_json::json!({
+            "method": "DELETE", "target": "/v1/credentials/tok-1",
+            "headers": [["Host", "{host}"], ["Authorization", "Bearer ada"]]
+        }),
+    )
+    .await;
+    assert_eq!(enterprise_only.status, 404);
+    assert!(
+        enterprise_only
+            .body
+            .contains("\"code\":\"not_available_on_edition\""),
+        "{}",
+        enterprise_only.body
+    );
 }
 
 #[tokio::test]

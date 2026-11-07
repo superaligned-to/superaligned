@@ -11,6 +11,7 @@ pub enum ServiceCode {
     Conflict,
     RateLimited,
     TooLarge,
+    CursorInvalid,
 }
 
 impl ServiceCode {
@@ -23,6 +24,7 @@ impl ServiceCode {
             ServiceCode::Conflict => "conflict",
             ServiceCode::RateLimited => "rate_limited",
             ServiceCode::TooLarge => "too_large",
+            ServiceCode::CursorInvalid => "cursor_invalid",
         }
     }
 
@@ -35,6 +37,7 @@ impl ServiceCode {
             "conflict" => Some(ServiceCode::Conflict),
             "rate_limited" => Some(ServiceCode::RateLimited),
             "too_large" => Some(ServiceCode::TooLarge),
+            "cursor_invalid" => Some(ServiceCode::CursorInvalid),
             _ => None,
         }
     }
@@ -89,6 +92,11 @@ impl Fault {
     }
 
     #[must_use]
+    pub fn cursor_invalid(msg: impl Into<String>) -> Self {
+        Fault::service(ServiceCode::CursorInvalid, msg)
+    }
+
+    #[must_use]
     pub fn range(msg: impl Into<String>) -> Self {
         Fault::Range(msg.into())
     }
@@ -117,7 +125,11 @@ impl std::error::Error for Fault {}
 
 impl From<PagingError> for Fault {
     fn from(err: PagingError) -> Self {
-        Fault::Range(err.message)
+        if err.is_cursor() {
+            Fault::cursor_invalid(err.message)
+        } else {
+            Fault::Range(err.message)
+        }
     }
 }
 

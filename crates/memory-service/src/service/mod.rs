@@ -3,7 +3,6 @@ mod admin_reads;
 mod agent;
 mod buffer;
 mod diagnose;
-mod digest;
 mod graph;
 mod idle_flush;
 mod imports;
@@ -34,13 +33,13 @@ use crate::decide::rerank::{Recent, RerankCfg};
 use crate::embeddings::Embeddings;
 use crate::import_admin::ImportJobs;
 use crate::import_sources::UrlFetchOptions;
-use crate::ingest_journal::{JournalEntry, append_journal_entry};
+use crate::ingest_queue::{JournalEntry, append_journal_entry};
 use crate::llm::{LlmClient, TransportFuture};
 use crate::sanitize::NeverStoreRule;
 use crate::settings::{SettingsStore, open_settings};
 
 pub use crate::fault::{Fault, ServiceCode, ServiceError};
-pub use admin_reads::{IngestJournalIn, JOURNAL_SLICE_MAX, RecallJournalIn};
+pub use admin_reads::{IngestQueueIn, JOURNAL_SLICE_MAX, RecallJournalIn};
 pub use agent::{
     RecallOverrides, ResolvedSettings, clamp, graph_options_of, resolve_agent_settings,
 };

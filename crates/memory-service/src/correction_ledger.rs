@@ -19,7 +19,7 @@ use memory_store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::ingest_journal::record_dropped;
+use crate::ingest_queue::record_dropped;
 use crate::random::hex_lower;
 
 pub const CORRECTION_KINDS: [&str; 4] = ["detected", "applied", "unresolved", "undone"];
@@ -686,7 +686,7 @@ pub async fn erase_corrections_for(data_dir: &Path, ids: &[String]) -> u64 {
     .await
 }
 
-/// The dropped counter is read through the ingest journal's helper so the
+/// The dropped counter is read through the ingest queue's helper so the
 /// `dropped` document shape stays in one place.
 pub async fn dropped_count_via_journal(target: &Path) -> Result<u64, StoreError> {
     Ok(memory_store::ledger::read_dropped_count(target)

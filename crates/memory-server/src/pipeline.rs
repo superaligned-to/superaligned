@@ -9,9 +9,11 @@ use hyper::body::Incoming;
 use memory_core::js_json::JsonValue;
 
 use crate::log;
-use crate::reply::{Reply, err_body, err_reply, not_found};
-use crate::routes::{HEALTHZ_PRODUCT, MAX_BODY};
-use crate::seam::{AccessRequest, Backend, Call, Fail, Gate, McpCall, Out};
+use crate::reply::{Reply, err_body, err_reply, fail_reply, not_found};
+use crate::routes::{EE_ROUTES, HEALTHZ_PRODUCT, MAX_BODY, match_route};
+use crate::seam::{
+    AccessRequest, Backend, Call, Fail, Gate, McpCall, NOT_AVAILABLE_ON_EDITION, Out,
+};
 
 pub struct ServerCfg {
     pub policy: GuardPolicy,
@@ -50,14 +52,24 @@ fn parse_target(target: &str, host: &str) -> Option<ParsedUrl> {
     ParsedUrl::parse(full.path(), full.query().unwrap_or(""))
 }
 
-fn refuse(rpc: bool, body: &JsonValue, status: u16, msg: &str) -> Reply {
+fn refuse(rpc: bool, body: &JsonValue, fail: &Fail) -> Reply {
     if !rpc {
-        return err_reply(status, msg);
+        return fail_reply(fail);
     }
     let id = body.get("id").cloned().unwrap_or(JsonValue::Null);
     let err = JsonValue::Object(vec![
         ("code".to_owned(), JsonValue::Number(-32602.0)),
-        ("message".to_owned(), JsonValue::String(msg.to_owned())),
+        (
+            "message".to_owned(),
+            JsonValue::String(fail.message.clone()),
+        ),
+        (
+            "data".to_owned(),
+            JsonValue::Object(vec![(
+                "code".to_owned(),
+                JsonValue::String(fail.code.to_owned()),
+            )]),
+        ),
     ]);
     Reply::json(
         200,
@@ -100,17 +112,6 @@ async fn capped_bytes(body: Incoming) -> Vec<u8> {
         Ok(c) => c.to_bytes().to_vec(),
         Err(_) => vec![0; MAX_BODY + 1],
     }
-}
-
-fn paged_reply(body: &JsonValue, next: Option<&str>, total: u64, limit: u64) -> Reply {
-    Reply::json(200, body)
-        .with_header("x-next-cursor", next.unwrap_or(""))
-        .with_header("x-total-count", &total.to_string())
-        .with_header("x-page-limit", &limit.to_string())
-        .with_header(
-            "access-control-expose-headers",
-            "x-next-cursor, x-total-count, x-page-limit",
-        )
 }
 
 impl<G: Gate> Server<G> {
@@ -182,7 +183,7 @@ impl<G: Gate> Server<G> {
             ));
             extra.push((
                 "access-control-allow-methods".to_owned(),
-                "GET, POST, PUT, DELETE, OPTIONS".to_owned(),
+                "GET, POST, PATCH, DELETE, OPTIONS".to_owned(),
             ));
             extra.push(("access-control-max-age".to_owned(), "600".to_owned()));
         }
@@ -209,7 +210,7 @@ impl<G: Gate> Server<G> {
                         ],
                     );
                 }
-                err_reply(fail.status, &fail.message)
+                fail_reply(&fail)
             }
         }
     }
@@ -242,6 +243,21 @@ impl<G: Gate> Server<G> {
         let require_json = method != "GET" && method != "HEAD" && !admitted.bearer;
         let body = read_body(body, head, require_json).await?;
         let rpc = key == "POST /mcp";
+        let (key, id) = if rpc {
+            (key, None)
+        } else {
+            match match_route(self.backend.routes(), key) {
+                Some(hit) => hit,
+                None if match_route(&EE_ROUTES, key).is_some() => {
+                    return Err(Fail::coded(
+                        404,
+                        NOT_AVAILABLE_ON_EDITION,
+                        format!("{key} is not available on this edition"),
+                    ));
+                }
+                None => return Err(Fail::new(404, format!("no such route: {key}"))),
+            }
+        };
         let request = AccessRequest {
             key,
             head,
@@ -251,7 +267,7 @@ impl<G: Gate> Server<G> {
         };
         let grant = match self.gate.access(&admitted.principal, &request).await {
             Ok(grant) => grant,
-            Err(fail) => return Ok(refuse(rpc, &body, fail.status, &fail.message)),
+            Err(fail) => return Ok(refuse(rpc, &body, &fail)),
         };
         let access = grant.context();
         let principal = &admitted.principal;
@@ -287,11 +303,9 @@ impl<G: Gate> Server<G> {
             return Ok(Reply::json(200, &out));
         }
 
-        if !self.backend.routes().contains(&key) {
-            return Ok(err_reply(404, &format!("no such route: {key}")));
-        }
         let call = Call {
             key,
+            id,
             principal,
             access: &access,
             agent,
@@ -300,12 +314,7 @@ impl<G: Gate> Server<G> {
         };
         Ok(match self.backend.call(&call).await? {
             Out::Json(v) => Reply::json(200, &v),
-            Out::Paged {
-                body,
-                next_cursor,
-                total,
-                limit,
-            } => paged_reply(&body, next_cursor.as_deref(), total, limit),
+            Out::Accepted(v) => Reply::json(202, &v),
         })
     }
 }
@@ -318,5 +327,5 @@ pub fn panic_reply(msg: &str, key: &str) -> Reply {
             ("error", JsonValue::String(msg.to_owned())),
         ],
     );
-    Reply::json(500, &err_body(msg))
+    Reply::json(500, &err_body("internal", msg))
 }

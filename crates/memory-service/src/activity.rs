@@ -10,7 +10,7 @@ use memory_store::port::StoreError;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::ingest_journal::{JournalEntry, read_journal_since};
+use crate::ingest_queue::{JournalEntry, read_journal_since};
 use crate::recall_journal::{RecallJournalEntry, read_recall_journal_since};
 use crate::{iso_instant, parse_instant};
 
@@ -20,6 +20,7 @@ const MAX_MS: f64 = 8.64e15;
 #[derive(Debug)]
 pub enum ActivityError {
     BadRequest(String),
+    Cursor(String),
     Forbidden(String),
     Store(StoreError),
 }
@@ -43,7 +44,6 @@ pub struct ActivityFilters {
     pub since: Option<f64>,
     pub until: Option<f64>,
     pub cursor: Option<String>,
-    pub session_cursor: Option<String>,
     pub limit: Option<f64>,
 }
 
@@ -128,12 +128,10 @@ pub struct ActivityCoverage {
 pub struct ActivityResponse {
     pub namespace: String,
     pub window: ActivityWindow,
-    pub events: Vec<ActivityEvent>,
-    pub cursor: Option<String>,
+    pub items: Vec<ActivityEvent>,
+    pub next_cursor: Option<String>,
     pub total: usize,
     pub sessions: Vec<ActivitySession>,
-    pub session_cursor: Option<String>,
-    pub session_total: usize,
     pub days: Vec<ActivityDay>,
     pub agents: Vec<ActivityAgent>,
     pub totals: ActivityTotals,
@@ -163,13 +161,11 @@ struct PageCursor {
 
 struct Query {
     cursor: Option<PageCursor>,
-    session_cursor: Option<PageCursor>,
     from: f64,
     to: f64,
     limit: usize,
     token: Option<String>,
     scope: String,
-    sessions_scope: String,
 }
 
 fn num(val: f64) -> JsonValue {
@@ -233,7 +229,7 @@ fn decode(raw: Option<&str>) -> Result<Option<PageCursor>, ActivityError> {
         });
     match parsed {
         Some(cur) => Ok(Some(cur)),
-        None => invalid("invalid activity cursor"),
+        None => Err(ActivityError::Cursor("invalid activity cursor".to_owned())),
     }
 }
 
@@ -365,8 +361,7 @@ fn resolve_query(
         Some(access.token_id.to_owned())
     };
     let cursor = decode(filters.cursor.as_deref())?;
-    let session_cursor = decode(filters.session_cursor.as_deref())?;
-    let prev = cursor.as_ref().or(session_cursor.as_ref());
+    let prev = cursor.as_ref();
     let to = filters.until.or(prev.map(|p| p.to)).unwrap_or(now_ms);
     let from = filters
         .since
@@ -386,36 +381,29 @@ fn resolve_query(
     {
         return invalid("invalid activity kind");
     }
-    let common = vec![
+    let scope = digest(vec![
         text(namespace),
         opt_text(token.as_deref()),
         num(from),
         num(to),
-    ];
-    let mut scoped = common.clone();
-    scoped.push(opt_text(filters.session.as_deref()));
-    scoped.push(opt_text(filters.kind.as_deref()));
-    scoped.push(JsonValue::Bool(filters.unlinked == Some(true)));
-    let scope = digest(scoped);
-    let mut sess = common;
-    sess.push(text("sessions"));
-    let sessions_scope = digest(sess);
-    for (cur, expected) in [(&cursor, &scope), (&session_cursor, &sessions_scope)] {
-        if let Some(cur) = cur
-            && (cur.scope != *expected || cur.from != from || cur.to != to)
-        {
-            return invalid("activity cursor does not match filters");
-        }
+        opt_text(filters.session.as_deref()),
+        opt_text(filters.kind.as_deref()),
+        JsonValue::Bool(filters.unlinked == Some(true)),
+    ]);
+    if let Some(cur) = &cursor
+        && (cur.scope != scope || cur.from != from || cur.to != to)
+    {
+        return Err(ActivityError::Cursor(
+            "activity cursor does not match filters".to_owned(),
+        ));
     }
     Ok(Query {
         cursor,
-        session_cursor,
         from,
         to,
         limit: limit as usize,
         token,
         scope,
-        sessions_scope,
     })
 }
 
@@ -674,16 +662,7 @@ fn build_activity_with_query(
         window,
         &query.scope,
     );
-    let session_positions: Vec<Position> = summary.sessions.iter().map(session_pos).collect();
-    let (s_start, s_stop, session_cursor) = page(
-        &session_positions,
-        query.session_cursor.as_ref(),
-        query.limit,
-        window,
-        &query.sessions_scope,
-    );
     let total = selected.len();
-    let session_total = summary.sessions.len();
     summary.agents.sort_by(|a, b| {
         locale_cmp(
             a.token_id.as_deref().unwrap_or(""),
@@ -696,12 +675,10 @@ fn build_activity_with_query(
             from: iso_instant(query.from).unwrap_or_default(),
             to: iso_instant(query.to).unwrap_or_default(),
         },
-        events: selected[start..stop].to_vec(),
-        cursor,
+        items: selected[start..stop].to_vec(),
+        next_cursor: cursor,
         total,
-        sessions: summary.sessions[s_start..s_stop].to_vec(),
-        session_cursor,
-        session_total,
+        sessions: summary.sessions,
         days: summary.days,
         agents: summary.agents,
         totals: summary.totals,
@@ -740,7 +717,6 @@ pub struct ActivityRequest {
     pub token_id: Option<String>,
     pub session: Option<String>,
     pub cursor: Option<String>,
-    pub session_cursor: Option<String>,
     pub limit: Option<f64>,
 }
 
@@ -762,7 +738,6 @@ pub fn activity_filters(req: &ActivityRequest) -> Result<ActivityFilters, Activi
         ("tokenId", &req.token_id),
         ("session", &req.session),
         ("cursor", &req.cursor),
-        ("sessionCursor", &req.session_cursor),
     ] {
         if val.as_deref().is_some_and(|val| js_trim(val).is_empty()) {
             return Err(ActivityError::BadRequest(format!(
@@ -797,7 +772,6 @@ pub fn activity_filters(req: &ActivityRequest) -> Result<ActivityFilters, Activi
             .map(|val| instant("until", val))
             .transpose()?,
         cursor: req.cursor.clone(),
-        session_cursor: req.session_cursor.clone(),
         limit: req.limit,
     })
 }

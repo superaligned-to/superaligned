@@ -1,10 +1,8 @@
-use std::path::Path;
 use std::sync::Arc;
 
 use memory_core::access::AccessContext;
 use memory_core::graph::store::GraphStore;
 use memory_core::js_json::JsonValue;
-use memory_core::js_text::js_trim;
 use memory_core::recall::{RecallDeps, seed_width};
 use memory_store::port::StorageLike;
 
@@ -14,18 +12,13 @@ use crate::admin::probe_set::load_probe_set;
 use crate::embeddings::Embeddings;
 use crate::entity_alias::read_alias_table_for_namespaces;
 use crate::fault::{Fault, ServiceCode};
-use crate::ingest_journal::{
-    JournalEntry, PersistInput, RefusedInput, persist_entry, read_journal,
-};
 use crate::overview::build_overview;
-use crate::persist::{PersistDeps, PersistJournalRecord, PersistRequest, persist_facts};
-use crate::sanitize::screen_content;
 use crate::sweep::{Combination, SweepRequest, assemble_one, seed_widest};
 
 use super::MemoryService;
 use super::agent::{RecallOverrides, graph_options_of, resolve_agent_settings};
 use super::settings::SharedSettings;
-use super::vectors::{ArmedSearch, arm_one, read_set_vectors, snapshot};
+use super::vectors::{ArmedSearch, arm_one, snapshot};
 
 fn num_of(v: &JsonValue, key: &str) -> Option<f64> {
     v.get(key).and_then(JsonValue::as_f64)
@@ -286,34 +279,6 @@ fn summary_of(report: &JsonValue) -> SweepSummary {
     }
 }
 
-fn is_refused(e: &JournalEntry) -> bool {
-    e.stage == "persist"
-        && !e.is_stage_error()
-        && e.verdict() != Some("written")
-        && e.verdict() != Some("kept_by_operator")
-}
-
-async fn find_refused(
-    data_dir: &Path,
-    namespaces: &[String],
-    observation_id: &str,
-    fact_index: usize,
-) -> Result<Option<JournalEntry>, Fault> {
-    for ns in namespaces {
-        let entries = read_journal(data_dir, ns, usize::MAX).await?;
-        let mut refused: Vec<JournalEntry> = entries
-            .into_iter()
-            .filter(|e| e.observation_id == observation_id && is_refused(e))
-            .collect();
-        if refused.is_empty() {
-            continue;
-        }
-        refused.reverse();
-        return Ok(refused.into_iter().nth(fact_index));
-    }
-    Ok(None)
-}
-
 impl<S: StorageLike + 'static> MemoryService<S> {
     fn sweep_env(&self) -> SweepEnv<S> {
         SweepEnv {
@@ -479,173 +444,5 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         )
         .await?;
         Ok(ser(&out))
-    }
-
-    pub async fn keep_refused(
-        &self,
-        access: &AccessContext<'_>,
-        body: &JsonValue,
-    ) -> Result<JsonValue, Fault> {
-        if !access.capabilities.admin {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "ingest-journal.keep is not authorized",
-            ));
-        }
-        let policy = self.ingest_policy().await?;
-        let observation_id = match body.get("observationId") {
-            Some(JsonValue::String(v)) if !js_trim(v).is_empty() => v.clone(),
-            _ => {
-                return Err(Fault::bad_request(
-                    "observationId must be a non-empty string",
-                ));
-            }
-        };
-        let fact_index = match body.get("factIndex") {
-            Some(JsonValue::Number(v)) if v.fract() == 0.0 && *v >= 0.0 => *v as usize,
-            _ => {
-                return Err(Fault::bad_request(
-                    "factIndex takes a whole number, at least 0",
-                ));
-            }
-        };
-        let readable = access.read_namespaces.to_vec();
-        let Some(refused) =
-            find_refused(&self.data_dir, &readable, &observation_id, fact_index).await?
-        else {
-            return Err(Fault::not_found(format!(
-                "no refused fact {fact_index} for observation {observation_id}"
-            )));
-        };
-        let edited = match body.get("content") {
-            None => None,
-            Some(JsonValue::String(v)) if !js_trim(v).is_empty() => Some(v.clone()),
-            Some(_) => return Err(Fault::bad_request("content must be a non-empty string")),
-        };
-        let Some(content) = edited.or_else(|| refused.text.clone()) else {
-            return Err(Fault::bad_request(
-                "the refused text is no longer retained; send content",
-            ));
-        };
-        let screen = screen_content(&content, &policy.never_store);
-        if !screen.store {
-            return Err(Fault::bad_request(format!(
-                "content refused: {}",
-                screen.reason.unwrap_or_else(|| "screened".to_owned())
-            )));
-        }
-        if !access.can_write(&refused.namespace) {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "refused fact namespace is not writable",
-            ));
-        }
-        let ns = access.write_namespace.to_owned();
-        let batch_id = uuid::Uuid::new_v4().to_string();
-        let observation_ids = refused.observation_ids.clone().unwrap_or_default();
-        let mk = |verdict: &str, content: &str| PersistInput {
-            at: Some(self.now()),
-            namespace: ns.clone(),
-            session_key: refused.session_key.clone(),
-            observation_id: observation_id.clone(),
-            batch_id: batch_id.clone(),
-            observation_ids: observation_ids.clone(),
-            verdict: verdict.to_owned(),
-            content: Some(content.to_owned()),
-            never_store: policy.never_store.clone(),
-            ..PersistInput::default()
-        };
-        let read = vec![ns.clone()];
-        let wiring = match self.embeddings.as_deref() {
-            None => None,
-            Some(emb) => {
-                Some(read_set_vectors(&self.data_dir, &ns, &read, emb).map_err(Fault::internal)?)
-            }
-        };
-        let now = || self.now();
-        let mut records: Vec<PersistJournalRecord> = Vec::new();
-        let persisted = {
-            let mut sink = |r: PersistJournalRecord| records.push(r);
-            persist_facts(
-                &PersistDeps {
-                    storage: &*self.storage,
-                    client: &self.client,
-                    vectors: wiring
-                        .as_ref()
-                        .map(|v| v as &dyn crate::persist::VectorIndex),
-                    embeddings: self.embeddings.as_deref(),
-                    never_store: policy.never_store.clone(),
-                    semantic_dedup_threshold: policy.semantic_dedup_threshold,
-                    importance_threshold: None,
-                    judge_enabled: Some(false),
-                    now: &now,
-                },
-                &PersistRequest {
-                    facts: vec![crate::extraction::ExtractedFact {
-                        content: content.clone(),
-                        category: "fact".to_owned(),
-                        subject: None,
-                        confidence: None,
-                        entity_ref: None,
-                        structured_attributes: None,
-                        tags: None,
-                        valid_at: None,
-                        quote: None,
-                    }],
-                    namespace: ns.clone(),
-                    namespaces: read,
-                    agent: None,
-                    session_key: refused.session_key.clone(),
-                    source: "operator".to_owned(),
-                    document_ref: None,
-                    chunk_hash: None,
-                },
-                &mut sink,
-            )
-            .await
-        };
-        for r in records {
-            if r.verdict == "written" {
-                continue;
-            }
-            let mut input = mk(&r.verdict, &r.content);
-            input.detail = r.detail.clone();
-            input.kept_id = r.kept_id.clone();
-            self.journal(persist_entry(&input)).await;
-        }
-        let outcome = persisted.map_err(Fault::internal)?;
-        let Some(written) = outcome.written.first() else {
-            let why = outcome.rejected.first();
-            let dup =
-                why.is_some_and(|w| w.reason == "duplicate" || w.reason == "semantic_duplicate");
-            let msg = format!(
-                "content refused: {}{}",
-                why.map_or("unknown", |w| w.reason.as_str()),
-                why.and_then(|w| w.kept_id.as_ref())
-                    .map_or(String::new(), |k| format!(" ({k})"))
-            );
-            return Err(if dup {
-                Fault::service(ServiceCode::Conflict, msg)
-            } else {
-                Fault::bad_request(msg)
-            });
-        };
-        let memory_id = written
-            .frontmatter
-            .get("id")
-            .and_then(JsonValue::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let mut kept = mk("kept_by_operator", &content);
-        kept.memory_id = Some(memory_id.clone());
-        kept.kept_by = Some(access.token_id.to_owned());
-        kept.refused = Some(RefusedInput {
-            verdict: refused.verdict().unwrap_or_default().to_owned(),
-            detail: refused.detail.clone(),
-            content: refused.text.clone(),
-        });
-        self.journal(persist_entry(&kept)).await;
-        self.reindex(&ns).await;
-        Ok(obj(vec![("memoryId", s(memory_id))]))
     }
 }

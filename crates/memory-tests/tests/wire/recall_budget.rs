@@ -134,7 +134,7 @@ fn recall_semantic_budget_validation_over_http_and_mcp() {
                             }),
                         )
                     } else {
-                        ("/v1/recall", args)
+                        ("/v1/recalls", args)
                     };
                     let response = request(live.port(), target, body).await;
                     if mcp {
@@ -262,7 +262,7 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
 
         let write = request(
             live.port(),
-            "/v1/write",
+            "/v1/memories",
             json!({
                 "content": "The cobalt deployment guide is kept in the release handbook.",
                 "category": "fact",
@@ -282,7 +282,7 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
             json!({"prompt": "locate cobalt deployment guide", "semanticBudgetMs": 150}),
             json!({"prompt": "find cobalt deployment guide"}),
         ] {
-            let response = request(live.port(), "/v1/recall", body).await;
+            let response = request(live.port(), "/v1/recalls", body).await;
             assert_eq!(response.status, 200, "{}", response.body);
             assert_eq!(
                 response
@@ -310,7 +310,7 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
                     }),
                 )
             } else {
-                ("/v1/recall", args)
+                ("/v1/recalls", args)
             };
             let before = calls.load(Ordering::SeqCst);
             let response = tokio::time::timeout(

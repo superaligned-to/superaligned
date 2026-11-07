@@ -761,7 +761,7 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
         render_number(effective_get(effective, "semanticDedupThreshold"))
     );
     let journal = format!(
-        "The ingest journal keeps refused text for {} and its entries for {}.",
+        "The ingest queue keeps refused text for {} and its entries for {}.",
         plural(number("journalRetentionDays"), "day"),
         plural(number("journalMaxAgeDays"), "day")
     );

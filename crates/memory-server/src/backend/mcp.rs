@@ -5,23 +5,22 @@ use memory_core::pagination::PageRequest;
 use memory_core::recall::{RecallResult, Surface};
 use memory_service::admin::changes::{ChangesInput, ChangesRequest, build_changes};
 use memory_service::fault::{Fault, ServiceCode as FaultCode};
-use memory_service::memory_fields::memory_fields;
 use memory_service::service::{
     CountRequest, ListRequest, ObserveRequest, RecallIn, RecallOut, RecallOverrides, WriteRequest,
     require_text, resolve_agent_settings,
 };
 use memory_store::port::StorageLike;
 
-use super::agent::memory_file_json;
+use super::agent::{memory_file_json, projected, written_json};
 use super::agent_conv::{fault_of_admin, form_escape, n, obj, s};
 use super::agent_search::{SearchPageReq, search_page};
-use super::{ServiceBackend, admin, ops};
+use super::{ServiceBackend, admin, agent, ops};
 use crate::mcp::{
-    ChangesReq, CountReq, DiagnoseRecallReq, ErrKind, ImportReq, IngestHealthReq, IngestJournalReq,
-    ListReq, McpBackend, McpError, McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role,
-    SearchReq, ServiceCode, WriteReq, dispatch_mcp,
+    ChangesReq, CountReq, DiagnoseRecallReq, ErrKind, ImportReq, ListReq, McpBackend, McpError,
+    McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role, RouteCall, SearchReq, ServiceCode,
+    WriteReq, dispatch_mcp,
 };
-use crate::seam::{Call, Fail, McpCall, Out};
+use crate::seam::{CURSOR_INVALID, Call, Fail, McpCall, Out};
 
 struct Adapter<'a, S: StorageLike + 'static> {
     b: &'a ServiceBackend<S>,
@@ -38,6 +37,7 @@ fn fault_err(f: Fault) -> McpError {
                 FaultCode::Conflict => ServiceCode::Conflict,
                 FaultCode::RateLimited => ServiceCode::RateLimited,
                 FaultCode::TooLarge => ServiceCode::TooLarge,
+                FaultCode::CursorInvalid => ServiceCode::CursorInvalid,
             }),
             e.msg,
         ),
@@ -47,6 +47,9 @@ fn fault_err(f: Fault) -> McpError {
 }
 
 fn fail_err(f: Fail) -> McpError {
+    if f.code == CURSOR_INVALID {
+        return McpError::new(ErrKind::Service(ServiceCode::CursorInvalid), f.message);
+    }
     let kind = match f.status {
         400 => ErrKind::Service(ServiceCode::BadRequest),
         403 => ErrKind::Service(ServiceCode::Forbidden),
@@ -73,49 +76,43 @@ fn put(out: &mut Vec<(&'static str, JsonValue)>, k: &'static str, v: Option<Json
     }
 }
 
-fn query(pairs: &[(&str, Option<String>)]) -> String {
+fn query(pairs: &[(&str, String)]) -> String {
     pairs
         .iter()
-        .filter_map(|(k, v)| {
-            v.as_ref()
-                .map(|v| format!("{}={}", form_escape(k), form_escape(v)))
-        })
+        .map(|(k, v)| format!("{}={}", form_escape(k), form_escape(v)))
         .collect::<Vec<_>>()
         .join("&")
 }
 
-fn num_text(v: f64) -> String {
-    JsonValue::Number(v).to_display_string()
-}
-
 impl<S: StorageLike + 'static> Adapter<'_, S> {
-    async fn route(
-        &self,
-        access: &AccessContext<'_>,
-        key: &str,
-        path: &str,
-        qs: &str,
-        body: JsonValue,
-    ) -> McpResult {
-        let url = ParsedUrl::parse(path, qs).ok_or_else(|| McpError::internal("bad route"))?;
+    async fn call(&self, access: &AccessContext<'_>, rc: &RouteCall<'_>) -> McpResult {
+        let path = rc.key.split_once(' ').map_or(rc.key, |(_, p)| p);
+        let path = match rc.id {
+            Some(id) => path.replace("{id}", id),
+            None => path.to_owned(),
+        };
+        let url = ParsedUrl::parse(&path, &query(&rc.query))
+            .ok_or_else(|| McpError::internal("bad route"))?;
         let call = Call {
-            key,
+            key: rc.key,
+            id: rc.id,
             principal: &(),
             access,
             agent: self.agent,
-            body: &body,
+            body: &rc.body,
             url: &url,
         };
-        let out = if let Some(r) = admin::handle(self.b, &call).await {
+        let out = if let Some(r) = agent::handle(self.b, &call).await {
+            r
+        } else if let Some(r) = admin::handle(self.b, &call).await {
             r
         } else if let Some(r) = ops::handle(self.b, &call).await {
             r
         } else {
-            Err(Fail::new(404, format!("no such route: {key}")))
+            Err(Fail::new(404, format!("no such route: {}", rc.key)))
         };
         match out.map_err(fail_err)? {
-            Out::Json(v) => Ok(v),
-            Out::Paged { body, .. } => Ok(body),
+            Out::Json(v) | Out::Accepted(v) => Ok(v),
         }
     }
 }
@@ -135,18 +132,28 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             "combinations",
             req.combinations.clone().map(JsonValue::Array),
         );
-        self.route(principal, "POST /v1/diagnose", "/v1/diagnose", "", obj(f))
-            .await
+        self.call(
+            principal,
+            &RouteCall {
+                key: "POST /v1/recalls/diagnoses",
+                id: None,
+                query: Vec::new(),
+                body: obj(f),
+            },
+        )
+        .await
     }
 
     async fn probe_status(&self, principal: &AccessContext<'_>, job_id: Option<&str>) -> McpResult {
-        let qs = query(&[("jobId", job_id.map(str::to_owned))]);
-        self.route(
+        let id = job_id.ok_or_else(|| McpError::bad_request("jobId must be a string"))?;
+        self.call(
             principal,
-            "GET /v1/diagnose",
-            "/v1/diagnose",
-            &qs,
-            obj(vec![]),
+            &RouteCall {
+                key: "GET /v1/recalls/diagnoses/{id}",
+                id: Some(id),
+                query: Vec::new(),
+                body: obj(vec![]),
+            },
         )
         .await
     }
@@ -157,8 +164,16 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
         put(&mut f, "text", opt_s(&req.text));
         put(&mut f, "title", opt_s(&req.title));
         put(&mut f, "maxChunks", opt_n(req.max_chunks));
-        self.route(principal, "POST /v1/import", "/v1/import", "", obj(f))
-            .await
+        self.call(
+            principal,
+            &RouteCall {
+                key: "POST /v1/imports",
+                id: None,
+                query: Vec::new(),
+                body: obj(f),
+            },
+        )
+        .await
     }
 
     async fn import_status(
@@ -166,9 +181,17 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
         principal: &AccessContext<'_>,
         job_id: Option<&str>,
     ) -> McpResult {
-        let qs = query(&[("jobId", job_id.map(str::to_owned))]);
-        self.route(principal, "GET /v1/import", "/v1/import", &qs, obj(vec![]))
-            .await
+        let id = job_id.ok_or_else(|| McpError::bad_request("jobId must be a string"))?;
+        self.call(
+            principal,
+            &RouteCall {
+                key: "GET /v1/imports/{id}",
+                id: Some(id),
+                query: Vec::new(),
+                body: obj(vec![]),
+            },
+        )
+        .await
     }
 
     async fn observe(&self, principal: &AccessContext<'_>, req: &ObserveReq) -> McpResult {
@@ -196,17 +219,14 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             content: req.content.clone(),
             category: req.category.clone(),
             subject: req.subject.clone(),
-            session_key: None,
+            session_key: req.session_key.clone(),
             entity_ref: req.entity_ref.clone(),
-            structured_attributes: None,
+            structured_attributes: req.structured_attributes.clone(),
             idempotency_key: req.idempotency_key.clone(),
             agent: self.agent.cloned(),
         };
         let w = svc.write(principal, &r).await.map_err(fault_err)?;
-        Ok(obj(vec![
-            ("id", s(&w.id)),
-            ("duplicate", JsonValue::Bool(w.duplicate)),
-        ]))
+        Ok(written_json(&w))
     }
 
     async fn recall(&self, principal: &AccessContext<'_>, req: &RecallReq) -> McpResult {
@@ -320,23 +340,9 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
     }
 
     async fn get_projected(&self, principal: &AccessContext<'_>, id: &str) -> McpResult {
-        let file = self.b.svc.get(principal, &s(id)).await.map_err(fault_err)?;
-        let mut f = vec![
-            (
-                "id".to_owned(),
-                file.frontmatter
-                    .get("id")
-                    .cloned()
-                    .unwrap_or(JsonValue::Null),
-            ),
-            ("content".to_owned(), s(&file.content)),
-        ];
-        if let JsonValue::Object(extra) =
-            memory_fields(&file.frontmatter, principal.capabilities.admin)
-        {
-            f.extend(extra);
-        }
-        Ok(JsonValue::Object(f))
+        projected(&self.b.svc, principal, id)
+            .await
+            .map_err(fault_err)
     }
 
     async fn forget(
@@ -351,52 +357,8 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             .map_err(fault_err)
     }
 
-    async fn health(&self) -> McpResult {
-        Ok(self.b.svc.health().await)
-    }
-
-    async fn ingest_health(
-        &self,
-        principal: &AccessContext<'_>,
-        req: &IngestHealthReq,
-    ) -> McpResult {
-        let qs = query(&[
-            ("namespace", req.namespace.clone()),
-            ("windowHours", req.window_hours.map(num_text)),
-        ]);
-        self.route(
-            principal,
-            "GET /v1/ingest-health",
-            "/v1/ingest-health",
-            &qs,
-            obj(vec![]),
-        )
-        .await
-    }
-
-    async fn ingest_journal(
-        &self,
-        principal: &AccessContext<'_>,
-        req: &IngestJournalReq,
-    ) -> McpResult {
-        let qs = query(&[
-            ("namespace", req.namespace.clone()),
-            ("cursor", req.cursor.clone()),
-            ("stage", req.stage.clone()),
-            ("reason", req.reason.clone()),
-            ("session", req.session.clone()),
-            ("since", req.since.clone()),
-            ("until", req.until.clone()),
-            ("limit", req.limit.map(num_text)),
-        ]);
-        self.route(
-            principal,
-            "GET /v1/ingest-journal",
-            "/v1/ingest-journal",
-            &qs,
-            obj(vec![]),
-        )
-        .await
+    async fn route(&self, principal: &AccessContext<'_>, call: &RouteCall<'_>) -> McpResult {
+        self.call(principal, call).await
     }
 
     async fn list_namespaces(

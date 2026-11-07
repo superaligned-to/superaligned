@@ -1,5 +1,7 @@
 use memory_core::js_json::JsonValue;
 
+use crate::seam::{Fail, code_of};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reply {
     pub status: u16,
@@ -38,16 +40,24 @@ impl Reply {
 }
 
 #[must_use]
-pub fn err_body(msg: &str) -> JsonValue {
+pub fn err_body(code: &str, msg: &str) -> JsonValue {
     JsonValue::Object(vec![(
         "error".to_owned(),
-        JsonValue::String(msg.to_owned()),
+        JsonValue::Object(vec![
+            ("code".to_owned(), JsonValue::String(code.to_owned())),
+            ("message".to_owned(), JsonValue::String(msg.to_owned())),
+        ]),
     )])
 }
 
 #[must_use]
 pub fn err_reply(status: u16, msg: &str) -> Reply {
-    Reply::json(status, &err_body(msg))
+    Reply::json(status, &err_body(code_of(status), msg))
+}
+
+#[must_use]
+pub fn fail_reply(fail: &Fail) -> Reply {
+    Reply::json(fail.status, &err_body(fail.code, &fail.message))
 }
 
 const HARDENING: [(&str, &str); 3] = [
@@ -75,6 +85,9 @@ mod tests {
     fn errors_are_json_with_the_requested_status() {
         let reply = err_reply(400, "bad request");
         assert_eq!(reply.status, 400);
-        assert_eq!(reply.body, br#"{"error":"bad request"}"#);
+        assert_eq!(
+            reply.body,
+            br#"{"error":{"code":"invalid_request","message":"bad request"}}"#
+        );
     }
 }

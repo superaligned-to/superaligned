@@ -168,25 +168,32 @@ pub async fn probe_once(
     }
 }
 
-/// The `{error}` the server sends with every refusal.
+/// The message of the `{error: {code, message}}` the server sends with every refusal.
 #[must_use]
 pub fn error_of(response: &ProbeResponse) -> Option<String> {
     let body = response.json.as_ref()?.as_ref().ok()?;
     body.get("error")
+        .and_then(|e| e.get("message"))
         .and_then(JsonValue::as_str)
         .map(str::to_owned)
 }
 
-/// `GET /v1/namespaces` answers with the array `listNamespaces` returns.
+/// `GET /v1/namespaces` answers with one page `{items, nextCursor, total}`.
 #[must_use]
 pub fn namespaces_of(response: &ProbeResponse) -> Vec<String> {
-    match response.json.as_ref().and_then(|body| body.as_ref().ok()) {
-        Some(JsonValue::Array(items)) => items
-            .iter()
-            .filter_map(|item| item.as_str().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
-    }
+    response
+        .json
+        .as_ref()
+        .and_then(|body| body.as_ref().ok())
+        .and_then(|body| body.get("items"))
+        .and_then(JsonValue::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// How a refusal reads: a credential problem, a gateway in front of a down

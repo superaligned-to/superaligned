@@ -313,12 +313,12 @@ mod tests {
 
     #[test]
     fn parses_request_url_and_classifies_local_routes() {
-        let url = ParsedUrl::parse("/v1/write", "namespace=alpha")
+        let url = ParsedUrl::parse("/v1/memories", "namespace=alpha")
             .unwrap_or_else(|| panic!("valid request URL"));
-        assert_eq!(url.pathname, "/v1/write");
+        assert_eq!(url.pathname, "/v1/memories");
         assert_eq!(url.get("namespace"), Some("alpha"));
         assert!(is_api_path("/mcp"));
-        assert!(is_api_path("/v1/write"));
+        assert!(is_api_path("/v1/memories"));
         assert!(!is_api_path("/"));
         assert!(!is_api_path("/v1x"));
     }

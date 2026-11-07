@@ -73,9 +73,14 @@
   ],
   "errorCases": [
     {
+      "name": "an-error-envelope",
+      "body": "{\"error\":{\"code\":\"forbidden\",\"message\":\"no owner\"}}",
+      "message": "no owner"
+    },
+    {
       "name": "an-error-string",
       "body": "{\"error\":\"no owner\"}",
-      "message": "no owner"
+      "message": null
     },
     {
       "name": "an-error-number",
@@ -105,13 +110,8 @@
   ],
   "namespaceCases": [
     {
-      "name": "an-error-string",
-      "body": "{\"error\":\"no owner\"}",
-      "namespaces": []
-    },
-    {
-      "name": "an-error-number",
-      "body": "{\"error\":7}",
+      "name": "an-error-envelope",
+      "body": "{\"error\":{\"code\":\"forbidden\",\"message\":\"no owner\"}}",
       "namespaces": []
     },
     {
@@ -120,12 +120,17 @@
       "namespaces": []
     },
     {
-      "name": "an-array",
-      "body": "[\"a\",\"b\"]",
+      "name": "a-page",
+      "body": "{\"items\":[\"a\",\"b\"],\"nextCursor\":null,\"total\":2}",
       "namespaces": [
         "a",
         "b"
       ]
+    },
+    {
+      "name": "an-array",
+      "body": "[\"a\",\"b\"]",
+      "namespaces": []
     },
     {
       "name": "a-string",

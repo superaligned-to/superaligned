@@ -306,7 +306,7 @@ async fn idle_service(
     dir: &std::path::Path,
 ) -> (
     Svc,
-    Arc<Mutex<Vec<memory_service::ingest_journal::JournalEntry>>>,
+    Arc<Mutex<Vec<memory_service::ingest_queue::JournalEntry>>>,
 ) {
     use memory_store::port::{StorageFactory as _, StorageLike as _};
     let raw = JsonValue::from_json_str(&format!(
@@ -358,7 +358,7 @@ fn idle_turn(content: &str, role: Role, flush: bool) -> memory_service::service:
     }
 }
 
-fn extractions(journal: &Mutex<Vec<memory_service::ingest_journal::JournalEntry>>) -> usize {
+fn extractions(journal: &Mutex<Vec<memory_service::ingest_queue::JournalEntry>>) -> usize {
     journal
         .lock()
         .unwrap_or_else(|e| e.into_inner())

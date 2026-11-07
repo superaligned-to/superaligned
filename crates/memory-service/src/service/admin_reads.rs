@@ -1,22 +1,21 @@
 use std::collections::BTreeMap;
 
 use memory_core::access::AccessContext;
+use memory_core::base64url::{base64_url_decode, base64_url_encode};
 use memory_core::js_json::JsonValue;
-use memory_core::pagination::{PageRequest, paginate};
 use memory_core::temporal::{iso_instant, parse_instant};
 use memory_store::port::StorageLike;
 
 use crate::activity::{ActivityError, ActivityRequest, activity_filters, read_activity};
 use crate::admin::eff::{n, obj, s};
-use crate::agent_identity::AgentIdentity;
 use crate::alarm::read_alarm_cooldowns;
-use crate::ingest_journal::{
+use crate::ingest_queue::{
     BUFFER_VERDICTS, JOURNAL_STAGES, JOURNAL_VERDICTS, JournalEntry, JournalMatch, REJECT_REASONS,
-    read_dropped_appends, read_journal, read_journal_since, select_journal_entries,
+    journal_matches, read_dropped_appends, read_journal_since, read_queue_tail,
 };
 use crate::recall_journal::{
     RecallJournalEntry, RecallMatch, decode_cursor, matches_recall_entry, page_recall_journal,
-    read_recall_journal_since, read_recall_journal_tail,
+    read_recall_journal_tail,
 };
 
 use crate::fault::Fault;
@@ -28,11 +27,26 @@ use super::settings::Eff;
 const JOURNAL_SLICE_DEFAULT: f64 = 200.0;
 const HOUR_MS: f64 = 3_600_000.0;
 const DAY_MS: f64 = 86_400_000.0;
-const WINDOW_DAYS_MAX: f64 = 90.0;
+
+const QUEUE_SCAN_ROWS: usize = 20_000;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct QueueCursor {
+    at: String,
+    skip: usize,
+    scope: String,
+}
+
+fn encode_queue_cursor(c: &QueueCursor) -> String {
+    base64_url_encode(serde_json::to_string(c).unwrap_or_default().as_bytes())
+}
+
+fn decode_queue_cursor(raw: &str) -> Option<QueueCursor> {
+    serde_json::from_str(&base64_url_decode(raw).ok()?).ok()
+}
 
 #[derive(Clone, Debug, Default)]
-pub struct IngestJournalIn {
-    pub namespace: Option<String>,
+pub struct IngestQueueIn {
     pub cursor: Option<String>,
     pub stage: Option<String>,
     pub reason: Option<String>,
@@ -45,7 +59,6 @@ pub struct IngestJournalIn {
 
 #[derive(Clone, Debug, Default)]
 pub struct RecallJournalIn {
-    pub namespace: Option<String>,
     pub token_id: Option<String>,
     pub since: Option<String>,
     pub until: Option<String>,
@@ -272,55 +285,10 @@ fn window_json(from: f64, to: f64) -> JsonValue {
 fn activity_fault(err: ActivityError) -> Fault {
     match err {
         ActivityError::BadRequest(m) => Fault::bad_request(m),
+        ActivityError::Cursor(m) => Fault::cursor_invalid(m),
         ActivityError::Forbidden(m) => Fault::service(crate::fault::ServiceCode::Forbidden, m),
         ActivityError::Store(e) => Fault::from(e),
     }
-}
-
-#[derive(Default)]
-struct Cell {
-    recalls: f64,
-    observes: f64,
-    packed: f64,
-    latency: f64,
-    truncated: f64,
-}
-
-fn js_round(x: f64) -> f64 {
-    (x + 0.5).floor()
-}
-
-fn day_out(day: &str, c: &Cell) -> JsonValue {
-    obj(vec![
-        ("day", s(day)),
-        ("recalls", n(c.recalls)),
-        ("observes", n(c.observes)),
-        ("packedTokens", n(c.packed)),
-        (
-            "latencyMs",
-            n(if c.recalls == 0.0 {
-                0.0
-            } else {
-                js_round(c.latency / c.recalls)
-            }),
-        ),
-        ("truncated", n(c.truncated)),
-    ])
-}
-
-fn window_days(raw: Option<&str>) -> Result<f64, Fault> {
-    let Some(raw) = raw else {
-        return Ok(7.0);
-    };
-    let digits = raw
-        .strip_suffix('d')
-        .filter(|d| (1..=3).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit()));
-    let days = digits
-        .and_then(|d| d.parse::<f64>().ok())
-        .filter(|d| (1.0..=WINDOW_DAYS_MAX).contains(d));
-    days.ok_or_else(|| {
-        Fault::bad_request(format!("window takes 1d to {}d", text_of(WINDOW_DAYS_MAX)))
-    })
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
@@ -331,7 +299,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn ingest_health(
         &self,
         access: &AccessContext<'_>,
-        _namespace: Option<&str>,
         hours: Option<f64>,
     ) -> Result<JsonValue, Fault> {
         let eff = self.settings.read().await;
@@ -368,13 +335,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(JsonValue::Object(out))
     }
 
-    pub async fn ingest_journal(
+    pub async fn ingest_queue(
         &self,
         access: &AccessContext<'_>,
-        req: &IngestJournalIn,
+        req: &IngestQueueIn,
     ) -> Result<JsonValue, Fault> {
         let ns = self.writable(access);
         let (limit, clamped) = slice_limit(req.limit)?;
+        let limit = limit as usize;
         let since = req
             .since
             .as_deref()
@@ -405,7 +373,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 ));
             }
         }
-        let match_ = JournalMatch {
+        let filter = JournalMatch {
             stage: req.stage.clone(),
             verdict: req.reason.clone(),
             session: req.session.clone(),
@@ -414,31 +382,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             until,
             limit: usize::MAX,
         };
-        let entries = read_journal(&self.data_dir, &ns, usize::MAX).await?;
-        let total_entries = entries.len();
-        let mut counts: BTreeMap<String, i64> = BTreeMap::new();
-        let mut fact_idx: Vec<Option<i64>> = vec![None; total_entries];
-        let mut numbered: Vec<JournalEntry> = Vec::with_capacity(total_entries);
-        for (idx, entry) in entries.iter().enumerate().rev() {
-            let refused = entry.stage == "persist"
-                && !entry.is_stage_error()
-                && entry.verdict() != Some("written")
-                && entry.verdict() != Some("kept_by_operator");
-            let pos = total_entries - 1 - idx;
-            if refused {
-                let held = counts.entry(entry.observation_id.clone()).or_insert(0);
-                fact_idx[pos] = Some(*held);
-                *held += 1;
-            }
-            let mut e = entry.clone();
-            e.fact_index = Some(pos as i64);
-            numbered.push(e);
-        }
-        numbered.reverse();
-        let matching = select_journal_entries(&numbered, &match_);
         let mut scope_parts: Vec<(String, JsonValue)> = Vec::new();
         for (k, v) in [
-            ("namespace", &req.namespace),
             ("stage", &req.stage),
             ("reason", &req.reason),
             ("session", &req.session),
@@ -450,49 +395,82 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 scope_parts.push((k.to_owned(), s(v.clone())));
             }
         }
-        let fingerprint = format!(
-            "journal:{}:{}:{}",
-            access.token_id,
-            ns,
-            JsonValue::Object(scope_parts).to_json_string()
+        let scope = crate::sha1::sha1_hex(
+            format!(
+                "{}:{ns}:{}",
+                access.token_id,
+                JsonValue::Object(scope_parts).to_json_string()
+            )
+            .as_bytes(),
         );
-        let page = paginate(
-            &matching,
-            &PageRequest {
-                limit: Some(n(limit)),
-                cursor: req.cursor.clone().map(s),
-            },
-            &fingerprint,
-            |e| format!("{}:{:016}", e.at, e.fact_index.unwrap_or(0)),
-            true,
-            1000,
-        )?;
-        let items: Vec<(JournalEntry, Option<i64>)> = page
-            .items
-            .iter()
-            .map(|e| {
-                let pos = e.fact_index.unwrap_or(0) as usize;
-                let mut e = e.clone();
-                e.fact_index = None;
-                (e, fact_idx.get(pos).copied().flatten())
+        let cursor = req
+            .cursor
+            .as_deref()
+            .map(|raw| {
+                decode_queue_cursor(raw)
+                    .filter(|c| c.scope == scope)
+                    .ok_or_else(|| {
+                        Fault::cursor_invalid(
+                            "cursor is not one this queue issued for these filters",
+                        )
+                    })
             })
-            .collect();
-        let rows: Vec<JsonValue> = items
-            .iter()
-            .map(|(e, fi)| {
-                let mut v = ser(e);
-                if let Some(fi) = fi {
-                    v.object_insert("factIndex", n(*fi as f64));
-                }
-                v
-            })
-            .collect();
+            .transpose()?;
+        let at_or_before = |e: &JournalEntry| cursor.as_ref().is_none_or(|c| e.at <= c.at);
+        let skip = cursor.as_ref().map_or(0, |c| c.skip);
+        let truncated = |rows: &[JournalEntry]| {
+            rows.iter().filter(|e| at_or_before(e)).count() >= skip + QUEUE_SCAN_ROWS
+        };
+        let mut rows = match since {
+            Some(ms) => read_journal_since(&self.data_dir, &ns, ms).await?,
+            None => {
+                let mut rows = read_queue_tail(&self.data_dir, &ns, |rows| {
+                    truncated(rows)
+                        || rows
+                            .iter()
+                            .zip(journal_matches(rows, &filter))
+                            .filter(|(e, keep)| *keep && at_or_before(e))
+                            .count()
+                            > skip + limit
+                })
+                .await?;
+                rows.reverse();
+                rows
+            }
+        };
+        let more_on_disk = since.is_none() && truncated(&rows);
+        rows.sort_by(|a, b| b.at.cmp(&a.at));
+        let keep = journal_matches(&rows, &filter);
+        let start = cursor.as_ref().map_or(0, |c| {
+            let newer = rows.iter().take_while(|e| e.at > c.at).count();
+            newer
+                + c.skip
+                    .min(rows[newer..].iter().take_while(|e| e.at == c.at).count())
+        });
+        let mut items: Vec<JsonValue> = Vec::new();
+        let mut last = None;
+        for (i, e) in rows.iter().enumerate().skip(start) {
+            if items.len() == limit {
+                break;
+            }
+            last = Some(i);
+            if keep[i] {
+                items.push(ser(e));
+            }
+        }
+        let rest = last.map_or(start, |i| i + 1);
+        let next = last
+            .filter(|_| more_on_disk || keep[rest..].contains(&true))
+            .map(|i| {
+                let at = rows[i].at.clone();
+                let skip = rows[..=i].iter().filter(|e| e.at == at).count();
+                encode_queue_cursor(&QueueCursor { at, skip, scope })
+            });
         Ok(obj(vec![
             ("namespace", s(ns)),
-            ("entries", JsonValue::Array(rows)),
-            ("nextCursor", page.next_cursor.map_or(JsonValue::Null, s)),
-            ("total", n(page.total as f64)),
-            ("limit", n(limit)),
+            ("items", JsonValue::Array(items)),
+            ("nextCursor", next.map_or(JsonValue::Null, s)),
+            ("limit", n(limit as f64)),
             ("clamped", JsonValue::Bool(clamped)),
         ]))
     }
@@ -526,7 +504,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             None => None,
             Some(raw) => Some(
                 decode_cursor(raw)
-                    .ok_or_else(|| Fault::bad_request("cursor is not one this journal issued"))?,
+                    .ok_or_else(|| Fault::cursor_invalid("cursor is not one this list issued"))?,
             ),
         };
         let m = RecallMatch {
@@ -558,8 +536,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let rows: Vec<JsonValue> = page.entries.iter().map(ser).collect();
         Ok(obj(vec![
             ("namespace", s(ns)),
-            ("entries", JsonValue::Array(rows)),
-            ("cursor", page.cursor.map_or(JsonValue::Null, s)),
+            ("items", JsonValue::Array(rows)),
+            ("nextCursor", page.cursor.map_or(JsonValue::Null, s)),
             ("limit", n(limit)),
             ("clamped", JsonValue::Bool(clamped)),
         ]))
@@ -583,98 +561,5 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .await
             .map_err(activity_fault)?;
         Ok(ser(&res))
-    }
-
-    pub async fn traffic(
-        &self,
-        access: &AccessContext<'_>,
-        _namespace: Option<&str>,
-        window: Option<&str>,
-    ) -> Result<JsonValue, Fault> {
-        let ns = access.write_namespace.to_owned();
-        let days = window_days(window)?;
-        let now_ms = parse_instant(&self.now()).unwrap_or(0.0);
-        let from = now_ms - days * DAY_MS;
-        let journaled = access.read_namespaces.to_vec();
-        let inside = |at: &str| {
-            let t = parse_instant(at).unwrap_or(f64::NAN);
-            t >= from && t < now_ms
-        };
-        let mut counts: BTreeMap<String, BTreeMap<String, Cell>> = BTreeMap::new();
-        for j in &journaled {
-            for e in read_recall_journal_since(&self.data_dir, j, from).await? {
-                if !inside(&e.at) {
-                    continue;
-                }
-                let day: String = e.at.chars().take(10).collect();
-                let cell = counts
-                    .entry(e.token_id.clone())
-                    .or_default()
-                    .entry(day)
-                    .or_default();
-                cell.recalls += 1.0;
-                cell.packed += e.packed_tokens;
-                cell.latency += e.latency_ms;
-                if e.truncated {
-                    cell.truncated += 1.0;
-                }
-            }
-            for e in read_journal_since(&self.data_dir, j, from).await? {
-                let Some(tok) = e.token_id.as_deref() else {
-                    continue;
-                };
-                if e.stage != "observed" || !inside(&e.at) {
-                    continue;
-                }
-                let day: String = e.at.chars().take(10).collect();
-                counts
-                    .entry(tok.to_owned())
-                    .or_default()
-                    .entry(day)
-                    .or_default()
-                    .observes += 1.0;
-            }
-        }
-        let mut day_keys: Vec<String> = Vec::new();
-        let mut t = from;
-        while t < now_ms {
-            day_keys.push(iso(t).chars().take(10).collect());
-            t += DAY_MS;
-        }
-        let last_day: String = iso(now_ms).chars().take(10).collect();
-        if day_keys.last() != Some(&last_day) {
-            day_keys.push(last_day);
-        }
-        let mut tokens: Vec<&String> = counts.keys().collect();
-        tokens.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
-        let by_token: Vec<JsonValue> = tokens
-            .into_iter()
-            .map(|tok| {
-                let agent = AgentIdentity {
-                    kind: "token".to_owned(),
-                    id: tok.clone(),
-                    display_label: None,
-                };
-                let per_day = &counts[tok];
-                let empty = Cell::default();
-                obj(vec![
-                    ("agent", ser(&agent)),
-                    (
-                        "days",
-                        JsonValue::Array(
-                            day_keys
-                                .iter()
-                                .map(|d| day_out(d, per_day.get(d).unwrap_or(&empty)))
-                                .collect(),
-                        ),
-                    ),
-                ])
-            })
-            .collect();
-        Ok(obj(vec![
-            ("namespace", s(ns)),
-            ("window", window_json(from, now_ms)),
-            ("byToken", JsonValue::Array(by_token)),
-        ]))
     }
 }

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::correction_ledger::{CorrectionRecord, read_corrections};
-use crate::ingest_journal::record_dropped;
+use crate::ingest_queue::record_dropped;
 use crate::random::hex_lower;
 
 /// Distinct sightings a target needs before a proposal is worth emitting.

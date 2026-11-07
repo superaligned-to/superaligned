@@ -160,7 +160,34 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         .unwrap_or_else(|error| panic!("{error}"));
         let port = live.port();
         let (status, health) = call(port, "GET", "/v1/health", None).await;
-        assert_eq!((status, health), (200, json!({"ok": true})));
+        assert_eq!(status, 200, "{health}");
+        assert_eq!(health["ok"], true);
+        assert!(health["alerts"]["providers"].is_object(), "{health}");
+
+        let (status, caps) = call(port, "GET", "/v1/capabilities", None).await;
+        assert_eq!(status, 200, "{caps}");
+        assert_eq!(caps["edition"], "oss");
+        let listed =
+            |k: &str, v: &str| caps[k].as_array().is_some_and(|a| a.iter().any(|x| x == v));
+        assert!(listed("routes", "GET /v1/ingest-queue"), "{caps}");
+        assert!(listed("mcpTools", "ingest_queue"), "{caps}");
+        for name in [
+            "system_health",
+            "system_diagnostics",
+            "system_overview",
+            "settings_get",
+            "ingest_health",
+            "ingest_queue",
+            "recall_history",
+            "activity",
+            "rule_proposals",
+            "document_list",
+        ] {
+            let res = tool(port, name, json!({})).await;
+            assert!(res.get("error").is_none(), "{name}: {res}");
+        }
+        let undo = tool(port, "correction_undo", json!({"id": "c-missing"})).await;
+        assert!(undo["error"]["data"]["code"].is_string(), "{undo}");
 
         let written = text_of(
             &tool(
@@ -180,7 +207,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         let (status, memory) = call(
             port,
             "GET",
-            &format!("/v1/get?id={id}&namespace=beta"),
+            &format!("/v1/memories/{id}?namespace=beta"),
             None,
         )
         .await;
@@ -193,7 +220,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         let (status, _) = call(
             port,
             "GET",
-            &format!("/v1/get?id={id}&namespace=alpha"),
+            &format!("/v1/memories/{id}?namespace=alpha"),
             None,
         )
         .await;
@@ -212,14 +239,14 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
             .await,
         );
         assert_eq!(observed, json!({"extracted": 0}));
-        let beta = memory_service::ingest_journal::read_journal(dir.path(), "beta", usize::MAX)
+        let beta = memory_service::ingest_queue::read_journal(dir.path(), "beta", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(
             beta.iter()
                 .any(|entry| entry.stage == "observed" && entry.text.as_deref() == Some(marker))
         );
-        let alpha = memory_service::ingest_journal::read_journal(dir.path(), "alpha", usize::MAX)
+        let alpha = memory_service::ingest_queue::read_journal(dir.path(), "alpha", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(
@@ -228,10 +255,64 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
                 .any(|entry| entry.text.as_deref() == Some(marker))
         );
 
-        let (status, _) = call(port, "POST", "/v1/write", Some(json!({
-            "namespace": "missing", "content": "Must not reach another project.", "category": "fact"
-        }))).await;
+        for n in 0..5 {
+            tool(
+                port,
+                "turn_observe",
+                json!({
+                    "namespace": "beta", "sessionKey": "beta-capture",
+                    "role": "user", "content": format!("{marker} turn {n}")
+                }),
+            )
+            .await;
+        }
+        let queued = memory_service::ingest_queue::read_journal(dir.path(), "beta", usize::MAX)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"))
+            .len();
+        let mut seen = 0;
+        let mut target = "/v1/ingest-queue?namespace=beta&limit=2".to_owned();
+        loop {
+            let (status, page) = call(port, "GET", &target, None).await;
+            assert_eq!(status, 200, "{page}");
+            let items = page["items"].as_array().map_or(0, Vec::len);
+            assert!(items <= 2, "{page}");
+            seen += items;
+            match page["nextCursor"].as_str() {
+                Some(next) => {
+                    target = format!("/v1/ingest-queue?namespace=beta&limit=2&cursor={next}");
+                }
+                None => break,
+            }
+        }
+        assert_eq!(seen, queued);
+        let (status, bad) = call(
+            port,
+            "GET",
+            "/v1/ingest-queue?namespace=beta&cursor=bm9wZQ",
+            None,
+        )
+        .await;
+        assert_eq!(status, 400);
+        assert_eq!(bad["error"]["code"], "cursor_invalid");
+
+        let (status, _) = call(
+            port,
+            "POST",
+            "/v1/memories?namespace=missing",
+            Some(json!({"content": "Must not reach another project.", "category": "fact"})),
+        )
+        .await;
         assert_eq!(status, 404);
+        let (status, refused) = call(
+            port,
+            "POST",
+            "/v1/memories",
+            Some(json!({"namespace": "beta", "content": "x", "category": "fact"})),
+        )
+        .await;
+        assert_eq!(status, 400);
+        assert_eq!(refused["error"]["code"], "invalid_request");
         live.stop().await;
     });
 }

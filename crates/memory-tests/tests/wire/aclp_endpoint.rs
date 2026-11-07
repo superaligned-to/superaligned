@@ -107,7 +107,7 @@ fn tool_call(name: &str, outcome: ToolCompletion) -> ToolFinishedParams {
 
 async fn observed(dir: &Path, want: impl Fn(&str) -> bool) -> bool {
     for _ in 0..100 {
-        let journal = memory_service::ingest_journal::read_journal(dir, "alpha", usize::MAX)
+        let journal = memory_service::ingest_queue::read_journal(dir, "alpha", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         if journal
@@ -191,7 +191,7 @@ fn prompts_recall_context_and_events_are_captured_over_aclp() {
                 .await
             );
             let journal =
-                memory_service::ingest_journal::read_journal(dir.path(), "alpha", usize::MAX)
+                memory_service::ingest_queue::read_journal(dir.path(), "alpha", usize::MAX)
                     .await
                     .unwrap_or_else(|error| panic!("{error}"));
             assert!(

@@ -518,7 +518,7 @@ async fn an_observe_turn_sequence_buffers_extracts_persists_and_journals() {
     );
 
     // The journal's stage sequence, oldest first.
-    let lines = std::fs::read_to_string(memory_service::ingest_journal::journal_path_for(
+    let lines = std::fs::read_to_string(memory_service::ingest_queue::journal_path_for(
         dir.path(),
         "main",
     ))

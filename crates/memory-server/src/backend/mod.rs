@@ -8,7 +8,7 @@ mod ops;
 
 use std::sync::Arc;
 
-use crate::seam::{Backend, Call, Fail, Fut, McpCall, Out};
+use crate::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, McpCall, Out};
 use memory_core::js_json::JsonValue;
 use memory_service::config::Config;
 use memory_service::embeddings::Embeddings;
@@ -46,18 +46,17 @@ impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
 }
 
 pub fn fail_of(fault: &Fault) -> Fail {
+    use memory_service::fault::ServiceCode;
     match fault {
-        Fault::Service(e) => Fail::new(
-            match e.code {
-                memory_service::fault::ServiceCode::Forbidden => 403,
-                memory_service::fault::ServiceCode::NotFound => 404,
-                memory_service::fault::ServiceCode::Conflict => 409,
-                memory_service::fault::ServiceCode::RateLimited => 429,
-                memory_service::fault::ServiceCode::TooLarge => 413,
-                memory_service::fault::ServiceCode::BadRequest => 400,
-            },
-            e.msg.clone(),
-        ),
+        Fault::Service(e) => match e.code {
+            ServiceCode::Forbidden => Fail::new(403, e.msg.clone()),
+            ServiceCode::NotFound => Fail::new(404, e.msg.clone()),
+            ServiceCode::Conflict => Fail::new(409, e.msg.clone()),
+            ServiceCode::RateLimited => Fail::new(429, e.msg.clone()),
+            ServiceCode::TooLarge => Fail::new(413, e.msg.clone()),
+            ServiceCode::BadRequest => Fail::new(400, e.msg.clone()),
+            ServiceCode::CursorInvalid => Fail::coded(400, CURSOR_INVALID, e.msg.clone()),
+        },
         Fault::Range(m) => Fail::range(m.clone()),
         Fault::NotAllowed(m) | Fault::Internal(m) => Fail::other(m.clone()),
     }
@@ -83,6 +82,7 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceB
         Box::pin(async move {
             let call = &Call {
                 key: call.key,
+                id: call.id,
                 principal: &(),
                 access: call.access,
                 agent: call.agent,

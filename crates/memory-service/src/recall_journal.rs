@@ -1,4 +1,4 @@
-//! One line per recall, beside the ingest journal: what was asked, under which
+//! One line per recall, beside the ingest queue: what was asked, under which
 //! parameters, what came back and how long it took (ported from
 //! `apps/server/src/recall-journal.ts`).
 //!
@@ -19,7 +19,7 @@ use memory_store::port::StoreError;
 use memory_store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
 
-use crate::ingest_journal::{appended_tail, record_dropped};
+use crate::ingest_queue::{appended_tail, record_dropped};
 use crate::log_scrub::scrub_text;
 use crate::sanitize::{NeverStoreRule, screen_content};
 
@@ -485,7 +485,7 @@ async fn rewrite_namespace(
 /// The sweep policy.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecallSweepPolicy {
-    /// Prompt text expires with the ingest journal's retained text.
+    /// Prompt text expires with the ingest queue's retained text.
     pub journal_retention_days: f64,
     /// Whole entries expire sooner; absent skips the sweep.
     pub recall_journal_retention_days: Option<f64>,

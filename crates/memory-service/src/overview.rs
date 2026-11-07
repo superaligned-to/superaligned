@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::agent_identity::AgentIdentity;
 use crate::alarm::{cooldowns_for, read_namespace_alarm_state};
-use crate::ingest_journal::JournalEntry;
+use crate::ingest_queue::JournalEntry;
 use crate::memory_summary::MemorySummary;
 use crate::token_usage::TokenUsageMap;
 use crate::usage::{UsageReport, cached_usage};

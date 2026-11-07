@@ -1,7 +1,7 @@
 use memory_core::js_json::JsonValue;
 use memory_core::temporal::parse_instant;
 use memory_service::config::Config;
-use memory_service::ingest_journal::{
+use memory_service::ingest_queue::{
     JOURNAL_STAGES, JOURNAL_VERDICTS, JournalMatch, read_journal, select_journal_entries,
 };
 

@@ -33,7 +33,7 @@ pub mod fault;
 pub mod import;
 pub mod import_admin;
 pub mod import_sources;
-pub mod ingest_journal;
+pub mod ingest_queue;
 pub mod judge;
 pub mod llm;
 pub mod log_scrub;

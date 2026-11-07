@@ -57,6 +57,11 @@ impl std::fmt::Display for PagingError {
 impl std::error::Error for PagingError {}
 
 impl PagingError {
+    #[must_use]
+    pub fn is_cursor(&self) -> bool {
+        self.invalid_length || self.message == Self::invalid_cursor().message
+    }
+
     fn bad_limit(max_limit: usize) -> Self {
         Self {
             message: format!("limit must be an integer from 1 to {max_limit}"),

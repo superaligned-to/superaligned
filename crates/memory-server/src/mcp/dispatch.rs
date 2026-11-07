@@ -12,9 +12,9 @@ use super::tools::{
     find_tool, is_admin_only, known_args, tools,
 };
 use super::{
-    ChangesReq, CountReq, DiagnoseRecallReq, ErrKind, ImportReq, IngestHealthReq, IngestJournalReq,
-    ListReq, McpBackend, McpError, McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role,
-    SearchReq, ServiceCode, WriteReq,
+    ChangesReq, CountReq, DiagnoseRecallReq, ErrKind, ImportReq, ListReq, McpBackend, McpError,
+    McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role, RouteCall, SearchReq, ServiceCode,
+    WriteReq,
 };
 
 const INVALID_PARAMS: i64 = -32602;
@@ -50,7 +50,7 @@ fn reply(id: &JsonValue, result: JsonValue) -> JsonValue {
     ])
 }
 
-fn fail(id: &JsonValue, code: i64, msg: &str) -> JsonValue {
+fn fail(id: &JsonValue, code: i64, msg: &str, stable: &str) -> JsonValue {
     obj(vec![
         ("jsonrpc", text("2.0")),
         ("id", id.clone()),
@@ -59,15 +59,154 @@ fn fail(id: &JsonValue, code: i64, msg: &str) -> JsonValue {
             obj(vec![
                 ("code", JsonValue::from(code)),
                 ("message", text(msg)),
+                ("data", obj(vec![("code", text(stable))])),
             ]),
         ),
     ])
 }
 
+/// A tool that is a plain view of one HTTP route: `id` names the argument that
+/// fills `{id}`, `query` the arguments forwarded as query parameters, `body`
+/// the ones forwarded in the request body.
+struct RouteTool {
+    name: &'static str,
+    key: &'static str,
+    id: Option<&'static str>,
+    query: &'static [&'static str],
+    body: &'static [&'static str],
+}
+
+const ROUTE_TOOLS: [RouteTool; 11] = [
+    RouteTool {
+        name: "system_health",
+        key: "GET /v1/health",
+        id: None,
+        query: &[],
+        body: &[],
+    },
+    RouteTool {
+        name: "system_diagnostics",
+        key: "GET /v1/diagnostics",
+        id: None,
+        query: &[],
+        body: &[],
+    },
+    RouteTool {
+        name: "system_overview",
+        key: "GET /v1/overview",
+        id: None,
+        query: &[],
+        body: &[],
+    },
+    RouteTool {
+        name: "settings_get",
+        key: "GET /v1/settings",
+        id: None,
+        query: &[],
+        body: &[],
+    },
+    RouteTool {
+        name: "ingest_health",
+        key: "GET /v1/ingest-queue/health",
+        id: None,
+        query: &["windowHours"],
+        body: &[],
+    },
+    RouteTool {
+        name: "ingest_queue",
+        key: "GET /v1/ingest-queue",
+        id: None,
+        query: &[
+            "cursor", "stage", "reason", "session", "limit", "since", "until",
+        ],
+        body: &[],
+    },
+    RouteTool {
+        name: "recall_history",
+        key: "GET /v1/recalls",
+        id: None,
+        query: &["since", "until", "cursor", "limit"],
+        body: &[],
+    },
+    RouteTool {
+        name: "activity",
+        key: "GET /v1/activity",
+        id: None,
+        query: &[
+            "since", "until", "kind", "unlinked", "session", "cursor", "limit",
+        ],
+        body: &[],
+    },
+    RouteTool {
+        name: "rule_proposals",
+        key: "GET /v1/rule-proposals",
+        id: None,
+        query: &["since", "until", "cursor", "limit"],
+        body: &[],
+    },
+    RouteTool {
+        name: "document_list",
+        key: "GET /v1/documents",
+        id: None,
+        query: &["cursor", "limit"],
+        body: &[],
+    },
+    RouteTool {
+        name: "correction_undo",
+        key: "POST /v1/corrections/{id}/undo",
+        id: Some("id"),
+        query: &[],
+        body: &[],
+    },
+];
+
+async fn run_route<B: McpBackend>(
+    backend: &B,
+    principal: &AccessContext<'_>,
+    tool: &RouteTool,
+    a: &Args<'_>,
+) -> McpResult {
+    let id = match tool.id {
+        None => None,
+        Some(k) => Some(
+            a.s(k)
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| McpError::bad_request(format!("{k} must be a non-empty string")))?,
+        ),
+    };
+    let query = tool
+        .query
+        .iter()
+        .filter_map(|k| {
+            a.raw(k).map(|v| match v {
+                JsonValue::String(s) => (*k, s.clone()),
+                other => (*k, other.to_display_string()),
+            })
+        })
+        .collect();
+    let body = JsonValue::Object(
+        tool.body
+            .iter()
+            .filter_map(|k| a.raw(k).map(|v| ((*k).to_owned(), v.clone())))
+            .collect(),
+    );
+    backend
+        .route(
+            principal,
+            &RouteCall {
+                key: tool.key,
+                id: id.as_deref(),
+                query,
+                body,
+            },
+        )
+        .await
+}
+
 fn error_code(err: &McpError) -> i64 {
     match err.kind {
         ErrKind::Range => INVALID_PARAMS,
-        ErrKind::Service(ServiceCode::BadRequest) => INVALID_PARAMS,
+        ErrKind::Service(ServiceCode::BadRequest | ServiceCode::CursorInvalid) => INVALID_PARAMS,
         ErrKind::Service(ServiceCode::Forbidden | ServiceCode::RateLimited) => REFUSED,
         ErrKind::Service(_) => INTERNAL,
         ErrKind::Internal => INTERNAL,
@@ -114,6 +253,14 @@ impl<'a> Args<'a> {
     fn b(&self, key: &str) -> Option<bool> {
         self.raw(key).and_then(JsonValue::as_bool)
     }
+}
+
+fn pairs_of(v: &JsonValue) -> Option<Vec<(String, String)>> {
+    v.as_object().map(|o| {
+        o.iter()
+            .map(|(k, i)| (k.clone(), i.as_str().unwrap_or_default().to_owned()))
+            .collect()
+    })
 }
 
 pub(crate) fn validate_semantic_budget(value: Option<&JsonValue>) -> Result<(), McpError> {
@@ -172,7 +319,12 @@ pub async fn dispatch_mcp<B: McpBackend>(
         return reply(id, obj(vec![("tools", JsonValue::Array(listed))]));
     }
     if method != "tools/call" {
-        return fail(id, METHOD_NOT_FOUND, &format!("unknown method: {method}"));
+        return fail(
+            id,
+            METHOD_NOT_FOUND,
+            &format!("unknown method: {method}"),
+            "not_found",
+        );
     }
 
     let params_obj = params.filter(|p| matches!(p, JsonValue::Object(_)));
@@ -182,7 +334,12 @@ pub async fn dispatch_mcp<B: McpBackend>(
     let tool = canonical.and_then(find_tool);
     let (Some(canonical), Some(tool)) = (canonical, tool) else {
         let shown = name.map_or_else(|| "undefined".to_owned(), JsonValue::to_display_string);
-        return fail(id, INVALID_PARAMS, &format!("unknown tool: {shown}"));
+        return fail(
+            id,
+            INVALID_PARAMS,
+            &format!("unknown tool: {shown}"),
+            "not_found",
+        );
     };
 
     let unknown: Vec<String> = {
@@ -208,7 +365,7 @@ pub async fn dispatch_mcp<B: McpBackend>(
             "unknown argument(s) for {canonical}: {}",
             unknown.join(", ")
         );
-        return fail(id, INVALID_PARAMS, &msg);
+        return fail(id, INVALID_PARAMS, &msg, "invalid_request");
     }
 
     match run_tool(backend, principal, canonical, &args).await {
@@ -225,7 +382,7 @@ pub async fn dispatch_mcp<B: McpBackend>(
                 ("isError", JsonValue::Bool(false)),
             ]),
         ),
-        Err(err) => fail(id, error_code(&err), &err.msg),
+        Err(err) => fail(id, error_code(&err), &err.msg, err.code()),
     }
 }
 
@@ -313,7 +470,9 @@ async fn run_tool<B: McpBackend>(
                         content: a.s("content").unwrap_or_default(),
                         category: a.s("category").unwrap_or_default(),
                         subject: a.s("subject"),
+                        session_key: a.s("sessionKey"),
                         entity_ref: a.s("entityRef"),
+                        structured_attributes: a.raw("structuredAttributes").and_then(pairs_of),
                         idempotency_key: a.s("idempotencyKey"),
                     },
                 )
@@ -403,35 +562,6 @@ async fn run_tool<B: McpBackend>(
             backend.forget(principal, a.raw("id")).await?;
             Ok(obj(vec![("forgotten", JsonValue::Bool(true))]))
         }
-        "system_health" => backend.health().await,
-        "ingest_health" => {
-            backend
-                .ingest_health(
-                    principal,
-                    &IngestHealthReq {
-                        namespace: a.s("namespace"),
-                        window_hours: a.n("windowHours"),
-                    },
-                )
-                .await
-        }
-        "ingest_journal" => {
-            backend
-                .ingest_journal(
-                    principal,
-                    &IngestJournalReq {
-                        cursor: a.s("cursor"),
-                        namespace: a.s("namespace"),
-                        stage: a.s("stage"),
-                        reason: a.s("reason"),
-                        session: a.s("session"),
-                        limit: a.n("limit"),
-                        since: a.s("since"),
-                        until: a.s("until"),
-                    },
-                )
-                .await
-        }
         "namespace_list" => namespace_list(backend, principal, a).await,
         "memory_count" => {
             let group_by = a.s("groupBy").unwrap_or_default();
@@ -469,7 +599,10 @@ async fn run_tool<B: McpBackend>(
                 )
                 .await
         }
-        _ => Err(McpError::bad_request(format!("unknown tool: {name}"))),
+        _ => match ROUTE_TOOLS.iter().find(|t| t.name == name) {
+            Some(tool) => run_route(backend, principal, tool, a).await,
+            None => Err(McpError::bad_request(format!("unknown tool: {name}"))),
+        },
     }
 }
 
@@ -513,7 +646,7 @@ async fn get_many<B: McpBackend>(
             )));
         }
     };
-    let mut memories = Vec::new();
+    let mut items = Vec::new();
     let mut missing = Vec::new();
     let mut seen = HashSet::new();
     for id in ids {
@@ -524,13 +657,14 @@ async fn get_many<B: McpBackend>(
             continue;
         }
         match backend.get_projected(principal, id).await {
-            Ok(entry) => memories.push(entry),
+            Ok(entry) => items.push(entry),
             Err(err) if err.is_not_found() => missing.push(text(id)),
             Err(err) => return Err(err),
         }
     }
     Ok(obj(vec![
-        ("memories", JsonValue::Array(memories)),
+        ("items", JsonValue::Array(items)),
+        ("nextCursor", JsonValue::Null),
         ("missing", JsonValue::Array(missing)),
     ]))
 }
@@ -598,7 +732,13 @@ pub fn reset_list_budgets() {
 fn http_error(status: u16, msg: &str) -> RpcOutcome {
     RpcOutcome {
         status,
-        body: obj(vec![("error", text(msg))]),
+        body: obj(vec![(
+            "error",
+            obj(vec![
+                ("code", text(crate::seam::code_of(status))),
+                ("message", text(msg)),
+            ]),
+        )]),
     }
 }
 
@@ -627,7 +767,12 @@ pub async fn handle_body<B: McpBackend>(
     let Some(method) = method.filter(|_| versioned) else {
         return RpcOutcome {
             status: 400,
-            body: fail(&JsonValue::Null, INVALID_REQUEST, "invalid request"),
+            body: fail(
+                &JsonValue::Null,
+                INVALID_REQUEST,
+                "invalid request",
+                "invalid_request",
+            ),
         };
     };
     RpcOutcome {

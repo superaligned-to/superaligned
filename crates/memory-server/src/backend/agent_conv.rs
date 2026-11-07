@@ -4,7 +4,7 @@ use memory_core::pagination::{PageRequest, paginate};
 use memory_service::admin::error::AdminError;
 use memory_service::fault::{Fault, ServiceCode};
 
-use crate::seam::{Call, Fail, Out};
+use crate::seam::{CURSOR_INVALID, Call, Fail, Out};
 
 pub fn s(v: &str) -> JsonValue {
     JsonValue::String(v.to_owned())
@@ -112,13 +112,23 @@ fn filters_of(url: &ParsedUrl) -> String {
         .join("&")
 }
 
+pub fn page_json(items: JsonValue, next: Option<String>, total: usize) -> JsonValue {
+    obj(vec![
+        ("items", items),
+        (
+            "nextCursor",
+            next.map_or(JsonValue::Null, JsonValue::String),
+        ),
+        ("total", n(total as f64)),
+    ])
+}
+
 pub fn list_response<T: Clone, P>(
     call: &Call<'_, P>,
     items: &[T],
     key: impl Fn(&T) -> String,
     descending: bool,
     wrap: impl Fn(&[T]) -> JsonValue,
-    field: Option<&str>,
 ) -> Result<Out, Fail> {
     let scope = format!(
         "{}:{}:{}",
@@ -130,23 +140,16 @@ pub fn list_response<T: Clone, P>(
         limit: call.url.get("limit").map(s),
         cursor: call.url.get("cursor").map(s),
     };
-    let page = paginate(items, &req, &scope, key, descending, 100)
-        .map_err(|err| Fail::range(err.message))?;
-    let next = page.next_cursor.clone();
-    let list = wrap(&page.items);
-    let body = match field {
-        None => list,
-        Some(name) => obj(vec![
-            (name, list),
-            ("nextCursor", next.as_deref().map_or(JsonValue::Null, s)),
-            ("total", n(page.total as f64)),
-            ("limit", n(page.limit as f64)),
-        ]),
-    };
-    Ok(Out::Paged {
-        body,
-        next_cursor: next,
-        total: page.total as u64,
-        limit: page.limit as u64,
-    })
+    let page = paginate(items, &req, &scope, key, descending, 100).map_err(|err| {
+        if err.is_cursor() {
+            Fail::coded(400, CURSOR_INVALID, err.message)
+        } else {
+            Fail::range(err.message)
+        }
+    })?;
+    Ok(Out::Json(page_json(
+        wrap(&page.items),
+        page.next_cursor,
+        page.total,
+    )))
 }

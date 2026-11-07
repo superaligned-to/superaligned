@@ -11,42 +11,46 @@ use crate::transport::ParsedUrl;
 
 pub type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+pub const CURSOR_INVALID: &str = "cursor_invalid";
+
+pub const NOT_AVAILABLE_ON_EDITION: &str = "not_available_on_edition";
+
+/// The stable error code clients match on; the message is for people.
+#[must_use]
+pub const fn code_of(status: u16) -> &'static str {
+    match status {
+        401 => "unauthenticated",
+        403 => "forbidden",
+        404 => "not_found",
+        409 => "conflict",
+        413 => "too_large",
+        429 => "rate_limited",
+        503 => "unavailable",
+        500.. => "internal",
+        _ => "invalid_request",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fail {
     pub status: u16,
+    pub code: &'static str,
     pub message: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ServiceCode {
-    Forbidden,
-    NotFound,
-    BadRequest,
-    Conflict,
-    RateLimited,
-    TooLarge,
 }
 
 impl Fail {
     #[must_use]
     pub fn new(status: u16, message: impl Into<String>) -> Self {
-        Self {
-            status,
-            message: message.into(),
-        }
+        Self::coded(status, code_of(status), message)
     }
 
     #[must_use]
-    pub fn service(code: ServiceCode, message: impl Into<String>) -> Self {
-        let status = match code {
-            ServiceCode::Forbidden => 403,
-            ServiceCode::NotFound => 404,
-            ServiceCode::Conflict => 409,
-            ServiceCode::RateLimited => 429,
-            ServiceCode::TooLarge => 413,
-            ServiceCode::BadRequest => 400,
-        };
-        Self::new(status, message)
+    pub fn coded(status: u16, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code,
+            message: message.into(),
+        }
     }
 
     #[must_use]
@@ -62,16 +66,13 @@ impl Fail {
 
 pub enum Out {
     Json(JsonValue),
-    Paged {
-        body: JsonValue,
-        next_cursor: Option<String>,
-        total: u64,
-        limit: u64,
-    },
+    Accepted(JsonValue),
 }
 
 pub struct Call<'a, P = ()> {
+    /// The matched route pattern, such as `GET /v1/memories/{id}`.
     pub key: &'a str,
+    pub id: Option<&'a str>,
     pub principal: &'a P,
     pub access: &'a AccessContext<'a>,
     pub agent: Option<&'a AgentIdentity>,
@@ -90,7 +91,7 @@ pub struct McpCall<'a, P = ()> {
 pub trait Backend<P = ()>: Send + Sync + 'static {
     fn refresh(&self) -> Fut<'_, Result<(), Fail>>;
 
-    /// The `METHOD /path` keys this backend serves; any other `/v1` key is a 404.
+    /// The `METHOD /path` patterns this backend serves; any other `/v1` key is a 404.
     fn routes(&self) -> &[&str];
 
     fn call<'a>(&'a self, call: &'a Call<'a, P>) -> Fut<'a, Result<Out, Fail>>;

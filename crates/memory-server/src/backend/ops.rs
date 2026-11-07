@@ -1,7 +1,7 @@
 use memory_core::js_json::JsonValue;
 use memory_service::activity::{ActivityRequest, UnlinkedInput};
 use memory_service::service::{
-    ConfirmRequest, Diagnosis, IngestJournalIn, PurgeRequest, RecallJournalIn, StartImport,
+    ConfirmRequest, Diagnosis, IngestQueueIn, PurgeRequest, RecallJournalIn, StartImport,
 };
 use memory_store::port::StorageLike;
 
@@ -14,10 +14,6 @@ fn q_num(c: &Call<'_>, k: &str) -> Option<f64> {
     c.url
         .get(k)
         .map(|v| JsonValue::String(v.to_owned()).to_number())
-}
-
-fn q_or_null(c: &Call<'_>, k: &str) -> JsonValue {
-    c.url.get(k).map_or(JsonValue::Null, s)
 }
 
 fn undo_json(o: &memory_service::correction_apply::CorrectionUndoOutcome) -> JsonValue {
@@ -55,9 +51,10 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     let body = c.body;
     let url = c.url;
     let null = JsonValue::Null;
+    let id = || c.id.map_or(JsonValue::Null, s);
     let out: Result<Out, Fail> = match c.key {
-        "GET /v1/ingest-health" => svc
-            .ingest_health(p, url.get("namespace"), q_num(c, "windowHours"))
+        "GET /v1/ingest-queue/health" => svc
+            .ingest_health(p, q_num(c, "windowHours"))
             .await
             .map(Out::Json)
             .map_err(|f| fail_of(&f)),
@@ -66,9 +63,8 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .await
             .map(Out::Json)
             .map_err(|f| fail_of(&f)),
-        "GET /v1/ingest-journal" => {
-            let req = IngestJournalIn {
-                namespace: qstr(url, "namespace"),
+        "GET /v1/ingest-queue" => {
+            let req = IngestQueueIn {
                 cursor: qstr(url, "cursor"),
                 stage: qstr(url, "stage"),
                 reason: qstr(url, "reason"),
@@ -78,19 +74,13 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 until: qstr(url, "until"),
                 limit: q_num(c, "limit"),
             };
-            svc.ingest_journal(p, &req)
+            svc.ingest_queue(p, &req)
                 .await
                 .map(Out::Json)
                 .map_err(|f| fail_of(&f))
         }
-        "POST /v1/ingest-journal/keep" => svc
-            .keep_refused(p, body)
-            .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
-        "GET /v1/recall-journal" => {
+        "GET /v1/recalls" => {
             let req = RecallJournalIn {
-                namespace: qstr(url, "namespace"),
                 token_id: None,
                 since: qstr(url, "since"),
                 until: qstr(url, "until"),
@@ -104,7 +94,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         }
         "GET /v1/activity" => {
             let req = ActivityRequest {
-                namespace: qstr(url, "namespace"),
+                namespace: None,
                 since: qstr(url, "since"),
                 until: qstr(url, "until"),
                 kind: qstr(url, "kind"),
@@ -112,7 +102,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 token_id: None,
                 session: qstr(url, "session"),
                 cursor: qstr(url, "cursor"),
-                session_cursor: qstr(url, "sessionCursor"),
                 limit: q_num(c, "limit"),
             };
             svc.activity(p, &req)
@@ -120,12 +109,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 .map(Out::Json)
                 .map_err(|f| fail_of(&f))
         }
-        "GET /v1/traffic" => svc
-            .traffic(p, url.get("namespace"), url.get("window"))
-            .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
-        "POST /v1/diagnose" => {
+        "POST /v1/recalls/diagnoses" => {
             async {
                 let req = recall_in(body);
                 let diag = svc
@@ -133,48 +117,49 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .await
                     .map_err(|f| fail_of(&f))?;
                 let combos = body.get("combinations").unwrap_or(&null);
-                let json = match diag {
-                    Diagnosis::Explain(v) => v,
+                match diag {
+                    Diagnosis::Explain(v) => Ok(Out::Json(v)),
                     Diagnosis::Delegated {
                         mode: "probe",
                         diagnostic,
                     } => svc
                         .start_probe(&diagnostic, combos)
                         .await
-                        .map_err(|f| fail_of(&f))?,
+                        .map(Out::Accepted)
+                        .map_err(|f| fail_of(&f)),
                     Diagnosis::Delegated { diagnostic, .. } => {
                         let prompt = bstr(body, "prompt").unwrap_or_default();
                         svc.diagnose_sweep(&diagnostic, &prompt, combos)
                             .await
-                            .map_err(|f| fail_of(&f))?
+                            .map(Out::Json)
+                            .map_err(|f| fail_of(&f))
                     }
-                };
-                Ok(Out::Json(json))
+                }
             }
             .await
         }
-        "GET /v1/diagnose" => svc
-            .probe_status(p, &q_or_null(c, "jobId"))
+        "GET /v1/recalls/diagnoses/{id}" => svc
+            .probe_status(p, &id())
             .await
             .map(Out::Json)
             .map_err(|f| fail_of(&f)),
-        "POST /v1/import" => {
+        "POST /v1/imports" => {
             async {
                 let req = StartImport {
                     body: body.clone(),
                     agent: c.agent.cloned(),
                 };
                 let id = svc.start_import(p, &req).await.map_err(|f| fail_of(&f))?;
-                Ok(Out::Json(obj(vec![("jobId", s(&id))])))
+                Ok(Out::Accepted(obj(vec![("jobId", s(&id))])))
             }
             .await
         }
-        "GET /v1/import" => svc
-            .import_status(p, &q_or_null(c, "jobId"))
+        "GET /v1/imports/{id}" => svc
+            .import_status(p, &id())
             .await
             .map(|job| Out::Json(json_of(&job)))
             .map_err(|f| fail_of(&f)),
-        "GET /v1/documents" => match svc.list_documents(p, &q_or_null(c, "namespace")).await {
+        "GET /v1/documents" => match svc.list_documents(p).await {
             Err(f) => Err(fail_of(&f)),
             Ok(docs) => list_response(
                 c,
@@ -182,19 +167,9 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 |d| format!("{}:{}", d.imported_at, d.slug),
                 true,
                 |page| JsonValue::Array(page.iter().map(json_of).collect()),
-                Some("documents"),
             ),
         },
-        "GET /v1/import-sources" => svc
-            .import_sources(p)
-            .map(|kinds| {
-                Out::Json(obj(vec![(
-                    "kinds",
-                    JsonValue::Array(kinds.iter().map(|k| s(k)).collect()),
-                )]))
-            })
-            .map_err(|f| fail_of(&f)),
-        "POST /v1/confirm" => svc
+        "POST /v1/memories/confirm" => svc
             .confirm(
                 p,
                 &ConfirmRequest {
@@ -204,7 +179,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .await
             .map(|count| Out::Json(obj(vec![("confirmed", n(count as f64))])))
             .map_err(|f| fail_of(&f)),
-        "POST /v1/purge" => svc
+        "POST /v1/purges" => svc
             .purge(
                 p,
                 &PurgeRequest {
@@ -215,8 +190,8 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .await
             .map(|report| Out::Json(json_of(&report)))
             .map_err(|f| fail_of(&f)),
-        "POST /v1/corrections/undo" => svc
-            .undo_correction(p, body.get("id").unwrap_or(&null))
+        "POST /v1/corrections/{id}/undo" => svc
+            .undo_correction(p, &id())
             .await
             .map(|o| Out::Json(undo_json(&o)))
             .map_err(|f| fail_of(&f)),

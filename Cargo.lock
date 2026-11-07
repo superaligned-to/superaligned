@@ -1242,7 +1242,6 @@ name = "memory-tests"
 version = "0.1.0"
 dependencies = [
  "aclp",
- "form_urlencoded",
  "http-body-util",
  "hyper",
  "hyper-util",

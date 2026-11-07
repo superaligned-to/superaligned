@@ -2,7 +2,7 @@
 //!
 //! Ported from `apps/server/src/log.ts`. log.ts's full sink and ring buffer
 //! are not ported; they land with `health`/`doctor` if a caller needs them.
-//! The ingest journal, the alarm state and the Telegram sender need `scrub_text`
+//! The ingest queue, the alarm state and the Telegram sender need `scrub_text`
 //! and the two key rules. A value that names credential material, or a value
 //! that *looks* like one, is masked before it reaches a log line, an alarm or a
 //! stamped error.

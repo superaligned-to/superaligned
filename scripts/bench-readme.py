@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -140,12 +141,13 @@ def stop(p):
 
 
 def recall_body(prompt, ns):
-    return json.dumps({"prompt": prompt, "namespace": ns}).encode()
+    return ns, json.dumps({"prompt": prompt}).encode()
 
 
-def post_recall(body):
+def post_recall(req_body):
+    ns, body = req_body
     req = urllib.request.Request(
-        f"http://127.0.0.1:{PORT}/v1/recall",
+        f"http://127.0.0.1:{PORT}/v1/recalls?namespace={urllib.parse.quote(ns)}",
         data=body,
         headers={"content-type": "application/json"},
     )

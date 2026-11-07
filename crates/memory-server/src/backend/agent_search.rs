@@ -82,7 +82,7 @@ struct Filters {
 }
 
 fn invalid() -> Fault {
-    Fault::range("Invalid search cursor")
+    Fault::cursor_invalid("Invalid search cursor")
 }
 
 fn matches(file: &MemoryFile, f: &Filters) -> bool {

@@ -6,7 +6,7 @@ use memory_store::port::{StorageLike, StoreError};
 use memory_store::registry::{read_state, with_state_lock, write_state_file};
 use serde::{Deserialize, Serialize};
 
-use crate::ingest_journal::{JournalEntry, read_journal};
+use crate::ingest_queue::{JournalEntry, read_journal};
 use crate::memory_summary::{AgeBucket, MemorySummary, MemorySummaryFeedback, MemorySummaryItem};
 use crate::recall_feedback::{RecallFeedbackEntry, read_recall_feedback};
 
@@ -144,7 +144,7 @@ pub async fn ingest(data_dir: &Path, namespace: &str) -> Result<IngestStats, Sto
 }
 
 pub async fn rebuild_ingest(data_dir: &Path, namespace: &str) -> Result<IngestStats, StoreError> {
-    let target = crate::ingest_journal::journal_path_for(data_dir, namespace);
+    let target = crate::ingest_queue::journal_path_for(data_dir, namespace);
     with_state_lock(&target, || async {
         let mut row = IngestStats::default();
         let mut hours: std::collections::BTreeMap<
@@ -424,7 +424,7 @@ mod tests {
             entry("2026-01-02T01:01:00.000Z", "persist", Some("judge")),
         ];
         for entry in &entries {
-            crate::ingest_journal::append_journal_entry(&dir.0, entry).await;
+            crate::ingest_queue::append_journal_entry(&dir.0, entry).await;
         }
         let row = ingest(&dir.0, "main")
             .await
@@ -526,7 +526,7 @@ mod tests {
             })
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        crate::ingest_journal::append_journal_entry(
+        crate::ingest_queue::append_journal_entry(
             &dir.0,
             &entry("2026-01-02T00:00:00.000Z", "persist", Some("written")),
         )
@@ -543,7 +543,7 @@ mod tests {
         std::fs::remove_file(path).unwrap_or_else(|err| panic!("{err}"));
         storage.invalidate_cache();
         std::fs::write(
-            crate::ingest_journal::journal_path_for(&dir.0, "main"),
+            crate::ingest_queue::journal_path_for(&dir.0, "main"),
             "not a journal",
         )
         .unwrap_or_else(|err| panic!("{err}"));

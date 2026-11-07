@@ -25,6 +25,7 @@ use std::path::Path;
 use memory_core::content_hash::compute_hash;
 use memory_core::js_json::JsonValue;
 use memory_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+use memory_server::backend::agent_conv::form_escape;
 use memory_store::filesystem::FS_STORAGE_FACTORY;
 use memory_store::port::{StorageFactory, StorageLike};
 
@@ -532,17 +533,14 @@ pub fn journeys(
     }
     for query in queries {
         push(
-            format!("POST /v1/recall {}", query.expected_id),
+            format!("POST /v1/recalls {}", query.expected_id),
             request(
                 "POST",
-                "/v1/recall",
-                Some(JsonValue::Object(vec![
-                    ("prompt".to_owned(), JsonValue::from(query.prompt.as_str())),
-                    (
-                        "namespace".to_owned(),
-                        JsonValue::from(query.namespace.as_str()),
-                    ),
-                ])),
+                &format!("/v1/recalls?namespace={}", query.namespace),
+                Some(JsonValue::Object(vec![(
+                    "prompt".to_owned(),
+                    JsonValue::from(query.prompt.as_str()),
+                )])),
             ),
         );
     }
@@ -552,34 +550,36 @@ pub fn journeys(
         .take(covered * 2)
     {
         push(
-            format!("GET /v1/get {}", memory.id),
+            format!("GET /v1/memories/{}", memory.id),
             request(
                 "GET",
-                &format!("/v1/get?id={}&namespace={}", memory.id, memory.namespace),
+                &format!("/v1/memories/{}?namespace={}", memory.id, memory.namespace),
                 None,
             ),
         );
     }
     for query in queries.iter().take(covered * 2) {
         push(
-            format!("POST /v1/search {}", query.expected_id),
+            format!("GET /v1/memories?q= {}", query.expected_id),
             request(
-                "POST",
-                "/v1/search",
-                Some(JsonValue::Object(vec![
-                    ("query".to_owned(), JsonValue::from(query.prompt.as_str())),
-                    (
-                        "namespace".to_owned(),
-                        JsonValue::from(query.namespace.as_str()),
-                    ),
-                ])),
+                "GET",
+                &format!(
+                    "/v1/memories?namespace={}&q={}",
+                    query.namespace,
+                    form_escape(&query.prompt)
+                ),
+                None,
             ),
         );
     }
     for namespace in namespaces.iter().take(covered) {
         push(
-            format!("GET /v1/count?namespace={namespace}"),
-            request("GET", &format!("/v1/count?namespace={namespace}"), None),
+            format!("GET /v1/memories/counts?namespace={namespace}"),
+            request(
+                "GET",
+                &format!("/v1/memories/counts?namespace={namespace}&groupBy=category"),
+                None,
+            ),
         );
     }
     push(
@@ -903,7 +903,7 @@ mod tests {
         let recall = reparsed
             .entries
             .iter()
-            .find(|entry| entry.request.path == "/v1/recall")
+            .find(|entry| entry.request.path.starts_with("/v1/recalls"))
             .unwrap_or_else(|| panic!("no recall entry"));
         assert!(!recall.normalize.tolerance.is_empty());
         assert!(recall.request.body.is_some());

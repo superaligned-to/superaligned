@@ -1,20 +1,30 @@
+use std::collections::HashSet;
+
+use memory_core::access::AccessContext;
 use memory_core::js_json::JsonValue;
 use memory_core::pagination::PageRequest;
 use memory_core::recall::Surface;
 use memory_service::admin::changes::{ChangesInput, ChangesRequest, build_changes};
 use memory_service::buffer::Role;
+use memory_service::fault::{Fault, ServiceCode};
+use memory_service::memory_fields::memory_fields;
 use memory_service::rule_proposals::RuleProposalsRequest;
 use memory_service::service::{
-    CountRequest, ListRequest, ObserveRequest, RecallIn, RecallOverrides, WriteRequest,
+    CountRequest, ListRequest, MemoryService, ObserveRequest, RecallIn, RecallOverrides,
+    WriteRequest, Written,
 };
+use memory_service::settings::StoreEntries;
 use memory_store::port::StorageLike;
 
+use super::admin_views::alerts;
 use super::agent_conv::{
     bflag, bnum, braw, bstr, fault_of_admin, json_of, list_response, n, obj, qs, qstr, s, strs,
 };
-use super::agent_search::{SearchPageReq, search_page};
+use super::agent_search::{SearchPage, SearchPageReq, search_page};
 use super::{ServiceBackend, fail_of};
+use crate::mcp::tools::GET_MANY_MAX;
 use crate::seam::{Call, Fail, Out};
+use crate::transport::ParsedUrl;
 
 pub fn memory_file_json(file: &memory_core::types::MemoryFile) -> JsonValue {
     obj(vec![
@@ -67,20 +77,92 @@ pub(super) fn recall_in(body: &JsonValue) -> RecallIn {
     }
 }
 
-pub(super) fn search_req(body: &JsonValue) -> SearchPageReq {
+fn qbool(url: &ParsedUrl, k: &str) -> Option<JsonValue> {
+    url.get(k).map(|v| match v {
+        "true" => JsonValue::Bool(true),
+        "false" => JsonValue::Bool(false),
+        other => s(other),
+    })
+}
+
+fn search_req(url: &ParsedUrl, q: &str) -> SearchPageReq {
     SearchPageReq {
-        cursor: braw(body, "cursor"),
-        text: braw(body, "text").unwrap_or(JsonValue::Null),
-        limit: braw(body, "limit"),
-        verbose: braw(body, "verbose"),
-        entity_ref: braw(body, "entityRef"),
-        category: braw(body, "category"),
-        subject: braw(body, "subject"),
-        thread_id: braw(body, "threadId"),
-        since: braw(body, "since"),
-        until: braw(body, "until"),
-        sort: braw(body, "sort"),
+        cursor: qs(url, "cursor"),
+        text: s(q),
+        limit: qs(url, "limit"),
+        verbose: qbool(url, "verbose"),
+        entity_ref: qs(url, "entityRef"),
+        category: qs(url, "category"),
+        subject: qs(url, "subject"),
+        thread_id: qs(url, "threadId"),
+        since: qs(url, "since"),
+        until: qs(url, "until"),
+        sort: qs(url, "sort"),
     }
+}
+
+pub async fn projected<S: StorageLike + 'static>(
+    svc: &MemoryService<S>,
+    access: &AccessContext<'_>,
+    id: &str,
+) -> Result<JsonValue, Fault> {
+    let file = svc.get(access, &s(id)).await?;
+    let mut f = vec![
+        (
+            "id".to_owned(),
+            file.frontmatter
+                .get("id")
+                .cloned()
+                .unwrap_or(JsonValue::Null),
+        ),
+        ("content".to_owned(), s(&file.content)),
+    ];
+    if let JsonValue::Object(extra) = memory_fields(&file.frontmatter, access.capabilities.admin) {
+        f.extend(extra);
+    }
+    Ok(JsonValue::Object(f))
+}
+
+pub async fn get_many<S: StorageLike + 'static>(
+    svc: &MemoryService<S>,
+    access: &AccessContext<'_>,
+    ids: &[&str],
+) -> Result<JsonValue, Fault> {
+    if ids.is_empty() || ids.len() > GET_MANY_MAX {
+        return Err(Fault::bad_request(format!(
+            "ids must hold 1 to {GET_MANY_MAX} memory ids"
+        )));
+    }
+    let mut items = Vec::new();
+    let mut missing = Vec::new();
+    let mut seen = HashSet::new();
+    for id in ids {
+        if !seen.insert(*id) {
+            continue;
+        }
+        match projected(svc, access, id).await {
+            Ok(entry) => items.push(entry),
+            Err(Fault::Service(e)) if e.code == ServiceCode::NotFound => missing.push(s(id)),
+            Err(f) => return Err(f),
+        }
+    }
+    Ok(obj(vec![
+        ("items", JsonValue::Array(items)),
+        ("nextCursor", JsonValue::Null),
+        ("missing", JsonValue::Array(missing)),
+    ]))
+}
+
+pub fn health_json(
+    svc_health: JsonValue,
+    eff: &StoreEntries,
+    access: &AccessContext<'_>,
+) -> JsonValue {
+    let mut out = svc_health;
+    if let Ok(alerts) = alerts(eff, access) {
+        out.object_insert("alerts", alerts);
+    }
+    out
 }
 
 pub(super) async fn handle<S: StorageLike + 'static>(
@@ -91,8 +173,9 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     let access = c.access;
     let url = c.url;
     let body = c.body;
+    let id = || s(c.id.unwrap_or_default());
     let out: Result<Out, Fail> = match c.key {
-        "POST /v1/observe" => {
+        "POST /v1/turns" => {
             async {
                 let role = bstr(body, "role")
                     .and_then(|r| Role::parse(r.as_str()))
@@ -109,7 +192,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             }
             .await
         }
-        "POST /v1/write" => {
+        "POST /v1/memories" => {
             async {
                 let req = WriteRequest {
                     content: need_text(body, "content")?,
@@ -122,19 +205,16 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     agent: c.agent.cloned(),
                 };
                 let w = svc.write(access, &req).await.map_err(|f| fail_of(&f))?;
-                Ok(Out::Json(obj(vec![
-                    ("id", s(&w.id)),
-                    ("duplicate", JsonValue::Bool(w.duplicate)),
-                ])))
+                Ok(Out::Json(written_json(&w)))
             }
             .await
         }
-        "POST /v1/recall" => svc
+        "POST /v1/recalls" => svc
             .recall(access, &recall_in(body))
             .await
             .map(|o| Out::Json(o.to_json()))
             .map_err(|f| fail_of(&f)),
-        "POST /v1/recall-feedback" => svc
+        "POST /v1/recalls/feedback" => svc
             .recall_feedback(
                 access,
                 body.get("memoryIds").unwrap_or(&JsonValue::Null),
@@ -144,51 +224,54 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .await
             .map(Out::Json)
             .map_err(|f| fail_of(&f)),
-        "POST /v1/search" => match search_page(svc, access, &search_req(body)).await {
-            Ok(page) => Ok(Out::Paged {
-                body: JsonValue::Array(page.items),
-                next_cursor: page.next_cursor,
-                total: page.total as u64,
-                limit: page.limit as u64,
-            }),
-            Err(f) => Err(fail_of(&f)),
-        },
-        "POST /v1/forget" => svc
-            .forget(access, body.get("id").unwrap_or(&JsonValue::Null))
+        "GET /v1/memories" => {
+            let res = if let Some(ids) = url.get("ids") {
+                let ids: Vec<&str> = ids.split(',').filter(|i| !i.is_empty()).collect();
+                get_many(svc, access, &ids).await
+            } else if let Some(q) = url.get("q") {
+                search_page(svc, access, &search_req(url, q))
+                    .await
+                    .map(SearchPage::into_json)
+            } else {
+                svc.list_memories(
+                    access,
+                    &ListRequest {
+                        page: PageRequest {
+                            limit: qs(url, "limit"),
+                            cursor: qs(url, "cursor"),
+                        },
+                        search: qs(url, "search"),
+                        entity_ref: qs(url, "entityRef"),
+                    },
+                )
+                .await
+            };
+            res.map(Out::Json).map_err(|f| fail_of(&f))
+        }
+        "DELETE /v1/memories/{id}" => svc
+            .forget(access, &id())
             .await
             .map(|()| Out::Json(obj(vec![("forgotten", JsonValue::Bool(true))])))
             .map_err(|f| fail_of(&f)),
-        "GET /v1/get" => svc
-            .get(access, &qs(url, "id").unwrap_or(JsonValue::Null))
+        "GET /v1/memories/{id}" => svc
+            .get(access, &id())
             .await
             .map(|file| Out::Json(memory_file_json(&file)))
             .map_err(|f| fail_of(&f)),
-        "GET /v1/health" => Ok(Out::Json(svc.health().await)),
+        "GET /v1/health" => {
+            let eff = svc.settings().read().await;
+            Ok(Out::Json(health_json(svc.health().await, &eff.0, access)))
+        }
         "GET /v1/namespaces" => match svc.list_namespaces(access).await {
-            Ok(names) => list_response(c, &names, Clone::clone, false, strs, None),
+            Ok(names) => list_response(c, &names, Clone::clone, false, strs),
             Err(f) => Err(fail_of(&f)),
         },
-        "GET /v1/memories" => svc
-            .list_memories(
-                access,
-                &ListRequest {
-                    page: PageRequest {
-                        limit: qs(url, "limit"),
-                        cursor: qs(url, "cursor"),
-                    },
-                    search: qs(url, "search"),
-                    entity_ref: None,
-                },
-            )
-            .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
-        "GET /v1/count" => svc
+        "GET /v1/memories/counts" => svc
             .count_memories(
                 access,
                 &CountRequest {
                     group_by: qs(url, "groupBy").unwrap_or(JsonValue::Null),
-                    namespace: qs(url, "namespace"),
+                    namespace: None,
                     category: qs(url, "category"),
                     entity_ref: qs(url, "entityRef"),
                     since: qs(url, "since"),
@@ -198,18 +281,17 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .await
             .map(Out::Json)
             .map_err(|f| fail_of(&f)),
-        "GET /v1/changes" => {
+        "GET /v1/memories/changes" => {
             async {
-                let ns = qs(url, "namespace");
                 let cs = svc
-                    .changes_scope(access, ns.as_ref())
+                    .changes_scope(access, None)
                     .await
                     .map_err(|f| fail_of(&f))?;
                 let input = ChangesInput {
                     memories: &cs.memories,
                     corrections: &cs.corrections,
                     namespaces: &cs.read,
-                    namespace: ns.as_ref().and_then(JsonValue::as_str),
+                    namespace: None,
                     token_id: access.token_id,
                     admin: access.capabilities.admin,
                     now: &cs.now,
@@ -229,7 +311,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         "GET /v1/rule-proposals" => {
             async {
                 let req = RuleProposalsRequest {
-                    namespace: qstr(url, "namespace"),
+                    namespace: None,
                     since: qs(url, "since"),
                     until: qs(url, "until"),
                     limit: qs(url, "limit"),
@@ -240,13 +322,13 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .await
                     .map_err(|f| fail_of(&f))?;
                 Ok(Out::Json(obj(vec![
-                    ("proposals", json_of(&page.proposals)),
-                    ("total", n(page.total as f64)),
-                    ("limit", n(page.limit as f64)),
+                    ("items", json_of(&page.proposals)),
                     (
                         "nextCursor",
                         page.next_cursor.as_deref().map_or(JsonValue::Null, s),
                     ),
+                    ("total", n(page.total as f64)),
+                    ("limit", n(page.limit as f64)),
                 ])))
             }
             .await
@@ -256,17 +338,21 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .await
             .map(Out::Json)
             .map_err(|f| fail_of(&f)),
-        "GET /v1/digest" => svc
-            .digest(
-                access,
-                qs(url, "namespace").as_ref(),
-                qstr(url, "since").as_deref(),
-                qstr(url, "until").as_deref(),
-            )
-            .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
         _ => return None,
     };
     Some(out)
+}
+
+pub fn written_json(w: &Written) -> JsonValue {
+    obj(vec![
+        (
+            "id",
+            if w.id.is_empty() {
+                JsonValue::Null
+            } else {
+                s(&w.id)
+            },
+        ),
+        ("duplicate", JsonValue::Bool(w.duplicate)),
+    ])
 }

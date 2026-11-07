@@ -2,9 +2,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use memory_core::js_json::JsonValue;
-use memory_core::pagination::{PageRequest, paginate};
-use memory_server::seam::ServiceCode;
-use memory_server::transport::{ParsedUrl, guard_policy_for};
+use memory_server::backend::agent_conv::list_response;
+use memory_server::transport::guard_policy_for;
 use memory_server::{Backend, Call, Fail, Fut, Gate, LocalGate, McpCall, Out, Server, ServerCfg};
 use memory_service::config::parse_config;
 use memory_service::env_compat::Env;
@@ -29,66 +28,14 @@ fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
     )
 }
 
-fn filters_of(url: &ParsedUrl) -> String {
-    let mut pairs: Vec<(&String, &String)> = url
-        .params()
-        .iter()
-        .filter(|(k, _)| k != "cursor" && k != "limit")
-        .map(|(k, v)| (k, v))
-        .collect();
-    pairs.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
-    form_urlencoded::Serializer::new(String::new())
-        .extend_pairs(pairs)
-        .finish()
-}
-
-fn paged<T: Clone>(
-    call: &Call<'_>,
-    items: &[T],
-    key: impl Fn(&T) -> String,
-    descending: bool,
-    wrap: impl Fn(&[T]) -> JsonValue,
-    field: Option<&str>,
-) -> Result<Out, Fail> {
-    let scope = format!(
-        "{}:{}:{}",
-        call.access.token_id,
-        call.url.pathname,
-        filters_of(call.url)
-    );
-    let req = PageRequest {
-        limit: call.url.get("limit").map(s),
-        cursor: call.url.get("cursor").map(s),
-    };
-    let page = paginate(items, &req, &scope, key, descending, 100)
-        .map_err(|err| Fail::range(err.message))?;
-    let next = page.next_cursor.clone();
-    let list = wrap(&page.items);
-    let body = match field {
-        None => list,
-        Some(name) => obj(vec![
-            (name, list),
-            ("nextCursor", next.as_deref().map_or(JsonValue::Null, s)),
-            ("total", JsonValue::Number(page.total as f64)),
-            ("limit", JsonValue::Number(page.limit as f64)),
-        ]),
-    };
-    Ok(Out::Paged {
-        body,
-        next_cursor: next,
-        total: page.total as u64,
-        limit: page.limit as u64,
-    })
-}
-
 fn failure_for(id: &str) -> Option<Fail> {
     Some(match id {
-        "forbidden" => Fail::service(ServiceCode::Forbidden, "not yours"),
-        "missing" => Fail::service(ServiceCode::NotFound, "no such thing"),
-        "bad" => Fail::service(ServiceCode::BadRequest, "that is malformed"),
-        "conflict" => Fail::service(ServiceCode::Conflict, "busy"),
-        "limited" => Fail::service(ServiceCode::RateLimited, "slow down"),
-        "large" => Fail::service(ServiceCode::TooLarge, "too much"),
+        "forbidden" => Fail::new(403, "not yours"),
+        "missing" => Fail::new(404, "no such thing"),
+        "bad" => Fail::new(400, "that is malformed"),
+        "conflict" => Fail::new(409, "busy"),
+        "limited" => Fail::new(429, "slow down"),
+        "large" => Fail::new(413, "too much"),
         "range" => Fail::range("limit must be an integer"),
         "boom" => Fail::other("boom"),
         _ => return None,
@@ -108,10 +55,12 @@ impl Backend for Stub {
         Box::pin(async move {
             match call.key {
                 "GET /v1/health" => Ok(Out::Json(obj(vec![("status", s("ok"))]))),
-                "POST /v1/write" => Ok(Out::Json(obj(vec![("echo", call.body.clone())]))),
-                "POST /v1/forget" => Ok(Out::Json(obj(vec![("forgotten", JsonValue::Bool(true))]))),
-                "GET /v1/get" => {
-                    let id = call.url.get("id");
+                "POST /v1/memories" => Ok(Out::Json(obj(vec![("echo", call.body.clone())]))),
+                "DELETE /v1/memories/{id}" => {
+                    Ok(Out::Json(obj(vec![("forgotten", JsonValue::Bool(true))])))
+                }
+                "GET /v1/memories/{id}" => {
+                    let id = call.id;
                     if let Some(fail) = id.and_then(failure_for) {
                         return Err(fail);
                     }
@@ -129,14 +78,9 @@ impl Backend for Stub {
                         .iter()
                         .map(|n| (*n).to_owned())
                         .collect();
-                    paged(
-                        call,
-                        &items,
-                        Clone::clone,
-                        false,
-                        |page| JsonValue::Array(page.iter().map(|n| s(n)).collect()),
-                        None,
-                    )
+                    list_response(call, &items, Clone::clone, false, |page| {
+                        JsonValue::Array(page.iter().map(|n| s(n)).collect())
+                    })
                 }
                 other => Err(Fail::new(404, format!("no stub for {other}"))),
             }

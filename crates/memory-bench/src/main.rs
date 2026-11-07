@@ -50,7 +50,7 @@ memory-bench — the measurement driver
       Send a journey to two engines and report where their answers diverge.
 
   recall --target URL --queries FILE [--warmup N] [--count N] [--fresh-conn 1]
-      Time POST /v1/recall over the queries file (cycled) and print percentiles.
+      Time POST /v1/recalls over the queries file (cycled) and print percentiles.
 
   report --results FILE [--out FILE]
       Render the comparison report (every protocol scenario, measured or
@@ -387,7 +387,7 @@ async fn recall_command(args: &[String]) -> Result<ExitCode, String> {
         b = b.pool_max_idle_per_host(0);
     }
     let client = b.build().map_err(|err| err.to_string())?;
-    let url = format!("{}/v1/recall", target.trim_end_matches('/'));
+    let url = format!("{}/v1/recalls", target.trim_end_matches('/'));
     let mut lat: Vec<f64> = Vec::with_capacity(count);
     let mut bytes = 0usize;
     for i in 0..warmup + count {

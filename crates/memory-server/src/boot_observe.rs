@@ -11,7 +11,7 @@ use memory_service::alarm::{
 };
 use memory_service::config::Config;
 use memory_service::correction_ledger::{CorrectionRetention, sweep_corrections};
-use memory_service::ingest_journal::{read_dropped_appends, read_journal, sweep_journals};
+use memory_service::ingest_queue::{read_dropped_appends, read_journal, sweep_journals};
 use memory_service::recall_feedback::{RecallFeedbackRetention, sweep_recall_feedback};
 use memory_service::recall_journal::{RecallSweepPolicy, sweep_recall_journals};
 use memory_service::rule_proposals::{RuleProposalRetention, sweep_rule_proposals};

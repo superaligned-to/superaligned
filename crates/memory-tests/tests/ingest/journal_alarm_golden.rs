@@ -23,7 +23,7 @@ use memory_service::alarm::{
     read_namespace_alarm_state, record_observation,
 };
 use memory_service::costs::{from_json_value, to_json_value};
-use memory_service::ingest_journal::{
+use memory_service::ingest_queue::{
     BufferInput, ExtractionInput, JournalEntry, JournalMatch, ObservedInput, PersistInput,
     RefusedFields, TextRetention, append_journal_entry, buffer_entry, detail_is_content,
     dropped_append_path_for, extraction_entry, journal_path_for, observed_entry, persist_entry,
@@ -370,10 +370,10 @@ async fn the_recorded_dropped_counter_and_append_replay() {
     let dropped_path = dropped_append_path_for(dir.path(), "main");
     std::fs::create_dir_all(dropped_path.parent().unwrap_or(dir.path()))
         .unwrap_or_else(|error| panic!("{error}"));
-    record_dropped(&dropped_path, "ingest journal", "main")
+    record_dropped(&dropped_path, "ingest queue", "main")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
-    record_dropped(&dropped_path, "ingest journal", "main")
+    record_dropped(&dropped_path, "ingest queue", "main")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(

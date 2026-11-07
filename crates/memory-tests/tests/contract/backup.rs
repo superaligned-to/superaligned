@@ -17,7 +17,7 @@ use memory_cli::sys::Sys;
 use memory_core::js_json::JsonValue;
 use memory_service::config::{Config, parse_config};
 use memory_service::env_compat::Env;
-use memory_service::ingest_journal::sweep_journals;
+use memory_service::ingest_queue::sweep_journals;
 use memory_service::settings::SECRET_KEYS;
 use memory_store::backup::{BackupSink as _, FsSink, SharedSink};
 use memory_store::filesystem::FsStorage;

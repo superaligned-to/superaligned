@@ -4,16 +4,40 @@ use memory_service::admin::connection_test::{
     ConnectionTarget, ConnectionTestDeps, test_connections,
 };
 use memory_service::admin::eff::Eff;
+use memory_service::import_sources::IMPORT_SOURCE_KINDS;
 use memory_service::settings::describe_settings;
 use memory_store::port::StorageLike;
 
 use super::ServiceBackend;
-use super::admin_views::{alerts, diagnostics, settings_json};
+use super::admin_views::{diagnostics, settings_json};
 use crate::log;
 use crate::seam::{Call, Fail, Out};
 
 fn s(v: &str) -> JsonValue {
     JsonValue::String(v.to_owned())
+}
+
+/// What this server serves, generated from the route table and the MCP tool list
+/// so it cannot drift from them.
+pub fn capabilities(edition: &str, routes: &[&str], tools: &[JsonValue]) -> JsonValue {
+    let names = tools
+        .iter()
+        .filter_map(|t| t.get("name").cloned())
+        .collect();
+    JsonValue::Object(vec![
+        ("edition".to_owned(), s(edition)),
+        ("version".to_owned(), s(env!("CARGO_PKG_VERSION"))),
+        ("apiVersion".to_owned(), JsonValue::Number(1.0)),
+        (
+            "routes".to_owned(),
+            JsonValue::Array(routes.iter().map(|r| s(r)).collect()),
+        ),
+        ("mcpTools".to_owned(), JsonValue::Array(names)),
+        (
+            "importSources".to_owned(),
+            JsonValue::Array(IMPORT_SOURCE_KINDS.iter().map(|k| s(k)).collect()),
+        ),
+    ])
 }
 
 fn admin_of(access: &AccessContext<'_>, op: &str) -> Result<(), Fail> {
@@ -48,13 +72,14 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     let access = call.access;
     let json = |r: Result<JsonValue, Fail>| Some(r.map(Out::Json));
     match call.key {
+        "GET /v1/capabilities" => json(Ok(capabilities(
+            "oss",
+            &crate::routes::ROUTES,
+            crate::mcp::tools(),
+        ))),
         "GET /v1/diagnostics" => {
             let eff = b.svc.settings().read().await;
             json(diagnostics(&eff.0, access))
-        }
-        "GET /v1/alerts" => {
-            let eff = b.svc.settings().read().await;
-            json(alerts(&eff.0, access))
         }
         "GET /v1/settings" => {
             if let Err(f) = admin_of(access, "settings") {
@@ -66,7 +91,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             };
             json(Ok(settings_json(&view)))
         }
-        "PUT /v1/settings" => {
+        "PATCH /v1/settings" => {
             if let Err(f) = admin_of(access, "settings") {
                 return Some(Err(f));
             }
@@ -95,7 +120,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             body.object_insert("changed", changed);
             json(Ok(body))
         }
-        "POST /v1/connections/test" => {
+        "POST /v1/settings/connection-tests" => {
             if let Err(f) = admin_of(access, "settings") {
                 return Some(Err(f));
             }

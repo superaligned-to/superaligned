@@ -369,7 +369,7 @@ pub fn build_changes(
             obj(vec![("from", s(iso(from_ms))), ("to", s(iso(to_ms)))]),
         ),
         (
-            "changes",
+            "items",
             JsonValue::Array(page.iter().map(|(_, e)| e.clone()).collect()),
         ),
         (

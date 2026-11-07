@@ -1,4 +1,4 @@
-//! The ingest journal: what became of every observation, at every stage, in a
+//! The ingest queue: what became of every observation, at every stage, in a
 //! file meant to be scanned.
 //!
 //! Ported from `apps/server/src/ingest-journal.ts`. Aggregates
@@ -129,8 +129,6 @@ pub struct JournalEntry {
     pub text: Option<String>,
     #[serde(rename = "tokenId", skip_serializing_if = "Option::is_none")]
     pub token_id: Option<String>,
-    #[serde(rename = "factIndex", skip_serializing_if = "Option::is_none")]
-    pub fact_index: Option<i64>,
 }
 
 /// What a `kept_by_operator` entry overrode: the verdict, its reason, and the
@@ -261,16 +259,7 @@ pub struct PersistInput {
     pub detail: Option<String>,
     pub kept_id: Option<String>,
     pub memory_id: Option<String>,
-    pub kept_by: Option<String>,
-    pub refused: Option<RefusedInput>,
     pub never_store: Vec<NeverStoreRule>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct RefusedInput {
-    pub verdict: String,
-    pub detail: Option<String>,
-    pub content: Option<String>,
 }
 
 #[must_use]
@@ -290,27 +279,6 @@ pub fn persist_entry(input: &PersistInput) -> JournalEntry {
     entry.detail = detail_fields_for(&input.verdict, input.detail.as_deref(), &input.never_store);
     entry.kept_id = input.kept_id.clone();
     entry.memory_id = input.memory_id.clone();
-    entry.kept_by = input.kept_by.clone();
-    entry.refused = input.refused.as_ref().map(|refused| RefusedFields {
-        verdict: refused.verdict.clone(),
-        detail: detail_fields_for(
-            &refused.verdict,
-            refused.detail.as_deref(),
-            &input.never_store,
-        ),
-        text: text_fields_for(
-            &refused.verdict,
-            refused.content.as_deref(),
-            &input.never_store,
-        )
-        .0,
-        hash: text_fields_for(
-            &refused.verdict,
-            refused.content.as_deref(),
-            &input.never_store,
-        )
-        .1,
-    });
     entry.text = text;
     entry.hash = hash;
     entry
@@ -483,7 +451,7 @@ pub async fn append_journal_entry(data_dir: &Path, entry: &JournalEntry) {
         };
         if append_line(&target, &format!("{line}\n")).await.is_err() {
             let dropped = dropped_append_path_for(data_dir, &entry.namespace);
-            let _ = record_dropped(&dropped, "ingest journal", &entry.namespace).await;
+            let _ = record_dropped(&dropped, "ingest queue", &entry.namespace).await;
         } else if crate::overview_stats::journal_appended(data_dir, entry)
             .await
             .is_err()
@@ -520,25 +488,34 @@ pub async fn read_journal(
     Ok(tail)
 }
 
+/// Oldest first: the file's tail until `enough` holds, or the whole file on a
+/// store that cannot read a tail.
+pub async fn read_queue_tail(
+    data_dir: &Path,
+    namespace: &str,
+    enough: impl Fn(&[JournalEntry]) -> bool,
+) -> Result<Vec<JournalEntry>, StoreError> {
+    let target = journal_path_for(data_dir, namespace);
+    match read_jsonl_tail::<JournalEntry>(&target, enough).await? {
+        Some(rows) => Ok(rows),
+        None => read_jsonl(&target).await,
+    }
+}
+
 pub async fn read_journal_since(
     data_dir: &Path,
     namespace: &str,
     since_ms: f64,
 ) -> Result<Vec<JournalEntry>, StoreError> {
-    let target = journal_path_for(data_dir, namespace);
-    let entries = match read_jsonl_tail::<JournalEntry>(&target, |rows| {
+    let entries = read_queue_tail(data_dir, namespace, |rows| {
         rows.iter()
             .any(|e| crate::parse_instant(&e.at).is_some_and(|at| at < since_ms - 86_400_000.0))
     })
-    .await?
-    {
-        Some(rows) => rows,
-        None => read_jsonl(&target).await?,
-    };
+    .await?;
     Ok(entries.into_iter().rev().collect())
 }
 
-/// The journal-selection filter, the semantics of `memory journal`.
+/// The journal-selection filter, the semantics of `memory ingest-queue`.
 #[derive(Clone, Debug, Default)]
 pub struct JournalMatch {
     pub stage: Option<String>,
@@ -607,23 +584,33 @@ fn matches_journal_entry(entry: &JournalEntry, filter: &JournalMatch) -> bool {
     true
 }
 
+/// Which of `entries` the filter keeps, position by position.
 #[must_use]
-pub fn select_journal_entries(
-    entries: &[JournalEntry],
-    filter: &JournalMatch,
-) -> Vec<JournalEntry> {
+pub fn journal_matches(entries: &[JournalEntry], filter: &JournalMatch) -> Vec<bool> {
     let ids = filter
         .token_id
         .as_deref()
         .map(|token| observations_of(entries, token));
     entries
         .iter()
-        .filter(|entry| {
+        .map(|entry| {
             matches_journal_entry(entry, filter)
                 && ids.as_ref().is_none_or(|ids| touches(entry, ids))
         })
+        .collect()
+}
+
+#[must_use]
+pub fn select_journal_entries(
+    entries: &[JournalEntry],
+    filter: &JournalMatch,
+) -> Vec<JournalEntry> {
+    entries
+        .iter()
+        .zip(journal_matches(entries, filter))
+        .filter(|(_, keep)| *keep)
+        .map(|(entry, _)| entry.clone())
         .take(filter.limit)
-        .cloned()
         .collect()
 }
 
@@ -962,7 +949,7 @@ mod tests {
         assert_eq!(read[0], entry);
         // A dropped append is counted, not panicked.
         let dropped = dropped_append_path_for(&dir, "main");
-        record_dropped(&dropped, "ingest journal", "main")
+        record_dropped(&dropped, "ingest queue", "main")
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(

@@ -234,7 +234,7 @@ pub fn stage_error_alarm(
     namespace: Option<&str>,
     at: Option<&str>,
 ) -> Alarm {
-    let mut alarm = Alarm::new("stage_error", &crate::ingest_journal::stamp(at));
+    let mut alarm = Alarm::new("stage_error", &crate::ingest_queue::stamp(at));
     alarm.namespace = namespace.map(str::to_owned);
     alarm.stage = Some(stage.to_owned());
     alarm.error_name = Some(error_name.to_owned());

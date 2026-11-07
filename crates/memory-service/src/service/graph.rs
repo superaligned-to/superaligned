@@ -85,10 +85,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             f.push(("importance".to_owned(), JsonValue::Number(n.importance)));
             f.push(("namespace".to_owned(), s(&n.namespace)));
             if let Some(v) = &n.valid_at {
-                f.push(("valid_at".to_owned(), s(v)));
+                f.push(("validAt".to_owned(), s(v)));
             }
             if let Some(v) = &n.invalid_at {
-                f.push(("invalid_at".to_owned(), s(v)));
+                f.push(("invalidAt".to_owned(), s(v)));
             }
             if let Some(file) = by_id.get(n.id.as_str()) {
                 let fm = &file.frontmatter;

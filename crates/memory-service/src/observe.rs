@@ -26,7 +26,7 @@ use memory_store::port::StorageLike;
 use crate::buffer::{AddReason, BufferPolicy, Role, TriggerDecision, Turn, TurnBuffer};
 use crate::embeddings::Embeddings;
 use crate::extraction::{ExtractOptions, ExtractionOutput, extract};
-use crate::ingest_journal::{
+use crate::ingest_queue::{
     BufferInput, ExtractionInput, JournalEntry, ObservedInput, PersistInput, append_journal_entry,
     buffer_entry, extraction_entry, observed_entry, persist_entry, stage_error_entry,
 };
@@ -314,8 +314,6 @@ pub async fn observe<S: StorageLike>(
                 detail: record.detail.clone(),
                 kept_id: record.kept_id.clone(),
                 memory_id: record.memory_id.clone(),
-                kept_by: None,
-                refused: None,
                 never_store: policy.never_store.clone(),
             }),
         )

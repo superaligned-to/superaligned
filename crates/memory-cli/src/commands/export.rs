@@ -2,7 +2,7 @@ use memory_core::js_json::JsonValue;
 use memory_core::temporal::{is_indexable, iso_instant, parse_instant};
 use memory_service::config::Config;
 use memory_service::correction_ledger::read_corrections;
-use memory_service::ingest_journal::read_journal;
+use memory_service::ingest_queue::read_journal;
 use memory_service::recall_feedback::read_recall_feedback;
 use memory_service::recall_journal::read_recall_journal;
 use memory_service::rule_proposals::read_rule_proposals;

@@ -23,7 +23,7 @@ async fn host_content_type_json_and_non_api_path_guards_are_preserved() {
 
     let text_mutation = serde_json::json!({
         "method": "POST",
-        "target": "/v1/write",
+        "target": "/v1/memories",
         "headers": [
             ["Host", "{host}"],
             ["Content-Type", "text/plain"]
@@ -38,7 +38,7 @@ async fn host_content_type_json_and_non_api_path_guards_are_preserved() {
 
     let malformed_json = serde_json::json!({
         "method": "POST",
-        "target": "/v1/write",
+        "target": "/v1/memories",
         "headers": [
             ["Host", "{host}"],
             ["Content-Type", "application/json"]
@@ -91,7 +91,7 @@ async fn cors_allows_only_content_type_and_rejects_foreign_origins() {
     let host = format!("127.0.0.1:{}", live.port);
     let preflight = serde_json::json!({
         "method": "OPTIONS",
-        "target": "/v1/write",
+        "target": "/v1/memories",
         "headers": [
             ["Host", "{host}"],
             ["Origin", "https://app.example"],
@@ -167,7 +167,10 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
     });
     let got = parse(&exchange(live.port, wire(&spec, &host)).await, &host);
     assert_eq!(got.status, 500);
-    assert_eq!(got.body, r#"{"error":"handler exploded"}"#);
+    assert_eq!(
+        got.body,
+        r#"{"error":{"code":"internal","message":"handler exploded"}}"#
+    );
     assert_eq!(
         got.headers.get("content-type").map(String::as_str),
         Some("application/json")
