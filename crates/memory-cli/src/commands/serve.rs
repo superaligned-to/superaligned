@@ -14,6 +14,7 @@ pub struct ServeOpts {
     pub env: Option<Env>,
     pub serve_lock: Option<std::path::PathBuf>,
     pub embedded_home: Option<String>,
+    pub config_path: Option<String>,
 }
 
 fn warn_line(msg: &str, fields: Vec<(&str, JsonValue)>) -> String {
@@ -55,7 +56,14 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
         },
         None => None,
     };
+    let backups = opts
+        .config_path
+        .clone()
+        .and_then(|p| crate::commands::backup::schedule::spawn(cfg.clone(), p));
     let res = serve_booted(&cfg, opts).await;
+    if let Some(t) = backups {
+        t.abort();
+    }
     if let Some(r) = pg
         && let Err(e) = r.stop_if_started().await
     {

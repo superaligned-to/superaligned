@@ -17,6 +17,7 @@ use memory_service::recall_journal::{RecallSweepPolicy, sweep_recall_journals};
 use memory_service::rule_proposals::{RuleProposalRetention, sweep_rule_proposals};
 use memory_service::settings::{StoreEntries, read_store_async};
 use memory_service::telegram::{TelegramConfig, is_telegram_configured};
+use memory_store::backup::{BackupSink, SharedSink};
 
 use crate::boot::Edition;
 use crate::log;
@@ -27,7 +28,12 @@ fn now_ms() -> f64 {
         .map_or(0.0, |d| d.as_millis() as f64)
 }
 
-pub async fn sweep_all(entries: &StoreEntries, namespaces: Vec<String>, at: f64) {
+pub async fn sweep_all(
+    entries: &StoreEntries,
+    namespaces: Vec<String>,
+    at: f64,
+    sink: Option<&dyn BackupSink>,
+) {
     let e = Eff(entries);
     let dir = Path::new(e.str("dataDir").unwrap_or_default());
     let retention = e.num("journalRetentionDays");
@@ -46,6 +52,7 @@ pub async fn sweep_all(entries: &StoreEntries, namespaces: Vec<String>, at: f64)
         max_age.max(0.0) as u32,
         at,
         audit,
+        sink,
     )
     .await;
     let _ = sweep_recall_journals(
@@ -161,19 +168,62 @@ async fn evaluate(e: &Eff<'_>, tg: &TelegramConfig, namespace: &str, at: f64) {
     }
 }
 
-pub async fn pass<E: Edition>(cfg: &Config, edition: &E) {
+/// `scheduled`: a backup scheduler runs beside this server, so a missing
+/// backup is news. Without one (container mode) nobody would produce it.
+pub async fn pass<E: Edition>(cfg: &Config, edition: &E, scheduled: bool) {
     let at = now_ms();
     let Ok(store) = read_store_async(&cfg.data_dir).await else {
         return;
     };
     let entries = edition.resolve_settings(cfg, &store);
-    sweep_all(&entries, edition.swept_namespaces(&entries), at).await;
+    let sink = match memory_service::backup::open_sink(cfg) {
+        Ok(s) => {
+            sweep_all(
+                &entries,
+                edition.swept_namespaces(&entries),
+                at,
+                s.as_deref(),
+            )
+            .await;
+            s
+        }
+        Err(e) => {
+            log::warn(
+                "journal sweep skipped: the backup sink is unusable",
+                &[("error", JsonValue::String(e))],
+            );
+            None
+        }
+    };
     let e = Eff(&entries);
     let tg = telegram_of(&e, &cfg.data_dir);
     if !is_telegram_configured(&tg) {
         return;
     }
+    if scheduled && let Some(sink) = &sink {
+        backup_alarm(&e, &tg, sink, at).await;
+    }
     for namespace in edition.namespaces(&entries) {
         evaluate(&e, &tg, &namespace, at).await;
+    }
+}
+
+async fn backup_alarm(e: &Eff<'_>, tg: &TelegramConfig, sink: &SharedSink, at: f64) {
+    let last = memory_service::backup::last_backup_ms(sink, at).await;
+    if !memory_service::backup::stale(last, at) {
+        return;
+    }
+    let Some(iso) = memory_core::iso_instant(at) else {
+        return;
+    };
+    let alarm = memory_service::backup::stale_alarm(&iso, last, at);
+    let Ok(http) = memory_service::llm::openai::http_client() else {
+        return;
+    };
+    if !deliver_alarm(&http, tg, &alarm, e.num("alarmCooldownHours")).await {
+        log::warn(
+            "alarm delivery failed",
+            &[("kind", JsonValue::String(alarm.kind.clone()))],
+        );
     }
 }

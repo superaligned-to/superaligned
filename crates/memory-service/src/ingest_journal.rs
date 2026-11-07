@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use memory_core::content_hash::compute_hash;
 use memory_core::js_json::JsonValue;
 use memory_store::atomic::atomic_write_file;
+use memory_store::backup::BackupSink;
 use memory_store::ledger::{
     append_line, one_per_file as one_per_file_lock, read_dropped_count, read_jsonl,
     read_jsonl_tail, read_jsonl_window,
@@ -641,6 +642,18 @@ pub struct SweepOutcome {
 /// keeping it would make it the one thing in the file that never expires.
 #[must_use]
 pub fn sweep_body(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) -> (String, i64, i64) {
+    let (body, stripped, removed, _) = sweep_body_archived(raw, text_cutoff_ms, drop_cutoff_ms);
+    (body, stripped, removed)
+}
+
+/// [`sweep_body`] plus the original lines it strips or drops, verbatim.
+#[must_use]
+pub fn sweep_body_archived(
+    raw: &str,
+    text_cutoff_ms: f64,
+    drop_cutoff_ms: f64,
+) -> (String, i64, i64, Vec<String>) {
+    let mut archived: Vec<String> = Vec::new();
     let mut kept: Vec<String> = Vec::new();
     let mut stripped = 0i64;
     let mut removed = 0i64;
@@ -650,6 +663,7 @@ pub fn sweep_body(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) -> (Strin
             continue;
         }
         let Ok(entry) = JsonValue::from_json_str(trimmed) else {
+            archived.push(trimmed.to_owned());
             removed += 1;
             continue;
         };
@@ -658,10 +672,12 @@ pub fn sweep_body(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) -> (Strin
             .and_then(JsonValue::as_str)
             .and_then(memory_core::temporal::parse_instant);
         let Some(at) = at else {
+            archived.push(trimmed.to_owned());
             removed += 1;
             continue;
         };
         if at < drop_cutoff_ms {
+            archived.push(trimmed.to_owned());
             removed += 1;
             continue;
         }
@@ -700,6 +716,7 @@ pub fn sweep_body(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) -> (Strin
                 rebuilt.push((key.clone(), value.clone()));
             }
             kept.push(JsonValue::Object(rebuilt).to_json_string());
+            archived.push(trimmed.to_owned());
             stripped += 1;
             continue;
         }
@@ -710,7 +727,7 @@ pub fn sweep_body(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) -> (Strin
     } else {
         format!("{}\n", kept.join("\n"))
     };
-    (body, stripped, removed)
+    (body, stripped, removed, archived)
 }
 
 /// What landed while the sweep was deciding. Appends only ever grow the
@@ -721,6 +738,17 @@ pub fn appended_tail(before: &str, after: &str) -> Option<String> {
     after.strip_prefix(before).map(str::to_owned)
 }
 
+/// `journal/<ns>/ingest/<id>-<n>.jsonl`, unique per sweep.
+#[must_use]
+pub fn archive_key(namespace: &str, now_ms: f64) -> String {
+    format!(
+        "journal/{}/ingest/{}-{}.jsonl",
+        memory_core::namespaces::encode_namespace(namespace),
+        crate::backup::id_of(now_ms),
+        &uuid::Uuid::new_v4().simple().to_string()[..8]
+    )
+}
+
 /// The sweep's read-modify-write for one namespace.
 pub async fn sweep_namespace(
     data_dir: &Path,
@@ -728,8 +756,48 @@ pub async fn sweep_namespace(
     text_cutoff_ms: f64,
     drop_cutoff_ms: f64,
 ) -> Option<SweepOutcome> {
+    sweep_namespace_into(
+        data_dir,
+        namespace,
+        text_cutoff_ms,
+        drop_cutoff_ms,
+        None,
+        0.0,
+    )
+    .await
+}
+
+/// [`sweep_namespace`] that first archives what it strips or drops into
+/// `sink`; when that write fails the journal is left as it was.
+pub async fn sweep_namespace_into(
+    data_dir: &Path,
+    namespace: &str,
+    text_cutoff_ms: f64,
+    drop_cutoff_ms: f64,
+    sink: Option<&dyn BackupSink>,
+    now_ms: f64,
+) -> Option<SweepOutcome> {
     let target = journal_path_for(data_dir, namespace);
     let namespace_owned = namespace.to_owned();
+    let mut archived_lines: Option<std::collections::HashSet<String>> = None;
+    if let Some(sink) = sink {
+        let before = memory_store::registry::read_state_file(&target)
+            .await
+            .unwrap_or_default();
+        let (_, _, _, archived) = sweep_body_archived(&before, text_cutoff_ms, drop_cutoff_ms);
+        if !archived.is_empty() {
+            let key = archive_key(&namespace_owned, now_ms);
+            let lines = format!("{}\n", archived.join("\n"));
+            if let Err(e) = sink.put(&key, lines.as_bytes()).await {
+                eprintln!(
+                    "memory: journal archive to {} failed, nothing stripped: {e}",
+                    sink.describe()
+                );
+                return None;
+            }
+        }
+        archived_lines = Some(archived.into_iter().collect());
+    }
     one_per_file_lock(&target, || async {
         let Ok(before) = memory_store::registry::read_state_file(&target).await else {
             return Some(SweepOutcome {
@@ -738,7 +806,13 @@ pub async fn sweep_namespace(
                 removed: 0,
             });
         };
-        let (body, stripped, removed) = sweep_body(&before, text_cutoff_ms, drop_cutoff_ms);
+        let (body, stripped, removed, archived) =
+            sweep_body_archived(&before, text_cutoff_ms, drop_cutoff_ms);
+        if let Some(done) = &archived_lines
+            && archived.iter().any(|l| !done.contains(l))
+        {
+            return None;
+        }
         let Ok(after) = memory_store::registry::read_state_file(&target).await else {
             return None;
         };
@@ -767,13 +841,21 @@ pub async fn sweep_journals(
     journal_max_age_days: u32,
     now_ms: f64,
     audit_retention_days: Option<u32>,
+    sink: Option<&dyn BackupSink>,
 ) -> Vec<SweepOutcome> {
     let text_cutoff_ms = now_ms - f64::from(journal_retention_days) * DAY_MS;
     let drop_cutoff_ms = now_ms - f64::from(journal_max_age_days) * DAY_MS;
     let mut swept = Vec::new();
     for namespace in namespaces {
-        if let Some(outcome) =
-            sweep_namespace(data_dir, namespace, text_cutoff_ms, drop_cutoff_ms).await
+        if let Some(outcome) = sweep_namespace_into(
+            data_dir,
+            namespace,
+            text_cutoff_ms,
+            drop_cutoff_ms,
+            sink,
+            now_ms,
+        )
+        .await
         {
             swept.push(outcome);
         }
@@ -943,9 +1025,17 @@ mod tests {
         assert!(select_journal_entries(&entries, &filter).is_empty());
     }
 
-    #[tokio::test]
-    async fn the_sweep_strips_text_then_lines() {
-        let dir = namespace_dir("memory-sweep-");
+    fn sweep_fixture(
+        prefix: &str,
+    ) -> (
+        std::path::PathBuf,
+        std::path::PathBuf,
+        f64,
+        f64,
+        String,
+        String,
+    ) {
+        let dir = namespace_dir(prefix);
         let now_ms = memory_core::temporal::parse_instant("2026-06-01T00:00:00.000Z")
             .unwrap_or_else(|| panic!("now"));
         let day = 86_400_000.0;
@@ -973,6 +1063,12 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap_or(&dir))
             .unwrap_or_else(|error| panic!("{error}"));
         std::fs::write(&file, &body).unwrap_or_else(|error| panic!("{error}"));
+        (dir, file, now_ms, day, recent_at, body)
+    }
+
+    #[tokio::test]
+    async fn the_sweep_strips_text_then_lines() {
+        let (dir, file, now_ms, day, recent_at, _) = sweep_fixture("memory-sweep-");
         let outcome = sweep_namespace(&dir, "main", now_ms - 14.0 * day, now_ms - 90.0 * day)
             .await
             .unwrap_or_else(|| panic!("the sweep ran"));
@@ -990,5 +1086,87 @@ mod tests {
             1,
             "only the recent line keeps its text: {after}"
         );
+    }
+
+    struct Refusing;
+
+    impl BackupSink for Refusing {
+        fn put<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a [u8],
+        ) -> memory_store::backup::BoxFut<'a, Result<(), StoreError>> {
+            Box::pin(async { Err(StoreError::message("sink down")) })
+        }
+        fn get<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> memory_store::backup::BoxFut<'a, Result<Option<Vec<u8>>, StoreError>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn list<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> memory_store::backup::BoxFut<'a, Result<Vec<String>, StoreError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn dirs<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> memory_store::backup::BoxFut<'a, Result<Vec<String>, StoreError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn delete<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> memory_store::backup::BoxFut<'a, Result<(), StoreError>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn describe(&self) -> String {
+            "refusing".to_owned()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failing_archive_strips_nothing() {
+        let (dir, file, now_ms, day, _, body) = sweep_fixture("memory-sweep-refused-");
+        let outcome = sweep_namespace_into(
+            &dir,
+            "main",
+            now_ms - 14.0 * day,
+            now_ms - 90.0 * day,
+            Some(&Refusing),
+            now_ms,
+        )
+        .await;
+        assert!(outcome.is_none());
+        assert_eq!(std::fs::read_to_string(&file).ok(), Some(body));
+    }
+
+    #[tokio::test]
+    async fn the_archive_holds_what_the_sweep_strips_and_drops() {
+        let (dir, file, now_ms, day, recent_at, body) = sweep_fixture("memory-sweep-archived-");
+        let archive = namespace_dir("memory-sweep-archive-");
+        let sink = memory_store::backup::FsSink::new(&archive);
+        let outcome = sweep_namespace_into(
+            &dir,
+            "main",
+            now_ms - 14.0 * day,
+            now_ms - 90.0 * day,
+            Some(&sink),
+            now_ms,
+        )
+        .await
+        .unwrap_or_else(|| panic!("the sweep ran"));
+        assert_eq!((outcome.stripped, outcome.removed), (1, 2));
+        let keys = sink.list("journal/main/ingest/").await.unwrap_or_default();
+        assert_eq!(keys.len(), 1, "{keys:?}");
+        let got = sink.get(&keys[0]).await.ok().flatten().unwrap_or_default();
+        let got = String::from_utf8(got).unwrap_or_default();
+        let swept: Vec<&str> = body.lines().filter(|l| !l.contains(&recent_at)).collect();
+        assert_eq!(got.lines().collect::<Vec<_>>(), swept);
+        assert!(got.contains("ancient") && got.contains("\"text\":\"kept\""));
+        let after = std::fs::read_to_string(&file).unwrap_or_default();
+        assert_eq!(after.matches("\"text\"").count(), 1);
     }
 }

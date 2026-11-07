@@ -29,12 +29,13 @@ use memory_store::registry::{read_state, with_state_lock, write_state_file};
 
 use crate::log_scrub::scrub_text;
 
-pub const ALARM_KINDS: [&str; 5] = [
+pub const ALARM_KINDS: [&str; 6] = [
     "arrivals_stopped",
     "rejection_mix",
     "zero_yield",
     "stage_error",
     "correction_burst",
+    "backup_stale",
 ];
 
 pub const ALARM_METRICS: [&str; 7] = [
@@ -142,7 +143,7 @@ mod pairs {
 }
 
 impl Alarm {
-    fn new(kind: &str, at: &str) -> Self {
+    pub(crate) fn new(kind: &str, at: &str) -> Self {
         Self {
             kind: kind.to_owned(),
             at: at.to_owned(),
@@ -182,7 +183,7 @@ pub fn is_telegram_configured(config: &TelegramConfig) -> bool {
             .is_some_and(|chat| !chat.is_empty())
 }
 
-const TITLES: [(&str, &str); 5] = [
+const TITLES: [(&str, &str); 6] = [
     (
         "arrivals_stopped",
         "ingest stopped - no observations in the window",
@@ -194,6 +195,7 @@ const TITLES: [(&str, &str); 5] = [
         "correction_burst",
         "correction bursts - applications paused",
     ),
+    ("backup_stale", "no backup in the last 36 hours"),
 ];
 
 const DEFAULT_API_BASE: &str = "https://api.telegram.org";

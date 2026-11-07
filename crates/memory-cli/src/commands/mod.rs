@@ -1,3 +1,4 @@
+pub mod backup;
 pub mod container;
 pub mod doctor;
 pub mod embedding_catalog;

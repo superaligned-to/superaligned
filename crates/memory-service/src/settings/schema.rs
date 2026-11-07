@@ -214,7 +214,7 @@ mod tests {
         assert_eq!(editable_keys().len(), 41);
         assert_eq!(SECRET_KEYS.len(), 6);
         assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
-        assert_eq!(READ_ONLY_KEYS.len(), 28);
+        assert_eq!(READ_ONLY_KEYS.len(), 35);
         assert_eq!(editable_keys()[0], "namespaces");
         assert_eq!(editable_keys()[30], "embeddingApiKey");
         assert_eq!(editable_keys()[31], "decisionApiKey");

@@ -262,6 +262,7 @@ pub async fn boot_with<E: Edition>(
     log::reset_problems();
     let env = opts.env.clone().unwrap_or_else(process_env);
     edition.admit_exposure(&cfg, opts.container, &env)?;
+    memory_service::backup::open_sink(&cfg).map_err(BootError)?;
     opts.env = Some(env);
     let edition = Arc::new(edition);
     memory_service::tls::install_crypto_provider();
@@ -501,6 +502,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
         tasks.push(spawn_observability(
             cfg.clone(),
             Arc::clone(&edition),
+            !opts.container,
             rx.clone(),
         ));
         tasks.push(spawn_idle_flush(Arc::clone(&svc), rx));
@@ -529,6 +531,7 @@ fn dir_of(cfg: &Config) -> PathBuf {
 fn spawn_observability<E: Edition>(
     cfg: Config,
     edition: Arc<E>,
+    scheduled: bool,
     mut rx: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -536,13 +539,13 @@ fn spawn_observability<E: Edition>(
         if minutes == 0 {
             return;
         }
-        boot_observe::pass(&cfg, &*edition).await;
+        boot_observe::pass(&cfg, &*edition, scheduled).await;
         let mut tick = tokio::time::interval(Duration::from_secs(minutes * 60));
         tick.tick().await;
         loop {
             tokio::select! {
                 () = stopped(&mut rx) => return,
-                _ = tick.tick() => boot_observe::pass(&cfg, &*edition).await,
+                _ = tick.tick() => boot_observe::pass(&cfg, &*edition, scheduled).await,
             }
         }
     })

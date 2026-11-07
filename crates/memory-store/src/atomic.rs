@@ -34,6 +34,11 @@ pub fn temporary_sibling(target: &Path) -> PathBuf {
 
 /// Writes `body` to `target` atomically, creating parent directories.
 pub async fn atomic_write_file(target: &Path, body: &str) -> Result<(), StoreError> {
+    atomic_write_bytes(target, body.as_bytes()).await
+}
+
+/// [`atomic_write_file`] for bytes that need not be UTF-8.
+pub async fn atomic_write_bytes(target: &Path, body: &[u8]) -> Result<(), StoreError> {
     let parent = target
         .parent()
         .ok_or_else(|| StoreError::message("a write target needs a parent directory"))?;
@@ -53,7 +58,7 @@ pub async fn atomic_write_file(target: &Path, body: &str) -> Result<(), StoreErr
 /// Creates the temp file fresh (Node's `writeFile` truncates; `create_new`
 /// additionally makes a colliding UUID impossible by construction, which can
 /// only happen on a UUID collision).
-async fn write_temporary(temporary: &Path, body: &str) -> Result<(), StoreError> {
+async fn write_temporary(temporary: &Path, body: &[u8]) -> Result<(), StoreError> {
     let mut options = tokio::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -61,7 +66,7 @@ async fn write_temporary(temporary: &Path, body: &str) -> Result<(), StoreError>
         options.mode(0o600);
     }
     let mut file = options.open(temporary).await?;
-    file.write_all(body.as_bytes()).await?;
+    file.write_all(body).await?;
     file.flush().await?;
     Ok(())
 }

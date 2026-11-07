@@ -87,6 +87,19 @@ pub async fn run_container(sys: &Sys) -> CommandResult {
     }
 }
 
+/// A container runs no backup scheduler and its default backup directory
+/// would sit on whatever the container happens to mount, so a configured
+/// sink needs an explicit `backupDir`.
+pub fn backup_check(cfg: &memory_service::config::Config) -> Result<(), String> {
+    if cfg.backup_driver != memory_service::config::BackupDriver::None && cfg.backup_dir.is_none() {
+        return Err(format!(
+            "backupDriver \"{}\" in a container needs an explicit backupDir; containers run no backup scheduler, so run `memory backup now` from your own scheduler",
+            cfg.backup_driver.as_str()
+        ));
+    }
+    Ok(())
+}
+
 async fn container(env: &Env, home: &str) -> Result<CommandResult, String> {
     let data_dir = trimmed(env, "MEMORY_DATA_DIR").unwrap_or_else(|| DATA_DIR.to_owned());
     let postgres = env_value(env, "MEMORY_STORAGE_DRIVER").as_deref() == Some("postgres");
@@ -115,6 +128,7 @@ async fn container(env: &Env, home: &str) -> Result<CommandResult, String> {
     if let Some(file) = created {
         println!("wrote {file} from the environment; edit it on the volume to change it");
     }
+    backup_check(&cfg)?;
     Ok(run_serve(
         &cfg,
         &ServeOpts {
@@ -122,6 +136,7 @@ async fn container(env: &Env, home: &str) -> Result<CommandResult, String> {
             env: Some(env.clone()),
             serve_lock: None,
             embedded_home: None,
+            config_path: None,
         },
     )
     .await)
@@ -130,6 +145,28 @@ async fn container(env: &Env, home: &str) -> Result<CommandResult, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cfg_of(raw: &str) -> memory_service::config::Config {
+        let v = JsonValue::from_json_str(raw).unwrap_or(JsonValue::Null);
+        parse_config(&v, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn a_container_sink_needs_an_explicit_backup_dir() {
+        assert!(backup_check(&cfg_of(r#"{"dataDir":"/data"}"#)).is_ok());
+        let e = backup_check(&cfg_of(
+            r#"{"dataDir":"/data","backupDriver":"filesystem"}"#,
+        ))
+        .err()
+        .unwrap_or_default();
+        assert!(e.contains("needs an explicit backupDir"), "{e}");
+        assert!(
+            backup_check(&cfg_of(
+                r#"{"dataDir":"/data","backupDriver":"filesystem","backupDir":"/backups"}"#
+            ))
+            .is_ok()
+        );
+    }
     use memory_service::env_compat::env_of;
 
     #[test]

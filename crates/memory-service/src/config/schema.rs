@@ -171,8 +171,9 @@ const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const LLM_PROVIDERS: [&str; 4] = ["codex", "openai", "claude", "opencode"];
 const DECISION_PROVIDERS: [&str; 4] = ["none", "jev", "openai", "chat"];
 const LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
+const BACKUP_DRIVERS: [&str; 3] = ["none", "filesystem", "s3"];
 
-pub(crate) const FIELDS: [Field; 72] = [
+pub(crate) const FIELDS: [Field; 79] = [
     Field {
         key: "dataDir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -708,6 +709,61 @@ pub(crate) const FIELDS: [Field; 72] = [
         default: Default::Str("info"),
         validator: Validator::Enum(&LOG_LEVELS),
     },
+    Field {
+        key: "backupDriver",
+        mutability: Mutability::ReadOnly { registry: 28 },
+        scope: Scope::Config,
+        default: Default::Str("none"),
+        validator: Validator::Enum(&BACKUP_DRIVERS),
+    },
+    Field {
+        key: "backupDir",
+        mutability: Mutability::ReadOnly { registry: 29 },
+        scope: Scope::Config,
+        default: Default::None,
+        validator: Validator::Str {
+            min1: true,
+            transform: Transform::ExpandTilde,
+        },
+    },
+    Field {
+        key: "backupTimeOfDay",
+        mutability: Mutability::ReadOnly { registry: 30 },
+        scope: Scope::Config,
+        default: Default::Str("03:30"),
+        validator: Validator::Str {
+            min1: true,
+            transform: Transform::Keep,
+        },
+    },
+    Field {
+        key: "backupKeepDaily",
+        mutability: Mutability::ReadOnly { registry: 31 },
+        scope: Scope::Config,
+        default: Default::Int(7),
+        validator: Validator::Intish { min: 1, max: 365 },
+    },
+    Field {
+        key: "backupKeepWeekly",
+        mutability: Mutability::ReadOnly { registry: 32 },
+        scope: Scope::Config,
+        default: Default::Int(4),
+        validator: Validator::Intish { min: 0, max: 520 },
+    },
+    Field {
+        key: "backupPgDump",
+        mutability: Mutability::ReadOnly { registry: 33 },
+        scope: Scope::Config,
+        default: Default::Bool(false),
+        validator: Validator::Boolish,
+    },
+    Field {
+        key: "backupJournalArchiveDays",
+        mutability: Mutability::ReadOnly { registry: 34 },
+        scope: Scope::Config,
+        default: Default::Int(365),
+        validator: Validator::Intish { min: 1, max: 36500 },
+    },
     // The settings store's own keys: they never appear in the config file,
     // and their defaults are computed at runtime rather than read from here.
     Field {
@@ -1028,10 +1084,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(READ_ONLY_KEYS.len(), 28);
+        assert_eq!(READ_ONLY_KEYS.len(), 35);
         assert_eq!(SECRET_KEYS.len(), 6);
         assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
         assert_eq!(editable_keys().len(), 41);
-        assert_eq!(config_keys().len(), 62);
+        assert_eq!(config_keys().len(), 69);
     }
 }

@@ -73,6 +73,7 @@ enum_field!(
     Chat => "chat",
 );
 enum_field!(LogLevel, Debug => "debug", Info => "info", Warn => "warn", Error => "error");
+enum_field!(BackupDriver, None => "none", Filesystem => "filesystem", S3 => "s3");
 
 /// The parsed configuration: every key, defaulted or absent, as Node's
 /// `parseConfig` returns it.
@@ -140,6 +141,13 @@ pub struct Config {
     pub telegram_chat_id: Option<String>,
     pub telegram_thread_id: Option<u32>,
     pub log_level: LogLevel,
+    pub backup_driver: BackupDriver,
+    pub backup_dir: Option<String>,
+    pub backup_time_of_day: String,
+    pub backup_keep_daily: u32,
+    pub backup_keep_weekly: u32,
+    pub backup_pg_dump: bool,
+    pub backup_journal_archive_days: u32,
 }
 
 fn field<'a>(object: &'a [(String, JsonValue)], key: &str) -> &'a JsonValue {
@@ -291,6 +299,14 @@ impl Config {
             telegram_chat_id: optional_string_of(object, "telegramChatId"),
             telegram_thread_id: optional_number_of(object, "telegramThreadId"),
             log_level: LogLevel::parse(enum_of("logLevel")).unwrap_or(LogLevel::Info),
+            backup_driver: BackupDriver::parse(enum_of("backupDriver"))
+                .unwrap_or(BackupDriver::None),
+            backup_dir: optional_string_of(object, "backupDir"),
+            backup_time_of_day: string_of(object, "backupTimeOfDay"),
+            backup_keep_daily: number_of(object, "backupKeepDaily"),
+            backup_keep_weekly: number_of(object, "backupKeepWeekly"),
+            backup_pg_dump: bool_of(object, "backupPgDump"),
+            backup_journal_archive_days: number_of(object, "backupJournalArchiveDays"),
         }
     }
 }
@@ -486,6 +502,14 @@ pub fn home_config_path(home: &str) -> String {
     join_path(home, ".memory/memory.json")
 }
 
+fn valid_time_of_day(text: &str) -> bool {
+    let Some((h, m)) = text.split_once(':') else {
+        return false;
+    };
+    let ok = |v: &str, max: u32| v.len() == 2 && v.parse::<u32>().is_ok_and(|n| n <= max);
+    ok(h, 23) && ok(m, 59)
+}
+
 fn default_from_home(home: &str, file: &str) -> String {
     join_path(home, &format!(".memory/{file}"))
 }
@@ -659,6 +683,20 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
     }
 
     let config = Config::from_object(&validated);
+    if let Some(dir) = &config.backup_dir
+        && Path::new(dir).starts_with(&config.data_dir)
+    {
+        return Err(ConfigError::message(format!(
+            "backupDir ({dir}) must be outside dataDir ({}): a backup inside the store would back itself up",
+            config.data_dir
+        )));
+    }
+    if !valid_time_of_day(&config.backup_time_of_day) {
+        return Err(ConfigError::message(format!(
+            "backupTimeOfDay must be HH:MM, got {:?}",
+            config.backup_time_of_day
+        )));
+    }
     if config.storage_driver == StorageDriver::Postgres && config.database_url.is_none() {
         return Err(ConfigError::message(
             "databaseUrl is required for postgres storage",
@@ -911,7 +949,38 @@ impl Config {
             "logLevel",
             JsonValue::String(self.log_level.as_str().to_owned()),
         );
+        put(
+            "backupDriver",
+            JsonValue::String(self.backup_driver.as_str().to_owned()),
+        );
+        put_optional(&mut put, "backupDir", self.backup_dir.as_deref());
+        put(
+            "backupTimeOfDay",
+            JsonValue::String(self.backup_time_of_day.clone()),
+        );
+        put(
+            "backupKeepDaily",
+            JsonValue::Number(f64::from(self.backup_keep_daily)),
+        );
+        put(
+            "backupKeepWeekly",
+            JsonValue::Number(f64::from(self.backup_keep_weekly)),
+        );
+        put("backupPgDump", JsonValue::Bool(self.backup_pg_dump));
+        put(
+            "backupJournalArchiveDays",
+            JsonValue::Number(f64::from(self.backup_journal_archive_days)),
+        );
         JsonValue::Object(object)
+    }
+
+    /// `backupDir`, or `backups` beside the data directory.
+    #[must_use]
+    pub fn backup_root(&self) -> String {
+        match &self.backup_dir {
+            Some(dir) => dir.clone(),
+            None => crate::backup::default_root(&self.data_dir),
+        }
     }
 
     /// One key of [`Config::to_json_value`]; the settings store's keyed view.
@@ -961,17 +1030,31 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_is_sixty_two_fields_and_keys() {
-        assert_eq!(config_fields().count(), 62);
-        assert_eq!(config_key_count(), 62);
-        assert_eq!(schema_shape().len(), 62);
+    fn backups_are_off_by_default_and_never_inside_the_store() {
+        let cfg = parse(r#"{"dataDir":"/srv/m/data"}"#).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.backup_driver, super::BackupDriver::None);
+        assert_eq!(cfg.backup_root(), "/srv/m/backups");
+        assert!(
+            error_of(r#"{"dataDir":"/srv/m/data","backupDir":"/srv/m/data/b"}"#)
+                .contains("backupDir (/srv/m/data/b) must be outside dataDir")
+        );
+        assert!(
+            error_of(r#"{"backupTimeOfDay":"25:00"}"#).contains("backupTimeOfDay must be HH:MM")
+        );
+    }
+
+    #[test]
+    fn the_schema_is_sixty_nine_fields_and_keys() {
+        assert_eq!(config_fields().count(), 69);
+        assert_eq!(config_key_count(), 69);
+        assert_eq!(schema_shape().len(), 69);
         let object_arrays: Vec<&str> = schema_shape()
             .iter()
             .filter(|field| field.object_array_properties.is_some())
             .map(|field| field.name)
             .collect();
         assert_eq!(object_arrays, ["namespaces"]);
-        assert_eq!(config_keys().len(), 62);
+        assert_eq!(config_keys().len(), 69);
     }
 
     #[test]

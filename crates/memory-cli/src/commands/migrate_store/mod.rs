@@ -103,7 +103,8 @@ pub async fn open_side(t: &Target, home: &str) -> Result<(Side, Option<Running>)
     }
 }
 
-fn source_of(cfg: &Config) -> Target {
+#[must_use]
+pub fn source_of(cfg: &Config) -> Target {
     Target {
         driver: cfg.storage_driver,
         url: cfg.database_url.clone(),
@@ -111,7 +112,7 @@ fn source_of(cfg: &Config) -> Target {
     }
 }
 
-fn refuse_if_serving(cfg: &Config, home: &str) -> Result<(), String> {
+pub fn refuse_if_serving(cfg: &Config, home: &str, what: &str) -> Result<(), String> {
     let agent = Path::new(&plist_path(home)).exists();
     let none = || None;
     let g = Guard {
@@ -125,7 +126,7 @@ fn refuse_if_serving(cfg: &Config, home: &str) -> Result<(), String> {
     };
     match busy(&g, &RealOps) {
         Some(b) => Err(format!(
-            "migrate-store refused: a memory server is running. {}",
+            "{what} refused: a memory server is running. {}",
             b.message()
         )),
         None => Ok(()),
@@ -173,7 +174,7 @@ pub async fn run_migrate_store(
         Ok(t) => t,
         Err(e) => return CommandResult::fail(vec![e, USAGE.to_owned()]),
     };
-    if let Err(e) = refuse_if_serving(cfg, &sys.home) {
+    if let Err(e) = refuse_if_serving(cfg, &sys.home, "migrate-store") {
         return CommandResult::fail(vec![e]);
     }
     let (src, src_pg) = match open_side(&source_of(cfg), &sys.home).await {

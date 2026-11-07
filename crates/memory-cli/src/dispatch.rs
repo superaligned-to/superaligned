@@ -44,6 +44,8 @@ pub fn usage() -> Vec<String> {
             "  stats rebuild [--namespace <name>]  rebuild the overview counts",
             "  journal                   export raw ingest journal entries as JSONL",
             "  export                    stream memories and ledgers as JSONL",
+            "  backup now|list|verify <id>|restore <id> [--into <config>] [--dry-run]",
+            "                            snapshot the store, list or check snapshots, or restore one",
             "",
             "  --config <path>           config file (default ./memory.json, then ~/.memory/memory.json)",
         ]
@@ -54,7 +56,7 @@ pub fn usage() -> Vec<String> {
 }
 
 const STORE_BOUND: [&str; 4] = ["purge", "journal", "export", "stats"];
-const COMMANDS: [&str; 18] = [
+const COMMANDS: [&str; 19] = [
     "init",
     "container",
     "memories",
@@ -71,6 +73,7 @@ const COMMANDS: [&str; 18] = [
     "journal",
     "export",
     "migrate-store",
+    "backup",
     "doctor",
     "stats",
 ];
@@ -260,6 +263,7 @@ async fn run_bound(
             let opts = serve::ServeOpts {
                 serve_lock: Some(serve_lock_path(&sys.home)),
                 embedded_home: Some(sys.home.clone()),
+                config_path: Some(config_path.to_owned()),
                 ..serve::ServeOpts::default()
             };
             serve::run_serve(cfg, &opts).await
@@ -272,6 +276,7 @@ async fn run_bound(
         "journal" => journal::run_journal(cfg, rest).await,
         "export" => export::run_export(cfg, rest, backend).await,
         "migrate-store" => migrate_store::run_migrate_store(cfg, rest, config_path, sys).await,
+        "backup" => crate::commands::backup::run_backup(cfg, rest, sys).await,
         "stats" => stats::run(cfg, rest, backend).await,
         "doctor" => doctor::run_doctor_cli(cfg, rest, config_path, sys).await,
         _ => {

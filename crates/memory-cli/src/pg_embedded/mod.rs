@@ -171,12 +171,52 @@ impl Running {
         cluster::stop(&self.dist, &self.data).await
     }
 
+    /// `pg_dump -Fc` of the memory database, streamed into `out`.
+    pub async fn dump(&self, out: &Path) -> Result<(), String> {
+        let sock = cluster::pid_socket(&self.data).ok_or_else(|| {
+            format!(
+                "{}: no socket directory in postmaster.pid",
+                self.data.display()
+            )
+        })?;
+        let mut cmd = tokio::process::Command::new(cluster::bin(&self.dist, "pg_dump"));
+        cmd.arg("-h").arg(&sock).args([
+            "-p",
+            &cluster::PORT.to_string(),
+            "-U",
+            cluster::USER,
+            "-d",
+            cluster::DB,
+            "-Fc",
+            "-Z",
+            "6",
+        ]);
+        dump_into(&mut cmd, out).await
+    }
+
     pub async fn stop_if_started(&self) -> Result<(), String> {
         if !self.started {
             return Ok(());
         }
         self.stop().await
     }
+}
+
+/// Runs a `pg_dump` with stdout in a fresh owner-only file: the dump never
+/// exists with a wider mode, not even for a moment.
+pub async fn dump_into(cmd: &mut tokio::process::Command, out: &Path) -> Result<(), String> {
+    let f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(out)
+        .map_err(|e| format!("{}: {e}", out.display()))?;
+    cmd.stdout(std::process::Stdio::from(f));
+    if let Err(e) = cluster::exec(cmd).await {
+        let _ = std::fs::remove_file(out);
+        return Err(e);
+    }
+    Ok(())
 }
 
 pub async fn ensure_running(l: &Layout) -> Result<Running, String> {

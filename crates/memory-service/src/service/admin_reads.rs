@@ -356,6 +356,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             dropped,
         ));
         out.push(("alarms".to_owned(), alarms.to_json()));
+        let sink = crate::backup::sink_of_settings(
+            eff.str("backupDriver"),
+            eff.str("backupDir"),
+            &self.data_dir.to_string_lossy(),
+        );
+        out.push((
+            "backup".to_owned(),
+            crate::backup::health(sink, now_ms).await,
+        ));
         Ok(JsonValue::Object(out))
     }
 

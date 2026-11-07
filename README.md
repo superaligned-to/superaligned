@@ -45,7 +45,15 @@ Open <http://127.0.0.1:8788>.
 MCP-only clients can launch the bridge, which forwards to the running service:
 
 ```json
-{ "mcpServers": { "memory": { "type": "stdio", "command": "/absolute/path/to/memory", "args": ["mcp-bridge"] } } }
+{
+  "mcpServers": {
+    "memory": {
+      "type": "stdio",
+      "command": "/absolute/path/to/memory",
+      "args": ["mcp-bridge"]
+    }
+  }
+}
 ```
 
 The service also accepts MCP JSON-RPC at `http://127.0.0.1:8787/mcp`. Tool schemas are in `crates/memory-server/src/mcp/tools.json`.
@@ -72,6 +80,22 @@ The served routes are listed in `crates/memory-server/src/routes.rs`.
 | `filesystem`                  | Markdown memories and JSONL state under `dataDir`     |
 
 `memory migrate-store --to <driver>` copies and verifies the store before switching. Inference and embedding calls go to the providers you configure; embeddings are optional.
+
+## Backups
+
+Backups are off until `backupDriver` is set.
+
+| Key                        | Default                    | Meaning                                                                    |
+| -------------------------- | -------------------------- | -------------------------------------------------------------------------- |
+| `backupDriver`             | `none`                     | `none`, `filesystem`, or `s3` (EE builds only)                             |
+| `backupDir`                | `backups` beside `dataDir` | Filesystem sink root; must be outside `dataDir`; required in a container   |
+| `backupTimeOfDay`          | `03:30`                    | Local time of the daily snapshot taken by `memory serve`                   |
+| `backupKeepDaily`          | `7`                        | Newest snapshot per local day kept, for this many days                     |
+| `backupKeepWeekly`         | `4`                        | Newest snapshot per ISO week kept, older than the daily ones               |
+| `backupPgDump`             | `false`                    | Also store a `pg_dump`; it holds secrets in plain text                     |
+| `backupJournalArchiveDays` | `365`                      | Days the archived journal text, saved before each retention sweep, is kept |
+
+A snapshot holds the store's namespaces, state and non-secret settings, never credentials, harness homes, logs or audit trails. `memory backup now`, `list`, `verify <id>` and `restore <id> [--into <config>]` work on any driver; a restore keeps the target's endpoints and secrets unless `--keep-endpoints` is passed. A container runs no scheduler, so run `memory backup now` from your own.
 
 ## Project
 

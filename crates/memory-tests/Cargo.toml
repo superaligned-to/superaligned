@@ -76,6 +76,10 @@ name = "contract_migrate_store"
 path = "tests/contract/migrate_store.rs"
 
 [[test]]
+name = "contract_backup"
+path = "tests/contract/backup.rs"
+
+[[test]]
 name = "contract_pg_vectors"
 path = "tests/contract/pg_vectors.rs"
 

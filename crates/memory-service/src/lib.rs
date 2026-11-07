@@ -15,6 +15,7 @@ pub mod activity;
 pub mod admin;
 pub mod agent_settings;
 pub mod alarm;
+pub mod backup;
 pub mod buffer;
 pub mod chunk;
 pub mod config;
