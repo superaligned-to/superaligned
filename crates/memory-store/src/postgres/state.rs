@@ -17,8 +17,16 @@ const READ_TAIL: &str = "select body, total from (
   from (select 0::bigint as sequence, body from documents where key = $1
         union all select sequence, body from stream_entries where key = $1) bodies
 ) tail where acc - octet_length(body) < $2 order by sequence";
-const LIST_KEYS: &str = "select key from documents where starts_with(key, $1)
-  union select key from stream_entries where starts_with(key, $1) order by key";
+// Streams hold millions of rows over a few hundred keys: walk the distinct keys
+// down the (key, sequence) index instead of deduplicating every row.
+const LIST_KEYS: &str = "with recursive streams(key) as (
+  (select key from stream_entries order by key limit 1)
+  union all
+  select (select s.key from stream_entries s where s.key > streams.key order by s.key limit 1)
+  from streams where streams.key is not null
+)
+select key from documents where starts_with(key, $1)
+  union select key from streams where key is not null and starts_with(key, $1) order by key";
 const DELETE_DOCUMENT: &str = "delete from documents where key = $1";
 const DELETE_STREAM: &str = "delete from stream_entries where key = $1";
 const APPEND_STREAM: &str = "insert into stream_entries(key, body) values ($1, $2)";

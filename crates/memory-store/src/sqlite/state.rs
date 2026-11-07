@@ -149,8 +149,14 @@ impl StateStore for SqliteStateStore {
         self.db
             .call(move |conn| {
                 let mut stmt = conn.prepare(
-                    "select key from documents where substr(key, 1, length(?1)) = ?1 \
-                     union select key from stream_entries where substr(key, 1, length(?1)) = ?1 \
+                    "with recursive streams(key) as ( \
+                       select min(key) from stream_entries \
+                       union all \
+                       select (select min(s.key) from stream_entries s where s.key > streams.key) \
+                       from streams where streams.key is not null) \
+                     select key from documents where substr(key, 1, length(?1)) = ?1 \
+                     union select key from streams \
+                       where key is not null and substr(key, 1, length(?1)) = ?1 \
                      order by key",
                 )?;
                 let keys = stmt
