@@ -7,7 +7,7 @@ use memory_core::access::{AccessContext, Capabilities};
 use memory_core::graph::store::GraphStore;
 use memory_core::js_json::JsonValue;
 use memory_core::namespaces::encode_namespace;
-use memory_core::recall::{RecallDeps, RecallRequest, RecallResult, recall, seed_width};
+use memory_core::recall::{RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width};
 use memory_service::config::parse_config;
 use memory_service::embeddings::{
     EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space,
@@ -246,7 +246,7 @@ impl Bench {
         let req = self.recall_in(p);
         let eff = svc.settings().read().await;
         let settings = resolve_agent_settings(&eff, &self.token_id, &req.overrides);
-        let limit = settings.limit as i64;
+        let limit = cap_of(settings.limit as i64);
         let rreq = RecallRequest {
             prompt: p.text.clone(),
             namespace: self.write_namespace.clone(),
@@ -273,7 +273,7 @@ impl Bench {
             &self.write_namespace,
             Some(&self.read_namespaces),
             &p.text,
-            seed_width(limit),
+            seed_width(limit, settings.budget_tokens as i64),
             None,
         )
         .await;

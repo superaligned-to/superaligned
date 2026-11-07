@@ -589,3 +589,142 @@ fn the_graph_store_builds_the_view_a_recall_walks() {
     assert!(view.nodes.contains_key("m1"));
     assert!(view.nodes.contains_key("entity:svc"));
 }
+
+fn priya_corpus() -> MapSource {
+    source_of(&[
+        mem(
+            "rota",
+            "she runs the on-call rota",
+            "team",
+            &[("entityRef", "person:priya".into())],
+        ),
+        mem("lunch", "lunch is at noon", "team", &[]),
+    ])
+}
+
+#[test]
+fn an_entity_named_in_the_prompt_seeds_the_walk_to_its_memories() {
+    let source = priya_corpus();
+    let view = graph_view_for(&source, &["team".to_owned()]);
+    let ask = RecallRequest {
+        trace: true,
+        ..RecallRequest::new("what does Priya handle", "team").with_budget(6000, 1500)
+    };
+
+    let blind = run_full(&source, &ask, None, None, None, None).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!ids(&blind).contains(&"rota".to_owned()));
+
+    let seen = run_full(
+        &source,
+        &ask,
+        Some(&view),
+        Some(&graph_options()),
+        None,
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&seen), ["rota"]);
+    let trace = seen.trace.unwrap_or_else(|| panic!("no trace"));
+    assert!(
+        trace
+            .walk
+            .iter()
+            .any(|h| h.id == "entity:person:priya" && h.hops == 0)
+    );
+    assert!(!trace.dropped.iter().any(|d| d.id.starts_with("entity:")));
+}
+
+#[test]
+fn an_alias_in_the_prompt_seeds_the_entity_it_resolves_to() {
+    let source = priya_corpus();
+    let view = graph_view_for(&source, &["team".to_owned()]);
+    let aliases = crate::entity_alias::build_alias_table(&[crate::entity_alias::AliasEntry {
+        from: "Priyanka Rao".to_owned(),
+        to: "person:priya".to_owned(),
+        verdict: crate::entity_alias::Verdict::Same,
+        at: MAR.to_owned(),
+        reason: None,
+    }]);
+    let ask = RecallRequest::new("what does priyanka rao handle", "team").with_budget(6000, 1500);
+    let seen = run_full(
+        &source,
+        &ask,
+        Some(&view),
+        Some(&graph_options()),
+        None,
+        Some(&aliases),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&seen), ["rota"]);
+}
+
+#[test]
+fn a_short_or_unnamed_entity_never_seeds() {
+    let source = source_of(&[mem(
+        "x",
+        "unrelated words",
+        "team",
+        &[("entityRef", "ui".into())],
+    )]);
+    let view = graph_view_for(&source, &["team".to_owned()]);
+    assert!(entity_seeds(&view, "fix the ui", None).is_empty());
+    assert!(entity_seeds(&view, "nothing named here", None).is_empty());
+}
+
+#[test]
+fn a_winner_packs_with_its_adjacent_turns_in_time_order_and_dated() {
+    let turn = |id: &str, content: &str, created: &str, over: &[(&str, JsonValue)]| {
+        let mut fields = vec![("threadId", "t1".into()), ("created", created.into())];
+        fields.extend(over.iter().cloned());
+        mem(id, content, "team", &fields)
+    };
+    let source = source_of(&[
+        turn(
+            "before",
+            "we met at the harbour cafe",
+            "2026-03-02T10:00:00.000Z",
+            &[],
+        ),
+        turn(
+            "hit",
+            "the staging port is 4000",
+            "2026-03-02T10:01:00.000Z",
+            &[],
+        ),
+        turn(
+            "after",
+            "bring the badge",
+            "2026-03-02T10:02:00.000Z",
+            &[("valid_at", JUN.into())],
+        ),
+        turn(
+            "far",
+            "far away in the thread",
+            "2026-03-02T10:09:00.000Z",
+            &[],
+        ),
+    ]);
+    let view = graph_view_for(&source, &["team".to_owned()]);
+    let ask = RecallRequest::new("staging port", "team")
+        .with_limit(1)
+        .with_budget(6000, 1500);
+    let got = run_full(
+        &source,
+        &ask,
+        Some(&view),
+        Some(&graph_options()),
+        None,
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&got), ["before", "hit", "after"]);
+    assert!(
+        got.context
+            .contains("- [2026-03-02] we met at the harbour cafe")
+    );
+    assert!(
+        got.context
+            .contains("- [2026-03-02] the staging port is 4000")
+    );
+    assert!(got.context.contains("- [2026-06-01] bring the badge"));
+}

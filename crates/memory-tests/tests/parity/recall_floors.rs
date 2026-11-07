@@ -187,7 +187,7 @@ fn run_query(
     };
     let request = RecallRequest {
         as_of_ms: Some(deps.now_ms),
-        limit: K as i64,
+        limit: Some(K as i64),
         budget_chars: BUDGET_CHARS,
         budget_tokens: BUDGET_TOKENS,
         ..RecallRequest::new(query, NAMESPACE)

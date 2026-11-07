@@ -24,11 +24,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::entity_alias::AliasTable;
+use crate::entity_alias::{AliasTable, normalize_entity};
 use crate::entity_recall::build_entity_section;
 use crate::graph::traverse::{
     GraphView, TraversalHit, TraversalOptions, TraversalTelemetry, empty_telemetry, traverse,
 };
+use crate::graph::types::{ENTITY_PREFIX, EdgeKind, NodeKind, is_entity_node};
 use crate::js_json::JsonValue;
 use crate::js_text::{js_length, js_to_lowercase, split_on_non_word};
 use crate::recall_bind::{BindInput, BindVerdict, analyse_bind};
@@ -38,7 +39,7 @@ use crate::recall_budget::{
 use crate::recall_sections::SectionId;
 use crate::search::port::{SearchBackend, SearchHit, SearchOutcome, SearchQuery};
 use crate::source::MemorySource;
-use crate::temporal::{is_current, is_derived, parse_instant};
+use crate::temporal::{is_current, is_derived, iso_instant, parse_instant};
 use crate::types::MemoryFile;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,10 +58,26 @@ pub fn gated(prompt: &str) -> bool {
 
 const ARTIFACT_PREFIXES: [&str; 2] = ["artifacts/", "work/"];
 
-/// How wide the search runs for a given result cap.
+/// How many candidates a budget-filled recall draws: the search width and the
+/// MMR depth when no result cap is set.
 #[must_use]
-pub fn seed_width(limit: i64) -> i64 {
-    (limit * 3).max(limit)
+pub fn budget_width(budget_tokens: i64) -> i64 {
+    (budget_tokens / 16).clamp(30, 300)
+}
+
+/// How wide the search runs: three per result under a cap, else by budget.
+#[must_use]
+pub fn seed_width(limit: Option<i64>, budget_tokens: i64) -> i64 {
+    match limit {
+        Some(n) => (n * 3).max(n),
+        None => budget_width(budget_tokens),
+    }
+}
+
+/// A result-cap setting as a cap: zero or less means none.
+#[must_use]
+pub fn cap_of(limit: i64) -> Option<i64> {
+    (limit > 0).then_some(limit)
 }
 
 /// Traversal knobs, minus the instant, which every recall supplies itself.
@@ -76,7 +93,8 @@ pub struct RecallRequest {
     pub namespaces: Option<Vec<String>>,
     /// the instant the run is pinned to; the caller's `now` when absent.
     pub as_of_ms: Option<f64>,
-    pub limit: i64,
+    /// A cap on packed memories. Absent, the token budget alone decides.
+    pub limit: Option<i64>,
     pub budget_chars: i64,
     pub budget_tokens: i64,
     /// Collect the per-stage record. Costs an object per candidate, so it is
@@ -106,7 +124,7 @@ impl RecallRequest {
             namespace: namespace.into(),
             namespaces: None,
             as_of_ms: None,
-            limit: 10,
+            limit: None,
             budget_chars: 4000,
             budget_tokens: 1000,
             trace: false,
@@ -125,7 +143,7 @@ impl RecallRequest {
 
     #[must_use]
     pub fn with_limit(mut self, limit: i64) -> Self {
-        self.limit = limit;
+        self.limit = Some(limit);
         self
     }
 }
@@ -244,11 +262,25 @@ pub fn seed_stage(
     deps: &mut RecallDeps<'_>,
     request: &RecallRequest,
 ) -> Result<SeedOutcome, RecallError> {
+    seed_stage_width(
+        deps,
+        request,
+        seed_width(request.limit, request.budget_tokens),
+    )
+}
+
+/// The seed stage at an explicit search width, for a sweep that searches once
+/// for its widest combination.
+pub fn seed_stage_width(
+    deps: &mut RecallDeps<'_>,
+    request: &RecallRequest,
+    width: i64,
+) -> Result<SeedOutcome, RecallError> {
     let outcome = deps.search.search(&SearchQuery {
         text: request.prompt.clone(),
         namespace: request.namespace.clone(),
         namespaces: request.namespaces.clone(),
-        limit: seed_width(request.limit),
+        limit: width,
     });
     match outcome {
         SearchOutcome::Err { error } => Err(RecallError::new(error)),
@@ -326,42 +358,175 @@ pub fn expand_via_graph(
     out
 }
 
-/// Merges the lexical and vector halves. Vector scores are cosine in `[0,1]`;
-/// lexical are unbounded BM25. Normalising the lexical side keeps one from
-/// swamping the other.
+const RRF_K: f64 = 60.0;
+
+/// Reciprocal rank fusion of the lexical and vector halves, scaled so the top
+/// hit is 1.0. Ranks rather than raw scores: unbounded BM25 and cosine do not
+/// share a scale, and the walk floor, the boost and MMR all expect `[0,1]`.
 #[must_use]
 pub fn merge_hits(lexical: &[SearchHit], vector: &[SearchHit]) -> Vec<SearchHit> {
-    let mut best: BTreeMap<String, f64> = BTreeMap::new();
-    for hit in lexical {
-        let prior = best.get(&hit.id).copied().unwrap_or(0.0);
-        best.insert(hit.id.clone(), prior.max(hit.score));
+    let mut fused: BTreeMap<String, f64> = BTreeMap::new();
+    for list in [lexical, vector] {
+        let mut ranked: Vec<&SearchHit> = list.iter().collect();
+        ranked.sort_by(|a, b| by_score_then_id(a, b));
+        let mut seen: HashSet<&str> = HashSet::new();
+        for hit in ranked {
+            if !seen.insert(hit.id.as_str()) {
+                continue;
+            }
+            *fused.entry(hit.id.clone()).or_insert(0.0) += 1.0 / (RRF_K + seen.len() as f64);
+        }
     }
-    let max_lexical = {
-        let max = lexical
-            .iter()
-            .map(|hit| hit.score)
-            .fold(f64::NEG_INFINITY, f64::max)
-            .max(0.0);
-        if max == 0.0 { 1.0 } else { max }
-    };
-    for score in best.values_mut() {
-        *score /= max_lexical;
-    }
-    for hit in vector {
-        let prior = best.get(&hit.id).copied().unwrap_or(0.0);
-        best.insert(hit.id.clone(), prior.max(hit.score));
-    }
-    let mut out: Vec<SearchHit> = best
+    let top = fused.values().copied().fold(0.0, f64::max);
+    let mut out: Vec<SearchHit> = fused
         .into_iter()
-        .map(|(id, score)| SearchHit { id, score })
+        .map(|(id, score)| SearchHit {
+            id,
+            score: score / top,
+        })
         .collect();
-    out.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    out.sort_by(by_score_then_id);
     out
+}
+
+fn by_score_then_id(a: &SearchHit, b: &SearchHit) -> std::cmp::Ordering {
+    b.score
+        .partial_cmp(&a.score)
+        .unwrap_or(std::cmp::Ordering::Equal)
+        .then_with(|| a.id.cmp(&b.id))
+}
+
+/// Entity nodes the prompt names, by their own spelling or by an alias that
+/// resolves to them. A name shared by many memories says less about which ones
+/// matter, so the seed score falls with the entity's degree.
+#[must_use]
+pub fn entity_seeds(
+    graph: &GraphView,
+    prompt: &str,
+    aliases: Option<&AliasTable>,
+) -> Vec<SearchHit> {
+    let lowered = js_to_lowercase(prompt);
+    let query = split_on_non_word(&lowered);
+    let mut names: Vec<String> = graph
+        .nodes
+        .values()
+        .filter(|node| node.kind == NodeKind::Entity)
+        .filter_map(|node| node.id.strip_prefix(ENTITY_PREFIX).map(str::to_owned))
+        .collect();
+    if let Some(table) = aliases {
+        names.extend(table.entries().iter().map(|e| normalize_entity(&e.from)));
+    }
+    let mut ids: BTreeSet<String> = BTreeSet::new();
+    for name in names.iter().filter(|name| named_in(&query, name)) {
+        let canon = aliases.map_or_else(|| name.clone(), |table| table.resolve(name));
+        let id = format!("{ENTITY_PREFIX}{canon}");
+        if graph.nodes.contains_key(&id) {
+            ids.insert(id);
+        }
+    }
+    ids.into_iter()
+        .map(|id| {
+            let degree = graph.adjacency.get(&id).map_or(1, Vec::len).max(1);
+            SearchHit {
+                score: 1.0 / (1.0 + (degree as f64).ln()),
+                id,
+            }
+        })
+        .collect()
+}
+
+fn named_in(query: &[&str], name: &str) -> bool {
+    let bare = name.rsplit_once(':').map_or(name, |(_, rest)| rest);
+    [name, bare].into_iter().any(|n| {
+        let toks = split_on_non_word(n);
+        toks.iter().any(|t| js_length(t) > 2) && query.windows(toks.len()).any(|w| w == toks)
+    })
+}
+
+fn rejection(
+    file: &MemoryFile,
+    namespaces: &[String],
+    as_of_ms: f64,
+    include_derived: bool,
+) -> Option<&'static str> {
+    let ns = file
+        .frontmatter
+        .get("namespace")
+        .and_then(JsonValue::as_str)
+        .unwrap_or_default();
+    if !namespaces.iter().any(|n| n == ns) {
+        return Some("other namespace");
+    }
+    if is_generic_recall_excluded(&file.locator) {
+        return Some("artifact path");
+    }
+    if !is_current(&file.frontmatter, as_of_ms) {
+        return Some("not current as of instant");
+    }
+    if !include_derived && is_derived(&file.frontmatter) {
+        return Some("derived");
+    }
+    None
+}
+
+/// Each memory followed by its adjacent turns from the same thread, the group
+/// in time order, so a fact arrives with the detail and date its neighbours
+/// carry.
+fn with_neighbours(
+    picked: &[Ranked],
+    graph: Option<&GraphView>,
+    source: &dyn MemorySource,
+    admit: &dyn Fn(&MemoryFile) -> bool,
+) -> Vec<Ranked> {
+    let Some(graph) = graph else {
+        return picked.to_vec();
+    };
+    let mut seen: HashSet<String> = picked
+        .iter()
+        .filter_map(|r| r.file.frontmatter.id().map(str::to_owned))
+        .collect();
+    let mut out: Vec<Ranked> = Vec::with_capacity(picked.len());
+    for winner in picked {
+        let id = winner.file.frontmatter.id().unwrap_or_default();
+        let mut group = vec![winner.clone()];
+        for edge in graph.adjacency.get(id).map_or(&[][..], Vec::as_slice) {
+            if edge.kind != EdgeKind::CoOccurs || edge.confidence < ADJACENT_TURN {
+                continue;
+            }
+            let other = if edge.from == id {
+                &edge.to
+            } else {
+                &edge.from
+            };
+            if seen.contains(other) {
+                continue;
+            }
+            let Some(file) = source.get_memory_by_id(other).filter(|f| admit(f)) else {
+                continue;
+            };
+            seen.insert(other.clone());
+            group.push(Ranked {
+                file,
+                score: winner.score,
+            });
+        }
+        group.sort_by_key(|r| r.file.frontmatter.created().map(str::to_owned));
+        out.extend(group);
+    }
+    out
+}
+
+/// `co_occurs` confidence of turns one step apart in a thread.
+const ADJACENT_TURN: f64 = 0.5;
+
+fn day_of(file: &MemoryFile) -> Option<String> {
+    let fm = &file.frontmatter;
+    [fm.valid_at(), fm.created()]
+        .into_iter()
+        .flatten()
+        .find_map(|at| parse_instant(at.trim()))
+        .and_then(iso_instant)
+        .map(|iso| iso.chars().take(10).collect())
 }
 
 #[must_use]
@@ -525,16 +690,30 @@ pub fn assembly_kept(
         .clone()
         .unwrap_or_else(|| vec![request.namespace.clone()]);
     let raw_seeds = merge_hits(&outcome.lexical, &outcome.vector);
-    let mut walk: Vec<TraversalHit> = Vec::new();
+    let named = deps
+        .graph
+        .map(|graph| entity_seeds(graph, &request.prompt, deps.aliases))
+        .unwrap_or_default();
+    let mut walk: Vec<TraversalHit> = named
+        .iter()
+        .map(|hit| TraversalHit {
+            id: hit.id.clone(),
+            score: hit.score,
+            hops: 0,
+            via: None,
+            from: None,
+        })
+        .collect();
     let mut telemetry = empty_telemetry();
-    let seeds = expand_via_graph(
+    let mut seeds = expand_via_graph(
         deps.graph,
         deps.graph_options.as_ref(),
-        &raw_seeds,
+        &[raw_seeds.as_slice(), named.as_slice()].concat(),
         as_of_ms,
         Some(&mut walk),
         Some(&mut telemetry),
     );
+    seeds.retain(|hit| !is_entity_node(&hit.id));
 
     let mut dropped: Vec<DroppedCandidate> = Vec::new();
     let mut by_id: BTreeMap<String, MemoryFile> = BTreeMap::new();
@@ -546,39 +725,10 @@ pub fn assembly_kept(
             });
             continue;
         };
-        let file_namespace = file
-            .frontmatter
-            .get("namespace")
-            .and_then(JsonValue::as_str)
-            .unwrap_or_default();
-        if !namespaces
-            .iter()
-            .any(|namespace| namespace == file_namespace)
-        {
+        if let Some(reason) = rejection(&file, &namespaces, as_of_ms, request.include_derived) {
             dropped.push(DroppedCandidate {
                 id: hit.id.clone(),
-                reason: "other namespace".to_owned(),
-            });
-            continue;
-        }
-        if is_generic_recall_excluded(&file.locator) {
-            dropped.push(DroppedCandidate {
-                id: hit.id.clone(),
-                reason: "artifact path".to_owned(),
-            });
-            continue;
-        }
-        if !is_current(&file.frontmatter, as_of_ms) {
-            dropped.push(DroppedCandidate {
-                id: hit.id.clone(),
-                reason: "not current as of instant".to_owned(),
-            });
-            continue;
-        }
-        if !request.include_derived && is_derived(&file.frontmatter) {
-            dropped.push(DroppedCandidate {
-                id: hit.id.clone(),
-                reason: "derived".to_owned(),
+                reason: reason.to_owned(),
             });
             continue;
         }
@@ -611,7 +761,10 @@ pub fn assembly_kept(
             .cloned()
             .collect(),
     };
-    let diversified = diversify(&pool, deps.mmr_lambda, request.limit);
+    let depth = request
+        .limit
+        .unwrap_or_else(|| budget_width(request.budget_tokens));
+    let diversified = diversify(&pool, deps.mmr_lambda, depth);
     let selected = substitute_derived(&diversified);
     // What a conclusion displaced. The entities section reads the corpus
     // itself, so without this the evidence that stepped aside walks straight
@@ -668,13 +821,14 @@ pub fn assembly_kept(
         picked
             .iter()
             .map(|entry| {
-                let prefix = if is_derived(&entry.file.frontmatter) {
-                    "- (concluded) "
+                let day = day_of(&entry.file).map_or_else(String::new, |d| format!("[{d}] "));
+                let concluded = if is_derived(&entry.file.frontmatter) {
+                    "(concluded) "
                 } else {
-                    "- "
+                    ""
                 };
                 SectionChunk::memory(
-                    format!("{prefix}{}", entry.file.content),
+                    format!("- {day}{concluded}{}", entry.file.content),
                     entry.file.frontmatter.id().unwrap_or_default(),
                     entry.file.locator.clone(),
                 )
@@ -695,7 +849,11 @@ pub fn assembly_kept(
         next
     };
 
-    let memory_chunks = chunks_for(&selected);
+    let admit = |file: &MemoryFile| {
+        rejection(file, &namespaces, as_of_ms, request.include_derived).is_none()
+    };
+    let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit);
+    let memory_chunks = chunks_for(&grouped(&selected));
     if !memory_chunks.is_empty() {
         buckets.push(SectionBucket::new(SectionId::Memories, memory_chunks));
     }
@@ -724,7 +882,7 @@ pub fn assembly_kept(
                 .is_some_and(|id| packed_ids.contains(id))
     });
     if lost_conclusion && selected.len() != diversified.len() {
-        assembled = assemble_sections(&rebuild(&buckets, &diversified), budget);
+        assembled = assemble_sections(&rebuild(&buckets, &grouped(&diversified)), budget);
     }
 
     let bind = if request.bind {

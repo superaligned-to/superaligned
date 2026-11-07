@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use memory_core::access::AccessContext;
 use memory_core::js_json::JsonValue;
 use memory_core::recall::{
-    RecallDeps, RecallRequest, RecallResult, Surface, assembly_kept, assembly_stage, gated,
+    RecallDeps, RecallRequest, RecallResult, Surface, assembly_kept, assembly_stage, cap_of, gated,
     seed_stage, seed_width,
 };
 use memory_core::recall_sections::estimate_tokens;
@@ -215,7 +215,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 Some(parse_as_of_timestamp(Some(raw)).map_err(|e| Fault::range(e.message()))?)
             }
         };
-        let limit = settings.limit as i64;
+        let limit = cap_of(settings.limit as i64);
         let rreq = RecallRequest {
             prompt: prompt.clone(),
             namespace: context.write_namespace.to_owned(),
@@ -246,7 +246,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             context.write_namespace,
             Some(context.read_namespaces),
             &prompt,
-            seed_width(limit),
+            seed_width(limit, settings.budget_tokens as i64),
             semantic_deadline,
         )
         .await;

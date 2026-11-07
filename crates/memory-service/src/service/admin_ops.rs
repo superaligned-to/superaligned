@@ -3,7 +3,7 @@ use std::sync::Arc;
 use memory_core::access::AccessContext;
 use memory_core::graph::store::GraphStore;
 use memory_core::js_json::JsonValue;
-use memory_core::recall::{RecallDeps, seed_width};
+use memory_core::recall::RecallDeps;
 use memory_store::port::StorageLike;
 
 use crate::admin::eff::{n, obj, s};
@@ -90,7 +90,11 @@ async fn sweep_json<S: StorageLike + 'static>(
             }
         })
         .collect();
-    let widest = combinations.iter().map(|c| c.limit).max().unwrap_or(0);
+    let widest = combinations
+        .iter()
+        .map(Combination::width)
+        .max()
+        .unwrap_or(0);
     let read = access.read_namespaces.to_vec();
     let snap = snapshot(&*env.storage, &read).await?;
     let aliases = read_alias_table_for_namespaces(&env.data_dir, &read).await?;
@@ -100,7 +104,7 @@ async fn sweep_json<S: StorageLike + 'static>(
         ns,
         Some(&read),
         prompt,
-        seed_width(widest),
+        widest,
         None,
     )
     .await;

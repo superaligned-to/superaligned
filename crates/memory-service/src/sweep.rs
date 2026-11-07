@@ -1,6 +1,6 @@
 use memory_core::recall::{
     GraphRecallOptions, RecallDeps, RecallError, RecallRequest, RecallResult, SeedOutcome,
-    assembly_stage, seed_stage, seed_width,
+    assembly_stage, cap_of, seed_stage_width, seed_width,
 };
 
 const KNOBS: [&str; 5] = ["maxHops", "beamWidth", "minScore", "hopDecay", "maxNodes"];
@@ -12,6 +12,13 @@ pub struct Combination {
     pub budget_tokens: i64,
     pub graph_options: GraphRecallOptions,
     pub mmr_lambda: f64,
+}
+
+impl Combination {
+    #[must_use]
+    pub fn width(&self) -> i64 {
+        seed_width(cap_of(self.limit), self.budget_tokens)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,8 +61,8 @@ fn selected_ids(res: &RecallResult) -> String {
     ids.join("|")
 }
 
-fn slice_for(outcome: &SeedOutcome, limit: i64) -> SeedOutcome {
-    let k = usize::try_from(seed_width(limit)).unwrap_or(0);
+fn slice_for(outcome: &SeedOutcome, combo: &Combination) -> SeedOutcome {
+    let k = usize::try_from(combo.width()).unwrap_or(0);
     SeedOutcome {
         lexical: outcome.lexical.iter().take(k).cloned().collect(),
         vector: outcome.vector.iter().take(k).cloned().collect(),
@@ -126,7 +133,7 @@ pub fn run_sweep(
     combinations: &[Combination],
     mut on_search: Option<&mut dyn FnMut()>,
 ) -> Result<SweepReport, RecallError> {
-    let Some(widest) = combinations.iter().map(|c| c.limit).max() else {
+    let Some(widest) = combinations.iter().map(Combination::width).max() else {
         return Ok(SweepReport {
             searches: 0,
             combinations: Vec::new(),
@@ -138,8 +145,7 @@ pub fn run_sweep(
     }
     let mut seed_req = RecallRequest::new(req.prompt.clone(), req.namespace.clone());
     seed_req.as_of_ms = req.as_of_ms;
-    seed_req.limit = widest;
-    let outcome = seed_stage(deps, &seed_req)?;
+    let outcome = seed_stage_width(deps, &seed_req, widest)?;
 
     let prev_lambda = deps.mmr_lambda;
     let prev_graph = deps.graph_options;
@@ -162,8 +168,7 @@ pub fn seed_widest(
 ) -> Result<SeedOutcome, RecallError> {
     let mut seed_req = RecallRequest::new(req.prompt.clone(), req.namespace.clone());
     seed_req.as_of_ms = req.as_of_ms;
-    seed_req.limit = widest;
-    seed_stage(deps, &seed_req)
+    seed_stage_width(deps, &seed_req, widest)
 }
 
 pub fn assemble_one(
@@ -172,13 +177,13 @@ pub fn assemble_one(
     combo: &Combination,
     outcome: &SeedOutcome,
 ) -> Result<CombinationResult, RecallError> {
-    let sliced = slice_for(outcome, combo.limit);
-    let wanted = usize::try_from(seed_width(combo.limit)).unwrap_or(0);
+    let sliced = slice_for(outcome, combo);
+    let wanted = usize::try_from(combo.width()).unwrap_or(0);
     deps.mmr_lambda = combo.mmr_lambda;
     deps.graph_options = Some(combo.graph_options);
     let mut asm_req = RecallRequest::new(req.prompt.clone(), req.namespace.clone());
     asm_req.as_of_ms = req.as_of_ms;
-    asm_req.limit = combo.limit;
+    asm_req.limit = cap_of(combo.limit);
     asm_req.budget_chars = combo.budget_tokens * 4;
     asm_req.budget_tokens = combo.budget_tokens;
     asm_req.bind = true;
@@ -204,13 +209,13 @@ fn assemble_all(
 ) -> Result<Vec<CombinationResult>, RecallError> {
     let mut results = Vec::with_capacity(combinations.len());
     for combo in combinations {
-        let sliced = slice_for(outcome, combo.limit);
-        let wanted = usize::try_from(seed_width(combo.limit)).unwrap_or(0);
+        let sliced = slice_for(outcome, combo);
+        let wanted = usize::try_from(combo.width()).unwrap_or(0);
         deps.mmr_lambda = combo.mmr_lambda;
         deps.graph_options = Some(combo.graph_options);
         let mut asm_req = RecallRequest::new(req.prompt.clone(), req.namespace.clone());
         asm_req.as_of_ms = req.as_of_ms;
-        asm_req.limit = combo.limit;
+        asm_req.limit = cap_of(combo.limit);
         asm_req.budget_chars = combo.budget_tokens * 4;
         asm_req.budget_tokens = combo.budget_tokens;
         asm_req.bind = true;

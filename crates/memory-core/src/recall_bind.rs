@@ -99,7 +99,8 @@ pub struct BindVerdict {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub distribution: Option<ScoreDistribution>,
     pub traversal: TraversalStop,
-    /// `limit` sets the search width at `limit * 3`, which sets the seed count,
+    /// `limit` sets the search width at `limit * 3` (uncapped, the token budget
+    /// sets it), which sets the seed count,
     /// which is the frontier the walk starts from. Raising it changes which
     /// candidates exist, not merely how many survive — so it is never reported
     /// as plain truncation.
@@ -107,7 +108,7 @@ pub struct BindVerdict {
 }
 
 pub struct BindInput {
-    pub limit: i64,
+    pub limit: Option<i64>,
     pub budget_tokens: i64,
     pub min_score: f64,
     pub hop_decay: f64,
@@ -211,17 +212,14 @@ pub fn analyse_bind(input: &BindInput) -> BindVerdict {
     let ceilings = vec![
         CeilingReport {
             ceiling: Ceiling::Limit,
-            reached: input.ranked_count > input.selected_count,
-            detail: if input.ranked_count > input.selected_count {
-                format!(
+            reached: input.limit.is_some() && input.ranked_count > input.selected_count,
+            detail: match input.limit {
+                None => format!("{} ranked, no cap; the budget decides", input.ranked_count),
+                Some(_) if input.ranked_count > input.selected_count => format!(
                     "cut {} ranked candidates to {}",
                     input.ranked_count, input.selected_count
-                )
-            } else {
-                format!(
-                    "{} ranked, under the cap of {}",
-                    input.ranked_count, input.limit
-                )
+                ),
+                Some(cap) => format!("{} ranked, under the cap of {cap}", input.ranked_count),
             },
         },
         CeilingReport {
@@ -310,7 +308,14 @@ pub fn analyse_bind(input: &BindInput) -> BindVerdict {
         ceilings,
         distribution: distribution_of(&input.scores),
         traversal,
-        coupled: vec!["limit".to_owned()],
+        coupled: vec![
+            if input.limit.is_some() {
+                "limit"
+            } else {
+                "budgetTokens"
+            }
+            .to_owned(),
+        ],
     }
 }
 
@@ -320,7 +325,7 @@ mod tests {
 
     fn base() -> BindInput {
         BindInput {
-            limit: 20,
+            limit: Some(20),
             budget_tokens: 2000,
             min_score: 0.08,
             hop_decay: 0.75,
@@ -355,7 +360,7 @@ mod tests {
         // The recorded incident: budget 3600, limit 3, 118 memories in the
         // corpus.
         let mut input = base();
-        input.limit = 3;
+        input.limit = Some(3);
         input.budget_tokens = 3600;
         input.ranked_count = 20;
         input.selected_count = 3;

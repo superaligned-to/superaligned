@@ -338,40 +338,43 @@ fn recall_without_a_graph_returns_the_seeds_unchanged() {
     );
 }
 
-#[test]
-fn merging_normalises_lexical_scores_so_vectors_are_not_swamped() {
-    let merged = merge_hits(
-        &[SearchHit {
-            id: "a".to_owned(),
-            score: 40.0,
-        }],
-        &[SearchHit {
-            id: "b".to_owned(),
-            score: 0.9,
-        }],
-    );
-    assert_eq!(merged[0].id, "a");
-    assert!(
-        merged[0].score <= 1.0001,
-        "lexical is normalised into [0,1]"
-    );
-    assert_eq!(merged[1].id, "b");
+fn hit(id: &str, score: f64) -> SearchHit {
+    SearchHit {
+        id: id.to_owned(),
+        score,
+    }
 }
 
 #[test]
-fn merging_dedupes_an_id_present_on_both_sides_keeping_the_better_score() {
-    let merged = merge_hits(
-        &[SearchHit {
-            id: "a".to_owned(),
-            score: 10.0,
-        }],
-        &[SearchHit {
-            id: "a".to_owned(),
-            score: 0.95,
-        }],
+fn merging_fuses_ranks_so_raw_bm25_scale_cannot_swamp_vectors() {
+    let merged = merge_hits(&[hit("a", 40.0)], &[hit("b", 0.9)]);
+    assert_eq!(
+        merged,
+        [hit("a", 1.0), hit("b", 1.0)],
+        "rank one on either side is worth the same"
     );
-    assert_eq!(merged.len(), 1);
+}
+
+#[test]
+fn merging_rewards_agreement_and_scales_the_top_hit_to_one() {
+    let merged = merge_hits(
+        &[hit("a", 40.0), hit("b", 30.0)],
+        &[hit("b", 0.9), hit("c", 0.8)],
+    );
+    let order: Vec<&str> = merged.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(order, ["b", "a", "c"]);
     assert_eq!(merged[0].score, 1.0);
+    let top = 1.0 / 62.0 + 1.0 / 61.0;
+    assert!((merged[1].score - (1.0 / 61.0) / top).abs() < 1e-12);
+    assert!((merged[2].score - (1.0 / 62.0) / top).abs() < 1e-12);
+}
+
+#[test]
+fn merging_counts_an_id_once_per_side_at_its_best_rank() {
+    let merged = merge_hits(&[hit("a", 10.0), hit("a", 2.0), hit("b", 1.0)], &[]);
+    assert_eq!(merged.len(), 2);
+    assert_eq!(merged[0], hit("a", 1.0));
+    assert!((merged[1].score - 61.0 / 62.0).abs() < 1e-12);
 }
 
 #[test]
@@ -961,4 +964,41 @@ fn a_keep_set_narrows_the_pack_and_leaves_the_trace_whole() {
         .collect();
     assert_eq!(ids, [ranked[1].as_str()]);
     assert_eq!(cut.trace.map(|t| t.ranked.len()), Some(ranked.len()));
+}
+
+#[test]
+fn without_a_cap_the_token_budget_decides_how_many_memories_pack() {
+    let files: Vec<MemoryFile> = (0..30)
+        .map(|i| {
+            mem(
+                &format!("m{i:02}"),
+                &format!("staging port {} serves shard {i}", 4000 + i),
+                "team",
+                &[],
+            )
+        })
+        .collect();
+    let source = source_of(&files);
+    let open = RecallRequest::new("staging port", "team").with_budget(40_000, 10_000);
+    let filled = run(&source, &open).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&filled).len(), 30);
+    assert!(!filled.truncated);
+
+    let capped = run(&source, &open.clone().with_limit(10)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&capped).len(), 10);
+
+    let tight = RecallRequest::new("staging port", "team").with_budget(400, 100);
+    let packed = run(&source, &tight).unwrap_or_else(|e| panic!("{e}"));
+    assert!(packed.truncated);
+    assert!(ids(&packed).len() > 1 && ids(&packed).len() < 30);
+}
+
+#[test]
+fn the_search_width_follows_the_cap_or_else_the_budget() {
+    assert_eq!(seed_width(Some(10), 2000), 30);
+    assert_eq!(seed_width(None, 2000), 125);
+    assert_eq!(seed_width(None, 100), 30);
+    assert_eq!(seed_width(None, 100_000), 300);
+    assert_eq!(cap_of(0), None);
+    assert_eq!(cap_of(8), Some(8));
 }

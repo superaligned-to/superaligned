@@ -554,7 +554,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         key: "recallMaxResults",
         mutability: Mutability::Mutable { settings: 12 },
         scope: Scope::Config,
-        default: Default::Int(20),
+        default: Default::Int(0),
         validator: Validator::Intish { min: 0, max: 500 },
     },
     Field {
