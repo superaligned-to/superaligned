@@ -156,11 +156,6 @@ async fn sql_pages_and_tallies_match_the_rust_current_rule() {
                 .unwrap_or_else(|err| panic!("{err}"))
                 .unwrap_or_else(|| panic!("postgres answers list pages"));
             assert_eq!(page.matched, want.len(), "{entity:?}");
-            let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-            for (ns, _) in &current {
-                *counts.entry(ns.clone()).or_default() += 1;
-            }
-            assert_eq!(page.counts.into_iter().collect::<BTreeMap<_, _>>(), counts);
             got.extend(page.items.iter().map(|(_, f)| key_of(f)));
             if !page.has_more {
                 break;

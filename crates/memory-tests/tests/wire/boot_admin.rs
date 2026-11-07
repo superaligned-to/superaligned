@@ -313,6 +313,30 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         .await;
         assert_eq!(status, 400);
         assert_eq!(refused["error"]["code"], "invalid_request");
+
+        let (status, page) = call(port, "GET", "/v1/memories?namespace=beta&limit=1", None).await;
+        assert_eq!(status, 200, "{page}");
+        let mut keys: Vec<&str> = page
+            .as_object()
+            .map(|o| o.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        keys.sort_unstable();
+        assert_eq!(keys, ["items", "nextCursor", "total"], "{page}");
+
+        let (status, refused) = call(
+            port,
+            "POST",
+            "/v1/turns?namespace=beta",
+            Some(json!({"sessionKey": "s", "role": "user", "content": "hi", "observedAt": "8 May, 2023"})),
+        )
+        .await;
+        assert_eq!(status, 400, "{refused}");
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("observedAt")),
+            "{refused}"
+        );
         live.stop().await;
     });
 }

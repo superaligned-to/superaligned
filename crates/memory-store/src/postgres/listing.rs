@@ -117,7 +117,6 @@ impl PostgresStorage {
             items: found.into_iter().map(|(_, ns, f)| (ns, f)).collect(),
             has_more,
             matched,
-            counts: counts.into_iter().collect(),
         })
     }
 

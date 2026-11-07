@@ -178,7 +178,6 @@ pub struct ListPage {
     pub items: Vec<(String, MemoryFile)>,
     pub has_more: bool,
     pub matched: usize,
-    pub counts: Vec<(String, usize)>,
 }
 
 /// The last `want` bytes of `buf` (the rows covering them), flagged as the

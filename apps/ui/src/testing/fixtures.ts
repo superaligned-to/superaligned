@@ -76,8 +76,6 @@ export const alerts = {
 export const diagnostics = { dataDir: "/tmp/memory", namespaces: 1, modelFast: "deepseek-v4.1-flash", modelDeep: null };
 
 export const memories = {
-  namespace: "team",
-  namespaces: ["team"],
   total: 26356,
   nextCursor: "c2",
   items: [

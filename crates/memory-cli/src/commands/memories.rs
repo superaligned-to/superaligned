@@ -113,18 +113,12 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
     let Some(Ok(listing)) = res.json else {
         return fail(vec![format!("{target} answered without a body")]);
     };
-    let strs_of = |v: Option<&JsonValue>| -> Vec<String> {
-        match v {
-            Some(JsonValue::Array(a)) => a.iter().map(JsonValue::to_display_string).collect(),
-            _ => Vec::new(),
-        }
-    };
     let field = |m: &JsonValue, k: &str| {
         m.get(k)
             .map(JsonValue::to_display_string)
             .unwrap_or_else(|| "undefined".to_owned())
     };
-    let rows: Vec<String> = match listing.get("memories") {
+    let rows: Vec<String> = match listing.get("items") {
         Some(JsonValue::Array(a)) => a
             .iter()
             .map(|m| {
@@ -138,15 +132,11 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
             .collect(),
         _ => Vec::new(),
     };
-    let mut out = vec![format!(
-        "read set: {}",
-        strs_of(listing.get("namespaces")).join(", ")
-    )];
-    if rows.is_empty() {
-        out.push("no memories".to_owned());
+    let mut out = if rows.is_empty() {
+        vec!["no memories".to_owned()]
     } else {
-        out.extend(rows);
-    }
+        rows
+    };
     if let Some(JsonValue::String(c)) = listing.get("nextCursor")
         && !c.is_empty()
     {
@@ -196,11 +186,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lists_the_read_set_and_pages() {
+    async fn lists_a_page_and_its_cursor() {
         let stub = serve(|_| {
             (
                 200,
-                r#"{"namespaces":["team"],"memories":[{"id":"m1","namespace":"team","title":"One"}],"nextCursor":"c2"}"#.to_owned(),
+                r#"{"items":[{"id":"m1","namespace":"team","title":"One"}],"total":1,"nextCursor":"c2"}"#.to_owned(),
             )
         })
         .await;
@@ -210,7 +200,6 @@ mod tests {
         assert_eq!(
             r.out,
             vec![
-                "read set: team".to_owned(),
                 "m1  team  One".to_owned(),
                 "next cursor: c2".to_owned(),
                 "Pass --cursor with the same namespace and search to load the next page."
@@ -233,12 +222,15 @@ mod tests {
         let h = home_with(Some(&denied.url)).to_string_lossy().into_owned();
         let r = run_with(&[], &h, &Env::new()).await;
         assert!(r.err[0].contains("refused the listing (HTTP 403) - no owner"));
-        let empty = serve(|_| (200, r#"{"namespaces":["team"],"memories":[]}"#.to_owned())).await;
+        let empty = serve(|_| {
+            (
+                200,
+                r#"{"items":[],"total":0,"nextCursor":null}"#.to_owned(),
+            )
+        })
+        .await;
         let h = home_with(Some(&empty.url)).to_string_lossy().into_owned();
         let r = run_with(&[], &h, &Env::new()).await;
-        assert_eq!(
-            r.out,
-            vec!["read set: team".to_owned(), "no memories".to_owned()]
-        );
+        assert_eq!(r.out, vec!["no memories".to_owned()]);
     }
 }

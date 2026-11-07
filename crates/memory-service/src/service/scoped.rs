@@ -147,59 +147,16 @@ fn item_of(file: &MemoryFile, ns: &str) -> Item {
     }
 }
 
-fn list_json(
-    primary: &str,
-    read: &[String],
-    items: &[&Item],
-    total: usize,
-    next: Option<&str>,
-    counts: &[usize],
-) -> JsonValue {
-    let s = |v: &str| JsonValue::String(v.to_owned());
-    let n = |v: usize| JsonValue::Number(v as f64);
-    let namespace_counts = read
-        .iter()
-        .zip(counts)
-        .map(|(name, c)| {
-            JsonValue::Object(vec![
-                ("name".to_owned(), s(name)),
-                ("count".to_owned(), n(*c)),
-            ])
-        })
-        .collect();
+fn list_json(items: &[&Item], total: usize, next: Option<&str>) -> JsonValue {
     JsonValue::Object(vec![
-        ("namespace".to_owned(), s(primary)),
-        (
-            "namespaces".to_owned(),
-            JsonValue::Array(read.iter().map(|r| s(r)).collect()),
-        ),
-        (
-            "memories".to_owned(),
-            JsonValue::Array(
-                items
-                    .iter()
-                    .map(|i| {
-                        JsonValue::Object(vec![
-                            ("id".to_owned(), s(&i.id)),
-                            ("title".to_owned(), s(&i.title)),
-                            ("namespace".to_owned(), s(&i.namespace)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
         (
             "items".to_owned(),
             JsonValue::Array(items.iter().map(|i| i.json()).collect()),
         ),
-        ("total".to_owned(), n(total)),
-        ("nextCursor".to_owned(), next.map_or(JsonValue::Null, s)),
+        ("total".to_owned(), JsonValue::Number(total as f64)),
         (
-            "summary".to_owned(),
-            JsonValue::Object(vec![(
-                "namespaceCounts".to_owned(),
-                JsonValue::Array(namespace_counts),
-            )]),
+            "nextCursor".to_owned(),
+            next.map_or(JsonValue::Null, |c| JsonValue::String(c.to_owned())),
         ),
     ])
 }
@@ -260,24 +217,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     }
                     _ => None,
                 };
-                let counts: Vec<usize> = read
-                    .iter()
-                    .map(|name| {
-                        p.counts
-                            .iter()
-                            .find(|(ns, _)| ns == name)
-                            .map_or(0, |(_, n)| *n)
-                    })
-                    .collect();
                 let refs: Vec<&Item> = items.iter().collect();
-                return Ok(list_json(
-                    access.write_namespace,
-                    read,
-                    &refs,
-                    p.matched,
-                    next.as_deref(),
-                    &counts,
-                ));
+                return Ok(list_json(&refs, p.matched, next.as_deref()));
             }
         }
         let mut memories: Vec<Item> = Vec::new();
@@ -310,17 +251,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             true,
             100,
         )?;
-        let counts: Vec<usize> = read
-            .iter()
-            .map(|name| memories.iter().filter(|i| &i.namespace == name).count())
-            .collect();
         Ok(list_json(
-            access.write_namespace,
-            read,
             &page.items,
             page.total,
             page.next_cursor.as_deref(),
-            &counts,
         ))
     }
 
