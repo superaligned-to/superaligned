@@ -12,7 +12,12 @@ test("the overview shows memory totals, categories, attention items and the jani
 
   const { host } = view;
 
-  await until(() => host.textContent?.includes("26,356") === true && host.textContent.includes("fact"));
+  await until(
+    () =>
+      host.textContent?.includes("26,356") === true &&
+      host.textContent.includes("fact") &&
+      host.textContent.includes("deepseek-v4.1-flash"),
+  );
 
   expect(host.textContent).toContain("3,025");
   expect(host.textContent).toContain("143 facts refused today");
