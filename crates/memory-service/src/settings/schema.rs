@@ -18,6 +18,12 @@ pub struct SettingsError {
     message: String,
 }
 
+impl From<memory_store::port::StoreError> for SettingsError {
+    fn from(err: memory_store::port::StoreError) -> Self {
+        Self::message(err.to_string())
+    }
+}
+
 impl SettingsError {
     #[must_use]
     pub fn message(message: impl Into<String>) -> Self {

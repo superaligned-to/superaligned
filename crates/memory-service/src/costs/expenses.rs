@@ -45,6 +45,12 @@ impl std::fmt::Display for ExpenseError {
 
 impl std::error::Error for ExpenseError {}
 
+impl From<StoreError> for ExpenseError {
+    fn from(err: StoreError) -> Self {
+        refuse(&err.to_string())
+    }
+}
+
 fn refuse(message: &str) -> ExpenseError {
     ExpenseError {
         message: message.to_owned(),

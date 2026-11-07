@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use memory_core::js_json::JsonValue;
 use memory_store::atomic::atomic_write_file;
 use memory_store::ledger::one_per_file;
-use memory_store::port::StoreError;
+use memory_store::port::{LockFailed, StoreError, skipped_round};
 use memory_store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
 
@@ -156,6 +156,13 @@ pub async fn append_recall_feedback(data_dir: &Path, entry: &RecallFeedbackEntry
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecallFeedbackSweep {
     pub removed: u64,
+}
+
+impl LockFailed for RecallFeedbackSweep {
+    fn lock_failed(err: StoreError) -> Self {
+        skipped_round(&err);
+        Self::default()
+    }
 }
 
 /// The recall journal's whole-line retention, applied to feedback.

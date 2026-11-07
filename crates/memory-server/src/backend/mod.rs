@@ -57,6 +57,7 @@ pub fn fail_of(fault: &Fault) -> Fail {
             ServiceCode::TooLarge => Fail::new(413, e.msg.clone()),
             ServiceCode::BadRequest => Fail::new(400, e.msg.clone()),
             ServiceCode::CursorInvalid => Fail::coded(400, CURSOR_INVALID, e.msg.clone()),
+            ServiceCode::Unavailable => Fail::new(503, e.msg.clone()),
         },
         Fault::Range(m) => Fail::range(m.clone()),
         Fault::NotAllowed(m) | Fault::Internal(m) => Fail::other(m.clone()),

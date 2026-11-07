@@ -12,6 +12,7 @@ pub enum ServiceCode {
     RateLimited,
     TooLarge,
     CursorInvalid,
+    Unavailable,
 }
 
 impl ServiceCode {
@@ -25,6 +26,7 @@ impl ServiceCode {
             ServiceCode::RateLimited => "rate_limited",
             ServiceCode::TooLarge => "too_large",
             ServiceCode::CursorInvalid => "cursor_invalid",
+            ServiceCode::Unavailable => "unavailable",
         }
     }
 
@@ -38,6 +40,7 @@ impl ServiceCode {
             "rate_limited" => Some(ServiceCode::RateLimited),
             "too_large" => Some(ServiceCode::TooLarge),
             "cursor_invalid" => Some(ServiceCode::CursorInvalid),
+            "unavailable" => Some(ServiceCode::Unavailable),
             _ => None,
         }
     }
@@ -135,6 +138,9 @@ impl From<PagingError> for Fault {
 
 impl From<StoreError> for Fault {
     fn from(err: StoreError) -> Self {
+        if err.is_busy() {
+            return Fault::service(ServiceCode::Unavailable, "storage is busy; retry shortly");
+        }
         Fault::Internal(err.to_string())
     }
 }

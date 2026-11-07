@@ -56,6 +56,9 @@ pub enum StoreError {
     /// The Node `PersistenceError`: a database-class failure whose cause is
     /// kept for the log while the message stays generic.
     Persistence(Box<StoreError>),
+    /// No connection or lock came free in time; the work never ran and a
+    /// retry can succeed.
+    Busy(String),
 }
 
 impl StoreError {
@@ -105,12 +108,21 @@ impl StoreError {
     pub fn is_persistence(&self) -> bool {
         matches!(self, StoreError::Persistence(_))
     }
+
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        match self {
+            StoreError::Busy(_) => true,
+            StoreError::Persistence(cause) => cause.is_busy(),
+            StoreError::Message(_) | StoreError::Io(_) => false,
+        }
+    }
 }
 
 impl fmt::Display for StoreError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            StoreError::Message(text) => formatter.write_str(text),
+            StoreError::Message(text) | StoreError::Busy(text) => formatter.write_str(text),
             StoreError::Io(error) => write!(formatter, "{error}"),
             StoreError::Persistence(_) => formatter.write_str("Database storage operation failed"),
         }
@@ -120,7 +132,7 @@ impl fmt::Display for StoreError {
 impl std::error::Error for StoreError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            StoreError::Message(_) => None,
+            StoreError::Message(_) | StoreError::Busy(_) => None,
             StoreError::Io(error) => Some(error),
             StoreError::Persistence(cause) => Some(cause.as_ref()),
         }
@@ -512,11 +524,61 @@ pub trait StateStore: Send + Sync {
     /// PostgreSQL backend takes an advisory lock inside a transaction.
     fn with_lock<T, F, Fut>(&self, key: &str, work: F) -> impl Future<Output = T> + Send
     where
-        T: Send,
+        T: Send + LockFailed,
         F: FnOnce() -> Fut + Send,
         Fut: Future<Output = T> + Send;
 
     fn close(&self) -> impl Future<Output = Result<(), StoreError>> + Send;
+}
+
+/// What a locked operation answers when the lock itself could not be taken,
+/// such as an exhausted connection pool: the work never ran.
+pub trait LockFailed {
+    fn lock_failed(err: StoreError) -> Self;
+}
+
+impl<X, E: From<StoreError>> LockFailed for Result<X, E> {
+    fn lock_failed(err: StoreError) -> Self {
+        Err(err.into())
+    }
+}
+
+/// Background passes with no error channel skip the round and say so.
+pub fn skipped_round(err: &StoreError) {
+    eprintln!("memory: state lock unavailable, round skipped: {err}");
+}
+
+impl LockFailed for () {
+    fn lock_failed(err: StoreError) -> Self {
+        skipped_round(&err);
+    }
+}
+
+impl LockFailed for bool {
+    fn lock_failed(err: StoreError) -> Self {
+        skipped_round(&err);
+        false
+    }
+}
+
+impl LockFailed for u64 {
+    fn lock_failed(err: StoreError) -> Self {
+        skipped_round(&err);
+        0
+    }
+}
+
+impl<X> LockFailed for Option<X> {
+    fn lock_failed(err: StoreError) -> Self {
+        skipped_round(&err);
+        None
+    }
+}
+
+impl From<StoreError> for String {
+    fn from(err: StoreError) -> Self {
+        err.to_string()
+    }
 }
 
 /// Disposable storage acceleration. Callers own namespace isolation and

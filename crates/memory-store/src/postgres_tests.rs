@@ -178,3 +178,48 @@ async fn same_key_waiters_never_starve_the_lock_holder_of_connections() {
     store.close().await.unwrap_or_else(|err| panic!("{err}"));
     crate::tests_support::drop_schema(&url, &schema).await;
 }
+
+#[tokio::test]
+async fn an_exhausted_pool_fails_locked_work_without_running_it() {
+    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL pool exhaustion test skipped: MEMORY_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_busy_{}", uuid::Uuid::new_v4().simple());
+    let store = open_postgres_storage(PostgresOptions {
+        url: url.clone(),
+        schema: Some(schema.clone()),
+        cache: None,
+    })
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let mut held = Vec::new();
+    for _ in 0..MAX_CONNECTIONS {
+        held.push(
+            detached(store.backend().work_client())
+                .await
+                .unwrap_or_else(|err| panic!("{err}")),
+        );
+    }
+    let ran = std::sync::atomic::AtomicBool::new(false);
+    let out: Result<(), StoreError> = store
+        .state()
+        .with_lock("settings/main", || async {
+            ran.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+    let err = out
+        .err()
+        .unwrap_or_else(|| panic!("an exhausted pool must fail the work"));
+    assert!(err.is_busy(), "{err}");
+    assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+    drop(held);
+    let again: Result<u8, StoreError> = store
+        .state()
+        .with_lock("settings/main", || async { Ok(1) })
+        .await;
+    assert_eq!(again.ok(), Some(1));
+    store.close().await.unwrap_or_else(|err| panic!("{err}"));
+    crate::tests_support::drop_schema(&url, &schema).await;
+}

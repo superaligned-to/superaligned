@@ -15,7 +15,7 @@ use serde::de::DeserializeOwned;
 
 use memory_core::js_json::JsonValue;
 
-use crate::port::StoreError;
+use crate::port::{LockFailed, StoreError};
 use crate::registry::{
     append_state_file, read_state, state_resource, with_state_lock, write_state_file,
 };
@@ -31,7 +31,7 @@ pub async fn one_per_file<T, F, Fut>(target: &Path, work: F) -> T
 where
     F: FnOnce() -> Fut + Send,
     Fut: Future<Output = T> + Send,
-    T: Send,
+    T: Send + LockFailed,
 {
     with_state_lock(target, work).await
 }

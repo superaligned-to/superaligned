@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use memory_core::js_json::JsonValue;
 use memory_store::atomic::atomic_write_file;
 use memory_store::ledger::one_per_file;
-use memory_store::port::StoreError;
+use memory_store::port::{LockFailed, StoreError, skipped_round};
 use memory_store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -495,7 +495,7 @@ pub async fn with_corrections_lock<T, F, Fut>(data_dir: &Path, work: F) -> T
 where
     F: FnOnce(Vec<CorrectionRecord>) -> Fut + Send,
     Fut: std::future::Future<Output = T> + Send,
-    T: Send,
+    T: Send + LockFailed,
 {
     let records = read_corrections(data_dir).await.unwrap_or_default();
     one_per_file(&corrections_path(data_dir), || work(records)).await
@@ -553,6 +553,13 @@ pub struct CorrectionRetention {
 pub struct CorrectionSweep {
     pub stripped: u64,
     pub removed: u64,
+}
+
+impl LockFailed for CorrectionSweep {
+    fn lock_failed(err: StoreError) -> Self {
+        skipped_round(&err);
+        Self::default()
+    }
 }
 
 /// The hint and the model's proposal are content; everything else is the

@@ -21,7 +21,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::filesystem::FilesystemStateStore;
 use crate::locator::{path_to_locator, resolve_path};
-use crate::port::{StateStore, StateStoreKind, StoreError, TailRead};
+use crate::port::{LockFailed, StateStore, StateStoreKind, StoreError, TailRead};
 use crate::postgres::PostgresStateStore;
 pub use crate::postgres::detached;
 use crate::sqlite::SqliteStateStore;
@@ -119,7 +119,7 @@ impl AnyStateStore {
 
     pub async fn with_lock<T, F, Fut>(&self, key: &str, work: F) -> T
     where
-        T: Send,
+        T: Send + LockFailed,
         F: FnOnce() -> Fut + Send,
         Fut: Future<Output = T> + Send,
     {
@@ -344,7 +344,7 @@ pub async fn with_state_lock<T, F, Fut>(target: &Path, work: F) -> T
 where
     F: FnOnce() -> Fut + Send,
     Fut: Future<Output = T> + Send,
-    T: Send,
+    T: Send + LockFailed,
 {
     let (store, key) = state_resource(target);
     store.with_lock(&key, work).await

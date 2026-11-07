@@ -21,6 +21,7 @@ pub enum ServiceCode {
     RateLimited,
     TooLarge,
     CursorInvalid,
+    Unavailable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +68,7 @@ impl McpError {
             ErrKind::Service(ServiceCode::RateLimited) => "rate_limited",
             ErrKind::Service(ServiceCode::TooLarge) => "too_large",
             ErrKind::Service(ServiceCode::CursorInvalid) => "cursor_invalid",
+            ErrKind::Service(ServiceCode::Unavailable) => "unavailable",
             ErrKind::Internal => "internal",
         }
     }

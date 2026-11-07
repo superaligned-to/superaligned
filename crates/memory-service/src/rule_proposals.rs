@@ -15,6 +15,7 @@ use memory_core::base64url::{base64_url_decode, base64_url_encode};
 use memory_core::js_json::JsonValue;
 use memory_store::atomic::atomic_write_file;
 use memory_store::ledger::one_per_file;
+use memory_store::port::{LockFailed, StoreError, skipped_round};
 use memory_store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -450,6 +451,13 @@ pub struct RuleProposalRetention {
 pub struct RuleProposalSweep {
     pub stripped: u64,
     pub removed: u64,
+}
+
+impl LockFailed for RuleProposalSweep {
+    fn lock_failed(err: StoreError) -> Self {
+        skipped_round(&err);
+        Self::default()
+    }
 }
 
 /// `sweepRuleProposals`.

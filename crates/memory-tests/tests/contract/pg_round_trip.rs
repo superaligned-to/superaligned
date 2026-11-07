@@ -376,7 +376,7 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
     let state = a.state();
     let panicked = tokio::spawn(async move {
         state
-            .with_lock("settings/main", || async {
+            .with_lock::<(), _, _>("settings/main", || async {
                 state
                     .write("settings/main", "worse")
                     .await

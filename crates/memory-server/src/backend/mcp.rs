@@ -38,6 +38,7 @@ fn fault_err(f: Fault) -> McpError {
                 FaultCode::RateLimited => ServiceCode::RateLimited,
                 FaultCode::TooLarge => ServiceCode::TooLarge,
                 FaultCode::CursorInvalid => ServiceCode::CursorInvalid,
+                FaultCode::Unavailable => ServiceCode::Unavailable,
             }),
             e.msg,
         ),

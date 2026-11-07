@@ -4,7 +4,7 @@ use std::sync::Arc;
 use tokio_postgres::Client;
 
 use super::{Backend, INSERT_DOCUMENT, store_error};
-use crate::port::{StateStore, StateStoreKind, StoreError, TailRead, resource_key};
+use crate::port::{LockFailed, StateStore, StateStoreKind, StoreError, TailRead, resource_key};
 
 const READ_BODIES: &str = "select string_agg(body, ''::bytea order by sequence) as body from (
   select 0::bigint as sequence, body from documents where key = $1
@@ -200,26 +200,18 @@ impl StateStore for PostgresStateStore {
 
     async fn with_lock<T, F, Fut>(&self, key: &str, work: F) -> T
     where
-        T: Send,
+        T: Send + LockFailed,
         F: FnOnce() -> Fut + Send,
         Fut: Future<Output = T> + Send,
     {
-        let lock_key = match resource_key(key) {
-            Ok(()) => format!("state:{key}"),
-            Err(error) => panic!("PostgreSQL with_lock refused the key: {error}"),
-        };
-        let result = self
-            .backend
-            .locked_transaction(&lock_key, || async { Ok(work().await) })
-            .await;
-        match result {
-            Ok(value) => value,
-            // No error channel in the trait's shape: running the work without
-            // the lock would break the invariant the lock exists for, so an
-            // infrastructure failure is a panic (and a panicking work future
-            // rolls the transaction back on its way out).
-            Err(error) => panic!("PostgreSQL with_lock failed before the work ran: {error}"),
+        if let Err(error) = resource_key(key) {
+            return T::lock_failed(error);
         }
+        let lock_key = format!("state:{key}");
+        self.backend
+            .locked_transaction(&lock_key, || async { Ok(work().await) })
+            .await
+            .unwrap_or_else(T::lock_failed)
     }
 
     async fn close(&self) -> Result<(), StoreError> {

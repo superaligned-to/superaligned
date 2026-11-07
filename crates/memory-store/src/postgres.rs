@@ -72,7 +72,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// `end({ timeout: 5 })`'s budget.
 const POOL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-const POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
+const POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 
 const KEY_TURNS_SWEEP: usize = 512;
 
@@ -379,7 +379,7 @@ impl Pool {
             tokio::time::timeout(POOL_ACQUIRE_TIMEOUT, self.permits.clone().acquire_owned())
                 .await
                 .map_err(|_| {
-                    StoreError::message(format!(
+                    StoreError::Busy(format!(
                         "PostgreSQL pool exhausted: no connection free within {}s",
                         POOL_ACQUIRE_TIMEOUT.as_secs()
                     ))
