@@ -63,7 +63,7 @@ export function Recalls({ namespace }: { namespace: string }): ReactElement {
 
   const [open, setOpen] = useState<string | null>(null);
 
-  const entries = journal.data?.pages.flatMap((p) => p.entries) ?? [];
+  const entries = journal.data?.pages.flatMap((p) => p.items) ?? [];
 
   if (journal.error) {
     return (

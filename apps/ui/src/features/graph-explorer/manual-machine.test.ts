@@ -118,7 +118,7 @@ test("visibility cancellation invalidates pending focus without discarding the s
 
 test("a failed HTTP recall reaches an honest failure state without a trace or fake result", async () => {
   const failure = new ApiHttpError({
-    url: "/v1/recall",
+    url: "/v1/recalls",
     status: 503,
     statusText: "Service Unavailable",
     correlationId: "request-7",

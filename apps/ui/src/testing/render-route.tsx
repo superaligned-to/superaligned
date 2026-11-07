@@ -31,7 +31,9 @@ export async function renderRoute(url: string, responses: Responses): Promise<Re
     const body = responses[target.pathname];
 
     return body === undefined
-      ? new Response(JSON.stringify({ error: `no fixture for ${target.pathname}` }), { status: 404 })
+      ? new Response(JSON.stringify({ error: { code: "not_found", message: `no fixture for ${target.pathname}` } }), {
+          status: 404,
+        })
       : new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   };
 

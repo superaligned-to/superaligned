@@ -54,7 +54,7 @@ function entry(seq: number, sessionKey: string | null = "agent-session", tokenId
 }
 
 function page(entries: RecallJournalEntry[], cursor: string | null = null): RecallJournalSlice {
-  return { namespace: "notes", entries, cursor, limit: 10, clamped: false };
+  return { namespace: "notes", items: entries, nextCursor: cursor, limit: 10, clamped: false };
 }
 
 function harness(playMs = 1000) {
@@ -396,7 +396,7 @@ test("expected poll failures remain visible until a successful retry of the same
   await settle();
   live.request().reply.reject(
     new ApiTransportError({
-      url: "/v1/recall-journal",
+      url: "/v1/recalls",
       cause: new Error("offline"),
       message: "Journal is offline",
     }),

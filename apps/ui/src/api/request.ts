@@ -8,7 +8,7 @@ export type Request = <A, I>(
   init?: RequestInit,
 ) => Effect.Effect<A, ApiError>;
 
-const HttpErrorBody = Schema.Struct({ error: Schema.String });
+const HttpErrorBody = Schema.Struct({ error: Schema.Struct({ code: Schema.String, message: Schema.String }) });
 
 export function createRequest(fetchPort: typeof fetch): Request {
   return <A, I>(schema: Schema.Schema<A, I>, url: string, init: RequestInit = {}): Effect.Effect<A, ApiError> =>
@@ -34,7 +34,7 @@ export function createRequest(fetchPort: typeof fetch): Request {
 
       if (!response.ok) {
         const decoded = Schema.decodeUnknownEither(Schema.parseJson(HttpErrorBody))(body);
-        const detail = Either.isRight(decoded) ? decoded.right.error : response.statusText;
+        const detail = Either.isRight(decoded) ? decoded.right.error.message : response.statusText;
 
         return yield* Effect.fail(
           new ApiHttpError({

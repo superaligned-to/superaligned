@@ -23,7 +23,7 @@ test("the overview shows memory totals, categories and attention items", async (
   expect(host.textContent).toContain("143 facts refused today");
   expect(host.textContent).toContain("deepseek-v4.1-flash");
   expect(host.querySelector('[aria-label="Memories by category"]')).not.toBeNull();
-  expect(view.calls).toContain("/v1/count?groupBy=category");
+  expect(view.calls).toContain("/v1/memories/counts?groupBy=category");
 });
 
 test("the overview offers no write or admin controls", async () => {
@@ -50,5 +50,5 @@ test("a namespace in the address is sent with every overview read", async () => 
   await until(() => view?.host.textContent?.includes("26,356") === true);
 
   expect(view.calls).toContain("/v1/overview?namespace=team");
-  expect(view.calls).toContain("/v1/count?groupBy=category&namespace=team");
+  expect(view.calls).toContain("/v1/memories/counts?groupBy=category&namespace=team");
 });

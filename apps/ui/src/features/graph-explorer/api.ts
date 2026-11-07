@@ -110,8 +110,8 @@ export type RecallJournalEntry = typeof RecallJournalEntry.Type;
 
 export const RecallJournalSlice = Schema.Struct({
   namespace: Schema.String,
-  entries: Schema.mutable(Schema.Array(RecallJournalEntry)),
-  cursor: Schema.NullOr(Schema.String),
+  items: Schema.mutable(Schema.Array(RecallJournalEntry)),
+  nextCursor: Schema.NullOr(Schema.String),
   limit: Count,
   clamped: Schema.Boolean,
 });
@@ -171,11 +171,11 @@ export function createGraphApi(fetchPort: typeof fetch): GraphApi {
 
     recall: (input) =>
       validate(RecallInputSchema, input, "recall input").pipe(
-        Effect.flatMap((decoded) =>
-          request(RecallResult, "/v1/recall", {
+        Effect.flatMap(({ namespace, ...body }) =>
+          request(RecallResult, `/v1/recalls?${new URLSearchParams({ namespace })}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(decoded),
+            body: JSON.stringify(body),
           }),
         ),
       ),
@@ -191,7 +191,7 @@ export function createGraphApi(fetchPort: typeof fetch): GraphApi {
           params.set("cursor", decoded.cursor);
         }
 
-        return yield* request(RecallJournalSlice, `/v1/recall-journal?${params}`);
+        return yield* request(RecallJournalSlice, `/v1/recalls?${params}`);
       }),
   };
 }

@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { path } from "../../api/path.ts";
 import { readOptions } from "../../api/read-options.ts";
 import type { Request } from "../../api/request.ts";
@@ -65,6 +65,8 @@ export const Alerts = Schema.Struct({
 
 export type Alerts = typeof Alerts.Type;
 
+const Health = Schema.Struct({ ok: Schema.Boolean, alerts: Alerts });
+
 export const Diagnostics = Schema.Struct({ dataDir: Schema.String, namespaces: Num });
 
 export type Diagnostics = typeof Diagnostics.Type;
@@ -72,8 +74,8 @@ export type Diagnostics = typeof Diagnostics.Type;
 export const overviewQueries = (request: Request, namespace: string | undefined) => ({
   overview: readOptions(["overview", namespace], () => request(Overview, path("/v1/overview", { namespace }))),
   categories: readOptions(["count", "category", namespace], () =>
-    request(CategoryCount, path("/v1/count", { groupBy: "category", namespace })),
+    request(CategoryCount, path("/v1/memories/counts", { groupBy: "category", namespace })),
   ),
-  alerts: readOptions(["alerts"], () => request(Alerts, "/v1/alerts")),
+  alerts: readOptions(["health"], () => request(Health, "/v1/health").pipe(Effect.map((h) => h.alerts))),
   diagnostics: readOptions(["diagnostics"], () => request(Diagnostics, "/v1/diagnostics")),
 });

@@ -14,7 +14,6 @@ const Counts = { observes: Num, recalls: Num, packedTokens: Num };
 export const Activity = Schema.Struct({
   namespace: Schema.String,
   window: Schema.Struct({ from: Schema.String, to: Schema.String }),
-  sessionTotal: Num,
   totals: Schema.Struct({ ...Counts, sessions: Num, unlinked: Num }),
   days: Schema.Array(Schema.Struct({ day: Schema.String, ...Counts })),
   agents: Schema.Array(Schema.Struct({ tokenId: Schema.NullOr(Schema.String), sessions: Num, ...Counts })),
@@ -48,8 +47,8 @@ export const RecallEntry = Schema.Struct({
 export type RecallEntry = typeof RecallEntry.Type;
 
 export const RecallSlice = Schema.Struct({
-  entries: Schema.Array(RecallEntry),
-  cursor: Schema.NullOr(Schema.String),
+  items: Schema.Array(RecallEntry),
+  nextCursor: Schema.NullOr(Schema.String),
 });
 
 export const WINDOWS = [
@@ -79,8 +78,8 @@ export const recallOptions = (request: Request, namespace: string) =>
     queryKey: ["recalls", namespace],
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) =>
-      runQuery(request(RecallSlice, path("/v1/recall-journal", { namespace, limit: 25, cursor: pageParam })), signal),
-    getNextPageParam: (last) => last.cursor ?? undefined,
+      runQuery(request(RecallSlice, path("/v1/recalls", { namespace, limit: 25, cursor: pageParam })), signal),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
     staleTime: 30_000,
     retry: false,
     refetchOnWindowFocus: false,

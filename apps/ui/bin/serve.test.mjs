@@ -79,36 +79,34 @@ describe("the read-only forwarder", () => {
     expect(last?.headers.origin).toBeUndefined();
   });
 
-  test("forwards search and recall bodies as reads", async () => {
-    for (const path of ["/v1/search", "/v1/recall"]) {
-      const res = await fetch(`${uiUrl}${path}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: "postgres" }),
-      });
+  test("forwards a recall body as a read", async () => {
+    const res = await fetch(`${uiUrl}/v1/recalls?namespace=team`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt: "postgres" }),
+    });
 
-      expect(res.status).toBe(200);
-      expect(seen.at(-1)?.body).toBe('{"text":"postgres"}');
-      expect(seen.at(-1)?.headers["content-type"]).toBe("application/json");
-    }
+    expect(res.status).toBe(200);
+    expect(seen.at(-1)?.body).toBe('{"prompt":"postgres"}');
+    expect(seen.at(-1)?.headers["content-type"]).toBe("application/json");
   });
 
   test("refuses every write, admin route and unknown route with 405 and never reaches the server", async () => {
     const before = seen.length;
 
     for (const [method, path] of [
-      ["POST", "/v1/write"],
-      ["POST", "/v1/forget"],
-      ["POST", "/v1/observe"],
-      ["PUT", "/v1/settings"],
-      ["POST", "/v1/purge"],
-      ["DELETE", "/v1/memories"],
-      ["GET", "/v1/unknown"],
+      ["POST", "/v1/memories"],
+      ["DELETE", "/v1/memories/m1"],
+      ["POST", "/v1/turns"],
+      ["PATCH", "/v1/settings"],
+      ["POST", "/v1/purges"],
+      ["POST", "/v1/memories/confirm"],
+      ["GET", "/v1"],
     ]) {
       const res = await fetch(`${uiUrl}${path}`, { method });
 
       expect(res.status, `${method} ${path}`).toBe(405);
-      expect((await res.json()).error).toMatch(/read-only/);
+      expect((await res.json()).error.message).toMatch(/read-only/);
     }
 
     expect((await fetch(`${uiUrl}/mcp`, { method: "POST" })).status).toBe(405);
@@ -118,9 +116,10 @@ describe("the read-only forwarder", () => {
   test("names the route table it allows", () => {
     expect(isReadRoute("GET", "/v1/overview")).toBe(true);
     expect(isReadRoute("HEAD", "/v1/graph")).toBe(true);
-    expect(isReadRoute("POST", "/v1/recall")).toBe(true);
+    expect(isReadRoute("GET", "/v1/memories")).toBe(true);
+    expect(isReadRoute("POST", "/v1/recalls")).toBe(true);
     expect(isReadRoute("POST", "/v1/memories")).toBe(false);
-    expect(isReadRoute("GET", "/v1/recall")).toBe(false);
+    expect(isReadRoute("GET", "/mcp")).toBe(false);
   });
 
   test("reports an unreachable memory server as 502", async () => {
@@ -137,7 +136,7 @@ describe("the read-only forwarder", () => {
     const res = await fetch(`${lonelyUrl}/v1/overview`);
 
     expect(res.status).toBe(502);
-    expect((await res.json()).error).toMatch(/unreachable/);
+    expect((await res.json()).error.message).toMatch(/unreachable/);
 
     await close(lonely);
   });

@@ -13,7 +13,7 @@ import { formatCount, formatPercent } from "../../format/count.ts";
 import type { HealthWindow, IngestHealth } from "./api.ts";
 import { HEALTH_WINDOWS, ingestionQueries } from "./api.ts";
 import { RecentChanges, RuleProposals } from "./changes.tsx";
-import { IngestJournal } from "./journal.tsx";
+import { IngestQueue } from "./ingest-queue.tsx";
 
 export type IngestionPageProps = { namespace: string | undefined };
 
@@ -83,8 +83,8 @@ export function IngestionPage({ namespace }: IngestionPageProps): ReactElement {
           <RecentChanges namespace={namespace} />
         </Panel>
         <RuleProposals namespace={namespace} />
-        <Panel title="Ingest journal" full>
-          <IngestJournal namespace={namespace} />
+        <Panel title="Ingest queue" full>
+          <IngestQueue namespace={namespace} />
         </Panel>
       </div>
     </div>

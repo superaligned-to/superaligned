@@ -27,7 +27,7 @@ test("a recall opens to show what was injected and links each memory", async () 
 
   await until(() => byText(host, ".recall__row", "Which datastore") !== undefined);
 
-  expect(view.calls).toContain("/v1/recall-journal?namespace=team&limit=25");
+  expect(view.calls).toContain("/v1/recalls?namespace=team&limit=25");
 
   await click(byText(host, ".recall__row", "Which datastore"));
 

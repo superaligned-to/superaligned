@@ -252,7 +252,7 @@ export const liveMachine = setup({
                 onDone: {
                   target: "WAITING",
                   actions: assign(({ context, event }) => ({
-                    baseline: event.output.entries[0],
+                    baseline: event.output.items[0],
                     bootstrapped: true,
                     pollError: null,
                     error: context.playError,
@@ -288,7 +288,7 @@ export const liveMachine = setup({
                       error: context.playError,
                       status: context.pollError === null ? context.status : waitingStatus(context),
                     };
-                    const head = event.output.entries[0];
+                    const head = event.output.items[0];
                     if (
                       head === undefined ||
                       (context.baseline !== undefined && compareEntries(head, context.baseline) <= 0)
@@ -297,11 +297,11 @@ export const liveMachine = setup({
                     }
 
                     const staged = stageEntries(context, [head]);
-                    if (event.output.cursor === null) {
+                    if (event.output.nextCursor === null) {
                       return { ...cleared, ...completeWindow(context, head, staged) };
                     }
 
-                    return { ...cleared, ...staged, windowHead: head, cursor: event.output.cursor };
+                    return { ...cleared, ...staged, windowHead: head, cursor: event.output.nextCursor };
                   }),
                 },
                 onError: {
@@ -339,12 +339,12 @@ export const liveMachine = setup({
                       throw new Error("Live recall drain requires its captured head");
                     }
 
-                    const boundary = event.output.entries.findIndex(
+                    const boundary = event.output.items.findIndex(
                       (entry) => context.baseline !== undefined && compareEntries(entry, context.baseline) <= 0,
                     );
                     const staged = stageEntries(
                       context,
-                      boundary < 0 ? event.output.entries : event.output.entries.slice(0, boundary),
+                      boundary < 0 ? event.output.items : event.output.items.slice(0, boundary),
                     );
                     const cleared = {
                       pagesRead: context.pagesRead + 1,
@@ -352,13 +352,13 @@ export const liveMachine = setup({
                       error: context.playError,
                       status: context.pollError === null ? context.status : waitingStatus(context),
                     };
-                    if (boundary >= 0 || event.output.cursor === null) {
+                    if (boundary >= 0 || event.output.nextCursor === null) {
                       return { ...cleared, ...completeWindow(context, head, staged) };
                     }
 
                     // Commit the next cursor only with its staged page. An aborted
                     // invocation leaves the previous cursor and pending rows intact.
-                    return { ...cleared, ...staged, cursor: event.output.cursor };
+                    return { ...cleared, ...staged, cursor: event.output.nextCursor };
                   }),
                 },
                 onError: {

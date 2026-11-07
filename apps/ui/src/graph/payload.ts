@@ -16,8 +16,8 @@ export const RawNode = Schema.Struct({
   content: Schema.optionalWith(Schema.String, { exact: true }),
   category: Schema.optionalWith(Schema.String, { exact: true }),
   created: Schema.optionalWith(Schema.String, { exact: true }),
-  valid_at: Schema.optionalWith(Schema.String, { exact: true }),
-  invalid_at: Schema.optionalWith(Schema.String, { exact: true }),
+  validAt: Schema.optionalWith(Schema.String, { exact: true }),
+  invalidAt: Schema.optionalWith(Schema.String, { exact: true }),
   // The graph endpoint preserves optional frontmatter JSON without coercing it.
   supersededBy: Schema.optionalWith(Schema.Unknown, { exact: true }),
   documentRef: Schema.optionalWith(Schema.Unknown, { exact: true }),

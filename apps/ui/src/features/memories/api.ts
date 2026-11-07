@@ -54,4 +54,4 @@ export const memoryListOptions = (request: Request, namespace: string | undefine
   });
 
 export const memoryFileOptions = (request: Request, id: string) =>
-  readOptions(["memory", id], () => request(MemoryFile, path("/v1/get", { id })));
+  readOptions(["memory", id], () => request(MemoryFile, `/v1/memories/${encodeURIComponent(id)}`));

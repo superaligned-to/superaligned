@@ -4,26 +4,6 @@ import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { extname, join, normalize, resolve, sep } from "node:path";
 
-const READ_PATHS = new Set([
-  "/v1/overview",
-  "/v1/health",
-  "/v1/count",
-  "/v1/alerts",
-  "/v1/diagnostics",
-  "/v1/namespaces",
-  "/v1/memories",
-  "/v1/get",
-  "/v1/graph",
-  "/v1/activity",
-  "/v1/recall-journal",
-  "/v1/ingest-health",
-  "/v1/ingest-journal",
-  "/v1/rule-proposals",
-  "/v1/changes",
-]);
-
-const READ_POSTS = new Set(["/v1/search", "/v1/recall"]);
-
 const FORWARDED_HEADERS = ["accept", "content-type", "content-length"];
 
 const MAX_BODY = 1_000_000;
@@ -44,14 +24,16 @@ const MIME = {
 
 export function isReadRoute(method, pathname) {
   if (method === "GET" || method === "HEAD") {
-    return READ_PATHS.has(pathname);
+    return pathname.startsWith("/v1/");
   }
 
-  return method === "POST" && READ_POSTS.has(pathname);
+  return method === "POST" && pathname === "/v1/recalls";
 }
 
-function sendJson(res, status, body) {
-  const text = JSON.stringify(body);
+const CODES = { 404: "not_found", 405: "forbidden", 413: "too_large", 500: "internal", 502: "unavailable" };
+
+function sendJson(res, status, message) {
+  const text = JSON.stringify({ error: { code: CODES[status] ?? "invalid_request", message } });
 
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
@@ -62,7 +44,7 @@ function sendJson(res, status, body) {
 
 function forward(req, res, url, target) {
   if (!isReadRoute(req.method, url.pathname)) {
-    sendJson(res, 405, { error: `memory-ui is read-only: ${req.method} ${url.pathname} is not forwarded` });
+    sendJson(res, 405, `memory-ui is read-only: ${req.method} ${url.pathname} is not forwarded`);
     return;
   }
 
@@ -79,7 +61,7 @@ function forward(req, res, url, target) {
   const declared = Number(req.headers["content-length"] ?? 0);
 
   if (declared > MAX_BODY) {
-    sendJson(res, 413, { error: "request body too large" });
+    sendJson(res, 413, "request body too large");
     return;
   }
 
@@ -110,7 +92,7 @@ function forward(req, res, url, target) {
 
   upstream.on("error", (error) => {
     if (!res.headersSent) {
-      sendJson(res, 502, { error: `memory server unreachable at ${target.origin}: ${error.message}` });
+      sendJson(res, 502, `memory server unreachable at ${target.origin}: ${error.message}`);
     } else {
       res.destroy(error);
     }
@@ -129,7 +111,7 @@ function forward(req, res, url, target) {
 
     if (received > MAX_BODY) {
       upstream.destroy();
-      sendJson(res, 413, { error: "request body too large" });
+      sendJson(res, 413, "request body too large");
       req.destroy();
       return;
     }
@@ -166,7 +148,7 @@ async function fileOf(root, pathname) {
 
 async function serveStatic(req, res, url, root) {
   if (req.method !== "GET" && req.method !== "HEAD") {
-    sendJson(res, 405, { error: "memory-ui serves files with GET and HEAD only" });
+    sendJson(res, 405, "memory-ui serves files with GET and HEAD only");
     return;
   }
 
@@ -177,7 +159,7 @@ async function serveStatic(req, res, url, root) {
   const file = asset ?? (fallback ? await fileOf(root, "/index.html") : undefined);
 
   if (file === undefined) {
-    sendJson(res, 404, { error: `not found: ${url.pathname}` });
+    sendJson(res, 404, `not found: ${url.pathname}`);
     return;
   }
 
@@ -213,7 +195,7 @@ export function createUiServer({ dist, target }) {
 
     serveStatic(req, res, url, root).catch((error) => {
       if (!res.headersSent) {
-        sendJson(res, 500, { error: error instanceof Error ? error.message : "static file failure" });
+        sendJson(res, 500, error instanceof Error ? error.message : "static file failure");
       } else {
         res.destroy();
       }

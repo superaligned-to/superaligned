@@ -1,4 +1,4 @@
-export const namespaces = ["team"];
+export const namespaces = { items: ["team"], nextCursor: null, total: 1 };
 
 export const overview = {
   namespace: "team",
@@ -37,7 +37,7 @@ export const overview = {
     dataDir: "/tmp/memory",
     totalBytes: 1257429375,
     files: 28459,
-    streams: [{ name: "ingest journal", where: "*/ingest-journal.jsonl", bytes: 551465871, files: 1 }],
+    streams: [{ name: "ingest queue", where: "*/ingest-journal.jsonl", bytes: 551465871, files: 1 }],
     connections: 0,
   },
 };
@@ -80,7 +80,6 @@ export const memories = {
   namespaces: ["team"],
   total: 26356,
   nextCursor: "c2",
-  memories: [],
   items: [
     {
       id: "mem-5a41725e5b4169b3ab966abd",
@@ -107,8 +106,8 @@ const counts = { observes: 45541, recalls: 2211, packedTokens: 2224491 };
 export const activity = {
   namespace: "team",
   window: { from: "2026-10-30T23:11:56.938Z", to: "2026-11-06T23:11:56.938Z" },
-  events: [],
-  cursor: null,
+  items: [],
+  nextCursor: null,
   total: 47752,
   sessions: [
     {
@@ -122,8 +121,6 @@ export const activity = {
       packedTokens: 27973,
     },
   ],
-  sessionCursor: null,
-  sessionTotal: 157,
   days: [
     { day: "2026-11-05", ...counts },
     { day: "2026-11-06", ...counts },
@@ -133,12 +130,12 @@ export const activity = {
   coverage: {},
 };
 
-export const recallJournal = {
+export const recalls = {
   namespace: "team",
-  cursor: null,
+  nextCursor: null,
   limit: 25,
   clamped: false,
-  entries: [
+  items: [
     {
       at: "2026-11-06T23:06:13.012Z",
       seq: 222,
@@ -177,13 +174,12 @@ export const ingestHealth = {
   alarms: {},
 };
 
-export const ingestJournal = {
+export const ingestQueue = {
   namespace: "team",
   nextCursor: null,
-  total: 1165326,
   limit: 30,
   clamped: false,
-  entries: [
+  items: [
     {
       at: "2026-11-06T23:07:25.146Z",
       namespace: "team",
@@ -193,7 +189,6 @@ export const ingestJournal = {
       verdict: "judge",
       detail: "Transient project status.",
       text: "Project plasma is mid-cutover from TypeScript to Rust.",
-      factIndex: 0,
     },
   ],
 };
@@ -202,7 +197,7 @@ export const changes = {
   namespace: "team",
   namespaces: ["team"],
   window: { from: "2026-10-30T23:12:42.374Z", to: "2026-11-06T23:12:42.374Z" },
-  changes: [
+  items: [
     {
       kind: "new",
       label: "new",
@@ -218,20 +213,20 @@ export const changes = {
   coverage: {},
 };
 
-export const noRuleProposals = { proposals: [], total: 0, limit: 20, nextCursor: null };
+export const noRuleProposals = { items: [], total: 0, limit: 20, nextCursor: null };
 
 export const dashboard = {
   "/v1/namespaces": namespaces,
   "/v1/overview": overview,
-  "/v1/count": categories,
-  "/v1/alerts": alerts,
+  "/v1/memories/counts": categories,
+  "/v1/health": { ok: true, alerts },
   "/v1/diagnostics": diagnostics,
   "/v1/memories": memories,
-  "/v1/get": memoryFile,
+  "/v1/memories/mem-5a41725e5b4169b3ab966abd": memoryFile,
   "/v1/activity": activity,
-  "/v1/recall-journal": recallJournal,
-  "/v1/ingest-health": ingestHealth,
-  "/v1/ingest-journal": ingestJournal,
-  "/v1/changes": changes,
+  "/v1/recalls": recalls,
+  "/v1/ingest-queue/health": ingestHealth,
+  "/v1/ingest-queue": ingestQueue,
+  "/v1/memories/changes": changes,
   "/v1/rule-proposals": noRuleProposals,
 };

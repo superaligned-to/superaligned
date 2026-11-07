@@ -25,7 +25,7 @@ export function RecentChanges({ namespace }: { namespace: string | undefined }):
               .map(([key, value]) => ({ key, label: key.replaceAll("_", " "), value }))}
           />
           <ul className="rows rows--compact" aria-label="Latest changes">
-            {data.changes.map((c) => (
+            {data.items.map((c) => (
               <li key={`${c.kind}:${c.id}:${c.at}`}>
                 <Badge tone={c.kind === "new" ? "ok" : "neutral"}>{c.label}</Badge>
                 <Link to="/memories" search={(prev) => ({ ...prev, id: c.id })} className="rows__text mono">
@@ -46,7 +46,7 @@ export function RuleProposals({ namespace }: { namespace: string | undefined }):
 
   const proposals = useQuery(ingestionQueries(request, namespace).proposals);
 
-  if (proposals.data?.proposals.length === 0) {
+  if (proposals.data?.items.length === 0) {
     return null;
   }
 
@@ -55,7 +55,7 @@ export function RuleProposals({ namespace }: { namespace: string | undefined }):
       <QueryState query={proposals}>
         {(data) => (
           <ul className="rows rows--compact">
-            {data.proposals.map((p) => (
+            {data.items.map((p) => (
               <li key={p.id}>
                 <Badge>{p.state}</Badge>
                 <span className="rows__text">{p.suggestedRule ?? p.targetHint ?? p.id}</span>

@@ -42,7 +42,7 @@ const entry: RecallJournalEntry = {
   latencyMs: 2,
 };
 
-const slice = { namespace: "main", entries: [entry], cursor: null, limit: 1, clamped: false };
+const slice = { namespace: "main", items: [entry], nextCursor: null, limit: 1, clamped: false };
 
 function client(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
@@ -106,11 +106,10 @@ test("API serializes validated recall input and decodes result", async () => {
   );
 
   assert.equal(result.includedMemories[0]?.id, "m1");
-  assert.equal(requests[0]?.url, "/v1/recall");
+  assert.equal(requests[0]?.url, "/v1/recalls?namespace=main");
   assert.equal(requests[0]?.init?.method, "POST");
   assert.deepEqual(JSON.parse(String(requests[0]?.init?.body)), {
     prompt: "why?",
-    namespace: "main",
     sessionKey: "ui:one",
     trace: true,
   });
@@ -159,7 +158,10 @@ test("journal requests encode namespace and cursor without since filters", async
 
 test("HTTP failures keep decoded server message, status and request correlation", async () => {
   const api = createGraphApi(async () =>
-    Response.json({ error: "the graph is not wired" }, { status: 400, headers: { "x-request-id": "request-1" } }),
+    Response.json(
+      { error: { code: "invalid_request", message: "the graph is not wired" } },
+      { status: 400, headers: { "x-request-id": "request-1" } },
+    ),
   );
 
   const result = await Effect.runPromise(Effect.either(api.graph()));
@@ -189,9 +191,7 @@ test("recall traces and journal entries reject malformed nested wire fields", as
   const badRecall = createGraphApi(async () =>
     Response.json({ ...recall, trace: { walk: [{ id: "m1", score: "high", hops: 0 }], selected: [] } }),
   );
-  const badJournal = createGraphApi(async () =>
-    Response.json({ ...slice, entries: [{ ...entry, selectedIds: [42] }] }),
-  );
+  const badJournal = createGraphApi(async () => Response.json({ ...slice, items: [{ ...entry, selectedIds: [42] }] }));
 
   const recallResult = await Effect.runPromise(
     Effect.either(badRecall.recall({ prompt: "why", namespace: "main", sessionKey: "ui", trace: true })),
@@ -215,7 +215,9 @@ test("unsafe HTTP bodies never appear as invented server messages", async () => 
 });
 
 test("error presentation unwraps expected failures from the Effect runtime", async () => {
-  const api = createGraphApi(async () => Response.json({ error: "graph disabled" }, { status: 400 }));
+  const api = createGraphApi(async () =>
+    Response.json({ error: { code: "invalid_request", message: "graph disabled" } }, { status: 400 }),
+  );
 
   await assert.rejects(Effect.runPromise(api.graph()), (error: unknown) => {
     assert.match(apiErrorMessage(error), /graph disabled/);
@@ -388,7 +390,7 @@ test("cancelling manual graph refresh does not cancel shared live playback", asy
 
     journalReads += 1;
 
-    return Response.json({ ...slice, entries: [{ ...entry, seq: Math.min(journalReads, 2) }] });
+    return Response.json({ ...slice, items: [{ ...entry, seq: Math.min(journalReads, 2) }] });
   });
   const queryClient = client();
   const adapters = createGraphQueries(api, queryClient);

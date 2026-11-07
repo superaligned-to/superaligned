@@ -29,7 +29,7 @@ export const IngestHealth = Schema.Struct({
 
 export type IngestHealth = typeof IngestHealth.Type;
 
-export const JournalEntry = Schema.Struct({
+export const QueueEntry = Schema.Struct({
   at: Schema.String,
   sessionKey: Schema.String,
   observationId: Schema.String,
@@ -44,18 +44,17 @@ export const JournalEntry = Schema.Struct({
   memoryId: Opt(Schema.String),
 });
 
-export type JournalEntry = typeof JournalEntry.Type;
+export type QueueEntry = typeof QueueEntry.Type;
 
-export const JournalPage = Schema.Struct({
-  entries: Schema.Array(JournalEntry),
+export const QueuePage = Schema.Struct({
+  items: Schema.Array(QueueEntry),
   nextCursor: Schema.NullOr(Schema.String),
-  total: Num,
 });
 
 export const Changes = Schema.Struct({
   total: Num,
   totals: Tally,
-  changes: Schema.Array(
+  items: Schema.Array(
     Schema.Struct({ kind: Schema.String, label: Schema.String, id: Schema.String, at: Schema.String }),
   ),
 });
@@ -64,7 +63,7 @@ export type Changes = typeof Changes.Type;
 
 export const RuleProposals = Schema.Struct({
   total: Num,
-  proposals: Schema.Array(
+  items: Schema.Array(
     Schema.Struct({
       id: Schema.String,
       at: Schema.String,
@@ -119,21 +118,23 @@ const chosen = (value: string): string | undefined => (value === "all" ? undefin
 export const ingestionQueries = (request: Request, namespace: string | undefined) => ({
   health: (hours: HealthWindow) =>
     readOptions(["ingest-health", namespace, hours], () =>
-      request(IngestHealth, path("/v1/ingest-health", { namespace, windowHours: hours })),
+      request(IngestHealth, path("/v1/ingest-queue/health", { namespace, windowHours: hours })),
     ),
-  changes: readOptions(["changes", namespace], () => request(Changes, path("/v1/changes", { namespace, limit: 12 }))),
+  changes: readOptions(["changes", namespace], () =>
+    request(Changes, path("/v1/memories/changes", { namespace, limit: 12 })),
+  ),
   proposals: readOptions(["rule-proposals", namespace], () =>
     request(RuleProposals, path("/v1/rule-proposals", { namespace })),
   ),
-  journal: (stage: string, verdict: string) =>
+  queue: (stage: string, verdict: string) =>
     infiniteQueryOptions({
-      queryKey: ["ingest-journal", namespace, stage, verdict],
+      queryKey: ["ingest-queue", namespace, stage, verdict],
       initialPageParam: "",
       queryFn: ({ pageParam, signal }) =>
         runQuery(
           request(
-            JournalPage,
-            path("/v1/ingest-journal", {
+            QueuePage,
+            path("/v1/ingest-queue", {
               namespace,
               stage: chosen(stage),
               reason: chosen(verdict),
