@@ -179,6 +179,7 @@ mod tests {
             entity_ref: None,
             structured_attributes: None,
             tags: None,
+            when: None,
             valid_at: None,
             quote: None,
         }

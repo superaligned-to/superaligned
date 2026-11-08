@@ -107,6 +107,7 @@ fn fact_of(value: &JsonValue) -> ExtractedFact {
                     .filter_map(|item| item.as_str().map(str::to_owned))
                     .collect()
             }),
+        when: None,
         valid_at: option_str(value, "validAt"),
         quote: option_str(value, "quote"),
     }

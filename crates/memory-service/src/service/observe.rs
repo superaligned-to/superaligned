@@ -358,7 +358,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     now: &now,
                 },
                 &PersistRequest {
-                    facts: output.facts.clone(),
+                    facts: crate::extraction::anchor_dates(output.facts.clone(), &turns),
                     namespace: namespace.clone(),
                     namespaces: namespaces.clone(),
                     agent,
@@ -582,6 +582,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             entity_ref: fact.entity_ref.clone(),
                             structured_attributes: attrs,
                             tags: None,
+                            when: None,
                             valid_at: None,
                             quote: None,
                         }],

@@ -46,7 +46,7 @@ pub fn extraction_instruction() -> String {
         "You extract durable memories from a conversation between a user and an agent.".to_owned(),
         String::new(),
         "Return JSON only, matching this shape:".to_owned(),
-        "{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"validAt\",\"quote\"}],".to_owned(),
+        "{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"when\",\"validAt\",\"quote\"}],".to_owned(),
         " \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}".to_owned(),
         String::new(),
         format!("category is one of: {}.", CATEGORY.join(", ")),
@@ -70,14 +70,15 @@ pub fn extraction_instruction() -> String {
         "structuredAttributes are the key/value pairs that identify what the fact is about,".to_owned(),
         "  so a later fact about the same thing can supersede this one.".to_owned(),
         "quote is the verbatim span from the turn that the fact came from.".to_owned(),
-        "validAt is the ISO date (YYYY-MM-DD) when the event happened or the fact started".to_owned(),
-        "  being true. Set it for every event or moment whose date the turn states or implies;".to_owned(),
-        "  omit it when the date is unknown. Never invent a date.".to_owned(),
+        "when is the time phrase exactly as the turn says it, for an event or moment the turn".to_owned(),
+        "  dates: \"yesterday\", \"last Sunday\", \"two weeks ago\", \"last summer\", \"next month\",".to_owned(),
+        "  \"on 8 May\", \"in 2022\". Do not work the date out yourself and do not put it in".to_owned(),
+        "  content: the date is computed from when and the date of the turn that says it.".to_owned(),
+        "  Omit when if the turn gives no time. Never invent one.".to_owned(),
+        "validAt is the ISO date (YYYY-MM-DD) when the fact started being true, only when the".to_owned(),
+        "  turn states that date outright and when is not set.".to_owned(),
         String::new(),
-        "Each turn starts with the date and time it was said, in brackets. Resolve relative".to_owned(),
-        "dates (\"yesterday\", \"last Sunday\", \"last year\", \"next month\", \"two weeks ago\")".to_owned(),
-        "against the date of the turn that says them, and write the absolute date into both".to_owned(),
-        "content and validAt, e.g. \"Melanie ran a charity race on 21 May 2023\".".to_owned(),
+        "Each turn starts with the date and time it was said, in brackets.".to_owned(),
         String::new(),
         "Write one fact per distinct detail. Keep names, titles, numbers, places, activities,".to_owned(),
         "list items, and what happened and when, each as its own fact. Do not merge distinct".to_owned(),
@@ -324,6 +325,7 @@ pub struct ExtractedFact {
     pub entity_ref: Option<String>,
     pub structured_attributes: Option<Vec<(String, String)>>,
     pub tags: Option<Vec<String>>,
+    pub when: Option<String>,
     pub valid_at: Option<String>,
     pub quote: Option<String>,
 }
@@ -375,6 +377,9 @@ impl ExtractedFact {
                         .collect(),
                 ),
             ));
+        }
+        if let Some(when) = &self.when {
+            entries.push(("when".to_owned(), JsonValue::String(when.clone())));
         }
         if let Some(valid_at) = &self.valid_at {
             entries.push(("validAt".to_owned(), JsonValue::String(valid_at.clone())));
@@ -491,6 +496,12 @@ fn validate_fact(value: &JsonValue) -> Result<ExtractedFact, Issues> {
         None => None,
         Some(value) => Some(validate_string_array(value).map_err(|issues| at("tags", issues))?),
     };
+    let when = field("when")
+        .and_then(absent)
+        .and_then(JsonValue::as_str)
+        .map(js_trim)
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned);
     let valid_at = field("validAt")
         .and_then(absent)
         .and_then(normalize_valid_at);
@@ -506,6 +517,7 @@ fn validate_fact(value: &JsonValue) -> Result<ExtractedFact, Issues> {
         entity_ref,
         structured_attributes,
         tags,
+        when,
         valid_at,
         quote,
     })
@@ -658,6 +670,69 @@ fn normalize_valid_at(value: &JsonValue) -> Option<String> {
         .and_then(iso_instant)
 }
 
+fn turn_day(turn: &crate::buffer::Turn) -> Option<chrono::NaiveDate> {
+    let ms = parse_instant(&turn.at)?;
+    chrono::DateTime::from_timestamp_millis(ms as i64).map(|t| t.date_naive())
+}
+
+fn said_in<'a>(
+    fact: &ExtractedFact,
+    turns: &'a [crate::buffer::Turn],
+) -> Option<&'a crate::buffer::Turn> {
+    let quote = fact.quote.as_deref().map(js_trim).filter(|q| !q.is_empty());
+    quote
+        .and_then(|q| {
+            let q = q.to_lowercase();
+            turns.iter().find(|t| t.content.to_lowercase().contains(&q))
+        })
+        .or_else(|| turns.last())
+}
+
+/// Dates each fact's `when` phrase against the day its turn was said, in code: the model
+/// copies the phrase, it does not do the calendar arithmetic. The resolved date replaces the
+/// model's validAt and is written into the content with the phrase it came from.
+#[must_use]
+pub fn anchor_dates(
+    facts: Vec<ExtractedFact>,
+    turns: &[crate::buffer::Turn],
+) -> Vec<ExtractedFact> {
+    facts
+        .into_iter()
+        .map(|mut fact| {
+            let Some(phrase) = fact.when.clone() else {
+                return fact;
+            };
+            let Some(base) = said_in(&fact, turns).and_then(turn_day) else {
+                return fact;
+            };
+            let body = fact.content.trim_end().trim_end_matches('.').to_owned();
+            match memory_core::relative_date::resolve(&phrase, base) {
+                Some(r) => {
+                    fact.valid_at = r
+                        .start
+                        .and_hms_opt(0, 0, 0)
+                        .map(|t| t.and_utc().timestamp_millis() as f64)
+                        .and_then(iso_instant);
+                    let note = match &r.relative {
+                        Some(rel) => format!("{}; {rel}", r.absolute),
+                        None => r.absolute.clone(),
+                    };
+                    if !body.contains(&r.absolute) {
+                        fact.content = format!("{body} ({note})");
+                    }
+                }
+                None => {
+                    fact.content = format!(
+                        "{body} ({phrase}, said {})",
+                        memory_core::relative_date::date_text(base)
+                    );
+                }
+            }
+            fact
+        })
+        .collect()
+}
+
 /// `buildExtractionMessages`.
 #[must_use]
 pub fn build_extraction_messages(
@@ -773,10 +848,78 @@ mod tests {
             "[2023-05-08 13:56 UTC] USER: I went to the support group yesterday"
         );
         let instruction = extraction_instruction();
-        assert!(instruction.contains("Resolve relative"));
-        assert!(instruction.contains("against the date of the turn that says them"));
-        assert!(instruction.contains("Never invent a date."));
+        assert!(instruction.contains("when is the time phrase exactly as the turn says it"));
+        assert!(instruction.contains("Do not work the date out yourself"));
+        assert!(instruction.contains("Never invent one."));
         assert!(!instruction.contains("still matter in a month"));
+    }
+
+    fn said(content: &str, at: &str) -> Turn {
+        Turn {
+            role: Role::User,
+            content: content.to_owned(),
+            at: at.to_owned(),
+            token_id: None,
+        }
+    }
+
+    fn dated(content: &str, when: Option<&str>, quote: Option<&str>) -> ExtractedFact {
+        ExtractedFact {
+            content: content.to_owned(),
+            category: "moment".to_owned(),
+            subject: None,
+            confidence: None,
+            entity_ref: None,
+            structured_attributes: None,
+            tags: None,
+            when: when.map(str::to_owned),
+            valid_at: Some("2001-01-01T00:00:00.000Z".to_owned()),
+            quote: quote.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_when_phrase_is_dated_in_code_against_the_turn_that_said_it() {
+        let turns = [
+            said(
+                "I ran a charity race last Sunday!",
+                "2023-05-25T13:56:00.000Z",
+            ),
+            said("Then we went camping.", "2023-06-09T10:00:00.000Z"),
+        ];
+        let out = anchor_dates(
+            vec![dated(
+                "Melanie ran a charity race.",
+                Some("last Sunday"),
+                Some("ran a charity race last sunday"),
+            )],
+            &turns,
+        );
+        assert_eq!(out[0].valid_at.as_deref(), Some("2023-05-21T00:00:00.000Z"));
+        assert_eq!(
+            out[0].content,
+            "Melanie ran a charity race (Sunday 21 May 2023; the Sunday before 25 May 2023)"
+        );
+    }
+
+    #[test]
+    fn without_a_matching_quote_the_last_turn_dates_the_fact() {
+        let turns = [
+            said("hello", "2023-05-25T13:56:00.000Z"),
+            said("bye", "2023-06-09T10:00:00.000Z"),
+        ];
+        let out = anchor_dates(vec![dated("Went camping", Some("yesterday"), None)], &turns);
+        assert_eq!(out[0].valid_at.as_deref(), Some("2023-06-08T00:00:00.000Z"));
+    }
+
+    #[test]
+    fn an_unknown_phrase_keeps_the_model_date_and_records_the_phrase() {
+        let turns = [said("x", "2023-05-25T13:56:00.000Z")];
+        let out = anchor_dates(vec![dated("Met Anna", Some("a while back"), None)], &turns);
+        assert_eq!(out[0].valid_at.as_deref(), Some("2001-01-01T00:00:00.000Z"));
+        assert_eq!(out[0].content, "Met Anna (a while back, said 25 May 2023)");
+        let plain = anchor_dates(vec![dated("Met Anna", None, None)], &turns);
+        assert_eq!(plain[0].content, "Met Anna");
     }
 
     #[test]

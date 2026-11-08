@@ -125,6 +125,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     entity_ref: req.entity_ref.clone(),
                     structured_attributes: req.structured_attributes.clone(),
                     tags: None,
+                    when: None,
                     valid_at: None,
                     quote: None,
                 }],

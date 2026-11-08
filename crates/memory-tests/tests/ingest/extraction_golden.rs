@@ -190,6 +190,7 @@ fn the_judge_message_shape_and_fail_open_sentence_are_the_recorded_ones() {
         entity_ref: None,
         structured_attributes: None,
         tags: None,
+        when: None,
         valid_at: None,
         quote: None,
     };
