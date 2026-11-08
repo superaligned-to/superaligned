@@ -28,6 +28,8 @@ pub struct SectionChunk {
     pub atomic: bool,
     pub id: Option<String>,
     pub locator: Option<String>,
+    /// The day a memory chunk is listed under: a sortable key and the heading text.
+    pub day: Option<(String, String)>,
 }
 
 impl SectionChunk {
@@ -38,6 +40,7 @@ impl SectionChunk {
             atomic: false,
             id: None,
             locator: None,
+            day: None,
         }
     }
 
@@ -54,7 +57,14 @@ impl SectionChunk {
             atomic: true,
             id: Some(id.into()),
             locator: Some(locator.into()),
+            day: None,
         }
+    }
+
+    #[must_use]
+    pub fn on_day(mut self, key: impl Into<String>, label: impl Into<String>) -> Self {
+        self.day = Some((key.into(), label.into()));
+        self
     }
 }
 
@@ -259,12 +269,75 @@ struct Body {
     truncated: bool,
 }
 
+const UNDATED: &str = "Undated";
+
+/// Admits memories in rank order, then lists them by day under a heading per day, oldest
+/// first, with undated memories last. Headings count against the budget when first used.
+fn render_by_day(
+    bucket: &SectionBucket,
+    available_chars: i64,
+    available_tokens: i64,
+    included: &mut Vec<IncludedMemory>,
+) -> Body {
+    let mut groups: BTreeMap<String, (String, Vec<&str>)> = BTreeMap::new();
+    let mut chars: i64 = 0;
+    let mut tokens: i64 = 0;
+    let mut truncated = false;
+    for chunk in &bucket.chunks {
+        let (key, label) = chunk.day.as_ref().map_or_else(
+            || ("~".to_owned(), UNDATED.to_owned()),
+            |(k, l)| (k.clone(), l.clone()),
+        );
+        let heading = format!("### {label}");
+        let new_group = !groups.contains_key(&key);
+        let cost = js_length(&chunk.text) as i64
+            + 2
+            + if new_group {
+                js_length(&heading) as i64 + 2
+            } else {
+                0
+            };
+        let cost_tokens = estimate_tokens(&chunk.text)
+            + if new_group {
+                estimate_tokens(&heading)
+            } else {
+                0
+            };
+        if chars + cost > available_chars || tokens + cost_tokens > available_tokens {
+            truncated = true;
+            continue;
+        }
+        chars += cost;
+        tokens += cost_tokens;
+        groups
+            .entry(key)
+            .or_insert_with(|| (heading, Vec::new()))
+            .1
+            .push(&chunk.text);
+        if let (Some(id), Some(locator)) = (&chunk.id, &chunk.locator) {
+            included.push(IncludedMemory {
+                id: id.clone(),
+                locator: locator.clone(),
+            });
+        }
+    }
+    let text = groups
+        .into_values()
+        .map(|(heading, lines)| format!("{heading}\n\n{}", lines.join("\n\n")))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    Body { text, truncated }
+}
+
 fn render_memories(
     bucket: &SectionBucket,
     available_chars: i64,
     available_tokens: i64,
     included: &mut Vec<IncludedMemory>,
 ) -> Body {
+    if bucket.chunks.iter().any(|c| c.day.is_some()) {
+        return render_by_day(bucket, available_chars, available_tokens, included);
+    }
     let mut parts: Vec<&str> = Vec::new();
     let mut chars: i64 = 0;
     let mut tokens: i64 = 0;
@@ -344,6 +417,51 @@ mod tests {
                 locator: format!("ns/memories/2026-03-01/{id}.md"),
             })
             .collect()
+    }
+
+    #[test]
+    fn dated_memories_list_by_day_while_admission_and_ids_keep_rank_order() {
+        let chunks = vec![
+            memory("late", "- late").on_day("2023-06-01", "Thursday 1 June 2023"),
+            memory("none", "- undated"),
+            memory("early", "- early").on_day("2023-05-08", "Monday 8 May 2023"),
+            memory("late2", "- late two").on_day("2023-06-01", "Thursday 1 June 2023"),
+        ];
+        let r = assemble_sections(
+            &[SectionBucket::new(SectionId::Memories, chunks)],
+            Budget {
+                chars: 4000,
+                tokens: 1000,
+            },
+        );
+        assert_eq!(
+            r.included_memories,
+            included(&["late", "none", "early", "late2"])
+        );
+        assert!(r.context.ends_with(
+            "### Monday 8 May 2023\n\n- early\n\n### Thursday 1 June 2023\n\n- late\n\n- late two\n\n### Undated\n\n- undated"
+        ));
+        assert!(estimate_tokens(&r.context) <= 1000);
+    }
+
+    #[test]
+    fn a_heading_counts_against_the_budget_when_its_day_is_first_used() {
+        let chunks = vec![
+            memory("a", &"a".repeat(40)).on_day("2023-05-08", "Monday 8 May 2023"),
+            memory("b", &"b".repeat(40)).on_day("2023-05-09", "Tuesday 9 May 2023"),
+        ];
+        let heading = js_length("## Relevant memories\n\n") as i64;
+        let one = heading + 40 + 2 + js_length("### Monday 8 May 2023") as i64 + 2;
+        let r = assemble_sections(
+            &[SectionBucket::new(SectionId::Memories, chunks)],
+            Budget {
+                chars: one + 10,
+                tokens: 1000,
+            },
+        );
+        assert_eq!(r.included_memories, included(&["a"]));
+        assert!(r.truncated);
+        assert!(js_length(&r.context) as i64 <= one + 10);
     }
 
     #[test]

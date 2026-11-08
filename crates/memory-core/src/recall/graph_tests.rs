@@ -718,17 +718,12 @@ fn a_winner_packs_with_its_adjacent_turns_in_time_order_and_dated() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(ids(&got), ["before", "hit", "after"]);
+    assert!(got.context.contains(
+        "### Monday 2 March 2026\n\n- we met at the harbour cafe\n\n- the staging port is 4000"
+    ));
     assert!(
         got.context
-            .contains("- [2026-03-02] we met at the harbour cafe")
-    );
-    assert!(
-        got.context
-            .contains("- [2026-03-02] the staging port is 4000")
-    );
-    assert!(
-        got.context
-            .contains("- [2026-06-01, said 2026-03-02] bring the badge")
+            .contains("### Monday 1 June 2026\n\n- (said Monday 2 March 2026) bring the badge")
     );
 }
 
@@ -765,11 +760,24 @@ fn a_line_dates_what_happened_then_when_it_was_said() {
     ]);
     let ask = RecallRequest::new("caroline", "team").with_budget(6000, 1500);
     let got = run_full(&source, &ask, None, None, None, None).unwrap_or_else(|e| panic!("{e}"));
+    let order: Vec<usize> = [
+        "### Sunday 7 May 2023",
+        "- (said Monday 8 May 2023) caroline went to the support group",
+        "### Monday 8 May 2023",
+        "### Sunday 7 June 2026",
+        "- caroline likes the beach",
+    ]
+    .iter()
+    .map(|line| {
+        got.context
+            .find(line)
+            .unwrap_or_else(|| panic!("{line} missing from {}", got.context))
+    })
+    .collect();
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{}", got.context);
     for line in [
-        "- [2023-05-07, said 2023-05-08] caroline went to the support group",
-        "- [2023-05-08] caroline painted a sunrise",
-        "- [2023-05-08] caroline researched adoption agencies",
-        "- [2026-06-07] caroline likes the beach",
+        "- caroline painted a sunrise",
+        "- caroline researched adoption agencies",
     ] {
         assert!(
             got.context.contains(line),

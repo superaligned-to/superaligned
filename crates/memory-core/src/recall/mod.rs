@@ -525,16 +525,22 @@ fn day(at: Option<&str>) -> Option<String> {
         .map(|iso| iso.chars().take(10).collect())
 }
 
-/// When it happened, then when it was said if that differs: `2023-05-08, said 2023-05-15`.
-fn day_of(file: &MemoryFile) -> Option<String> {
+/// The day a memory is listed under (when it happened, else when it was said) and, when
+/// those differ, the day it was said.
+fn days_of(file: &MemoryFile) -> (Option<String>, Option<String>) {
     let fm = &file.frontmatter;
     let happened = day(fm.valid_at());
     let said = day(fm.get("observedAt").and_then(JsonValue::as_str)).or_else(|| day(fm.created()));
     match (happened, said) {
-        (Some(h), Some(s)) if h != s => Some(format!("{h}, said {s}")),
-        (Some(h), _) => Some(h),
-        (None, s) => s,
+        (Some(h), Some(s)) if h != s => (Some(h), Some(s)),
+        (Some(h), _) => (Some(h), None),
+        (None, s) => (s, None),
     }
+}
+
+fn day_label(key: &str) -> String {
+    chrono::NaiveDate::parse_from_str(key, "%Y-%m-%d")
+        .map_or_else(|_| key.to_owned(), crate::relative_date::day_text)
 }
 
 #[must_use]
@@ -829,17 +835,25 @@ pub fn assembly_kept(
         picked
             .iter()
             .map(|entry| {
-                let day = day_of(&entry.file).map_or_else(String::new, |d| format!("[{d}] "));
+                let (listed, said) = days_of(&entry.file);
+                let said = said.map_or_else(String::new, |s| format!("(said {}) ", day_label(&s)));
                 let concluded = if is_derived(&entry.file.frontmatter) {
                     "(concluded) "
                 } else {
                     ""
                 };
-                SectionChunk::memory(
-                    format!("- {day}{concluded}{}", entry.file.content),
+                let chunk = SectionChunk::memory(
+                    format!("- {said}{concluded}{}", entry.file.content),
                     entry.file.frontmatter.id().unwrap_or_default(),
                     entry.file.locator.clone(),
-                )
+                );
+                match listed {
+                    Some(key) => {
+                        let label = day_label(&key);
+                        chunk.on_day(key, label)
+                    }
+                    None => chunk,
+                }
             })
             .collect()
     };

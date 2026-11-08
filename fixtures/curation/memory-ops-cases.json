@@ -1673,7 +1673,7 @@
         {
           "id": "hops-1",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs\n\n- [2026-01-01] the release train ships every week\n\n- [2026-01-01] a rollback restores the previous release",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs\n\n- the release train ships every week\n\n- a rollback restores the previous release",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1688,7 +1688,7 @@
         {
           "id": "hops-2",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs\n\n- [2026-01-01] the release train ships every week\n\n- [2026-01-01] a rollback restores the previous release\n\n- [2026-01-01] pager escalation follows the oncall rota",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs\n\n- the release train ships every week\n\n- a rollback restores the previous release\n\n- pager escalation follows the oncall rota",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1704,7 +1704,7 @@
         {
           "id": "hops-3",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs\n\n- [2026-01-01] the release train ships every week\n\n- [2026-01-01] a rollback restores the previous release\n\n- [2026-01-01] pager escalation follows the oncall rota",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs\n\n- the release train ships every week\n\n- a rollback restores the previous release\n\n- pager escalation follows the oncall rota",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1720,7 +1720,7 @@
         {
           "id": "hops-4",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs\n\n- [2026-01-01] the release train ships every week\n\n- [2026-01-01] a rollback restores the previous release\n\n- [2026-01-01] pager escalation follows the oncall rota",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs\n\n- the release train ships every week\n\n- a rollback restores the previous release\n\n- pager escalation follows the oncall rota",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1736,7 +1736,7 @@
         {
           "id": "hops-5",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs\n\n- [2026-01-01] the release train ships every week\n\n- [2026-01-01] a rollback restores the previous release\n\n- [2026-01-01] pager escalation follows the oncall rota",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs\n\n- the release train ships every week\n\n- a rollback restores the previous release\n\n- pager escalation follows the oncall rota",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1752,7 +1752,7 @@
         {
           "id": "beam-1",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs\n\n- [2026-01-01] the release train ships every week\n\n- [2026-01-01] a rollback restores the previous release\n\n- [2026-01-01] the oncall rotation covers the release window",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs\n\n- the release train ships every week\n\n- a rollback restores the previous release\n\n- the oncall rotation covers the release window",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1768,7 +1768,7 @@
         {
           "id": "beam-2",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs\n\n- [2026-01-01] the release train ships every week\n\n- [2026-01-01] a rollback restores the previous release\n\n- [2026-01-01] pager escalation follows the oncall rota",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs\n\n- the release train ships every week\n\n- a rollback restores the previous release\n\n- pager escalation follows the oncall rota",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1784,7 +1784,7 @@
         {
           "id": "beam-4",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs\n\n- [2026-01-01] the release train ships every week\n\n- [2026-01-01] a rollback restores the previous release\n\n- [2026-01-01] pager escalation follows the oncall rota",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs\n\n- the release train ships every week\n\n- a rollback restores the previous release\n\n- pager escalation follows the oncall rota",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1800,7 +1800,7 @@
         {
           "id": "beam-16",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs\n\n- [2026-01-01] the release train ships every week\n\n- [2026-01-01] a rollback restores the previous release\n\n- [2026-01-01] pager escalation follows the oncall rota",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs\n\n- the release train ships every week\n\n- a rollback restores the previous release\n\n- pager escalation follows the oncall rota",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1816,7 +1816,7 @@
         {
           "id": "decay-low",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs\n\n- [2026-01-01] the release train ships every week\n\n- [2026-01-01] a rollback restores the previous release",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs\n\n- the release train ships every week\n\n- a rollback restores the previous release",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1831,7 +1831,7 @@
         {
           "id": "score-high",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1844,7 +1844,7 @@
         {
           "id": "nodes-few",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs\n\n- [2026-01-01] the release train ships every week",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs\n\n- the release train ships every week",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1858,7 +1858,7 @@
         {
           "id": "limit-3",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs\n\n- [2026-01-01] the release train ships every week",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs\n\n- the release train ships every week",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1872,7 +1872,7 @@
         {
           "id": "limit-9",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs\n\n- [2026-01-01] the release train ships every week\n\n- [2026-01-01] a rollback restores the previous release\n\n- [2026-01-01] pager escalation follows the oncall rota\n\n- [2026-01-01] the oncall rotation covers the release window\n\n- [2026-01-01] postmortem notes live in the wiki",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs\n\n- the release train ships every week\n\n- a rollback restores the previous release\n\n- pager escalation follows the oncall rota\n\n- the oncall rotation covers the release window\n\n- postmortem notes live in the wiki",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
@@ -1890,7 +1890,7 @@
         {
           "id": "budget-tiny",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the deploy pipeline caches dependencies between runs",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the deploy pipeline caches dependencies between runs",
           "truncated": true,
           "degraded": false,
           "seedCount": 2,
@@ -1903,7 +1903,7 @@
         {
           "id": "lambda-0",
           "clamped": true,
-          "context": "## Relevant memories\n\n- [2026-01-01] the deploy pipeline publishes the staging build\n\n- [2026-01-01] the release train ships every week\n\n- [2026-01-01] pager escalation follows the oncall rota\n\n- [2026-01-01] postmortem notes live in the wiki\n\n- [2026-01-01] the oncall rotation covers the release window",
+          "context": "## Relevant memories\n\n### Thursday 1 January 2026\n\n- the deploy pipeline publishes the staging build\n\n- the release train ships every week\n\n- pager escalation follows the oncall rota\n\n- postmortem notes live in the wiki\n\n- the oncall rotation covers the release window",
           "truncated": false,
           "degraded": false,
           "seedCount": 2,
