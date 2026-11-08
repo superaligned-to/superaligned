@@ -527,11 +527,18 @@ fn validate_category(value: &JsonValue) -> Result<String, Issues> {
     let JsonValue::String(text) = value else {
         return Err(issue("", enum_message(&CATEGORY, value)));
     };
-    if CATEGORY.contains(&text.as_str()) {
-        Ok(text.clone())
-    } else {
-        Err(issue("", enum_message(&CATEGORY, value)))
+    let lowered = text.trim().to_lowercase();
+    if CATEGORY.contains(&lowered.as_str()) {
+        return Ok(lowered);
     }
+    Ok(match lowered.as_str() {
+        "goal" | "intention" | "plan" | "aim" | "promise" => "commitment",
+        "belief" | "value" | "rule" => "principle",
+        "habit" | "interest" | "like" | "dislike" | "opinion" => "preference",
+        "event" | "activity" | "practice" | "experience" => "moment",
+        _ => "fact",
+    }
+    .to_owned())
 }
 
 /// zod's enum message: quoted for strings, JSON for everything else.
@@ -923,6 +930,27 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_category_maps_or_falls_back_and_keeps_the_rest_of_the_batch() {
+        let value = JsonValue::from_json_str(
+            r#"{"facts":[
+                {"content":"a","category":"goal"},
+                {"content":"b","category":"Habit"},
+                {"content":"c","category":"belief"},
+                {"content":"d","category":"activity"},
+                {"content":"e","category":"vibe"},
+                {"content":"f","category":"decision"}
+            ]}"#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let output = parse_extraction_output(&value).unwrap_or_else(|error| panic!("{error}"));
+        let got: Vec<&str> = output.facts.iter().map(|f| f.category.as_str()).collect();
+        assert_eq!(
+            got,
+            ["commitment", "preference", "principle", "moment", "fact", "decision"]
+        );
+    }
+
+    #[test]
     fn a_partial_valid_at_widens_and_a_bad_one_drops_without_failing() {
         let parse = |raw: &str| {
             let value = JsonValue::from_json_str(&format!(
@@ -1007,9 +1035,9 @@ mod tests {
     fn refusals_keep_the_recorded_issue_text() {
         let cases: [(&str, &str, &str); 6] = [
             (
-                r#"{"facts":[{"content":"a","category":"vibe"}]}"#,
+                r#"{"facts":[{"content":"a","category":7}]}"#,
                 "facts.0.category",
-                "Invalid enum value. Expected 'fact' | 'decision' | 'preference' | 'commitment' | 'relationship' | 'principle' | 'moment' | 'skill' | 'procedure', received 'vibe'",
+                "Invalid enum value. Expected 'fact' | 'decision' | 'preference' | 'commitment' | 'relationship' | 'principle' | 'moment' | 'skill' | 'procedure', received 7",
             ),
             (
                 r#"{"facts":[{"content":"","category":"fact"}]}"#,
