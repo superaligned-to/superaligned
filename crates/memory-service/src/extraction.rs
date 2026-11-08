@@ -946,7 +946,14 @@ mod tests {
         let got: Vec<&str> = output.facts.iter().map(|f| f.category.as_str()).collect();
         assert_eq!(
             got,
-            ["commitment", "preference", "principle", "moment", "fact", "decision"]
+            [
+                "commitment",
+                "preference",
+                "principle",
+                "moment",
+                "fact",
+                "decision"
+            ]
         );
     }
 
