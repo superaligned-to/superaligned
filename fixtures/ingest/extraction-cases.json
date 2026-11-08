@@ -212,7 +212,7 @@
       "issues": []
     },
     {
-      "name": "bad-category",
+      "name": "unknown-category-falls-back-to-fact",
       "input": {
         "facts": [
           {
@@ -222,12 +222,66 @@
         ],
         "corrections": []
       },
+      "ok": true,
+      "value": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": "fact"
+          }
+        ],
+        "corrections": []
+      },
+      "issues": []
+    },
+    {
+      "name": "category-aliases-map",
+      "input": {
+        "facts": [
+          {
+            "content": "a",
+            "category": "goal"
+          },
+          {
+            "content": "b",
+            "category": "Habit"
+          }
+        ],
+        "corrections": []
+      },
+      "ok": true,
+      "value": {
+        "facts": [
+          {
+            "content": "a",
+            "category": "commitment"
+          },
+          {
+            "content": "b",
+            "category": "preference"
+          }
+        ],
+        "corrections": []
+      },
+      "issues": []
+    },
+    {
+      "name": "bad-category",
+      "input": {
+        "facts": [
+          {
+            "content": "a fact",
+            "category": 7
+          }
+        ],
+        "corrections": []
+      },
       "ok": false,
       "value": null,
       "issues": [
         {
           "path": "facts.0.category",
-          "message": "Invalid enum value. Expected 'fact' | 'decision' | 'preference' | 'commitment' | 'relationship' | 'principle' | 'moment' | 'skill' | 'procedure', received 'vibe'"
+          "message": "Invalid enum value. Expected 'fact' | 'decision' | 'preference' | 'commitment' | 'relationship' | 'principle' | 'moment' | 'skill' | 'procedure', received 7"
         }
       ]
     },
