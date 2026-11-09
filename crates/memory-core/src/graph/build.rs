@@ -12,7 +12,9 @@
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap};
 
-use crate::entity_type::{EntitySubtype, classify_entity_subtype, majority_subtype};
+use crate::entity_type::{
+    EntitySubtype, EntityVocabs, classify_entity_subtype_in, majority_subtype,
+};
 use crate::graph::types::{
     EdgeKind, GraphEdge, GraphNode, NodeKind, RelationDefs, edge_id, entity_node_id,
     node_interval_of, resolved_entity_ref,
@@ -155,20 +157,26 @@ pub fn build_graph<M: Borrow<MemoryFile>>(
     corpus: &[M],
     resolve: Option<&dyn Fn(&str) -> String>,
 ) -> BuiltGraph {
-    build_graph_with(corpus, resolve, &RelationDefs::new())
+    build_graph_with(
+        corpus,
+        resolve,
+        &EntityVocabs::default(),
+        &RelationDefs::new(),
+    )
 }
 
 #[must_use]
 pub fn build_graph_with<M: Borrow<MemoryFile>>(
     corpus: &[M],
     resolve: Option<&dyn Fn(&str) -> String>,
+    vocabs: &EntityVocabs,
     defs: &RelationDefs,
 ) -> BuiltGraph {
     let facts: Vec<GraphFacts> = corpus
         .iter()
         .filter_map(|m| graph_facts(m.borrow()))
         .collect();
-    assemble_with(&facts, resolve, defs)
+    assemble_with(&facts, resolve, vocabs, defs)
 }
 
 /// The graph a set of records' facts make. An entity node takes the namespace
@@ -179,7 +187,12 @@ pub fn assemble<F: Borrow<GraphFacts>>(
     facts: &[F],
     resolve: Option<&dyn Fn(&str) -> String>,
 ) -> BuiltGraph {
-    assemble_with(facts, resolve, &RelationDefs::new())
+    assemble_with(
+        facts,
+        resolve,
+        &EntityVocabs::default(),
+        &RelationDefs::new(),
+    )
 }
 
 pub(crate) fn entity_node(id: &str, namespace: &str) -> GraphNode {
@@ -198,6 +211,7 @@ pub(crate) fn entity_node(id: &str, namespace: &str) -> GraphNode {
 pub fn assemble_with<F: Borrow<GraphFacts>>(
     facts: &[F],
     resolve: Option<&dyn Fn(&str) -> String>,
+    vocabs: &EntityVocabs,
     defs: &RelationDefs,
 ) -> BuiltGraph {
     let mut nodes: BTreeMap<String, GraphNode> = BTreeMap::new();
@@ -253,8 +267,9 @@ pub fn assemble_with<F: Borrow<GraphFacts>>(
                     // resolves the name but never rewrites it, so a declaration
                     // has to survive a bare canonical — and falls back to the
                     // resolved spelling.
-                    let subtype = classify_entity_subtype(entity_ref).or_else(|| {
-                        classify_entity_subtype(&resolved_entity_ref(entity_ref, resolve))
+                    let vocab = vocabs.for_namespace(&f.namespace);
+                    let subtype = classify_entity_subtype_in(vocab, entity_ref).or_else(|| {
+                        classify_entity_subtype_in(vocab, &resolved_entity_ref(entity_ref, resolve))
                     });
                     (entity_node_id(entity_ref, resolve), subtype)
                 })
@@ -273,14 +288,15 @@ pub fn assemble_with<F: Borrow<GraphFacts>>(
                 if !nodes.contains_key(&to) {
                     nodes.insert(to.clone(), entity_node(&to, &f.namespace));
                 }
-                let target_subtype = classify_entity_subtype(target)
-                    .or_else(|| classify_entity_subtype(&resolved_entity_ref(target, resolve)));
+                let tvocab = vocabs.for_namespace(&f.namespace);
+                let target_subtype = classify_entity_subtype_in(tvocab, target).or_else(|| {
+                    classify_entity_subtype_in(tvocab, &resolved_entity_ref(target, resolve))
+                });
                 if let Some(subtype) = target_subtype {
                     declared.entry(to.clone()).or_default().push(subtype);
                 }
-                let mut edge =
-                    GraphEdge::relation(entity.clone(), to, label, id, defs.get(label))
-                        .confident(f.confidence);
+                let mut edge = GraphEdge::relation(entity.clone(), to, label, id, defs.get(label))
+                    .confident(f.confidence);
                 if !edge.is_timeless() {
                     edge = edge.between(f.valid_at.clone(), f.invalid_at.clone());
                 }
@@ -350,7 +366,7 @@ pub fn assemble_with<F: Borrow<GraphFacts>>(
         .values_mut()
         .filter(|node| node.kind == NodeKind::Entity)
     {
-        let base = if node.subtype.is_some_and(EntitySubtype::is_actor) {
+        let base = if node.subtype.as_ref().is_some_and(EntitySubtype::is_actor) {
             ACTOR_IMPORTANCE
         } else {
             ENTITY_IMPORTANCE
@@ -474,7 +490,10 @@ mod tests {
         );
         let node = g.nodes.get(&entity_node_id("project:x", Some(&resolve)));
         assert_eq!(node.map(|n| n.id.as_str()), Some("entity:x"));
-        assert_eq!(node.and_then(|n| n.subtype), Some(EntitySubtype::Project));
+        assert_eq!(
+            node.and_then(|n| n.subtype.clone()),
+            Some(EntitySubtype::Project)
+        );
         assert!(!g.nodes.contains_key("entity:project:x"));
     }
 
@@ -834,9 +853,91 @@ mod tests {
         assert_eq!(
             g.nodes
                 .get(&entity_node_id("project-endurance", None))
-                .and_then(|node| node.subtype),
+                .and_then(|node| node.subtype.clone()),
             Some(EntitySubtype::Project)
         );
+    }
+
+    fn vocabs_for(namespace: &str, defs: &[(&str, bool)]) -> EntityVocabs {
+        let extra = defs
+            .iter()
+            .map(|(prefix, actor)| crate::entity_type::EntityTypeDef {
+                prefix: (*prefix).to_owned(),
+                desc: String::new(),
+                actor: *actor,
+                color: None,
+            })
+            .collect();
+        match crate::entity_type::EntityVocab::new(extra) {
+            Ok(vocab) => EntityVocabs::new(BTreeMap::from([(namespace.to_owned(), vocab)])),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    fn team_vocabs(defs: &[(&str, bool)]) -> EntityVocabs {
+        vocabs_for("team", defs)
+    }
+
+    #[test]
+    fn a_custom_prefix_types_the_entity_node_and_serialises_as_its_id() {
+        let g = build_graph_with(
+            &[mem("m1", &[("entityRef", "module:auth".into())])],
+            None,
+            &team_vocabs(&[("module", false)]),
+            &RelationDefs::new(),
+        );
+        let node = &g.nodes[&entity_node_id("module:auth", None)];
+        assert_eq!(
+            node.subtype,
+            Some(EntitySubtype::Custom {
+                id: "module".into(),
+                actor: false
+            })
+        );
+        let json = serde_json::to_value(node).unwrap_or_default();
+        assert_eq!(json["subtype"], "module");
+    }
+
+    #[test]
+    fn a_prefix_outside_the_vocabulary_leaves_the_node_untyped_with_its_slug() {
+        let g = build_graph(&[mem("m1", &[("entityRef", "module:auth".into())])], None);
+        let node = &g.nodes[&entity_node_id("module:auth", None)];
+        assert_eq!(node.id, "entity:module:auth");
+        assert_eq!(node.subtype, None);
+    }
+
+    #[test]
+    fn the_dash_heuristics_do_not_type_a_node_for_a_custom_type() {
+        let g = build_graph_with(
+            &[mem("m1", &[("entityRef", "api-service".into())])],
+            None,
+            &team_vocabs(&[("service", false)]),
+            &RelationDefs::new(),
+        );
+        assert_eq!(g.nodes[&entity_node_id("api-service", None)].subtype, None);
+    }
+
+    #[test]
+    fn a_custom_actor_type_gets_the_actor_importance() {
+        let g = build_graph_with(
+            &[mem("m1", &[("entityRef", "bot:triage".into())])],
+            None,
+            &team_vocabs(&[("bot", true)]),
+            &RelationDefs::new(),
+        );
+        let importance = g.nodes[&entity_node_id("bot:triage", None)].importance;
+        assert!((importance - ACTOR_IMPORTANCE).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_vocabulary_applies_only_to_its_own_namespace() {
+        let g = build_graph_with(
+            &[mem("m1", &[("entityRef", "module:auth".into())])],
+            None,
+            &vocabs_for("other", &[("module", false)]),
+            &RelationDefs::new(),
+        );
+        assert_eq!(g.nodes[&entity_node_id("module:auth", None)].subtype, None);
     }
 
     #[test]
@@ -875,7 +976,7 @@ mod tests {
         assert_eq!(
             g.nodes
                 .get(&entity_node_id("endurance", Some(&resolve)))
-                .and_then(|node| node.subtype),
+                .and_then(|node| node.subtype.clone()),
             Some(EntitySubtype::Project)
         );
     }
@@ -896,7 +997,7 @@ mod tests {
         assert_eq!(
             g.nodes
                 .get(&entity_node_id("project-endurance", Some(&resolve)))
-                .and_then(|node| node.subtype),
+                .and_then(|node| node.subtype.clone()),
             Some(EntitySubtype::Project)
         );
     }
@@ -916,7 +1017,7 @@ mod tests {
         assert_eq!(
             g.nodes
                 .get(&entity_node_id("acme", Some(&resolve)))
-                .and_then(|node| node.subtype),
+                .and_then(|node| node.subtype.clone()),
             Some(EntitySubtype::Company),
             "one declaration types the node"
         );
@@ -941,7 +1042,7 @@ mod tests {
             majority
                 .nodes
                 .get(&entity_node_id("x", Some(&resolve)))
-                .and_then(|node| node.subtype),
+                .and_then(|node| node.subtype.clone()),
             Some(EntitySubtype::Company)
         );
 
@@ -955,7 +1056,7 @@ mod tests {
         assert_eq!(
             tie.nodes
                 .get(&entity_node_id("y", Some(&resolve)))
-                .and_then(|node| node.subtype),
+                .and_then(|node| node.subtype.clone()),
             Some(EntitySubtype::Project),
             "vocabulary order breaks the tie"
         );
@@ -1066,7 +1167,12 @@ mod tests {
                 ("invalid_at", "2026-02-01T00:00:00.000Z".into()),
             ],
         )];
-        let g = build_graph_with(&corpus, None, &defs_of(0.9, false));
+        let g = build_graph_with(
+            &corpus,
+            None,
+            &EntityVocabs::default(),
+            &defs_of(0.9, false),
+        );
         let edges = relation_edges(&g);
         assert_eq!(edges[0].weight, Some(0.9));
         assert_eq!(edges[0].timeless, Some(false));
@@ -1104,7 +1210,7 @@ mod tests {
                 ("invalid_at", "2026-02-01T00:00:00.000Z".into()),
             ],
         )];
-        let g = build_graph_with(&corpus, None, &defs_of(0.6, true));
+        let g = build_graph_with(&corpus, None, &EntityVocabs::default(), &defs_of(0.6, true));
         let edges = relation_edges(&g);
         assert_eq!(edges[0].valid_at, None);
         assert_eq!(edges[0].invalid_at, None);
@@ -1152,11 +1258,20 @@ mod tests {
             mem("m2", &[("entityRef", "module:auth".into())]),
         ];
         let defs = defs_of(0.7, false);
-        let once = build_graph_with(&corpus, None, &defs);
-        assert_eq!(once, build_graph_with(&corpus, None, &defs));
+        let once = build_graph_with(&corpus, None, &EntityVocabs::default(), &defs);
+        assert_eq!(
+            once,
+            build_graph_with(&corpus, None, &EntityVocabs::default(), &defs)
+        );
         let facts: Vec<GraphFacts> = corpus.iter().filter_map(graph_facts).collect();
-        assert_eq!(facts[0].relations, [("depends_on".to_owned(), "module:auth".to_owned())]);
-        assert_eq!(once, assemble_with(&facts, None, &defs));
+        assert_eq!(
+            facts[0].relations,
+            [("depends_on".to_owned(), "module:auth".to_owned())]
+        );
+        assert_eq!(
+            once,
+            assemble_with(&facts, None, &EntityVocabs::default(), &defs)
+        );
     }
 
     #[test]
@@ -1178,7 +1293,8 @@ mod tests {
         );
         let facts: Vec<GraphFacts> = [live_one, gone].iter().filter_map(graph_facts).collect();
         let key = vec!["team".to_owned()];
-        let view = crate::graph::store::facts_view(&crate::graph::store::live_facts(&facts, &key), None);
+        let view =
+            crate::graph::store::facts_view(&crate::graph::store::live_facts(&facts, &key), None);
         let origins: Vec<String> = view
             .adjacency
             .values()

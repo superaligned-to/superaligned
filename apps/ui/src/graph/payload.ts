@@ -4,7 +4,7 @@ export const NodeKind = Schema.Literal("memory", "entity");
 
 export type NodeKind = typeof NodeKind.Type;
 
-export const EntitySubtype = Schema.Literal("person", "agent", "project", "company");
+export const EntitySubtype = Schema.String;
 
 export type EntitySubtype = typeof EntitySubtype.Type;
 

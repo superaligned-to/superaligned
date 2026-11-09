@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::entity_alias::AliasTable;
-use crate::entity_type::{EntitySubtype, classify_entity_subtype, majority_subtype};
+use crate::entity_type::{
+    EntitySubtype, EntityVocabs, classify_entity_subtype_in, majority_subtype,
+};
 use crate::graph::build::{
     ACTOR_IMPORTANCE, ENTITY_IMPORTANCE, GraphFacts, MENTION_STEP, THREAD_NEIGHBOUR_SPAN,
     entity_node,
@@ -29,6 +31,7 @@ enum Owner {
 pub struct LiveGraph {
     set: Vec<String>,
     aliases: Option<AliasTable>,
+    vocabs: EntityVocabs,
     defs: RelationDefs,
     facts: HashMap<String, GraphFacts>,
     edges: BTreeMap<String, GraphEdge>,
@@ -69,7 +72,13 @@ impl LiveGraph {
         key: &[String],
         aliases: Option<&AliasTable>,
     ) -> Self {
-        Self::build_with(facts, key, aliases, &RelationDefs::new())
+        Self::build_with(
+            facts,
+            key,
+            aliases,
+            &EntityVocabs::default(),
+            &RelationDefs::new(),
+        )
     }
 
     #[must_use]
@@ -77,11 +86,13 @@ impl LiveGraph {
         facts: impl IntoIterator<Item = &'a GraphFacts>,
         key: &[String],
         aliases: Option<&AliasTable>,
+        vocabs: &EntityVocabs,
         defs: &RelationDefs,
     ) -> Self {
         let mut g = Self {
             set: namespace_set(key),
             aliases: aliases.cloned(),
+            vocabs: vocabs.clone(),
             defs: defs.clone(),
             ..Self::default()
         };
@@ -225,8 +236,9 @@ impl LiveGraph {
         let table = self.aliases.as_ref();
         let by_table = |r: &str| table.map_or_else(|| r.to_owned(), |t| t.resolve(r));
         let resolve = table.map(|_| &by_table as &dyn Fn(&str) -> String);
-        let subtype = classify_entity_subtype(raw)
-            .or_else(|| classify_entity_subtype(&resolved_entity_ref(raw, resolve)));
+        let vocab = self.vocabs.for_namespace(&f.namespace);
+        let subtype = classify_entity_subtype_in(vocab, raw)
+            .or_else(|| classify_entity_subtype_in(vocab, &resolved_entity_ref(raw, resolve)));
         Some((entity_node_id(raw, resolve), subtype))
     }
 
@@ -237,11 +249,13 @@ impl LiveGraph {
         let table = self.aliases.as_ref();
         let by_table = |r: &str| table.map_or_else(|| r.to_owned(), |t| t.resolve(r));
         let resolve = table.map(|_| &by_table as &dyn Fn(&str) -> String);
+        let vocab = self.vocabs.for_namespace(&f.namespace);
         f.relations
             .iter()
             .map(|(label, target)| {
-                let subtype = classify_entity_subtype(target)
-                    .or_else(|| classify_entity_subtype(&resolved_entity_ref(target, resolve)));
+                let subtype = classify_entity_subtype_in(vocab, target).or_else(|| {
+                    classify_entity_subtype_in(vocab, &resolved_entity_ref(target, resolve))
+                });
                 (entity_node_id(target, resolve), subtype, label.clone())
             })
             .collect()
@@ -265,14 +279,9 @@ impl LiveGraph {
                 };
                 if let Some((e, _)) = self.entity_of(f) {
                     for (to, _, label) in self.relation_nodes(f) {
-                        let mut edge = GraphEdge::relation(
-                            e.clone(),
-                            to,
-                            &label,
-                            id,
-                            self.defs.get(&label),
-                        )
-                        .confident(f.confidence);
+                        let mut edge =
+                            GraphEdge::relation(e.clone(), to, &label, id, self.defs.get(&label))
+                                .confident(f.confidence);
                         if !edge.is_timeless() {
                             edge = edge.between(f.valid_at.clone(), f.invalid_at.clone());
                         }
@@ -409,7 +418,7 @@ impl LiveGraph {
             }
         }
         let subtype = majority_subtype(&declared);
-        let base = if subtype.is_some_and(EntitySubtype::is_actor) {
+        let base = if subtype.as_ref().is_some_and(EntitySubtype::is_actor) {
             ACTOR_IMPORTANCE
         } else {
             ENTITY_IMPORTANCE

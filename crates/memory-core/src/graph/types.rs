@@ -187,8 +187,7 @@ impl GraphEdge {
 
     #[must_use]
     pub fn is_timeless(&self) -> bool {
-        self.timeless
-            .unwrap_or_else(|| is_timeless_kind(self.kind))
+        self.timeless.unwrap_or_else(|| is_timeless_kind(self.kind))
     }
 
     #[must_use]
@@ -433,11 +432,13 @@ mod tests {
             plain,
             "{\"from\":\"a\",\"to\":\"b\",\"kind\":\"about\",\"bidirectional\":true,\"confidence\":1.0}"
         );
-        let relation = serde_json::to_string(&GraphEdge::relation("a", "b", "depends_on", "m1", None))
-            .unwrap_or_else(|error| panic!("{error}"));
+        let relation =
+            serde_json::to_string(&GraphEdge::relation("a", "b", "depends_on", "m1", None))
+                .unwrap_or_else(|error| panic!("{error}"));
         assert!(relation.contains("\"label\":\"depends_on\""));
         assert!(relation.contains("\"origin\":\"m1\""));
-        let back: GraphEdge = serde_json::from_str(&plain).unwrap_or_else(|error| panic!("{error}"));
+        let back: GraphEdge =
+            serde_json::from_str(&plain).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(back, GraphEdge::new("a", "b", EdgeKind::About));
     }
 }

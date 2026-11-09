@@ -28,7 +28,18 @@ export const PALS: Record<Theme, Pal> = {
   },
 };
 
-export const rgb01 = (hex: string): [number, number, number] => {
+const hashOf = (id: string): number => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) {
+    h = Math.imul(h ^ id.charCodeAt(i), 0x01000193);
+  }
+
+  return h >>> 0;
+};
+
+export const subColor = (sub: string, pal: Pal): string => pal.c[hashOf(sub) % pal.c.length] ?? pal.mu;
+
+export const rgb01 =(hex: string): [number, number, number] => {
   const n = parseInt(hex.slice(1), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 };

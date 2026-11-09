@@ -6,7 +6,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::entity_type::{EntitySubtype, bare_entity_name, classify_entity_subtype};
+use crate::entity_type::{
+    EntitySubtype, EntityVocab, bare_entity_name_in, classify_entity_subtype_in,
+};
 use crate::js_text::js_trim;
 use crate::temporal::{is_current, is_derived};
 use crate::types::MemoryFile;
@@ -45,6 +47,25 @@ pub fn collect_entity_cards(
     resolve: Option<&dyn Fn(&str) -> String>,
     excluded: &BTreeSet<String>,
 ) -> Vec<EntityCard> {
+    collect_entity_cards_in(
+        &EntityVocab::default(),
+        corpus,
+        seeds,
+        as_of_ms,
+        resolve,
+        excluded,
+    )
+}
+
+#[must_use]
+pub fn collect_entity_cards_in(
+    vocab: &EntityVocab,
+    corpus: &[&MemoryFile],
+    seeds: &[MemoryFile],
+    as_of_ms: f64,
+    resolve: Option<&dyn Fn(&str) -> String>,
+    excluded: &BTreeSet<String>,
+) -> Vec<EntityCard> {
     let resolve_ref = |entity_ref: &str| match resolve {
         Some(resolve) => resolve(entity_ref),
         None => default_resolve(entity_ref),
@@ -65,8 +86,9 @@ pub fn collect_entity_cards(
         if found.iter().any(|(known, _)| *known == identity) {
             continue;
         }
-        let actor = classify_entity_subtype(reference)
-            .or_else(|| classify_entity_subtype(&identity))
+        let actor = classify_entity_subtype_in(vocab, reference)
+            .or_else(|| classify_entity_subtype_in(vocab, &identity))
+            .as_ref()
             .is_some_and(EntitySubtype::is_actor);
         found.push((identity, actor));
     }
@@ -151,7 +173,26 @@ pub fn build_entity_section(
     resolve: Option<&dyn Fn(&str) -> String>,
     excluded: &BTreeSet<String>,
 ) -> String {
-    let cards = collect_entity_cards(corpus, seeds, as_of_ms, resolve, excluded);
+    build_entity_section_in(
+        &EntityVocab::default(),
+        corpus,
+        seeds,
+        as_of_ms,
+        resolve,
+        excluded,
+    )
+}
+
+#[must_use]
+pub fn build_entity_section_in(
+    vocab: &EntityVocab,
+    corpus: &[&MemoryFile],
+    seeds: &[MemoryFile],
+    as_of_ms: f64,
+    resolve: Option<&dyn Fn(&str) -> String>,
+    excluded: &BTreeSet<String>,
+) -> String {
+    let cards = collect_entity_cards_in(vocab, corpus, seeds, as_of_ms, resolve, excluded);
     let with_content: Vec<EntityCard> = cards
         .into_iter()
         .filter(|card| !card.supporting.is_empty())
@@ -162,7 +203,10 @@ pub fn build_entity_section(
     with_content
         .iter()
         .map(|card| {
-            let mut lines = vec![format!("### {}", bare_entity_name(&card.entity_ref))];
+            let mut lines = vec![format!(
+                "### {}",
+                bare_entity_name_in(vocab, &card.entity_ref)
+            )];
             lines.extend(card.supporting.iter().map(|text| format!("- {text}")));
             lines.join("\n")
         })

@@ -13,9 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::graph::types::{
-    EdgeKind, GraphEdge, GraphNode, NodeInterval, is_entity_node,
-};
+use crate::graph::types::{EdgeKind, GraphEdge, GraphNode, NodeInterval, is_entity_node};
 use crate::graph::validity::is_edge_valid_as_of;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -188,8 +186,7 @@ pub fn traverse(
                 ) {
                     continue;
                 }
-                let score =
-                    current.score * edge.weight_of() * edge.confidence * opts.hop_decay;
+                let score = current.score * edge.weight_of() * edge.confidence * opts.hop_decay;
                 // `!(score >= min_score)` culls a non-finite score; `score < min_score` would let NaN through.
                 #[allow(clippy::neg_cmp_op_on_partial_ord)]
                 let below_floor = !(score >= opts.min_score);

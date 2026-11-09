@@ -80,7 +80,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     }),
                 ),
             ];
-            if let Some(sub) = n.subtype {
+            if let Some(sub) = &n.subtype {
                 f.push(("subtype".to_owned(), s(sub.as_str())));
             }
             f.push(("importance".to_owned(), JsonValue::Number(n.importance)));

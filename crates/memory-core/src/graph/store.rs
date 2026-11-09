@@ -18,6 +18,7 @@ use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
 use crate::entity_alias::AliasTable;
+use crate::entity_type::EntityVocabs;
 use crate::graph::build::{GraphFacts, assemble_with, graph_facts};
 use crate::graph::traverse::{GraphView, build_adjacency};
 use crate::graph::types::RelationDefs;
@@ -94,20 +95,26 @@ pub fn build_view<M: Borrow<MemoryFile>>(corpus: &[M], aliases: Option<&AliasTab
 /// The view stored facts build, as [`build_view`] builds it from the records.
 #[must_use]
 pub fn facts_view<F: Borrow<GraphFacts>>(facts: &[F], aliases: Option<&AliasTable>) -> GraphView {
-    facts_view_with(facts, aliases, &RelationDefs::new())
+    facts_view_with(
+        facts,
+        aliases,
+        &EntityVocabs::default(),
+        &RelationDefs::new(),
+    )
 }
 
 #[must_use]
 pub fn facts_view_with<F: Borrow<GraphFacts>>(
     facts: &[F],
     aliases: Option<&AliasTable>,
+    vocabs: &EntityVocabs,
     defs: &RelationDefs,
 ) -> GraphView {
     let resolve: Option<Resolver> = aliases.map(|table| {
         let table = table.clone();
         Box::new(move |reference: &str| table.resolve(reference)) as Resolver
     });
-    let built = assemble_with(facts, resolve.as_deref(), defs);
+    let built = assemble_with(facts, resolve.as_deref(), vocabs, defs);
     GraphView {
         nodes: built.nodes,
         adjacency: build_adjacency(&built.edges),
