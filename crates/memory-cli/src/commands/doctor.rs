@@ -35,6 +35,7 @@ use crate::sys::now_ms;
 
 pub mod harness;
 pub mod ollama;
+pub mod profiles;
 pub mod storage;
 
 use harness::{Install, check_install, is_executable};
@@ -663,6 +664,9 @@ pub async fn run_doctor_with<F: ProbeFetch>(
         failed = true;
     }
     if check_harness(harness, &mut out, &mut err).await {
+        failed = true;
+    }
+    if profiles::check(cfg, &harness.home, &mut out, &mut err) {
         failed = true;
     }
     CommandResult {

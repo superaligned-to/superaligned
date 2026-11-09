@@ -85,7 +85,7 @@ fn a_rust_written_config_reads_back_identically() {
     let raw = JsonValue::from_json_str(
         r#"{
             "default_namespace": "team",
-            "namespaces": [{"name": "team"}],
+            "namespaces": [{"name": "team", "profiles": ["coding", "product"]}, {"name": "home"}],
             "listen_port": "9090",
             "graph_enabled": "off",
             "storage_driver": "postgres",

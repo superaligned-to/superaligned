@@ -147,7 +147,7 @@ pub const EXTRACTION_INSTRUCTION_MAX: usize = 8000;
 pub const NEVER_STORE_MAX: usize = 64;
 pub const NEVER_STORE_PATTERN_MAX: usize = 256;
 
-pub(crate) const NAMESPACE_PROPERTIES: [&str; 1] = ["name"];
+pub(crate) const NAMESPACE_PROPERTIES: [&str; 2] = ["name", "profiles"];
 
 const STORAGE_DRIVERS: [&str; 4] = ["filesystem", "sqlite", "postgres", "postgres-embedded"];
 const NONE_MEMORY_REDIS: [&str; 3] = ["none", "memory", "redis"];

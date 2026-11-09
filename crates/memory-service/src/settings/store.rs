@@ -382,6 +382,16 @@ fn invariant_of(effective: &StoreEntries) -> Option<String> {
                             Some((_, JsonValue::String(name))) => name.clone(),
                             _ => String::new(),
                         },
+                        profiles: match entries.iter().find(|(key, _)| key == "profiles") {
+                            Some((_, JsonValue::Array(ids))) => ids
+                                .iter()
+                                .filter_map(|id| match id {
+                                    JsonValue::String(text) => Some(text.clone()),
+                                    _ => None,
+                                })
+                                .collect(),
+                            _ => Vec::new(),
+                        },
                     }),
                     _ => None,
                 })
@@ -1107,6 +1117,23 @@ mod tests {
             Some(&JsonValue::String("gpt-5.5".to_owned())),
             "the config value is still there"
         );
+    }
+
+    #[test]
+    fn a_namespace_keeps_its_profiles_through_the_store() {
+        let raw = patch(r#"{"namespaces":[{"name":"work","profiles":["coding","product"]}]}"#);
+        let store = parse_store(&raw).unwrap_or_else(|error| panic!("{error}"));
+
+        assert_eq!(
+            effective_get(&store, "namespaces"),
+            Some(&patch(
+                r#"[{"name":"work","profiles":["coding","product"]}]"#
+            ))
+        );
+
+        let bad = patch(r#"{"namespaces":[{"name":"work","profiles":["Bad Id"]}]}"#);
+
+        assert!(parse_store(&bad).is_err());
     }
 
     #[test]

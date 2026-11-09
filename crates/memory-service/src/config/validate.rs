@@ -292,6 +292,45 @@ pub(crate) fn validate(
                             }
                         }
                         path.pop();
+                        let mut profiles: Vec<JsonValue> = Vec::new();
+                        if let Some((_, value)) = entries.iter().find(|(key, _)| key == "profiles")
+                        {
+                            path.push("profiles".to_owned());
+                            match value {
+                                JsonValue::Array(ids) => {
+                                    for (at, id) in ids.iter().enumerate() {
+                                        path.push(at.to_string());
+                                        match id {
+                                            JsonValue::String(text)
+                                                if crate::profile::valid_id(text) =>
+                                            {
+                                                profiles.push(id.clone());
+                                            }
+                                            JsonValue::String(_) => issue(
+                                                issues,
+                                                path,
+                                                "must be a profile id: lowercase letters, digits, '.', '_' and '-'",
+                                            ),
+                                            other => issue(
+                                                issues,
+                                                path,
+                                                format!(
+                                                    "Expected string, received {}",
+                                                    type_name(other)
+                                                ),
+                                            ),
+                                        }
+                                        path.pop();
+                                    }
+                                }
+                                other => issue(
+                                    issues,
+                                    path,
+                                    format!("Expected array, received {}", type_name(other)),
+                                ),
+                            }
+                            path.pop();
+                        }
                         let unknown: Vec<String> = entries
                             .iter()
                             .map(|(key, _)| key)
@@ -308,10 +347,11 @@ pub(crate) fn validate(
                         if issues.len() == element_before
                             && let Some(JsonValue::String(name)) = name
                         {
-                            out.push(JsonValue::Object(vec![(
-                                "name".to_owned(),
-                                JsonValue::String(name),
-                            )]));
+                            let mut object = vec![("name".to_owned(), JsonValue::String(name))];
+                            if !profiles.is_empty() {
+                                object.push(("profiles".to_owned(), JsonValue::Array(profiles)));
+                            }
+                            out.push(JsonValue::Object(object));
                         }
                     } else {
                         issue(

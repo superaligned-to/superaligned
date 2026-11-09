@@ -16,6 +16,7 @@ use crate::env_compat::{Env, env_value};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamespacePolicy {
     pub name: String,
+    pub profiles: Vec<String>,
 }
 
 macro_rules! enum_field {
@@ -213,6 +214,7 @@ fn namespaces_of(object: &[(String, JsonValue)]) -> Vec<NamespacePolicy> {
             .filter_map(|item| match item {
                 JsonValue::Object(entries) => Some(NamespacePolicy {
                     name: string_of(entries, "name"),
+                    profiles: strings_of(entries, "profiles"),
                 }),
                 _ => None,
             })
@@ -448,6 +450,15 @@ pub fn config_invariant(
     );
     if declared.len() != namespaces.len() + 1 - overlap {
         return Some("namespaces must not repeat a name".to_owned());
+    }
+    for policy in namespaces {
+        let mut ids: HashSet<&str> = HashSet::with_capacity(policy.profiles.len());
+        if let Some(id) = policy.profiles.iter().find(|id| !ids.insert(id.as_str())) {
+            return Some(format!(
+                "namespace {} lists profile {id} twice",
+                policy.name
+            ));
+        }
     }
     None
 }
@@ -718,10 +729,16 @@ impl Config {
                 self.namespaces
                     .iter()
                     .map(|policy| {
-                        JsonValue::Object(vec![(
+                        let mut entries = vec![(
                             "name".to_owned(),
                             JsonValue::String(policy.name.clone()),
-                        )])
+                        )];
+
+                        if !policy.profiles.is_empty() {
+                            entries.push(("profiles".to_owned(), string_array(&policy.profiles)));
+                        }
+
+                        JsonValue::Object(entries)
                     })
                     .collect(),
             ),
@@ -1016,7 +1033,7 @@ mod tests {
     #[test]
     fn the_schema_is_sixty_nine_fields_and_keys() {
         assert_eq!(config_fields().count(), 69);
-        assert_eq!(config_key_count(), 69);
+        assert_eq!(config_key_count(), 70);
         assert_eq!(schema_shape().len(), 69);
         let object_arrays: Vec<&str> = schema_shape()
             .iter()
@@ -1165,6 +1182,22 @@ mod tests {
                 "namespaces must not repeat a name",
             ),
             (
+                r#"{"namespaces":[{"name":"a","profiles":"coding"}]}"#,
+                "invalid config - namespaces.0.profiles: Expected array, received string",
+            ),
+            (
+                r#"{"namespaces":[{"name":"a","profiles":[1]}]}"#,
+                "invalid config - namespaces.0.profiles.0: Expected string, received number",
+            ),
+            (
+                r#"{"namespaces":[{"name":"a","profiles":["coding","Bad Id"]}]}"#,
+                "invalid config - namespaces.0.profiles.1: must be a profile id: lowercase letters, digits, '.', '_' and '-'",
+            ),
+            (
+                r#"{"namespaces":[{"name":"a","profiles":["coding","coding"]}]}"#,
+                "namespace a lists profile coding twice",
+            ),
+            (
                 r#"{"storage_driver":"postgres"}"#,
                 "database_url is required for postgres storage",
             ),
@@ -1175,6 +1208,24 @@ mod tests {
         ] {
             assert_eq!(error_of(raw), expected, "{raw}");
         }
+    }
+
+    #[test]
+    fn a_namespace_binds_a_list_of_profiles_that_the_writer_keeps() {
+        let config = parse(
+            r#"{"namespaces":[{"name":"work","profiles":["coding","product"]},{"name":"home"}]}"#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+
+        assert_eq!(config.namespaces[0].profiles, ["coding", "product"]);
+        assert!(config.namespaces[1].profiles.is_empty());
+
+        let written = config.to_json_value().to_json_string();
+
+        assert!(
+            written.contains(r#"{"name":"work","profiles":["coding","product"]},{"name":"home"}"#),
+            "{written}"
+        );
     }
 
     #[test]
