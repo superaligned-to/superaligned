@@ -1,6 +1,6 @@
 # Memory profiles
 
-Status: implemented on `main` of superaligned-to/memory (commits `84e1516` to `193818d`). Quality is barely measured: one real-model check on two conversations, described under "What was built". The Postgres paths and the full benchmark rule are not verified. The config format moved to `memory.toml` first, so profiles are TOML files.
+Status: implemented on `main` of superaligned-to/memory (commits `84e1516` to `24750bf`). Measured on one fixture and two models, described under "What was built". The Postgres paths are not verified. The config format moved to `memory.toml` first, so profiles are TOML files.
 
 ## What a profile is
 
@@ -502,23 +502,56 @@ The design above is what shipped, with these differences and results.
 - **Loop limits.** At most 60 steps, 4 consecutive tool errors, and a deadline of the configured LLM timeout times a fixed factor. `recall` returns at most 20 nodes, at most 160 characters per snippet and at most 3000 characters of text per loop.
 - **`memory doctor`.** It runs a tool-calling probe on an OpenAI-compatible endpoint, reported as a failure when the endpoint rejects tools. For Codex it reports a warning from `codex tools`. It also warns when a namespace's resolved vocabulary has more than 10 types of one kind.
 
-### First live measurement
+### Benchmark results
 
-One run through the real Codex on the first two conversations of the coding fixture, with the model set to the one this Codex login supports. The default `gpt-5.5` is refused for a ChatGPT-account login.
+All 17 conversations of the coding fixture, 3 runs per arm, on two model configurations: the OpenAI-compatible gateway with `gpt-6-luna` (chat adapter) and Codex 0.165.0 with `gpt-6.1-terra`. Recall and precision are the fixture's totals against its hand-written gold facts, averaged over the runs. Calls and tokens are per run over the 17 batches.
 
-| Arm | Notes returned | Recall | Precision | Model calls per batch | Input tokens per batch | Time per batch |
-|---|---|---|---|---|---|---|
-| `baseline` (JSON) | 4 and 5 | 0.33 | 0.17 | 1 | about 19,300 | 10 to 11 s |
-| `tool-loop-codex` | 4 and 4 | 0.33 | 0.17 | 3 | about 59,300 | 10 to 12 s |
+| Model | Arm | Recall | Precision | Model calls per batch | Input tokens per run | Time per run | Failed batches (3 runs) |
+|---|---|---|---|---|---|---|---|
+| chat | `baseline` (JSON) | 0.81 | 0.66 | 1.0 | 37,700 | 124 s | 2 |
+| chat | `tool-loop-chat` | 0.89 | 0.82 | 3.4 | 175,700 | 150 s | 1 |
+| chat | `coding-profile` | 0.98 | 0.93 | 3.3 | 182,400 | 137 s | 0 |
+| Codex | `baseline` (JSON) | 0.58 | 0.35 | 1.0 | 328,200 | 141 s | 0 |
+| Codex | `tool-loop-codex` | 0.74 | 0.59 | 2.65 | 887,300 | 154 s | 0 |
+| Codex | `coding-profile` | 0.95 | 0.92 | 2.65 | 897,400 | 141 s | 0 |
 
-This is two conversations and one run, and the benchmark rule needs at least three runs on at least two of three model configurations, so no arm has beaten the default. The matcher's gold terms are my guesses at how a model words a fact and may need tuning. The tool loop gave the same scores as the baseline here at about three times the model calls and input tokens.
+Token and time figures are the bench's totals over the 17 batches of one run, averaged over the runs. Codex input tokens include Codex's own prompt overhead. The tool loop used about 4.7 times the input tokens on the gateway and 2.7 times on Codex, with similar time per run.
+
+Against the baseline, the tool loop alone raised recall by 8 and 16 points and precision by 16 and 24 points. The `coding` profile on top of the tool loop raised recall by a further 9 and 21 points and precision by a further 11 and 33 points, with fewer notes returned (62 and 65 against 68 and 91).
+
+**By the written rule no arm beats the baseline.** The rule requires that model calls per batch do not rise, and every tool-loop arm makes 2.65 to 3.4 calls against 1. As written, no tool-loop arm can pass. Whether higher quality at about three times the calls counts as a win is a decision for the owner, and the rule's numbers are placeholders.
+
+Why to be careful with these numbers:
+
+- The corpus (17 short conversations, 19 gold facts) and the `coding` preset were written in the same session, so the preset's instruction to record reasons and patterns may match what the gold facts reward. There is no held-out corpus.
+- The matcher's gold terms are guesses at how a model words a fact, and have not been tuned or checked against the model outputs.
+- Two model configurations, one fixture, and Codex's call counts were identical across runs.
+- It measures extraction against gold facts. It does not measure whether recall with these memories helps an agent.
 
 ### Not verified
 
 - The Postgres code paths: the databases the Postgres tests need are not available here.
-- Any real-model run beyond the one above. The chat adapter was only tested against fake servers.
+- Any model beyond these two, any other fixture, and whether better extraction helps recall for an agent.
 - The `check:all` script, which needs disposable Postgres and Redis databases. Its other steps were run by hand and pass.
 - `cargo deny check` fails on a known advisory in `libsqlite3-sys` that predates this work (END-2390).
+
+### Security review
+
+An adversarial review of the new trust boundaries found one high and four medium issues, and all nine findings were fixed and tested:
+
+- Alias poisoning. `alias` refuses a name that is already a stored entity or a batch note's entity, caps aliases at 8 per batch, and rejects control characters, names over 200 characters and names that are already another alias's target.
+- `correct` needs an id that `recall` returned in the same run, and is capped at 5 per batch on top of the existing burst limit.
+- `recall` output escapes `&`, `<`, `>` and `"` in the query, node lines and edges, so stored text cannot close the data frame.
+- Codex containment. `apply_patch_freeform` is disabled, and `HOME` and the `XDG_*` variables point inside the isolated root. A real Codex round trip still passes. Codex 0.165 lists that feature as removed, so the flag may do nothing there.
+- Reads are bounded: a Codex JSON-RPC line is capped at 4 MiB and an HTTP body at 8 MiB. URLs in errors drop credentials and query strings.
+- The profile loader refuses symlinks and reads at most 64 KiB. Tool arguments over 16 KiB are refused before schema validation. `memory alias list` escapes control characters.
+
+Accepted risks that remain:
+
+- Codex's built-in tools cannot be removed. The fixes narrow what they can reach and do not close the gap.
+- `recall` and `link` span all read namespaces, so text from a read namespace can be copied into the write namespace through `add_note`.
+- Profile instruction text goes straight into the system prompt. A profile is trusted configuration.
+- The review did not check the frontmatter writer's quoting of newlines in `entityRef`, what the cost meter persists, or real Codex behaviour beyond the round trip.
 
 ### Values chosen as placeholders
 
@@ -526,11 +559,12 @@ The fragment caps (extract 2000, judge 600, rerank 400 characters), the descript
 
 ## Open questions
 
-- Whether the tool loop's extra cost is acceptable: about three times the model calls and input tokens for the same scores on the first measurement.
+- Whether the tool loop's extra cost is acceptable: 2.65 to 3.4 model calls per batch against 1, for higher recall and precision in every run measured.
+- Whether the benchmark rule should keep its "calls per batch do not rise" condition. As written no tool-loop arm can pass it.
 - What to do for installs whose provider is the Claude CLI or OpenCode. Today extraction fails with a clear error. The alternatives are to leave it, or to add an adapter for them.
 - Whether the doctor's tool-calling probe should fail or warn for an endpoint that rejects tools.
 - Whether the Codex containment is enough, since the built-in tools cannot be removed.
 - How a source profile is chosen. Binding is per namespace, but the source varies per call, and nothing carries a source tag today.
 - How a many-namespace read picks colours in the UI when two namespaces define the same prefix differently. Nothing renders a custom subtype colour yet.
 - Whether the backup allow-list covers the `profiles/` directory. This has not been checked.
-- A first measurement on all 17 conversations, with at least three runs on at least two models, to apply the benchmark rule.
+- A held-out corpus and tuned gold terms, so the preset is not measured on conversations written alongside it.
