@@ -351,7 +351,7 @@ impl OpenAiTransport {
                     result = builder.send() => result,
                     _ = signal.changed() => {
                         crate::costs::meter::fail_opt(dir, call).await;
-                        return Err(LlmError::message(format!("{} is unreachable (aborted)", self.url)));
+                        return Err(LlmError::message(format!("{} is unreachable (aborted)", redact_url(&self.url))));
                     }
                 }
             }
@@ -364,13 +364,13 @@ impl OpenAiTransport {
                 let reason = if error.is_timeout() {
                     "timed out".to_owned()
                 } else if error.is_connect() {
-                    format!("connection failed: {error}")
+                    format!("connection failed: {}", error.without_url())
                 } else {
-                    error.to_string()
+                    error.without_url().to_string()
                 };
                 return Err(LlmError::message(format!(
                     "{} is unreachable ({reason})",
-                    self.url
+                    redact_url(&self.url)
                 )));
             }
         };
@@ -380,7 +380,7 @@ impl OpenAiTransport {
             .get("x-request-id")
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        let text = response.text().await;
+        let text = read_capped(response).await;
         crate::costs::meter::finish_opt(
             dir,
             call,
@@ -393,17 +393,63 @@ impl OpenAiTransport {
             let body = text.unwrap_or_default();
             return Err(LlmError::message(format!(
                 "{} refused the call: {}",
-                self.url,
+                redact_url(&self.url),
                 describe_failure(status, &body)
             )));
         }
         let text = text.map_err(|error| {
-            LlmError::message(format!("{} returned unparseable JSON: {error}", self.url))
+            LlmError::message(format!(
+                "{} returned unreadable output: {error}",
+                redact_url(&self.url)
+            ))
         })?;
         let payload = JsonValue::from_json_str(&text).map_err(|error| {
-            LlmError::message(format!("{} returned unparseable JSON: {error}", self.url))
+            LlmError::message(format!(
+                "{} returned unparseable JSON: {error}",
+                redact_url(&self.url)
+            ))
         })?;
         Ok(payload)
+    }
+}
+
+const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+
+async fn read_capped(mut response: reqwest::Response) -> Result<String, String> {
+    let mut buf: Vec<u8> = Vec::new();
+
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| e.without_url().to_string())?
+    {
+        if buf.len() + chunk.len() > MAX_BODY_BYTES {
+            return Err(format!("response is over {MAX_BODY_BYTES} bytes"));
+        }
+
+        buf.extend_from_slice(&chunk);
+    }
+
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+#[must_use]
+pub fn redact_url(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let (auth, path) = rest
+        .split_once('/')
+        .map_or((rest, None), |(a, p)| (a, Some(p)));
+    let host = auth.rsplit_once('@').map_or(auth, |(_, h)| h);
+    let head = if scheme.is_empty() {
+        String::new()
+    } else {
+        format!("{scheme}://")
+    };
+
+    match path {
+        Some(p) => format!("{head}{host}/{p}"),
+        None => format!("{head}{host}"),
     }
 }
 
@@ -427,6 +473,18 @@ mod tests {
                 .map(|(key, value)| (key.to_owned(), value))
                 .collect(),
         )
+    }
+
+    #[test]
+    fn a_url_shown_in_an_error_carries_no_credentials_or_query() {
+        assert_eq!(
+            redact_url("https://user:pw@host.test:8080/v1/chat/completions?key=abc#x"),
+            "https://host.test:8080/v1/chat/completions"
+        );
+        assert_eq!(
+            redact_url("http://127.0.0.1:11434/v1"),
+            "http://127.0.0.1:11434/v1"
+        );
     }
 
     #[test]

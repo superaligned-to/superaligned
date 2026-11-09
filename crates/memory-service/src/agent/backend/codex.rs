@@ -4,7 +4,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
 use memory_core::js_json::JsonValue;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use crate::agent::{Event, Session, SessionSpec, ToolReply};
@@ -15,7 +15,8 @@ use crate::llm::{CompletionUsage, LlmError, TransportFuture};
 
 pub const SUPPORTED: [&str; 1] = ["0.165"];
 
-const EXTRA_DISABLED: [&str; 12] = [
+const EXTRA_DISABLED: [&str; 13] = [
+    "apply_patch_freeform",
     "multi_agent_v2",
     "multi_agent_mode",
     "view_image",
@@ -75,7 +76,7 @@ struct Opts {
 pub struct ChildWire {
     child: Child,
     stdin: Option<ChildStdin>,
-    lines: Lines<BufReader<ChildStdout>>,
+    lines: BufReader<ChildStdout>,
     tail: Arc<Mutex<String>>,
     root: PathBuf,
     work: PathBuf,
@@ -108,6 +109,22 @@ impl ChildWire {
 
         let mut env = cfg.env.clone();
         env.insert("CODEX_HOME".to_owned(), home.to_string_lossy().into_owned());
+
+        for (key, dir) in [
+            ("HOME", ""),
+            ("XDG_CONFIG_HOME", "xdg-config"),
+            ("XDG_DATA_HOME", "xdg-data"),
+            ("XDG_CACHE_HOME", "xdg-cache"),
+            ("XDG_STATE_HOME", "xdg-state"),
+        ] {
+            let path = if dir.is_empty() {
+                work.clone()
+            } else {
+                root.join(dir)
+            };
+
+            env.insert(key.to_owned(), path.to_string_lossy().into_owned());
+        }
 
         let mut child = Command::new(&cfg.exe)
             .env_clear()
@@ -149,7 +166,7 @@ impl ChildWire {
         Ok(Self {
             child,
             stdin,
-            lines: BufReader::new(stdout).lines(),
+            lines: BufReader::new(stdout),
             tail,
             root: root.to_path_buf(),
             work,
@@ -195,7 +212,7 @@ impl Wire for ChildWire {
 
     fn recv<'a>(&'a mut self) -> TransportFuture<'a, Result<String, LlmError>> {
         Box::pin(async move {
-            match self.lines.next_line().await {
+            match read_line(&mut self.lines).await {
                 Ok(Some(line)) => Ok(line),
                 Ok(None) => {
                     let last = self.last_line();
@@ -220,6 +237,34 @@ impl Wire for ChildWire {
             let _ = self.child.wait().await;
         })
     }
+}
+
+const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
+
+async fn read_line<R: AsyncBufReadExt + Unpin>(r: &mut R) -> std::io::Result<Option<String>> {
+    let mut buf: Vec<u8> = Vec::new();
+    let n = (&mut *r)
+        .take(MAX_LINE_BYTES as u64 + 1)
+        .read_until(b'\n', &mut buf)
+        .await?;
+
+    if n == 0 {
+        return Ok(None);
+    }
+
+    if buf.last() == Some(&b'\n') {
+        buf.pop();
+
+        if buf.last() == Some(&b'\r') {
+            buf.pop();
+        }
+    } else if buf.len() > MAX_LINE_BYTES {
+        return Err(std::io::Error::other(format!(
+            "a line over {MAX_LINE_BYTES} bytes"
+        )));
+    }
+
+    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
 }
 
 async fn link_login(src_home: &str, dst_home: &Path) -> Result<(), LlmError> {
@@ -1333,6 +1378,26 @@ mod tests {
         );
         assert!(check_version("codex-cli 1.0.0").is_err());
         assert!(check_version("not a version").is_err_and(|e| e.contains("could not read")));
+    }
+
+    #[tokio::test]
+    async fn a_line_over_the_cap_is_an_error_and_normal_lines_read() {
+        let mut ok = BufReader::new(&b"{\"a\":1}\r\nnext\n"[..]);
+
+        assert_eq!(
+            read_line(&mut ok).await.ok().flatten().as_deref(),
+            Some("{\"a\":1}")
+        );
+        assert_eq!(
+            read_line(&mut ok).await.ok().flatten().as_deref(),
+            Some("next")
+        );
+        assert!(read_line(&mut ok).await.is_ok_and(|l| l.is_none()));
+
+        let big = vec![b'x'; MAX_LINE_BYTES + 10];
+        let mut bad = BufReader::new(&big[..]);
+
+        assert!(read_line(&mut bad).await.is_err());
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::Path;
 
 use super::{
@@ -61,18 +62,33 @@ fn load(id: &str, presets: &[Preset], user_dir: Option<&Path>) -> Result<Profile
 fn read(path: &Path, id: &str) -> Result<Profile, ProfileError> {
     let at = format!("profile '{id}' ({})", path.display());
 
-    let len = std::fs::metadata(path)
-        .map_err(|err| ProfileError::message(format!("{at}: {err}")))?
-        .len();
+    let fail = |err: std::io::Error| ProfileError::message(format!("{at}: {err}"));
+    let meta = std::fs::symlink_metadata(path).map_err(fail)?;
 
-    if len > FILE_MAX_BYTES {
+    if !meta.is_file() {
         return Err(ProfileError::message(format!(
-            "{at}: is {len} bytes, the limit is {FILE_MAX_BYTES}"
+            "{at}: must be a regular file, not a link or device"
         )));
     }
 
-    let text = std::fs::read_to_string(path)
-        .map_err(|err| ProfileError::message(format!("{at}: {err}")))?;
+    if meta.len() > FILE_MAX_BYTES {
+        return Err(ProfileError::message(format!(
+            "{at}: is {} bytes, the limit is {FILE_MAX_BYTES}",
+            meta.len()
+        )));
+    }
+
+    let mut text = String::new();
+
+    std::fs::File::open(path)
+        .and_then(|f| f.take(FILE_MAX_BYTES + 1).read_to_string(&mut text))
+        .map_err(fail)?;
+
+    if text.len() as u64 > FILE_MAX_BYTES {
+        return Err(ProfileError::message(format!(
+            "{at}: is over the limit of {FILE_MAX_BYTES} bytes"
+        )));
+    }
 
     parse_profile(&text, Some(id)).map_err(|err| within(&at, &err))
 }
@@ -460,6 +476,21 @@ weight = 0.5
         let res = resolve(&ids(&["big"]), &DEFAULT_RESERVED, &[], Some(dir.path()));
 
         assert!(err(res).contains("the limit is 65536"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_user_file_that_is_a_symlink_is_refused() {
+        let dir = temp_dir("memory-profile-link-");
+        let real = dir.path().join("real.txt");
+
+        std::fs::write(&real, "id = \"linked\"").unwrap_or_else(|e| panic!("{e}"));
+        std::os::unix::fs::symlink(&real, dir.path().join("linked.toml"))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let res = resolve(&ids(&["linked"]), &DEFAULT_RESERVED, &[], Some(dir.path()));
+
+        assert!(err(res).contains("must be a regular file"));
     }
 
     #[test]
