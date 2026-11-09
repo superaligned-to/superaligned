@@ -1134,19 +1134,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "memory-bench"
-version = "0.1.0"
-dependencies = [
- "memory-core",
- "memory-server",
- "memory-service",
- "memory-store",
- "reqwest",
- "rustls",
- "tokio",
-]
-
-[[package]]
 name = "memory-cli"
 version = "0.1.0"
 dependencies = [
@@ -1245,13 +1232,13 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "memory-bench",
  "memory-cli",
  "memory-core",
  "memory-server",
  "memory-service",
  "memory-store",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tokio",

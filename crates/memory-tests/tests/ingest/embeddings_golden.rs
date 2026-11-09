@@ -346,7 +346,7 @@ fn config_for(name: &str) -> (OpenAiEmbeddingConfig, Vec<String>) {
 
 #[tokio::test]
 async fn the_recorded_embed_calls_replay_against_a_scripted_server() {
-    memory_bench::replay::install_crypto_provider();
+    memory_tests::install_crypto_provider();
     let fixture = fixture();
     for case in array(&fixture, "calls") {
         let name = text(case, "name");

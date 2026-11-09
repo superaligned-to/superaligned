@@ -1,6 +1,5 @@
 use std::path::Path;
 
-use memory_bench::recall_bench::{Bench, Prompt, open_bench};
 use memory_core::access::{AccessContext, Capabilities};
 use memory_core::entity_alias::{AliasEntry, Verdict};
 use memory_core::js_json::JsonValue;
@@ -15,6 +14,7 @@ use memory_service::service::{
 };
 use memory_service::vector_store::vector_store_for;
 use memory_store::port::{MemoryPatch, StorageLike};
+use memory_tests::recall_bench::{Bench, Prompt, open_bench};
 use memory_tests::temp_dir;
 
 #[path = "semantic_budget.rs"]

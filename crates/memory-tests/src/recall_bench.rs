@@ -1,12 +1,9 @@
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 use memory_core::access::{AccessContext, Capabilities};
 use memory_core::graph::store::GraphStore;
 use memory_core::js_json::JsonValue;
-use memory_core::namespaces::encode_namespace;
 use memory_core::recall::{RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width};
 use memory_service::config::parse_config;
 use memory_service::embeddings::{
@@ -19,8 +16,8 @@ use memory_service::llm::{
     create_llm_client,
 };
 use memory_service::service::{
-    ArmedSearch, Clock, MemoryService, RecallIn, RecallOverrides, ServiceDeps, WriteRequest,
-    arm_one, graph_options_of, resolve_agent_settings, snapshot,
+    ArmedSearch, Clock, MemoryService, RecallIn, RecallOverrides, ServiceDeps, arm_one,
+    graph_options_of, resolve_agent_settings, snapshot,
 };
 use memory_store::filesystem::FsStorage;
 use memory_store::port::StorageLike;
@@ -84,76 +81,6 @@ pub struct Prompt {
     pub text: String,
     pub overrides: RecallOverrides,
     pub selected: Vec<String>,
-}
-
-pub fn read_prompts(path: &Path) -> Result<Vec<Prompt>, String> {
-    let raw = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut out = Vec::new();
-    for line in raw.lines().filter(|l| !l.trim().is_empty()) {
-        let entry = crate::json_value(line)?;
-        let Some(text) = entry.get("prompt").and_then(JsonValue::as_str) else {
-            continue;
-        };
-        let num = |k: &str| {
-            entry
-                .get("params")
-                .and_then(|p| p.get(k))
-                .and_then(JsonValue::as_f64)
-        };
-        let selected = entry
-            .get("selectedIds")
-            .and_then(JsonValue::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        out.push(Prompt {
-            text: text.to_owned(),
-            overrides: RecallOverrides {
-                limit: num("limit"),
-                budget_tokens: num("budgetTokens"),
-                max_hops: num("maxHops"),
-                beam_width: num("beamWidth"),
-                min_score: num("minScore"),
-                hop_decay: num("hopDecay"),
-                mmr_lambda: num("mmrLambda"),
-                ..RecallOverrides::default()
-            },
-            selected,
-        });
-    }
-    Ok(out)
-}
-
-fn copy_tree(src: &Path, dst: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
-    for entry in std::fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let to = dst.join(entry.file_name());
-        if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
-            copy_tree(&entry.path(), &to)?;
-        } else {
-            std::fs::copy(entry.path(), &to).map_err(|e| format!("{}: {e}", to.display()))?;
-        }
-    }
-    Ok(())
-}
-
-pub fn stage_corpus(corpus: &Path, work: &Path, ns: &str) -> Result<(), String> {
-    if work.exists() {
-        return Err(format!("{} exists; pass a fresh work dir", work.display()));
-    }
-    let dir = work.join(encode_namespace(ns));
-    copy_tree(&corpus.join("memories"), &dir.join("memories"))?;
-    for f in ["vectors.jsonl", "aliases.jsonl"] {
-        let src = corpus.join(f);
-        if src.exists() {
-            std::fs::copy(&src, dir.join(f)).map_err(|e| format!("{f}: {e}"))?;
-        }
-    }
-    Ok(())
 }
 
 pub struct Bench {
@@ -292,139 +219,4 @@ impl Bench {
         };
         recall(deps, &rreq).map_err(|e| e.message)
     }
-}
-
-#[must_use]
-pub fn pct(sorted: &[f64], p: f64) -> f64 {
-    if sorted.is_empty() {
-        return 0.0;
-    }
-    let idx = ((p / 100.0) * sorted.len() as f64).ceil() as usize;
-    sorted[idx.clamp(1, sorted.len()) - 1]
-}
-
-#[derive(Default)]
-pub struct Timings {
-    pub total: Vec<f64>,
-    pub stages: BTreeMap<&'static str, Vec<f64>>,
-    pub order: Vec<&'static str>,
-}
-
-impl Timings {
-    pub fn push(&mut self, total: f64, stages: &[(&'static str, f64)]) {
-        self.total.push(total);
-        for (k, v) in stages {
-            if !self.order.contains(k) {
-                self.order.push(k);
-            }
-            self.stages.entry(k).or_default().push(*v);
-        }
-    }
-
-    #[must_use]
-    pub fn render(&self) -> String {
-        let row = |name: &str, xs: &[f64]| {
-            let mut v = xs.to_vec();
-            v.sort_by(f64::total_cmp);
-            let mean = v.iter().sum::<f64>() / v.len().max(1) as f64;
-            format!(
-                "{name:<10} {:>10.1} {:>10.1} {:>10.1} {:>10.1}\n",
-                pct(&v, 50.0),
-                pct(&v, 95.0),
-                v.last().copied().unwrap_or(0.0),
-                mean
-            )
-        };
-        let mut out = format!(
-            "{:<10} {:>10} {:>10} {:>10} {:>10}\n",
-            "stage(ms)", "p50", "p95", "max", "mean"
-        );
-        out.push_str(&row("total", &self.total));
-        for k in &self.order {
-            out.push_str(&row(k, &self.stages[k]));
-        }
-        out
-    }
-}
-
-pub struct Run {
-    pub timings: Timings,
-    pub over: usize,
-    pub results: Vec<(usize, RecallResult)>,
-}
-
-pub async fn replay(
-    bench: &Bench,
-    prompts: &[Prompt],
-    warmup: usize,
-    limit_ms: f64,
-    write_every: usize,
-) -> Result<Run, String> {
-    let mut run = Run {
-        timings: Timings::default(),
-        over: 0,
-        results: Vec::new(),
-    };
-    for (i, p) in prompts.iter().enumerate() {
-        let access = bench.access_context();
-        if write_every > 0 && i > 0 && i % write_every == 0 {
-            let w = WriteRequest::new(&format!("recall bench write {i}: {}", p.text), "fact");
-            bench
-                .svc
-                .write(&access, &w)
-                .await
-                .map_err(|e| format!("write {i}: {e}"))?;
-        }
-        let req = bench.recall_in(p);
-        let t = Instant::now();
-        let out = bench
-            .svc
-            .recall(&access, &req)
-            .await
-            .map_err(|e| format!("prompt {i}: {e}"))?;
-        let ms = t.elapsed().as_secs_f64() * 1000.0;
-        if i < warmup {
-            continue;
-        }
-        if ms > limit_ms {
-            run.over += 1;
-        }
-        run.timings.push(ms, &out.stages);
-        run.results.push((i, out.result));
-    }
-    Ok(run)
-}
-
-#[must_use]
-pub fn dump_line(i: usize, res: &RecallResult) -> String {
-    let ranked = res
-        .trace
-        .as_ref()
-        .map(|t| {
-            t.ranked
-                .iter()
-                .map(|r| {
-                    JsonValue::Array(vec![
-                        JsonValue::from(r.id.clone()),
-                        JsonValue::Number(r.score),
-                    ])
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    JsonValue::Object(vec![
-        ("i".to_owned(), JsonValue::from(i as u64)),
-        (
-            "ids".to_owned(),
-            JsonValue::Array(ids_of(res).into_iter().map(JsonValue::from).collect()),
-        ),
-        ("ranked".to_owned(), JsonValue::Array(ranked)),
-        ("context".to_owned(), JsonValue::from(res.context.clone())),
-    ])
-    .to_json_string()
-}
-
-#[must_use]
-pub fn ids_of(res: &RecallResult) -> Vec<String> {
-    res.included_memories.iter().map(|m| m.id.clone()).collect()
 }

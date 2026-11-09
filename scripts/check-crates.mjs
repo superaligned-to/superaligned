@@ -15,8 +15,8 @@
  *     wasm, jni) are counted here; cargo-deny checks the three shipping
  *     targets separately (deny.toml, `[graph] targets`).
  *   - dev-dependencies and build-dependencies of shipped crates, and every
- *     dependency of the two unpublished tool crates (memory-bench,
- *     memory-tests), are counted in a separate "tools" bucket that neither
+ *     dependency of the unpublished tool crate
+ *     (memory-tests), are counted in a separate "tools" bucket that neither
  *     ceiling covers — they are reported so growth is visible, not silent.
  *   - `BUILD_SCRIPT_ALLOWLIST` / `PROC_MACRO_ALLOWLIST` are the
  *     install-time-code analogue of the npm lifecycle-script refusal:
@@ -116,7 +116,7 @@ export const MAX_PROC_MACRO_CRATES = 23;
 
 export const SHIPPED_CRATES = ["memory-core", "memory-store", "memory-service", "memory-server", "memory-cli"];
 
-export const TOOL_CRATES = ["memory-bench", "memory-tests"];
+export const TOOL_CRATES = ["memory-tests"];
 
 // Direct dependencies of a shipped crate that ship a `build.rs`, with the
 // reason each one is accepted.

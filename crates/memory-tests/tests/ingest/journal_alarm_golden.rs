@@ -537,7 +537,7 @@ fn the_recorded_redaction_replays() {
 async fn the_recorded_alarm_state_replays() {
     // The workspace pins `rustls-no-provider`; the ring provider is installed
     // once per process (the bench runner exposes the step).
-    memory_bench::replay::install_crypto_provider();
+    memory_tests::install_crypto_provider();
     let fixture = fixture();
     let telegram = field(&fixture, "telegram");
     let configured = array(telegram, "isConfigured");

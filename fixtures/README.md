@@ -28,7 +28,7 @@ content, prompts, credentials or tokens.
 | `parity/{baseline,queries,graph-queries,recall-vectors}.json` | `memory-tests/tests/parity/recall_floors.rs` |
 | `search/ranking-vectors.json` | `memory-tests/tests/wire/search_golden.rs` |
 | `store/frontmatter-shapes.json` | `memory-tests/tests/wire/frontmatter_golden.rs`, `memory-core/src/frontmatter.rs` |
-| `store/fs-small.json`, `store/fs-small/` | `memory-tests/tests/contract/fs_round_trip.rs`, `memory-bench` |
+| `store/fs-small.json`, `store/fs-small/` | `memory-tests/tests/contract/fs_round_trip.rs` |
 | `wire/http-transport-cases.json` | `memory-tests/src/http_bridge.rs` |
 | `wire/pagination-vectors.json` | `memory-tests/tests/wire/pagination_golden.rs`, `memory-core` pagination |
 
@@ -38,7 +38,7 @@ to match a regression.
 ## The wire fixture format
 
 One JSON document per scenario (`fixtures/wire/<scenario>.json`), read by
-`crates/memory-bench/src/journal.rs` and written by the recorder:
+the `memory-bench` replay runner in `superaligned-to/membench` and written by the recorder:
 
 ```jsonc
 {
@@ -88,7 +88,7 @@ them; a rule that is not on this list is not normalization, it is a bug.
   names, trimmed values, a missing or changed header fails. Headers the
   golden does not record are not asserted (framework noise: `date`,
   `connection`, `keep-alive`). The A/B flow (no golden) uses the named set in
-  `crates/memory-bench/src/replay.rs::NAMED_HEADERS`.
+  `NAMED_HEADERS` in the `memory-bench` replay runner (`superaligned-to/membench`).
 - **Body kind**: `json` / `text` / `empty` must agree.
 - **JSON objects**: compared by key. Key order is never asserted; a missing or
   an added key is a diff.
@@ -119,18 +119,11 @@ them; a rule that is not on this list is not normalization, it is a bug.
 
 A failure prints a patch: one line per divergence with the body path, the
 named reason, the golden value and the actual value
-(`crates/memory-bench/src/diff.rs::render_patches`).
+(`render_patches` in the same runner).
 
 ## Using the runner
 
-```sh
-cargo run -p memory-bench -- replay --journal <journal.json> --target http://127.0.0.1:18789
-cargo run -p memory-bench -- diff --journal journeys.json \
-  --left http://127.0.0.1:18789 --right http://127.0.0.1:18790
-cargo run -p memory-bench -- workload --out /tmp/corpus-w --seed 20261016 \
-  --memories 50000 --namespaces 25 --queries 1000 --journey-out /tmp/journeys.json
-cargo run -p memory-bench -- report --results results.json --out report.md
-```
+The runner (`replay`, `diff`, `workload`, `report`) lives in `superaligned-to/membench`, crate `memory-bench`; see its README.
 
 Exit codes: `0` matched, `1` divergences or failures, `2` usage or I/O error.
 A corpus that writes mutates the target's store, so replay it against a fresh
