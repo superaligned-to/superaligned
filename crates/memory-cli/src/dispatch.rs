@@ -8,8 +8,8 @@ use memory_service::env_compat::{Env, env_value};
 
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
-    container, doctor, export, ingest_queue, init, install, memories, migrate_store, postgres,
-    purge, serve, service, stats,
+    container, doctor, embeddings, export, ingest_queue, init, install, memories, migrate_store,
+    postgres, purge, serve, service, stats,
 };
 use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
@@ -42,6 +42,8 @@ pub fn usage() -> Vec<String> {
         [
             "  purge                     remove confirmed, long-invisible records from disk",
             "  stats rebuild [--namespace <name>]  rebuild the overview counts",
+            "  embeddings rebuild [--namespace <ns>]... [--batch <n>] [--dry-run] [--prune-old]",
+            "                            embed every memory in the configured embedding model's space",
             "  ingest-queue              print ingest queue entries, newest first, as JSONL",
             "  export                    stream memories and ledgers as JSONL",
             "  backup now|list|verify <id>|restore <id> [--into <config>] [--dry-run]",
@@ -55,8 +57,8 @@ pub fn usage() -> Vec<String> {
     v
 }
 
-const STORE_BOUND: [&str; 4] = ["purge", "ingest-queue", "export", "stats"];
-const COMMANDS: [&str; 19] = [
+const STORE_BOUND: [&str; 5] = ["purge", "ingest-queue", "export", "stats", "embeddings"];
+const COMMANDS: [&str; 20] = [
     "init",
     "container",
     "memories",
@@ -76,6 +78,7 @@ const COMMANDS: [&str; 19] = [
     "backup",
     "doctor",
     "stats",
+    "embeddings",
 ];
 
 fn usage_only(command: &str, rest: &[String]) -> bool {
@@ -288,6 +291,7 @@ async fn run_bound(
         "migrate-store" => migrate_store::run_migrate_store(cfg, rest, config_path, sys).await,
         "backup" => crate::commands::backup::run_backup(cfg, rest, sys).await,
         "stats" => stats::run(cfg, rest, backend).await,
+        "embeddings" => embeddings::run(cfg, rest, backend, &sys.home).await,
         "doctor" => doctor::run_doctor_cli(cfg, rest, config_path, sys).await,
         _ => {
             let mut e = vec![format!("unknown command: {command}")];
