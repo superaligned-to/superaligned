@@ -638,6 +638,75 @@ async fn a_failing_decision_model_is_classified_and_fails() {
     );
 }
 
+fn with_tools(url: &str) -> DoctorOpts {
+    memory_service::tls::install_crypto_provider();
+    let transport = OpenAiTransport::connect(url, None).expect("connect");
+    DoctorOpts {
+        rate_probe_calls: 1,
+        tools: Some(Ok(ToolsCheck {
+            label: "openai at the stub (m1)".to_owned(),
+            transport: Arc::new(transport),
+            model: "m1".to_owned(),
+            timeout_ms: 5000,
+        })),
+        ..DoctorOpts::default()
+    }
+}
+
+#[tokio::test]
+async fn an_endpoint_that_accepts_tools_passes_the_tool_calling_check() {
+    let stub = super::super::test_http::serve(|_| {
+        (
+            200,
+            r#"{"choices":[{"message":{"content":null,"tool_calls":[{"id":"a","function":{"name":"ping","arguments":"{}"}}]}}]}"#
+                .to_owned(),
+        )
+    })
+    .await;
+    let h = probe(installed_files(), ok_answer());
+    let r = run_doctor_with(&cfg(""), &client(None), None, &with_tools(&stub.url), &h).await;
+    assert_eq!(r.exit_code, 0, "{:?}", r.err);
+    assert!(
+        r.out.iter().any(|l| l
+            .starts_with("tool calling: openai at the stub (m1) accepted a tools request in ")
+            && l.ends_with("(model m1, the model called the probe tool)")),
+        "{:?}",
+        r.out
+    );
+    let sent = stub.requests().join("\n");
+    assert!(sent.contains("\"tool_choice\":\"auto\""), "{sent}");
+    assert!(sent.contains("\"name\":\"ping\""), "{sent}");
+}
+
+#[tokio::test]
+async fn an_endpoint_that_rejects_tools_fails_the_tool_calling_check() {
+    let stub = super::super::test_http::serve(|_| {
+        (
+            400,
+            r#"{"error":{"message":"tools are not supported"}}"#.to_owned(),
+        )
+    })
+    .await;
+    let h = probe(installed_files(), ok_answer());
+    let r = run_doctor_with(&cfg(""), &client(None), None, &with_tools(&stub.url), &h).await;
+    assert_eq!(r.exit_code, 1);
+    assert!(
+        r.err.iter().any(
+            |l| l.starts_with("tool calling (openai at the stub (m1)): ")
+                && l.contains("HTTP 400: tools are not supported")
+        ),
+        "{:?}",
+        r.err
+    );
+}
+
+#[test]
+fn the_tool_calling_check_applies_only_to_openai_compatible_providers() {
+    assert!(tools_check(&cfg("llm_provider = \"claude\"\n")).is_none());
+    assert!(tools_check(&cfg("llm_provider = \"codex\"\n")).is_none());
+    assert!(matches!(tools_check(&cfg("")), Some(Ok(_))));
+}
+
 #[test]
 fn the_decision_check_follows_the_config() {
     assert!(decision_check(&cfg("")).is_none());

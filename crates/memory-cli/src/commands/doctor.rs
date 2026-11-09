@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use memory_core::js_json::JsonValue;
+use memory_service::agent::backend::chat::probe as probe_tools;
 use memory_service::config::Config;
 use memory_service::config::LlmProvider;
 use memory_service::decide::select::{
@@ -19,6 +20,7 @@ use memory_service::llm::cli::{ContainedRunner, Readiness, contained_env};
 use memory_service::llm::codex::{
     LoginStatus, ProbeLoginOptions, ProcessSpawner, Spawner, probe_login,
 };
+use memory_service::llm::openai::OpenAiTransport;
 use memory_service::llm::select::{describe_provider, keyless_public_endpoint, select_transport};
 use memory_service::llm::{
     CompleteRequest, LlmClient, LlmOptions, Tier, create_llm_client, user_message,
@@ -70,12 +72,20 @@ pub struct DecisionCheck {
     pub model: Arc<dyn DecisionModel>,
 }
 
+pub struct ToolsCheck {
+    pub label: String,
+    pub transport: Arc<OpenAiTransport>,
+    pub model: String,
+    pub timeout_ms: u64,
+}
+
 pub struct DoctorOpts {
     pub login: Option<LoginStatus>,
     pub spawner: Option<Arc<dyn Spawner>>,
     pub now: Box<dyn Fn() -> f64 + Send + Sync>,
     pub rate_probe_calls: u32,
     pub decision: Option<Result<DecisionCheck, String>>,
+    pub tools: Option<Result<ToolsCheck, String>>,
     pub cli: Option<Result<Readiness, String>>,
     pub ollama_keep_alive: bool,
 }
@@ -88,6 +98,7 @@ impl Default for DoctorOpts {
             now: Box::new(now_ms),
             rate_probe_calls: 5,
             decision: None,
+            tools: None,
             cli: None,
             ollama_keep_alive: false,
         }
@@ -389,6 +400,65 @@ pub async fn check_decision(
     }
 }
 
+pub fn tools_check(cfg: &Config) -> Option<Result<ToolsCheck, String>> {
+    if cfg.llm_provider != LlmProvider::OpenAi {
+        return None;
+    }
+
+    memory_service::tls::install_crypto_provider();
+
+    let transport = match OpenAiTransport::connect(&cfg.llm_base_url, cfg.llm_api_key.clone()) {
+        Ok(t) => t,
+        Err(e) => return Some(Err(e.message)),
+    };
+
+    Some(Ok(ToolsCheck {
+        label: describe_provider(cfg),
+        transport: Arc::new(transport),
+        model: cfg.model_fast.clone(),
+        timeout_ms: u64::from(cfg.llm_timeout_ms),
+    }))
+}
+
+pub async fn check_tools(
+    check: &Result<ToolsCheck, String>,
+    now: &(dyn Fn() -> f64 + Send + Sync),
+    out: &mut Vec<String>,
+    err: &mut Vec<String>,
+) -> bool {
+    let c = match check {
+        Ok(c) => c,
+        Err(e) => {
+            err.push(format!("tool calling: {e}"));
+            return true;
+        }
+    };
+
+    let started = now();
+
+    match probe_tools(&c.transport, &c.model, c.timeout_ms).await {
+        Ok(p) => {
+            let said = if p.called {
+                "the model called the probe tool"
+            } else {
+                "the model answered in text"
+            };
+
+            out.push(format!(
+                "tool calling: {} accepted a tools request in {} ms (model {}, {said})",
+                c.label,
+                (now() - started).round(),
+                c.model
+            ));
+            false
+        }
+        Err(e) => {
+            err.push(format!("tool calling ({}): {e}", c.label));
+            true
+        }
+    }
+}
+
 pub fn decision_check(cfg: &Config) -> Option<Result<DecisionCheck, String>> {
     let d = DecisionConfig::from_config(cfg);
     if d.provider == DecisionProvider::None {
@@ -587,6 +657,11 @@ pub async fn run_doctor_with<F: ProbeFetch>(
     {
         failed = true;
     }
+    if let Some(t) = &opts.tools
+        && check_tools(t, &*opts.now, &mut out, &mut err).await
+    {
+        failed = true;
+    }
     if check_harness(harness, &mut out, &mut err).await {
         failed = true;
     }
@@ -644,6 +719,7 @@ pub async fn run_doctor_login(
     let opts = DoctorOpts {
         login,
         decision: decision_check(cfg),
+        tools: tools_check(cfg),
         cli: cli_check(cfg).await,
         ollama_keep_alive: true,
         ..DoctorOpts::default()

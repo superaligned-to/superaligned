@@ -1,3 +1,4 @@
+pub mod backend;
 mod schema;
 mod session;
 mod tool;

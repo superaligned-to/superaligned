@@ -102,6 +102,71 @@ pub fn read_usage(payload: &JsonValue) -> Option<CompletionUsage> {
     })
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct RawCall {
+    pub id: String,
+    pub name: String,
+    pub args: JsonValue,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turn {
+    pub text: String,
+    pub calls: Vec<RawCall>,
+}
+
+pub fn read_turn(payload: &JsonValue) -> Result<Turn, LlmError> {
+    let msg = payload
+        .get("choices")
+        .and_then(JsonValue::as_array)
+        .and_then(|choices| choices.first())
+        .and_then(|first| first.get("message"))
+        .ok_or_else(|| LlmError::message("response carried no choices"))?;
+    let text: String = match msg.get("content") {
+        Some(JsonValue::String(text)) => text.clone(),
+        Some(JsonValue::Array(parts)) => parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(JsonValue::as_str))
+            .collect(),
+        _ => String::new(),
+    };
+    let calls = match msg.get("tool_calls") {
+        Some(JsonValue::Array(items)) => items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| read_call(i, item))
+            .collect::<Result<Vec<RawCall>, LlmError>>()?,
+        _ => Vec::new(),
+    };
+    Ok(Turn { text, calls })
+}
+
+fn read_call(idx: usize, item: &JsonValue) -> Result<RawCall, LlmError> {
+    let func = item
+        .get("function")
+        .ok_or_else(|| LlmError::message("tool call carried no function"))?;
+    let name = func
+        .get("name")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| LlmError::message("tool call carried no function name"))?
+        .to_owned();
+    let id = match item.get("id").and_then(JsonValue::as_str) {
+        Some(id) if !id.is_empty() => id.to_owned(),
+        _ => format!("call_{idx}"),
+    };
+    let raw = match func.get("arguments") {
+        Some(JsonValue::String(text)) => text.clone(),
+        Some(JsonValue::Null) | None => String::new(),
+        Some(other) => other.to_json_string(),
+    };
+    let args = if js_trim(&raw).is_empty() {
+        JsonValue::Object(Vec::new())
+    } else {
+        JsonValue::from_json_str(&raw).unwrap_or_else(|_| JsonValue::String(raw.clone()))
+    };
+    Ok(RawCall { id, name, args })
+}
+
 /// `describeFailure`: a failing status carries the provider's own message
 /// where there is one; a bare "HTTP 400" sends an operator to the wrong place.
 #[must_use]
@@ -225,7 +290,26 @@ impl OpenAiTransport {
         &self,
         request: TransportRequest,
     ) -> Result<CompletionResult, LlmError> {
-        let body = Self::request_body(&request);
+        let payload = self
+            .post_json(
+                Self::request_body(&request),
+                request.timeout_ms,
+                request.signal.as_ref(),
+            )
+            .await?;
+        let usage = read_usage(&payload);
+        Ok(CompletionResult {
+            content: read_content(&payload)?,
+            usage,
+        })
+    }
+
+    pub async fn post_json(
+        &self,
+        body: JsonValue,
+        timeout_ms: u64,
+        signal: Option<&tokio::sync::watch::Receiver<bool>>,
+    ) -> Result<JsonValue, LlmError> {
         let body_text = body.to_json_string();
         let dir = self.data_dir.as_deref();
         let call = crate::costs::meter::begin_opt(
@@ -238,12 +322,12 @@ impl OpenAiTransport {
         let mut builder = self
             .client
             .post(&self.url)
-            .timeout(std::time::Duration::from_millis(request.timeout_ms))
+            .timeout(std::time::Duration::from_millis(timeout_ms))
             .body(body_text);
         for (name, value) in &self.headers {
             builder = builder.header(name, value);
         }
-        let response = match &request.signal {
+        let response = match signal {
             Some(signal) => {
                 let mut signal = signal.clone();
                 tokio::select! {
@@ -302,11 +386,7 @@ impl OpenAiTransport {
         let payload = JsonValue::from_json_str(&text).map_err(|error| {
             LlmError::message(format!("{} returned unparseable JSON: {error}", self.url))
         })?;
-        let usage = read_usage(&payload);
-        Ok(CompletionResult {
-            content: read_content(&payload)?,
-            usage,
-        })
+        Ok(payload)
     }
 }
 
@@ -425,6 +505,84 @@ mod tests {
             object(vec![("prompt_tokens", JsonValue::String("10".to_owned()))]),
         )]);
         assert_eq!(read_usage(&partial), None);
+    }
+
+    fn turn_of(message: &str) -> Result<Turn, LlmError> {
+        let payload =
+            JsonValue::from_json_str(&format!(r#"{{"choices":[{{"message":{message}}}]}}"#))
+                .unwrap_or(JsonValue::Null);
+
+        read_turn(&payload)
+    }
+
+    #[test]
+    fn a_turn_reads_text_and_calls_in_order() {
+        let turn = turn_of(
+            r#"{"content":"thinking","tool_calls":[
+                {"id":"a","function":{"name":"one","arguments":"{\"k\":1}"}},
+                {"id":"b","function":{"name":"two","arguments":"{}"}}]}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(turn.text, "thinking");
+        assert_eq!(
+            turn.calls
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            ["one", "two"]
+        );
+        assert_eq!(
+            turn.calls[0].args,
+            object(vec![("k", JsonValue::Number(1.0))])
+        );
+    }
+
+    #[test]
+    fn a_call_without_an_id_gets_a_positional_one() {
+        let turn = turn_of(r#"{"tool_calls":[{"function":{"name":"one","arguments":"{}"}}]}"#)
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(turn.calls[0].id, "call_0");
+    }
+
+    #[test]
+    fn arguments_may_arrive_as_an_object_or_not_at_all() {
+        let turn = turn_of(
+            r#"{"tool_calls":[
+                {"id":"a","function":{"name":"one","arguments":{"k":"v"}}},
+                {"id":"b","function":{"name":"two"}}]}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(
+            turn.calls[0].args,
+            object(vec![("k", JsonValue::String("v".to_owned()))])
+        );
+        assert_eq!(turn.calls[1].args, JsonValue::Object(Vec::new()));
+    }
+
+    #[test]
+    fn unparseable_arguments_are_kept_as_text() {
+        let turn =
+            turn_of(r#"{"tool_calls":[{"id":"a","function":{"name":"one","arguments":"{oops"}}]}"#)
+                .unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(turn.calls[0].args, JsonValue::String("{oops".to_owned()));
+    }
+
+    #[test]
+    fn a_turn_without_choices_or_a_function_name_is_an_error() {
+        assert_eq!(
+            read_turn(&object(vec![])).err().map(|e| e.message),
+            Some("response carried no choices".to_owned())
+        );
+        assert_eq!(
+            turn_of(r#"{"tool_calls":[{"id":"a","function":{}}]}"#)
+                .err()
+                .map(|e| e.message),
+            Some("tool call carried no function name".to_owned())
+        );
     }
 
     #[test]
