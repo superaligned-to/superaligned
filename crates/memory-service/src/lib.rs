@@ -13,6 +13,7 @@ pub use memory_core::temporal::parse_instant;
 
 pub mod activity;
 pub mod admin;
+pub mod agent;
 pub mod agent_settings;
 pub mod alarm;
 pub mod backup;
