@@ -129,6 +129,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     when: None,
                     valid_at: None,
                     quote: None,
+                    relations: Vec::new(),
+                    links: Vec::new(),
                 }],
                 namespace: namespace.to_owned(),
                 namespaces: namespaces.to_vec(),

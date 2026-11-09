@@ -213,6 +213,7 @@ pub struct OpenAiTransportOptions {
 }
 
 /// `createOpenAiTransport`.
+#[derive(Clone)]
 pub struct OpenAiTransport {
     url: String,
     headers: Vec<(String, String)>,
@@ -277,6 +278,22 @@ impl OpenAiTransport {
 }
 
 impl Transport for OpenAiTransport {
+    fn session<'a>(
+        &'a self,
+        request: super::SessionRequest,
+    ) -> TransportFuture<'a, Result<Box<dyn crate::agent::Session>, LlmError>> {
+        Box::pin(async move {
+            let session = crate::agent::backend::chat::ChatSession::new(
+                request.spec,
+                std::sync::Arc::new(self.clone()),
+                request.model,
+                request.timeout_ms,
+            );
+
+            Ok(Box::new(session) as Box<dyn crate::agent::Session>)
+        })
+    }
+
     fn complete<'a>(
         &'a self,
         request: TransportRequest,

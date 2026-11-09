@@ -219,6 +219,23 @@ pub trait Transport: Send + Sync {
         &'a self,
         request: TransportRequest,
     ) -> TransportFuture<'a, Result<CompletionResult, LlmError>>;
+
+    fn session<'a>(
+        &'a self,
+        _request: SessionRequest,
+    ) -> TransportFuture<'a, Result<Box<dyn crate::agent::Session>, LlmError>> {
+        Box::pin(async {
+            Err(LlmError::message(
+                "extraction needs an OpenAI-compatible endpoint or the Codex CLI: this llm_provider cannot run tool calls",
+            ))
+        })
+    }
+}
+
+pub struct SessionRequest {
+    pub spec: crate::agent::SessionSpec,
+    pub model: String,
+    pub timeout_ms: u64,
 }
 
 /// A validator the client runs over a parsed answer. `parse` returns the
@@ -316,6 +333,28 @@ impl LlmClient {
         drop(guard);
         self.semaphore.notify.notify_waiters();
         result
+    }
+
+    pub async fn open_session(
+        &self,
+        tier: Tier,
+        spec: crate::agent::SessionSpec,
+        timeout_ms: u64,
+    ) -> Result<Box<dyn crate::agent::Session>, LlmError> {
+        let (fast, deep) = (self.options.models)();
+        let model = match tier {
+            Tier::Fast => fast,
+            Tier::Deep => deep,
+        };
+
+        self.options
+            .transport
+            .session(SessionRequest {
+                spec,
+                model,
+                timeout_ms,
+            })
+            .await
     }
 
     async fn acquire(&self) -> Result<SemaphoreGuard<'_>, LlmError> {

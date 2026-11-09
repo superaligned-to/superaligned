@@ -198,6 +198,8 @@ mod tests {
             when: None,
             valid_at: None,
             quote: None,
+            relations: Vec::new(),
+            links: Vec::new(),
         }
     }
 

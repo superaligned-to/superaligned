@@ -38,6 +38,53 @@ pub const CATEGORY: [&str; 9] = [
 /// The kinds an entity node can be, in tie-break order.
 pub const ENTITY_SUBTYPES: [&str; 3] = ["person", "project", "company"];
 
+#[must_use]
+pub fn extraction_guidance() -> String {
+    [
+        "You extract durable memories from a conversation between a user and an agent.",
+        "Record them by calling tools. Do not answer in text. When everything worth keeping is recorded, stop calling tools.",
+        "",
+        "Tools:",
+        "recall looks up what is already stored. It returns structure first: ask for note text only when you need to read a note.",
+        "add_note records one note and returns its handle (n1, n2, ...).",
+        "link draws an edge: a supports, contradicts, elaborates or corrects link between a new note and a stored note, or a relation between two entities.",
+        "correct fixes a stored note the user says is wrong.",
+        "alias records that a name is another name for an entity that already exists.",
+        "",
+        "Call recall before you write when the turn is about something that may already be stored. Reuse the entity slug it shows, and link to or correct the stored notes it returns.",
+        "",
+        "kind is the category of the note.",
+        "said_by is who asserted it: \"user\" for a USER: turn, \"agent\" for an ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world. Omit it when the turn does not make the asserter clear.",
+        "confidence is a number between 0 and 1.",
+        "about is a stable slug for the person, project, company or system the note is about.",
+        &format!(
+            "  When the kind is one of {}, prefix the slug with it ({}); otherwise use the plain name.",
+            ENTITY_SUBTYPES.join(", "),
+            ENTITY_SUBTYPES
+                .iter()
+                .map(|kind| format!("{kind}:"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        "attributes are the key/value pairs that identify what the note is about, so a later note about the same thing can supersede this one.",
+        "quote is the verbatim span from the turn that the note came from.",
+        "when is the time phrase exactly as the turn says it, for an event or moment the turn dates: \"yesterday\", \"last Sunday\", \"two weeks ago\", \"last summer\", \"next month\", \"on 8 May\", \"in 2022\".",
+        "  Do not work the date out yourself and do not put it in the text: the date is computed from when and the date of the turn that says it.",
+        "  Omit when if the turn gives no time. Never invent one.",
+        "valid_at is the ISO date (YYYY-MM-DD) when the fact started being true, only when the turn states that date outright and when is not set.",
+        "",
+        "Each turn starts with the date and time it was said, in brackets.",
+        "",
+        "Write one note per distinct detail. Keep names, titles, numbers, places, activities, list items, and what happened and when, each as its own note. Do not merge distinct details into a summary, and do not drop a detail because it seems minor.",
+        "Each note must stand alone: replace pronouns and vague references (\"she\", \"they\", \"that trip\", \"the project\") with the names they refer to.",
+        "",
+        "Skip pleasantries, restatements of the agent's own output, and anything the user is only speculating about. If a turn contains nothing worth remembering, call no tool.",
+        "",
+        "Corrections: when the user says something already stored is wrong, find the stored note with recall and call correct with its id. Give the corrected text when the user replaces the claim, and no text when the old claim is simply no longer true.",
+    ]
+    .join("\n")
+}
+
 /// The instruction the extractor is called with when the store carries none.
 /// Built exactly as the TypeScript array's `join("\n")`: one line per element.
 #[must_use]
@@ -328,6 +375,8 @@ pub struct ExtractedFact {
     pub when: Option<String>,
     pub valid_at: Option<String>,
     pub quote: Option<String>,
+    pub relations: Vec<(String, String)>,
+    pub links: Vec<(String, String)>,
 }
 
 impl ExtractedFact {
@@ -447,6 +496,13 @@ impl ExtractionOutput {
 }
 
 fn validate_fact(value: &JsonValue) -> Result<ExtractedFact, Issues> {
+    validate_fact_in(value, &CATEGORY)
+}
+
+pub(crate) fn validate_fact_in(
+    value: &JsonValue,
+    categories: &[&str],
+) -> Result<ExtractedFact, Issues> {
     let JsonValue::Object(_) = value else {
         return Err(expected("object", value));
     };
@@ -458,7 +514,9 @@ fn validate_fact(value: &JsonValue) -> Result<ExtractedFact, Issues> {
         None => return Err(issue("content", "Required")),
     };
     let category = match field("category") {
-        Some(value) => validate_category(value).map_err(|issues| at("category", issues))?,
+        Some(value) => {
+            validate_category(value, categories).map_err(|issues| at("category", issues))?
+        }
         None => return Err(issue("category", "Required")),
     };
     let subject = match field("subject").and_then(absent) {
@@ -520,17 +578,19 @@ fn validate_fact(value: &JsonValue) -> Result<ExtractedFact, Issues> {
         when,
         valid_at,
         quote,
+        relations: Vec::new(),
+        links: Vec::new(),
     })
 }
 
-fn validate_category(value: &JsonValue) -> Result<String, Issues> {
+fn validate_category(value: &JsonValue, names: &[&str]) -> Result<String, Issues> {
     let JsonValue::String(text) = value else {
-        return Err(issue("", enum_message(&CATEGORY, value)));
+        return Err(issue("", enum_message(names, value)));
     };
-    if CATEGORY.contains(&text.as_str()) {
+    if names.contains(&text.as_str()) {
         Ok(text.clone())
     } else {
-        Err(issue("", enum_message(&CATEGORY, value)))
+        Err(issue("", enum_message(names, value)))
     }
 }
 
@@ -733,14 +793,9 @@ pub fn anchor_dates(
         .collect()
 }
 
-/// `buildExtractionMessages`.
 #[must_use]
-pub fn build_extraction_messages(
-    turns: &[crate::buffer::Turn],
-    known_entities: &[String],
-    instruction: &str,
-) -> Vec<ChatMessage> {
-    let transcript = turns
+pub fn transcript(turns: &[crate::buffer::Turn]) -> String {
+    turns
         .iter()
         .map(|turn| {
             format!(
@@ -751,7 +806,17 @@ pub fn build_extraction_messages(
             )
         })
         .collect::<Vec<_>>()
-        .join("\n\n");
+        .join("\n\n")
+}
+
+/// `buildExtractionMessages`.
+#[must_use]
+pub fn build_extraction_messages(
+    turns: &[crate::buffer::Turn],
+    known_entities: &[String],
+    instruction: &str,
+) -> Vec<ChatMessage> {
+    let transcript = transcript(turns);
     let entities = if known_entities.is_empty() {
         String::new()
     } else {
@@ -875,6 +940,8 @@ mod tests {
             when: when.map(str::to_owned),
             valid_at: Some("2001-01-01T00:00:00.000Z".to_owned()),
             quote: quote.map(str::to_owned),
+            relations: Vec::new(),
+            links: Vec::new(),
         }
     }
 

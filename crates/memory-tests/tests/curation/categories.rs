@@ -56,6 +56,8 @@ fn fact(content: &str, category: &str) -> ExtractedFact {
         when: None,
         valid_at: None,
         quote: None,
+        relations: Vec::new(),
+        links: Vec::new(),
     }
 }
 

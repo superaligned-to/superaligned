@@ -110,6 +110,8 @@ fn fact_of(value: &JsonValue) -> ExtractedFact {
         when: None,
         valid_at: option_str(value, "validAt"),
         quote: option_str(value, "quote"),
+        relations: Vec::new(),
+        links: Vec::new(),
     }
 }
 

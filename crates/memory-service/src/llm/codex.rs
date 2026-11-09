@@ -442,6 +442,24 @@ fn render_exit(code: Option<i32>) -> String {
 }
 
 impl Transport for CodexTransport {
+    fn session<'a>(
+        &'a self,
+        request: super::SessionRequest,
+    ) -> TransportFuture<'a, Result<Box<dyn crate::agent::Session>, LlmError>> {
+        Box::pin(async move {
+            let cfg = crate::agent::backend::codex::CodexCfg {
+                exe: self.executable.clone(),
+                home: self.codex_home.clone(),
+                model: Some(request.model),
+                effort: None,
+                env: super::cli::contained_env(std::env::vars()),
+            };
+            let session = crate::agent::backend::codex::connect(request.spec, &cfg).await?;
+
+            Ok(Box::new(session) as Box<dyn crate::agent::Session>)
+        })
+    }
+
     fn complete<'a>(
         &'a self,
         request: TransportRequest,

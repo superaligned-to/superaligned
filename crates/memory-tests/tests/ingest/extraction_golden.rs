@@ -193,6 +193,8 @@ fn the_judge_message_shape_and_fail_open_sentence_are_the_recorded_ones() {
         when: None,
         valid_at: None,
         quote: None,
+        relations: Vec::new(),
+        links: Vec::new(),
     };
     let messages = build_judge_messages(&fact);
     assert_eq!(messages.len(), 2);
