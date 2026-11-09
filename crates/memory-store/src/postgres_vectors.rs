@@ -426,6 +426,28 @@ impl PgVectors {
             .await
     }
 
+    pub async fn drop_space(&self, ns: &str, space_id: &str) -> Result<u64, StoreError> {
+        let b = Arc::clone(&self.backend);
+        let (ns, space_id) = (ns.to_owned(), space_id.to_owned());
+        self.backend
+            .transaction_result(|| async move {
+                let c = b.active_client()?;
+                let n = c
+                    .execute(
+                        "delete from vectors where namespace = $1 and space_id = $2",
+                        &[&ns, &space_id],
+                    )
+                    .await
+                    .map_err(store_error)?;
+                if n > 0 {
+                    c.query_one(BUMP, &[]).await.map_err(store_error)?;
+                    b.mark_dirty(false);
+                }
+                Ok(n)
+            })
+            .await
+    }
+
     pub async fn count(&self, ns: &str, space_id: &str) -> Result<u64, StoreError> {
         let rows = self
             .query(
