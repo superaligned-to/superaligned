@@ -8,8 +8,8 @@
 //! is the same engine the never-store rules use; the boost/damp tables are the
 //! Node regexes, and every one of them is asserted in the tests below.
 
-use crate::pattern::{Flags, Pattern};
 use crate::category_vocab::CategoryVocab;
+use crate::pattern::{Flags, Pattern};
 use crate::types::{ImportanceLevel, ImportanceScore, MemoryCategory};
 
 /// The category weights, in the order the TypeScript object lists them.

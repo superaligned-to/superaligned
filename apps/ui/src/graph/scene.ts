@@ -1,4 +1,4 @@
-import { catIndex, type Cluster, layoutClusters } from "./cluster-layout.ts";
+import { type Cluster, catIndex, layoutClusters } from "./cluster-layout.ts";
 import { type Pal, rgb01 } from "./galaxy-theme.ts";
 import type { Target } from "./galaxy-types.ts";
 import { GPU_LINE_FLOATS, GPU_NODE_FLOATS, type GpuGeometry } from "./gpu.ts";

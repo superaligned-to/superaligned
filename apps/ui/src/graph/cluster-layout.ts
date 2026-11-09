@@ -92,6 +92,26 @@ const byAge = (a: RawNode, b: RawNode): number => {
 
 const byImp = (a: RawNode, b: RawNode): number => b.importance - a.importance || byId(a, b);
 
+export const catIndex = (name: string | undefined): number => {
+  if (!name) {
+    return CATS.length - 1;
+  }
+
+  const known = CATS.indexOf(name);
+
+  if (known >= 0) {
+    return known;
+  }
+
+  let h = 0;
+
+  for (let i = 0; i < name.length; i++) {
+    h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  }
+
+  return h % CATS.length;
+};
+
 const catRank = (c: string): number => {
   const i = CATS.indexOf(c);
   return i < 0 ? CATS.length : i;

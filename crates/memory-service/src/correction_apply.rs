@@ -733,12 +733,16 @@ mod category_tests {
 
     #[test]
     fn the_successor_keeps_a_custom_predecessor_category() {
-        assert_eq!(successor_category(&frontmatter("fix_pattern")), "fix_pattern");
+        assert_eq!(
+            successor_category(&frontmatter("fix_pattern")),
+            "fix_pattern"
+        );
     }
 
     #[test]
     fn the_successor_keeps_a_builtin_predecessor_category() {
-        let fm = MemoryFrontmatter::new("mem-a", MemoryCategory::Decision, "t", "t", "write", "main");
+        let fm =
+            MemoryFrontmatter::new("mem-a", MemoryCategory::Decision, "t", "t", "write", "main");
 
         assert_eq!(successor_category(&fm), "decision");
     }

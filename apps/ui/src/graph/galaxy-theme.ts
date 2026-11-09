@@ -39,7 +39,7 @@ const hashOf = (id: string): number => {
 
 export const subColor = (sub: string, pal: Pal): string => pal.c[hashOf(sub) % pal.c.length] ?? pal.mu;
 
-export const rgb01 =(hex: string): [number, number, number] => {
+export const rgb01 = (hex: string): [number, number, number] => {
   const n = parseInt(hex.slice(1), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 };

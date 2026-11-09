@@ -432,8 +432,10 @@ async fn relations_go_with_their_record() {
     conn.pragma_update(None, "foreign_keys", "ON")
         .unwrap_or_else(|err| panic!("{err}"));
     let count = |conn: &Connection| -> i64 {
-        conn.query_row("select count(*) from entity_relations", [], |row| row.get(0))
-            .unwrap_or_else(|err| panic!("{err}"))
+        conn.query_row("select count(*) from entity_relations", [], |row| {
+            row.get(0)
+        })
+        .unwrap_or_else(|err| panic!("{err}"))
     };
     assert_eq!(count(&conn), 1);
     conn.execute("delete from memories where id = 'rel-1'", [])

@@ -138,7 +138,10 @@ mod tests {
     #[test]
     fn builtin_names_match_the_enum() {
         for name in BUILTIN {
-            assert_eq!(MemoryCategory::parse(name).map(MemoryCategory::as_str), Some(name));
+            assert_eq!(
+                MemoryCategory::parse(name).map(MemoryCategory::as_str),
+                Some(name)
+            );
         }
     }
 
@@ -149,26 +152,36 @@ mod tests {
         assert!(vocab.knows("fix_pattern"));
         assert_eq!(vocab.base_importance("fix_pattern"), 0.7);
         assert_eq!(vocab.base_importance("decision"), 0.75);
-        assert_eq!(vocab.names().last().map(String::as_str), Some("fix_pattern"));
+        assert_eq!(
+            vocab.names().last().map(String::as_str),
+            Some("fix_pattern")
+        );
     }
 
     #[test]
     fn an_unknown_category_scores_as_fact() {
         let vocab = CategoryVocab::builtin();
 
-        assert_eq!(vocab.base_importance("widget"), vocab.base_importance("fact"));
+        assert_eq!(
+            vocab.base_importance("widget"),
+            vocab.base_importance("fact")
+        );
     }
 
     #[test]
     fn a_clash_with_a_builtin_is_refused() {
-        let err = CategoryVocab::extended(vec![def("decision", 0.5)]).unwrap_err();
+        let Err(err) = CategoryVocab::extended(vec![def("decision", 0.5)]) else {
+            panic!("a clash with a built-in must be refused");
+        };
 
         assert!(err.contains("built in"));
     }
 
     #[test]
     fn a_duplicate_is_refused() {
-        let err = CategoryVocab::extended(vec![def("gotcha", 0.5), def("gotcha", 0.6)]).unwrap_err();
+        let Err(err) = CategoryVocab::extended(vec![def("gotcha", 0.5), def("gotcha", 0.6)]) else {
+            panic!("a duplicate must be refused");
+        };
 
         assert!(err.contains("twice"));
     }
@@ -182,8 +195,18 @@ mod tests {
 
     #[test]
     fn a_malformed_name_is_refused() {
-        for bad in ["", "Fix", "1gotcha", "fix pattern", "fix-pattern", &"a".repeat(41)] {
-            assert!(CategoryVocab::extended(vec![def(bad, 0.5)]).is_err(), "{bad}");
+        for bad in [
+            "",
+            "Fix",
+            "1gotcha",
+            "fix pattern",
+            "fix-pattern",
+            &"a".repeat(41),
+        ] {
+            assert!(
+                CategoryVocab::extended(vec![def(bad, 0.5)]).is_err(),
+                "{bad}"
+            );
         }
     }
 }
