@@ -1,15 +1,19 @@
 use std::any::Any;
-use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use memory_core::access::AccessContext;
 use memory_core::correction::detect_correction;
+use memory_core::entity_alias::{AliasEntry, AliasTable};
 use memory_core::js_text::js_trim;
-use memory_core::temporal::{is_current, parse_instant};
+use memory_core::temporal::parse_instant;
 use memory_core::types::MemoryFile;
 use memory_store::pending::{PendingError, queue_pending_journal, with_pending_turns};
 use memory_store::port::{StorageLike, StoreError};
 
+use crate::agent::extract::lookup::Snapshot;
+use crate::agent::extract::run::{Extracted, ToolOptions, extract_via_tools};
+use crate::agent::extract::vocab::Vocab;
 use crate::agent_identity::AgentIdentity;
 use crate::alarm::deliver_alarm;
 use crate::buffer::{AddReason, Role, TriggerDecision, Turn};
@@ -19,8 +23,8 @@ use crate::correction_apply::{
 };
 use crate::correction_ledger::{CorrectionEvent, record_correction};
 use crate::costs::with_cost_stage;
-use crate::entity_alias::read_alias_table_for_namespaces;
-use crate::extraction::{ExtractOptions, ExtractedCorrection, ExtractedFact, extract};
+use crate::entity_alias::{commit_alias_book, read_alias_log, read_alias_table_for_namespaces};
+use crate::extraction::{ExtractedCorrection, ExtractedFact};
 use crate::fault::Fault;
 use crate::ingest_queue::{
     BufferInput, ExtractionInput, JournalEntry, ObservedInput, PersistInput, buffer_entry,
@@ -35,7 +39,7 @@ use crate::telegram::{Alarm, TelegramConfig, is_telegram_configured, stage_error
 use super::MemoryService;
 use super::agent::{RecallOverrides, resolve_agent_settings};
 use super::buffer::PendingEntry;
-use super::policy::IngestPolicy;
+use super::policy::{IngestPolicy, categories_of, vocabulary_for};
 
 use super::vectors::{ArmedSearch, VectorHalf, arm_one, read_set_vectors, snapshot};
 use super::write::tag_of;
@@ -148,35 +152,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         self.deliver(&alarm).await;
     }
 
-    async fn known_entities(&self, namespaces: &[String]) -> Result<Vec<String>, Fault> {
-        let aliases = read_alias_table_for_namespaces(&self.data_dir, namespaces).await?;
-        let now = (self.clock.wall_ms)();
-        let mut raw: Vec<(String, usize)> = Vec::new();
+    async fn extraction_inputs(
+        &self,
+        namespace: &str,
+        namespaces: &[String],
+    ) -> Result<(AliasTable, Vec<AliasEntry>, Vec<MemoryFile>), Fault> {
+        let table = read_alias_table_for_namespaces(&self.data_dir, namespaces).await?;
+        let entries = read_alias_log(&self.data_dir, namespace).await?;
+        let mut files: Vec<MemoryFile> = Vec::new();
+
         for ns in namespaces {
-            if let Some(tally) = self.storage.current_entity_counts(ns, now).await? {
-                raw.extend(tally);
-                continue;
-            }
-            for file in self.storage.read_all_memories(Some(ns)).await? {
-                if !is_current(&file.frontmatter, now) {
-                    continue;
-                }
-                if let Some(e) = file.frontmatter.get("entityRef").and_then(|v| v.as_str()) {
-                    raw.push((e.to_owned(), 1));
-                }
-            }
+            files.extend(self.storage.read_all_memories(Some(ns)).await?);
         }
-        let mut tally: BTreeMap<String, usize> = BTreeMap::new();
-        for (e, n) in raw {
-            let name = js_trim(&e);
-            if name.is_empty() {
-                continue;
-            }
-            *tally.entry(aliases.resolve(name)).or_default() += n;
-        }
-        let mut counts: Vec<(String, usize)> = tally.into_iter().collect();
-        counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        Ok(counts.into_iter().map(|(k, _)| k).collect())
+
+        Ok((table, entries, files))
     }
 
     async fn observe_inner(
@@ -188,7 +177,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let namespace = context.write_namespace.to_owned();
         let namespaces = context.read_namespaces.to_vec();
         let agent = tag_of(&namespace, req.agent.as_ref());
-        let policy = self.ingest_policy().await?;
+        let vocabulary = vocabulary_for(&self.cfg, &namespace).map_err(Fault::internal)?;
+        let policy = IngestPolicy {
+            categories: categories_of(&vocabulary).map_err(Fault::internal)?,
+            ..self.ingest_policy().await?
+        };
         let key = format!("{namespace}\u{0}{}", req.session_key);
         let explicit = req.flush;
         let observation_id = uuid::Uuid::new_v4().to_string();
@@ -290,8 +283,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let started = (self.clock.wall_ms)();
         let elapsed = |from: f64| ((self.clock.wall_ms)() - from) as i64;
 
-        let known = match self.known_entities(&namespaces).await {
-            Ok(known) => known,
+        let (table, entries, files) = match self.extraction_inputs(&namespace, &namespaces).await {
+            Ok(inputs) => inputs,
             Err(fault) => {
                 return self
                     .fail_stage("extraction", &batch, elapsed(started), fault, &namespace)
@@ -300,18 +293,24 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         };
         let extracted = with_cost_stage(
             "extraction",
-            extract(
+            extract_via_tools(
                 &self.client,
                 &turns,
-                &ExtractOptions {
-                    known_entities: known,
-                    instruction: Some(policy.extraction_instruction.clone()),
+                ToolOptions {
+                    guidance: policy.guidance.clone(),
+                    vocab: Arc::new(Vocab::new(&vocabulary)),
+                    lookup: Arc::new(Snapshot::build(&files, table, (self.clock.wall_ms)())),
+                    aliases: entries,
+                    batch: batch_id.clone(),
+                    at: at.clone(),
+                    timeout_ms: u64::from(self.cfg.llm_timeout_ms),
+                    limits: None,
                 },
             ),
         )
         .await;
-        let output = match extracted {
-            Ok(output) => output,
+        let Extracted { output, book, .. } = match extracted {
+            Ok(done) => done,
             Err(err) => {
                 return self
                     .fail_stage(
@@ -324,9 +323,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     .await;
             }
         };
+        let mut corrections: Vec<ExtractedCorrection> = Vec::new();
+
+        for c in output.corrections {
+            if let Some(f) = self.storage.get_memory_by_id(&c.target_hint, None).await? {
+                corrections.push(ExtractedCorrection {
+                    target_hint: f.content,
+                    ..c
+                });
+            }
+        }
+
         self.journal(extraction_entry(&ExtractionInput {
             facts: output.facts.len() as i64,
-            corrections: output.corrections.len() as i64,
+            corrections: corrections.len() as i64,
             latency_ms: elapsed(started),
             ..batch.clone()
         }))
@@ -405,8 +415,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         };
 
+        commit_alias_book(&self.data_dir, &namespace, &book).await?;
+
         let pending = self
-            .record_corrections(&namespace, &req.session_key, &turns, &output.corrections)
+            .record_corrections(&namespace, &req.session_key, &turns, &corrections)
             .await?;
         let eff = self.settings.read().await;
         let applied = if !pending.is_empty() && eff.flag("corrections_enabled") {

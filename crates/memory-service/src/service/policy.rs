@@ -1,9 +1,12 @@
 use std::sync::Mutex;
 
-use memory_core::category_vocab::CategoryVocab;
+use memory_core::category_vocab::{CategoryDef, CategoryVocab};
 use memory_core::js_json::JsonValue;
 
 use crate::buffer::BufferPolicy;
+use crate::config::Config;
+use crate::extraction::{extraction_guidance, extraction_instruction};
+use crate::profile::{DEFAULT_RESERVED, PRESETS, Vocabulary, resolve};
 use crate::sanitize::{NeverStoreRule, compile_never_store};
 use crate::signal::SignalWords;
 
@@ -13,6 +16,7 @@ use super::settings::Eff;
 pub struct IngestPolicy {
     pub buffer: BufferPolicy,
     pub extraction_instruction: String,
+    pub guidance: Option<String>,
     pub judge_enabled: bool,
     pub never_store: Vec<NeverStoreRule>,
     pub semantic_dedup_threshold: f64,
@@ -69,6 +73,36 @@ pub fn never_store_rules(
     Ok(all)
 }
 
+pub fn vocabulary_for(cfg: &Config, namespace: &str) -> Result<Vocabulary, String> {
+    let ids: &[String] = cfg
+        .namespaces
+        .iter()
+        .find(|n| n.name == namespace)
+        .map_or(&[], |n| &n.profiles);
+
+    if ids.is_empty() {
+        return Ok(Vocabulary::default());
+    }
+
+    let dir = std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".memory/profiles"));
+
+    resolve(ids, &DEFAULT_RESERVED, PRESETS, dir.as_deref())
+        .map_err(|e| format!("profiles for namespace {namespace}: {}", e.text()))
+}
+
+pub fn categories_of(v: &Vocabulary) -> Result<CategoryVocab, String> {
+    CategoryVocab::extended(
+        v.categories
+            .iter()
+            .map(|c| CategoryDef {
+                name: c.name.clone(),
+                desc: c.desc.clone(),
+                base_importance: c.base_importance,
+            })
+            .collect(),
+    )
+}
+
 #[must_use]
 pub fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> IngestPolicy {
     IngestPolicy {
@@ -82,6 +116,15 @@ pub fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> Ingest
             .str("extraction_instruction")
             .unwrap_or_default()
             .to_owned(),
+        guidance: eff
+            .str("extraction_instruction")
+            .map(str::trim)
+            .filter(|t| {
+                !t.is_empty()
+                    && *t != extraction_instruction().trim()
+                    && *t != extraction_guidance().trim()
+            })
+            .map(str::to_owned),
         judge_enabled: eff.flag("judge_enabled"),
         never_store,
         semantic_dedup_threshold: eff.num("semantic_dedup_threshold"),

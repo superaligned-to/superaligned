@@ -193,3 +193,80 @@ async fn a_builtin_category_still_writes_without_a_vocabulary() {
     assert_eq!(written.frontmatter.category_name(), Some("decision"));
     assert_eq!(score_of(written), 0.75);
 }
+
+#[tokio::test]
+async fn relations_and_links_of_a_fact_are_stored_with_the_note() {
+    let (_dir, storage) = store().await;
+    let client = client();
+    let now = || AT.to_owned();
+    let mut f = fact(PLAIN, "fact");
+    f.entity_ref = Some("module:billing".to_owned());
+    f.relations = vec![("depends_on".to_owned(), "module:auth".to_owned())];
+    f.links = vec![("elaborates".to_owned(), "mem-aaaaaaaa".to_owned())];
+
+    let outcome = persist_facts(
+        &PersistDeps {
+            categories: None,
+            storage: &storage,
+            client: &client,
+            vectors: None,
+            embeddings: None,
+            never_store: Vec::new(),
+            semantic_dedup_threshold: 0.92,
+            importance_threshold: None,
+            judge_enabled: Some(false),
+            now: &now,
+        },
+        &PersistRequest {
+            facts: vec![f],
+            namespace: "main".to_owned(),
+            namespaces: vec!["main".to_owned()],
+            agent: None,
+            session_key: "s1".to_owned(),
+            source: "observe".to_owned(),
+            document_ref: None,
+            chunk_hash: None,
+            observed_at: None,
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap_or_else(|error| panic!("{error}"));
+
+    let id = outcome
+        .written
+        .first()
+        .and_then(|w| w.frontmatter.id())
+        .unwrap_or_default()
+        .to_owned();
+    let read = storage
+        .get_memory_by_id(&id, None)
+        .await
+        .unwrap_or_else(|error| panic!("{error}"))
+        .unwrap_or_else(|| panic!("memory not found"));
+    let rel = read
+        .frontmatter
+        .get("relations")
+        .and_then(JsonValue::as_array)
+        .and_then(|a| a.first())
+        .cloned()
+        .unwrap_or(JsonValue::Null);
+    let links = read
+        .frontmatter
+        .get("links")
+        .map(JsonValue::to_json_string)
+        .unwrap_or_default();
+
+    assert_eq!(
+        rel.get("type").and_then(JsonValue::as_str),
+        Some("depends_on")
+    );
+    assert_eq!(
+        rel.get("target").and_then(JsonValue::as_str),
+        Some("module:auth")
+    );
+    assert!(
+        links.contains("mem-aaaaaaaa") && links.contains("elaborates"),
+        "{links}"
+    );
+}

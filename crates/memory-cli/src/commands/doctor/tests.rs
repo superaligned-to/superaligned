@@ -760,7 +760,11 @@ async fn doctor_cli(provider: &str, cli: Result<Readiness, String>) -> CommandRe
 #[tokio::test]
 async fn a_ready_claude_backend_reports_its_binary_and_login() {
     let r = doctor_cli("claude", Ok(ready(true, true))).await;
-    assert_eq!(r.exit_code, 0, "{:?}", r.err);
+    assert_eq!(r.exit_code, 1);
+    assert_eq!(
+        r.err,
+        ["provider claude cannot serve extraction tools - use openai or codex"]
+    );
     let text = r.out.join("\n");
     assert!(text.contains("provider: claude CLI (claude)"), "{text}");
     assert!(
@@ -798,7 +802,7 @@ async fn a_signed_out_or_missing_cli_fails_the_check() {
         )
     );
     let r = doctor_cli("claude", Ok(ready(true, false))).await;
-    assert_eq!(r.exit_code, 0, "{:?}", r.err);
+    assert_eq!(r.exit_code, 1);
     assert!(
         r.out
             .join("\n")

@@ -278,6 +278,66 @@ fn the_recorded_buffer_sequences_replay_under_the_injected_clock() {
     }
 }
 
+struct Script {
+    events: std::collections::VecDeque<memory_service::agent::Event>,
+    prompts: Arc<Mutex<Vec<String>>>,
+}
+
+impl memory_service::agent::Session for Script {
+    fn send<'a>(
+        &'a mut self,
+        prompt: String,
+    ) -> memory_service::llm::TransportFuture<'a, Result<(), memory_service::llm::LlmError>> {
+        self.prompts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(prompt);
+
+        Box::pin(async { Ok(()) })
+    }
+
+    fn next<'a>(
+        &'a mut self,
+    ) -> memory_service::llm::TransportFuture<
+        'a,
+        Result<memory_service::agent::Event, memory_service::llm::LlmError>,
+    > {
+        let ev = self
+            .events
+            .pop_front()
+            .unwrap_or(memory_service::agent::Event::Done);
+
+        Box::pin(async move { Ok(ev) })
+    }
+
+    fn reply<'a>(
+        &'a mut self,
+        _id: &'a str,
+        _res: memory_service::agent::ToolReply,
+    ) -> memory_service::llm::TransportFuture<'a, Result<(), memory_service::llm::LlmError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn interrupt<'a>(&'a mut self) -> memory_service::llm::TransportFuture<'a, ()> {
+        Box::pin(async {})
+    }
+}
+
+fn open_script(
+    events: Vec<memory_service::agent::Event>,
+    prompts: Arc<Mutex<Vec<String>>>,
+) -> memory_service::llm::TransportFuture<
+    'static,
+    Result<Box<dyn memory_service::agent::Session>, memory_service::llm::LlmError>,
+> {
+    Box::pin(async move {
+        Ok(Box::new(Script {
+            events: events.into(),
+            prompts,
+        }) as Box<dyn memory_service::agent::Session>)
+    })
+}
+
 struct NoFacts;
 
 impl memory_service::llm::Transport for NoFacts {
@@ -294,6 +354,16 @@ impl memory_service::llm::Transport for NoFacts {
                 usage: None,
             })
         })
+    }
+
+    fn session<'a>(
+        &'a self,
+        _request: memory_service::llm::SessionRequest,
+    ) -> memory_service::llm::TransportFuture<
+        'a,
+        Result<Box<dyn memory_service::agent::Session>, memory_service::llm::LlmError>,
+    > {
+        open_script(Vec::new(), Arc::default())
     }
 }
 
@@ -441,32 +511,45 @@ fn a_buffer_flushed_by_session_ended_is_not_extracted_again() {
 
 #[derive(Default)]
 struct OneDatedFact {
-    prompts: Mutex<Vec<String>>,
+    prompts: Arc<Mutex<Vec<String>>>,
 }
 
 impl memory_service::llm::Transport for OneDatedFact {
     fn complete<'a>(
         &'a self,
-        request: memory_service::llm::TransportRequest,
+        _request: memory_service::llm::TransportRequest,
     ) -> memory_service::llm::TransportFuture<
         'a,
         Result<memory_service::llm::CompletionResult, memory_service::llm::LlmError>,
     > {
-        let prompt = request
-            .messages
-            .last()
-            .map(|m| m.content.clone())
-            .unwrap_or_default();
-        self.prompts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(prompt);
         Box::pin(async {
             Ok(memory_service::llm::CompletionResult {
-                content: r#"{"facts":[{"content":"Caroline went to the LGBTQ support group on 7 May 2023","category":"moment","quote":"I went to the LGBTQ support group yesterday","validAt":"the day before"}],"corrections":[]}"#.to_owned(),
+                content: r#"{"facts":[],"corrections":[]}"#.to_owned(),
                 usage: None,
             })
         })
+    }
+
+    fn session<'a>(
+        &'a self,
+        _request: memory_service::llm::SessionRequest,
+    ) -> memory_service::llm::TransportFuture<
+        'a,
+        Result<Box<dyn memory_service::agent::Session>, memory_service::llm::LlmError>,
+    > {
+        let args = r#"{"text":"Caroline went to the LGBTQ support group on 7 May 2023","kind":"moment","quote":"I went to the LGBTQ support group yesterday","valid_at":"the day before"}"#;
+
+        open_script(
+            vec![
+                memory_service::agent::Event::ToolCall {
+                    id: "c1".to_owned(),
+                    name: "add_note".to_owned(),
+                    args: JsonValue::from_json_str(args).unwrap_or(JsonValue::Null),
+                },
+                memory_service::agent::Event::Done,
+            ],
+            Arc::clone(&self.prompts),
+        )
     }
 }
 
@@ -519,6 +602,95 @@ fn a_backfilled_turn_keeps_the_instant_it_was_said() {
             .and_then(|s| s.get("observedAt"))
             .and_then(JsonValue::as_str);
         assert_eq!(source, Some(said));
+    });
+}
+
+struct NoteAndAlias;
+
+impl memory_service::llm::Transport for NoteAndAlias {
+    fn complete<'a>(
+        &'a self,
+        _request: memory_service::llm::TransportRequest,
+    ) -> memory_service::llm::TransportFuture<
+        'a,
+        Result<memory_service::llm::CompletionResult, memory_service::llm::LlmError>,
+    > {
+        Box::pin(async {
+            Err(memory_service::llm::LlmError::message(
+                "completions are not used",
+            ))
+        })
+    }
+
+    fn session<'a>(
+        &'a self,
+        _request: memory_service::llm::SessionRequest,
+    ) -> memory_service::llm::TransportFuture<
+        'a,
+        Result<Box<dyn memory_service::agent::Session>, memory_service::llm::LlmError>,
+    > {
+        let call = |id: &str, name: &str, args: &str| memory_service::agent::Event::ToolCall {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            args: JsonValue::from_json_str(args).unwrap_or(JsonValue::Null),
+        };
+
+        open_script(
+            vec![
+                call(
+                    "c1",
+                    "add_note",
+                    r#"{"text":"Billing refunds fail when the auth token expires mid-request","kind":"fact","about":"project:billing"}"#,
+                ),
+                call(
+                    "c2",
+                    "alias",
+                    r#"{"name":"the billing app","entity":"project:billing"}"#,
+                ),
+                memory_service::agent::Event::Done,
+            ],
+            Arc::default(),
+        )
+    }
+}
+
+#[test]
+fn a_tool_run_stores_its_note_and_commits_its_aliases() {
+    on_worker(async {
+        use memory_store::port::{StorageFactory as _, StorageLike as _};
+        let dir = memory_tests::temp_dir("memory-tool-run-");
+        let (svc, _) = service_with(dir.path(), Arc::new(NoteAndAlias)).await;
+        let who = idle_agent();
+        let turn = idle_turn(
+            "Billing refunds fail when auth tokens expire",
+            Role::User,
+            true,
+        );
+
+        assert_eq!(
+            svc.observe(&who, &turn)
+                .await
+                .unwrap_or_else(|e| panic!("{e}")),
+            1
+        );
+
+        let stored = memory_store::filesystem::FS_STORAGE_FACTORY
+            .create(dir.path())
+            .read_all_memories(Some("alpha"))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let log = memory_service::entity_alias::read_alias_log(dir.path(), "alpha")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(
+            stored[0]
+                .frontmatter
+                .get("entityRef")
+                .and_then(JsonValue::as_str),
+            Some("project:billing")
+        );
+        assert_eq!(log.len(), 1);
     });
 }
 

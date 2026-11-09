@@ -284,7 +284,7 @@ pub async fn persist_facts<S: StorageLike>(
         // shared untouched.
         let mut candidate_frontmatter = frontmatter_for(fact, request, &vocab, &at);
         let _ = &mut candidate_frontmatter;
-        let links: Vec<MemoryLink> = plan_contradictions(
+        let mut links: Vec<MemoryLink> = plan_contradictions(
             &candidate_frontmatter,
             &corpus
                 .iter()
@@ -301,7 +301,14 @@ pub async fn persist_facts<S: StorageLike>(
         })
         .collect();
 
-        let envelope = compose_memory_envelope_in(
+        links.extend(fact.links.iter().filter_map(|(kind, target)| {
+            MemoryLinkKind::parse(kind).map(|kind| MemoryLink {
+                kind,
+                target_id: target.clone(),
+            })
+        }));
+
+        let mut envelope = compose_memory_envelope_in(
             &MemoryWriteInput {
                 content: fact.content.clone(),
                 category: fact.category.clone(),
@@ -339,6 +346,23 @@ pub async fn persist_facts<S: StorageLike>(
             &vocab,
         )
         .map_err(|error| error.message)?;
+
+        if !fact.relations.is_empty() {
+            envelope.frontmatter.set(
+                "relations",
+                JsonValue::Array(
+                    fact.relations
+                        .iter()
+                        .map(|(ty, target)| {
+                            JsonValue::Object(vec![
+                                ("type".to_owned(), JsonValue::String(ty.clone())),
+                                ("target".to_owned(), JsonValue::String(target.clone())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            );
+        }
 
         let path = deps
             .storage

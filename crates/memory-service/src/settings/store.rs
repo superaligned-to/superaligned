@@ -8,7 +8,7 @@ use memory_store::registry::{read_state, with_state_lock, write_state_file};
 use crate::agent_settings::migrate_stored_settings;
 use crate::config::Config;
 use crate::config::validate::type_name;
-use crate::extraction::extraction_instruction;
+use crate::extraction::{extraction_guidance, extraction_instruction};
 use crate::signal::default_signal_words;
 
 use super::schema::{
@@ -698,7 +698,9 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
         plural(number("buffer_max_turns"), "turn"),
         plural(number("buffer_max_minutes"), "minute")
     );
-    let instruction = if text("extraction_instruction") == extraction_instruction() {
+    let instruction = if [extraction_instruction(), extraction_guidance()]
+        .contains(&text("extraction_instruction"))
+    {
         "the built-in instruction"
     } else {
         "a custom instruction"

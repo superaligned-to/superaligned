@@ -588,6 +588,16 @@ pub async fn run_doctor_with<F: ProbeFetch>(
     {
         failed = true;
     }
+    if matches!(
+        cfg.llm_provider,
+        LlmProvider::Claude | LlmProvider::OpenCode
+    ) {
+        err.push(format!(
+            "provider {} cannot serve extraction tools - use openai or codex",
+            cfg.llm_provider.as_str()
+        ));
+        failed = true;
+    }
     for tier in [Tier::Fast, Tier::Deep] {
         let model = if tier == Tier::Fast {
             &cfg.model_fast
