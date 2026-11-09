@@ -117,6 +117,11 @@ impl AliasTable {
         self.canon.get(from).cloned()
     }
 
+    #[must_use]
+    pub fn direct_target(&self, name: &str) -> Option<String> {
+        self.canon.get(&normalize_entity(name)).cloned()
+    }
+
     /// Whether this pair has already been decided, in either direction.
     #[must_use]
     pub fn decided(&self, a: &str, b: &str) -> bool {
@@ -227,6 +232,191 @@ pub fn alias_line(entry: &AliasEntry) -> String {
         value.object_insert("reason", crate::js_json::JsonValue::String(reason.clone()));
     }
     format!("{}\n", value.to_json_string())
+}
+
+const REPLACED: &str = "alias replaced";
+const REMOVED: &str = "alias removed";
+const RESTORED: &str = "alias restored";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AliasError {
+    Empty,
+    Loop(String),
+    NotAliased(String),
+}
+
+impl std::fmt::Display for AliasError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AliasError::Empty => f.write_str("an alias needs a name and an entity"),
+            AliasError::Loop(name) => write!(f, "{name} cannot be an alias of itself"),
+            AliasError::NotAliased(name) => write!(f, "{name} is not an alias"),
+        }
+    }
+}
+
+impl std::error::Error for AliasError {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub at: String,
+    pub batch: String,
+    pub note: String,
+}
+
+impl Stamp {
+    fn entry(&self, from: &str, to: &str, verdict: Verdict, label: Option<&str>) -> AliasEntry {
+        let origin = format!("batch {}; note {}", self.batch, self.note);
+        let reason = match label {
+            Some(label) => format!("{label}; {origin}"),
+            None => origin,
+        };
+
+        AliasEntry {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            verdict,
+            at: self.at.clone(),
+            reason: Some(reason),
+        }
+    }
+}
+
+#[must_use]
+pub fn normalize_alias_name(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+
+    js_to_lowercase(&words.join(" "))
+}
+
+fn replay(entries: &[AliasEntry], from: &str) -> Vec<String> {
+    let mut stack: Vec<String> = Vec::new();
+
+    for e in entries
+        .iter()
+        .filter(|e| normalize_alias_name(&e.from) == from)
+    {
+        match (e.verdict, e.reason.as_deref()) {
+            (Verdict::Same, _) => {
+                let to = normalize_alias_name(&e.to);
+
+                if stack.last() != Some(&to) {
+                    stack.push(to);
+                }
+            }
+            (Verdict::Distinct, Some(why)) if why.starts_with(REMOVED) => {
+                stack.pop();
+            }
+            _ => {}
+        }
+    }
+
+    stack
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AliasBook {
+    entries: Vec<AliasEntry>,
+    staged: Vec<AliasEntry>,
+    table: AliasTable,
+}
+
+impl AliasBook {
+    #[must_use]
+    pub fn new(entries: Vec<AliasEntry>) -> Self {
+        let table = build_alias_table(&entries);
+
+        Self {
+            entries,
+            staged: Vec::new(),
+            table,
+        }
+    }
+
+    #[must_use]
+    pub fn resolve(&self, name: &str) -> Option<String> {
+        let from = normalize_alias_name(name);
+        let to = self.table.resolve(&from);
+
+        (to != from).then_some(to)
+    }
+
+    #[must_use]
+    pub fn history(&self, name: &str) -> Vec<String> {
+        replay(&self.entries, &normalize_alias_name(name))
+    }
+
+    #[must_use]
+    pub fn staged(&self) -> &[AliasEntry] {
+        &self.staged
+    }
+
+    #[must_use]
+    pub fn into_staged(self) -> Vec<AliasEntry> {
+        self.staged
+    }
+
+    pub fn stage(&mut self, name: &str, entity: &str, stamp: &Stamp) -> Result<(), AliasError> {
+        let from = normalize_alias_name(name);
+        let wanted = normalize_alias_name(entity);
+
+        if from.is_empty() || wanted.is_empty() {
+            return Err(AliasError::Empty);
+        }
+
+        let to = self.table.resolve(&wanted);
+
+        if to == from {
+            return Err(AliasError::Loop(from));
+        }
+
+        let cur = self.table.direct_target(&from);
+
+        if cur.as_deref() == Some(to.as_str()) {
+            return Ok(());
+        }
+
+        let mut out: Vec<AliasEntry> = Vec::new();
+
+        if let Some(cur) = cur {
+            out.push(stamp.entry(&from, &cur, Verdict::Distinct, Some(REPLACED)));
+        }
+
+        out.push(stamp.entry(&from, &to, Verdict::Same, None));
+        self.push(out);
+
+        Ok(())
+    }
+
+    pub fn remove(&mut self, name: &str, stamp: &Stamp) -> Result<Option<String>, AliasError> {
+        let from = normalize_alias_name(name);
+        let cur = self
+            .table
+            .direct_target(&from)
+            .ok_or_else(|| AliasError::NotAliased(from.clone()))?;
+
+        let mut stack = replay(&self.entries, &from);
+
+        stack.pop();
+
+        let prev = stack.last().cloned();
+        let mut out: Vec<AliasEntry> =
+            vec![stamp.entry(&from, &cur, Verdict::Distinct, Some(REMOVED))];
+
+        if let Some(prev) = &prev {
+            out.push(stamp.entry(&from, prev, Verdict::Same, Some(RESTORED)));
+        }
+
+        self.push(out);
+
+        Ok(prev)
+    }
+
+    fn push(&mut self, out: Vec<AliasEntry>) {
+        self.entries.extend(out.iter().cloned());
+        self.staged.extend(out);
+        self.table = build_alias_table(&self.entries);
+    }
 }
 
 #[cfg(test)]
@@ -356,5 +546,176 @@ mod tests {
             alias_path_for("/data/", "team eu"),
             "/data/team~0020eu/aliases.jsonl"
         );
+    }
+
+    fn stamp(batch: &str) -> Stamp {
+        Stamp {
+            at: "2026-11-09T12:00:00.000Z".to_owned(),
+            batch: batch.to_owned(),
+            note: "n1".to_owned(),
+        }
+    }
+
+    #[test]
+    fn an_unaliased_name_resolves_to_none() {
+        let book = AliasBook::new(Vec::new());
+
+        assert_eq!(book.resolve("auth"), None);
+        assert!(book.staged().is_empty());
+    }
+
+    #[test]
+    fn a_staged_alias_resolves_with_case_and_spacing_normalised() {
+        let mut book = AliasBook::new(Vec::new());
+
+        assert_eq!(
+            book.stage("Auth  Service", "module:auth", &stamp("b1")),
+            Ok(())
+        );
+        assert_eq!(book.resolve("auth service"), Some("module:auth".to_owned()));
+        assert_eq!(
+            book.resolve("  AUTH   service "),
+            Some("module:auth".to_owned())
+        );
+        assert_eq!(book.staged().len(), 1);
+        assert_eq!(book.staged()[0].from, "auth service");
+        assert_eq!(
+            book.staged()[0].reason.as_deref(),
+            Some("batch b1; note n1")
+        );
+    }
+
+    #[test]
+    fn staging_follows_a_chain_so_aliases_never_chain() {
+        let mut book = AliasBook::new(vec![same("a", "b")]);
+
+        assert_eq!(book.stage("c", "a", &stamp("b1")), Ok(()));
+        assert_eq!(book.staged().len(), 1);
+        assert_eq!(book.staged()[0].to, "b");
+        assert_eq!(book.resolve("c"), Some("b".to_owned()));
+    }
+
+    #[test]
+    fn an_alias_of_itself_or_a_loop_is_refused_and_leaves_the_book_unchanged() {
+        let mut fresh = AliasBook::new(Vec::new());
+
+        assert_eq!(
+            fresh.stage("a", "A", &stamp("b1")),
+            Err(AliasError::Loop("a".to_owned()))
+        );
+        assert!(fresh.staged().is_empty());
+
+        let mut book = AliasBook::new(vec![same("a", "b")]);
+
+        assert_eq!(
+            book.stage("b", "a", &stamp("b1")),
+            Err(AliasError::Loop("b".to_owned()))
+        );
+        assert!(book.staged().is_empty());
+        assert_eq!(book.resolve("b"), None);
+    }
+
+    #[test]
+    fn an_empty_name_or_entity_is_refused() {
+        let mut book = AliasBook::new(Vec::new());
+
+        assert_eq!(book.stage("  ", "x", &stamp("b1")), Err(AliasError::Empty));
+        assert_eq!(book.stage("x", "", &stamp("b1")), Err(AliasError::Empty));
+        assert!(book.staged().is_empty());
+    }
+
+    #[test]
+    fn staging_the_same_target_again_stages_nothing() {
+        let mut book = AliasBook::new(Vec::new());
+
+        assert_eq!(book.stage("auth", "module:auth", &stamp("b1")), Ok(()));
+        assert_eq!(book.stage("AUTH", "module:auth", &stamp("b2")), Ok(()));
+        assert_eq!(book.staged().len(), 1);
+    }
+
+    #[test]
+    fn repointing_retires_the_old_target_and_keeps_it_in_history() {
+        let mut book = AliasBook::new(Vec::new());
+
+        assert_eq!(book.stage("auth", "module:auth", &stamp("b1")), Ok(()));
+        assert_eq!(book.stage("auth", "library:auth0", &stamp("b2")), Ok(()));
+
+        let verdicts: Vec<Verdict> = book.staged().iter().map(|e| e.verdict).collect();
+
+        assert_eq!(verdicts, [Verdict::Same, Verdict::Distinct, Verdict::Same]);
+        assert_eq!(book.resolve("auth"), Some("library:auth0".to_owned()));
+        assert_eq!(book.history("auth"), ["module:auth", "library:auth0"]);
+    }
+
+    #[test]
+    fn removing_restores_the_previous_target() {
+        let mut book = AliasBook::new(Vec::new());
+
+        assert_eq!(book.stage("auth", "module:auth", &stamp("b1")), Ok(()));
+        assert_eq!(book.stage("auth", "library:auth0", &stamp("b2")), Ok(()));
+        assert_eq!(
+            book.remove("auth", &stamp("b3")),
+            Ok(Some("module:auth".to_owned()))
+        );
+        assert_eq!(book.resolve("auth"), Some("module:auth".to_owned()));
+        assert_eq!(book.history("auth"), ["module:auth"]);
+    }
+
+    #[test]
+    fn removing_the_only_alias_makes_the_name_resolve_to_itself() {
+        let mut book = AliasBook::new(Vec::new());
+
+        assert_eq!(book.stage("auth", "module:auth", &stamp("b1")), Ok(()));
+        assert_eq!(book.remove("auth", &stamp("b2")), Ok(None));
+        assert_eq!(book.resolve("auth"), None);
+        assert!(book.history("auth").is_empty());
+    }
+
+    #[test]
+    fn removing_a_name_that_is_not_an_alias_is_refused() {
+        let mut book = AliasBook::new(Vec::new());
+
+        assert_eq!(
+            book.remove("auth", &stamp("b1")),
+            Err(AliasError::NotAliased("auth".to_owned()))
+        );
+        assert!(book.staged().is_empty());
+    }
+
+    #[test]
+    fn repointing_back_makes_the_earlier_target_current_and_undo_goes_one_step() {
+        let mut book = AliasBook::new(Vec::new());
+
+        assert_eq!(book.stage("auth", "module:auth", &stamp("b1")), Ok(()));
+        assert_eq!(book.stage("auth", "library:auth0", &stamp("b2")), Ok(()));
+        assert_eq!(book.stage("auth", "module:auth", &stamp("b3")), Ok(()));
+        assert_eq!(book.resolve("auth"), Some("module:auth".to_owned()));
+        assert_eq!(
+            book.history("auth"),
+            ["module:auth", "library:auth0", "module:auth"]
+        );
+        assert_eq!(
+            book.remove("auth", &stamp("b4")),
+            Ok(Some("library:auth0".to_owned()))
+        );
+        assert_eq!(book.resolve("auth"), Some("library:auth0".to_owned()));
+    }
+
+    #[test]
+    fn a_book_rebuilt_from_the_log_lines_agrees_with_the_one_that_wrote_them() {
+        let mut book = AliasBook::new(Vec::new());
+
+        assert_eq!(book.stage("auth", "module:auth", &stamp("b1")), Ok(()));
+        assert_eq!(book.stage("auth", "library:auth0", &stamp("b2")), Ok(()));
+        assert_eq!(
+            book.remove("auth", &stamp("b3")),
+            Ok(Some("module:auth".to_owned()))
+        );
+
+        let raw: String = book.staged().iter().map(alias_line).collect();
+        let again = AliasBook::new(parse_alias_entries(&raw));
+
+        assert_eq!(again.resolve("auth"), book.resolve("auth"));
+        assert_eq!(again.history("auth"), book.history("auth"));
     }
 }

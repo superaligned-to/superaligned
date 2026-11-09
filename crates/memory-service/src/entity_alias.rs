@@ -9,8 +9,8 @@
 use std::path::{Path, PathBuf};
 
 use memory_core::entity_alias::{
-    AliasEntry, AliasTable, alias_line, alias_path_for, build_alias_table, namespace_order,
-    parse_alias_entries,
+    AliasBook, AliasEntry, AliasTable, alias_line, alias_path_for, build_alias_table,
+    namespace_order, parse_alias_entries,
 };
 use memory_store::port::StoreError;
 use memory_store::registry::{append_state_file, read_state};
@@ -63,11 +63,28 @@ pub async fn append_alias_entries(
     append_state_file(&alias_file_for(data_dir, namespace), &body).await
 }
 
+pub async fn read_alias_log(
+    data_dir: &Path,
+    namespace: &str,
+) -> Result<Vec<AliasEntry>, StoreError> {
+    let raw = read_state(&alias_file_for(data_dir, namespace)).await?;
+
+    Ok(raw.map(|raw| parse_alias_entries(&raw)).unwrap_or_default())
+}
+
+pub async fn commit_alias_book(
+    data_dir: &Path,
+    namespace: &str,
+    book: &AliasBook,
+) -> Result<(), StoreError> {
+    append_alias_entries(data_dir, namespace, book.staged()).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::temp_dir;
-    use memory_core::entity_alias::Verdict;
+    use memory_core::entity_alias::{AliasError, Stamp, Verdict};
 
     fn entry(from: &str, to: &str) -> AliasEntry {
         AliasEntry {
@@ -110,5 +127,112 @@ mod tests {
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(table.resolve("x"), "team-x");
+    }
+
+    fn stamp(batch: &str) -> Stamp {
+        Stamp {
+            at: "2026-11-09T12:00:00.000Z".to_owned(),
+            batch: batch.to_owned(),
+            note: "n1".to_owned(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_book_that_is_never_committed_writes_nothing() {
+        let dir = temp_dir("memory-alias-uncommitted-");
+        let mut book = AliasBook::new(Vec::new());
+
+        assert_eq!(book.stage("auth", "module:auth", &stamp("b1")), Ok(()));
+        assert_eq!(book.stage("", "x", &stamp("b1")), Err(AliasError::Empty));
+        drop(book);
+
+        let log = read_alias_log(dir.path(), "team")
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        assert!(log.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_committed_book_writes_every_staged_entry_and_resolves_on_the_next_read() {
+        let dir = temp_dir("memory-alias-committed-");
+        let mut book = AliasBook::new(Vec::new());
+
+        assert_eq!(book.stage("auth", "module:auth", &stamp("b1")), Ok(()));
+        assert_eq!(book.stage("auth", "library:auth0", &stamp("b2")), Ok(()));
+        commit_alias_book(dir.path(), "team", &book)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        let log = read_alias_log(dir.path(), "team")
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let table = read_alias_table(dir.path(), "team")
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        assert_eq!(log.len(), 3);
+        assert_eq!(table.resolve("AUTH"), "library:auth0");
+        assert_eq!(
+            AliasBook::new(log).history("auth"),
+            ["module:auth", "library:auth0"]
+        );
+    }
+
+    #[tokio::test]
+    async fn committing_one_namespace_does_not_reach_another() {
+        let dir = temp_dir("memory-alias-isolated-");
+        let mut book = AliasBook::new(Vec::new());
+
+        assert_eq!(book.stage("auth", "module:auth", &stamp("b1")), Ok(()));
+        commit_alias_book(dir.path(), "team", &book)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        let other = read_alias_log(dir.path(), "main")
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        assert!(other.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_second_batch_extends_the_log_and_undo_survives_the_round_trip() {
+        let dir = temp_dir("memory-alias-undo-");
+        let mut first = AliasBook::new(Vec::new());
+
+        assert_eq!(first.stage("auth", "module:auth", &stamp("b1")), Ok(()));
+        commit_alias_book(dir.path(), "team", &first)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        let log = read_alias_log(dir.path(), "team")
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let mut second = AliasBook::new(log);
+
+        assert_eq!(second.stage("auth", "library:auth0", &stamp("b2")), Ok(()));
+        commit_alias_book(dir.path(), "team", &second)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        let log = read_alias_log(dir.path(), "team")
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let mut third = AliasBook::new(log);
+
+        assert_eq!(
+            third.remove("auth", &stamp("b3")),
+            Ok(Some("module:auth".to_owned()))
+        );
+        commit_alias_book(dir.path(), "team", &third)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        let table = read_alias_table(dir.path(), "team")
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        assert_eq!(table.resolve("auth"), "module:auth");
     }
 }
