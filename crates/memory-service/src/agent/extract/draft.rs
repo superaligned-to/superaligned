@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use memory_core::entity_alias::{AliasBook, AliasEntry};
@@ -5,6 +6,9 @@ use memory_core::entity_alias::{AliasBook, AliasEntry};
 use super::lookup::{Lookup, TEXT_BUDGET};
 use super::vocab::Vocab;
 use crate::extraction::ExtractedFact;
+
+pub const MAX_ALIASES: usize = 8;
+pub const MAX_CORRECTIONS: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteCorrection {
@@ -18,6 +22,7 @@ pub struct Draft {
     pub book: AliasBook,
     pub lookup: Arc<dyn Lookup>,
     pub left: usize,
+    pub seen: HashSet<String>,
     pub batch: String,
     pub at: String,
 }
@@ -36,6 +41,7 @@ impl Draft {
             book: AliasBook::new(entries),
             lookup,
             left: TEXT_BUDGET,
+            seen: HashSet::new(),
             batch,
             at,
         }

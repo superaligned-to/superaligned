@@ -30,6 +30,18 @@ pub async fn run_alias(cfg: &Config, args: &[String]) -> CommandResult {
     }
 }
 
+fn show(text: &str) -> String {
+    text.chars()
+        .flat_map(|c| {
+            if c.is_control() {
+                c.escape_default().collect::<Vec<char>>()
+            } else {
+                vec![c]
+            }
+        })
+        .collect()
+}
+
 async fn list(dir: &Path, ns: &str) -> CommandResult {
     let log = match read_alias_log(dir, ns).await {
         Ok(log) => log,
@@ -46,10 +58,10 @@ async fn list(dir: &Path, ns: &str) -> CommandResult {
         .map(|e| {
             format!(
                 "{} -> {}\t{}\t{}",
-                e.from,
-                e.to,
-                e.at,
-                e.reason.as_deref().unwrap_or("")
+                show(&e.from),
+                show(&e.to),
+                show(&e.at),
+                show(e.reason.as_deref().unwrap_or(""))
             )
         })
         .collect();
@@ -211,5 +223,10 @@ mod tests {
         assert_eq!(run_alias(&cfg, &args(&[])).await.exit_code, 1);
         assert_eq!(run_alias(&cfg, &args(&["remove"])).await.err, [USAGE]);
         assert_eq!(run_alias(&cfg, &args(&["merge"])).await.err, [USAGE]);
+    }
+
+    #[test]
+    fn control_characters_are_escaped_in_a_listing() {
+        assert_eq!(show("a\u{1b}[2Jb\nc"), "a\\u{1b}[2Jb\\nc");
     }
 }

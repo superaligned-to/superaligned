@@ -16,6 +16,7 @@ pub use session::{Event, Session, SessionSpec, ToolReply};
 pub use tool::{Handler, Tool, ToolSet, ToolSpec};
 
 const NOTE_CHARS: usize = 200;
+const MAX_ARGS_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -159,9 +160,18 @@ fn call<D>(
         .find(name)
         .ok_or_else(|| format!("unknown tool {name}"))?;
 
+    let raw = args.to_json_string();
+
+    if raw.len() > MAX_ARGS_BYTES {
+        return Err(format!(
+            "arguments are too large: {} bytes, at most {MAX_ARGS_BYTES}",
+            raw.len()
+        ));
+    }
+
     schema::check(&tool.spec.schema, args).map_err(|err| format!("invalid arguments: {err}"))?;
 
-    let key = (name.to_owned(), args.to_json_string());
+    let key = (name.to_owned(), raw);
 
     if tool.once && seen.contains(&key) {
         return Err(format!("{name} was already called with these arguments"));
@@ -624,6 +634,16 @@ mod tests {
 
         assert_eq!(failed(&out), Some(&Failure::Backend("down".to_owned())));
         assert_eq!(s.interrupts, 0);
+    }
+
+    #[tokio::test]
+    async fn oversized_arguments_are_refused_before_the_handler() {
+        let big = format!(r#"{{"text":"{}"}}"#, "x".repeat(MAX_ARGS_BYTES));
+        let items = vec![call_item("1", "add", &big), done()];
+        let (out, s) = go(items, lim(), None).await;
+
+        assert!(matches!(&out, Outcome::Finished { draft, .. } if draft.is_empty()));
+        assert!(s.replies[0].1.text.contains("too large"));
     }
 
     #[tokio::test]

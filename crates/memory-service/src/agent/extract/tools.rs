@@ -3,7 +3,7 @@ use std::sync::Arc;
 use memory_core::entity_alias::Stamp;
 use memory_core::js_json::JsonValue;
 
-use super::draft::{Draft, NoteCorrection, prefix_of};
+use super::draft::{Draft, MAX_ALIASES, MAX_CORRECTIONS, NoteCorrection, prefix_of};
 use super::vocab::{CORE_LINKS, Vocab};
 use crate::agent::{Tool, ToolSet, ToolSpec};
 use crate::extraction::{SUBJECTS, validate_fact_in};
@@ -89,7 +89,7 @@ fn recall(d: &mut Draft, args: &JsonValue) -> Result<String, String> {
         .unwrap_or(false);
     let lookup = Arc::clone(&d.lookup);
 
-    lookup.recall(q, hops, text, &mut d.left)
+    lookup.recall(q, hops, text, &mut d.left, &mut d.seen)
 }
 
 fn add_note(d: &mut Draft, v: &Vocab, args: &JsonValue) -> Result<String, String> {
@@ -208,6 +208,16 @@ fn correct(d: &mut Draft, args: &JsonValue) -> Result<String, String> {
 
     d.lookup.corrigible(target)?;
 
+    if !d.seen.contains(target) {
+        return Err(format!(
+            "{target} was not returned by recall in this run; recall it first and correct only what you read"
+        ));
+    }
+
+    if d.corrections.len() >= MAX_CORRECTIONS {
+        return Err(format!("at most {MAX_CORRECTIONS} corrections per batch"));
+    }
+
     if d.corrections.iter().any(|c| c.id == target) {
         return Err(format!("{target} is already corrected in this batch"));
     }
@@ -222,6 +232,21 @@ fn correct(d: &mut Draft, args: &JsonValue) -> Result<String, String> {
 
 fn alias(d: &mut Draft, v: &Vocab, args: &JsonValue) -> Result<String, String> {
     let name = req(args, "name")?;
+
+    if d.lookup.has_entity(name)
+        || d.notes
+            .iter()
+            .any(|n| n.entity_ref.as_deref() == Some(name))
+    {
+        return Err(format!(
+            "{name} is already an entity; an alias must be a name that is not one"
+        ));
+    }
+
+    if d.book.staged().len() >= MAX_ALIASES {
+        return Err(format!("at most {MAX_ALIASES} aliases per batch"));
+    }
+
     let canon = d.entity(req(args, "entity")?, v)?;
 
     if !d.knows(&canon) {

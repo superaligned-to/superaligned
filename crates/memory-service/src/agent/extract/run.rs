@@ -480,6 +480,7 @@ mod tests {
     #[tokio::test]
     async fn a_retraction_carries_no_text() {
         let (got, _) = run_calls(vec![
+            call("recall", r#"{"query":"auth"}"#),
             call("correct", r#"{"target":"mem-aaaaaaaa"}"#),
             Event::Done,
         ])
@@ -528,6 +529,7 @@ mod tests {
     #[tokio::test]
     async fn a_second_correction_of_the_same_id_is_refused() {
         let (got, held) = run_calls(vec![
+            call("recall", r#"{"query":"auth"}"#),
             call(
                 "correct",
                 r#"{"target":"mem-aaaaaaaa","text":"Auth tokens last 20 minutes"}"#,
@@ -541,7 +543,7 @@ mod tests {
         .await;
 
         assert_eq!(got.corrections.len(), 1);
-        assert!(held[1].text.contains("already corrected in this batch"));
+        assert!(held[2].text.contains("already corrected in this batch"));
     }
 
     #[tokio::test]
@@ -557,6 +559,53 @@ mod tests {
 
         assert!(got.corrections.is_empty());
         assert!(held[0].text.contains("no longer current"));
+    }
+
+    #[tokio::test]
+    async fn a_correction_of_a_note_recall_never_returned_is_refused() {
+        let (got, held) = run_calls(vec![
+            call(
+                "correct",
+                r#"{"target":"mem-aaaaaaaa","text":"Auth tokens last 20 minutes"}"#,
+            ),
+            Event::Done,
+        ])
+        .await;
+
+        assert!(got.corrections.is_empty());
+        assert!(held[0].text.contains("not returned by recall"));
+    }
+
+    #[tokio::test]
+    async fn an_alias_over_a_stored_entity_name_is_refused() {
+        let (got, held) = run_calls(vec![
+            call(
+                "alias",
+                r#"{"name":"module:auth","entity":"module:billing"}"#,
+            ),
+            Event::Done,
+        ])
+        .await;
+
+        assert!(got.book.staged().is_empty());
+        assert!(held[0].text.contains("already an entity"));
+    }
+
+    #[tokio::test]
+    async fn aliases_per_batch_are_capped() {
+        let mut calls: Vec<Event> = (0..9)
+            .map(|i| {
+                call(
+                    "alias",
+                    &format!(r#"{{"name":"nick {i}","entity":"module:auth"}}"#),
+                )
+            })
+            .collect();
+        calls.push(Event::Done);
+        let (got, held) = run_calls(calls).await;
+
+        assert_eq!(got.book.staged().len(), 8);
+        assert!(held[8].text.contains("at most 8 aliases"));
     }
 
     #[tokio::test]

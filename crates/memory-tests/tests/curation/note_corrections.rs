@@ -384,7 +384,13 @@ async fn the_corrected_target_reads_as_replaced_and_the_successor_as_current() {
     );
     let mut left = 0usize;
     let view = snap
-        .recall("module:auth", 1, false, &mut left)
+        .recall(
+            "module:auth",
+            1,
+            false,
+            &mut left,
+            &mut std::collections::HashSet::new(),
+        )
         .unwrap_or_else(|error| panic!("{error}"));
 
     let line_of = |needle: &str| {

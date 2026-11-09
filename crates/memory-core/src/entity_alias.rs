@@ -234,6 +234,8 @@ pub fn alias_line(entry: &AliasEntry) -> String {
     format!("{}\n", value.to_json_string())
 }
 
+pub const ALIAS_NAME_MAX: usize = 200;
+
 const REPLACED: &str = "alias replaced";
 const REMOVED: &str = "alias removed";
 const RESTORED: &str = "alias restored";
@@ -243,6 +245,8 @@ pub enum AliasError {
     Empty,
     Loop(String),
     NotAliased(String),
+    BadName,
+    Canonical(String),
 }
 
 impl std::fmt::Display for AliasError {
@@ -251,6 +255,12 @@ impl std::fmt::Display for AliasError {
             AliasError::Empty => f.write_str("an alias needs a name and an entity"),
             AliasError::Loop(name) => write!(f, "{name} cannot be an alias of itself"),
             AliasError::NotAliased(name) => write!(f, "{name} is not an alias"),
+            AliasError::BadName => {
+                f.write_str("an alias name must be plain text of at most 200 characters")
+            }
+            AliasError::Canonical(name) => {
+                write!(f, "{name} is already the target of other aliases")
+            }
         }
     }
 }
@@ -364,7 +374,21 @@ impl AliasBook {
             return Err(AliasError::Empty);
         }
 
+        if from.chars().count() > ALIAS_NAME_MAX || from.chars().any(char::is_control) {
+            return Err(AliasError::BadName);
+        }
+
         let to = self.table.resolve(&wanted);
+
+        if to != from
+            && self.table.direct_target(&from).is_none()
+            && self
+                .entries
+                .iter()
+                .any(|e| e.verdict == Verdict::Same && normalize_alias_name(&e.to) == from)
+        {
+            return Err(AliasError::Canonical(from));
+        }
 
         if to == from {
             return Err(AliasError::Loop(from));
@@ -431,6 +455,29 @@ mod tests {
             at: "2026-03-01T00:00:00.000Z".to_owned(),
             reason: None,
         }
+    }
+
+    #[test]
+    fn a_control_character_or_a_long_name_is_refused() {
+        let mut book = AliasBook::new(Vec::new());
+        assert_eq!(
+            book.stage("a\u{1b}[2Jb", "x", &stamp("b1")),
+            Err(AliasError::BadName)
+        );
+        assert_eq!(
+            book.stage(&"n".repeat(201), "x", &stamp("b1")),
+            Err(AliasError::BadName)
+        );
+        assert!(book.staged().is_empty());
+    }
+
+    #[test]
+    fn a_canonical_name_cannot_become_an_alias() {
+        let mut book = AliasBook::new(vec![same("orbit", "core")]);
+        assert_eq!(
+            book.stage("core", "other", &stamp("b1")),
+            Err(AliasError::Canonical("core".to_owned()))
+        );
     }
 
     #[test]
