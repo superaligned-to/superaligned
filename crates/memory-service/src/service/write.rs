@@ -106,6 +106,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let now = || self.now();
         let outcome = persist_facts(
             &PersistDeps {
+                categories: Some(&policy.categories),
                 storage: &*self.storage,
                 client: &self.client,
                 vectors: None,

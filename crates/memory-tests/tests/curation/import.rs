@@ -288,6 +288,7 @@ impl ImportDeps for Deps {
                     let at = now.clone();
                     let now_fn = move || at.clone();
                     let deps = PersistDeps {
+                        categories: None,
                         storage: storage.as_ref(),
                         client: client.as_ref(),
                         vectors: None,

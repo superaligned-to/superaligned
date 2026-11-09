@@ -14,13 +14,14 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 
+use memory_core::category_vocab::CategoryVocab;
 use memory_core::content_hash::compute_hash;
 use memory_core::js_json::JsonValue;
 use memory_core::supersession::{plan_contradictions, plan_supersession};
 use memory_core::temporal::is_current;
 use memory_core::types::{MemoryFile, MemoryLink, MemoryLinkKind};
 use memory_core::write_envelope::{
-    ComposeOptions, EnvelopeContext, MemoryWriteInput, compose_memory_envelope,
+    ComposeOptions, EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in,
     sealed_to_memory_write,
 };
 use memory_store::port::{MemoryPatch, StorageLike};
@@ -31,7 +32,7 @@ use crate::extraction::ExtractedFact;
 use crate::judge::{JudgeOptions, judge_fact_durability};
 use crate::llm::LlmClient;
 use crate::sanitize::{NeverStoreRule, screen_content};
-use memory_core::importance::score_importance;
+use memory_core::importance::score_importance_in;
 
 /// The verdict vocabulary the write path emits (the journal's, composed from
 /// one place).
@@ -120,6 +121,7 @@ pub struct PersistDeps<'a, S: StorageLike> {
     pub semantic_dedup_threshold: f64,
     pub importance_threshold: Option<f64>,
     pub judge_enabled: Option<bool>,
+    pub categories: Option<&'a CategoryVocab>,
     pub now: &'a (dyn Fn() -> String + Sync),
 }
 
@@ -130,6 +132,7 @@ pub async fn persist_facts<S: StorageLike>(
     request: &PersistRequest,
     journal: &mut (dyn FnMut(PersistJournalRecord) + Send),
 ) -> Result<PersistOutcome, String> {
+    let vocab = deps.categories.cloned().unwrap_or_default();
     let mut outcome = PersistOutcome::default();
     let mut corpus: Vec<MemoryFile> = Vec::new();
     for namespace in if request.namespaces.is_empty() {
@@ -234,9 +237,10 @@ pub async fn persist_facts<S: StorageLike>(
             continue;
         }
 
-        let importance = score_importance(
+        let importance = score_importance_in(
             &fact.content,
-            category_of(fact),
+            &fact.category,
+            &vocab,
             fact.tags.as_deref().unwrap_or(&[]),
         );
         let floor = deps.importance_threshold.unwrap_or(0.0);
@@ -278,7 +282,7 @@ pub async fn persist_facts<S: StorageLike>(
         // A claim another tier already holds is linked, never closed: closing
         // writes `supersededBy` on that record, and a private write leaves
         // shared untouched.
-        let mut candidate_frontmatter = frontmatter_for(fact, request, &at);
+        let mut candidate_frontmatter = frontmatter_for(fact, request, &vocab, &at);
         let _ = &mut candidate_frontmatter;
         let links: Vec<MemoryLink> = plan_contradictions(
             &candidate_frontmatter,
@@ -297,7 +301,7 @@ pub async fn persist_facts<S: StorageLike>(
         })
         .collect();
 
-        let envelope = compose_memory_envelope(
+        let envelope = compose_memory_envelope_in(
             &MemoryWriteInput {
                 content: fact.content.clone(),
                 category: fact.category.clone(),
@@ -332,6 +336,7 @@ pub async fn persist_facts<S: StorageLike>(
                 session_key: request.session_key.clone(),
             },
             ComposeOptions { salvage: true },
+            &vocab,
         )
         .map_err(|error| error.message)?;
 
@@ -389,11 +394,17 @@ pub async fn persist_facts<S: StorageLike>(
 fn frontmatter_for(
     fact: &ExtractedFact,
     request: &PersistRequest,
+    vocab: &CategoryVocab,
     at: &str,
 ) -> memory_core::types::MemoryFrontmatter {
-    let mut frontmatter = memory_core::types::MemoryFrontmatter::new(
+    let category = if vocab.knows(&fact.category) {
+        fact.category.as_str()
+    } else {
+        "fact"
+    };
+    let mut frontmatter = memory_core::types::MemoryFrontmatter::new_named(
         "mem-candidate",
-        category_of(fact),
+        category,
         at,
         at,
         request.source.clone(),
@@ -418,11 +429,6 @@ fn frontmatter_for(
     }
     frontmatter.set("created", at.to_owned());
     frontmatter
-}
-
-fn category_of(fact: &ExtractedFact) -> memory_core::types::MemoryCategory {
-    memory_core::types::MemoryCategory::parse(&fact.category)
-        .unwrap_or(memory_core::types::MemoryCategory::Fact)
 }
 
 fn render_number(value: f64) -> String {

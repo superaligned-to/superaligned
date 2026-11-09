@@ -288,6 +288,7 @@ async fn the_recorded_persist_cases_replay() {
         let mut records: Vec<PersistJournalRecord> = Vec::new();
         let outcome = persist_facts(
             &PersistDeps {
+                categories: None,
                 storage: &storage,
                 client: &client,
                 vectors: None,

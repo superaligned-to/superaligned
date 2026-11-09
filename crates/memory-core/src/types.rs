@@ -287,11 +287,23 @@ impl MemoryFrontmatter {
         source: impl Into<String>,
         namespace: impl Into<String>,
     ) -> Self {
+        Self::new_named(id, category.as_str(), created, updated, source, namespace)
+    }
+
+    #[must_use]
+    pub fn new_named(
+        id: impl Into<String>,
+        category: &str,
+        created: impl Into<String>,
+        updated: impl Into<String>,
+        source: impl Into<String>,
+        namespace: impl Into<String>,
+    ) -> Self {
         let mut fields = BTreeMap::new();
         fields.insert("id".to_owned(), JsonValue::String(id.into()));
         fields.insert(
             "category".to_owned(),
-            JsonValue::String(category.as_str().to_owned()),
+            JsonValue::String(category.to_owned()),
         );
         fields.insert("created".to_owned(), JsonValue::String(created.into()));
         fields.insert("updated".to_owned(), JsonValue::String(updated.into()));
@@ -349,6 +361,11 @@ impl MemoryFrontmatter {
     #[must_use]
     pub fn category(&self) -> Option<MemoryCategory> {
         self.text("category").and_then(MemoryCategory::parse)
+    }
+
+    #[must_use]
+    pub fn category_name(&self) -> Option<&str> {
+        self.text("category")
     }
 
     #[must_use]

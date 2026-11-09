@@ -90,6 +90,7 @@ impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
             let now = || (self.clock.now)();
             let result = persist_via_facts(
                 &PersistDeps {
+                    categories: None,
                     storage: &*self.storage,
                     client: &self.client,
                     vectors: wiring.as_ref().map(|v| v as &dyn VectorIndex),

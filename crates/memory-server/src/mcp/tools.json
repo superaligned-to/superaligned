@@ -148,7 +148,7 @@
         },
         "category": {
           "type": "string",
-          "description": "fact, decision, preference, commitment, relationship, principle, moment, skill, procedure"
+          "description": "a built-in category (fact, decision, preference, commitment, relationship, principle, moment, skill, procedure) or one the namespace defines"
         },
         "subject": {
           "type": "string",

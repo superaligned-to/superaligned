@@ -13,31 +13,18 @@
 //! Content, category, source, namespace, and both interval bounds are fatal in
 //! both modes — those are identity, not decoration.
 
+use crate::category_vocab::CategoryVocab;
 use crate::content_hash::compute_hash;
 use crate::js_json::JsonValue;
 use crate::js_text::js_trim;
 use crate::types::{
-    ImportanceScore, MemoryCategory, MemoryFile, MemoryFrontmatter, MemoryLink, MemorySubject,
+    ImportanceScore, MemoryFile, MemoryFrontmatter, MemoryLink, MemorySubject,
     MemoryWrite, ProvenanceSource,
 };
 
 /// `MEMORY_ID_SHAPE`: content-hash ids only. A traversal value never reaches a
 /// path builder.
 pub const MEMORY_ID_SHAPE_PREFIX: &str = "mem-";
-
-/// The categories in the refusal message's order.
-const CATEGORY_NAMES: [&str; 10] = [
-    "fact",
-    "decision",
-    "preference",
-    "commitment",
-    "relationship",
-    "principle",
-    "moment",
-    "skill",
-    "procedure",
-    "correction",
-];
 
 /// The write input, one field per Node property.
 #[derive(Clone, Debug, Default)]
@@ -138,6 +125,15 @@ pub fn compose_memory_envelope(
     context: &EnvelopeContext,
     options: ComposeOptions,
 ) -> Result<SealedMemoryEnvelope, EnvelopeError> {
+    compose_memory_envelope_in(input, context, options, &CategoryVocab::builtin())
+}
+
+pub fn compose_memory_envelope_in(
+    input: &MemoryWriteInput,
+    context: &EnvelopeContext,
+    options: ComposeOptions,
+    vocab: &CategoryVocab,
+) -> Result<SealedMemoryEnvelope, EnvelopeError> {
     let salvage = options.salvage;
     let mut notes: Vec<String> = Vec::new();
     // The note names the field and the reason, never the value — salvage notes
@@ -153,12 +149,12 @@ pub fn compose_memory_envelope(
     let content = content.to_owned();
 
     let category = js_trim(&input.category);
-    let Some(category) = MemoryCategory::parse(category) else {
+    if !vocab.knows(category) {
         return Err(fatal(format!(
             "category must be one of: {}",
-            CATEGORY_NAMES.join(", ")
+            vocab.names().join(", ")
         )));
-    };
+    }
 
     let source = js_trim(&input.source);
     if source.is_empty() {
@@ -296,7 +292,7 @@ pub fn compose_memory_envelope(
     }
 
     let id = id_for(input, &created_at)?;
-    let mut frontmatter = MemoryFrontmatter::new(
+    let mut frontmatter = MemoryFrontmatter::new_named(
         id,
         category,
         created_at.clone(),
@@ -432,7 +428,54 @@ pub fn sealed_to_memory_file(envelope: &SealedMemoryEnvelope, locator: String) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::category_vocab::CategoryDef;
     use crate::importance::score_importance;
+    use crate::types::MemoryCategory;
+
+    fn vocab_with(name: &str, base_importance: f64) -> CategoryVocab {
+        CategoryVocab::extended(vec![CategoryDef {
+            name: name.to_owned(),
+            desc: String::new(),
+            base_importance,
+        }])
+        .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_custom_category_is_written_under_its_vocabulary_and_refused_under_the_builtin_one() {
+        let mut custom = input("a durable fact");
+        custom.category = "fix_pattern".to_owned();
+        let sealed = compose_memory_envelope_in(
+            &custom,
+            &context(),
+            ComposeOptions::default(),
+            &vocab_with("fix_pattern", 0.7),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(sealed.frontmatter.category_name(), Some("fix_pattern"));
+        assert_eq!(sealed.frontmatter.category(), None);
+
+        let refused = compose_memory_envelope(&custom, &context(), ComposeOptions::default());
+        let message = refused.map_or_else(|error| error.message, |_| String::new());
+        assert!(
+            message.starts_with("category must be one of: fact, decision"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn the_refusal_lists_the_extra_categories_after_the_builtin_ones() {
+        let mut bad = input("a durable fact");
+        bad.category = "vibe".to_owned();
+        let refused = compose_memory_envelope_in(
+            &bad,
+            &context(),
+            ComposeOptions::default(),
+            &vocab_with("gotcha", 0.6),
+        );
+        let message = refused.map_or_else(|error| error.message, |_| String::new());
+        assert!(message.ends_with("correction, gotcha"), "{message}");
+    }
 
     fn input(content: &str) -> MemoryWriteInput {
         MemoryWriteInput {

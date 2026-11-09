@@ -10,6 +10,7 @@
 
 pub mod access;
 pub mod base64url;
+pub mod category_vocab;
 pub mod content_hash;
 pub mod correction;
 pub mod digest;

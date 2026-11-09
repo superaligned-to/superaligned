@@ -211,7 +211,7 @@ fn persist_fn<'a, S: StorageLike>(
                     "fixture",
                     "main",
                 );
-                fm.set("category", fact.category.as_str().to_owned());
+                fm.set("category", fact.category.clone());
                 if let Some(entity) = fact.entity_ref {
                     fm.set("entityRef", entity);
                 }

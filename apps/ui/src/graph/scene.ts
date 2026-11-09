@@ -1,4 +1,4 @@
-import { CATS, type Cluster, layoutClusters } from "./cluster-layout.ts";
+import { catIndex, type Cluster, layoutClusters } from "./cluster-layout.ts";
 import { type Pal, rgb01 } from "./galaxy-theme.ts";
 import type { Target } from "./galaxy-types.ts";
 import { GPU_LINE_FLOATS, GPU_NODE_FLOATS, type GpuGeometry } from "./gpu.ts";
@@ -70,8 +70,7 @@ export const buildScene = (payload: GraphPayload): Scene => {
     y[i] = pos.y;
     z[i] = pos.z;
     labels[i] = (node.content?.replace(/\s+/g, " ").trim() || node.id).slice(0, 160);
-    const category = CATS.indexOf(node.category ?? "");
-    cat[i] = category < 0 ? CATS.length - 1 : category;
+    cat[i] = catIndex(node.category);
     imp[i] = node.importance;
     clu[i] = pos.cluster;
     ext = Math.max(ext, Math.hypot(pos.x, pos.y, pos.z));

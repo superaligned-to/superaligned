@@ -272,6 +272,7 @@ pub async fn observe<S: StorageLike>(
         let mut sink = |record: PersistJournalRecord| records.push(record);
         persist_facts(
             &PersistDeps {
+                categories: None,
                 storage: observer.storage,
                 client: observer.client,
                 vectors: observer.vectors,

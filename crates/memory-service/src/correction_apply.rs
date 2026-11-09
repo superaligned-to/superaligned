@@ -5,7 +5,7 @@ use memory_core::correction::DetectedCorrection;
 use memory_core::js_json::JsonValue;
 use memory_core::supersession::supersession_key;
 use memory_core::temporal::{is_current, parse_instant};
-use memory_core::types::{MemoryCategory, MemoryFile};
+use memory_core::types::{MemoryFile, MemoryFrontmatter};
 use memory_store::port::{MemoryPatch, StorageLike, StoreError};
 
 use crate::correction::{
@@ -26,7 +26,7 @@ pub const CORRECTION_BURST_WINDOW_MS: f64 = 3_600_000.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct CorrectionSuccessorFact {
     pub content: String,
-    pub category: MemoryCategory,
+    pub category: String,
     pub entity_ref: Option<String>,
     pub structured_attributes: Option<JsonValue>,
 }
@@ -422,11 +422,7 @@ pub async fn apply_detected_correction<S: StorageLike>(
     }
 
     let fm = &target.frontmatter;
-    let category = fm
-        .get("category")
-        .and_then(JsonValue::as_str)
-        .and_then(MemoryCategory::parse)
-        .unwrap_or(MemoryCategory::Fact);
+    let category = successor_category(fm);
     let successor = (deps.persist_successor)(CorrectionSuccessorFact {
         content: proposal.to_owned(),
         category,
@@ -719,4 +715,39 @@ pub async fn undo_correction<S: StorageLike>(
         })
     })
     .await
+}
+
+fn successor_category(fm: &MemoryFrontmatter) -> String {
+    fm.category_name().unwrap_or("fact").to_owned()
+}
+
+#[cfg(test)]
+mod category_tests {
+    use memory_core::types::MemoryCategory;
+
+    use super::*;
+
+    fn frontmatter(category: &str) -> MemoryFrontmatter {
+        MemoryFrontmatter::new_named("mem-a", category, "t", "t", "write", "main")
+    }
+
+    #[test]
+    fn the_successor_keeps_a_custom_predecessor_category() {
+        assert_eq!(successor_category(&frontmatter("fix_pattern")), "fix_pattern");
+    }
+
+    #[test]
+    fn the_successor_keeps_a_builtin_predecessor_category() {
+        let fm = MemoryFrontmatter::new("mem-a", MemoryCategory::Decision, "t", "t", "write", "main");
+
+        assert_eq!(successor_category(&fm), "decision");
+    }
+
+    #[test]
+    fn a_predecessor_with_no_category_yields_a_fact() {
+        let mut fm = frontmatter("fix_pattern");
+        fm.set("category", JsonValue::Null);
+
+        assert_eq!(successor_category(&fm), "fact");
+    }
 }

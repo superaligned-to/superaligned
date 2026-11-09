@@ -6,7 +6,7 @@ use memory_core::access::AccessContext;
 use memory_core::correction::detect_correction;
 use memory_core::js_text::js_trim;
 use memory_core::temporal::{is_current, parse_instant};
-use memory_core::types::{MemoryCategory, MemoryFile};
+use memory_core::types::MemoryFile;
 use memory_store::pending::{PendingError, queue_pending_journal, with_pending_turns};
 use memory_store::port::{StorageLike, StoreError};
 
@@ -345,6 +345,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             let mut sink = |record: PersistJournalRecord| records.push(record);
             persist_facts(
                 &PersistDeps {
+                    categories: Some(&policy.categories),
                     storage: &*self.storage,
                     client: &self.client,
                     vectors: wiring
@@ -549,10 +550,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             let session_key = session_key.to_owned();
             let now = &now;
             Box::pin(async move {
-                let category = if fact.category == MemoryCategory::Correction {
+                let category = if fact.category == "correction" {
                     "fact".to_owned()
                 } else {
-                    fact.category.as_str().to_owned()
+                    fact.category.clone()
                 };
                 let attrs = fact.structured_attributes.as_ref().and_then(|v| {
                     v.as_object().map(|o| {
@@ -563,6 +564,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 });
                 let outcome = persist_facts(
                     &PersistDeps {
+                        categories: Some(&policy.categories),
                         storage: &*self.storage,
                         client: &self.client,
                         vectors: wiring.map(|v| v as &dyn crate::persist::VectorIndex),

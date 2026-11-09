@@ -9,6 +9,7 @@
 //! Node regexes, and every one of them is asserted in the tests below.
 
 use crate::pattern::{Flags, Pattern};
+use crate::category_vocab::CategoryVocab;
 use crate::types::{ImportanceLevel, ImportanceScore, MemoryCategory};
 
 /// The category weights, in the order the TypeScript object lists them.
@@ -93,12 +94,23 @@ pub fn score_importance(
     category: MemoryCategory,
     tags: &[String],
 ) -> ImportanceScore {
-    let mut reasons = vec![format!("category {}", category.as_str())];
-    let mut score = CATEGORY_WEIGHTS
-        .iter()
-        .find(|(known, _)| *known == category)
-        .map(|(_, weight)| *weight)
-        .unwrap_or(0.4);
+    score_importance_in(content, category.as_str(), &CategoryVocab::builtin(), tags)
+}
+
+#[must_use]
+pub fn score_importance_in(
+    content: &str,
+    category: &str,
+    vocab: &CategoryVocab,
+    tags: &[String],
+) -> ImportanceScore {
+    let name = if vocab.knows(category) {
+        category
+    } else {
+        "fact"
+    };
+    let mut reasons = vec![format!("category {name}")];
+    let mut score = vocab.base_importance(name);
 
     for (source, delta, why) in BOOSTS {
         if compiled(source).test(content) {
@@ -162,6 +174,74 @@ impl LengthUnits for &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::category_vocab::CategoryDef;
+
+    fn vocab_with(name: &str, base_importance: f64) -> CategoryVocab {
+        CategoryVocab::extended(vec![CategoryDef {
+            name: name.to_owned(),
+            desc: String::new(),
+            base_importance,
+        }])
+        .unwrap_or_default()
+    }
+
+    const LONG: &str = "a plain statement about the system that is long enough to count";
+
+    #[test]
+    fn a_custom_category_scores_from_its_own_base_importance() {
+        let vocab = vocab_with("fix_pattern", 0.7);
+        let score = score_importance_in(LONG, "fix_pattern", &vocab, &[]);
+        assert_eq!(score.score, 0.7);
+        assert_eq!(score.level, ImportanceLevel::High);
+        assert!(score.reasons.contains(&"category fix_pattern".to_owned()));
+    }
+
+    #[test]
+    fn a_boost_adds_to_a_custom_base_importance() {
+        let vocab = vocab_with("fix_pattern", 0.5);
+        let score = score_importance_in(
+            "never expose the credential in a log line anywhere in the code",
+            "fix_pattern",
+            &vocab,
+            &[],
+        );
+        assert_eq!(score.score, 0.75, "0.5 + 0.15 security + 0.1 rule");
+    }
+
+    #[test]
+    fn boosts_never_push_a_score_past_one() {
+        let vocab = vocab_with("gotcha", 1.0);
+        let score = score_importance_in(
+            "never expose the credential during the production migration, it is required",
+            "gotcha",
+            &vocab,
+            &["a".to_owned(), "b".to_owned(), "c".to_owned()],
+        );
+        assert_eq!(score.score, 1.0);
+        assert_eq!(score.level, ImportanceLevel::Critical);
+    }
+
+    #[test]
+    fn a_damp_cannot_push_a_score_below_zero() {
+        let vocab = vocab_with("gotcha", 0.0);
+        let score = score_importance_in("maybe", "gotcha", &vocab, &[]);
+        assert_eq!(score.score, 0.0);
+        assert_eq!(score.level, ImportanceLevel::Low);
+    }
+
+    #[test]
+    fn a_category_in_no_vocabulary_scores_as_fact() {
+        let unknown = score_importance_in(LONG, "widget", &CategoryVocab::builtin(), &[]);
+        let fact = score_importance(LONG, MemoryCategory::Fact, &[]);
+        assert_eq!(unknown, fact);
+        assert!(unknown.reasons.contains(&"category fact".to_owned()));
+    }
+
+    #[test]
+    fn a_custom_category_is_unknown_to_the_builtin_vocabulary() {
+        let score = score_importance_in(LONG, "fix_pattern", &CategoryVocab::builtin(), &[]);
+        assert_eq!(score.score, 0.4);
+    }
 
     #[test]
     fn the_category_weights_grade_like_the_table() {
