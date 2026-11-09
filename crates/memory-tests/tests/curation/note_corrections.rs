@@ -109,6 +109,7 @@ async fn put<S: StorageLike>(storage: &S, ns: &str, content: &str) -> MemoryFile
     let outcome = persist_facts(
         &PersistDeps {
             categories: Some(&categories),
+            judge_fragment: None,
             storage,
             client: &client,
             vectors: None,
@@ -164,6 +165,7 @@ async fn correct<S: StorageLike>(
             let outcome = persist_facts(
                 &PersistDeps {
                     categories: Some(categories),
+                    judge_fragment: None,
                     storage,
                     client,
                     vectors: None,
