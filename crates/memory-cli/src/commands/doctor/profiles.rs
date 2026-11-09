@@ -46,9 +46,28 @@ mod tests {
     use memory_core::js_json::JsonValue;
     use memory_service::config::parse_config;
     use memory_service::env_compat::Env;
-    use memory_service::test_support::temp_dir;
 
     use super::*;
+
+    struct Dir(std::path::PathBuf);
+
+    impl Dir {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_dir(tag: &str) -> Dir {
+        let p = std::env::temp_dir().join(format!("{tag}{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&p).unwrap_or_else(|e| panic!("{e}"));
+        Dir(p)
+    }
 
     fn cfg_with(profiles: &str) -> Config {
         let raw = JsonValue::from_json_str(&format!(
