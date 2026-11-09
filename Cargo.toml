@@ -90,7 +90,7 @@ tokio-postgres-rustls = "0.14"
 # SQLite storage: `bundled` compiles the vendored amalgamation, so the static
 # musl release needs no system library. No `cache` feature, so `hashlink`
 # stays out of the lock.
-rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.41.1", default-features = false, features = ["bundled"] }
 # TLS for PostgreSQL DSNs that request it. The `ring` provider is chosen over
 # rustls's default `aws-lc-rs` (needs cmake + a C build system, heavier lock
 # graph) and over native-tls (system OpenSSL install surface); `ring` ships a
