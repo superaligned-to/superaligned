@@ -4,7 +4,7 @@ import { layoutClusters } from "./cluster-layout.ts";
 import { PALS, subColor } from "./galaxy-theme.ts";
 import { GraphPayload } from "./payload.ts";
 
-const payload = (subtype: string) => ({
+const payload = (subtype: unknown) => ({
   namespace: "team",
   version: "1",
   nodes: [
@@ -23,7 +23,7 @@ describe("entity subtypes in the graph payload", () => {
   });
 
   it("still refuses a subtype that is not a string", () => {
-    expect(Either.isLeft(Schema.decodeUnknownEither(GraphPayload)(payload(7 as unknown as string)))).toBe(true);
+    expect(Either.isLeft(Schema.decodeUnknownEither(GraphPayload)(payload(7)))).toBe(true);
   });
 
   it("lays out a cluster for an entity with a custom subtype", () => {
