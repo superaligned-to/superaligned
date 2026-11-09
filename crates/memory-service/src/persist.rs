@@ -122,6 +122,7 @@ pub struct PersistDeps<'a, S: StorageLike> {
     pub importance_threshold: Option<f64>,
     pub judge_enabled: Option<bool>,
     pub categories: Option<&'a CategoryVocab>,
+    pub judge_fragment: Option<&'a str>,
     pub now: &'a (dyn Fn() -> String + Sync),
 }
 
@@ -219,6 +220,7 @@ pub async fn persist_facts<S: StorageLike>(
                 &JudgeOptions {
                     enabled: deps.judge_enabled,
                     signal: None,
+                    fragment: deps.judge_fragment.map(str::to_owned),
                 },
             ),
         )

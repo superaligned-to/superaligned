@@ -151,6 +151,7 @@ pub struct JudgeOptions {
     /// Skips the model call entirely; the caller records the reason.
     pub enabled: Option<bool>,
     pub signal: Option<tokio::sync::watch::Receiver<bool>>,
+    pub fragment: Option<String>,
 }
 
 /// `judgeFactDurability`.
@@ -165,7 +166,10 @@ pub async fn judge_fact_durability(
             reason: "judge disabled".to_owned(),
         };
     }
-    let mut request = CompleteRequest::new(Tier::Fast, build_judge_messages(fact));
+    let mut request = CompleteRequest::new(
+        Tier::Fast,
+        build_judge_messages_with(fact, options.fragment.as_deref()),
+    );
     request.signal.clone_from(&options.signal);
     match client.parse_with_schema(&request, &VerdictSchema).await {
         Ok(value) => match parse_verdict(&value) {
@@ -291,5 +295,69 @@ mod tests {
             issues.message(),
             "reason: String must contain at least 1 character(s)"
         );
+    }
+
+    struct Capture {
+        systems: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl crate::llm::Transport for Capture {
+        fn complete<'a>(
+            &'a self,
+            request: crate::llm::TransportRequest,
+        ) -> crate::llm::TransportFuture<
+            'a,
+            Result<crate::llm::CompletionResult, crate::llm::LlmError>,
+        > {
+            Box::pin(async move {
+                if let Ok(mut systems) = self.systems.lock() {
+                    systems.push(request.messages[0].content.clone());
+                }
+
+                Ok(crate::llm::CompletionResult {
+                    content: r#"{"keep":true,"reason":"durable"}"#.to_owned(),
+                    usage: None,
+                })
+            })
+        }
+    }
+
+    async fn system_sent(fragment: Option<&str>) -> String {
+        let transport = std::sync::Arc::new(Capture {
+            systems: std::sync::Mutex::new(Vec::new()),
+        });
+        let client = crate::llm::create_llm_client(crate::llm::LlmOptions {
+            transport: transport.clone(),
+            max_in_flight: 1,
+            max_queue: 1,
+            models: Box::new(|| ("fast".to_owned(), "deep".to_owned())),
+        });
+
+        let _ = judge_fact_durability(
+            &client,
+            &fact("Rob prefers Postgres", "preference"),
+            &JudgeOptions {
+                enabled: None,
+                signal: None,
+                fragment: fragment.map(str::to_owned),
+            },
+        )
+        .await;
+
+        let Ok(systems) = transport.systems.lock() else {
+            panic!("capture poisoned");
+        };
+
+        systems[0].clone()
+    }
+
+    #[tokio::test]
+    async fn the_profile_fragment_reaches_the_judge_call_and_nothing_else_changes() {
+        let plain = system_sent(None).await;
+        let with = system_sent(Some("Keep decisions with their reason.")).await;
+
+        assert_eq!(plain, JUDGE_SYSTEM);
+        assert!(with.starts_with(JUDGE_SYSTEM));
+        assert!(with.contains("Keep decisions with their reason."));
     }
 }

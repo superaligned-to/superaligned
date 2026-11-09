@@ -180,6 +180,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let vocabulary = vocabulary_for(&self.cfg, &namespace).map_err(Fault::internal)?;
         let policy = IngestPolicy {
             categories: categories_of(&vocabulary).map_err(Fault::internal)?,
+            judge_fragment: vocabulary.instructions.judge.clone(),
             ..self.ingest_policy().await?
         };
         let key = format!("{namespace}\u{0}{}", req.session_key);
@@ -356,6 +357,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             persist_facts(
                 &PersistDeps {
                     categories: Some(&policy.categories),
+                    judge_fragment: policy.judge_fragment.as_deref(),
                     storage: &*self.storage,
                     client: &self.client,
                     vectors: wiring
@@ -577,6 +579,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 let outcome = persist_facts(
                     &PersistDeps {
                         categories: Some(&policy.categories),
+                        judge_fragment: policy.judge_fragment.as_deref(),
                         storage: &*self.storage,
                         client: &self.client,
                         vectors: wiring.map(|v| v as &dyn crate::persist::VectorIndex),

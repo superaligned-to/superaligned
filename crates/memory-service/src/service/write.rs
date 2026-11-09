@@ -107,6 +107,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let outcome = persist_facts(
             &PersistDeps {
                 categories: Some(&policy.categories),
+                judge_fragment: policy.judge_fragment.as_deref(),
                 storage: &*self.storage,
                 client: &self.client,
                 vectors: None,

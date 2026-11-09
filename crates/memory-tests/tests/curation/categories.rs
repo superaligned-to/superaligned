@@ -81,6 +81,7 @@ async fn persist_one<S: StorageLike>(
     persist_facts(
         &PersistDeps {
             categories,
+            judge_fragment: None,
             storage,
             client: &client,
             vectors: None,
@@ -207,6 +208,7 @@ async fn relations_and_links_of_a_fact_are_stored_with_the_note() {
     let outcome = persist_facts(
         &PersistDeps {
             categories: None,
+            judge_fragment: None,
             storage: &storage,
             client: &client,
             vectors: None,

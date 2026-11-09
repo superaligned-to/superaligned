@@ -21,6 +21,7 @@ use crate::recall_journal::{
 };
 
 use super::agent::{RecallOverrides, ResolvedSettings, graph_options_of, resolve_agent_settings};
+use super::policy::vocabulary_for;
 use super::recall_json::recall_json;
 use super::settings::Eff;
 
@@ -122,7 +123,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     async fn rerank_pass(
         &self,
         req: &RecallIn,
-        token: &str,
+        context: &AccessContext<'_>,
         prompt: &str,
         eff: &Eff,
         base: &RecallResult,
@@ -137,7 +138,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .session_key
             .as_ref()
             .and_then(JsonValue::as_str)
-            .map(|k| recent.take(&format!("{token}\0{k}"), prompt))
+            .map(|k| recent.take(&format!("{}\0{k}", context.token_id), prompt))
             .unwrap_or_default();
         let ranked = &base.trace.as_ref()?.ranked;
         if ranked.len() <= cfg.floor {
@@ -157,7 +158,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .map(|f| f.frontmatter.id().unwrap_or_default().to_owned())
             .collect();
         let refs: Vec<&MemoryFile> = files.iter().collect();
-        let dreq = rerank::request(prompt, &earlier, &refs, prompt, cfg.deadline_ms);
+        let fragment = vocabulary_for(&self.cfg, context.write_namespace)
+            .ok()
+            .and_then(|v| v.instructions.rerank);
+        let dreq = rerank::request_with(
+            prompt,
+            &earlier,
+            &refs,
+            prompt,
+            cfg.deadline_ms,
+            fragment.as_deref(),
+        );
         let (res, latency_ms) = rerank::judge(model.as_ref(), &dreq, cfg.deadline_ms).await;
         let provider = DecisionConfig::from_entries(&eff.0)
             .provider
@@ -330,7 +341,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         };
         laps.lap("assembly");
         let rerank = self
-            .rerank_pass(req, context.token_id, &prompt, &eff, &result, &proj.snap)
+            .rerank_pass(req, context, &prompt, &eff, &result, &proj.snap)
             .await;
         let result = match &rerank {
             Some((Some(keep), _)) => {

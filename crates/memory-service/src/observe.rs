@@ -273,6 +273,7 @@ pub async fn observe<S: StorageLike>(
         persist_facts(
             &PersistDeps {
                 categories: None,
+                judge_fragment: None,
                 storage: observer.storage,
                 client: observer.client,
                 vectors: observer.vectors,

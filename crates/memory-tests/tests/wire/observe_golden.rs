@@ -291,6 +291,7 @@ async fn the_recorded_persist_cases_replay() {
         let outcome = persist_facts(
             &PersistDeps {
                 categories: None,
+                judge_fragment: None,
                 storage: &storage,
                 client: &client,
                 vectors: None,

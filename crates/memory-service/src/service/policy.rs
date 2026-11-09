@@ -22,6 +22,7 @@ pub struct IngestPolicy {
     pub semantic_dedup_threshold: f64,
     pub model_fast: String,
     pub categories: CategoryVocab,
+    pub judge_fragment: Option<String>,
 }
 
 pub struct PolicyReader {
@@ -130,6 +131,7 @@ pub fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> Ingest
         semantic_dedup_threshold: eff.num("semantic_dedup_threshold"),
         model_fast: eff.str("model_fast").unwrap_or_default().to_owned(),
         categories: CategoryVocab::builtin(),
+        judge_fragment: None,
     }
 }
 

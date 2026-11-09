@@ -91,6 +91,7 @@ impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
             let result = persist_via_facts(
                 &PersistDeps {
                     categories: None,
+                    judge_fragment: None,
                     storage: &*self.storage,
                     client: &self.client,
                     vectors: wiring.as_ref().map(|v| v as &dyn VectorIndex),
