@@ -806,6 +806,151 @@ async fn a_signed_out_or_missing_cli_fails_the_check() {
     );
 }
 
+struct CodexTools {
+    version: &'static str,
+    schema: bool,
+}
+
+impl Spawner for CodexTools {
+    fn spawn<'a>(
+        &'a self,
+        _executable: &'a str,
+        args: &'a [String],
+        _input: &'a str,
+        _env: &'a BTreeMap<String, String>,
+        _timeout_ms: u64,
+        _signal: Option<tokio::sync::watch::Receiver<bool>>,
+    ) -> TransportFuture<'a, Result<memory_service::llm::codex::SpawnResult, LlmError>> {
+        Box::pin(async move {
+            let done = |out: &str| memory_service::llm::codex::SpawnResult {
+                code: Some(0),
+                stdout: out.to_owned(),
+                stderr: String::new(),
+            };
+
+            if args.first().map(String::as_str) == Some("--version") {
+                return Ok(done(self.version));
+            }
+
+            if args.get(1).map(String::as_str) == Some("generate-json-schema") {
+                if self.schema
+                    && let Some(dir) = args.last()
+                {
+                    let _ = std::fs::write(
+                        std::path::Path::new(dir).join("ClientRequest.json"),
+                        "{\"dynamicTools\":true}",
+                    );
+                }
+
+                return Ok(done(""));
+            }
+
+            Ok(done(""))
+        })
+    }
+}
+
+async fn doctor_codex(login: LoginStatus, spawner: CodexTools) -> CommandResult {
+    let h = probe(installed_files(), ok_answer());
+    let opts = DoctorOpts {
+        rate_probe_calls: 1,
+        login: Some(login),
+        spawner: Some(Arc::new(spawner)),
+        ..DoctorOpts::default()
+    };
+    let c = cfg("llm_provider = \"codex\"\n");
+    run_doctor_with(&c, &client(None), None, &opts, &h).await
+}
+
+fn codex_login(authenticated: bool) -> LoginStatus {
+    LoginStatus {
+        authenticated,
+        subscription: true,
+        detail: if authenticated {
+            "Logged in using ChatGPT".to_owned()
+        } else {
+            "Not logged in".to_owned()
+        },
+    }
+}
+
+#[tokio::test]
+async fn a_supported_codex_reports_that_tool_extraction_can_run() {
+    let r = doctor_codex(
+        codex_login(true),
+        CodexTools {
+            version: "codex-cli 0.165.0\n",
+            schema: true,
+        },
+    )
+    .await;
+    assert_eq!(r.exit_code, 0, "{:?}", r.err);
+    assert!(
+        r.out.contains(
+            &"codex tools: codex 0.165.0 app-server accepts dynamicTools and the containment flags"
+                .to_owned()
+        ),
+        "{:?}",
+        r.out
+    );
+}
+
+#[tokio::test]
+async fn an_unsupported_or_incapable_codex_warns_without_failing_doctor() {
+    let r = doctor_codex(
+        codex_login(true),
+        CodexTools {
+            version: "codex-cli 0.200.0\n",
+            schema: true,
+        },
+    )
+    .await;
+    assert_eq!(r.exit_code, 0, "{:?}", r.err);
+    assert!(
+        r.out.iter().any(
+            |l| l.starts_with("warning: codex tools: codex 0.200.0 is not a supported version")
+        ),
+        "{:?}",
+        r.out
+    );
+
+    let r = doctor_codex(
+        codex_login(true),
+        CodexTools {
+            version: "codex-cli 0.165.0\n",
+            schema: false,
+        },
+    )
+    .await;
+    assert_eq!(r.exit_code, 0, "{:?}", r.err);
+    assert!(
+        r.out.contains(
+            &"warning: codex tools: codex 0.165.0 app-server does not accept dynamicTools"
+                .to_owned()
+        ),
+        "{:?}",
+        r.out
+    );
+}
+
+#[tokio::test]
+async fn a_signed_out_codex_is_not_probed_for_tools() {
+    let r = doctor_codex(
+        codex_login(false),
+        CodexTools {
+            version: "codex-cli 0.165.0\n",
+            schema: true,
+        },
+    )
+    .await;
+    assert_eq!(r.exit_code, 1);
+    assert!(
+        !r.out.iter().any(|l| l.contains("codex tools")),
+        "{:?}",
+        r.out
+    );
+}
+
 #[tokio::test]
 async fn the_cli_check_only_runs_for_the_cli_backends() {
     assert!(cli_check(&cfg("")).await.is_none());

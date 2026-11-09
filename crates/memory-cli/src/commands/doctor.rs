@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use memory_core::js_json::JsonValue;
-use memory_service::agent::backend::chat::probe as probe_tools;
+use memory_service::agent::backend::chat::probe as probe_chat_tools;
+use memory_service::agent::backend::codex::probe as probe_codex_tools;
 use memory_service::config::Config;
 use memory_service::config::LlmProvider;
 use memory_service::decide::select::{
@@ -437,7 +438,7 @@ pub async fn check_tools(
 
     let started = now();
 
-    match probe_tools(&c.transport, &c.model, c.timeout_ms).await {
+    match probe_chat_tools(&c.transport, &c.model, c.timeout_ms).await {
         Ok(p) => {
             let said = if p.called {
                 "the model called the probe tool"
@@ -553,17 +554,17 @@ pub async fn run_doctor_with<F: ProbeFetch>(
         out.push(format!("warning: {k}"));
     }
     if cfg.llm_provider == memory_service::config::LlmProvider::Codex {
+        let spawner: Arc<dyn Spawner> = opts
+            .spawner
+            .clone()
+            .unwrap_or_else(|| Arc::new(ProcessSpawner));
         let login = match &opts.login {
             Some(l) => l.clone(),
             None => {
-                let spawner: Arc<dyn Spawner> = opts
-                    .spawner
-                    .clone()
-                    .unwrap_or_else(|| Arc::new(ProcessSpawner));
                 probe_login(&ProbeLoginOptions {
                     executable: cfg.codex_executable.clone(),
                     codex_home: cfg.codex_home.clone(),
-                    spawner,
+                    spawner: Arc::clone(&spawner),
                 })
                 .await
             }
@@ -572,8 +573,14 @@ pub async fn run_doctor_with<F: ProbeFetch>(
         if !login.authenticated {
             err.push("codex is not authenticated - extraction cannot run".to_owned());
             failed = true;
-        } else if !login.subscription {
-            out.push("warning: authenticated by API key, so calls bill credits rather than the subscription".to_owned());
+        } else {
+            if !login.subscription {
+                out.push("warning: authenticated by API key, so calls bill credits rather than the subscription".to_owned());
+            }
+            match probe_codex_tools(&*spawner, &cfg.codex_executable, &cfg.codex_home).await {
+                Ok(d) => out.push(format!("codex tools: {d}")),
+                Err(e) => out.push(format!("warning: codex tools: {e}")),
+            }
         }
     }
     if let Some(r) = &opts.cli
