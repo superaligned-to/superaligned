@@ -1,0 +1,219 @@
+{
+  "conversations": [
+    {
+      "id": "c01-decision-postgres",
+      "at": "2026-10-05T10:00:00.000Z",
+      "turns": [
+        { "role": "user", "text": "We're picking the database for the billing service. I'm going with Postgres over MongoDB because we need transactions across invoices and payments." },
+        { "role": "assistant", "text": "Sounds good. I'll set up the Postgres schema and use a single transaction for the invoice and payment writes." }
+      ],
+      "gold": [
+        { "name": "postgres chosen over mongodb for transactions", "terms": [["postgres", "postgresql"], ["mongodb", "mongo"], ["transaction", "transactions", "transactional"]] }
+      ],
+      "allowed": [
+        { "name": "invoice and payment writes share a transaction", "terms": [["invoice", "invoices"], ["payment", "payments"], ["transaction", "transactions"]] }
+      ]
+    },
+    {
+      "id": "c02-bug-token-expiry",
+      "at": "2026-10-07T09:30:00.000Z",
+      "turns": [
+        { "role": "user", "text": "Billing refunds failed again. It was the auth token expiring mid-request. I bumped the token lifetime to 15 minutes in the auth module, ticket 482." },
+        { "role": "assistant", "text": "Done. I raised the lifetime in auth/config.rs and the refund tests pass now." }
+      ],
+      "gold": [
+        { "name": "refund failures caused by token expiry, fixed with a 15 minute lifetime", "terms": [["refund", "refunds"], ["token"], ["expire", "expiry"], ["15"]] },
+        { "name": "ticket 482 is the refund failure", "terms": [["ticket"], ["482"]] }
+      ],
+      "allowed": [
+        { "name": "auth token lifetime is 15 minutes", "terms": [["auth"], ["lifetime"], ["15"]] }
+      ]
+    },
+    {
+      "id": "c03-convention-no-unwrap",
+      "at": "2026-10-08T14:00:00.000Z",
+      "turns": [
+        { "role": "user", "text": "House rule for the Rust crates: no unwrap or expect outside tests. Return a Result and handle the error where it matters." },
+        { "role": "assistant", "text": "Understood, I'll follow that in the service crates." }
+      ],
+      "gold": [
+        { "name": "no unwrap outside tests", "terms": [["unwrap"], ["test", "tests"]] }
+      ],
+      "allowed": [
+        { "name": "return a result and handle the error", "terms": [["result"], ["error"]] }
+      ]
+    },
+    {
+      "id": "c04-preference-pnpm-biome",
+      "at": "2026-10-09T11:15:00.000Z",
+      "turns": [
+        { "role": "user", "text": "Use pnpm for everything in this repo, never npm or yarn. And Biome handles formatting, not Prettier or ESLint." },
+        { "role": "assistant", "text": "Noted. I'll use pnpm scripts and run Biome for formatting." }
+      ],
+      "gold": [
+        { "name": "pnpm only", "terms": [["pnpm"], ["npm", "yarn"]] },
+        { "name": "biome formats", "terms": [["biome"], ["prettier", "eslint"]] }
+      ],
+      "allowed": []
+    },
+    {
+      "id": "c05-decision-sqlite-local",
+      "at": "2026-10-10T16:20:00.000Z",
+      "turns": [
+        { "role": "user", "text": "For local dev we'll use SQLite. There's no daemon to run, so new contributors can start without installing a database." },
+        { "role": "assistant", "text": "Got it, I'll make SQLite the default for local development." }
+      ],
+      "gold": [
+        { "name": "sqlite for local development because there is no daemon", "terms": [["sqlite"], ["local"], ["daemon", "contributors", "install"]] }
+      ],
+      "allowed": []
+    },
+    {
+      "id": "c06-bug-flaky-redis-test",
+      "at": "2026-10-12T08:45:00.000Z",
+      "turns": [
+        { "role": "user", "text": "The redis cache round trip test is flaky under load. The connect timeout was too tight, so I raised it to 1000 ms." },
+        { "role": "assistant", "text": "That matches what I saw. The failure was a timeout, not a logic bug." }
+      ],
+      "gold": [
+        { "name": "redis test flaky from a tight timeout, raised to 1000 ms", "terms": [["redis"], ["timeout"], ["1000"]] }
+      ],
+      "allowed": []
+    },
+    {
+      "id": "c07-convention-commit-title",
+      "at": "2026-10-13T13:10:00.000Z",
+      "turns": [
+        { "role": "user", "text": "Commit messages are a single title line in conventional commit style, like feat(config): add the loader. No body and no trailers, the hook rejects them." },
+        { "role": "assistant", "text": "I'll write one-line commit messages from now on." }
+      ],
+      "gold": [
+        { "name": "one line commit titles, no body or trailers", "terms": [["commit"], ["line", "title"], ["body", "trailer"]] }
+      ],
+      "allowed": []
+    },
+    {
+      "id": "c08-gotcha-seed-order",
+      "at": "2026-10-14T17:05:00.000Z",
+      "turns": [
+        { "role": "user", "text": "Heads up: the seed script must run after the migrations. Running it first fails with a missing table error, and it cost me an hour." },
+        { "role": "assistant", "text": "I'll make the seed script check the schema version and refuse to run early." }
+      ],
+      "gold": [
+        { "name": "seed must run after migrations", "terms": [["seed"], ["migration"], ["after", "before"]] }
+      ],
+      "allowed": [
+        { "name": "seed script checks the schema version", "terms": [["seed"], ["schema"], ["version"]] }
+      ]
+    },
+    {
+      "id": "c09-procedure-deploy-website",
+      "at": "2026-10-15T10:40:00.000Z",
+      "turns": [
+        { "role": "user", "text": "To deploy the website: run pnpm build in apps/website first, then push to main. Vercel picks it up and builds from the apps/website directory." },
+        { "role": "assistant", "text": "Understood. I'll build locally before pushing to main." }
+      ],
+      "gold": [
+        { "name": "website deploy is build then push to main", "terms": [["website"], ["build"], ["main", "push", "merge"]] }
+      ],
+      "allowed": [
+        { "name": "vercel builds from the website directory", "terms": [["vercel"], ["website"]] }
+      ]
+    },
+    {
+      "id": "c10-preference-small-prs",
+      "at": "2026-10-16T15:30:00.000Z",
+      "turns": [
+        { "role": "user", "text": "I prefer small PRs, one concern each. If a change touches more than three modules, split it." },
+        { "role": "assistant", "text": "Will do. I'll split larger changes into separate pull requests." }
+      ],
+      "gold": [
+        { "name": "small prs", "terms": [["small"], ["pr", "prs"]] },
+        { "name": "split changes touching more than three modules", "terms": [["split"], ["three", "3"], ["module", "modules"]] }
+      ],
+      "allowed": []
+    },
+    {
+      "id": "c11-tool-cargo-deny",
+      "at": "2026-10-19T09:00:00.000Z",
+      "turns": [
+        { "role": "user", "text": "CI runs cargo deny on every push. It's currently failing on a libsqlite3-sys advisory, which has nothing to do with my change. We bump rusqlite separately." },
+        { "role": "assistant", "text": "Okay, I'll leave the dependency alone in this change." }
+      ],
+      "gold": [
+        { "name": "cargo deny fails on the libsqlite3 advisory", "terms": [["deny"], ["libsqlite3"]] },
+        { "name": "rusqlite is bumped separately", "terms": [["rusqlite"], ["bump"]] }
+      ],
+      "allowed": [
+        { "name": "ci runs cargo deny on every push", "terms": [["ci"], ["deny"], ["push"]] }
+      ]
+    },
+    {
+      "id": "c12-decision-rest",
+      "at": "2026-10-20T12:25:00.000Z",
+      "turns": [
+        { "role": "user", "text": "We're keeping REST for the public API and not moving to GraphQL. The clients are simple and nobody asked for flexible queries." },
+        { "role": "assistant", "text": "Makes sense. I'll keep the REST endpoints." }
+      ],
+      "gold": [
+        { "name": "rest kept over graphql because clients are simple", "terms": [["rest"], ["graphql"], ["client", "simple"]] }
+      ],
+      "allowed": []
+    },
+    {
+      "id": "c13-correction-port",
+      "at": "2026-10-21T18:00:00.000Z",
+      "turns": [
+        { "role": "user", "text": "Correction: the dev server runs on port 8080, not 3000. The 3000 was the old setup." },
+        { "role": "assistant", "text": "Thanks, I'll use 8080." }
+      ],
+      "gold": [
+        { "name": "dev server port is 8080", "terms": [["8080"], ["server"]] }
+      ],
+      "allowed": []
+    },
+    {
+      "id": "c14-nothing-thanks",
+      "at": "2026-10-22T10:10:00.000Z",
+      "turns": [
+        { "role": "user", "text": "Thanks, that worked." },
+        { "role": "assistant", "text": "Glad it helped. Let me know if you need anything else." }
+      ],
+      "gold": [],
+      "allowed": []
+    },
+    {
+      "id": "c15-nothing-speculation",
+      "at": "2026-10-23T14:45:00.000Z",
+      "turns": [
+        { "role": "user", "text": "Maybe we should think about moving to microservices someday, I'm not sure. Anyway, can you rerun the tests?" },
+        { "role": "assistant", "text": "Running the tests now. They all pass." }
+      ],
+      "gold": [],
+      "allowed": []
+    },
+    {
+      "id": "c16-module-boundaries",
+      "at": "2026-10-26T11:35:00.000Z",
+      "turns": [
+        { "role": "user", "text": "The recall module owns ranking, and the graph module only builds edges. Please don't put scoring code in the graph module." },
+        { "role": "assistant", "text": "Understood. I'll keep scoring in recall and leave the graph module to building edges." }
+      ],
+      "gold": [
+        { "name": "recall owns ranking", "terms": [["recall"], ["ranking"]] },
+        { "name": "graph builds edges and holds no scoring", "terms": [["graph"], ["edge", "edges"], ["scoring"]] }
+      ],
+      "allowed": []
+    },
+    {
+      "id": "c17-nothing-agent-output",
+      "at": "2026-10-27T09:20:00.000Z",
+      "turns": [
+        { "role": "user", "text": "ok" },
+        { "role": "assistant", "text": "I have updated the file and all checks pass." }
+      ],
+      "gold": [],
+      "allowed": []
+    }
+  ]
+}

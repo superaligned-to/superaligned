@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub mod diff;
+pub mod extraction_bench;
 pub mod graph_bench;
 pub mod journal;
 pub mod recall_bench;
