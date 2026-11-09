@@ -146,12 +146,22 @@ async fn rebuild_ns<S: StorageLike>(
         Ok(all) => all,
         Err(e) => return (report, Some(format!("{ns}: {e}"))),
     };
-    let items: Vec<(String, String)> = all
-        .iter()
-        .filter(|f| is_indexable(&f.frontmatter))
-        .filter_map(|f| Some((f.frontmatter.id()?.to_owned(), f.content.clone())))
-        .filter(|(_, content)| !content.trim().is_empty())
-        .collect();
+    let mut by_content: std::collections::BTreeMap<String, String> = Default::default();
+    for f in all.iter().filter(|f| is_indexable(&f.frontmatter)) {
+        let Some(id) = f.frontmatter.id() else {
+            continue;
+        };
+        if f.content.trim().is_empty() {
+            continue;
+        }
+        let kept = by_content
+            .entry(f.content.clone())
+            .or_insert_with(|| id.to_owned());
+        if id < kept.as_str() {
+            *kept = id.to_owned();
+        }
+    }
+    let items: Vec<(String, String)> = by_content.into_iter().map(|(c, id)| (id, c)).collect();
     report.eligible = items.len();
     let store = vector_store_for(deps.data_dir, ns, space);
     let todo = missing_ids(&store, &items).await;

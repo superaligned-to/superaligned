@@ -266,16 +266,30 @@ async fn script<S: StorageLike>(storage: &S, dir: &Path, db: bool) {
     let mut prune = opts("dup", 64);
     prune.prune_old = true;
     let out = run(storage, dir, &Scripted::new(Plan::Healthy), &prune).await;
-    let err = out.error.unwrap_or_default();
-    assert!(
-        err.contains("not pruning"),
-        "an incomplete space is not pruned: {err}"
+    assert!(out.error.is_none(), "{:?}", out.error);
+    let r = &out.reports[0];
+    assert_eq!(
+        (r.eligible, r.embedded, r.remaining),
+        (2, 2, 0),
+        "identical text shares one vector and counts once"
     );
-    assert_eq!(out.reports[0].pruned, 0);
+    let again = run(
+        storage,
+        dir,
+        &Scripted::new(Plan::Healthy),
+        &opts("dup", 64),
+    )
+    .await;
+    assert_eq!(
+        (again.reports[0].present, again.reports[0].embedded),
+        (2, 0),
+        "a second run finds nothing to do"
+    );
     if db {
-        assert!(
-            old_rows(dir, "dup").await > 0,
-            "the old vectors are still there"
+        assert_eq!(
+            old_rows(dir, "dup").await,
+            0,
+            "the complete space is pruned"
         );
     }
 
