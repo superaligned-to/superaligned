@@ -4,13 +4,14 @@
 //! `MEMORY_TEST_PG_VECTOR_MODE=native|portable` makes CI assert which image
 //! it ran against.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use memory_store::port::StateStore;
+use memory_store::port::{StateStore, StoreError};
 use memory_store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
 use memory_store::postgres_vectors::{VectorMode, ensure_vector_schema};
-use memory_store::vectors::AnyVectorStore;
+use memory_store::vectors::{AnyVectorStore, SpaceHeader, VectorRow};
 use memory_tests::conformance::{self, ok};
 use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
@@ -138,6 +139,85 @@ async fn a_portable_table_stays_portable_when_pgvector_appears() {
     let vecs = ok(ensure_vector_schema(&store).await, "ensure");
     assert_eq!(vecs.mode(), VectorMode::Portable);
     conformance::vectors_upsert_search_and_forget_by_space(&AnyVectorStore::Postgres(vecs)).await;
+    let _ = store.close().await;
+    let _ = a
+        .execute(&format!("drop schema if exists {s} cascade"), &[])
+        .await;
+}
+
+fn header(id: &str) -> SpaceHeader {
+    SpaceHeader {
+        id: id.to_owned(),
+        model: "m".to_owned(),
+        dimensions: 2,
+        revision: None,
+    }
+}
+
+fn vector(ns: &str, hash: &str) -> VectorRow {
+    VectorRow {
+        namespace: ns.to_owned(),
+        space_id: "m@2".to_owned(),
+        hash: hash.to_owned(),
+        memory_id: hash.to_owned(),
+        v: vec![1.0, 0.0],
+    }
+}
+
+#[tokio::test]
+async fn the_vector_revision_row_is_locked_only_for_the_commit() {
+    let Some(url) = database_url() else {
+        eprintln!("note: PostgreSQL vector lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        return;
+    };
+    let s = schema();
+    let store = open(&url, &s).await;
+    let vecs = Arc::new(AnyVectorStore::Postgres(ok(
+        ensure_vector_schema(&store).await,
+        "ensure",
+    )));
+    let a = admin(&url).await;
+    let rev = || async {
+        a.query_one(
+            &format!("select revision from {s}.vector_schema_version"),
+            &[],
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+        .get::<_, i64>(0)
+    };
+    let r0 = rev().await;
+    let probe = admin(&url).await;
+    let lock_sql = format!("select revision from {s}.vector_schema_version for update nowait");
+    let free = ok(
+        store
+            .state()
+            .with_lock_result("vectors-test", || {
+                let vecs = Arc::clone(&vecs);
+                async move {
+                    vecs.upsert(&header("m@2"), vec![vector("a", "h1")]).await?;
+                    vecs.upsert(&header("m@2"), vec![vector("b", "h2")]).await?;
+                    Ok(probe.query(&lock_sql, &[]).await.is_ok())
+                }
+            })
+            .await,
+        "commit",
+    );
+    assert!(free, "the revision row must not be held before the commit");
+    assert_eq!(rev().await, r0 + 1, "one bump per committing transaction");
+
+    let rolled = store
+        .state()
+        .with_lock_result("vectors-test", || {
+            let vecs = Arc::clone(&vecs);
+            async move {
+                vecs.upsert(&header("m@2"), vec![vector("c", "h3")]).await?;
+                Err::<(), _>(StoreError::message("rolled back"))
+            }
+        })
+        .await;
+    assert!(rolled.is_err());
+    assert_eq!(rev().await, r0 + 1, "a rollback leaves the revision alone");
     let _ = store.close().await;
     let _ = a
         .execute(&format!("drop schema if exists {s} cascade"), &[])

@@ -46,6 +46,10 @@ type Loaded = Arc<Vec<Entry>>;
 type Spaces = HashMap<(String, String), Loaded>;
 type Cache = (Option<i64>, Spaces);
 
+pub(crate) async fn bump_revision(c: &tokio_postgres::Client) -> Result<i64, StoreError> {
+    Ok(c.query_one(BUMP, &[]).await.map_err(store_error)?.get(0))
+}
+
 fn advance(cache: &Mutex<Cache>, new: i64, ops: &[VectorOp]) {
     let mut c = cache.lock().unwrap_or_else(|p| p.into_inner());
     if c.0 != Some(new - 1) {
@@ -266,8 +270,14 @@ impl PgVectors {
                 let c = b.active_client()?;
                 c.execute(
                     "insert into vector_spaces(space_id, model, dimensions, revision) values ($1, $2, $3, $4) \
-                     on conflict (space_id) do update set model = excluded.model, \
-                     dimensions = excluded.dimensions, revision = excluded.revision",
+                     on conflict (space_id) do nothing",
+                    &[&space.id, &space.model, &dims, &space.revision],
+                )
+                .await
+                .map_err(store_error)?;
+                c.execute(
+                    "update vector_spaces set model = $2, dimensions = $3, revision = $4 \
+                     where space_id = $1 and (model, dimensions, revision) is distinct from ($2, $3, $4)",
                     &[&space.id, &space.model, &dims, &space.revision],
                 )
                 .await
@@ -278,10 +288,9 @@ impl PgVectors {
                         .await
                         .map_err(store_error)?;
                 }
-                let new: i64 = c.query_one(BUMP, &[]).await.map_err(store_error)?.get(0);
                 b.mark_dirty(false);
-                b.push_vector_op(VectorOp::Upsert(rows.clone()));
-                b.after_commit(move || advance(&cache, new, &[VectorOp::Upsert(rows)]));
+                b.push_vector_op(VectorOp::Upsert(rows));
+                b.bump_vectors_at_commit(move |new, ops| advance(&cache, new, &ops));
                 Ok(())
             })
             .await
@@ -405,14 +414,12 @@ impl PgVectors {
                     .await
                     .map_err(store_error)?;
                 if n > 0 {
-                    let new: i64 = c.query_one(BUMP, &[]).await.map_err(store_error)?.get(0);
                     b.mark_dirty(false);
-                    let op = VectorOp::Forget {
+                    b.push_vector_op(VectorOp::Forget {
                         namespace: ns.clone(),
                         memory_id: id.clone(),
-                    };
-                    b.push_vector_op(op.clone());
-                    b.after_commit(move || advance(&cache, new, &[op]));
+                    });
+                    b.bump_vectors_at_commit(move |new, ops| advance(&cache, new, &ops));
                 }
                 Ok(())
             })

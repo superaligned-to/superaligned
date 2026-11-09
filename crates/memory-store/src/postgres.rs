@@ -447,10 +447,12 @@ struct ActiveTx {
     dirty: bool,
     projection: bool,
     rollback: bool,
-    committed: Vec<Box<dyn FnOnce() + Send>>,
     vector_ops: Vec<crate::vectors::VectorOp>,
+    vector_commit: Option<VectorCommit>,
     changed: Vec<String>,
 }
+
+type VectorCommit = Box<dyn FnOnce(i64, Vec<crate::vectors::VectorOp>) + Send>;
 
 tokio::task_local! {
     static ACTIVE_TX: RefCell<Option<ActiveTx>>;
@@ -659,6 +661,17 @@ impl Backend {
         });
     }
 
+    pub(crate) fn bump_vectors_at_commit(
+        &self,
+        f: impl FnOnce(i64, Vec<crate::vectors::VectorOp>) + Send + 'static,
+    ) {
+        let _ = ACTIVE_TX.try_with(|slot| {
+            if let Some(tx) = slot.borrow_mut().as_mut() {
+                tx.vector_commit.get_or_insert_with(|| Box::new(f));
+            }
+        });
+    }
+
     pub(crate) fn vector_ops(&self) -> Vec<crate::vectors::VectorOp> {
         ACTIVE_TX
             .try_with(|slot| {
@@ -687,14 +700,6 @@ impl Backend {
             if let Some(tx) = slot.borrow_mut().as_mut() {
                 tx.dirty = true;
                 tx.projection |= projection;
-            }
-        });
-    }
-
-    pub(crate) fn after_commit(&self, f: impl FnOnce() + Send + 'static) {
-        let _ = ACTIVE_TX.try_with(|slot| {
-            if let Some(tx) = slot.borrow_mut().as_mut() {
-                tx.committed.push(Box::new(f));
             }
         });
     }
@@ -752,23 +757,25 @@ impl Backend {
             dirty: false,
             projection: false,
             rollback: false,
-            committed: Vec::new(),
             vector_ops: Vec::new(),
+            vector_commit: None,
             changed: Vec::new(),
         }));
-        let (value, (dirty, projection, rollback, committed, changed)) = ACTIVE_TX
+        let (value, (dirty, projection, rollback, changed, vector_commit)) = ACTIVE_TX
             .scope(slot, async {
                 let value = work().await;
                 let flags = ACTIVE_TX.with(|slot| {
                     slot.borrow_mut().as_mut().map_or(
-                        (false, false, false, Vec::new(), Vec::new()),
+                        (false, false, false, Vec::new(), None),
                         |tx| {
                             (
                                 tx.dirty,
                                 tx.projection,
                                 tx.rollback,
-                                std::mem::take(&mut tx.committed),
                                 std::mem::take(&mut tx.changed),
+                                tx.vector_commit
+                                    .take()
+                                    .map(|f| (f, std::mem::take(&mut tx.vector_ops))),
                             )
                         },
                     )
@@ -792,12 +799,19 @@ impl Backend {
                     .await
                     .map_err(store_error)?;
             }
+            let vectors = match vector_commit {
+                Some((f, ops)) => {
+                    let rev = crate::postgres_vectors::bump_revision(&client).await?;
+                    Some((f, rev, ops))
+                }
+                None => None,
+            };
             client.execute(COMMIT, &[]).await.map_err(store_error)?;
+            if let Some((f, rev, ops)) = vectors {
+                f(rev, ops);
+            }
             if let Some(rev) = moved {
                 self.changes.record(rev, changed);
-            }
-            for f in committed {
-                f();
             }
         }
         // A clean COMMIT *or* ROLLBACK leaves the session reusable; a dropped
