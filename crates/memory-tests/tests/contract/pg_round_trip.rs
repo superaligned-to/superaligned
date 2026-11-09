@@ -1001,6 +1001,7 @@ async fn the_redis_cache_round_trips_with_ttl_and_bounds() {
     let cache = open_redis_cache(RedisCacheOptions {
         url: Some(url.clone()),
         prefix: prefix.clone(),
+        timeout_ms: Some(1000),
         ..Default::default()
     })
     .await;
@@ -1020,6 +1021,7 @@ async fn the_redis_cache_round_trips_with_ttl_and_bounds() {
         url: Some(url.clone()),
         prefix: prefix.clone(),
         ttl_ms: Some(50),
+        timeout_ms: Some(1000),
         ..Default::default()
     })
     .await;
@@ -1034,6 +1036,7 @@ async fn the_redis_cache_round_trips_with_ttl_and_bounds() {
         url: Some(url.clone()),
         prefix: prefix.clone(),
         max_value_bytes: Some(8),
+        timeout_ms: Some(1000),
         ..Default::default()
     })
     .await;
@@ -1050,6 +1053,7 @@ async fn the_redis_cache_round_trips_with_ttl_and_bounds() {
     let other_prefix = open_redis_cache(RedisCacheOptions {
         url: Some(url.clone()),
         prefix: format!("memory-test:other:{}:", unique_suffix()),
+        timeout_ms: Some(1000),
         ..Default::default()
     })
     .await;
