@@ -79,7 +79,8 @@ mod tests {
         let home = temp_dir("memory-doctor-profiles-none-");
         let raw = JsonValue::from_json_str(r#"{"namespaces":[{"name":"work"}]}"#)
             .unwrap_or_else(|e| panic!("{e}"));
-        let cfg = parse_config(&raw, &Env::new(), "/fixture-home").unwrap_or_else(|e| panic!("{e}"));
+        let cfg =
+            parse_config(&raw, &Env::new(), "/fixture-home").unwrap_or_else(|e| panic!("{e}"));
 
         assert_eq!(run(&cfg, home.path()), (false, Vec::new(), Vec::new()));
     }
@@ -88,7 +89,11 @@ mod tests {
     fn a_resolvable_profile_is_listed_without_a_warning() {
         let home = temp_dir("memory-doctor-profiles-ok-");
 
-        write(home.path(), "acme", "id = \"acme\"\n[[entity_types]]\nprefix = \"queue\"\ndesc = \"A queue\"");
+        write(
+            home.path(),
+            "acme",
+            "id = \"acme\"\n[[entity_types]]\nprefix = \"queue\"\ndesc = \"A queue\"",
+        );
 
         let (failed, out, err) = run(&cfg_with("\"acme\""), home.path());
 
@@ -103,7 +108,9 @@ mod tests {
         let mut text = String::from("id = \"big\"\n");
 
         for i in 0..=TYPES_WARN_ABOVE {
-            text.push_str(&format!("[[entity_types]]\nprefix = \"t{i}\"\ndesc = \"d\"\n"));
+            text.push_str(&format!(
+                "[[entity_types]]\nprefix = \"t{i}\"\ndesc = \"d\"\n"
+            ));
         }
 
         write(home.path(), "big", &text);
@@ -121,7 +128,9 @@ mod tests {
         let mut text = String::from("id = \"ten\"\n");
 
         for i in 0..TYPES_WARN_ABOVE {
-            text.push_str(&format!("[[entity_types]]\nprefix = \"t{i}\"\ndesc = \"d\"\n"));
+            text.push_str(&format!(
+                "[[entity_types]]\nprefix = \"t{i}\"\ndesc = \"d\"\n"
+            ));
         }
 
         write(home.path(), "ten", &text);

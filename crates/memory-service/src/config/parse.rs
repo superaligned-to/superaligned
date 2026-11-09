@@ -729,10 +729,8 @@ impl Config {
                 self.namespaces
                     .iter()
                     .map(|policy| {
-                        let mut entries = vec![(
-                            "name".to_owned(),
-                            JsonValue::String(policy.name.clone()),
-                        )];
+                        let mut entries =
+                            vec![("name".to_owned(), JsonValue::String(policy.name.clone()))];
 
                         if !policy.profiles.is_empty() {
                             entries.push(("profiles".to_owned(), string_array(&policy.profiles)));

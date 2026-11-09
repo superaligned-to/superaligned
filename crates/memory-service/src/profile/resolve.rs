@@ -17,7 +17,9 @@ pub fn resolve(
 
     for id in ids {
         if !seen.insert(id.as_str()) {
-            return Err(ProfileError::message(format!("profile '{id}' is listed twice")));
+            return Err(ProfileError::message(format!(
+                "profile '{id}' is listed twice"
+            )));
         }
 
         profiles.push(load(id, presets, user_dir)?);
@@ -90,7 +92,9 @@ fn merge(profiles: &[Profile], reserved: &Reserved<'_>) -> Result<Vocabulary, Pr
 
         for t in &p.entity_types {
             clash(&at, "entity prefix", &t.prefix, reserved.prefixes)?;
-            upsert(&mut vocab.entity_types, t.clone(), |x: &EntityType| &x.prefix);
+            upsert(&mut vocab.entity_types, t.clone(), |x: &EntityType| {
+                &x.prefix
+            });
         }
 
         for c in &p.categories {
@@ -223,8 +227,14 @@ weight = 0.5
 
     fn presets() -> Vec<Preset> {
         vec![
-            Preset { id: "coding", text: CODING },
-            Preset { id: "product", text: PRODUCT },
+            Preset {
+                id: "coding",
+                text: CODING,
+            },
+            Preset {
+                id: "product",
+                text: PRODUCT,
+            },
         ]
     }
 
@@ -245,7 +255,10 @@ weight = 0.5
 
     #[test]
     fn no_profiles_resolve_to_an_empty_vocabulary() {
-        assert_eq!(run(&[]).unwrap_or_else(|e| panic!("{e}")), Vocabulary::default());
+        assert_eq!(
+            run(&[]).unwrap_or_else(|e| panic!("{e}")),
+            Vocabulary::default()
+        );
     }
 
     #[test]
@@ -266,13 +279,19 @@ weight = 0.5
         let prefixes: Vec<&str> = v.entity_types.iter().map(|t| t.prefix.as_str()).collect();
 
         assert_eq!(prefixes, ["module", "ticket", "goal"]);
-        assert_eq!(v.instructions.extract.as_deref(), Some("coding extract\nproduct extract"));
+        assert_eq!(
+            v.instructions.extract.as_deref(),
+            Some("coding extract\nproduct extract")
+        );
         assert_eq!(v.instructions.judge.as_deref(), Some("coding judge"));
         assert_eq!(v.instructions.rerank.as_deref(), Some("product rerank"));
 
         let r = run(&["product", "coding"]).unwrap_or_else(|e| panic!("{e}"));
 
-        assert_eq!(r.instructions.extract.as_deref(), Some("product extract\ncoding extract"));
+        assert_eq!(
+            r.instructions.extract.as_deref(),
+            Some("product extract\ncoding extract")
+        );
     }
 
     #[test]
@@ -280,8 +299,17 @@ weight = 0.5
         let v = run(&["coding", "product"]).unwrap_or_else(|e| panic!("{e}"));
         let ticket = v.entity_types.iter().find(|t| t.prefix == "ticket");
 
-        assert_eq!(ticket.map(|t| t.desc.as_str()), Some("A work item, product flavour"));
-        assert_eq!(v.entity_types.iter().filter(|t| t.prefix == "ticket").count(), 1);
+        assert_eq!(
+            ticket.map(|t| t.desc.as_str()),
+            Some("A work item, product flavour")
+        );
+        assert_eq!(
+            v.entity_types
+                .iter()
+                .filter(|t| t.prefix == "ticket")
+                .count(),
+            1
+        );
 
         let r = run(&["product", "coding"]).unwrap_or_else(|e| panic!("{e}"));
         let ticket = r.entity_types.iter().find(|t| t.prefix == "ticket");
@@ -307,11 +335,15 @@ weight = 0.5
             "profile 'x': entity prefix 'person' is built in and cannot be redefined"
         );
         assert_eq!(
-            err(with("[[categories]]\nname = \"fact\"\ndesc = \"d\"\nbase_importance = 0.5")),
+            err(with(
+                "[[categories]]\nname = \"fact\"\ndesc = \"d\"\nbase_importance = 0.5"
+            )),
             "profile 'x': category 'fact' is built in and cannot be redefined"
         );
         assert_eq!(
-            err(with("[[edge_types]]\nname = \"supersedes\"\ndesc = \"d\"\nfrom = [\"person\"]\nto = [\"person\"]\nweight = 0.5")),
+            err(with(
+                "[[edge_types]]\nname = \"supersedes\"\ndesc = \"d\"\nfrom = [\"person\"]\nto = [\"person\"]\nweight = 0.5"
+            )),
             "profile 'x': edge type 'supersedes' is built in and cannot be redefined"
         );
     }
@@ -319,7 +351,12 @@ weight = 0.5
     #[test]
     fn an_edge_endpoint_that_nothing_defines_is_an_error() {
         let text = "id = \"x\"\n[[edge_types]]\nname = \"e\"\ndesc = \"d\"\nfrom = [\"person\"]\nto = [\"ghost\"]\nweight = 0.5";
-        let res = resolve(&ids(&["x"]), &DEFAULT_RESERVED, &[Preset { id: "x", text }], None);
+        let res = resolve(
+            &ids(&["x"]),
+            &DEFAULT_RESERVED,
+            &[Preset { id: "x", text }],
+            None,
+        );
 
         assert_eq!(
             err(res),
@@ -334,14 +371,28 @@ weight = 0.5
 
         ps.push(Preset { id: "x", text });
 
-        assert!(err(resolve(&ids(&["product", "x"]), &DEFAULT_RESERVED, &ps, None)).is_empty());
+        assert!(
+            err(resolve(
+                &ids(&["product", "x"]),
+                &DEFAULT_RESERVED,
+                &ps,
+                None
+            ))
+            .is_empty()
+        );
         assert!(err(resolve(&ids(&["x"]), &DEFAULT_RESERVED, &ps, None)).contains("'goal'"));
     }
 
     #[test]
     fn an_unknown_duplicate_or_malformed_id_is_an_error() {
-        assert_eq!(err(run(&["nope"])), "unknown profile 'nope': no preset with that id");
-        assert_eq!(err(run(&["coding", "coding"])), "profile 'coding' is listed twice");
+        assert_eq!(
+            err(run(&["nope"])),
+            "unknown profile 'nope': no preset with that id"
+        );
+        assert_eq!(
+            err(run(&["coding", "coding"])),
+            "profile 'coding' is listed twice"
+        );
         assert!(err(run(&["../etc/passwd"])).contains("must use lowercase letters"));
         assert!(err(run(&["Coding"])).contains("must use lowercase letters"));
     }
@@ -375,7 +426,12 @@ weight = 0.5
         std::fs::write(dir.path().join("coding.toml"), "id = \"coding\"")
             .unwrap_or_else(|e| panic!("{e}"));
 
-        let res = resolve(&ids(&["coding"]), &DEFAULT_RESERVED, &presets(), Some(dir.path()));
+        let res = resolve(
+            &ids(&["coding"]),
+            &DEFAULT_RESERVED,
+            &presets(),
+            Some(dir.path()),
+        );
 
         assert!(err(res).contains("reuses the id of a preset"));
     }
@@ -384,7 +440,8 @@ weight = 0.5
     fn a_user_file_whose_id_disagrees_with_its_name_is_an_error() {
         let dir = temp_dir("memory-profile-mismatch-");
 
-        std::fs::write(dir.path().join("acme.toml"), "id = \"other\"").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(dir.path().join("acme.toml"), "id = \"other\"")
+            .unwrap_or_else(|e| panic!("{e}"));
 
         let res = resolve(&ids(&["acme"]), &DEFAULT_RESERVED, &[], Some(dir.path()));
         let msg = err(res);
@@ -425,6 +482,14 @@ weight = 0.5
         let missing = dir.path().join("none");
 
         assert!(err(resolve(&[], &DEFAULT_RESERVED, &[], Some(&missing))).is_empty());
-        assert!(err(resolve(&ids(&["x"]), &DEFAULT_RESERVED, &[], Some(&missing))).contains("unknown profile 'x'"));
+        assert!(
+            err(resolve(
+                &ids(&["x"]),
+                &DEFAULT_RESERVED,
+                &[],
+                Some(&missing)
+            ))
+            .contains("unknown profile 'x'")
+        );
     }
 }

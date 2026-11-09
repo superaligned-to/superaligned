@@ -9,6 +9,7 @@ use super::{
 };
 
 type Entries = [(String, JsonValue)];
+type ItemParser<T> = fn(&Entries, &str) -> Result<(String, T), ProfileError>;
 
 pub fn parse_profile(text: &str, expect_id: Option<&str>) -> Result<Profile, ProfileError> {
     let root = toml_json::parse(text)
@@ -17,20 +18,32 @@ pub fn parse_profile(text: &str, expect_id: Option<&str>) -> Result<Profile, Pro
 
     only_keys(
         top,
-        &["id", "instructions", "entity_types", "categories", "edge_types"],
+        &[
+            "id",
+            "instructions",
+            "entity_types",
+            "categories",
+            "edge_types",
+        ],
         "<root>",
     )?;
 
     let id = req_text(top, "id", "id", 64)?;
 
     if !valid_id(&id) {
-        return fail("id", format!("'{id}' must use lowercase letters, digits, '.', '_' and '-'"));
+        return fail(
+            "id",
+            format!("'{id}' must use lowercase letters, digits, '.', '_' and '-'"),
+        );
     }
 
     if let Some(want) = expect_id
         && want != id
     {
-        return fail("id", format!("'{id}' does not match the profile name '{want}'"));
+        return fail(
+            "id",
+            format!("'{id}' does not match the profile name '{want}'"),
+        );
     }
 
     Ok(Profile {
@@ -58,11 +71,7 @@ fn instructions(top: &Entries) -> Result<Instructions, ProfileError> {
     })
 }
 
-fn list<T>(
-    top: &Entries,
-    key: &str,
-    item: fn(&Entries, &str) -> Result<(String, T), ProfileError>,
-) -> Result<Vec<T>, ProfileError> {
+fn list<T>(top: &Entries, key: &str, item: ItemParser<T>) -> Result<Vec<T>, ProfileError> {
     let Some(val) = get(top, key) else {
         return Ok(Vec::new());
     };
@@ -97,7 +106,10 @@ fn entity_type(ent: &Entries, path: &str) -> Result<(String, EntityType), Profil
     if let Some(c) = &color
         && !valid_color(c)
     {
-        return fail(&format!("{path}.color"), format!("'{c}' must look like #rrggbb"));
+        return fail(
+            &format!("{path}.color"),
+            format!("'{c}' must look like #rrggbb"),
+        );
     }
 
     let val = EntityType {
@@ -161,7 +173,12 @@ fn prefixes(ent: &Entries, key: &str, path: &str) -> Result<Vec<String>, Profile
     for (i, it) in items.iter().enumerate() {
         match it.as_str() {
             Some(p) if valid_name(p) => out.push(p.to_owned()),
-            _ => return fail(&format!("{here}.{i}"), "must be an entity prefix such as module"),
+            _ => {
+                return fail(
+                    &format!("{here}.{i}"),
+                    "must be an entity prefix such as module",
+                );
+            }
         }
     }
 
@@ -177,7 +194,9 @@ fn name_of(ent: &Entries, key: &str, path: &str) -> Result<String, ProfileError>
 
     fail(
         &format!("{path}.{key}"),
-        format!("'{val}' must start with a lowercase letter and use lowercase letters, digits and '_'"),
+        format!(
+            "'{val}' must start with a lowercase letter and use lowercase letters, digits and '_'"
+        ),
     )
 }
 
@@ -314,9 +333,15 @@ timeless = true
         let p = parse_profile(FULL, Some("coding")).unwrap_or_else(|e| panic!("{e}"));
 
         assert_eq!(p.id, "coding");
-        assert_eq!(p.instructions.extract.as_deref(), Some("Record the reason."));
+        assert_eq!(
+            p.instructions.extract.as_deref(),
+            Some("Record the reason.")
+        );
         assert_eq!(p.instructions.judge.as_deref(), Some("Keep decisions."));
-        assert_eq!(p.instructions.rerank.as_deref(), Some("Conventions matter."));
+        assert_eq!(
+            p.instructions.rerank.as_deref(),
+            Some("Conventions matter.")
+        );
         assert_eq!(p.entity_types.len(), 1);
         assert_eq!(p.entity_types[0].color.as_deref(), Some("#aabbcc"));
         assert!(!p.entity_types[0].actor);
@@ -348,9 +373,14 @@ timeless = true
         assert!(err_of("id = \"Bad Id\"").contains("lowercase letters"));
         assert!(err_of("id = \"../x\"").contains("lowercase letters"));
 
-        let e = parse_profile("id = \"a\"", Some("b")).err().map(|e| e.text().to_owned());
+        let e = parse_profile("id = \"a\"", Some("b"))
+            .err()
+            .map(|e| e.text().to_owned());
 
-        assert_eq!(e.as_deref(), Some("id: 'a' does not match the profile name 'b'"));
+        assert_eq!(
+            e.as_deref(),
+            Some("id: 'a' does not match the profile name 'b'")
+        );
     }
 
     #[test]
@@ -364,7 +394,9 @@ timeless = true
             "entity_types.0: unknown key 'nope'"
         );
         assert_eq!(
-            err_of("id = \"a\"\n[[categories]]\nname = \"m\"\ndesc = \"d\"\nbase_importance = 0.5\nnope = 1"),
+            err_of(
+                "id = \"a\"\n[[categories]]\nname = \"m\"\ndesc = \"d\"\nbase_importance = 0.5\nnope = 1"
+            ),
             "categories.0: unknown key 'nope'"
         );
         assert_eq!(
@@ -378,13 +410,19 @@ timeless = true
     #[test]
     fn instruction_fragments_respect_their_length_caps() {
         let over = |key: &str, n: usize| {
-            err_of(&format!("id = \"a\"\n[instructions]\n{key} = \"{}\"", "x".repeat(n)))
+            err_of(&format!(
+                "id = \"a\"\n[instructions]\n{key} = \"{}\"",
+                "x".repeat(n)
+            ))
         };
 
         assert!(over("extract", EXTRACT_MAX).is_empty());
         assert_eq!(
             over("extract", EXTRACT_MAX + 1),
-            format!("instructions.extract: is {} characters, the limit is {EXTRACT_MAX}", EXTRACT_MAX + 1)
+            format!(
+                "instructions.extract: is {} characters, the limit is {EXTRACT_MAX}",
+                EXTRACT_MAX + 1
+            )
         );
         assert!(over("judge", JUDGE_MAX + 1).contains("the limit is 600"));
         assert!(over("rerank", RERANK_MAX + 1).contains("the limit is 400"));
@@ -404,32 +442,53 @@ timeless = true
 
         assert_eq!(one("desc = \"d\""), "entity_types.0.prefix: Required");
         assert_eq!(one("prefix = \"m\""), "entity_types.0.desc: Required");
-        assert!(one("prefix = \"Mod\"\ndesc = \"d\"").contains("must start with a lowercase letter"));
+        assert!(
+            one("prefix = \"Mod\"\ndesc = \"d\"").contains("must start with a lowercase letter")
+        );
         assert!(one("prefix = \"m\"\ndesc = \"d\"\ncolor = \"red\"").contains("#rrggbb"));
         assert_eq!(
             one("prefix = \"m\"\ndesc = \"d\"\nactor = \"yes\""),
             "entity_types.0.actor: must be true or false"
         );
         assert_eq!(
-            err_of("id = \"a\"\n[[entity_types]]\nprefix = \"m\"\ndesc = \"d\"\n[[entity_types]]\nprefix = \"m\"\ndesc = \"e\""),
+            err_of(
+                "id = \"a\"\n[[entity_types]]\nprefix = \"m\"\ndesc = \"d\"\n[[entity_types]]\nprefix = \"m\"\ndesc = \"e\""
+            ),
             "entity_types.1: 'm' is defined twice"
         );
     }
 
     #[test]
     fn categories_need_a_base_importance_from_zero_to_one() {
-        let one = |body: &str| err_of(&format!("id = \"a\"\n[[categories]]\nname = \"c\"\ndesc = \"d\"\n{body}"));
+        let one = |body: &str| {
+            err_of(&format!(
+                "id = \"a\"\n[[categories]]\nname = \"c\"\ndesc = \"d\"\n{body}"
+            ))
+        };
 
-        assert_eq!(one(""), "categories.0.base_importance: Required, as a number from 0 to 1");
-        assert_eq!(one("base_importance = 1.5"), "categories.0.base_importance: must be a number from 0 to 1");
-        assert_eq!(one("base_importance = -0.1"), "categories.0.base_importance: must be a number from 0 to 1");
+        assert_eq!(
+            one(""),
+            "categories.0.base_importance: Required, as a number from 0 to 1"
+        );
+        assert_eq!(
+            one("base_importance = 1.5"),
+            "categories.0.base_importance: must be a number from 0 to 1"
+        );
+        assert_eq!(
+            one("base_importance = -0.1"),
+            "categories.0.base_importance: must be a number from 0 to 1"
+        );
         assert!(one("base_importance = 0").is_empty());
         assert!(one("base_importance = 1").is_empty());
     }
 
     #[test]
     fn edge_types_need_endpoints_and_a_weight() {
-        let one = |body: &str| err_of(&format!("id = \"a\"\n[[edge_types]]\nname = \"e\"\ndesc = \"d\"\n{body}"));
+        let one = |body: &str| {
+            err_of(&format!(
+                "id = \"a\"\n[[edge_types]]\nname = \"e\"\ndesc = \"d\"\n{body}"
+            ))
+        };
         let ok = "from = [\"a\"]\nto = [\"b\"]\nweight = 0.5";
 
         assert!(one(ok).is_empty());
