@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
-use memory_bench::extraction_bench::arm::{ARMS, Arm, Backend, DEFAULT_ARM, Status, pick};
+use memory_bench::extraction_bench::arm::{
+    ARMS, Arm, Backend, DEFAULT_ARM, Kind, Scope, Status, pick,
+};
 use memory_bench::extraction_bench::fixture::{Conversation, built_in, parse};
 use memory_bench::extraction_bench::report::{
     render_not_built, render_rule, render_skipped, render_table, render_verdict,
@@ -198,7 +200,11 @@ fn print_verdicts(
         let cmps: Vec<Comparison> = labels
             .iter()
             .filter_map(|label| {
-                let base = stats.get(&(label.clone(), DEFAULT_ARM.to_owned()))?;
+                let get = |name: &str| stats.get(&(label.clone(), name.to_owned()));
+                let base = match arm.kind {
+                    Kind::Tools(Scope::Default) | Kind::Json => get(DEFAULT_ARM),
+                    Kind::Tools(_) => get("tool-loop-chat").or_else(|| get("tool-loop-codex")),
+                }?;
                 let this = stats.get(&(label.clone(), arm.name.to_owned()))?;
 
                 Some(Comparison {

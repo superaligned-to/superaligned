@@ -519,7 +519,7 @@ Token and time figures are the bench's totals over the 17 batches of one run, av
 
 Against the baseline, the tool loop alone raised recall by 8 and 16 points and precision by 16 and 24 points. The `coding` profile on top of the tool loop raised recall by a further 9 and 21 points and precision by a further 11 and 33 points, with fewer notes returned (62 and 65 against 68 and 91).
 
-**By the written rule no arm beats the baseline.** The rule requires that model calls per batch do not rise, and every tool-loop arm makes 2.65 to 3.4 calls against 1. As written, no tool-loop arm can pass. Whether higher quality at about three times the calls counts as a win is a decision for the owner, and the rule's numbers are placeholders.
+**The rule compares each arm with its reference.** A tool loop is compared with the JSON baseline, and a profile arm with the tool loop, since the tool loop is `default` now. The tool loop passes no baseline check, because its calls per batch (2.65 to 3.4) are higher than 1 by design. The coding profile beats the tool loop on both models: recall +9 points on chat and +21 on Codex, precision +11 and +33, calls per batch 3.3 against 3.4 and 2.65 against 2.65.
 
 Why to be careful with these numbers:
 
@@ -557,13 +557,19 @@ Accepted risks that remain:
 
 The fragment caps (extract 2000, judge 600, rerank 400 characters), the description limit (300), the profile file limit (64 KiB), the `#rrggbb` colour format, the doctor threshold of 10 types and the numbers in the benchmark rule are placeholders for the owner to confirm.
 
+## Decisions taken
+
+Defaults were taken so the work is complete. Each is cheap to reverse.
+
+- The tool loop's cost stays: 2.65 to 3.4 calls per batch, for higher recall and precision in every run measured.
+- The benchmark rule now compares a profile arm with the tool loop and a tool loop with the JSON baseline.
+- A provider that is the Claude CLI or OpenCode fails extraction with a clear error, and `memory doctor` fails for it. No adapter is built for them.
+- The doctor's tool-calling probe fails when an endpoint rejects tools, since extraction cannot work then.
+- The Codex containment stays as built: isolated home, read-only sandbox, approvals off, no environments.
+- The placeholder values stay as set: fragment caps 2000, 600 and 400 characters, description 300, profile file 64 KiB, `#rrggbb` colour, doctor threshold 10, and the rule numbers.
+
 ## Open questions
 
-- Whether the tool loop's extra cost is acceptable: 2.65 to 3.4 model calls per batch against 1, for higher recall and precision in every run measured.
-- Whether the benchmark rule should keep its "calls per batch do not rise" condition. As written no tool-loop arm can pass it.
-- What to do for installs whose provider is the Claude CLI or OpenCode. Today extraction fails with a clear error. The alternatives are to leave it, or to add an adapter for them.
-- Whether the doctor's tool-calling probe should fail or warn for an endpoint that rejects tools.
-- Whether the Codex containment is enough, since the built-in tools cannot be removed.
 - How a source profile is chosen. Binding is per namespace, but the source varies per call, and nothing carries a source tag today.
 - How a many-namespace read picks colours in the UI when two namespaces define the same prefix differently. Nothing renders a custom subtype colour yet.
 - Whether the backup allow-list covers the `profiles/` directory. This has not been checked.

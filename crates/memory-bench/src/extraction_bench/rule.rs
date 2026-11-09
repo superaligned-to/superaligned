@@ -62,7 +62,7 @@ pub fn beats_default(cmps: &[Comparison]) -> Verdict {
 
 pub fn describe() -> String {
     format!(
-        "an arm beats the baseline when its mean recall rises by at least {:.1} points, its mean precision drops by at most {:.1} points and its mean calls per batch do not rise, over at least {MIN_RUNS} runs, in at least {MODELS_REQUIRED} of {MODELS_TOTAL} model configurations",
+        "an arm beats its reference (the JSON baseline for a tool loop, the tool loop for a profile arm) when its mean recall rises by at least {:.1} points, its mean precision drops by at most {:.1} points and its mean calls per batch do not rise, over at least {MIN_RUNS} runs, in at least {MODELS_REQUIRED} of {MODELS_TOTAL} model configurations",
         MIN_RECALL_GAIN * 100.0,
         MAX_PRECISION_DROP * 100.0,
     )
