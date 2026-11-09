@@ -1,4 +1,4 @@
-//! The write-path golden lane (END-1099 U9; KTD-9): persist and observe.
+//! The write-path golden lane (END-1099 U9; KTD-9): persist.
 //!
 //! `fixtures/ingest/persist-cases.json` is recorded from the running Node
 //! `persistFacts` by `apps/server/scripts/generate-persist-fixture.mjs` (needs
@@ -13,9 +13,6 @@
 //! - every memory file afterwards, byte for byte — the frontmatter writer and
 //!   the layout are the frozen format (KTD-10).
 //!
-//! The second half drives the whole observe pipeline (buffer → trigger →
-//! extraction → persist → journal) with a scripted client and asserts the
-//! journal's stage sequence and the persisted bytes against the same fixture.
 
 #![recursion_limit = "256"]
 
@@ -28,13 +25,11 @@ use memory_core::write_envelope::{
     ComposeOptions, EnvelopeContext, MemoryWriteInput, compose_memory_envelope,
     sealed_to_memory_write,
 };
-use memory_service::buffer::Role;
 use memory_service::extraction::ExtractedFact;
 use memory_service::llm::{
     CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
     TransportRequest, create_llm_client,
 };
-use memory_service::observe::{ObservePolicy, ObserveRequest, Observer, observe};
 use memory_service::persist::{PersistDeps, PersistJournalRecord, PersistRequest, persist_facts};
 use memory_service::sanitize::parse_never_store;
 use memory_store::filesystem::FS_STORAGE_FACTORY;
@@ -428,146 +423,5 @@ async fn the_recorded_persist_cases_replay() {
         for (path, body) in &expected_files {
             assert_eq!(actual.get(path), Some(body), "{name}: the bytes of {path}");
         }
-    }
-}
-
-/// The observe pipeline over the same script: a quiet turn holds, a
-/// high-signal turn triggers, extraction persists, the journal records every
-/// stage.
-#[tokio::test]
-async fn an_observe_turn_sequence_buffers_extracts_persists_and_journals() {
-    let fixture = fixture();
-    let case = array(&fixture, "cases")
-        .iter()
-        .find(|case| text(case, "name") == "duplicate-and-judge")
-        .unwrap_or_else(|| panic!("the case is recorded"));
-    FS_STORAGE_FACTORY.clear_all_static_caches();
-    let dir = temp_dir("memory-observe-lane-");
-    let storage = FS_STORAGE_FACTORY.create(dir.path());
-    storage
-        .ensure_directories()
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-    seed_storage(&storage, array(case, "seeds")).await;
-    let client = client_for(case);
-    let at = text(&fixture, "at").to_owned();
-    let now = move || at.clone();
-    let mut buffer = memory_service::buffer::TurnBuffer::new({
-        let at = text(&fixture, "at").to_owned();
-        move || memory_core::temporal::parse_instant(&at).unwrap_or(0.0)
-    });
-    let policy = ObservePolicy {
-        buffer: memory_service::buffer::BufferPolicy {
-            buffer_max_turns: 8,
-            buffer_max_minutes: 15.0,
-            extraction_min_chars: 10.0,
-            signal_words: None,
-        },
-        judge_enabled: true,
-        semantic_dedup_threshold: 0.92,
-        model_fast: "stub-fast".to_owned(),
-        ..ObservePolicy::default()
-    };
-    let request = |content: &str, flush: bool| ObserveRequest {
-        namespace: "main".to_owned(),
-        namespaces: vec!["main".to_owned()],
-        session_key: "s1".to_owned(),
-        role: Role::User,
-        content: content.to_owned(),
-        flush,
-        agent: None,
-    };
-
-    let alarms: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
-    {
-        let alarm = |stage: &str, error: &str| {
-            alarms
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push((stage.to_owned(), error.to_owned()));
-        };
-        let mut observer = Observer {
-            storage: &storage,
-            client: &client,
-            buffer: &mut buffer,
-            policy: &policy,
-            data_dir: dir.path(),
-            vectors: None,
-            embeddings: None,
-            now: &now,
-            stage_alarm: Some(&alarm),
-        };
-        // A quiet turn below the floor holds; the second turn carries a high
-        // signal and triggers.
-        let held = observe(&mut observer, &request("hello", false))
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(held, 0);
-        let extracted = observe(
-            &mut observer,
-            &request("I decided we will ship the rewrite first", false),
-        )
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(extracted, 1, "one fact written");
-        // A flush with nothing buffered is an empty line, not an extraction.
-        let flushed = observe(&mut observer, &request("", true))
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(flushed, 0);
-    }
-    assert!(
-        alarms
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .is_empty()
-    );
-
-    // The journal's stage sequence, oldest first.
-    let lines = std::fs::read_to_string(memory_service::ingest_queue::journal_path_for(
-        dir.path(),
-        "main",
-    ))
-    .unwrap_or_else(|error| panic!("{error}"));
-    let stages: Vec<String> = lines
-        .split('\n')
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            let entry = JsonValue::from_json_str(line).unwrap_or_else(|error| panic!("{error}"));
-            let stage = entry
-                .get("stage")
-                .and_then(JsonValue::as_str)
-                .unwrap_or_default();
-            match (stage, entry.get("verdict").and_then(JsonValue::as_str)) {
-                ("buffer", Some(verdict)) => format!("buffer:{verdict}"),
-                _ => stage.to_owned(),
-            }
-        })
-        .collect();
-    assert_eq!(
-        stages,
-        vec![
-            "observed".to_owned(),
-            "buffer:below_min_chars".to_owned(),
-            "observed".to_owned(),
-            "buffer:queued".to_owned(),
-            "extraction".to_owned(),
-            "persist".to_owned(),
-            "persist".to_owned(),
-            "persist".to_owned(),
-            "observed".to_owned(),
-            "buffer:empty".to_owned(),
-        ],
-        "the stage sequence"
-    );
-
-    // The persisted bytes are the recorded ones.
-    let expected_files: BTreeMap<String, String> = array(case, "files")
-        .iter()
-        .map(|file| (text(file, "path").to_owned(), text(file, "body").to_owned()))
-        .collect();
-    let actual = recorded_files(dir.path());
-    for (path, body) in &expected_files {
-        assert_eq!(actual.get(path), Some(body), "the bytes of {path}");
     }
 }

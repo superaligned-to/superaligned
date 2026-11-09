@@ -9,14 +9,11 @@
 //! - every output case: the accepted value (null/absent folding, subject
 //!   vocabulary, attribute flattening, polarity aliases, unknown-key stripping)
 //!   and every refusal with zod's own issue paths and messages;
-//! - the prompt messages for transcript shapes with and without known
-//!   entities;
 //! - the verdict cases and the fail-open sentence shape.
 
 use memory_core::js_json::JsonValue;
-use memory_service::buffer::{Role, Turn};
 use memory_service::extraction::{
-    ExtractionOutput, build_extraction_messages, extraction_instruction, parse_extraction_output,
+    ExtractionOutput, extraction_instruction, parse_extraction_output,
 };
 use memory_service::judge::{JUDGE_SYSTEM, build_judge_messages, parse_verdict};
 
@@ -60,15 +57,6 @@ fn canonical(value: &JsonValue) -> JsonValue {
     }
 }
 
-fn turn_of(value: &JsonValue) -> Turn {
-    Turn {
-        role: Role::parse(text(value, "role")).unwrap_or_else(|| panic!("role")),
-        content: text(value, "content").to_owned(),
-        at: "2026-03-01T00:00:00.000Z".to_owned(),
-        token_id: None,
-    }
-}
-
 #[test]
 fn the_recorded_instruction_is_the_ports() {
     let fixture = fixture();
@@ -108,35 +96,6 @@ fn the_recorded_output_cases_replay() {
                     "{name}"
                 );
             }
-        }
-    }
-}
-
-#[test]
-fn the_recorded_messages_replay() {
-    let fixture = fixture();
-    for case in array(&fixture, "messages") {
-        let name = text(case, "name");
-        let turns: Vec<Turn> = array(case, "turns").iter().map(turn_of).collect();
-        let known: Vec<String> = array(case, "knownEntities")
-            .iter()
-            .map(|entity| entity.as_str().unwrap_or_default().to_owned())
-            .collect();
-        let instruction = field(case, "instruction").as_str();
-        let messages = build_extraction_messages(
-            &turns,
-            &known,
-            instruction.unwrap_or(&extraction_instruction()),
-        );
-        let recorded = array(case, "messages");
-        assert_eq!(messages.len(), recorded.len(), "{name}: message count");
-        for (index, expected) in recorded.iter().enumerate() {
-            assert_eq!(
-                messages[index].role.as_str(),
-                text(expected, "role"),
-                "{name}"
-            );
-            assert_eq!(messages[index].content, text(expected, "content"), "{name}");
         }
     }
 }

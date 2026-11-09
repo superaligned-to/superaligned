@@ -6,6 +6,10 @@ pub fn render_not_built(model: &str, arm: &str) -> String {
     format!("arm {arm} [{model}]: not built yet\n")
 }
 
+pub fn render_skipped(model: &str, arm: &str, why: &str) -> String {
+    format!("arm {arm} [{model}]: skipped, {why}\n")
+}
+
 pub fn render_rule() -> String {
     format!("rule: {}\n", describe())
 }

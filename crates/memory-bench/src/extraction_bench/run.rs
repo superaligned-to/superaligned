@@ -1,16 +1,19 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use memory_service::extraction::{ExtractOptions, extract};
+use memory_service::agent::{Event, Session, ToolReply};
 use memory_service::llm::{
-    CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
+    CompletionResult, LlmClient, LlmError, LlmOptions, SessionRequest, Transport, TransportFuture,
     TransportRequest, create_llm_client,
 };
+use memory_service::profile::Vocabulary;
 
-use super::arm::{Arm, options_for};
+use super::arm::{Arm, Backend, Kind, Status, supports};
 use super::fixture::Conversation;
+use super::json_baseline::extract_json;
 use super::rule::RunStats;
 use super::score::{Totals, score, scored_texts};
+use super::tool_loop::{extract_tools, vocabulary_for};
 
 const QUEUE: usize = 256;
 
@@ -25,6 +28,44 @@ pub struct CallStats {
 struct CountingTransport {
     inner: Arc<dyn Transport>,
     stats: Arc<Mutex<CallStats>>,
+}
+
+struct CountingSession {
+    inner: Box<dyn Session>,
+    stats: Arc<Mutex<CallStats>>,
+}
+
+impl Session for CountingSession {
+    fn send<'a>(&'a mut self, prompt: String) -> TransportFuture<'a, Result<(), LlmError>> {
+        self.inner.send(prompt)
+    }
+
+    fn next<'a>(&'a mut self) -> TransportFuture<'a, Result<Event, LlmError>> {
+        Box::pin(async move {
+            let ev = self.inner.next().await?;
+
+            if let Event::Usage(u) = &ev {
+                let mut s = lock(&self.stats);
+                s.calls += 1;
+                s.input_tokens += u.input_tokens.unwrap_or(0.0);
+                s.output_tokens += u.output_tokens.unwrap_or(0.0);
+            }
+
+            Ok(ev)
+        })
+    }
+
+    fn reply<'a>(
+        &'a mut self,
+        id: &'a str,
+        res: ToolReply,
+    ) -> TransportFuture<'a, Result<(), LlmError>> {
+        self.inner.reply(id, res)
+    }
+
+    fn interrupt<'a>(&'a mut self) -> TransportFuture<'a, ()> {
+        self.inner.interrupt()
+    }
 }
 
 impl Transport for CountingTransport {
@@ -51,21 +92,39 @@ impl Transport for CountingTransport {
             res
         })
     }
+
+    fn session<'a>(
+        &'a self,
+        request: SessionRequest,
+    ) -> TransportFuture<'a, Result<Box<dyn Session>, LlmError>> {
+        Box::pin(async move {
+            let inner = self.inner.session(request).await?;
+
+            Ok(Box::new(CountingSession {
+                inner,
+                stats: Arc::clone(&self.stats),
+            }) as Box<dyn Session>)
+        })
+    }
 }
 
 pub struct Model {
     pub label: String,
+    pub backend: Backend,
     client: LlmClient,
     stats: Arc<Mutex<CallStats>>,
+    timeout_ms: u64,
 }
 
 impl Model {
     pub fn new(
         label: &str,
+        backend: Backend,
         transport: Arc<dyn Transport>,
         fast: String,
         deep: String,
         max_in_flight: usize,
+        timeout_ms: u64,
     ) -> Model {
         let stats = Arc::new(Mutex::new(CallStats::default()));
         let counting = CountingTransport {
@@ -82,8 +141,10 @@ impl Model {
 
         Model {
             label: label.to_owned(),
+            backend,
             client,
             stats,
+            timeout_ms,
         }
     }
 
@@ -105,6 +166,12 @@ pub struct ArmRun {
     pub arm: &'static str,
     pub model: String,
     pub rows: Vec<ConversationRun>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Skip {
+    NotBuilt,
+    Unsupported(String),
 }
 
 impl ArmRun {
@@ -148,15 +215,29 @@ impl ArmRun {
     }
 }
 
-pub async fn run_arm(model: &Model, arm: &Arm, convs: &[Conversation]) -> Option<ArmRun> {
-    let opts = options_for(arm)?;
+pub async fn run_arm(model: &Model, arm: &Arm, convs: &[Conversation]) -> Result<ArmRun, Skip> {
+    if arm.status == Status::NotBuilt {
+        return Err(Skip::NotBuilt);
+    }
+
+    if !supports(arm, model.backend) {
+        return Err(Skip::Unsupported(format!(
+            "model backend {:?} cannot run this arm",
+            model.backend
+        )));
+    }
+
+    let vocab = match arm.kind {
+        Kind::Json => None,
+        Kind::Tools(scope) => Some(vocabulary_for(scope).map_err(Skip::Unsupported)?),
+    };
     let mut rows = Vec::with_capacity(convs.len());
 
     for conv in convs {
-        rows.push(run_conversation(model, &opts, conv).await);
+        rows.push(run_conversation(model, vocab.as_ref(), conv).await);
     }
 
-    Some(ArmRun {
+    Ok(ArmRun {
         arm: arm.name,
         model: model.label.clone(),
         rows,
@@ -165,13 +246,21 @@ pub async fn run_arm(model: &Model, arm: &Arm, convs: &[Conversation]) -> Option
 
 async fn run_conversation(
     model: &Model,
-    opts: &ExtractOptions,
+    vocab: Option<&Vocabulary>,
     conv: &Conversation,
 ) -> ConversationRun {
     model.take_stats();
 
-    let res = extract(&model.client, &conv.turns, opts).await;
-    let stats = model.take_stats();
+    let started = Instant::now();
+    let res = match vocab {
+        None => extract_json(&model.client, &conv.turns).await,
+        Some(v) => extract_tools(&model.client, &conv.turns, v, model.timeout_ms).await,
+    };
+    let mut stats = model.take_stats();
+
+    if vocab.is_some() {
+        stats.latency_ms = started.elapsed().as_secs_f64() * 1000.0;
+    }
 
     match res {
         Ok(out) => ConversationRun {
@@ -195,6 +284,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+
+    use memory_core::js_json::JsonValue;
     use memory_service::llm::CompletionUsage;
 
     use super::*;
@@ -214,36 +306,92 @@ mod tests {
     }
 
     impl Fake {
-        fn reply(&self, user: &str) -> String {
+        fn texts(&self, user: &str) -> Vec<String> {
             let Some(conv) = self
                 .convs
                 .iter()
                 .find(|c| user.contains(c.turns[0].content.as_str()))
             else {
-                return "{\"facts\":[],\"corrections\":[]}".to_owned();
+                return Vec::new();
             };
 
-            let mut facts: Vec<String> = match self.mode {
+            let mut texts: Vec<String> = match self.mode {
                 Mode::Silent => Vec::new(),
-                _ => conv.gold.iter().map(fact_for).collect(),
+                _ => conv.gold.iter().map(words_for).collect(),
             };
 
             if matches!(self.mode, Mode::Noisy) {
-                facts.push(fact_text("the weather was pleasant today"));
+                texts.push("the weather was pleasant today".to_owned());
             }
+
+            texts
+        }
+
+        fn reply(&self, user: &str) -> String {
+            let facts: Vec<String> = self.texts(user).iter().map(|t| fact_text(t)).collect();
 
             format!("{{\"facts\":[{}],\"corrections\":[]}}", facts.join(","))
         }
     }
 
-    fn fact_for(g: &Gold) -> String {
+    fn words_for(g: &Gold) -> String {
         let words: Vec<&str> = g.terms.iter().map(|t| t[0].as_str()).collect();
 
-        fact_text(&words.join(" "))
+        words.join(" ")
     }
 
     fn fact_text(text: &str) -> String {
         format!("{{\"content\":\"{text}\",\"category\":\"fact\",\"confidence\":0.9}}")
+    }
+
+    struct Script {
+        events: VecDeque<Event>,
+        texts: Vec<String>,
+        garbage: bool,
+    }
+
+    impl Session for Script {
+        fn send<'a>(&'a mut self, _prompt: String) -> TransportFuture<'a, Result<(), LlmError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn next<'a>(&'a mut self) -> TransportFuture<'a, Result<Event, LlmError>> {
+            Box::pin(async move {
+                if self.events.is_empty() && !self.texts.is_empty() {
+                    for t in std::mem::take(&mut self.texts) {
+                        let args = JsonValue::from_json_str(&format!(
+                            "{{\"text\":\"{t}\",\"kind\":\"fact\",\"confidence\":0.9}}"
+                        ))
+                        .unwrap_or(JsonValue::Null);
+
+                        self.events.push_back(Event::ToolCall {
+                            id: "c".to_owned(),
+                            name: if self.garbage { "nope" } else { "add_note" }.to_owned(),
+                            args,
+                        });
+                    }
+
+                    self.events.push_back(Event::Usage(CompletionUsage {
+                        input_tokens: Some(100.0),
+                        output_tokens: Some(10.0),
+                    }));
+                }
+
+                Ok(self.events.pop_front().unwrap_or(Event::Done))
+            })
+        }
+
+        fn reply<'a>(
+            &'a mut self,
+            _id: &'a str,
+            _res: ToolReply,
+        ) -> TransportFuture<'a, Result<(), LlmError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn interrupt<'a>(&'a mut self) -> TransportFuture<'a, ()> {
+            Box::pin(async {})
+        }
     }
 
     impl Transport for Fake {
@@ -272,9 +420,69 @@ mod tests {
                 })
             })
         }
+
+        fn session<'a>(
+            &'a self,
+            _request: SessionRequest,
+        ) -> TransportFuture<'a, Result<Box<dyn Session>, LlmError>> {
+            Box::pin(async move {
+                Ok(Box::new(SessionFor {
+                    fake: Fake {
+                        mode: match self.mode {
+                            Mode::Perfect => Mode::Perfect,
+                            Mode::Silent => Mode::Silent,
+                            Mode::Noisy => Mode::Noisy,
+                            Mode::Garbage => Mode::Garbage,
+                        },
+                        convs: self.convs.clone(),
+                    },
+                    inner: None,
+                }) as Box<dyn Session>)
+            })
+        }
     }
 
-    fn model(mode: Mode) -> (Model, Vec<Conversation>) {
+    struct SessionFor {
+        fake: Fake,
+        inner: Option<Script>,
+    }
+
+    impl Session for SessionFor {
+        fn send<'a>(&'a mut self, prompt: String) -> TransportFuture<'a, Result<(), LlmError>> {
+            Box::pin(async move {
+                self.inner = Some(Script {
+                    events: VecDeque::new(),
+                    texts: self.fake.texts(&prompt),
+                    garbage: matches!(self.fake.mode, Mode::Garbage),
+                });
+
+                Ok(())
+            })
+        }
+
+        fn next<'a>(&'a mut self) -> TransportFuture<'a, Result<Event, LlmError>> {
+            Box::pin(async move {
+                match self.inner.as_mut() {
+                    Some(s) => s.next().await,
+                    None => Ok(Event::Done),
+                }
+            })
+        }
+
+        fn reply<'a>(
+            &'a mut self,
+            _id: &'a str,
+            _res: ToolReply,
+        ) -> TransportFuture<'a, Result<(), LlmError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn interrupt<'a>(&'a mut self) -> TransportFuture<'a, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    fn model_on(mode: Mode, backend: Backend) -> (Model, Vec<Conversation>) {
         let convs = built_in().unwrap_or_default();
         let fake = Fake {
             mode,
@@ -284,27 +492,32 @@ mod tests {
         (
             Model::new(
                 "fake",
+                backend,
                 Arc::new(fake),
                 "fast".to_owned(),
                 "deep".to_owned(),
                 2,
+                5_000,
             ),
             convs,
         )
     }
 
+    async fn arm_run(name: &str, mode: Mode, backend: Backend) -> Result<ArmRun, Skip> {
+        let (m, convs) = model_on(mode, backend);
+
+        let Some(arm) = find(name) else {
+            panic!("no arm {name}");
+        };
+
+        run_arm(&m, &arm, &convs).await
+    }
+
     async fn baseline(mode: Mode) -> ArmRun {
-        let (m, convs) = model(mode);
-
-        let Some(arm) = find(DEFAULT_ARM) else {
-            panic!("no baseline arm");
-        };
-
-        let Some(run) = run_arm(&m, &arm, &convs).await else {
-            panic!("the baseline did not run");
-        };
-
-        run
+        match arm_run(DEFAULT_ARM, mode, Backend::Other).await {
+            Ok(run) => run,
+            Err(skip) => panic!("the baseline did not run: {skip:?}"),
+        }
     }
 
     #[tokio::test]
@@ -366,12 +579,54 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_arm_that_is_not_built_does_not_run() {
-        let (m, convs) = model(Mode::Perfect);
+    async fn the_judge_arm_is_not_built_and_does_not_run() {
+        let (m, convs) = model_on(Mode::Perfect, Backend::Chat);
 
-        for arm in ARMS.iter().filter(|a| a.name != DEFAULT_ARM) {
-            assert!(run_arm(&m, arm, &convs).await.is_none(), "{}", arm.name);
+        for arm in ARMS.iter().filter(|a| a.status == Status::NotBuilt) {
+            assert_eq!(run_arm(&m, arm, &convs).await, Err(Skip::NotBuilt));
         }
+    }
+
+    #[tokio::test]
+    async fn a_tool_arm_scores_the_notes_the_model_added_through_the_loop() {
+        let Ok(run) = arm_run("tool-loop-chat", Mode::Perfect, Backend::Chat).await else {
+            panic!("the chat arm did not run");
+        };
+        let t = run.totals();
+
+        assert_eq!(run.rows.len(), 17);
+        assert!((t.recall() - 1.0).abs() < 1e-9, "{t:?}");
+        assert!((t.precision() - 1.0).abs() < 1e-9, "{t:?}");
+        assert_eq!(run.failures(), 0);
+        assert!(run.stats().calls >= 1);
+        assert!(run.stats().input_tokens > 0.0);
+    }
+
+    #[tokio::test]
+    async fn a_tool_arm_counts_a_noisy_model_as_wrong_notes() {
+        let Ok(run) = arm_run("coding-profile", Mode::Noisy, Backend::Codex).await else {
+            panic!("the profile arm did not run");
+        };
+
+        assert!(run.totals().precision() < 0.8);
+        assert_eq!(run.totals().wrong(), 17);
+    }
+
+    #[tokio::test]
+    async fn a_backend_specific_arm_refuses_the_wrong_backend_and_a_tool_arm_refuses_a_json_only_one()
+     {
+        assert!(matches!(
+            arm_run("tool-loop-codex", Mode::Perfect, Backend::Chat).await,
+            Err(Skip::Unsupported(_))
+        ));
+        assert!(matches!(
+            arm_run("tool-loop-chat", Mode::Perfect, Backend::Codex).await,
+            Err(Skip::Unsupported(_))
+        ));
+        assert!(matches!(
+            arm_run("coding-vocabulary", Mode::Perfect, Backend::Other).await,
+            Err(Skip::Unsupported(_))
+        ));
     }
 
     #[tokio::test]

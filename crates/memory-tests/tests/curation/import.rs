@@ -16,12 +16,15 @@ use std::time::Duration;
 
 use memory_core::js_json::JsonValue;
 use memory_core::types::MemoryFile;
+use memory_service::buffer::{Role, Turn};
 use memory_service::chunk::Chunk;
 use memory_service::chunk::{ChunkOptions, chunk_document};
-use memory_service::extraction::ExtractedFact;
+use memory_service::extraction::{
+    ExtractedFact, extraction_instruction, parse_extraction_output, transcript,
+};
 use memory_service::import::{
-    BoxFut, ChunkPersisted, ImportDeps, ImportRequest, extract_via_model, normalise_slug,
-    persist_via_facts, retire_memory, run_import,
+    BoxFut, ChunkPersisted, ImportDeps, ImportRequest, normalise_slug, persist_via_facts,
+    retire_memory, run_import,
 };
 use memory_service::import_admin::{
     DocumentSource, ImportJobStart, ImportJobs, JobState, content_hash_of, documents_path_for,
@@ -32,8 +35,8 @@ use memory_service::import_sources::{
     is_public_address, parse_import_source, read_path_source,
 };
 use memory_service::llm::{
-    CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
-    TransportRequest, create_llm_client,
+    CompleteRequest, CompletionResult, LlmClient, LlmError, LlmOptions, Schema, Tier, Transport,
+    TransportFuture, TransportRequest, create_llm_client, system_message, user_message,
 };
 use memory_service::persist::PersistDeps;
 use memory_store::filesystem::{FS_STORAGE_FACTORY, FsStorage};
@@ -246,6 +249,64 @@ fn stub_client(stub: Arc<ModelStub>) -> LlmClient {
     })
 }
 
+struct JsonSchema;
+
+impl Schema for JsonSchema {
+    fn parse(&self, val: &JsonValue) -> Result<JsonValue, String> {
+        parse_extraction_output(val)
+            .map(|out| out.to_json())
+            .map_err(|issues| issues.message())
+    }
+}
+
+fn legacy_instruction() -> String {
+    [
+        extraction_instruction().as_str(),
+        "",
+        "The turn below is an excerpt from a document, not a conversation. A fact it",
+        "states about a system, tool or the world is subject \"world\"; use \"user\" only",
+        "when the document speaks in the first person about its author, and \"agent\"",
+        "only for what it attributes to an assistant.",
+    ]
+    .join("\n")
+}
+
+async fn extract_json(
+    client: &LlmClient,
+    now: &str,
+    chunk: &Chunk,
+) -> Result<Vec<ExtractedFact>, String> {
+    let turns = [Turn {
+        role: Role::User,
+        content: chunk.text.clone(),
+        at: now.to_owned(),
+        token_id: None,
+    }];
+    let req = CompleteRequest::new(
+        Tier::Fast,
+        vec![
+            system_message(legacy_instruction()),
+            user_message(transcript(&turns)),
+        ],
+    );
+    let val = client
+        .parse_with_schema(&req, &JsonSchema)
+        .await
+        .map_err(|err| err.message)?;
+    let out = parse_extraction_output(&val).map_err(|issues| issues.message())?;
+
+    Ok(out
+        .facts
+        .into_iter()
+        .map(|mut fact| {
+            if fact.subject.is_none() {
+                fact.subject = Some("world".to_owned());
+            }
+            fact
+        })
+        .collect())
+}
+
 struct Deps {
     storage: Arc<FsStorage>,
     client: Arc<LlmClient>,
@@ -269,7 +330,7 @@ impl ImportDeps for Deps {
     }
 
     fn extract<'a>(&'a self, chunk: &'a Chunk) -> BoxFut<'a, Result<Vec<ExtractedFact>, String>> {
-        Box::pin(extract_via_model(&self.client, &self.now, chunk))
+        Box::pin(extract_json(&self.client, &self.now, chunk))
     }
 
     fn persist<'a>(

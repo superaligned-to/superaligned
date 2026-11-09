@@ -40,7 +40,6 @@ pub mod llm;
 pub mod log_scrub;
 pub mod memory_fields;
 pub mod memory_summary;
-pub mod observe;
 pub mod overview;
 pub mod persist;
 

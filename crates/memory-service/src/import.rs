@@ -9,9 +9,10 @@ use memory_core::types::MemoryFile;
 use memory_store::port::{MemoryPatch, StorageLike};
 use serde::Serialize;
 
+use crate::agent::extract::run::{Extracted, ToolOptions, extract_via_tools};
 use crate::buffer::{Role, Turn};
 use crate::chunk::{Chunk, ChunkOptions, chunk_document};
-use crate::extraction::{ExtractOptions, ExtractedFact, extract, extraction_instruction};
+use crate::extraction::{ExtractedFact, extraction_guidance};
 use crate::llm::LlmClient;
 use crate::persist::{PersistDeps, PersistRequest, persist_facts};
 
@@ -82,47 +83,40 @@ impl std::fmt::Display for ImportError {
 
 impl std::error::Error for ImportError {}
 
+const DOCUMENT_GUIDANCE: &str = "The turn below is an excerpt from a document, not a conversation. A fact it states about a system, tool or the world is subject \"world\"; use \"user\" only when the document speaks in the first person about its author, and \"agent\" only for what it attributes to an assistant.";
+
 #[must_use]
-pub fn import_extraction_instruction() -> String {
-    [
-        extraction_instruction().as_str(),
-        "",
-        "The turn below is an excerpt from a document, not a conversation. A fact it",
-        "states about a system, tool or the world is subject \"world\"; use \"user\" only",
-        "when the document speaks in the first person about its author, and \"agent\"",
-        "only for what it attributes to an assistant.",
-    ]
-    .join("\n")
+pub fn document_guidance(base: Option<&str>) -> String {
+    let base = base.map_or_else(extraction_guidance, str::to_owned);
+
+    format!("{}\n\n{DOCUMENT_GUIDANCE}", base.trim_end())
 }
 
-pub async fn extract_via_model(
+pub async fn extract_chunk(
     client: &LlmClient,
-    now: &str,
     chunk: &Chunk,
-) -> Result<Vec<ExtractedFact>, String> {
+    mut opts: ToolOptions,
+) -> Result<Extracted, String> {
     let turns = [Turn {
         role: Role::User,
         content: chunk.text.clone(),
-        at: now.to_owned(),
+        at: opts.at.clone(),
         token_id: None,
     }];
-    let opts = ExtractOptions {
-        known_entities: Vec::new(),
-        instruction: Some(import_extraction_instruction()),
-    };
-    let out = extract(client, &turns, &opts)
+
+    opts.guidance = Some(document_guidance(opts.guidance.as_deref()));
+
+    let mut done = extract_via_tools(client, &turns, opts)
         .await
         .map_err(|err| err.message)?;
-    Ok(out
-        .facts
-        .into_iter()
-        .map(|mut fact| {
-            if fact.subject.is_none() {
-                fact.subject = Some("world".to_owned());
-            }
-            fact
-        })
-        .collect())
+
+    for fact in &mut done.output.facts {
+        if fact.subject.is_none() {
+            fact.subject = Some("world".to_owned());
+        }
+    }
+
+    Ok(done)
 }
 
 pub async fn persist_via_facts<S: StorageLike>(

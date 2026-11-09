@@ -4,14 +4,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
-use memory_bench::extraction_bench::arm::{ARMS, Arm, DEFAULT_ARM, Status, pick};
+use memory_bench::extraction_bench::arm::{ARMS, Arm, Backend, DEFAULT_ARM, Status, pick};
 use memory_bench::extraction_bench::fixture::{Conversation, built_in, parse};
 use memory_bench::extraction_bench::report::{
-    render_not_built, render_rule, render_table, render_verdict,
+    render_not_built, render_rule, render_skipped, render_table, render_verdict,
 };
 use memory_bench::extraction_bench::rule::{Comparison, RunStats, beats_default};
-use memory_bench::extraction_bench::run::{ArmRun, Model, run_arm};
-use memory_service::config::{default_home, load_config_file};
+use memory_bench::extraction_bench::run::{ArmRun, Model, Skip, run_arm};
+use memory_service::config::{LlmProvider, default_home, load_config_file};
 use memory_service::env_compat::process_env;
 use memory_service::llm::select::select_transport;
 
@@ -23,7 +23,7 @@ Scores extraction on a corpus of coding conversations with hand-written gold
 facts. Each --model is a memory config file (the same file the service reads);
 repeat it for several model configurations. Each arm runs --runs times (default
 3) per model and prints one table per arm and model. Arms that are not built
-yet print 'not built yet'. Arms other than the baseline are compared with it
+yet print 'not built yet'; arms the model's backend cannot run are skipped. Arms other than the baseline are compared with it
 under the written rule. --list prints the arms, the corpus size and the rule.
 No model is called by --list.";
 
@@ -112,12 +112,20 @@ fn build_model(label: &str, path: &str) -> Result<Model, String> {
         load_config_file(path, &env, &default_home(), true).map_err(|e| e.text().to_owned())?;
     let transport = select_transport(&cfg, None).map_err(|e| e.message)?;
 
+    let backend = match cfg.llm_provider {
+        LlmProvider::OpenAi => Backend::Chat,
+        LlmProvider::Codex => Backend::Codex,
+        LlmProvider::Claude | LlmProvider::OpenCode => Backend::Other,
+    };
+
     Ok(Model::new(
         label,
+        backend,
         transport,
         cfg.model_fast.clone(),
         cfg.model_deep.clone(),
         cfg.llm_concurrency as usize,
+        u64::from(cfg.llm_timeout_ms),
     ))
 }
 
@@ -154,9 +162,18 @@ async fn run_model(
 
         let mut done: Vec<ArmRun> = Vec::new();
         for _ in 0..n {
-            if let Some(r) = run_arm(model, arm, convs).await {
-                done.push(r);
+            match run_arm(model, arm, convs).await {
+                Ok(r) => done.push(r),
+                Err(Skip::NotBuilt) => break,
+                Err(Skip::Unsupported(why)) => {
+                    print!("{}", render_skipped(&model.label, arm.name, &why));
+                    break;
+                }
             }
+        }
+
+        if done.is_empty() {
+            continue;
         }
 
         print!("{}", render_table(&model.label, arm.name, &done));

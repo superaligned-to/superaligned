@@ -1,5 +1,3 @@
-use memory_service::extraction::ExtractOptions;
-
 pub const DEFAULT_ARM: &str = "baseline";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9,39 +7,76 @@ pub enum Status {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    Chat,
+    Codex,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Default,
+    Instructions,
+    Vocabulary,
+    Profile,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Json,
+    Tools(Scope),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Arm {
     pub name: &'static str,
     pub status: Status,
+    pub kind: Kind,
+    pub needs: Option<Backend>,
 }
 
 pub const ARMS: [Arm; 7] = [
     Arm {
         name: DEFAULT_ARM,
         status: Status::Runnable,
+        kind: Kind::Json,
+        needs: None,
+    },
+    Arm {
+        name: "tool-loop-chat",
+        status: Status::Runnable,
+        kind: Kind::Tools(Scope::Default),
+        needs: Some(Backend::Chat),
+    },
+    Arm {
+        name: "tool-loop-codex",
+        status: Status::Runnable,
+        kind: Kind::Tools(Scope::Default),
+        needs: Some(Backend::Codex),
     },
     Arm {
         name: "coding-instructions",
-        status: Status::NotBuilt,
+        status: Status::Runnable,
+        kind: Kind::Tools(Scope::Instructions),
+        needs: None,
     },
     Arm {
         name: "coding-vocabulary",
-        status: Status::NotBuilt,
+        status: Status::Runnable,
+        kind: Kind::Tools(Scope::Vocabulary),
+        needs: None,
     },
     Arm {
-        name: "coding-edges",
-        status: Status::NotBuilt,
+        name: "coding-profile",
+        status: Status::Runnable,
+        kind: Kind::Tools(Scope::Profile),
+        needs: None,
     },
     Arm {
         name: "coding-judge",
         status: Status::NotBuilt,
-    },
-    Arm {
-        name: "tool-loop-chat",
-        status: Status::NotBuilt,
-    },
-    Arm {
-        name: "tool-loop-codex",
-        status: Status::NotBuilt,
+        kind: Kind::Tools(Scope::Profile),
+        needs: None,
     },
 ];
 
@@ -49,10 +84,11 @@ pub fn find(name: &str) -> Option<Arm> {
     ARMS.iter().find(|a| a.name == name).copied()
 }
 
-pub fn options_for(arm: &Arm) -> Option<ExtractOptions> {
-    match arm.status {
-        Status::Runnable => Some(ExtractOptions::default()),
-        Status::NotBuilt => None,
+pub fn supports(arm: &Arm, backend: Backend) -> bool {
+    match (arm.kind, arm.needs) {
+        (Kind::Json, _) => true,
+        (Kind::Tools(_), Some(need)) => need == backend,
+        (Kind::Tools(_), None) => backend != Backend::Other,
     }
 }
 
@@ -71,48 +107,79 @@ pub fn pick(names: &[String]) -> Result<Vec<Arm>, String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_the_baseline_is_runnable_today() {
-        let runnable: Vec<&str> = ARMS
-            .iter()
-            .filter(|a| a.status == Status::Runnable)
-            .map(|a| a.name)
-            .collect();
-
-        assert_eq!(runnable, vec!["baseline"]);
+    fn names_where(f: impl Fn(&Arm) -> bool) -> Vec<&'static str> {
+        ARMS.iter().filter(|a| f(a)).map(|a| a.name).collect()
     }
 
     #[test]
-    fn the_arm_slots_for_the_other_tickets_are_named() {
-        let names: Vec<&str> = ARMS.iter().map(|a| a.name).collect();
-
+    fn every_arm_but_the_judge_is_runnable() {
         assert_eq!(
-            names,
+            names_where(|a| a.status == Status::Runnable),
             vec![
                 "baseline",
-                "coding-instructions",
-                "coding-vocabulary",
-                "coding-edges",
-                "coding-judge",
                 "tool-loop-chat",
                 "tool-loop-codex",
+                "coding-instructions",
+                "coding-vocabulary",
+                "coding-profile",
+            ]
+        );
+        assert_eq!(
+            names_where(|a| a.status == Status::NotBuilt),
+            vec!["coding-judge"]
+        );
+    }
+
+    #[test]
+    fn the_baseline_is_the_json_path_and_the_others_use_tools() {
+        assert_eq!(find(DEFAULT_ARM).map(|a| a.kind), Some(Kind::Json));
+        assert!(
+            ARMS.iter()
+                .filter(|a| a.name != DEFAULT_ARM)
+                .all(|a| matches!(a.kind, Kind::Tools(_)))
+        );
+    }
+
+    #[test]
+    fn the_coding_arms_add_a_larger_part_of_the_preset_each() {
+        let scopes: Vec<Option<Scope>> =
+            ["coding-instructions", "coding-vocabulary", "coding-profile"]
+                .iter()
+                .map(|n| match find(n).map(|a| a.kind) {
+                    Some(Kind::Tools(s)) => Some(s),
+                    _ => None,
+                })
+                .collect();
+
+        assert_eq!(
+            scopes,
+            vec![
+                Some(Scope::Instructions),
+                Some(Scope::Vocabulary),
+                Some(Scope::Profile)
             ]
         );
     }
 
     #[test]
-    fn the_baseline_uses_the_default_extraction_text() {
-        let opts = find(DEFAULT_ARM).and_then(|a| options_for(&a));
+    fn the_json_arm_runs_on_any_model_and_tool_arms_need_a_tool_backend() {
+        let json = find(DEFAULT_ARM);
+        let coding = find("coding-profile");
+        let chat = find("tool-loop-chat");
+        let codex = find("tool-loop-codex");
 
-        assert_eq!(opts.map(|o| o.instruction), Some(None));
-    }
-
-    #[test]
-    fn an_unbuilt_arm_has_no_extraction_call() {
-        let arm = find("tool-loop-codex");
-
-        assert!(arm.is_some());
-        assert!(arm.and_then(|a| options_for(&a)).is_none());
+        for (arm, backend, want) in [
+            (json, Backend::Other, true),
+            (coding, Backend::Chat, true),
+            (coding, Backend::Codex, true),
+            (coding, Backend::Other, false),
+            (chat, Backend::Chat, true),
+            (chat, Backend::Codex, false),
+            (codex, Backend::Codex, true),
+            (codex, Backend::Chat, false),
+        ] {
+            assert_eq!(arm.map(|a| supports(&a, backend)), Some(want));
+        }
     }
 
     #[test]

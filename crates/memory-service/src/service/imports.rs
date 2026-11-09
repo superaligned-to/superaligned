@@ -2,17 +2,23 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use memory_core::access::AccessContext;
+use memory_core::category_vocab::CategoryVocab;
+use memory_core::entity_alias::AliasBook;
 use memory_core::js_json::JsonValue;
 use memory_core::js_text::js_trim;
 use memory_core::types::MemoryFile;
 use memory_store::port::StorageLike;
 
+use crate::agent::extract::lookup::{Lookup, Snapshot};
+use crate::agent::extract::run::ToolOptions;
+use crate::agent::extract::vocab::Vocab;
 use crate::chunk::Chunk;
 use crate::embeddings::Embeddings;
+use crate::entity_alias::{commit_alias_book, read_alias_log, read_alias_table_for_namespaces};
 use crate::extraction::ExtractedFact;
 use crate::fault::{Fault, ServiceCode};
 use crate::import::{
-    BoxFut, ChunkPersisted, ImportDeps, extract_via_model, normalise_slug, persist_via_facts,
+    BoxFut, ChunkPersisted, ImportDeps, extract_chunk, normalise_slug, persist_via_facts,
     retire_memory,
 };
 use crate::import_admin::{DocumentSource, ImportJobStart};
@@ -24,7 +30,7 @@ use crate::llm::LlmClient;
 use crate::persist::{PersistDeps, VectorIndex};
 use crate::sanitize::{NeverStoreRule, screen_content};
 
-use super::policy::IngestPolicy;
+use super::policy::{IngestPolicy, categories_of, vocabulary_for};
 
 use super::vectors::read_set_vectors;
 use super::write::tag_of;
@@ -49,6 +55,45 @@ struct JobDeps<S: StorageLike + 'static> {
     never_store: Vec<NeverStoreRule>,
     threshold: f64,
     judge: bool,
+    vocab: Arc<Vocab>,
+    guidance: Option<String>,
+    categories: CategoryVocab,
+    judge_fragment: Option<String>,
+    timeout_ms: u64,
+    lookup: tokio::sync::OnceCell<Arc<Snapshot>>,
+    book: std::sync::Mutex<Option<AliasBook>>,
+}
+
+impl<S: StorageLike + 'static> JobDeps<S> {
+    async fn lookup(&self) -> Result<Arc<dyn Lookup>, String> {
+        let snap = self
+            .lookup
+            .get_or_try_init(|| async {
+                let table = read_alias_table_for_namespaces(&self.data_dir, &self.namespaces)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let mut files: Vec<MemoryFile> = Vec::new();
+
+                for ns in &self.namespaces {
+                    files.extend(
+                        self.storage
+                            .read_all_memories(Some(ns))
+                            .await
+                            .map_err(|e| e.to_string())?,
+                    );
+                }
+
+                Ok::<_, String>(Arc::new(Snapshot::build(
+                    &files,
+                    table,
+                    (self.clock.wall_ms)(),
+                    &self.namespace,
+                )))
+            })
+            .await?;
+
+        Ok(Arc::clone(snap) as Arc<dyn Lookup>)
+    }
 }
 
 impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
@@ -69,7 +114,33 @@ impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
     }
 
     fn extract<'a>(&'a self, chunk: &'a Chunk) -> BoxFut<'a, Result<Vec<ExtractedFact>, String>> {
-        Box::pin(async move { extract_via_model(&self.client, &(self.clock.now)(), chunk).await })
+        Box::pin(async move {
+            let lookup = self.lookup().await?;
+            let aliases = read_alias_log(&self.data_dir, &self.namespace)
+                .await
+                .map_err(|e| e.to_string())?;
+            let done = extract_chunk(
+                &self.client,
+                chunk,
+                ToolOptions {
+                    guidance: self.guidance.clone(),
+                    vocab: Arc::clone(&self.vocab),
+                    lookup,
+                    aliases,
+                    batch: format!("import:{}:{}", self.slug, chunk.index),
+                    at: (self.clock.now)(),
+                    timeout_ms: self.timeout_ms,
+                    limits: None,
+                },
+            )
+            .await?;
+
+            if let Ok(mut held) = self.book.lock() {
+                *held = Some(done.book);
+            }
+
+            Ok(done.output.facts)
+        })
     }
 
     fn persist<'a>(
@@ -90,8 +161,8 @@ impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
             let now = || (self.clock.now)();
             let result = persist_via_facts(
                 &PersistDeps {
-                    categories: None,
-                    judge_fragment: None,
+                    categories: Some(&self.categories),
+                    judge_fragment: self.judge_fragment.as_deref(),
                     storage: &*self.storage,
                     client: &self.client,
                     vectors: wiring.as_ref().map(|v| v as &dyn VectorIndex),
@@ -110,6 +181,14 @@ impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
                 chunk,
             )
             .await?;
+            let held = self.book.lock().ok().and_then(|mut g| g.take());
+
+            if let Some(book) = held {
+                commit_alias_book(&self.data_dir, &self.namespace, &book)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+
             Ok(result)
         })
     }
@@ -166,7 +245,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 _ => Some(source.val.clone()),
             },
         };
-        let deps = self.job_deps(context, &slug, &policy, req);
+        let deps = self.job_deps(context, &slug, &policy, req)?;
         let id = self.imports.start(ImportJobStart {
             namespace: context.write_namespace.to_owned(),
             slug,
@@ -186,8 +265,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         slug: &str,
         policy: &IngestPolicy,
         req: &StartImport,
-    ) -> JobDeps<S> {
-        JobDeps {
+    ) -> Result<JobDeps<S>, Fault> {
+        let vocabulary =
+            vocabulary_for(&self.cfg, context.write_namespace).map_err(Fault::internal)?;
+
+        Ok(JobDeps {
             storage: self.storage.clone(),
             client: self.client.clone(),
             embeddings: self.embeddings.clone(),
@@ -200,7 +282,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             never_store: policy.never_store.clone(),
             threshold: policy.semantic_dedup_threshold,
             judge: policy.judge_enabled,
-        }
+            vocab: Arc::new(Vocab::new(&vocabulary)),
+            guidance: policy.guidance.clone(),
+            categories: categories_of(&vocabulary).map_err(Fault::internal)?,
+            judge_fragment: vocabulary.instructions.judge.clone(),
+            timeout_ms: u64::from(self.cfg.llm_timeout_ms),
+            lookup: tokio::sync::OnceCell::new(),
+            book: std::sync::Mutex::new(None),
+        })
     }
 
     async fn load_import_source(

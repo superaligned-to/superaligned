@@ -19,8 +19,6 @@ use memory_core::js_json::JsonValue;
 use memory_core::js_text::js_trim;
 use memory_core::temporal::{iso_instant, parse_instant};
 
-use crate::llm::{ChatMessage, Schema, system_message, user_message};
-
 /// The nine categories an extracted fact can carry, in the order the
 /// instruction names them.
 pub const CATEGORY: [&str; 9] = [
@@ -689,25 +687,6 @@ pub fn parse_extraction_output(value: &JsonValue) -> Result<ExtractionOutput, Is
     Ok(ExtractionOutput { facts, corrections })
 }
 
-/// The [`Schema`] view the client runs: the output is the typed struct as JSON.
-pub struct ExtractionSchema;
-
-impl Schema for ExtractionSchema {
-    fn parse(&self, value: &JsonValue) -> Result<JsonValue, String> {
-        parse_extraction_output(value)
-            .map(|output| output.to_json())
-            .map_err(|issues| issues.message())
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct ExtractOptions {
-    pub known_entities: Vec<String>,
-    /// The operator's instruction from the settings store; the built-in one
-    /// otherwise.
-    pub instruction: Option<String>,
-}
-
 /// A turn's instant as the prompt shows it: `2023-05-08 13:56 UTC`.
 fn turn_stamp(at: &str) -> String {
     match parse_instant(at).and_then(iso_instant) {
@@ -809,58 +788,6 @@ pub fn transcript(turns: &[crate::buffer::Turn]) -> String {
         .join("\n\n")
 }
 
-/// `buildExtractionMessages`.
-#[must_use]
-pub fn build_extraction_messages(
-    turns: &[crate::buffer::Turn],
-    known_entities: &[String],
-    instruction: &str,
-) -> Vec<ChatMessage> {
-    let transcript = transcript(turns);
-    let entities = if known_entities.is_empty() {
-        String::new()
-    } else {
-        let listed: Vec<&str> = known_entities.iter().take(60).map(String::as_str).collect();
-        format!(
-            "\n\nEntities already known: {}.\nReuse these slugs for entityRef when the fact is about one of them.",
-            listed.join(", ")
-        )
-    };
-    vec![
-        system_message(instruction),
-        user_message(format!("{transcript}{entities}")),
-    ]
-}
-
-/// `extract`: the schema-constrained call. Turns are drained by the buffer
-/// before this runs, so an empty batch answers empty without a model call.
-pub async fn extract(
-    client: &crate::llm::LlmClient,
-    turns: &[crate::buffer::Turn],
-    options: &ExtractOptions,
-) -> Result<ExtractionOutput, crate::llm::LlmError> {
-    if turns.is_empty() {
-        return Ok(ExtractionOutput {
-            facts: Vec::new(),
-            corrections: Vec::new(),
-        });
-    }
-    let messages = build_extraction_messages(
-        turns,
-        &options.known_entities,
-        options
-            .instruction
-            .as_deref()
-            .unwrap_or(&extraction_instruction()),
-    );
-    let request = crate::llm::CompleteRequest::new(crate::llm::Tier::Fast, messages);
-    let value = client
-        .parse_with_schema(&request, &ExtractionSchema)
-        .await?;
-    parse_extraction_output(&value)
-        .map_err(|issues| crate::llm::LlmError::message(issues.message()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -886,30 +813,13 @@ mod tests {
     }
 
     #[test]
-    fn the_prompt_joins_turns_and_entity_blocks_like_node() {
-        let messages = build_extraction_messages(
-            &[turn(Role::User, "hello"), turn(Role::Assistant, "hi")],
-            &["person:rob".to_owned(), "project:memory".to_owned()],
-            "instruction",
-        );
-        assert_eq!(messages[0].content, "instruction");
-        assert_eq!(
-            messages[1].content,
-            "[2026-03-01 00:00 UTC] USER: hello\n\n[2026-03-01 00:00 UTC] ASSISTANT: hi\n\nEntities already known: person:rob, project:memory.\nReuse these slugs for entityRef when the fact is about one of them."
-        );
-        let without = build_extraction_messages(&[turn(Role::User, "hello")], &[], "i");
-        assert_eq!(without[1].content, "[2026-03-01 00:00 UTC] USER: hello");
-    }
-
-    #[test]
     fn each_turn_carries_the_instant_it_was_said() {
         let said = Turn {
             at: "2023-05-08T13:56:00.000Z".to_owned(),
             ..turn(Role::User, "I went to the support group yesterday")
         };
-        let messages = build_extraction_messages(&[said], &[], "i");
         assert_eq!(
-            messages[1].content,
+            transcript(&[said]),
             "[2023-05-08 13:56 UTC] USER: I went to the support group yesterday"
         );
         let instruction = extraction_instruction();
@@ -1137,12 +1047,12 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_view_renders_issues_the_way_the_client_reports_them() {
+    fn the_parser_renders_issues_the_way_the_client_reports_them() {
         let value = JsonValue::from_json_str(r#"{"facts":[{"content":"","category":"fact"}]}"#)
             .unwrap_or_else(|error| panic!("{error}"));
-        let message = ExtractionSchema
-            .parse(&value)
+        let message = parse_extraction_output(&value)
             .err()
+            .map(|issues| issues.message())
             .unwrap_or_else(|| panic!("refused"));
         assert_eq!(
             message,
@@ -1151,7 +1061,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_turn_batch_answers_empty_without_a_call() {
+    fn an_empty_output_serialises_empty_arrays() {
         let output = ExtractionOutput {
             facts: Vec::new(),
             corrections: Vec::new(),
