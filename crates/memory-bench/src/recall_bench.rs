@@ -198,11 +198,7 @@ pub async fn open_service<S: StorageLike + 'static>(
 ) -> Result<MemoryService<S>, String> {
     let s = |v: &str| JsonValue::String(v.to_owned());
     let raw = JsonValue::Object(vec![
-        ("dataDir".to_owned(), s(&work.to_string_lossy())),
-        (
-            "tokenStorePath".to_owned(),
-            s(&work.join("tokens.json").to_string_lossy()),
-        ),
+        ("data_dir".to_owned(), s(&work.to_string_lossy())),
         (
             "namespaces".to_owned(),
             JsonValue::Array(vec![JsonValue::Object(vec![("name".to_owned(), s(ns))])]),

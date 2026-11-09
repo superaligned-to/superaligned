@@ -23,7 +23,7 @@ use super::{
 
 pub const REQUIRED_FLAGS: [&str; 4] = ["--standalone", "--format", "--model", "--title"];
 pub const TITLE: &str = "memory";
-pub const KEY: &str = "opencodeExecutable";
+pub const KEY: &str = "opencode_executable";
 pub const CONFIG_SCHEMA: &str = "https://opencode.ai/config.json";
 
 const SIDE_CALL_TIMEOUT_MS: u64 = 15_000;

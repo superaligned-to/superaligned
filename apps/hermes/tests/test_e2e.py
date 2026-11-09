@@ -29,11 +29,11 @@ class DaemonTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
         self.port, aclp = free_port(), free_port()
-        cfg = self.home / "config.json"
-        cfg.write_text(json.dumps({
-            "dataDir": str(self.home / "data"), "storageDriver": "filesystem", "embeddingDriver": "none",
-            "listenAddress": "127.0.0.1", "listenPort": self.port, "aclpListenPort": aclp,
-            "defaultNamespace": "alpha", "namespaces": [{"name": "alpha"}]}))
+        cfg = self.home / "config.toml"
+        cfg.write_text(
+            f'data_dir = "{self.home / "data"}"\nstorage_driver = "filesystem"\nembedding_driver = "none"\n'
+            f'listen_address = "127.0.0.1"\nlisten_port = {self.port}\naclp_listen_port = {aclp}\n'
+            'default_namespace = "alpha"\n\n[[namespaces]]\nname = "alpha"\n')
         cfg.chmod(0o600)
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.home)}
         proc = subprocess.Popen([BIN, "serve", "--config", str(cfg)], env=env,
@@ -41,8 +41,8 @@ class DaemonTest(unittest.TestCase):
         self.addCleanup(proc.wait, 10)
         self.addCleanup(proc.terminate)
         self.assertTrue(test_host.until(lambda: self.listening(aclp), 30), "memory serve did not start")
-        (self.home / "memory.json").write_text(json.dumps(
-            {"endpoint": f"http://127.0.0.1:{aclp}/aclp", "timeout_ms": 6000}))
+        (self.home / "memory.toml").write_text(
+            f'endpoint = "http://127.0.0.1:{aclp}/aclp"\ntimeout_ms = 6000\n')
         self.tool("memory_write", {"content": MEMORY, "category": "fact"})
         self.p = memory.MemoryProvider()
         self.p.initialize("hermes-sess-1", hermes_home=str(self.home), platform="cli")

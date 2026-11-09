@@ -256,27 +256,31 @@ fn free_port() -> u16 {
 }
 
 fn config(home: &Path, data: &Path) -> PathBuf {
-    let path = home.join("memory.json");
+    let path = home.join("memory.toml");
     let body = JsonValue::Object(vec![
         (
-            "dataDir".into(),
+            "data_dir".into(),
             JsonValue::String(data.to_string_lossy().into()),
         ),
         (
-            "storageDriver".into(),
+            "storage_driver".into(),
             JsonValue::String("filesystem".into()),
         ),
-        ("embeddingDriver".into(), JsonValue::String("none".into())),
+        ("embedding_driver".into(), JsonValue::String("none".into())),
         (
-            "listenAddress".into(),
+            "listen_address".into(),
             JsonValue::String("127.0.0.1".into()),
         ),
         (
-            "listenPort".into(),
+            "listen_port".into(),
             JsonValue::Number(f64::from(free_port())),
         ),
     ]);
-    put(home, "memory.json", &body.to_json_pretty_string());
+    put(
+        home,
+        "memory.toml",
+        &memory_core::toml_json::to_string(&body),
+    );
     use std::os::unix::fs::PermissionsExt as _;
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     path
@@ -332,10 +336,10 @@ async fn the_cli_switches_after_verifying_and_verify_only_catches_a_planted_chan
     .await;
     assert_eq!(code, 0, "{err:?}");
     assert!(out.iter().any(|l| l.starts_with("switched")), "{out:?}");
-    let after = JsonValue::from_json_str(&std::fs::read_to_string(&cfg).unwrap_or_default())
+    let after = memory_core::toml_json::parse(&std::fs::read_to_string(&cfg).unwrap_or_default())
         .unwrap_or(JsonValue::Null);
     assert_eq!(
-        after.get("storageDriver").and_then(JsonValue::as_str),
+        after.get("storage_driver").and_then(JsonValue::as_str),
         Some("sqlite")
     );
     let runs: Vec<PathBuf> = std::fs::read_dir(home.path().join(".memory/migrations"))
@@ -343,7 +347,7 @@ async fn the_cli_switches_after_verifying_and_verify_only_catches_a_planted_chan
         .unwrap_or_default();
     assert_eq!(runs.len(), 1);
     assert_eq!(
-        std::fs::read_to_string(runs[0].join("config.before.json")).ok(),
+        std::fs::read_to_string(runs[0].join("config.before.toml")).ok(),
         Some(before)
     );
     assert!(data.join("team/memories").is_dir(), "the source stays");

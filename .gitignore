@@ -17,8 +17,7 @@ target/
 .env
 .env.*
 !.env.example
-# The current config name, written by `memory init`.
-memory.json
+memory.toml
 data/
 # ... except the UI's data layer, which is source: the pattern above is for a
 # runtime store, and it would otherwise swallow apps/ui/src/data/ wholesale.

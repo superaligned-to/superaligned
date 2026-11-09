@@ -30,9 +30,9 @@ impl Routed {
         let entries = resolve(&self.cfg, &store);
         let e = Eff(&entries);
         let key: Key = (
-            e.string("llmProvider"),
-            e.string("llmBaseUrl"),
-            e.str("llmApiKey").map(str::to_owned),
+            e.string("llm_provider"),
+            e.string("llm_base_url"),
+            e.str("llm_api_key").map(str::to_owned),
         );
         {
             let g = self.held.lock().unwrap_or_else(|p| p.into_inner());
@@ -77,7 +77,7 @@ pub fn models_cell(cfg: &Config) -> ModelCell {
 pub fn sync_models(cell: &ModelCell, entries: &StoreEntries) {
     let e = Eff(entries);
     let mut g = cell.write().unwrap_or_else(|p| p.into_inner());
-    *g = (e.string("modelFast"), e.string("modelDeep"));
+    *g = (e.string("model_fast"), e.string("model_deep"));
 }
 
 #[must_use]
@@ -219,7 +219,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
         let raw = format!(
-            r#"{{"dataDir":"{}","embeddingDriver":"none","decisionProvider":"jev"}}"#,
+            r#"{{"data_dir":"{}","embedding_driver":"none","decision_provider":"jev"}}"#,
             dir.display()
         );
         let v = JsonValue::from_json_str(&raw).unwrap_or_else(|e| panic!("{e}"));
@@ -228,12 +228,12 @@ mod tests {
         let cell = models_cell(&cfg);
         let client = build_client(&cfg, &cell);
         let (m, warn) = build_decision(&cfg, &resolve(&cfg, &Vec::new()), &client, &cell);
-        assert!(warn.is_some_and(|w| w.contains("decisionApiKey")));
+        assert!(warn.is_some_and(|w| w.contains("decision_api_key")));
         assert_eq!(m.caps(), DecisionProvider::None.caps());
 
         set(
             &cfg,
-            r#"{"decisionProvider":"openai","decisionBaseUrl":"http://127.0.0.1:9","decisionApiKey":"k"}"#,
+            r#"{"decision_provider":"openai","decision_base_url":"http://127.0.0.1:9","decision_api_key":"k"}"#,
         )
         .await;
         let r = m.decide(&req()).await;
@@ -243,7 +243,7 @@ mod tests {
         );
         assert_eq!(m.caps(), openai::CAPS);
 
-        set(&cfg, r#"{"decisionProvider":"none"}"#).await;
+        set(&cfg, r#"{"decision_provider":"none"}"#).await;
         let r = m.decide(&req()).await;
         assert!(
             matches!(&r, Err(DecideError::InvalidRequest(e)) if e == "no decision model is configured"),

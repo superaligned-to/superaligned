@@ -320,7 +320,7 @@ async fn service_with(
 ) {
     use memory_store::port::{StorageFactory as _, StorageLike as _};
     let raw = JsonValue::from_json_str(&format!(
-        r#"{{"dataDir":"{}","embeddingApiKey":"sk-test","namespaces":[{{"name":"alpha"}}],"bufferMaxMinutes":15}}"#,
+        r#"{{"data_dir":"{}","embedding_api_key":"sk-test","namespaces":[{{"name":"alpha"}}],"buffer_max_minutes":15}}"#,
         dir.display()
     ))
     .unwrap_or_else(|e| panic!("{e}"));

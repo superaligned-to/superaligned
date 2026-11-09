@@ -29,7 +29,7 @@ pub fn sink_of(driver: BackupDriver, root: &str) -> Result<Option<SharedSink>, S
         BackupDriver::None => Ok(None),
         BackupDriver::Filesystem => Ok(Some(Arc::new(FsSink::new(root)))),
         BackupDriver::S3 => Err(
-            "backupDriver \"s3\" ships with memory-ee; this build has the filesystem sink"
+            "backup_driver \"s3\" ships with memory-ee; this build has the filesystem sink"
                 .to_owned(),
         ),
     }
@@ -47,7 +47,7 @@ pub fn default_root(data_dir: &str) -> String {
 }
 
 /// The sink the effective settings name, from their read-only
-/// `backupDriver`, `backupDir` and `dataDir`. Absent means off.
+/// `backup_driver`, `backup_dir` and `data_dir`. Absent means off.
 pub fn sink_of_settings(
     driver: Option<&str>,
     dir: Option<&str>,
@@ -472,7 +472,7 @@ mod tests {
     async fn an_unconfigured_install_has_no_sink() {
         let cfg = crate::config::parse_config(
             &JsonValue::Object(vec![(
-                "dataDir".to_owned(),
+                "data_dir".to_owned(),
                 JsonValue::String("/tmp/memory-unconfigured/data".to_owned()),
             )]),
             &crate::env_compat::Env::new(),

@@ -76,23 +76,22 @@ def host():
     return h
 
 
-def write_cfg(path, data_dir, tokens, names=()):
-    cfg = {
-        "dataDir": data_dir,
-        "tokenStorePath": tokens,
-        "defaultNamespace": "default",
-        "namespaces": [
-            {"name": x} for x in names if x != "default"
-        ],
-        "listenAddress": "127.0.0.1",
-        "listenPort": PORT,
-        "embeddingDriver": "none",
-        "graphEnabled": True,
-        "llmBaseUrl": "http://127.0.0.1:9/v1",
-        "logLevel": "error",
-    }
+def write_cfg(path, data_dir, names=()):
+    lines = [
+        f"data_dir = {json.dumps(data_dir)}",
+        'default_namespace = "default"',
+        'listen_address = "127.0.0.1"',
+        f"listen_port = {PORT}",
+        'embedding_driver = "none"',
+        "graph_enabled = true",
+        'llm_base_url = "http://127.0.0.1:9/v1"',
+        'log_level = "error"',
+    ]
+    for x in names:
+        if x != "default":
+            lines += ["", "[[namespaces]]", f"name = {json.dumps(x)}"]
     with open(path, "w") as f:
-        json.dump(cfg, f)
+        f.write("\n".join(lines) + "\n")
     os.chmod(path, 0o600)
 
 
@@ -180,8 +179,8 @@ def bench_size(n, work, engines, raw):
         ]
     )
     manifest = json.load(open(os.path.join(work, f"manifest-{n}.json")))
-    cfg = os.path.join(work, f"cfg-{n}.json")
-    write_cfg(cfg, data, os.path.join(work, "tokens.json"), [x["name"] for x in manifest["namespaces"]])
+    cfg = os.path.join(work, f"cfg-{n}.toml")
+    write_cfg(cfg, data, [x["name"] for x in manifest["namespaces"]])
     res = {"memories": n, "digest": manifest["digest"], "namespaces": manifest["namespaces"], "engines": {}}
     for e in engines:
         res["engines"][e] = {"startup_ms": [], "idle_rss_kb": [], "rounds": [], "load_rss_kb": []}
@@ -254,9 +253,9 @@ def main():
         "repeat": REPEAT, "namespaces": NAMESPACES, "seed": SEED}, "results": []}
     try:
         engines = ["rust"]
-        probe_cfg = os.path.join(work, "probe.json")
+        probe_cfg = os.path.join(work, "probe.toml")
         os.makedirs(os.path.join(work, "probe-data"))
-        write_cfg(probe_cfg, os.path.join(work, "probe-data"), os.path.join(work, "tokens.json"))
+        write_cfg(probe_cfg, os.path.join(work, "probe-data"))
         err = engine_ok("node", probe_cfg)
         if err is None:
             engines.append("node")

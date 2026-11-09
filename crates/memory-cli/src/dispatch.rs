@@ -22,7 +22,7 @@ pub fn usage() -> Vec<String> {
     let mut v: Vec<String> = [
         "usage: memory <command> [options]",
         "",
-        "  init                      interactive setup, writes memory.json",
+        "  init                      interactive setup, writes memory.toml",
         "  serve                     start the local HTTP and MCP server in the foreground",
         "  container                 run the local service in a container",
         "  start|stop|restart        run that server as a background daemon",
@@ -47,7 +47,7 @@ pub fn usage() -> Vec<String> {
             "  backup now|list|verify <id>|restore <id> [--into <config>] [--dry-run]",
             "                            snapshot the store, list or check snapshots, or restore one",
             "",
-            "  --config <path>           config file (default ./memory.json, then ~/.memory/memory.json)",
+            "  --config <path>           config file (default ./memory.toml, then ~/.memory/memory.toml)",
         ]
         .iter()
         .map(|s| (*s).to_owned()),
@@ -131,19 +131,19 @@ pub fn pin_driver(config_path: &Path, env: &Env, home: &str) -> Option<String> {
         return None;
     }
     let path = std::fs::canonicalize(config_path).ok()?;
-    let mut v = JsonValue::from_json_str(&std::fs::read_to_string(&path).ok()?).ok()?;
-    if !matches!(v, JsonValue::Object(_)) || v.get("storageDriver").is_some() {
+    let mut v = memory_core::toml_json::parse(&std::fs::read_to_string(&path).ok()?).ok()?;
+    if !matches!(v, JsonValue::Object(_)) || v.get("storage_driver").is_some() {
         return None;
     }
     let cfg = parse_config(&v, env, home).ok()?;
     if !has_data(&cfg.data_dir) {
         return None;
     }
-    v.object_insert("storageDriver", JsonValue::String("filesystem".to_owned()));
-    let body = format!("{}\n", v.to_json_pretty_string());
+    v.object_insert("storage_driver", JsonValue::String("filesystem".to_owned()));
+    let body = memory_core::toml_json::to_string(&v);
     write_private(&path.to_string_lossy(), &body).ok()?;
     Some(format!(
-        "memory: pinned \"storageDriver\": \"filesystem\" in {} so this install keeps reading {}",
+        "memory: pinned storage_driver = \"filesystem\" in {} so this install keeps reading {}",
         path.display(),
         cfg.data_dir
     ))
@@ -343,11 +343,15 @@ mod tests {
         let env = Env::new();
         let write = |data: &str, extra: &str| {
             h.put(
-                "cfg/memory.json",
-                &format!(r#"{{"dataDir":"{data}","embeddingApiKey":"sk-test"{extra}}}"#),
+                "cfg/memory.toml",
+                &format!(
+                    r#"data_dir = "{data}"
+embedding_api_key = "sk-test"
+{extra}"#
+                ),
                 0o600,
             );
-            h.p("cfg/memory.json")
+            h.p("cfg/memory.toml")
         };
         let data = h.p("data").to_string_lossy().into_owned();
         let cfg = write(&data, "");
@@ -360,9 +364,9 @@ mod tests {
         assert_eq!(pin_driver(&cfg, &drv, &h.s()), None);
         assert!(pin_driver(&cfg, &env, &h.s()).is_some_and(|l| l.contains("pinned")));
         let raw = std::fs::read_to_string(&cfg).unwrap_or_default();
-        let v = JsonValue::from_json_str(&raw).unwrap_or(JsonValue::Null);
+        let v = memory_core::toml_json::parse(&raw).unwrap_or(JsonValue::Null);
         assert_eq!(
-            v.get("storageDriver").and_then(JsonValue::as_str),
+            v.get("storage_driver").and_then(JsonValue::as_str),
             Some("filesystem")
         );
         let mode = cfg
@@ -372,7 +376,8 @@ mod tests {
         assert_eq!(pin_driver(&cfg, &env, &h.s()), None);
         let cfg = write(
             &data,
-            r#","storageDriver":"postgres","databaseUrl":"postgres://x@y/z""#,
+            r#"storage_driver = "postgres"
+database_url = "postgres://x@y/z""#,
         );
         assert_eq!(pin_driver(&cfg, &env, &h.s()), None);
     }

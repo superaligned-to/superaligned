@@ -95,7 +95,7 @@ impl DecisionModel for Picky {
 
 fn cfg_of(dir: &Path) -> Config {
     let raw = JsonValue::from_json_str(
-        &json!({"dataDir": dir.to_string_lossy(), "storageDriver": "filesystem", "listenAddress": "127.0.0.1", "namespaces": [{"name": "alpha"}]})
+        &json!({"data_dir": dir.to_string_lossy(), "storage_driver": "filesystem", "listen_address": "127.0.0.1", "namespaces": [{"name": "alpha"}]})
             .to_string(),
     )
     .unwrap_or_else(|e| panic!("{e}"));

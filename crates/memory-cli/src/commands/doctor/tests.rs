@@ -56,9 +56,9 @@ fn client(fail_after: Option<usize>) -> LlmClient {
 
 fn cfg(extra: &str) -> Config {
     let raw = format!(
-        r#"{{"dataDir":"/tmp/nm-doctor-none","tokenStorePath":"/tmp/nm-doctor-none/t.json","embeddingApiKey":"sk","llmApiKey":"k","embeddingDriver":"none"{extra}}}"#
+        "data_dir = \"/tmp/nm-doctor-none\"\ntoken_store_path = \"/tmp/nm-doctor-none/t.json\"\nembedding_api_key = \"sk\"\nllm_api_key = \"k\"\nembedding_driver = \"none\"\n{extra}"
     );
-    let v = JsonValue::from_json_str(&raw).unwrap_or(JsonValue::Null);
+    let v = memory_core::toml_json::parse(&raw).unwrap_or(JsonValue::Null);
     match parse_config(&v, &Env::new(), "/home/x") {
         Ok(c) => c,
         Err(e) => panic!("{}", e.text()),
@@ -176,8 +176,8 @@ async fn a_healthy_run_reports_provider_tiers_rate_and_harness() {
 
 #[tokio::test]
 async fn a_keyless_public_endpoint_warns() {
-    let raw = r#"{"dataDir":"/tmp/nm-doctor-none","tokenStorePath":"/tmp/nm-doctor-none/t.json","embeddingApiKey":"sk","embeddingDriver":"none"}"#;
-    let v = JsonValue::from_json_str(raw).unwrap_or(JsonValue::Null);
+    let raw = "data_dir = \"/tmp/nm-doctor-none\"\ntoken_store_path = \"/tmp/nm-doctor-none/t.json\"\nembedding_api_key = \"sk\"\nembedding_driver = \"none\"\n";
+    let v = memory_core::toml_json::parse(raw).unwrap_or(JsonValue::Null);
     let c = match parse_config(&v, &Env::new(), "/home/x") {
         Ok(c) => c,
         Err(e) => panic!("{}", e.text()),
@@ -188,7 +188,12 @@ async fn a_keyless_public_endpoint_warns() {
         ..DoctorOpts::default()
     };
     let r = run_doctor_with(&c, &client(None), None, &opts, &h).await;
-    assert!(r.out.iter().any(|l| l.starts_with("warning: no llmApiKey and api.openai.com is a public endpoint")));
+    assert!(
+        r.out
+            .iter()
+            .any(|l| l
+                .starts_with("warning: no llm_api_key and api.openai.com is a public endpoint"))
+    );
 }
 
 #[tokio::test]
@@ -619,7 +624,7 @@ async fn a_failing_decision_model_is_classified_and_fails() {
         r.err
     );
     let bad = with_decider(Err(
-        "decisionApiKey (or MEMORY_DECISION_API_KEY) is required for decision provider jev"
+        "decision_api_key (or MEMORY_DECISION_API_KEY) is required for decision provider jev"
             .to_owned(),
     ));
     let r = run_doctor_with(&cfg(""), &client(None), None, &bad, &h).await;
@@ -627,7 +632,7 @@ async fn a_failing_decision_model_is_classified_and_fails() {
     assert!(
         r.err
             .iter()
-            .any(|l| l.starts_with("decision model: decisionApiKey")),
+            .any(|l| l.starts_with("decision model: decision_api_key")),
         "{:?}",
         r.err
     );
@@ -636,19 +641,19 @@ async fn a_failing_decision_model_is_classified_and_fails() {
 #[test]
 fn the_decision_check_follows_the_config() {
     assert!(decision_check(&cfg("")).is_none());
-    let chat = decision_check(&cfg(r#","decisionProvider":"chat""#));
+    let chat = decision_check(&cfg("decision_provider = \"chat\"\n"));
     match chat {
         Some(Ok(d)) => assert_eq!(d.label, "chat model (fast tier)"),
         _ => panic!("chat was not selected"),
     }
-    let keyless = decision_check(&cfg(r#","decisionProvider":"jev""#));
+    let keyless = decision_check(&cfg("decision_provider = \"jev\"\n"));
     assert!(
-        matches!(&keyless, Some(Err(e)) if e.contains("decisionApiKey (or MEMORY_DECISION_API_KEY) is required")),
+        matches!(&keyless, Some(Err(e)) if e.contains("decision_api_key (or MEMORY_DECISION_API_KEY) is required")),
         "{:?}",
         keyless.map(|r| r.map(|d| d.label))
     );
     let keyed = decision_check(&cfg(
-        r#","decisionProvider":"openai","decisionApiKey":"k","decisionModel":"m-1""#,
+        "decision_provider = \"openai\"\ndecision_api_key = \"k\"\ndecision_model = \"m-1\"\n",
     ));
     match keyed {
         Some(Ok(d)) => assert_eq!(d.label, "openai at https://api.openai.com (m-1)"),
@@ -679,7 +684,7 @@ async fn doctor_cli(provider: &str, cli: Result<Readiness, String>) -> CommandRe
         cli: Some(cli),
         ..DoctorOpts::default()
     };
-    let c = cfg(&format!(r#","llmProvider":"{provider}""#));
+    let c = cfg(&format!("llm_provider = \"{provider}\"\n"));
     run_doctor_with(&c, &client(None), None, &opts, &h).await
 }
 
@@ -713,14 +718,14 @@ async fn a_signed_out_or_missing_cli_fails_the_check() {
     );
     let r = doctor_cli(
         "opencode",
-        Err("opencode was not found on PATH; set opencodeExecutable to its full path".to_owned()),
+        Err("opencode was not found on PATH; set opencode_executable to its full path".to_owned()),
     )
     .await;
     assert_eq!(r.exit_code, 1);
     assert_eq!(
         r.err.first().map(String::as_str),
         Some(
-            "opencode CLI: opencode was not found on PATH; set opencodeExecutable to its full path"
+            "opencode CLI: opencode was not found on PATH; set opencode_executable to its full path"
         )
     );
     let r = doctor_cli("claude", Ok(ready(true, false))).await;
@@ -735,12 +740,16 @@ async fn a_signed_out_or_missing_cli_fails_the_check() {
 #[tokio::test]
 async fn the_cli_check_only_runs_for_the_cli_backends() {
     assert!(cli_check(&cfg("")).await.is_none());
-    assert!(cli_check(&cfg(r#","llmProvider":"codex""#)).await.is_none());
-    let c = cfg(r#","llmProvider":"claude","claudeExecutable":"/nonexistent/claude""#);
+    assert!(
+        cli_check(&cfg("llm_provider = \"codex\"\n"))
+            .await
+            .is_none()
+    );
+    let c = cfg("llm_provider = \"claude\"\nclaude_executable = \"/nonexistent/claude\"\n");
     let r = cli_check(&c).await.unwrap_or_else(|| panic!("skipped"));
     assert!(
         r.err()
-            .is_some_and(|e| e.ends_with("set claudeExecutable to its full path")),
+            .is_some_and(|e| e.ends_with("set claude_executable to its full path")),
     );
 }
 

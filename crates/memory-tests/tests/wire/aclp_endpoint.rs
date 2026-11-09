@@ -39,11 +39,11 @@ async fn tool(port: u16, name: &str, args: Value) -> Value {
 async fn start(dir: &Path, settings: Option<Value>) -> Booted {
     let raw = JsonValue::from_json_str(
         &json!({
-            "dataDir": dir.to_string_lossy(),
-            "storageDriver": "filesystem",
-            "embeddingDriver": "none",
-            "listenAddress": "127.0.0.1",
-            "defaultNamespace": "alpha",
+            "data_dir": dir.to_string_lossy(),
+            "storage_driver": "filesystem",
+            "embedding_driver": "none",
+            "listen_address": "127.0.0.1",
+            "default_namespace": "alpha",
             "namespaces": [{"name": "alpha"}]
         })
         .to_string(),
@@ -215,7 +215,7 @@ fn observe_policy_disables_recall_and_unsupported_calls_fail_closed() {
         .block_on(async {
             let dir = temp_dir("memory-aclp-policy-");
             let policy =
-                json!({"agentOverrides": {"local": {"observeEvents": ["message.received"]}}});
+                json!({"agent_overrides": {"local": {"observeEvents": ["message.received"]}}});
             let live = start(dir.path(), Some(policy)).await;
             tool(
                 live.port(),

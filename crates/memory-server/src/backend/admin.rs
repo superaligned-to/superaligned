@@ -134,9 +134,9 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             let deps = ConnectionTestDeps {
                 client: &b.client,
                 embeddings: b.embeddings.as_deref(),
-                provider: e.string("llmProvider"),
-                model_fast: e.string("modelFast"),
-                model_deep: e.string("modelDeep"),
+                provider: e.string("llm_provider"),
+                model_fast: e.string("model_fast"),
+                model_deep: e.string("model_deep"),
                 now_ms: &now_ms,
             };
             json(Ok(test_connections(&deps, target).await))

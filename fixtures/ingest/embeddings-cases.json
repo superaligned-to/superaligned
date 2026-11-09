@@ -346,7 +346,7 @@
       "expected": 3,
       "ok": false,
       "width": null,
-      "message": "the provider returned 2-dimensional vectors and the configured space is 3. Set embeddingDimensions to what this model actually serves, or point at a model that serves the configured width."
+      "message": "the provider returned 2-dimensional vectors and the configured space is 3. Set embedding_dimensions to what this model actually serves, or point at a model that serves the configured width."
     },
     {
       "vectors": [],
@@ -517,7 +517,7 @@
       ],
       "sleeps": [],
       "spaceBefore": {
-        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embedding_dimensions, or embed once so the width can be observed."
       },
       "spaceAfter": {
         "id": "text-embedding-3-small@3",
@@ -579,7 +579,7 @@
         500
       ],
       "spaceBefore": {
-        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embedding_dimensions, or embed once so the width can be observed."
       },
       "spaceAfter": {
         "id": "text-embedding-3-small@2",
@@ -609,10 +609,10 @@
       ],
       "sleeps": [],
       "spaceBefore": {
-        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embedding_dimensions, or embed once so the width can be observed."
       },
       "spaceAfter": {
-        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embedding_dimensions, or embed once so the width can be observed."
       },
       "message": "http://127.0.0.1:11434/v1/embeddings refused the call: HTTP 400: unknown model",
       "kind": "rejected"
@@ -651,10 +651,10 @@
         250
       ],
       "spaceBefore": {
-        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embedding_dimensions, or embed once so the width can be observed."
       },
       "spaceAfter": {
-        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embedding_dimensions, or embed once so the width can be observed."
       },
       "message": "http://127.0.0.1:11434/v1/embeddings is unreachable (fetch failed)",
       "kind": "unreachable"
@@ -666,10 +666,10 @@
       "calls": [],
       "sleeps": [],
       "spaceBefore": {
-        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embedding_dimensions, or embed once so the width can be observed."
       },
       "spaceAfter": {
-        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embedding_dimensions, or embed once so the width can be observed."
       },
       "message": null,
       "kind": null
@@ -681,10 +681,10 @@
       "calls": [],
       "sleeps": [],
       "spaceBefore": {
-        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embedding_dimensions, or embed once so the width can be observed."
       },
       "spaceAfter": {
-        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embedding_dimensions, or embed once so the width can be observed."
       },
       "message": "refusing to embed an empty string",
       "kind": "rejected"
@@ -710,10 +710,10 @@
       ],
       "sleeps": [],
       "spaceBefore": {
-        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embedding_dimensions, or embed once so the width can be observed."
       },
       "spaceAfter": {
-        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embedding_dimensions, or embed once so the width can be observed."
       },
       "message": "the provider returned mixed widths: embedding 0 has 2 and 1 has 1",
       "kind": "dimension_mismatch"
@@ -748,7 +748,7 @@
         "model": "text-embedding-3-small",
         "dimensions": 3
       },
-      "message": "the provider returned 2-dimensional vectors and the configured space is 3. Set embeddingDimensions to what this model actually serves, or point at a model that serves the configured width.",
+      "message": "the provider returned 2-dimensional vectors and the configured space is 3. Set embedding_dimensions to what this model actually serves, or point at a model that serves the configured width.",
       "kind": "dimension_mismatch"
     },
     {
@@ -783,7 +783,7 @@
       ],
       "sleeps": [],
       "spaceBefore": {
-        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embeddingDimensions, or embed once so the width can be observed."
+        "refused": "the embedding space for text-embedding-3-small is not known yet. Set embedding_dimensions, or embed once so the width can be observed."
       },
       "spaceAfter": {
         "id": "text-embedding-3-small@2",

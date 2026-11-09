@@ -34,6 +34,7 @@ pub mod search;
 pub mod source;
 pub mod supersession;
 pub mod temporal;
+pub mod toml_json;
 pub mod types;
 pub mod write_envelope;
 

@@ -1,6 +1,6 @@
 //! A small ECMAScript-flavoured matcher for operator-supplied patterns.
 //!
-//! The settings write path compiles `neverStorePatterns` and `signalWords`
+//! The settings write path compiles `never_store_patterns` and `signal_words`
 //! (Node's `CompiledSignalWords` / `neverStoreRule`), and the write path shares
 //! the same matcher for `scanSignals` and `screenContent`. The workspace carries
 //! no regex engine, and adding one would exceed the crate size budget, so the
@@ -19,8 +19,8 @@
 //! named groups, unicode property escapes (`\p{…}`), inline flag groups and
 //! character-class set operations (`&&`, `--`). Node's engine accepts those,
 //! so a store that carries such a pattern is accepted by the Node engine and
-//! refused by this one. That difference is intentional: `neverStorePatterns`
-//! and `signalWords` are operator-edited strings, and silently ignoring a rule
+//! refused by this one. That difference is intentional: `never_store_patterns`
+//! and `signal_words` are operator-edited strings, and silently ignoring a rule
 //! is the one failure this module exists to prevent.
 //!
 //! Matching is case-insensitive when asked (the `iu` flags of the Node call

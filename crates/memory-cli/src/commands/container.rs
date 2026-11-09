@@ -24,26 +24,26 @@ pub fn container_config(env: &Env, data_dir: &str) -> JsonValue {
     let provider = trimmed(env, "MEMORY_LLM_PROVIDER")
         .unwrap_or_else(|| LlmProvider::OpenAi.as_str().to_owned());
     let mut m: Vec<(String, JsonValue)> = vec![
-        ("dataDir".to_owned(), str_val(data_dir)),
-        ("storageDriver".to_owned(), str_val("filesystem")),
-        ("defaultNamespace".to_owned(), str_val(&namespace)),
+        ("data_dir".to_owned(), str_val(data_dir)),
+        ("storage_driver".to_owned(), str_val("filesystem")),
+        ("default_namespace".to_owned(), str_val(&namespace)),
         (
             "namespaces".to_owned(),
             JsonValue::Array(vec![obj(vec![("name", str_val(&namespace))])]),
         ),
-        ("listenAddress".to_owned(), str_val("0.0.0.0")),
-        ("listenPort".to_owned(), JsonValue::Number(8787.0)),
-        ("llmProvider".to_owned(), str_val(&provider)),
+        ("listen_address".to_owned(), str_val("0.0.0.0")),
+        ("listen_port".to_owned(), JsonValue::Number(8787.0)),
+        ("llm_provider".to_owned(), str_val(&provider)),
         (
-            "codexHome".to_owned(),
+            "codex_home".to_owned(),
             str_val(&path_join(&[data_dir, "codex"])),
         ),
     ];
     for (key, name) in [
-        ("modelFast", "MEMORY_MODEL_FAST"),
-        ("modelDeep", "MEMORY_MODEL_DEEP"),
-        ("llmBaseUrl", "MEMORY_LLM_BASE_URL"),
-        ("embeddingModel", "MEMORY_EMBEDDING_MODEL"),
+        ("model_fast", "MEMORY_MODEL_FAST"),
+        ("model_deep", "MEMORY_MODEL_DEEP"),
+        ("llm_base_url", "MEMORY_LLM_BASE_URL"),
+        ("embedding_model", "MEMORY_EMBEDDING_MODEL"),
     ] {
         if let Some(v) = trimmed(env, name) {
             m.push((key.to_owned(), str_val(&v)));
@@ -53,7 +53,7 @@ pub fn container_config(env: &Env, data_dir: &str) -> JsonValue {
 }
 
 pub fn ensure_container_config(data_dir: &str) -> Result<(String, bool), String> {
-    let file = path_join(&[data_dir, "memory.json"]);
+    let file = path_join(&[data_dir, "memory.toml"]);
     if Path::new(&file).exists() {
         return Ok((file, false));
     }
@@ -66,10 +66,7 @@ fn write_container_config(env: &Env, data_dir: &str, file: &str) -> Result<(), S
         .mode(0o700)
         .create(data_dir)
         .map_err(|e| e.to_string())?;
-    let body = format!(
-        "{}\n",
-        container_config(env, data_dir).to_json_pretty_string()
-    );
+    let body = memory_core::toml_json::to_string(&container_config(env, data_dir));
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -89,11 +86,11 @@ pub async fn run_container(sys: &Sys) -> CommandResult {
 
 /// A container runs no backup scheduler and its default backup directory
 /// would sit on whatever the container happens to mount, so a configured
-/// sink needs an explicit `backupDir`.
+/// sink needs an explicit `backup_dir`.
 pub fn backup_check(cfg: &memory_service::config::Config) -> Result<(), String> {
     if cfg.backup_driver != memory_service::config::BackupDriver::None && cfg.backup_dir.is_none() {
         return Err(format!(
-            "backupDriver \"{}\" in a container needs an explicit backupDir; containers run no backup scheduler, so run `memory backup now` from your own scheduler",
+            "backup_driver \"{}\" in a container needs an explicit backup_dir; containers run no backup scheduler, so run `memory backup now` from your own scheduler",
             cfg.backup_driver.as_str()
         ));
     }
@@ -147,22 +144,22 @@ mod tests {
     use super::*;
 
     fn cfg_of(raw: &str) -> memory_service::config::Config {
-        let v = JsonValue::from_json_str(raw).unwrap_or(JsonValue::Null);
+        let v = memory_core::toml_json::parse(raw).unwrap_or(JsonValue::Null);
         parse_config(&v, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{e}"))
     }
 
     #[test]
     fn a_container_sink_needs_an_explicit_backup_dir() {
-        assert!(backup_check(&cfg_of(r#"{"dataDir":"/data"}"#)).is_ok());
+        assert!(backup_check(&cfg_of("data_dir = \"/data\"\n")).is_ok());
         let e = backup_check(&cfg_of(
-            r#"{"dataDir":"/data","backupDriver":"filesystem"}"#,
+            "data_dir = \"/data\"\nbackup_driver = \"filesystem\"\n",
         ))
         .err()
         .unwrap_or_default();
-        assert!(e.contains("needs an explicit backupDir"), "{e}");
+        assert!(e.contains("needs an explicit backup_dir"), "{e}");
         assert!(
             backup_check(&cfg_of(
-                r#"{"dataDir":"/data","backupDriver":"filesystem","backupDir":"/backups"}"#
+                "data_dir = \"/data\"\nbackup_driver = \"filesystem\"\nbackup_dir = \"/backups\"\n"
             ))
             .is_ok()
         );
@@ -173,13 +170,13 @@ mod tests {
     fn container_config_uses_personal_default_namespace_unless_selected() {
         assert_eq!(
             container_config(&Env::new(), "/data")
-                .get("defaultNamespace")
+                .get("default_namespace")
                 .and_then(JsonValue::as_str),
             Some("default")
         );
         assert_eq!(
             container_config(&env_of([("MEMORY_NAMESPACE", "work")]), "/data")
-                .get("defaultNamespace")
+                .get("default_namespace")
                 .and_then(JsonValue::as_str),
             Some("work")
         );
@@ -197,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_volume_gets_memory_json() {
+    fn a_fresh_volume_gets_memory_toml() {
         let dir = std::env::temp_dir().join(format!("memory-container-{}", uuid::Uuid::new_v4()));
         let data_dir = dir.to_string_lossy().into_owned();
         let file = match ensure_container_config(&data_dir) {

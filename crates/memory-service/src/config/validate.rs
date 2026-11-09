@@ -1,20 +1,11 @@
 //! The shared validators: the checks the field table names, for both the
 //! config file and the settings patch path.
-//!
-//! Config refusals are fixture-locked to zod's wording and issue order; the
-//! settings-only variants below reuse the same issue channel so a settings
-//! patch reports in the same idiom, without a second validator table.
 
 use memory_core::js_json::JsonValue;
 
 use super::expand_tilde;
 use super::schema::{Default, Field, NAMESPACE_PROPERTIES, Transform, Validator};
 use crate::signal::{SIGNAL_WORD_LEN_MAX, SIGNAL_WORDS_MAX};
-
-// ---------------------------------------------------------------------------
-
-// Validation. One issue per failed field, in schema order, each already
-// labelled the way zod labels it after `path.join(".")`.
 
 pub(crate) fn path_label(path: &[String]) -> String {
     if path.is_empty() {
@@ -42,9 +33,7 @@ pub(crate) fn issue(issues: &mut Vec<String>, path: &[String], message: impl AsR
 fn apply_transform(transform: Transform, value: &str) -> String {
     match transform {
         Transform::Keep => value.to_owned(),
-        // Node's `expandTilde` always resolves against `os.homedir()`; the
-        // `home` a caller passes steers discovery only. The lane's recorded
-        // defaults depend on that split.
+        // The home a caller passes steers discovery only; `~` always resolves against the real home.
         Transform::ExpandTilde => expand_tilde(value),
     }
 }
@@ -78,7 +67,6 @@ fn js_number(text: &str) -> f64 {
     }
 }
 
-/// zod's `util.joinValues`: every option single-quoted, ` | `-joined.
 pub(crate) fn enum_values(values: &[&str]) -> String {
     values
         .iter()
@@ -129,7 +117,6 @@ pub(crate) fn validate(
                     None
                 }
             },
-            // The union of boolean and string has no branch for anything else.
             _ => {
                 issue(issues, path, "Invalid input");
                 None
@@ -414,8 +401,6 @@ pub(crate) fn default_value(field: &Field) -> Option<JsonValue> {
     }
 }
 
-/// A `z.number().int().min().max()` value: numbers only, unlike the config's
-/// `intish`.
 fn validate_store_number(
     path: &[String],
     value: &JsonValue,
@@ -459,7 +444,6 @@ fn validate_store_bool(path: &[String], value: &JsonValue, issues: &mut Vec<Stri
     }
 }
 
-/// `z.string().trim().min(1).max(n)`: the trimmed length is the test.
 fn validate_trimmed_string(
     path: &[String],
     value: &JsonValue,
@@ -492,7 +476,6 @@ fn validate_trimmed_string(
     }
 }
 
-/// A `z.string().min(1).max(n)` list, element-wise, with the array ceiling.
 fn validate_string_list(
     path: &mut Vec<String>,
     value: &JsonValue,

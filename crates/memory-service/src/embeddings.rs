@@ -380,7 +380,7 @@ pub fn assert_uniform_width(
         && width != expected
     {
         return Err(EmbeddingError::dimension_mismatch(format!(
-            "the provider returned {width}-dimensional vectors and the configured space is {expected}. Set embeddingDimensions to what this model actually serves, or point at a model that serves the configured width."
+            "the provider returned {width}-dimensional vectors and the configured space is {expected}. Set embedding_dimensions to what this model actually serves, or point at a model that serves the configured width."
         )));
     }
     Ok(width)
@@ -607,7 +607,7 @@ impl Embeddings for OpenAiEmbeddings {
             .clone();
         observed.ok_or_else(|| {
             EmbeddingError::dimension_mismatch(format!(
-                "the embedding space for {} is not known yet. Set embeddingDimensions, or embed once so the width can be observed.",
+                "the embedding space for {} is not known yet. Set embedding_dimensions, or embed once so the width can be observed.",
                 self.model
             ))
         })

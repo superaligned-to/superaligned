@@ -67,14 +67,13 @@ pub fn default_settings_file(home: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use memory_core::js_json::JsonValue;
     use memory_service::config::parse_config;
     use memory_service::env_compat::Env;
 
     use super::*;
 
     fn cfg(raw: &str) -> Config {
-        let raw = JsonValue::from_json_str(raw).unwrap_or_else(|e| panic!("{e}"));
+        let raw = memory_core::toml_json::parse(raw).unwrap_or_else(|e| panic!("{e}"));
         parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"))
     }
 
@@ -85,17 +84,13 @@ mod tests {
             Some("http://127.0.0.1:8788/aclp")
         );
         assert_eq!(
-            aclp_url(
-                "http://localhost:9000",
-                Some(&cfg(r#"{"listenPort":9000}"#))
-            )
-            .as_deref(),
+            aclp_url("http://localhost:9000", Some(&cfg("listen_port = 9000\n"))).as_deref(),
             Some("http://127.0.0.1:9001/aclp")
         );
         assert_eq!(
             aclp_url(
                 "http://127.0.0.1:8787",
-                Some(&cfg(r#"{"aclpListenPort":7000}"#))
+                Some(&cfg("aclp_listen_port = 7000\n"))
             )
             .as_deref(),
             Some("http://127.0.0.1:7000/aclp")

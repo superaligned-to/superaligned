@@ -1,4 +1,3 @@
-import json
 import os
 import shutil
 import sys
@@ -21,14 +20,13 @@ def main() -> int:
     assert isinstance(provider, MemoryProvider), provider
     assert provider.name == "memory"
     assert provider.is_available() is False
-    cfg = {"endpoint": "http://127.0.0.1:8788/aclp", "timeout_ms": 6000}
-    (home / "memory.json").write_text(json.dumps(cfg))
+    (home / "memory.toml").write_text('endpoint = "http://127.0.0.1:8788/aclp"\ntimeout_ms = 6000\n')
     assert provider.is_available() is True
-    (home / "memory.json").unlink()
+    (home / "memory.toml").unlink()
     assert provider.is_available() is False
     second = load_memory_provider("memory")
     assert second is not provider
-    print("memory provider loads and is_available follows memory.json")
+    print("memory provider loads and is_available follows memory.toml")
     return 0
 
 

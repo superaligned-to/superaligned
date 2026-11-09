@@ -28,7 +28,7 @@ use super::{
 pub fn chat_completions_url(base_url: &str) -> Result<String, LlmError> {
     let trimmed = js_trim(base_url).trim_end_matches('/').to_owned();
     if trimmed.is_empty() {
-        return Err(LlmError::message("llmBaseUrl must not be empty"));
+        return Err(LlmError::message("llm_base_url must not be empty"));
     }
     Ok(format!("{trimmed}/chat/completions"))
 }
@@ -344,7 +344,7 @@ mod tests {
         );
         assert_eq!(
             chat_completions_url("   ").err().map(|error| error.message),
-            Some("llmBaseUrl must not be empty".to_owned())
+            Some("llm_base_url must not be empty".to_owned())
         );
     }
 

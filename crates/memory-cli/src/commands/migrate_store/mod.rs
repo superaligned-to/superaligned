@@ -86,7 +86,7 @@ pub async fn open_side(t: &Target, home: &str) -> Result<(Side, Option<Running>)
             let url = t
                 .url
                 .as_deref()
-                .ok_or_else(|| "databaseUrl is required for postgres storage".to_owned())?;
+                .ok_or_else(|| "database_url is required for postgres storage".to_owned())?;
             let label = format!("postgres {}", redact(url));
             Ok((Side::postgres(&label, url, None).await?, None))
         }

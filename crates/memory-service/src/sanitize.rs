@@ -179,7 +179,7 @@ pub fn never_store_rule(
 }
 
 /// `compileNeverStore`: the settings write path's view of the same rules,
-/// with the `neverStorePatterns[i]` index in the message.
+/// with the `never_store_patterns[i]` index in the message.
 pub fn compile_never_store(patterns: &[String]) -> Result<Vec<NeverStoreRule>, NeverStoreError> {
     patterns
         .iter()
@@ -187,7 +187,7 @@ pub fn compile_never_store(patterns: &[String]) -> Result<Vec<NeverStoreRule>, N
         .map(|(index, source)| {
             never_store_rule(source).map_err(|error| NeverStoreError {
                 message: format!(
-                    "neverStorePatterns[{index}] is not a valid regex: {}",
+                    "never_store_patterns[{index}] is not a valid regex: {}",
                     error.message()
                 ),
             })
@@ -318,7 +318,7 @@ mod tests {
         };
         assert_eq!(
             error.message(),
-            "neverStorePatterns[1] is not a valid regex: Invalid regular expression: /(/iu: Unterminated group"
+            "never_store_patterns[1] is not a valid regex: Invalid regular expression: /(/iu: Unterminated group"
         );
     }
 }

@@ -224,7 +224,7 @@ async fn service<S: StorageLike + 'static>(
         .await
         .expect("initialize memory storage");
     let raw = JsonValue::from_json_str(&serde_json::json!({
-        "dataDir": dir.to_string_lossy(), "storageDriver": "filesystem", "listenAddress": "127.0.0.1",
+        "data_dir": dir.to_string_lossy(), "storage_driver": "filesystem", "listen_address": "127.0.0.1",
         "namespaces": [{"name": "team"}, {"name": "archive"}]
     }).to_string()).expect("service config JSON");
     let cfg = parse_config(&raw, &Env::new(), "/nonexistent-home").expect("service config");

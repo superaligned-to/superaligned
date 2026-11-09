@@ -74,7 +74,7 @@ fn the_recorded_tilde_and_host_cases_hold() {
     }
     assert_eq!(
         home_config_path(FIXTURE_HOME),
-        format!("{FIXTURE_HOME}/.memory/memory.json"),
+        format!("{FIXTURE_HOME}/.memory/memory.toml"),
         "the home config path follows the renamed application"
     );
 }
@@ -84,22 +84,25 @@ fn a_rust_written_config_reads_back_identically() {
     let empty = Env::new();
     let raw = JsonValue::from_json_str(
         r#"{
-            "defaultNamespace": "team",
+            "default_namespace": "team",
             "namespaces": [{"name": "team"}],
-            "listenPort": "9090",
-            "graphEnabled": "off",
-            "storageDriver": "postgres",
-            "databaseUrl": "postgres://user@host/db",
-            "mmrLambda": 0.5,
-            "codexHome": "~/codex"
+            "listen_port": "9090",
+            "graph_enabled": "off",
+            "storage_driver": "postgres",
+            "database_url": "postgres://user@host/db",
+            "mmr_lambda": 0.5,
+            "codex_home": "~/codex"
         }"#,
     )
     .unwrap_or_else(|error| panic!("{error}"));
     let config = parse_config(&raw, &empty, FIXTURE_HOME).unwrap_or_else(|error| panic!("{error}"));
     let dir = temp_dir("memory-config-rust-");
-    let file = dir.path().join("memory.json");
-    std::fs::write(&file, config.to_json_value().to_json_string())
-        .unwrap_or_else(|error| panic!("{error}"));
+    let file = dir.path().join("memory.toml");
+    std::fs::write(
+        &file,
+        memory_core::toml_json::to_string(&config.to_json_value()),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
     set_mode(&file, 0o600);
     #[cfg(unix)]
     {

@@ -75,25 +75,29 @@ fn range_of(key: &str) -> (f64, f64) {
 }
 
 fn global_settings(eff: &Eff) -> ResolvedSettings {
-    let graph = eff.flag("graphEnabled");
+    let graph = eff.flag("graph_enabled");
     ResolvedSettings {
-        budget_tokens: eff.num("recallTokenBudget"),
-        limit: eff.num("recallMaxResults"),
-        max_hops: if graph { eff.num("graphMaxHops") } else { 0.0 },
-        beam_width: if graph {
-            eff.num("graphBeamWidth")
+        budget_tokens: eff.num("recall_token_budget"),
+        limit: eff.num("recall_max_results"),
+        max_hops: if graph {
+            eff.num("graph_max_hops")
         } else {
             0.0
         },
-        min_score: eff.num("graphMinScore"),
-        hop_decay: eff.num("graphHopDecay"),
-        mmr_lambda: eff.num("mmrLambda"),
+        beam_width: if graph {
+            eff.num("graph_beam_width")
+        } else {
+            0.0
+        },
+        min_score: eff.num("graph_min_score"),
+        hop_decay: eff.num("graph_hop_decay"),
+        mmr_lambda: eff.num("mmr_lambda"),
         observe_events: OBSERVE_EVENTS.iter().map(|e| (*e).to_owned()).collect(),
     }
 }
 
 fn override_of<'a>(eff: &'a Eff, token_id: &str) -> Option<&'a JsonValue> {
-    eff.get("agentOverrides").and_then(|o| o.get(token_id))
+    eff.get("agent_overrides").and_then(|o| o.get(token_id))
 }
 
 fn stored(eff: &Eff, token_id: &str) -> ResolvedSettings {
@@ -168,14 +172,14 @@ mod tests {
 
     fn eff(over: &[(&str, JsonValue)]) -> Eff {
         let mut entries = vec![
-            ("recallTokenBudget".to_owned(), JsonValue::Number(1000.0)),
-            ("recallMaxResults".to_owned(), JsonValue::Number(10.0)),
-            ("graphEnabled".to_owned(), JsonValue::Bool(true)),
-            ("graphMaxHops".to_owned(), JsonValue::Number(2.0)),
-            ("graphBeamWidth".to_owned(), JsonValue::Number(8.0)),
-            ("graphMinScore".to_owned(), JsonValue::Number(0.1)),
-            ("graphHopDecay".to_owned(), JsonValue::Number(0.7)),
-            ("mmrLambda".to_owned(), JsonValue::Number(0.5)),
+            ("recall_token_budget".to_owned(), JsonValue::Number(1000.0)),
+            ("recall_max_results".to_owned(), JsonValue::Number(10.0)),
+            ("graph_enabled".to_owned(), JsonValue::Bool(true)),
+            ("graph_max_hops".to_owned(), JsonValue::Number(2.0)),
+            ("graph_beam_width".to_owned(), JsonValue::Number(8.0)),
+            ("graph_min_score".to_owned(), JsonValue::Number(0.1)),
+            ("graph_hop_decay".to_owned(), JsonValue::Number(0.7)),
+            ("mmr_lambda".to_owned(), JsonValue::Number(0.5)),
         ];
         for (k, v) in over {
             entries.retain(|(held, _)| held != k);
@@ -196,7 +200,7 @@ mod tests {
     fn the_request_wins_over_the_override_which_wins_over_the_global_layer() {
         let overrides = JsonValue::from_json_str(r#"{"tok-a":{"limit":5,"maxHops":1}}"#)
             .unwrap_or(JsonValue::Null);
-        let e = eff(&[("agentOverrides", overrides)]);
+        let e = eff(&[("agent_overrides", overrides)]);
         let base = resolve_agent_settings(&e, "tok-a", &RecallOverrides::default());
         assert_eq!(
             (base.limit, base.max_hops, base.beam_width),
@@ -215,7 +219,7 @@ mod tests {
 
     #[test]
     fn a_disabled_graph_zeroes_the_walk() {
-        let e = eff(&[("graphEnabled", JsonValue::Bool(false))]);
+        let e = eff(&[("graph_enabled", JsonValue::Bool(false))]);
         let r = resolve_agent_settings(&e, "tok-a", &RecallOverrides::default());
         assert_eq!((r.max_hops, r.beam_width), (0.0, 0.0));
     }

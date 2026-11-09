@@ -49,19 +49,22 @@ test("a real memory daemon answers before_prompt_build over ACLP", {
 }, async () => {
   const home = mkdtempSync(join(tmpdir(), "nm-openclaw-bridge-"));
   const [port, aclp] = [await freePort(), await freePort()];
-  const cfg = join(home, "config.json");
+  const cfg = join(home, "config.toml");
   writeFileSync(
     cfg,
-    JSON.stringify({
-      dataDir: join(home, "data"),
-      storageDriver: "filesystem",
-      embeddingDriver: "none",
-      listenAddress: "127.0.0.1",
-      listenPort: port,
-      aclpListenPort: aclp,
-      defaultNamespace: "alpha",
-      namespaces: [{ name: "alpha" }],
-    }),
+    [
+      `data_dir = ${JSON.stringify(join(home, "data"))}`,
+      'storage_driver = "filesystem"',
+      'embedding_driver = "none"',
+      'listen_address = "127.0.0.1"',
+      `listen_port = ${port}`,
+      `aclp_listen_port = ${aclp}`,
+      'default_namespace = "alpha"',
+      "",
+      "[[namespaces]]",
+      'name = "alpha"',
+      "",
+    ].join("\n"),
   );
   chmodSync(cfg, 0o600);
   const daemon: ChildProcess = spawn(bin, ["serve", "--config", cfg], {

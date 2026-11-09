@@ -43,9 +43,12 @@ fn array<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
 
 fn config_for(data_dir: &str) -> Config {
     let raw = JsonValue::Object(vec![
-        ("dataDir".to_owned(), JsonValue::String(data_dir.to_owned())),
         (
-            "storageDriver".to_owned(),
+            "data_dir".to_owned(),
+            JsonValue::String(data_dir.to_owned()),
+        ),
+        (
+            "storage_driver".to_owned(),
             JsonValue::String("filesystem".to_owned()),
         ),
     ]);
@@ -67,17 +70,17 @@ async fn generic_setting_patch_is_retained_and_resolved() {
     seed_store(&config)
         .await
         .unwrap_or_else(|error| panic!("seed: {error}"));
-    let patch = JsonValue::from_json_str(r#"{"mmrLambda":0.5}"#)
+    let patch = JsonValue::from_json_str(r#"{"mmr_lambda":0.5}"#)
         .unwrap_or_else(|error| panic!("patch: {error}"));
     let outcome = write_store(&config, &patch, "test:actor", "test-time")
         .await
         .unwrap_or_else(|error| panic!("write: {error}"));
-    assert!(outcome.changed.iter().any(|key| key == "mmrLambda"));
+    assert!(outcome.changed.iter().any(|key| key == "mmr_lambda"));
     assert!(
         outcome
             .effective
             .iter()
-            .any(|(key, value)| key == "mmrLambda" && value.as_f64() == Some(0.5))
+            .any(|(key, value)| key == "mmr_lambda" && value.as_f64() == Some(0.5))
     );
 }
 
@@ -123,13 +126,13 @@ async fn settings_description_masks_secrets() {
     let dir = temp_dir("memory-settings-mask-");
     let data_dir = dir.path().to_string_lossy().into_owned();
     let raw = JsonValue::Object(vec![
-        ("dataDir".to_owned(), JsonValue::String(data_dir)),
+        ("data_dir".to_owned(), JsonValue::String(data_dir)),
         (
-            "storageDriver".to_owned(),
+            "storage_driver".to_owned(),
             JsonValue::String("filesystem".to_owned()),
         ),
         (
-            "databaseUrl".to_owned(),
+            "database_url".to_owned(),
             JsonValue::String(secret.to_owned()),
         ),
     ]);
@@ -141,7 +144,7 @@ async fn settings_description_masks_secrets() {
     assert!(
         view.secrets
             .iter()
-            .any(|(key, presence)| key == "databaseUrl" && *presence == "set")
+            .any(|(key, presence)| key == "database_url" && *presence == "set")
     );
     assert!(!format!("{:?}", view.values).contains("mask-password"));
     assert!(!format!("{:?}", view.secrets).contains("mask-password"));

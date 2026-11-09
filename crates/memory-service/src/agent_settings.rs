@@ -62,7 +62,7 @@ pub fn migrate_stored_settings(raw: &JsonValue) -> Option<JsonValue> {
     let next: Vec<(String, JsonValue)> = entries
         .iter()
         .map(|(key, val)| {
-            let (JsonValue::Object(overrides), "agentOverrides") = (val, key.as_str()) else {
+            let (JsonValue::Object(overrides), "agent_overrides") = (val, key.as_str()) else {
                 return (key.clone(), val.clone());
             };
             let migrated = overrides
@@ -302,7 +302,7 @@ mod tests {
             Err(error) => panic!("{value} is not JSON: {error}"),
         };
         let mut issues = Vec::new();
-        let mut path = vec!["agentOverrides".to_owned()];
+        let mut path = vec!["agent_overrides".to_owned()];
         validate_agent_overrides(&mut path, &parsed, &mut issues);
         issues
     }
@@ -322,24 +322,24 @@ mod tests {
             migrate_stored_settings(&parsed).map(|v| v.to_json_string())
         };
         assert_eq!(
-            migrate(r#"{"agentOverrides":{"google:1":{"observeEvents":["user-prompt-recall"],"limit":4}}}"#),
+            migrate(r#"{"agent_overrides":{"google:1":{"observeEvents":["user-prompt-recall"],"limit":4}}}"#),
             Some(
-                r#"{"agentOverrides":{"google:1":{"observeEvents":["context.resolve","message.received"],"limit":4}}}"#
+                r#"{"agent_overrides":{"google:1":{"observeEvents":["context.resolve","message.received"],"limit":4}}}"#
                     .to_owned()
             )
         );
         assert_eq!(
-            migrate(r#"{"agentOverrides":{"a:1":{"observeEvents":["session-start","post-tool-observe","session-end"]}}}"#),
-            Some(r#"{"agentOverrides":{"a:1":{"observeEvents":["tool.completed","session.ended"]}}}"#.to_owned())
+            migrate(r#"{"agent_overrides":{"a:1":{"observeEvents":["session-start","post-tool-observe","session-end"]}}}"#),
+            Some(r#"{"agent_overrides":{"a:1":{"observeEvents":["tool.completed","session.ended"]}}}"#.to_owned())
         );
         assert_eq!(
-            migrate(r#"{"agentOverrides":{"a:1":{"observeEvents":["context.resolve"]}}}"#),
+            migrate(r#"{"agent_overrides":{"a:1":{"observeEvents":["context.resolve"]}}}"#),
             None
         );
         assert!(
             issues_of(r#"{"google:abc":{"observeEvents":["user-prompt-recall"]}}"#)
                 .iter()
-                .any(|issue| issue.starts_with("agentOverrides.google:abc.observeEvents.0:")),
+                .any(|issue| issue.starts_with("agent_overrides.google:abc.observeEvents.0:")),
             "a pre-ACLP name is refused on write"
         );
     }
@@ -350,13 +350,17 @@ mod tests {
         assert!(
             issues
                 .iter()
-                .any(|issue| issue.starts_with("agentOverrides.nope.limit:"))
+                .any(|issue| issue.starts_with("agent_overrides.nope.limit:"))
         );
         assert!(
             issues
                 .iter()
-                .any(|issue| issue.starts_with("agentOverrides.nope.observeEvents.0:"))
+                .any(|issue| issue.starts_with("agent_overrides.nope.observeEvents.0:"))
         );
-        assert!(issues.iter().any(|issue| issue.starts_with("agentOverrides.nope:") && issue.contains("'scope'")));
+        assert!(
+            issues.iter().any(
+                |issue| issue.starts_with("agent_overrides.nope:") && issue.contains("'scope'")
+            )
+        );
     }
 }

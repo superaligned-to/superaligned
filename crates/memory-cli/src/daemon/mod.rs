@@ -643,11 +643,11 @@ mod tests {
     fn cfg(dir: &Path) -> Config {
         let raw = JsonValue::Object(vec![
             (
-                "dataDir".to_owned(),
+                "data_dir".to_owned(),
                 JsonValue::String(dir.to_string_lossy().into_owned()),
             ),
             (
-                "embeddingApiKey".to_owned(),
+                "embedding_api_key".to_owned(),
                 JsonValue::String("sk".to_owned()),
             ),
         ]);
@@ -672,17 +672,17 @@ mod tests {
         let d = tmp();
         let c = cfg(&d);
         let ops = Fake::new();
-        let started = run_daemon_with(&c, "start", "/tmp/memory.json", &ops).await;
+        let started = run_daemon_with(&c, "start", "/tmp/memory.toml", &ops).await;
         assert_eq!(started.exit_code, 0, "{:?}", started.err);
         assert!(started.out[0].contains("(pid 4242)"));
         assert_eq!(read_server_record(&c.data_dir).map(|r| r.pid), Some(4242));
-        let again = run_daemon_with(&c, "start", "/tmp/memory.json", &ops).await;
+        let again = run_daemon_with(&c, "start", "/tmp/memory.toml", &ops).await;
         assert_eq!(again.exit_code, 1);
         assert!(again.err[0].contains("already running (pid 4242)"));
-        let status = run_daemon_with(&c, "status", "/tmp/memory.json", &ops).await;
+        let status = run_daemon_with(&c, "status", "/tmp/memory.toml", &ops).await;
         assert_eq!(status.exit_code, 0);
         assert!(status.out[0].contains("running and answering"));
-        let stopped = run_daemon_with(&c, "stop", "/tmp/memory.json", &ops).await;
+        let stopped = run_daemon_with(&c, "stop", "/tmp/memory.toml", &ops).await;
         assert_eq!(stopped.out, vec!["stopped memory (pid 4242)".to_owned()]);
         assert!(read_server_record(&c.data_dir).is_none());
         let _ = std::fs::remove_dir_all(&d);

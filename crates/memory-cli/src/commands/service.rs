@@ -442,12 +442,12 @@ mod tests {
     fn the_plist_names_the_binary_serve_and_escapes_xml() {
         let p = render_plist(
             "/opt/memory",
-            "/etc/a&b/memory.json",
+            "/etc/a&b/memory.toml",
             "/var/log/s.log",
             "/usr/bin:/bin",
         );
         assert!(p.contains("<key>Label</key><string>com.superaligned.memory.server</string>"));
-        assert!(p.contains("    <string>/opt/memory</string>\n    <string>serve</string>\n    <string>--config</string>\n    <string>/etc/a&amp;b/memory.json</string>"));
+        assert!(p.contains("    <string>/opt/memory</string>\n    <string>serve</string>\n    <string>--config</string>\n    <string>/etc/a&amp;b/memory.toml</string>"));
         assert!(p.contains("<key>WorkingDirectory</key><string>/etc/a&amp;b</string>"));
         assert!(p.ends_with("</plist>\n"));
         assert_eq!(

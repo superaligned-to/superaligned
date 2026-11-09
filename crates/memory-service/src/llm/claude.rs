@@ -39,7 +39,7 @@ pub const OUTPUT_SCHEMA: &str = r#"{"type":"object"}"#;
 pub const NO_MCP: &str = r#"{"mcpServers":{}}"#;
 pub const NO_HOOKS: &str = r#"{"disableAllHooks":true}"#;
 pub const DEFAULT_SYSTEM: &str = "Answer with a single JSON object and nothing else.";
-pub const KEY: &str = "claudeExecutable";
+pub const KEY: &str = "claude_executable";
 
 const LOGIN_TIMEOUT_MS: u64 = 15_000;
 

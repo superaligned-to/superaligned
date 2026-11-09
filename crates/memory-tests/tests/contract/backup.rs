@@ -54,15 +54,15 @@ fn settings_with_secrets() -> String {
         .map(|k| ((*k).to_owned(), JsonValue::String(secret(k))))
         .collect();
     top.push((
-        "llmBaseUrl".to_owned(),
+        "llm_base_url".to_owned(),
         JsonValue::String("https://llm.source.example/v1".to_owned()),
     ));
     top.push((
-        "telegramChatId".to_owned(),
+        "telegram_chat_id".to_owned(),
         JsonValue::String("-100source".to_owned()),
     ));
     top.push((
-        "modelFast".to_owned(),
+        "model_fast".to_owned(),
         JsonValue::String("m-fast".to_owned()),
     ));
     top.push((
@@ -98,7 +98,7 @@ async fn fixture(data: &Path, secrets: bool) {
             &format!("{{\"tokens\":[{{\"secret\":\"{}\"}}]}}", secret("tokens")),
         );
     } else {
-        put(data, "state/settings.json", "{\"modelFast\":\"m-fast\"}");
+        put(data, "state/settings.json", "{\"model_fast\":\"m-fast\"}");
     }
 }
 
@@ -111,20 +111,20 @@ fn free_port() -> u16 {
 fn raw_config(data: &Path, driver: &str, backups: &Path) -> JsonValue {
     JsonValue::Object(vec![
         (
-            "dataDir".into(),
+            "data_dir".into(),
             JsonValue::String(data.to_string_lossy().into()),
         ),
-        ("storageDriver".into(), JsonValue::String(driver.into())),
-        ("embeddingDriver".into(), JsonValue::String("none".into())),
+        ("storage_driver".into(), JsonValue::String(driver.into())),
+        ("embedding_driver".into(), JsonValue::String("none".into())),
         (
-            "listenAddress".into(),
+            "listen_address".into(),
             JsonValue::String("127.0.0.1".into()),
         ),
         (
-            "listenPort".into(),
+            "listen_port".into(),
             JsonValue::Number(f64::from(free_port())),
         ),
-        ("defaultNamespace".into(), JsonValue::String("team".into())),
+        ("default_namespace".into(), JsonValue::String("team".into())),
         (
             "namespaces".into(),
             JsonValue::Array(
@@ -137,11 +137,11 @@ fn raw_config(data: &Path, driver: &str, backups: &Path) -> JsonValue {
             ),
         ),
         (
-            "backupDriver".into(),
+            "backup_driver".into(),
             JsonValue::String("filesystem".into()),
         ),
         (
-            "backupDir".into(),
+            "backup_dir".into(),
             JsonValue::String(backups.to_string_lossy().into()),
         ),
     ])
@@ -152,7 +152,7 @@ fn config(home: &Path, name: &str, data: &Path, driver: &str, backups: &Path) ->
     put(
         home,
         name,
-        &raw_config(data, driver, backups).to_json_pretty_string(),
+        &memory_core::toml_json::to_string(&raw_config(data, driver, backups)),
     );
     use std::os::unix::fs::PermissionsExt as _;
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
@@ -214,7 +214,7 @@ async fn a_filesystem_backup_restores_into_filesystem_and_sqlite() {
     let home = temp_dir("memory-backup-home-");
     let (data, backups) = (home.path().join("data"), home.path().join("backups"));
     fixture(&data, true).await;
-    let c = config(home.path(), "memory.json", &data, "filesystem", &backups);
+    let c = config(home.path(), "memory.toml", &data, "filesystem", &backups);
 
     let (code, out, err) = cli(home.path(), &["backup", "now", "--config", &c]).await;
     assert_eq!(code, 0, "{err:?}");
@@ -286,21 +286,20 @@ async fn backups_are_off_until_configured() {
     let home = temp_dir("memory-backup-off-");
     let data = home.path().join("data");
     fixture(&data, false).await;
-    let path = home.path().join("memory.json");
+    let path = home.path().join("memory.toml");
     put(
         home.path(),
-        "memory.json",
-        &JsonValue::Object(vec![
+        "memory.toml",
+        &memory_core::toml_json::to_string(&JsonValue::Object(vec![
             (
-                "dataDir".into(),
+                "data_dir".into(),
                 JsonValue::String(data.to_string_lossy().into()),
             ),
             (
-                "storageDriver".into(),
+                "storage_driver".into(),
                 JsonValue::String("filesystem".into()),
             ),
-        ])
-        .to_json_pretty_string(),
+        ])),
     );
     use std::os::unix::fs::PermissionsExt as _;
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
@@ -325,7 +324,7 @@ async fn no_secret_reaches_a_backup_or_the_journal_archive() {
     sweep_journals(&data, &["team".to_owned()], 14, 90, T0, None, Some(&sink)).await;
     assert!(!sink.list("journal/").await.unwrap_or_default().is_empty());
 
-    let c = config(home.path(), "memory.json", &data, "filesystem", &backups);
+    let c = config(home.path(), "memory.toml", &data, "filesystem", &backups);
     let (code, out, err) = cli(home.path(), &["backup", "now", "--config", &c]).await;
     assert_eq!(code, 0, "{err:?}");
     assert!(
@@ -372,7 +371,7 @@ async fn only_allow_listed_files_are_bundled() {
         "team/documents.json",
     ];
     let denied = [
-        "memory.json",
+        "memory.toml",
         "harness.json",
         "harness-credential.json",
         "codex/auth.json",
@@ -471,11 +470,11 @@ async fn a_restore_keeps_the_targets_endpoints_unless_asked() {
         .unwrap_or_else(|e| panic!("{e}"));
         let s = settings_at(&dst);
         assert_eq!(
-            s.get("modelFast").and_then(JsonValue::as_str),
+            s.get("model_fast").and_then(JsonValue::as_str),
             Some("m-fast")
         );
-        let url = s.get("llmBaseUrl").and_then(JsonValue::as_str);
-        let chat = s.get("telegramChatId").and_then(JsonValue::as_str);
+        let url = s.get("llm_base_url").and_then(JsonValue::as_str);
+        let chat = s.get("telegram_chat_id").and_then(JsonValue::as_str);
         if keep {
             assert_eq!(url, Some("https://llm.source.example/v1"));
             assert_eq!(chat, Some("-100source"));

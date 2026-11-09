@@ -102,7 +102,7 @@ async fn detect_backends() -> Detected {
     let sd = schema_defaults();
     let env = contained_env(std::env::vars());
     let codex = async {
-        let exe = discover(&sd.codex_executable, "codexExecutable")
+        let exe = discover(&sd.codex_executable, "codex_executable")
             .await
             .ok()?;
         Some(
@@ -563,7 +563,7 @@ async fn copy_existing_files(a: &InitAnswers, target: &str, sys: &Sys) -> Ask<()
     )? {
         note(
             &format!(
-                "memory migrate-store --to {to}  (run it with storageDriver set back to filesystem)"
+                "memory migrate-store --to {to}  (run it with storage_driver set back to filesystem)"
             ),
             "The files were left out of the new store",
         );

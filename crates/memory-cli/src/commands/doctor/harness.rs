@@ -189,7 +189,7 @@ fn stale(i: &Install, harness: &str) -> Vec<String> {
 
 pub fn installed(i: &Install) -> Vec<&'static str> {
     let mut out = Vec::new();
-    if (i.read)(&path_join(&[i.hermes, "memory.json"])).is_some()
+    if (i.read)(&path_join(&[i.hermes, "memory.toml"])).is_some()
         || (i.read)(&path_join(&[&hermes_plugin_dir(i.hermes), "__init__.py"])).is_some()
     {
         out.push("hermes");
@@ -233,8 +233,8 @@ fn check_bundles(i: &Install, hs: &[&str], out: &mut Vec<String>, err: &mut Vec<
         }
     }
     if hs.contains(&"hermes") {
-        let p = path_join(&[i.hermes, "memory.json"]);
-        let cfg = json((i.read)(&p));
+        let p = path_join(&[i.hermes, "memory.toml"]);
+        let cfg = (i.read)(&p).and_then(|raw| memory_core::toml_json::parse(&raw).ok());
         match text(cfg.as_ref().and_then(|c| c.get("endpoint"))) {
             Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
                 out.push(format!("hermes config: {p} posts to {url}"));

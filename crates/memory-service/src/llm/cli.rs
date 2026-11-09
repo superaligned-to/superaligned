@@ -594,12 +594,13 @@ mod tests {
 
     #[tokio::test]
     async fn discovery_names_the_key_to_set() {
-        let e = discover("/definitely/not/here/claude", "claudeExecutable")
+        let e = discover("/definitely/not/here/claude", "claude_executable")
             .await
             .err()
             .unwrap_or_else(|| panic!("found"));
         assert!(
-            e.message.ends_with("set claudeExecutable to its full path"),
+            e.message
+                .ends_with("set claude_executable to its full path"),
             "{}",
             e.message
         );

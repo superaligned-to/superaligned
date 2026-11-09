@@ -44,6 +44,10 @@ The OSS repository is currently private.
 
 ### Changed
 
+- Config moved from `memory.json` to `memory.toml` with snake_case keys
+  (`dataDir` is now `data_dir`). There is no JSON fallback. To convert, rewrite
+  the file as TOML, rename each key to snake_case and keep the 0600 mode. The
+  Hermes provider file `$HERMES_HOME/memory.json` is now `memory.toml`.
 - PostgreSQL (schema version 4) and SQLite (schema version 2) store the graph:
   `graph_nodes` holds one row per memory and `graph_edges` one row per declared
   link, both written in the memory's own transaction and deleted with it.

@@ -65,7 +65,7 @@ pub async fn open_backend(cfg: &Config) -> Result<Backend, String> {
             let url = cfg
                 .database_url
                 .clone()
-                .ok_or_else(|| "databaseUrl is required for postgres storage".to_owned())?;
+                .ok_or_else(|| "database_url is required for postgres storage".to_owned())?;
             let cache = Arc::new(match cfg.cache_driver {
                 CacheDriver::Memory => {
                     AnyCache::Memory(MemoryCache::new(MemoryCacheOptions::default()))

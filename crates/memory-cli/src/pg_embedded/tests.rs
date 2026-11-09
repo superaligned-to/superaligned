@@ -128,8 +128,8 @@ async fn resolve_leaves_other_drivers_alone_and_refuses_without_a_dist() {
     let hs = h.to_string_lossy().into_owned();
     let env = memory_service::env_compat::Env::new();
     let raw = |d: &str| {
-        memory_core::js_json::JsonValue::from_json_str(&format!(
-            r#"{{"dataDir":"{}","storageDriver":"{d}"}}"#,
+        memory_core::toml_json::parse(&format!(
+            "data_dir = \"{}\"\nstorage_driver = \"{d}\"\n",
             h.join("data").display()
         ))
         .unwrap_or(memory_core::js_json::JsonValue::Null)

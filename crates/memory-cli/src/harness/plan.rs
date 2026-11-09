@@ -293,8 +293,8 @@ fn hermes_plan(opts: &InstallOpts, secret: InstallTarget) -> InstallPlan {
         ));
     }
     targets.push(target(
-        path_join(&[&dir, "memory.json"]),
-        pretty(&hermes_config(opts)),
+        path_join(&[&dir, "memory.toml"]),
+        memory_core::toml_json::to_string(&hermes_config(opts)),
         0o644,
         Merge::Replace,
     ));
@@ -303,7 +303,7 @@ fn hermes_plan(opts: &InstallOpts, secret: InstallTarget) -> InstallPlan {
         targets,
         commands: Vec::new(),
         notes: vec![
-            format!("Hermes loads the provider from {dir}/plugins/memory and reads {dir}/memory.json."),
+            format!("Hermes loads the provider from {dir}/plugins/memory and reads {dir}/memory.toml."),
             "The provider posts each turn to memory's local ACLP endpoint; it fails open when memory is not running.".to_owned(),
             "Activate with: hermes config set memory.provider memory, restart Hermes, then confirm with: hermes memory status".to_owned(),
         ],

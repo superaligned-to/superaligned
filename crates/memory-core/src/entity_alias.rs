@@ -52,7 +52,7 @@ pub fn normalize_entity(entity_ref: &str) -> String {
     js_to_lowercase(js_trim(entity_ref))
 }
 
-/// `<dataDir>/<encoded namespace>/aliases.jsonl`, the one file per namespace.
+/// `<data_dir>/<encoded namespace>/aliases.jsonl`, the one file per namespace.
 #[must_use]
 pub fn alias_path_for(data_dir: &str, namespace: &str) -> String {
     format!(

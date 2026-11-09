@@ -68,13 +68,13 @@ pub(super) fn diagnostics(
     }
     let e = Eff(entries);
     Ok(obj(vec![
-        ("dataDir", s(&e.string("dataDir"))),
+        ("dataDir", s(&e.string("data_dir"))),
         (
             "namespaces",
             JsonValue::Number(access.read_namespaces.len() as f64),
         ),
-        ("modelFast", text_or_null(&e, "modelFast")),
-        ("modelDeep", text_or_null(&e, "modelDeep")),
+        ("modelFast", text_or_null(&e, "model_fast")),
+        ("modelDeep", text_or_null(&e, "model_deep")),
     ]))
 }
 
@@ -86,7 +86,7 @@ pub(super) fn alerts(
         return Err(Fail::new(403, "alerts is not authorized"));
     }
     let e = Eff(entries);
-    let dims = match e.get("embeddingDimensions") {
+    let dims = match e.get("embedding_dimensions") {
         Some(v) if *v != JsonValue::Null => v.clone(),
         _ => JsonValue::Null,
     };
@@ -98,11 +98,11 @@ pub(super) fn alerts(
                 (
                     "llm",
                     obj(vec![
-                        keep(&e, "llmProvider", "provider"),
-                        keep(&e, "llmBaseUrl", "baseUrl"),
-                        keep(&e, "modelFast", "modelFast"),
-                        keep(&e, "modelDeep", "modelDeep"),
-                        Some(("keySet", JsonValue::Bool(present(&e, "llmApiKey")))),
+                        keep(&e, "llm_provider", "provider"),
+                        keep(&e, "llm_base_url", "baseUrl"),
+                        keep(&e, "model_fast", "modelFast"),
+                        keep(&e, "model_deep", "modelDeep"),
+                        Some(("keySet", JsonValue::Bool(present(&e, "llm_api_key")))),
                     ]
                     .into_iter()
                     .flatten()
@@ -111,10 +111,10 @@ pub(super) fn alerts(
                 (
                     "embeddings",
                     obj(vec![
-                        keep(&e, "embeddingBaseUrl", "baseUrl"),
-                        keep(&e, "embeddingModel", "model"),
+                        keep(&e, "embedding_base_url", "baseUrl"),
+                        keep(&e, "embedding_model", "model"),
                         Some(("dimensions", dims)),
-                        Some(("keySet", JsonValue::Bool(present(&e, "embeddingApiKey")))),
+                        Some(("keySet", JsonValue::Bool(present(&e, "embedding_api_key")))),
                     ]
                     .into_iter()
                     .flatten()

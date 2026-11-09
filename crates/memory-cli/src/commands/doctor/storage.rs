@@ -60,7 +60,7 @@ fn has_pgvector(dist: &Path) -> bool {
         .any(|d| dist.join(d).join("vector.control").is_file())
 }
 
-/// A cluster left at the pre-`dataDir` location, `~/.memory/postgres/data`, and
+/// A cluster left at the pre-`data_dir` location, `~/.memory/postgres/data`, and
 /// none where this install now keeps it: the move is the user's to make.
 #[must_use]
 pub fn stranded_cluster(l: &Layout) -> Option<String> {

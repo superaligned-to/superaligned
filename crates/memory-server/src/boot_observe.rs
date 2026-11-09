@@ -35,14 +35,14 @@ pub async fn sweep_all(
     sink: Option<&dyn BackupSink>,
 ) {
     let e = Eff(entries);
-    let dir = Path::new(e.str("dataDir").unwrap_or_default());
-    let retention = e.num("journalRetentionDays");
-    let max_age = e.num("journalMaxAgeDays");
+    let dir = Path::new(e.str("data_dir").unwrap_or_default());
+    let retention = e.num("journal_retention_days");
+    let max_age = e.num("journal_max_age_days");
     let recall = e
-        .get("recallJournalRetentionDays")
+        .get("recall_journal_retention_days")
         .and_then(JsonValue::as_f64);
     let audit = e
-        .get("auditRetentionDays")
+        .get("audit_retention_days")
         .and_then(JsonValue::as_f64)
         .map(|d| d.max(0.0) as u32);
     let _ = sweep_journals(
@@ -96,15 +96,15 @@ pub async fn sweep_all(
 fn telegram_of(e: &Eff<'_>, dir: &str) -> TelegramConfig {
     TelegramConfig {
         data_dir: dir.into(),
-        telegram_bot_token: e.str("telegramBotToken").map(str::to_owned),
-        telegram_chat_id: e.str("telegramChatId").map(str::to_owned),
-        telegram_thread_id: e.get("telegramThreadId").and_then(JsonValue::as_f64),
+        telegram_bot_token: e.str("telegram_bot_token").map(str::to_owned),
+        telegram_chat_id: e.str("telegram_chat_id").map(str::to_owned),
+        telegram_thread_id: e.get("telegram_thread_id").and_then(JsonValue::as_f64),
     }
 }
 
 async fn evaluate(e: &Eff<'_>, tg: &TelegramConfig, namespace: &str, at: f64) {
-    let dir = Path::new(e.str("dataDir").unwrap_or_default());
-    let (hours, days) = (e.num("alarmWindowHours"), e.num("alarmBaselineDays"));
+    let dir = Path::new(e.str("data_dir").unwrap_or_default());
+    let (hours, days) = (e.num("alarm_window_hours"), e.num("alarm_baseline_days"));
     let bounds = window_bounds(at, hours, days);
     let state = read_namespace_alarm_state(dir).await;
     let since = at - hours * 3_600_000.0 - days * 86_400_000.0;
@@ -145,9 +145,9 @@ async fn evaluate(e: &Eff<'_>, tg: &TelegramConfig, namespace: &str, at: f64) {
     let decision = evaluate_alarm(&AlarmDecisionInput {
         summary: &summary,
         thresholds: AlarmThresholds {
-            window_hours: e.num("alarmWindowHours"),
-            cooldown_hours: e.num("alarmCooldownHours"),
-            duplicate_share: e.num("alarmDuplicateShare"),
+            window_hours: e.num("alarm_window_hours"),
+            cooldown_hours: e.num("alarm_cooldown_hours"),
+            duplicate_share: e.num("alarm_duplicate_share"),
         },
         last_fired_at: &cooldowns,
         at: bounds.window.to.clone(),
@@ -158,7 +158,7 @@ async fn evaluate(e: &Eff<'_>, tg: &TelegramConfig, namespace: &str, at: f64) {
     let Ok(http) = memory_service::llm::openai::http_client() else {
         return;
     };
-    let delivered = deliver_alarm(&http, tg, &alarm, e.num("alarmCooldownHours")).await;
+    let delivered = deliver_alarm(&http, tg, &alarm, e.num("alarm_cooldown_hours")).await;
     if !delivered {
         log::warn(
             "alarm delivery failed",
@@ -222,7 +222,7 @@ async fn backup_alarm(e: &Eff<'_>, tg: &TelegramConfig, sink: &SharedSink, at: f
     let Ok(http) = memory_service::llm::openai::http_client() else {
         return;
     };
-    if !deliver_alarm(&http, tg, &alarm, e.num("alarmCooldownHours")).await {
+    if !deliver_alarm(&http, tg, &alarm, e.num("alarm_cooldown_hours")).await {
         log::warn(
             "alarm delivery failed",
             &[("kind", JsonValue::String(alarm.kind.clone()))],

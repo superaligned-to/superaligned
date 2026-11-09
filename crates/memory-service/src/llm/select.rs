@@ -77,11 +77,11 @@ pub fn keyless_public_endpoint(config: &Config) -> Option<String> {
     }
     let key = crate::config::SECRET_ENV
         .iter()
-        .find(|entry| entry.key == "llmApiKey")
+        .find(|entry| entry.key == "llm_api_key")
         .map(|entry| entry.name)
         .unwrap_or("MEMORY_LLM_API_KEY");
     Some(format!(
-        "no llmApiKey and {host} is a public endpoint; set {key} if it needs one"
+        "no llm_api_key and {host} is a public endpoint; set {key} if it needs one"
     ))
 }
 
@@ -150,15 +150,15 @@ mod tests {
         let mut raw = memory_core::js_json::JsonValue::Object(vec![]);
         if let memory_core::js_json::JsonValue::Object(entries) = &mut raw {
             entries.push((
-                "dataDir".to_owned(),
+                "data_dir".to_owned(),
                 memory_core::js_json::JsonValue::String("/tmp/memory-select".to_owned()),
             ));
             entries.push((
-                "llmProvider".to_owned(),
+                "llm_provider".to_owned(),
                 memory_core::js_json::JsonValue::String(provider.to_owned()),
             ));
             entries.push((
-                "llmBaseUrl".to_owned(),
+                "llm_base_url".to_owned(),
                 memory_core::js_json::JsonValue::String(base_url.to_owned()),
             ));
         }

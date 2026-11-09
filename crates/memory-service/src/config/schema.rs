@@ -1,18 +1,10 @@
 //! The field table: one table owns every key's type, validator, mutability and
 //! default, and both the config file and the runtime settings store read it.
-//! `parse` validates a config file through it, `validate` implements the
-//! checks, and the settings registries are derived from it rather than listed
-//! beside it.
-
-// The field table. One table drives validation, the default values, the
-// settings registries and the shape the ceiling guard reads, so they cannot
-// drift.
 
 pub(crate) use super::validate::{issue, type_name};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Default {
-    /// Optional, no default: absent stays absent.
     None,
     Str(&'static str),
     Bool(bool),
@@ -42,7 +34,6 @@ pub(crate) enum Validator {
     Url {
         transform: Transform,
     },
-    /// `z.string().url().refine(...)`: the URL check first, then the protocol.
     UrlProtocol {
         prefixes: &'static [&'static str],
         message: &'static str,
@@ -52,7 +43,6 @@ pub(crate) enum Validator {
         min1: bool,
     },
     Namespaces,
-    /// A settings-store `z.number().int().min().max()`: numbers only.
     StrictNumber {
         min: f64,
         max: f64,
@@ -70,12 +60,9 @@ pub(crate) enum Validator {
     },
     SignalWords,
     AgentOverrides,
-    /// A settings value with no schema check of its own; preserved as written.
     Any,
 }
 
-/// Where a key appears: the config file's schema, the settings store's, or
-/// both. A config key may also be read-only in the store.
 #[derive(Clone, Copy)]
 pub(crate) enum Scope {
     Config,
@@ -88,7 +75,6 @@ impl Scope {
     }
 }
 
-/// The write path's view of a key, with the position its registry lists it in.
 #[derive(Clone, Copy)]
 pub(crate) enum Mutability {
     Mutable { settings: u16 },
@@ -157,8 +143,6 @@ impl Field {
     }
 }
 
-/// The settings-only value ceilings; the table's validators carry the same
-/// numbers, and the settings module re-exports these names.
 pub const EXTRACTION_INSTRUCTION_MAX: usize = 8000;
 pub const NEVER_STORE_MAX: usize = 64;
 pub const NEVER_STORE_PATTERN_MAX: usize = 256;
@@ -175,7 +159,7 @@ const BACKUP_DRIVERS: [&str; 3] = ["none", "filesystem", "s3"];
 
 pub(crate) const FIELDS: [Field; 79] = [
     Field {
-        key: "dataDir",
+        key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
         scope: Scope::Config,
         default: Default::Str("~/.memory/data"),
@@ -185,7 +169,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "defaultNamespace",
+        key: "default_namespace",
         mutability: Mutability::ReadOnly { registry: 3 },
         scope: Scope::Config,
         default: Default::Str("default"),
@@ -202,7 +186,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         validator: Validator::Namespaces,
     },
     Field {
-        key: "listenAddress",
+        key: "listen_address",
         mutability: Mutability::ReadOnly { registry: 4 },
         scope: Scope::Config,
         default: Default::Str("127.0.0.1"),
@@ -212,14 +196,14 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "uiOrigins",
+        key: "ui_origins",
         mutability: Mutability::ReadOnly { registry: 6 },
         scope: Scope::Config,
         default: Default::EmptyList,
         validator: Validator::StrList { min1: true },
     },
     Field {
-        key: "probeSetPath",
+        key: "probe_set_path",
         mutability: Mutability::ReadOnly { registry: 7 },
         scope: Scope::Config,
         default: Default::None,
@@ -229,30 +213,30 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "listenPort",
+        key: "listen_port",
         mutability: Mutability::ReadOnly { registry: 5 },
         scope: Scope::Config,
         default: Default::Int(8787),
         validator: Validator::Intish { min: 1, max: 65535 },
     },
-    // Unset means listenPort + 1, so the ACLP callback endpoint follows a moved
+    // Unset means listen_port + 1, so the ACLP callback endpoint follows a moved
     // HTTP port without a second edit.
     Field {
-        key: "aclpListenPort",
+        key: "aclp_listen_port",
         mutability: Mutability::ReadOnly { registry: 27 },
         scope: Scope::Config,
         default: Default::None,
         validator: Validator::Intish { min: 1, max: 65535 },
     },
     Field {
-        key: "storageDriver",
+        key: "storage_driver",
         mutability: Mutability::ReadOnly { registry: 0 },
         scope: Scope::Config,
         default: Default::Str("postgres-embedded"),
         validator: Validator::Enum(&STORAGE_DRIVERS),
     },
     Field {
-        key: "databaseUrl",
+        key: "database_url",
         mutability: Mutability::Secret { registry: 4 },
         scope: Scope::Config,
         default: Default::None,
@@ -262,14 +246,14 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "cacheDriver",
+        key: "cache_driver",
         mutability: Mutability::ReadOnly { registry: 1 },
         scope: Scope::Config,
         default: Default::Str("none"),
         validator: Validator::Enum(&NONE_MEMORY_REDIS),
     },
     Field {
-        key: "redisUrl",
+        key: "redis_url",
         mutability: Mutability::Secret { registry: 5 },
         scope: Scope::Config,
         default: Default::None,
@@ -279,14 +263,14 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "embeddingDriver",
+        key: "embedding_driver",
         mutability: Mutability::ReadOnly { registry: 9 },
         scope: Scope::Config,
         default: Default::Str("openai-compatible"),
         validator: Validator::Enum(&OPENAI_COMPATIBLE_NONE),
     },
     Field {
-        key: "embeddingBaseUrl",
+        key: "embedding_base_url",
         mutability: Mutability::ReadOnly { registry: 10 },
         scope: Scope::Config,
         default: Default::Str("https://api.openai.com/v1"),
@@ -295,7 +279,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "embeddingApiKey",
+        key: "embedding_api_key",
         mutability: Mutability::WritableSecret {
             settings: 33,
             registry: 0,
@@ -308,7 +292,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "embeddingModel",
+        key: "embedding_model",
         mutability: Mutability::ReadOnly { registry: 11 },
         scope: Scope::Config,
         default: Default::Str("text-embedding-3-small"),
@@ -318,14 +302,14 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "embeddingDimensions",
+        key: "embedding_dimensions",
         mutability: Mutability::ReadOnly { registry: 12 },
         scope: Scope::Config,
         default: Default::None,
         validator: Validator::Intish { min: 1, max: 32768 },
     },
     Field {
-        key: "embeddingTimeoutMs",
+        key: "embedding_timeout_ms",
         mutability: Mutability::ReadOnly { registry: 13 },
         scope: Scope::Config,
         default: Default::Int(30000),
@@ -335,21 +319,21 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "embeddingMaxRetries",
+        key: "embedding_max_retries",
         mutability: Mutability::ReadOnly { registry: 14 },
         scope: Scope::Config,
         default: Default::Int(2),
         validator: Validator::Intish { min: 0, max: 10 },
     },
     Field {
-        key: "llmProvider",
+        key: "llm_provider",
         mutability: Mutability::Mutable { settings: 1 },
         scope: Scope::Config,
         default: Default::Str("openai"),
         validator: Validator::Enum(&LLM_PROVIDERS),
     },
     Field {
-        key: "llmBaseUrl",
+        key: "llm_base_url",
         mutability: Mutability::Mutable { settings: 2 },
         scope: Scope::Config,
         default: Default::Str("https://api.openai.com/v1"),
@@ -358,7 +342,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "llmApiKey",
+        key: "llm_api_key",
         mutability: Mutability::WritableSecret {
             settings: 32,
             registry: 1,
@@ -371,14 +355,14 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "llmConcurrency",
+        key: "llm_concurrency",
         mutability: Mutability::ReadOnly { registry: 15 },
         scope: Scope::Config,
         default: Default::Int(2),
         validator: Validator::Intish { min: 1, max: 32 },
     },
     Field {
-        key: "llmTimeoutMs",
+        key: "llm_timeout_ms",
         mutability: Mutability::ReadOnly { registry: 16 },
         scope: Scope::Config,
         default: Default::Int(120000),
@@ -388,7 +372,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "codexExecutable",
+        key: "codex_executable",
         mutability: Mutability::ReadOnly { registry: 18 },
         scope: Scope::Config,
         default: Default::Str("codex"),
@@ -398,7 +382,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "codexHome",
+        key: "codex_home",
         mutability: Mutability::ReadOnly { registry: 19 },
         scope: Scope::Config,
         default: Default::Str("~/.codex"),
@@ -408,7 +392,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "claudeExecutable",
+        key: "claude_executable",
         mutability: Mutability::ReadOnly { registry: 20 },
         scope: Scope::Config,
         default: Default::Str("claude"),
@@ -418,7 +402,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "claudeHome",
+        key: "claude_home",
         mutability: Mutability::ReadOnly { registry: 21 },
         scope: Scope::Config,
         default: Default::None,
@@ -428,7 +412,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "opencodeExecutable",
+        key: "opencode_executable",
         mutability: Mutability::ReadOnly { registry: 22 },
         scope: Scope::Config,
         default: Default::Str("opencode"),
@@ -438,7 +422,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "opencodeHome",
+        key: "opencode_home",
         mutability: Mutability::ReadOnly { registry: 23 },
         scope: Scope::Config,
         default: Default::Str("~/.config/opencode"),
@@ -448,7 +432,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "modelFast",
+        key: "model_fast",
         mutability: Mutability::Mutable { settings: 3 },
         scope: Scope::Config,
         default: Default::Str("gpt-5.5"),
@@ -458,7 +442,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "modelDeep",
+        key: "model_deep",
         mutability: Mutability::Mutable { settings: 4 },
         scope: Scope::Config,
         default: Default::Str("gpt-5.6-sol"),
@@ -468,14 +452,14 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "decisionProvider",
+        key: "decision_provider",
         mutability: Mutability::Mutable { settings: 5 },
         scope: Scope::Config,
         default: Default::Str("none"),
         validator: Validator::Enum(&DECISION_PROVIDERS),
     },
     Field {
-        key: "decisionBaseUrl",
+        key: "decision_base_url",
         mutability: Mutability::Mutable { settings: 6 },
         scope: Scope::Config,
         default: Default::None,
@@ -484,7 +468,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "decisionModel",
+        key: "decision_model",
         mutability: Mutability::Mutable { settings: 7 },
         scope: Scope::Config,
         default: Default::None,
@@ -494,7 +478,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "decisionApiKey",
+        key: "decision_api_key",
         mutability: Mutability::WritableSecret {
             settings: 34,
             registry: 2,
@@ -507,7 +491,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "decisionTimeoutMs",
+        key: "decision_timeout_ms",
         mutability: Mutability::ReadOnly { registry: 17 },
         scope: Scope::Config,
         default: Default::Int(10000),
@@ -517,21 +501,21 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "bufferMaxTurns",
+        key: "buffer_max_turns",
         mutability: Mutability::Mutable { settings: 8 },
         scope: Scope::Config,
         default: Default::Int(8),
         validator: Validator::Intish { min: 1, max: 200 },
     },
     Field {
-        key: "bufferMaxMinutes",
+        key: "buffer_max_minutes",
         mutability: Mutability::Mutable { settings: 9 },
         scope: Scope::Config,
         default: Default::Int(15),
         validator: Validator::Intish { min: 1, max: 1440 },
     },
     Field {
-        key: "extractionMinChars",
+        key: "extraction_min_chars",
         mutability: Mutability::Mutable { settings: 10 },
         scope: Scope::Config,
         default: Default::Int(80),
@@ -541,7 +525,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "recallTokenBudget",
+        key: "recall_token_budget",
         mutability: Mutability::Mutable { settings: 11 },
         scope: Scope::Config,
         default: Default::Int(4000),
@@ -551,70 +535,70 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "recallMaxResults",
+        key: "recall_max_results",
         mutability: Mutability::Mutable { settings: 12 },
         scope: Scope::Config,
         default: Default::Int(0),
         validator: Validator::Intish { min: 0, max: 500 },
     },
     Field {
-        key: "mmrLambda",
+        key: "mmr_lambda",
         mutability: Mutability::Mutable { settings: 13 },
         scope: Scope::Config,
         default: Default::Ratio(0.7),
         validator: Validator::Ratio,
     },
     Field {
-        key: "graphEnabled",
+        key: "graph_enabled",
         mutability: Mutability::Mutable { settings: 14 },
         scope: Scope::Config,
         default: Default::Bool(true),
         validator: Validator::Boolish,
     },
     Field {
-        key: "graphMaxHops",
+        key: "graph_max_hops",
         mutability: Mutability::Mutable { settings: 15 },
         scope: Scope::Config,
         default: Default::Int(3),
         validator: Validator::Intish { min: 0, max: 16 },
     },
     Field {
-        key: "graphBeamWidth",
+        key: "graph_beam_width",
         mutability: Mutability::Mutable { settings: 16 },
         scope: Scope::Config,
         default: Default::Int(16),
         validator: Validator::Intish { min: 0, max: 256 },
     },
     Field {
-        key: "graphMinScore",
+        key: "graph_min_score",
         mutability: Mutability::Mutable { settings: 17 },
         scope: Scope::Config,
         default: Default::Ratio(0.08),
         validator: Validator::Ratio,
     },
     Field {
-        key: "graphHopDecay",
+        key: "graph_hop_decay",
         mutability: Mutability::Mutable { settings: 18 },
         scope: Scope::Config,
         default: Default::Ratio(0.75),
         validator: Validator::Ratio,
     },
     Field {
-        key: "semanticDedupThreshold",
+        key: "semantic_dedup_threshold",
         mutability: Mutability::Mutable { settings: 19 },
         scope: Scope::Config,
         default: Default::Ratio(0.92),
         validator: Validator::Ratio,
     },
     Field {
-        key: "correctionConfidenceFloor",
+        key: "correction_confidence_floor",
         mutability: Mutability::Mutable { settings: 20 },
         scope: Scope::Config,
         default: Default::Ratio(0.75),
         validator: Validator::Ratio,
     },
     Field {
-        key: "neverStorePatternsPath",
+        key: "never_store_patterns_path",
         mutability: Mutability::ReadOnly { registry: 24 },
         scope: Scope::Config,
         default: Default::None,
@@ -624,56 +608,56 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "journalRetentionDays",
+        key: "journal_retention_days",
         mutability: Mutability::Mutable { settings: 24 },
         scope: Scope::Config,
         default: Default::Int(14),
         validator: Validator::Intish { min: 0, max: 3650 },
     },
     Field {
-        key: "journalMaxAgeDays",
+        key: "journal_max_age_days",
         mutability: Mutability::Mutable { settings: 25 },
         scope: Scope::Config,
         default: Default::Int(90),
         validator: Validator::Intish { min: 1, max: 3650 },
     },
     Field {
-        key: "observabilityIntervalMinutes",
+        key: "observability_interval_minutes",
         mutability: Mutability::ReadOnly { registry: 25 },
         scope: Scope::Config,
         default: Default::Int(60),
         validator: Validator::Intish { min: 1, max: 1440 },
     },
     Field {
-        key: "alarmWindowHours",
+        key: "alarm_window_hours",
         mutability: Mutability::Mutable { settings: 26 },
         scope: Scope::Config,
         default: Default::Int(24),
         validator: Validator::Intish { min: 1, max: 168 },
     },
     Field {
-        key: "alarmBaselineDays",
+        key: "alarm_baseline_days",
         mutability: Mutability::Mutable { settings: 27 },
         scope: Scope::Config,
         default: Default::Int(7),
         validator: Validator::Intish { min: 1, max: 365 },
     },
     Field {
-        key: "alarmCooldownHours",
+        key: "alarm_cooldown_hours",
         mutability: Mutability::Mutable { settings: 28 },
         scope: Scope::Config,
         default: Default::Int(24),
         validator: Validator::Intish { min: 0, max: 168 },
     },
     Field {
-        key: "alarmDuplicateShare",
+        key: "alarm_duplicate_share",
         mutability: Mutability::Mutable { settings: 29 },
         scope: Scope::Config,
         default: Default::Ratio(0.8),
         validator: Validator::Ratio,
     },
     Field {
-        key: "telegramBotToken",
+        key: "telegram_bot_token",
         mutability: Mutability::Secret { registry: 3 },
         scope: Scope::Config,
         default: Default::None,
@@ -683,7 +667,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "telegramChatId",
+        key: "telegram_chat_id",
         mutability: Mutability::Mutable { settings: 30 },
         scope: Scope::Config,
         default: Default::None,
@@ -693,7 +677,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "telegramThreadId",
+        key: "telegram_thread_id",
         mutability: Mutability::Mutable { settings: 31 },
         scope: Scope::Config,
         default: Default::None,
@@ -703,21 +687,21 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "logLevel",
+        key: "log_level",
         mutability: Mutability::ReadOnly { registry: 26 },
         scope: Scope::Config,
         default: Default::Str("info"),
         validator: Validator::Enum(&LOG_LEVELS),
     },
     Field {
-        key: "backupDriver",
+        key: "backup_driver",
         mutability: Mutability::ReadOnly { registry: 28 },
         scope: Scope::Config,
         default: Default::Str("none"),
         validator: Validator::Enum(&BACKUP_DRIVERS),
     },
     Field {
-        key: "backupDir",
+        key: "backup_dir",
         mutability: Mutability::ReadOnly { registry: 29 },
         scope: Scope::Config,
         default: Default::None,
@@ -727,7 +711,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "backupTimeOfDay",
+        key: "backup_time_of_day",
         mutability: Mutability::ReadOnly { registry: 30 },
         scope: Scope::Config,
         default: Default::Str("03:30"),
@@ -737,28 +721,28 @@ pub(crate) const FIELDS: [Field; 79] = [
         },
     },
     Field {
-        key: "backupKeepDaily",
+        key: "backup_keep_daily",
         mutability: Mutability::ReadOnly { registry: 31 },
         scope: Scope::Config,
         default: Default::Int(7),
         validator: Validator::Intish { min: 1, max: 365 },
     },
     Field {
-        key: "backupKeepWeekly",
+        key: "backup_keep_weekly",
         mutability: Mutability::ReadOnly { registry: 32 },
         scope: Scope::Config,
         default: Default::Int(4),
         validator: Validator::Intish { min: 0, max: 520 },
     },
     Field {
-        key: "backupPgDump",
+        key: "backup_pg_dump",
         mutability: Mutability::ReadOnly { registry: 33 },
         scope: Scope::Config,
         default: Default::Bool(false),
         validator: Validator::Boolish,
     },
     Field {
-        key: "backupJournalArchiveDays",
+        key: "backup_journal_archive_days",
         mutability: Mutability::ReadOnly { registry: 34 },
         scope: Scope::Config,
         default: Default::Int(365),
@@ -767,21 +751,21 @@ pub(crate) const FIELDS: [Field; 79] = [
     // The settings store's own keys: they never appear in the config file,
     // and their defaults are computed at runtime rather than read from here.
     Field {
-        key: "importRoot",
+        key: "import_root",
         default: Default::None,
         validator: Validator::Any,
         mutability: Mutability::ReadOnly { registry: 8 },
         scope: Scope::Settings,
     },
     Field {
-        key: "signalWords",
+        key: "signal_words",
         default: Default::None,
         validator: Validator::SignalWords,
         mutability: Mutability::Mutable { settings: 35 },
         scope: Scope::Settings,
     },
     Field {
-        key: "extractionInstruction",
+        key: "extraction_instruction",
         default: Default::None,
         validator: Validator::TrimmedStr {
             min: 1,
@@ -791,21 +775,21 @@ pub(crate) const FIELDS: [Field; 79] = [
         scope: Scope::Settings,
     },
     Field {
-        key: "judgeEnabled",
+        key: "judge_enabled",
         default: Default::None,
         validator: Validator::StrictBool,
         mutability: Mutability::Mutable { settings: 37 },
         scope: Scope::Settings,
     },
     Field {
-        key: "correctionsEnabled",
+        key: "corrections_enabled",
         default: Default::None,
         validator: Validator::StrictBool,
         mutability: Mutability::Mutable { settings: 38 },
         scope: Scope::Settings,
     },
     Field {
-        key: "neverStorePatterns",
+        key: "never_store_patterns",
         default: Default::None,
         validator: Validator::BoundedStrList {
             item_min: 1,
@@ -817,7 +801,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         scope: Scope::Settings,
     },
     Field {
-        key: "recallJournalRetentionDays",
+        key: "recall_journal_retention_days",
         default: Default::None,
         validator: Validator::StrictNumber {
             min: 0.0,
@@ -827,7 +811,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         scope: Scope::Settings,
     },
     Field {
-        key: "agentSilenceHours",
+        key: "agent_silence_hours",
         default: Default::None,
         validator: Validator::StrictNumber {
             min: 1.0,
@@ -837,7 +821,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         scope: Scope::Settings,
     },
     Field {
-        key: "auditRetentionDays",
+        key: "audit_retention_days",
         default: Default::None,
         validator: Validator::StrictNumber {
             min: 1.0,
@@ -847,7 +831,7 @@ pub(crate) const FIELDS: [Field; 79] = [
         scope: Scope::Settings,
     },
     Field {
-        key: "agentOverrides",
+        key: "agent_overrides",
         default: Default::None,
         validator: Validator::AgentOverrides,
         mutability: Mutability::Mutable { settings: 46 },
@@ -855,14 +839,11 @@ pub(crate) const FIELDS: [Field; 79] = [
     },
 ];
 
-/// The schema shape the ceiling guard reads: every scalar path counts one, an
-/// array of objects counts one per property on its element type.
 pub struct SchemaField {
     pub name: &'static str,
     pub object_array_properties: Option<&'static [&'static str]>,
 }
 
-/// The shape, in schema order.
 #[must_use]
 pub fn schema_shape() -> Vec<SchemaField> {
     config_fields()
@@ -876,7 +857,6 @@ pub fn schema_shape() -> Vec<SchemaField> {
         .collect()
 }
 
-/// The key-ceiling count sums config fields and nested namespace properties.
 #[must_use]
 pub fn config_key_count() -> usize {
     config_fields()
@@ -887,12 +867,10 @@ pub fn config_key_count() -> usize {
         .sum()
 }
 
-/// The fields the config file's schema carries, in schema order.
 pub(crate) fn config_fields() -> impl Iterator<Item = &'static Field> {
     FIELDS.iter().filter(|field| field.scope.in_config())
 }
 
-/// Keys that may appear in a config file or the merged object.
 #[must_use]
 pub fn config_keys() -> Vec<&'static str> {
     config_keys_of(&FIELDS)
@@ -906,14 +884,9 @@ pub(crate) fn config_keys_of(fields: &[Field]) -> Vec<&'static str> {
         .collect()
 }
 
-/// The one field for a key, if the table owns it.
 pub(crate) fn field_of(key: &str) -> Option<&'static Field> {
     FIELDS.iter().find(|field| field.key == key)
 }
-
-// ---------------------------------------------------------------------------
-// The derived registries. Each list is collected from the table by mutability
-// and its recorded position; there is no second place to add a key.
 
 const SETTINGS_LIST: u8 = 0;
 const READ_ONLY_LIST: u8 = 1;
@@ -966,11 +939,8 @@ const fn collect_of<const N: usize>(list: u8) -> [&'static str; N] {
     out
 }
 
-/// Keys a generic settings write may not touch.
 pub const READ_ONLY_KEYS: [&str; count_of(READ_ONLY_LIST)] = collect_of(READ_ONLY_LIST);
 
-/// Secrets: a value is reported as set/unset, never read back, and only the
-/// writable ones may be set through the settings path.
 pub const SECRET_KEYS: [&str; count_of(SECRET_LIST)] = collect_of(SECRET_LIST);
 
 const fn count_writable_secrets() -> usize {
@@ -1008,10 +978,8 @@ const fn collect_writable_secrets<const N: usize>() -> [&'static str; N] {
     out
 }
 
-/// Rotatable from the settings view; the rest stay file or environment only.
 pub const WRITABLE_SECRET_KEYS: [&str; count_writable_secrets()] = collect_writable_secrets();
 
-/// Every editable key, in the settings schema's order.
 #[must_use]
 pub fn editable_keys() -> Vec<&'static str> {
     editable_keys_of(&FIELDS)
@@ -1030,8 +998,6 @@ pub(crate) fn editable_keys_of(fields: &[Field]) -> Vec<&'static str> {
     ordered.sort_by_key(|(order, _)| *order);
     ordered.into_iter().map(|(_, key)| key).collect()
 }
-
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

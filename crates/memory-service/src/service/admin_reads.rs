@@ -125,9 +125,9 @@ fn identity_filter(field: &str, raw: &str) -> Result<(), Fault> {
 }
 
 fn window_hours(eff: &Eff, requested: Option<f64>) -> Result<f64, Fault> {
-    let ceiling = eff.num("journalMaxAgeDays") * 24.0;
+    let ceiling = eff.num("journal_max_age_days") * 24.0;
     let Some(req) = requested else {
-        return Ok(eff.num("alarmWindowHours").min(ceiling));
+        return Ok(eff.num("alarm_window_hours").min(ceiling));
     };
     if !req.is_finite() || req.fract() != 0.0 || req < 1.0 || req > ceiling {
         return Err(Fault::bad_request(format!(
@@ -307,7 +307,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let now_ms = parse_instant(&self.now()).unwrap_or(0.0);
         let to = now_ms;
         let from = now_ms - hours * HOUR_MS;
-        let base_from = from - eff.num("alarmBaselineDays") * DAY_MS;
+        let base_from = from - eff.num("alarm_baseline_days") * DAY_MS;
         let entries = read_journal_since(&self.data_dir, &ns, base_from).await?;
         let dropped = read_dropped_appends(&self.data_dir, &ns).await?;
         let alarms = read_alarm_cooldowns(&self.data_dir).await;
@@ -324,8 +324,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         ));
         out.push(("alarms".to_owned(), alarms.to_json()));
         let sink = crate::backup::sink_of_settings(
-            eff.str("backupDriver"),
-            eff.str("backupDir"),
+            eff.str("backup_driver"),
+            eff.str("backup_dir"),
             &self.data_dir.to_string_lossy(),
         );
         out.push((

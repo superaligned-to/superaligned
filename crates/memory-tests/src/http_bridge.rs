@@ -107,8 +107,8 @@ pub fn server_cfg(doc: &Value) -> ServerCfg {
         .filter_map(|o| o.as_str().map(s))
         .collect();
     let raw = obj(vec![
-        ("dataDir", s("/tmp/memory-http-bridge")),
-        ("uiOrigins", JsonValue::Array(origins)),
+        ("data_dir", s("/tmp/memory-http-bridge")),
+        ("ui_origins", JsonValue::Array(origins)),
     ]);
     let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|err| panic!("{err:?}"));
     ServerCfg {

@@ -320,8 +320,6 @@ impl Spawner for ProcessSpawner {
 }
 
 pub struct CodexTransportOptions {
-    /// The data directory, held for the cost meter; `None` disables metering,
-    /// like Node's optional `dataDir`.
     pub data_dir: Option<std::path::PathBuf>,
     pub executable: String,
     pub codex_home: String,
@@ -336,8 +334,6 @@ pub struct CodexTransport {
     codex_home: String,
     reasoning_effort: String,
     spawner: std::sync::Arc<dyn Spawner>,
-    /// The meter hook: called with the parsed token counts after every spawn.
-    /// `None` is Node's absent `dataDir`.
     pub meter: Option<std::sync::Arc<dyn CodexMeter>>,
 }
 

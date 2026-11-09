@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import threading
+import tomllib
 from pathlib import Path
 from typing import Any, Optional
 
@@ -13,7 +14,7 @@ from .host import Host, is_endpoint, tool_call_id
 
 logger = logging.getLogger(__name__)
 
-CONFIG = "memory.json"
+CONFIG = "memory.toml"
 MAX_SEEN = 4096
 
 
@@ -29,7 +30,7 @@ def _home() -> Path:
 
 def load_config(home: Path) -> Optional[dict[str, Any]]:
     try:
-        cfg = json.loads((home / CONFIG).read_text(encoding="utf-8"))
+        cfg = tomllib.loads((home / CONFIG).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(cfg, dict):
@@ -100,7 +101,7 @@ class MemoryProvider(HermesMemoryProvider):
         return load_config(_home()) is not None
 
     def unavailable_reason(self) -> str:
-        return "run `memory install hermes` to write $HERMES_HOME/memory.json"
+        return "run `memory install hermes` to write $HERMES_HOME/memory.toml"
 
     def initialize(self, session_id: str, **kwargs: Any) -> None:
         home = Path(kwargs["hermes_home"]) if kwargs.get("hermes_home") else _home()

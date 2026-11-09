@@ -80,12 +80,12 @@ fn recall_semantic_budget_validation_over_http_and_mcp() {
             let dir = temp_dir("memory-recall-budget-wire-");
             let config = JsonValue::from_json_str(
                 &json!({
-                    "dataDir": dir.path(),
-                    "storageDriver": "filesystem",
-                    "embeddingDriver": "none",
-                    "defaultNamespace": "alpha",
+                    "data_dir": dir.path(),
+                    "storage_driver": "filesystem",
+                    "embedding_driver": "none",
+                    "default_namespace": "alpha",
                     "namespaces": [{"name": "alpha"}],
-                    "listenAddress": "127.0.0.1"
+                    "listen_address": "127.0.0.1"
                 })
                 .to_string(),
             )
@@ -232,17 +232,17 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
         let dir = temp_dir("memory-budget-propagation-");
         let config = JsonValue::from_json_str(
             &json!({
-                "dataDir": dir.path(),
-                "storageDriver": "filesystem",
-                "embeddingDriver": "openai-compatible",
-                "embeddingBaseUrl": format!("http://127.0.0.1:{provider_port}/v1"),
-                "embeddingApiKey": "test-only",
-                "embeddingModel": "budget-fixture",
-                "embeddingDimensions": 2,
-                "embeddingTimeoutMs": 2000,
-                "defaultNamespace": "alpha",
+                "data_dir": dir.path(),
+                "storage_driver": "filesystem",
+                "embedding_driver": "openai-compatible",
+                "embedding_base_url": format!("http://127.0.0.1:{provider_port}/v1"),
+                "embedding_api_key": "test-only",
+                "embedding_model": "budget-fixture",
+                "embedding_dimensions": 2,
+                "embedding_timeout_ms": 2000,
+                "default_namespace": "alpha",
                 "namespaces": [{"name": "alpha"}],
-                "listenAddress": "127.0.0.1"
+                "listen_address": "127.0.0.1"
             })
             .to_string(),
         )

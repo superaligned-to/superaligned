@@ -24,8 +24,9 @@ const VALUED: [&str; 2] = ["--into", "--config"];
 const BARE: [&str; 2] = ["--dry-run", "--keep-endpoints"];
 
 fn sink_of(cfg: &Config) -> Result<SharedSink, String> {
-    open_sink(cfg)?
-        .ok_or_else(|| "backups are off: set backupDriver (and backupDir) in the config".to_owned())
+    open_sink(cfg)?.ok_or_else(|| {
+        "backups are off: set backup_driver (and backup_dir) in the config".to_owned()
+    })
 }
 
 fn mb(n: u64) -> String {
@@ -126,7 +127,7 @@ pub async fn now(cfg: &Config, home: &str, sink: &SharedSink) -> Result<Vec<Stri
 }
 
 /// Expired snapshots, snapshots that never got a manifest, and journal
-/// archive older than `backupJournalArchiveDays`.
+/// archive older than `backup_journal_archive_days`.
 pub async fn prune(
     cfg: &Config,
     sink: &SharedSink,

@@ -30,7 +30,7 @@ pub use state::SqliteStateStore;
 pub use storage::SqliteStorage;
 pub use vectors::SqliteVectors;
 
-/// The file a `sqlite` store uses when `databaseUrl` names none.
+/// The file a `sqlite` store uses when `database_url` names none.
 pub const DEFAULT_FILE: &str = "memory.sqlite3";
 
 impl From<rusqlite::Error> for StoreError {
@@ -210,20 +210,20 @@ fn create_private(path: &Path) -> Result<(), StoreError> {
 pub fn sqlite_path_of(url: &str) -> Result<PathBuf, StoreError> {
     let rest = url
         .strip_prefix("sqlite:")
-        .ok_or_else(|| StoreError::message("databaseUrl must use sqlite protocol"))?;
+        .ok_or_else(|| StoreError::message("database_url must use sqlite protocol"))?;
     let rest = rest.strip_prefix("//").unwrap_or(rest);
     let rest = rest.split(['?', '#']).next().unwrap_or_default();
     if rest.is_empty() {
-        return Err(StoreError::message("databaseUrl names no SQLite file"));
+        return Err(StoreError::message("database_url names no SQLite file"));
     }
     Ok(PathBuf::from(
         crate::postgres::decode_uri_component(rest)
-            .map_err(|_| StoreError::message("databaseUrl is not a valid sqlite URL"))?,
+            .map_err(|_| StoreError::message("database_url is not a valid sqlite URL"))?,
     ))
 }
 
-/// The file a `sqlite` config names: its `databaseUrl`, else
-/// `<dataDir>/memory.sqlite3`.
+/// The file a `sqlite` config names: its `database_url`, else
+/// `<data_dir>/memory.sqlite3`.
 pub fn sqlite_file(url: Option<&str>, data_dir: &Path) -> Result<PathBuf, StoreError> {
     url.map_or_else(|| Ok(data_dir.join(DEFAULT_FILE)), sqlite_path_of)
 }

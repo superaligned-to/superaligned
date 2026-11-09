@@ -127,9 +127,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let eff = self.settings.read().await;
         let cfg = TelegramConfig {
             data_dir: self.data_dir.clone(),
-            telegram_bot_token: eff.str("telegramBotToken").map(str::to_owned),
-            telegram_chat_id: eff.str("telegramChatId").map(str::to_owned),
-            telegram_thread_id: eff.get("telegramThreadId").and_then(|v| v.as_f64()),
+            telegram_bot_token: eff.str("telegram_bot_token").map(str::to_owned),
+            telegram_chat_id: eff.str("telegram_chat_id").map(str::to_owned),
+            telegram_thread_id: eff.get("telegram_thread_id").and_then(|v| v.as_f64()),
         };
         if !is_telegram_configured(&cfg) {
             return;
@@ -138,7 +138,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             &reqwest::Client::new(),
             &cfg,
             alarm,
-            eff.num("alarmCooldownHours"),
+            eff.num("alarm_cooldown_hours"),
         )
         .await;
     }
@@ -408,14 +408,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .record_corrections(&namespace, &req.session_key, &turns, &output.corrections)
             .await?;
         let eff = self.settings.read().await;
-        let applied = if !pending.is_empty() && eff.flag("correctionsEnabled") {
+        let applied = if !pending.is_empty() && eff.flag("corrections_enabled") {
             self.apply_corrections(
                 context,
                 &policy,
                 &req.session_key,
                 &outcome.written,
                 &pending,
-                eff.num("correctionConfidenceFloor"),
+                eff.num("correction_confidence_floor"),
             )
             .await?
         } else {

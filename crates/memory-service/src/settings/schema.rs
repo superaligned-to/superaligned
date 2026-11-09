@@ -12,7 +12,6 @@ pub use crate::config::schema::{
 
 pub const AUDIT_TAIL: usize = 50;
 
-/// A store value: `SettingsError` message shape, message-only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsError {
     message: String,
@@ -56,11 +55,8 @@ fn joined(issues: &[String]) -> SettingsError {
     SettingsError::message(issues.join("; "))
 }
 
-/// The parsed size of a settings object: the keys that were set.
 pub type StoreEntries = Vec<(String, JsonValue)>;
 
-/// `parsePatch`: the object check, the registry refusals, then zod's schema
-/// over the whole patch — issues in schema order, unknown keys last.
 pub fn parse_patch(patch: &JsonValue) -> Result<StoreEntries, SettingsError> {
     let JsonValue::Object(entries) = patch else {
         return Err(SettingsError::message("settings must be a JSON object"));
@@ -72,11 +68,6 @@ pub fn parse_patch(patch: &JsonValue) -> Result<StoreEntries, SettingsError> {
     }
 }
 
-/// The schema over an object of settings keys: every member validated, the
-/// unknown keys refused, and the result in schema order with the transforms
-/// applied (the trimmed strings zod would hand back). Shared by the patch
-/// path and the file path, which differ only in the refusal pre-checks and the
-/// wrapper around the issue list.
 pub(crate) fn validate_entries(
     entries: &[(String, JsonValue)],
 ) -> Result<StoreEntries, Vec<String>> {
@@ -132,11 +123,11 @@ fn normalize_store_only(key: &str, value: &JsonValue) -> JsonValue {
             .map(|(_, value)| value.clone())
     }
     match key {
-        "extractionInstruction" => match value {
+        "extraction_instruction" => match value {
             JsonValue::String(text) => JsonValue::String(text.trim().to_owned()),
             other => other.clone(),
         },
-        "signalWords" => {
+        "signal_words" => {
             let entries = entries_of(value);
             JsonValue::Object(
                 crate::signal::LEVELS
@@ -163,7 +154,7 @@ fn normalize_store_only(key: &str, value: &JsonValue) -> JsonValue {
                     .collect(),
             )
         }
-        "agentOverrides" => {
+        "agent_overrides" => {
             let entries = entries_of(value);
             JsonValue::Object(
                 entries
@@ -222,22 +213,24 @@ mod tests {
         assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
         assert_eq!(READ_ONLY_KEYS.len(), 35);
         assert_eq!(editable_keys()[0], "namespaces");
-        assert_eq!(editable_keys()[30], "embeddingApiKey");
-        assert_eq!(editable_keys()[31], "decisionApiKey");
-        assert_eq!(editable_keys()[32], "signalWords");
-        assert_eq!(editable_keys()[40], "agentOverrides");
+        assert_eq!(editable_keys()[30], "embedding_api_key");
+        assert_eq!(editable_keys()[31], "decision_api_key");
+        assert_eq!(editable_keys()[32], "signal_words");
+        assert_eq!(editable_keys()[40], "agent_overrides");
     }
 
     #[test]
     fn registries_refuse_readonly_secrets_and_unknown_keys() {
         assert_eq!(
-            parse_patch(&patch(r#"{"listenPort":9}"#)).map_err(|error| error.to_string()),
-            Err("listenPort is read-only; change it in the config file and restart".to_owned())
+            parse_patch(&patch(r#"{"listen_port":9}"#)).map_err(|error| error.to_string()),
+            Err("listen_port is read-only; change it in the config file and restart".to_owned())
         );
         assert_eq!(
-            parse_patch(&patch(r#"{"databaseUrl":"postgres://u@h/db"}"#))
+            parse_patch(&patch(r#"{"database_url":"postgres://u@h/db"}"#))
                 .map_err(|error| error.to_string()),
-            Err("databaseUrl is a secret; set it in the config file or the environment".to_owned())
+            Err(
+                "database_url is a secret; set it in the config file or the environment".to_owned()
+            )
         );
         assert_eq!(
             parse_patch(&patch(r#"{"nope":1}"#)).map_err(|error| error.to_string()),
@@ -247,7 +240,7 @@ mod tests {
 
     #[test]
     fn store_only_values_are_checked() {
-        assert!(parse_patch(&patch(r#"{"judgeEnabled":"yes"}"#)).is_err());
-        assert!(parse_patch(&patch(r#"{"recallJournalRetentionDays":"7"}"#)).is_err());
+        assert!(parse_patch(&patch(r#"{"judge_enabled":"yes"}"#)).is_err());
+        assert!(parse_patch(&patch(r#"{"recall_journal_retention_days":"7"}"#)).is_err());
     }
 }

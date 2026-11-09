@@ -67,7 +67,7 @@ body:
     id: storage
     attributes:
       label: Storage driver
-      description: The `storageDriver` value, without a database URL or path that identifies you.
+      description: The `storage_driver` value, without a database URL or path that identifies you.
   - type: textarea
     id: diagnostics
     attributes:

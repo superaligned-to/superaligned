@@ -13,11 +13,11 @@ pub const SETTINGS: &str = "state/settings.json";
 /// Settings that point an install at somewhere else; a restore keeps the
 /// target's own unless asked not to.
 pub const ENDPOINT_KEYS: [&str; 5] = [
-    "llmBaseUrl",
-    "decisionBaseUrl",
-    "embeddingBaseUrl",
-    "telegramChatId",
-    "telegramThreadId",
+    "llm_base_url",
+    "decision_base_url",
+    "embedding_base_url",
+    "telegram_chat_id",
+    "telegram_thread_id",
 ];
 
 const NAMESPACE_FILES: [&str; 7] = [
@@ -165,7 +165,7 @@ mod tests {
             assert!(allowed(k, &ns), "{k}");
         }
         for k in [
-            "memory.json",
+            "memory.toml",
             "codex/auth.json",
             "claude/.credentials.json",
             "logs/server.log",

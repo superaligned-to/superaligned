@@ -230,7 +230,7 @@ impl std::error::Error for SignalWordsError {}
 
 impl CompiledSignals {
     /// Compile every word; the first refusal names its level and index:
-    /// `signalWords.high[0] is not a valid pattern: {engine message}`.
+    /// `signal_words.high[0] is not a valid pattern: {engine message}`.
     pub fn compile(words: &SignalWords) -> Result<Self, SignalWordsError> {
         let compile_level =
             |level: &str, list: &[String]| -> Result<Vec<(String, Pattern)>, SignalWordsError> {
@@ -241,7 +241,7 @@ impl CompiledSignals {
                             .map(|pattern| (word.clone(), pattern))
                             .map_err(|error| SignalWordsError {
                                 message: format!(
-                                    "signalWords.{level}[{index}] is not a valid pattern: {}",
+                                    "signal_words.{level}[{index}] is not a valid pattern: {}",
                                     error.message()
                                 ),
                             })
@@ -401,7 +401,7 @@ mod tests {
         };
         assert_eq!(
             error.message(),
-            "signalWords.high[0] is not a valid pattern: Invalid regular expression: /\\b(?:()\\b/iu: Unterminated group"
+            "signal_words.high[0] is not a valid pattern: Invalid regular expression: /\\b(?:()\\b/iu: Unterminated group"
         );
     }
 

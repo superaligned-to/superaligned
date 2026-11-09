@@ -451,7 +451,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 storage: &*self.storage,
                 agents: Vec::new(),
                 usage: Default::default(),
-                silence_hours: eff.num("agentSilenceHours"),
+                silence_hours: eff.num("agent_silence_hours"),
                 now: &now,
                 graph: None,
             },

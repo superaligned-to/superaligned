@@ -17,63 +17,63 @@
     {
       "name": "a-read-only-key",
       "patch": {
-        "listenPort": 9000
+        "listen_port": 9000
       },
-      "message": "listenPort is read-only; change it in the config file and restart",
+      "message": "listen_port is read-only; change it in the config file and restart",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "a-read-only-key-with-a-valid-value",
       "patch": {
-        "logLevel": "debug"
+        "log_level": "debug"
       },
-      "message": "logLevel is read-only; change it in the config file and restart",
+      "message": "log_level is read-only; change it in the config file and restart",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "the-decision-timeout-is-read-only",
       "patch": {
-        "decisionTimeoutMs": 5000
+        "decision_timeout_ms": 5000
       },
-      "message": "decisionTimeoutMs is read-only; change it in the config file and restart",
+      "message": "decision_timeout_ms is read-only; change it in the config file and restart",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "an-unknown-decision-provider",
       "patch": {
-        "decisionProvider": "claude"
+        "decision_provider": "claude"
       },
-      "message": "decisionProvider: Invalid enum value. Expected 'none' | 'jev' | 'openai' | 'chat', received 'claude'",
+      "message": "decision_provider: Invalid enum value. Expected 'none' | 'jev' | 'openai' | 'chat', received 'claude'",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "the-claude-executable-is-read-only",
       "patch": {
-        "claudeExecutable": "/tmp/claude"
+        "claude_executable": "/tmp/claude"
       },
-      "message": "claudeExecutable is read-only; change it in the config file and restart",
+      "message": "claude_executable is read-only; change it in the config file and restart",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "an-unknown-llm-provider",
       "patch": {
-        "llmProvider": "gemini"
+        "llm_provider": "gemini"
       },
-      "message": "llmProvider: Invalid enum value. Expected 'codex' | 'openai' | 'claude' | 'opencode', received 'gemini'",
+      "message": "llm_provider: Invalid enum value. Expected 'codex' | 'openai' | 'claude' | 'opencode', received 'gemini'",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "a-secret-that-is-not-rotatable",
       "patch": {
-        "databaseUrl": "postgres://u@h/db"
+        "database_url": "postgres://u@h/db"
       },
-      "message": "databaseUrl is a secret; set it in the config file or the environment",
+      "message": "database_url is a secret; set it in the config file or the environment",
       "storeUntouched": true,
       "audited": false
     },
@@ -108,59 +108,59 @@
     {
       "name": "an-invalid-boolean-string",
       "patch": {
-        "graphEnabled": "maybe"
+        "graph_enabled": "maybe"
       },
-      "message": "graphEnabled: not a boolean: \"maybe\"",
+      "message": "graph_enabled: not a boolean: \"maybe\"",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "an-invalid-number",
       "patch": {
-        "bufferMaxTurns": 0
+        "buffer_max_turns": 0
       },
-      "message": "bufferMaxTurns: must be an integer in [1, 200], got 0",
+      "message": "buffer_max_turns: must be an integer in [1, 200], got 0",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "an-invalid-list-member",
       "patch": {
-        "retentionProtectedCategories": [
+        "retention_protected_categories": [
           ""
         ]
       },
-      "message": "retentionProtectedCategories.0: String must contain at least 1 character(s)",
+      "message": "retention_protected_categories.0: String must contain at least 1 character(s)",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "an-invalid-store-only-value",
       "patch": {
-        "judgeEnabled": "yes"
+        "judge_enabled": "yes"
       },
-      "message": "judgeEnabled: Expected boolean, received string",
+      "message": "judge_enabled: Expected boolean, received string",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "an-invalid-instruction",
       "patch": {
-        "extractionInstruction": "   "
+        "extraction_instruction": "   "
       },
-      "message": "extractionInstruction: String must contain at least 1 character(s)",
+      "message": "extraction_instruction: String must contain at least 1 character(s)",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "an-invalid-signal-level",
       "patch": {
-        "signalWords": {
+        "signal_words": {
           "high": [],
           "medium": []
         }
       },
-      "message": "signalWords.low: Required",
+      "message": "signal_words.low: Required",
       "storeUntouched": true,
       "audited": false
     },
@@ -189,45 +189,45 @@
     {
       "name": "an-invalid-agent-override",
       "patch": {
-        "agentOverrides": {
+        "agent_overrides": {
           "google:abc": {
             "limit": 0
           }
         }
       },
-      "message": "agentOverrides.google:abc.limit: Number must be greater than or equal to 1",
+      "message": "agent_overrides.google:abc.limit: Number must be greater than or equal to 1",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "an-invalid-agent-override-key",
       "patch": {
-        "agentOverrides": {
+        "agent_overrides": {
           "nope": {
             "limit": 5
           }
         }
       },
-      "message": "agentOverrides.nope: Invalid",
+      "message": "agent_overrides.nope: Invalid",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "an-invariant-violation",
       "patch": {
-        "journalMaxAgeDays": 3,
-        "journalRetentionDays": 3
+        "journal_max_age_days": 3,
+        "journal_retention_days": 3
       },
-      "message": "journalMaxAgeDays (3) must exceed journalRetentionDays (3)",
+      "message": "journal_max_age_days (3) must exceed journal_retention_days (3)",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "a-store-only-number-as-a-string",
       "patch": {
-        "recallJournalRetentionDays": "7"
+        "recall_journal_retention_days": "7"
       },
-      "message": "recallJournalRetentionDays: Expected number, received string",
+      "message": "recall_journal_retention_days: Expected number, received string",
       "storeUntouched": true,
       "audited": false
     }
@@ -236,16 +236,16 @@
     {
       "name": "never-store-pattern",
       "patch": {
-        "neverStorePatterns": [
+        "never_store_patterns": [
           "("
         ]
       },
-      "message": "neverStorePatterns[0] is not a valid regex: Invalid regular expression: /(/iu: Unterminated group"
+      "message": "never_store_patterns[0] is not a valid regex: Invalid regular expression: /(/iu: Unterminated group"
     },
     {
       "name": "signal-word",
       "patch": {
-        "signalWords": {
+        "signal_words": {
           "high": [
             "("
           ],
@@ -253,7 +253,7 @@
           "low": []
         }
       },
-      "message": "signalWords.high[0] is not a valid pattern: Invalid regular expression: /\\b(?:()\\b/iu: Unterminated group"
+      "message": "signal_words.high[0] is not a valid pattern: Invalid regular expression: /\\b(?:()\\b/iu: Unterminated group"
     }
   ]
 }

@@ -329,9 +329,9 @@ pub(crate) fn endpoint(base: &str, path: &str) -> Result<String, DecideError> {
     let t = js_trim(base).trim_end_matches('/');
     let t = t.strip_suffix("/v1").unwrap_or(t);
     if t.is_empty() {
-        return Err(invalid("decisionBaseUrl must not be empty"));
+        return Err(invalid("decision_base_url must not be empty"));
     }
-    url::Url::parse(t).map_err(|e| invalid(format!("decisionBaseUrl {t} is not a URL: {e}")))?;
+    url::Url::parse(t).map_err(|e| invalid(format!("decision_base_url {t} is not a URL: {e}")))?;
     Ok(format!("{t}{path}"))
 }
 

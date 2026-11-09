@@ -6,6 +6,7 @@ use std::path::Path;
 use memory_cli::dispatch::main_fn;
 use memory_cli::result::CommandResult;
 use memory_cli::sys::Sys;
+use memory_core::js_json::JsonValue;
 use memory_service::env_compat::Env;
 use memory_tests::{TempDir, temp_dir};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -38,7 +39,7 @@ impl Ws {
     fn cfg(&self) -> String {
         self.dir
             .path()
-            .join("memory.json")
+            .join("memory.toml")
             .to_string_lossy()
             .into_owned()
     }
@@ -52,10 +53,10 @@ fn workspace() -> Ws {
     let dir = temp_dir("cli-smoke-");
     let home = temp_dir("cli-smoke-home-");
     let raw = format!(
-        r#"{{"dataDir":"{d}/data","storageDriver":"filesystem","tokenStorePath":"{d}/tokens.json","embeddingApiKey":"sk-test","namespaces":[{{"name":"team"}}]}}"#,
+        "data_dir = \"{d}/data\"\nstorage_driver = \"filesystem\"\nembedding_api_key = \"sk-test\"\n\n[[namespaces]]\nname = \"team\"\n",
         d = dir.path().display()
     );
-    let file = dir.path().join("memory.json");
+    let file = dir.path().join("memory.toml");
     if let Err(e) = std::fs::write(&file, raw) {
         panic!("{e}");
     }
@@ -71,7 +72,7 @@ fn use_home_config(ws: &Ws) {
         panic!("{e}");
     }
     let raw = std::fs::read_to_string(ws.cfg()).unwrap_or_else(|e| panic!("{e}"));
-    let config = directory.join("memory.json");
+    let config = directory.join("memory.toml");
     if let Err(e) = std::fs::write(&config, raw) {
         panic!("{e}");
     }
@@ -307,7 +308,7 @@ async fn install_hermes_writes_under_hermes_home_and_activates_through_its_cli()
     let dry = install_hermes(&sys, &url, &["--dry-run"]).await;
     assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
     assert!(!calls.exists());
-    assert!(!hh.path().join("memory.json").exists());
+    assert!(!hh.path().join("memory.toml").exists());
     assert_ne!(hh.path(), ws.home.path());
     let done = install_hermes(&sys, &url, &[]).await;
     assert_eq!(done.exit_code, 0, "{:?}", done.err);
@@ -316,9 +317,12 @@ async fn install_hermes_writes_under_hermes_home_and_activates_through_its_cli()
         called,
         format!("{hdir} config set memory.provider memory\n")
     );
-    let written = std::fs::read_to_string(hh.path().join("memory.json")).unwrap_or_default();
-    let parsed: serde_json::Value = serde_json::from_str(&written).unwrap_or_default();
-    let endpoint = parsed["endpoint"].as_str().unwrap_or_default();
+    let written = std::fs::read_to_string(hh.path().join("memory.toml")).unwrap_or_default();
+    let parsed = memory_core::toml_json::parse(&written).unwrap_or(JsonValue::Null);
+    let endpoint = parsed
+        .get("endpoint")
+        .and_then(JsonValue::as_str)
+        .unwrap_or_default();
     assert!(
         endpoint.starts_with("http://127.0.0.1:") && endpoint.ends_with("/aclp"),
         "{written}"
@@ -350,7 +354,7 @@ async fn an_unpinned_install_with_data_keeps_its_files_and_a_fresh_one_needs_pos
     let cfg = ws.cfg();
     let d = ws.dir.path().display().to_string();
     let unpinned = format!(
-        r#"{{"dataDir":"{d}/data","tokenStorePath":"{d}/tokens.json","embeddingApiKey":"sk-test","namespaces":[{{"name":"team"}}]}}"#
+        "data_dir = \"{d}/data\"\nembedding_api_key = \"sk-test\"\n\n[[namespaces]]\nname = \"team\"\n"
     );
     let _ = std::fs::write(&cfg, &unpinned);
     let fresh = ws.run(&["export", "--config", &cfg]).await;
@@ -365,7 +369,7 @@ async fn an_unpinned_install_with_data_keeps_its_files_and_a_fresh_one_needs_pos
     let out = ws.run(&["export", "--config", &cfg]).await;
     assert_eq!(out.exit_code, 0, "{:?}", out.err);
     let body = std::fs::read_to_string(&cfg).unwrap_or_default();
-    assert!(body.contains("\"storageDriver\": \"filesystem\""), "{body}");
+    assert!(body.contains("storage_driver = \"filesystem\""), "{body}");
 }
 
 #[tokio::test]
@@ -423,9 +427,9 @@ async fn help_and_usage_leave_the_home_untouched() {
     let cwd = temp_dir("cli-help-cwd-");
     let dir = home.path().join(".memory");
     let _ = std::fs::create_dir_all(dir.join("data/team"));
-    let cfg = dir.join("memory.json");
+    let cfg = dir.join("memory.toml");
     let raw = format!(
-        r#"{{"dataDir":"{}/data","embeddingApiKey":"sk-test","namespaces":[{{"name":"team"}}]}}"#,
+        "data_dir = \"{}/data\"\nembedding_api_key = \"sk-test\"\n\n[[namespaces]]\nname = \"team\"\n",
         dir.display()
     );
     let _ = std::fs::write(&cfg, raw);

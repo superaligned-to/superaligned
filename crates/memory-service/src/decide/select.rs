@@ -95,15 +95,15 @@ impl DecisionConfig {
     pub fn from_entries(entries: &StoreEntries) -> Self {
         let e = Eff(entries);
         let opt = |k: &str| e.str(k).filter(|v| !v.is_empty()).map(str::to_owned);
-        let timeout = e.num("decisionTimeoutMs");
+        let timeout = e.num("decision_timeout_ms");
         Self {
             provider: e
-                .str("decisionProvider")
+                .str("decision_provider")
                 .and_then(DecisionProvider::parse)
                 .unwrap_or_default(),
-            base_url: opt("decisionBaseUrl"),
-            model: opt("decisionModel"),
-            api_key: opt("decisionApiKey"),
+            base_url: opt("decision_base_url"),
+            model: opt("decision_model"),
+            api_key: opt("decision_api_key"),
             timeout_ms: if timeout >= 1.0 {
                 timeout as u64
             } else {
@@ -171,7 +171,7 @@ pub fn select_decision_model(
     }
     let key = cfg.api_key.clone().ok_or_else(|| {
         DecideError::InvalidRequest(format!(
-            "decisionApiKey (or {API_KEY_ENV}) is required for decision provider {}",
+            "decision_api_key (or {API_KEY_ENV}) is required for decision provider {}",
             p.as_str()
         ))
     })?;
@@ -263,9 +263,9 @@ mod tests {
 
     #[test]
     fn the_config_configures_the_provider_and_the_env_key_wins() {
-        let off = parsed(r#"{"embeddingApiKey":"e"}"#, &Env::new());
+        let off = parsed(r#"{"embedding_api_key":"e"}"#, &Env::new());
         assert_eq!(DecisionConfig::from_config(&off), DecisionConfig::default());
-        let raw = r#"{"embeddingApiKey":"e","decisionProvider":"jev","decisionModel":"jev-2","decisionBaseUrl":"https://d.example","decisionApiKey":"from-file","decisionTimeoutMs":"250"}"#;
+        let raw = r#"{"embedding_api_key":"e","decision_provider":"jev","decision_model":"jev-2","decision_base_url":"https://d.example","decision_api_key":"from-file","decision_timeout_ms":"250"}"#;
         let file = DecisionConfig::from_config(&parsed(raw, &Env::new()));
         assert_eq!(
             file,
@@ -283,19 +283,19 @@ mod tests {
         assert_eq!(both.provider, DecisionProvider::Jev);
         assert!(
             crate::config::parse_config(
-                &memory_core::js_json::JsonValue::from_json_str(r#"{"decisionTimeoutMs":99}"#)
+                &memory_core::js_json::JsonValue::from_json_str(r#"{"decision_timeout_ms":99}"#)
                     .unwrap_or_else(|e| panic!("{e}")),
                 &Env::new(),
                 "/home/x"
             )
-            .is_err_and(|e| e.text().contains("decisionTimeoutMs"))
+            .is_err_and(|e| e.text().contains("decision_timeout_ms"))
         );
     }
 
     #[test]
     fn resolved_settings_override_the_config() {
         let cfg = parsed(
-            r#"{"embeddingApiKey":"e","decisionProvider":"jev","decisionApiKey":"k"}"#,
+            r#"{"embedding_api_key":"e","decision_provider":"jev","decision_api_key":"k"}"#,
             &Env::new(),
         );
         let base = crate::settings::resolve(&cfg, &Vec::new());
@@ -305,11 +305,11 @@ mod tests {
         );
         let store = vec![
             (
-                "decisionProvider".to_owned(),
+                "decision_provider".to_owned(),
                 memory_core::js_json::JsonValue::String("openai".to_owned()),
             ),
             (
-                "decisionApiKey".to_owned(),
+                "decision_api_key".to_owned(),
                 memory_core::js_json::JsonValue::String(String::new()),
             ),
         ];
@@ -330,7 +330,7 @@ mod tests {
         };
         assert!(matches!(
             select_decision_model(&jev, None, Some(reqwest::Client::new())),
-            Err(DecideError::InvalidRequest(m)) if m.contains("decisionApiKey") && m.contains(API_KEY_ENV)
+            Err(DecideError::InvalidRequest(m)) if m.contains("decision_api_key") && m.contains(API_KEY_ENV)
         ));
         let keyed = DecisionConfig {
             api_key: Some("k".to_owned()),

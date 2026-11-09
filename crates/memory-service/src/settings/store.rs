@@ -14,7 +14,6 @@ use crate::signal::default_signal_words;
 use super::schema::{
     AUDIT_TAIL, SECRET_KEYS, SettingsError, StoreEntries, editable_keys, parse_patch,
 };
-/// `state/settings.json`, the resource the store is bound to.
 pub const SETTINGS_RESOURCE: &str = "settings.json";
 
 #[must_use]
@@ -27,11 +26,6 @@ pub fn audit_path(data_dir: &str) -> PathBuf {
     Path::new(data_dir).join("state").join("audit.jsonl")
 }
 
-// ---------------------------------------------------------------------------
-// Defaults and resolution.
-
-/// The store defaults: what a key has when neither the config nor the store
-/// mentions it.
 #[must_use]
 pub fn store_defaults() -> StoreEntries {
     let mut entries: Vec<(String, JsonValue)> = Vec::new();
@@ -50,24 +44,21 @@ pub fn store_defaults() -> StoreEntries {
             )
         })
         .collect();
-    put("signalWords", JsonValue::Object(words));
+    put("signal_words", JsonValue::Object(words));
     put(
-        "extractionInstruction",
+        "extraction_instruction",
         JsonValue::String(extraction_instruction()),
     );
-    put("judgeEnabled", JsonValue::Bool(true));
-    put("correctionsEnabled", JsonValue::Bool(true));
-    put("neverStorePatterns", JsonValue::Array(Vec::new()));
-    put("recallJournalRetentionDays", JsonValue::Number(7.0));
-    put("agentSilenceHours", JsonValue::Number(24.0));
-    put("auditRetentionDays", JsonValue::Number(90.0));
-    put("agentOverrides", JsonValue::Object(Vec::new()));
+    put("judge_enabled", JsonValue::Bool(true));
+    put("corrections_enabled", JsonValue::Bool(true));
+    put("never_store_patterns", JsonValue::Array(Vec::new()));
+    put("recall_journal_retention_days", JsonValue::Number(7.0));
+    put("agent_silence_hours", JsonValue::Number(24.0));
+    put("audit_retention_days", JsonValue::Number(90.0));
+    put("agent_overrides", JsonValue::Object(Vec::new()));
     entries
 }
 
-/// `{...config, ...defaults}`: the base every resolution starts from, in the
-/// order an ECMAScript spread produces (config keys first, then the defaults
-/// it does not carry).
 #[must_use]
 pub fn effective_base(config: &Config) -> StoreEntries {
     let mut base = match config.to_json_value() {
@@ -89,8 +80,6 @@ pub fn effective_base(config: &Config) -> StoreEntries {
 pub fn resolve(config: &Config, store: &StoreEntries) -> StoreEntries {
     let mut out = effective_base(config);
     for (key, value) in store {
-        // Only `undefined` is skipped in Node, and a JSON store cannot carry
-        // one; a null is written through like any other value.
         if matches!(value, JsonValue::String(text) if text.is_empty())
             && SECRET_KEYS.contains(&key.as_str())
         {
@@ -105,7 +94,6 @@ pub fn resolve(config: &Config, store: &StoreEntries) -> StoreEntries {
     out
 }
 
-/// One key of a resolved object.
 #[must_use]
 pub fn effective_get<'a>(effective: &'a StoreEntries, key: &str) -> Option<&'a JsonValue> {
     effective
@@ -113,9 +101,6 @@ pub fn effective_get<'a>(effective: &'a StoreEntries, key: &str) -> Option<&'a J
         .find(|(entry_key, _)| entry_key == key)
         .map(|(_, value)| value)
 }
-
-// ---------------------------------------------------------------------------
-// The file: reading, seeding, writing.
 
 /// The keys a previous version wrote and this one no longer has, dropped
 /// before the strict parse so an upgrade does not fail on the key it retired,
@@ -138,9 +123,9 @@ pub fn upgraded_store(raw: &JsonValue) -> JsonValue {
                     | "janitorSchedule"
                     | "janitorMode"
                     | "janitorBudget"
-                    | "maintenanceProposalOnly"
-                    | "retentionArchiveDays"
-                    | "retentionProtectedCategories"
+                    | "maintenance_proposal_only"
+                    | "retention_archive_days"
+                    | "retention_protected_categories"
             )
         })
         .cloned()
@@ -155,7 +140,7 @@ pub fn upgraded_store(raw: &JsonValue) -> JsonValue {
                     }
                 }
             }
-            ("agentOverrides", JsonValue::Object(overrides)) => {
+            ("agent_overrides", JsonValue::Object(overrides)) => {
                 for (_, value) in overrides {
                     if let JsonValue::Object(fields) = value {
                         fields.retain(|(key, _)| key != "scope");
@@ -169,8 +154,6 @@ pub fn upgraded_store(raw: &JsonValue) -> JsonValue {
     migrate_stored_settings(&kept).unwrap_or(kept)
 }
 
-/// The store's schema check: every editable key is validated, an unknown key
-/// refuses, and the result is returned in schema order.
 pub fn parse_store(raw: &JsonValue) -> Result<StoreEntries, SettingsError> {
     let stripped = upgraded_store(raw);
     let JsonValue::Object(entries) = &stripped else {
@@ -188,7 +171,6 @@ pub fn parse_store(raw: &JsonValue) -> Result<StoreEntries, SettingsError> {
     }
 }
 
-/// `readStoreAsync`: the resource, parsed. A missing file is an empty store.
 pub async fn read_store_async(data_dir: &str) -> Result<StoreEntries, SettingsError> {
     match read_state(&settings_path(data_dir)).await {
         Ok(None) => Ok(Vec::new()),
@@ -200,10 +182,6 @@ pub async fn read_store_async(data_dir: &str) -> Result<StoreEntries, SettingsEr
     }
 }
 
-/// The synchronous read the Node port keeps a stat-cache around. The Rust port
-/// reads through the state store, whose filesystem arm already short-circuits
-/// unchanged files, so no second cache is layered here (it would be the
-/// cross-process staleness).
 pub async fn read_store(data_dir: &str) -> Result<StoreEntries, SettingsError> {
     read_store_async(data_dir).await
 }
@@ -224,8 +202,6 @@ fn render_store(store: &StoreEntries) -> String {
     )
 }
 
-/// Creates the store from the config on first start; a present file is left
-/// alone.
 pub async fn seed_store(config: &Config) -> Result<(), SettingsError> {
     let path = settings_path(&config.data_dir);
     if matches!(read_state(&path).await, Ok(Some(_))) {
@@ -237,8 +213,6 @@ pub async fn seed_store(config: &Config) -> Result<(), SettingsError> {
         .map_err(|error| SettingsError::message(error.to_string()))
 }
 
-/// The outcome of a write: the resolved configuration afterwards and the keys
-/// whose value changed.
 #[derive(Debug, Clone)]
 pub struct WriteOutcome {
     pub effective: StoreEntries,
@@ -246,7 +220,6 @@ pub struct WriteOutcome {
     pub work: bool,
 }
 
-/// `writeStore`: validate, lock, read, merge, invariant-check, write, audit.
 pub async fn write_store(
     config: &Config,
     patch: &JsonValue,
@@ -360,11 +333,9 @@ fn parsed_keys(parsed: &JsonValue) -> Vec<String> {
     }
 }
 
-/// `parsePatch`'s compilation step: the operator patterns a patch carries are
-/// compiled before anything is written, so a pattern the matcher cannot honour
-/// is refused rather than stored (Node compiles `neverStorePatterns` first,
-/// then `signalWords`; the order is kept because it decides which message a
-/// patch with two bad patterns reports).
+/// Compiled before anything is written, so a pattern the matcher cannot honour is refused
+/// rather than stored. `never_store_patterns` goes before `signal_words`: the order decides which
+/// message a patch with two bad patterns reports.
 fn compile_patch_patterns(parsed: &[(String, JsonValue)]) -> Result<(), SettingsError> {
     let find = |key: &str| {
         parsed
@@ -372,7 +343,7 @@ fn compile_patch_patterns(parsed: &[(String, JsonValue)]) -> Result<(), Settings
             .find(|(entry_key, _)| entry_key == key)
             .map(|(_, value)| value)
     };
-    if let Some(value) = find("neverStorePatterns")
+    if let Some(value) = find("never_store_patterns")
         && let Some(items) = value.as_array()
     {
         let patterns: Vec<String> = items
@@ -382,7 +353,7 @@ fn compile_patch_patterns(parsed: &[(String, JsonValue)]) -> Result<(), Settings
         crate::sanitize::compile_never_store(&patterns)
             .map_err(|error| SettingsError::message(error.message().to_owned()))?;
     }
-    if let Some(value) = find("signalWords") {
+    if let Some(value) = find("signal_words") {
         let words = crate::signal::SignalWords::from_json(value);
         crate::signal::CompiledSignals::compile(&words)
             .map_err(|error| SettingsError::message(error.message().to_owned()))?;
@@ -390,7 +361,6 @@ fn compile_patch_patterns(parsed: &[(String, JsonValue)]) -> Result<(), Settings
     Ok(())
 }
 
-/// The cross-key rules, read off a resolved object.
 fn invariant_of(effective: &StoreEntries) -> Option<String> {
     let number = |key: &str| -> u32 {
         match effective_get(effective, key) {
@@ -398,7 +368,7 @@ fn invariant_of(effective: &StoreEntries) -> Option<String> {
             _ => 0,
         }
     };
-    let default_namespace = match effective_get(effective, "defaultNamespace") {
+    let default_namespace = match effective_get(effective, "default_namespace") {
         Some(JsonValue::String(text)) => text.clone(),
         _ => String::new(),
     };
@@ -419,17 +389,14 @@ fn invariant_of(effective: &StoreEntries) -> Option<String> {
             _ => Vec::new(),
         };
     crate::config::config_invariant(
-        number("journalMaxAgeDays"),
-        number("journalRetentionDays"),
-        number("alarmWindowHours"),
-        number("alarmBaselineDays"),
+        number("journal_max_age_days"),
+        number("journal_retention_days"),
+        number("alarm_window_hours"),
+        number("alarm_baseline_days"),
         &default_namespace,
         &namespaces,
     )
 }
-
-// ---------------------------------------------------------------------------
-// The audit trail.
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuditEntry {
@@ -441,7 +408,6 @@ pub struct AuditEntry {
 }
 
 impl AuditEntry {
-    /// The line's bytes: `{at, tokenId, key, from, to}` in that key order.
     #[must_use]
     pub fn to_json_value(&self) -> JsonValue {
         JsonValue::Object(vec![
@@ -514,7 +480,6 @@ fn parse_audit_lines(raw: &str) -> Vec<JsonValue> {
         .collect()
 }
 
-/// The newest `limit` entries, newest first.
 pub async fn read_audit_tail(
     data_dir: &str,
     limit: usize,
@@ -588,14 +553,10 @@ pub async fn sweep_audit(
     .await
 }
 
-/// `Date.parse` for the timestamps the audit writes: ISO-8601 with a `Z`.
 fn parse_iso_ms(value: &str) -> Option<f64> {
     let parsed = chrono::DateTime::parse_from_rfc3339(value).ok()?;
     Some(parsed.timestamp_millis() as f64)
 }
-
-// ---------------------------------------------------------------------------
-// The description view.
 
 pub type Source = &'static str;
 
@@ -618,8 +579,6 @@ pub fn secret_presence(key: &str, effective: &StoreEntries) -> &'static str {
     }
 }
 
-/// `describeSettings`: values, where each came from, the read-only half, the
-/// secret presence map, the narrative and the audit tail.
 pub async fn describe_settings(
     config: &Config,
     _env: &crate::env_compat::Env,
@@ -667,7 +626,6 @@ pub async fn describe_settings(
     })
 }
 
-/// `Date.now`.
 #[must_use]
 pub fn now_epoch_ms() -> f64 {
     std::time::SystemTime::now()
@@ -680,8 +638,6 @@ fn plural(n: u32, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
-/// The effective ingest policy as sentences: what is sent, when, and what is
-/// kept.
 #[must_use]
 pub fn narrative(effective: &StoreEntries) -> Vec<String> {
     let text = |key: &str| -> String {
@@ -708,7 +664,7 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
             _ => Vec::new(),
         }
     };
-    let extraction_min_chars = number("extractionMinChars");
+    let extraction_min_chars = number("extraction_min_chars");
     let min_chars = if extraction_min_chars == 0 {
         "Every turn counts toward extraction, however short.".to_owned()
     } else {
@@ -729,17 +685,17 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
     let trigger = format!(
         "Once past that, the session is sent to extraction as soon as a turn carries {phrases}, \
          or after {}, or after {}, whichever comes first.",
-        plural(number("bufferMaxTurns"), "turn"),
-        plural(number("bufferMaxMinutes"), "minute")
+        plural(number("buffer_max_turns"), "turn"),
+        plural(number("buffer_max_minutes"), "minute")
     );
-    let instruction = if text("extractionInstruction") == extraction_instruction() {
+    let instruction = if text("extraction_instruction") == extraction_instruction() {
         "the built-in instruction"
     } else {
         "a custom instruction"
     };
-    let model_fast = text("modelFast");
+    let model_fast = text("model_fast");
     let extraction = format!("Extraction runs on {model_fast} with {instruction}.");
-    let judge = if flag("judgeEnabled") {
+    let judge = if flag("judge_enabled") {
         format!(
             "Each extracted fact is then judged for durability on {model_fast}; a fact that will not matter in a month is refused."
         )
@@ -747,7 +703,7 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
         "The durability judge is off; every extracted fact that passes screening is written."
             .to_owned()
     };
-    let never_store = list("neverStorePatterns");
+    let never_store = list("never_store_patterns");
     let screening = if never_store.is_empty() {
         "Facts are screened against the built-in credential shapes only.".to_owned()
     } else {
@@ -758,14 +714,14 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
     };
     let dedup = format!(
         "A fact at or above {} similarity to an existing memory is treated as a duplicate and not written again.",
-        render_number(effective_get(effective, "semanticDedupThreshold"))
+        render_number(effective_get(effective, "semantic_dedup_threshold"))
     );
     let journal = format!(
         "The ingest queue keeps refused text for {} and its entries for {}.",
-        plural(number("journalRetentionDays"), "day"),
-        plural(number("journalMaxAgeDays"), "day")
+        plural(number("journal_retention_days"), "day"),
+        plural(number("journal_max_age_days"), "day")
     );
-    let corrections = if flag("correctionsEnabled") {
+    let corrections = if flag("corrections_enabled") {
         "Detected corrections are applied to the memories they name, and the ledger records each application."
             .to_owned()
     } else {
@@ -784,7 +740,7 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
 }
 
 fn list_of_signal<'a>(effective: &'a StoreEntries, level: &str) -> Vec<&'a str> {
-    match effective_get(effective, "signalWords").and_then(JsonValue::as_object) {
+    match effective_get(effective, "signal_words").and_then(JsonValue::as_object) {
         Some(entries) => entries
             .iter()
             .find(|(key, _)| key == level)
@@ -807,9 +763,6 @@ fn render_number(value: Option<&JsonValue>) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------
-// The store handle the rest of the service holds.
-
 /// The handle a long-lived caller holds: it re-reads on demand, because the
 /// store is shared state (an operator's edit, a CLI write, another request).
 pub struct SettingsStore {
@@ -818,13 +771,11 @@ pub struct SettingsStore {
 }
 
 impl SettingsStore {
-    /// The resolved configuration as of the last read.
     #[must_use]
     pub fn read(&self) -> &StoreEntries {
         &self.snapshot
     }
 
-    /// Re-reads and re-resolves (`openSettingsAsync`'s `refresh`).
     pub async fn refresh(&mut self) -> Result<(), SettingsError> {
         self.snapshot = resolve(
             &self.config,
@@ -833,7 +784,6 @@ impl SettingsStore {
         Ok(())
     }
 
-    /// The audited write path, with the handle's snapshot kept in step.
     pub async fn write(
         &mut self,
         patch: &JsonValue,
@@ -845,7 +795,6 @@ impl SettingsStore {
         Ok(outcome)
     }
 
-    /// The description view, re-read from disk.
     pub async fn describe(
         &self,
         env: &crate::env_compat::Env,
@@ -873,8 +822,6 @@ async fn migrate_store(config: &Config) -> Result<(), SettingsError> {
     .await
 }
 
-/// `openSettings`: seed on first start, then hand out a handle that resolves
-/// against the store and re-reads on every `refresh`/`write`.
 pub async fn open_settings(config: &Config) -> Result<SettingsStore, SettingsError> {
     seed_store(config).await?;
     migrate_store(config).await?;
@@ -921,7 +868,7 @@ mod tests {
     }
 
     fn config_at(data_dir: &str) -> Config {
-        let raw = JsonValue::from_json_str(&format!(r#"{{"dataDir":"{data_dir}"}}"#))
+        let raw = JsonValue::from_json_str(&format!(r#"{{"data_dir":"{data_dir}"}}"#))
             .unwrap_or(JsonValue::Null);
         match crate::config::parse_config(&raw, &Env::new(), "/fixture-home") {
             Ok(config) => config,
@@ -954,7 +901,6 @@ mod tests {
             Some(entries) => entries.iter().map(|(key, _)| key.as_str()).collect(),
             None => panic!("not an object"),
         };
-        // The seeded values follow the generic editable schema order.
         assert!(!keys.is_empty(), "the seeded key set is nonempty");
         let mut remaining = editable_keys().into_iter();
         for key in &keys {
@@ -964,7 +910,6 @@ mod tests {
             );
         }
         assert_eq!(keys[0], "namespaces");
-        // A second seed leaves the file alone.
         std::fs::write(settings_path(&config.data_dir), "{}\n")
             .unwrap_or_else(|error| panic!("{error}"));
         seed_store(&config)
@@ -984,35 +929,34 @@ mod tests {
         let config = config_at(&dir.path().to_string_lossy());
         let outcome = write_store(
             &config,
-            &patch(r#"{"judgeEnabled":false,"llmApiKey":"sk-test"}"#),
+            &patch(r#"{"judge_enabled":false,"llm_api_key":"sk-test"}"#),
             "google:abc",
             "2026-10-16T00:00:00.000Z",
         )
         .await
         .unwrap_or_else(|error| panic!("{error}"));
         // The audit order follows the *parsed* patch, which is schema-ordered
-        // (`llmApiKey` sits before `judgeEnabled` in the schema).
-        assert_eq!(outcome.changed, ["llmApiKey", "judgeEnabled"]);
+        // (`llm_api_key` sits before `judge_enabled` in the schema).
+        assert_eq!(outcome.changed, ["llm_api_key", "judge_enabled"]);
         let audit = std::fs::read_to_string(audit_path(&config.data_dir))
             .unwrap_or_else(|error| panic!("{error}"));
         let lines: Vec<&str> = audit.lines().collect();
         assert_eq!(lines.len(), 2, "the audit lines: {audit:?}");
         assert!(
-            lines[0].contains(r#""key":"llmApiKey""#)
+            lines[0].contains(r#""key":"llm_api_key""#)
                 && lines[0].contains(r#""from":"unset","to":"set""#),
             "the secret's value is redacted, never written: {}",
             lines[0]
         );
         assert!(
-            lines[1].contains(r#""key":"judgeEnabled""#)
+            lines[1].contains(r#""key":"judge_enabled""#)
                 && lines[1].contains(r#""from":true,"to":false"#),
             "{}",
             lines[1]
         );
-        // A second identical write is no work and appends nothing.
         let again = write_store(
             &config,
-            &patch(r#"{"judgeEnabled":false}"#),
+            &patch(r#"{"judge_enabled":false}"#),
             "google:abc",
             "2026-10-16T00:00:01.000Z",
         )
@@ -1038,7 +982,7 @@ mod tests {
         }
         std::fs::write(
             &path,
-            r#"{"agentOverrides":{"google:1":{"limit":4,"observeEvents":["user-prompt-recall"]}}}"#,
+            r#"{"agent_overrides":{"google:1":{"limit":4,"observeEvents":["user-prompt-recall"]}}}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
         let handle = open_settings(&config)
@@ -1047,13 +991,13 @@ mod tests {
         let want =
             r#"{"google:1":{"limit":4,"observeEvents":["context.resolve","message.received"]}}"#;
         assert_eq!(
-            effective_get(handle.read(), "agentOverrides").map(JsonValue::to_json_string),
+            effective_get(handle.read(), "agent_overrides").map(JsonValue::to_json_string),
             Some(want.to_owned())
         );
         let body = std::fs::read_to_string(&path).unwrap_or_default();
         let stored = JsonValue::from_json_str(&body).unwrap_or(JsonValue::Null);
         assert_eq!(
-            stored.get("agentOverrides").map(JsonValue::to_json_string),
+            stored.get("agent_overrides").map(JsonValue::to_json_string),
             Some(want.to_owned())
         );
         open_settings(&config)
@@ -1070,34 +1014,32 @@ mod tests {
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            effective_get(handle.read(), "judgeEnabled"),
+            effective_get(handle.read(), "judge_enabled"),
             Some(&JsonValue::Bool(true))
         );
         handle
             .write(
-                &patch(r#"{"judgeEnabled":false}"#),
+                &patch(r#"{"judge_enabled":false}"#),
                 "google:abc",
                 "2026-10-16T00:00:00.000Z",
             )
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            effective_get(handle.read(), "judgeEnabled"),
+            effective_get(handle.read(), "judge_enabled"),
             Some(&JsonValue::Bool(false)),
             "the handle's snapshot follows its own write"
         );
-        // A write from elsewhere (the CLI, another request) is picked up by
-        // the next refresh.
         write_store(
             &config,
-            &patch(r#"{"judgeEnabled":true}"#),
+            &patch(r#"{"judge_enabled":true}"#),
             "google:abc",
             "2026-10-16T00:00:01.000Z",
         )
         .await
         .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            effective_get(handle.read(), "judgeEnabled"),
+            effective_get(handle.read(), "judge_enabled"),
             Some(&JsonValue::Bool(false)),
             "the snapshot is stale until it is refreshed"
         );
@@ -1106,7 +1048,7 @@ mod tests {
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            effective_get(handle.read(), "judgeEnabled"),
+            effective_get(handle.read(), "judge_enabled"),
             Some(&JsonValue::Bool(true))
         );
     }
@@ -1121,10 +1063,10 @@ mod tests {
         let before = std::fs::read_to_string(settings_path(&config.data_dir))
             .unwrap_or_else(|error| panic!("{error}"));
         for raw in [
-            r#"{"listenPort":9}"#,
+            r#"{"listen_port":9}"#,
             r#"{"nope":1}"#,
-            r#"{"journalMaxAgeDays":1}"#,
-            r#"{"storageDriver":"postgres"}"#,
+            r#"{"journal_max_age_days":1}"#,
+            r#"{"storage_driver":"postgres"}"#,
         ] {
             let result = write_store(&config, &patch(raw), "actor", "at").await;
             assert!(result.is_err(), "{raw} should have been refused");
@@ -1146,22 +1088,22 @@ mod tests {
         let dir = temp_dir("memory-settings-resolve-");
         let config = config_at(&dir.path().to_string_lossy());
         let store = vec![
-            ("judgeEnabled".to_owned(), JsonValue::Bool(false)),
-            ("llmApiKey".to_owned(), JsonValue::String(String::new())),
+            ("judge_enabled".to_owned(), JsonValue::Bool(false)),
+            ("llm_api_key".to_owned(), JsonValue::String(String::new())),
         ];
         let effective = resolve(&config, &store);
         assert_eq!(
-            effective_get(&effective, "judgeEnabled"),
+            effective_get(&effective, "judge_enabled"),
             Some(&JsonValue::Bool(false))
         );
         assert_eq!(
-            effective_get(&effective, "llmApiKey"),
+            effective_get(&effective, "llm_api_key"),
             None,
             "an emptied secret is a cleared secret"
         );
         assert!(effective_get(&effective, "configKeyPlease").is_none());
         assert_eq!(
-            effective_get(&effective, "modelFast"),
+            effective_get(&effective, "model_fast"),
             Some(&JsonValue::String("gpt-5.5".to_owned())),
             "the config value is still there"
         );
@@ -1171,13 +1113,13 @@ mod tests {
     fn personal_upgrade_preserves_models_and_projects_without_hosted_state() {
         let legacy = patch(
             r#"{
-            "modelFast": "preserved-fast-model",
-            "llmApiKey": "preserved-test-key",
+            "model_fast": "preserved-fast-model",
+            "llm_api_key": "preserved-test-key",
             "namespaces": [
                 {"name": "team", "readPrincipals": ["alice"], "writePrincipals": ["alice"]},
                 {"name": "scratch", "readPrincipals": [], "writePrincipals": []}
             ],
-            "agentOverrides": {"capture": {"scope": "private", "observeEvents": ["message.received"]}},
+            "agent_overrides": {"capture": {"scope": "private", "observeEvents": ["message.received"]}},
             "privateTiers": true,
             "identityAllowList": ["alice"],
             "credentialIndex": {},
@@ -1187,11 +1129,11 @@ mod tests {
         );
         let store = parse_store(&legacy).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            effective_get(&store, "modelFast"),
+            effective_get(&store, "model_fast"),
             Some(&patch(r#""preserved-fast-model""#))
         );
         assert_eq!(
-            effective_get(&store, "llmApiKey"),
+            effective_get(&store, "llm_api_key"),
             Some(&patch(r#""preserved-test-key""#))
         );
         assert_eq!(
@@ -1199,7 +1141,7 @@ mod tests {
             Some(&patch(r#"[{"name":"team"},{"name":"scratch"}]"#))
         );
         assert_eq!(
-            effective_get(&store, "agentOverrides"),
+            effective_get(&store, "agent_overrides"),
             Some(&patch(
                 r#"{"capture":{"observeEvents":["message.received"]}}"#
             ))
@@ -1219,18 +1161,18 @@ mod tests {
     fn a_settings_file_written_before_the_janitor_was_removed_still_loads() {
         let legacy = patch(
             r#"{
-            "modelFast": "preserved-fast-model",
+            "model_fast": "preserved-fast-model",
             "janitorSchedule": {"enabled": true, "timeOfDay": "03:00"},
             "janitorMode": "apply",
             "janitorBudget": {"maxJobs": 500},
-            "maintenanceProposalOnly": false,
-            "retentionArchiveDays": 365,
-            "retentionProtectedCategories": ["decision"]
+            "maintenance_proposal_only": false,
+            "retention_archive_days": 365,
+            "retention_protected_categories": ["decision"]
         }"#,
         );
         let store = parse_store(&legacy).unwrap_or_else(|error| panic!("{error}"));
         let keys: Vec<&str> = store.iter().map(|(key, _)| key.as_str()).collect();
-        assert_eq!(keys, ["modelFast"]);
+        assert_eq!(keys, ["model_fast"]);
     }
     #[tokio::test]
     async fn concurrent_agent_override_updates_and_reset_preserve_other_identities() {
@@ -1238,7 +1180,7 @@ mod tests {
         let config = config_at(&dir.path().to_string_lossy());
         let set_agent = |id: &'static str, value: Option<JsonValue>| {
             move |current: &StoreEntries| -> Result<StoreEntries, SettingsError> {
-                let mut overrides = effective_get(current, "agentOverrides")
+                let mut overrides = effective_get(current, "agent_overrides")
                     .and_then(JsonValue::as_object)
                     .map(|fields| fields.to_vec())
                     .unwrap_or_default();
@@ -1247,9 +1189,9 @@ mod tests {
                     overrides.push((id.to_owned(), value));
                 }
                 let mut next = current.clone();
-                match next.iter_mut().find(|(key, _)| key == "agentOverrides") {
+                match next.iter_mut().find(|(key, _)| key == "agent_overrides") {
                     Some((_, slot)) => *slot = JsonValue::Object(overrides),
-                    None => next.push(("agentOverrides".to_owned(), JsonValue::Object(overrides))),
+                    None => next.push(("agent_overrides".to_owned(), JsonValue::Object(overrides))),
                 }
                 Ok(next)
             }
@@ -1280,7 +1222,7 @@ mod tests {
         let concurrent = read_store_async(&config.data_dir)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
-        let overrides = effective_get(&concurrent, "agentOverrides")
+        let overrides = effective_get(&concurrent, "agent_overrides")
             .unwrap_or_else(|| panic!("persisted agent overrides"));
         assert_eq!(
             overrides.get("agent-a"),
@@ -1303,7 +1245,7 @@ mod tests {
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            effective_get(&persisted, "agentOverrides"),
+            effective_get(&persisted, "agent_overrides"),
             Some(&patch(
                 r#"{"agent-b":{"observeEvents":["context.resolve"]}}"#
             ))

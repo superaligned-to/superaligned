@@ -24,7 +24,7 @@ memory doctor
 memory serve
 ```
 
-`init` writes `~/.memory/memory.json` and chooses storage, inference and agent connections. The service is HTTP/MCP only at <http://127.0.0.1:8787>. Local access needs no login, so keep the service on loopback.
+`init` writes `~/.memory/memory.toml` and chooses storage, inference and agent connections. The service is HTTP/MCP only at <http://127.0.0.1:8787>. Local access needs no login, so keep the service on loopback.
 
 ## Dashboard
 
@@ -72,28 +72,28 @@ Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `
 
 ## Storage
 
-| `storageDriver`               | Data location                                                                                  |
-| ----------------------------- | ---------------------------------------------------------------------------------------------- |
-| `postgres-embedded` (default) | Managed PostgreSQL cluster under `<dataDir>/postgres`; binaries shared in `~/.memory/postgres` |
-| `postgres`                    | The database named by `databaseUrl`                                                            |
-| `sqlite`                      | `<dataDir>/memory.sqlite3`                                                                     |
-| `filesystem`                  | Markdown memories and JSONL state under `dataDir`                                              |
+| `storage_driver`              | Data location                                                                                   |
+| ----------------------------- | ----------------------------------------------------------------------------------------------- |
+| `postgres-embedded` (default) | Managed PostgreSQL cluster under `<data_dir>/postgres`; binaries shared in `~/.memory/postgres` |
+| `postgres`                    | The database named by `database_url`                                                            |
+| `sqlite`                      | `<data_dir>/memory.sqlite3`                                                                     |
+| `filesystem`                  | Markdown memories and JSONL state under `data_dir`                                              |
 
 `memory migrate-store --to <driver>` copies and verifies the store before switching. Inference and embedding calls go to the providers you configure; embeddings are optional.
 
 ## Backups
 
-Backups are off until `backupDriver` is set.
+Backups are off until `backup_driver` is set.
 
-| Key                        | Default                    | Meaning                                                                    |
-| -------------------------- | -------------------------- | -------------------------------------------------------------------------- |
-| `backupDriver`             | `none`                     | `none`, `filesystem`, or `s3` (EE builds only)                             |
-| `backupDir`                | `backups` beside `dataDir` | Filesystem sink root; must be outside `dataDir`; required in a container   |
-| `backupTimeOfDay`          | `03:30`                    | Local time of the daily snapshot taken by `memory serve`                   |
-| `backupKeepDaily`          | `7`                        | Newest snapshot per local day kept, for this many days                     |
-| `backupKeepWeekly`         | `4`                        | Newest snapshot per ISO week kept, older than the daily ones               |
-| `backupPgDump`             | `false`                    | Also store a `pg_dump`; it holds secrets in plain text                     |
-| `backupJournalArchiveDays` | `365`                      | Days the archived journal text, saved before each retention sweep, is kept |
+| Key                           | Default                     | Meaning                                                                    |
+| ----------------------------- | --------------------------- | -------------------------------------------------------------------------- |
+| `backup_driver`               | `none`                      | `none`, `filesystem`, or `s3` (EE builds only)                             |
+| `backup_dir`                  | `backups` beside `data_dir` | Filesystem sink root; must be outside `data_dir`; required in a container  |
+| `backup_time_of_day`          | `03:30`                     | Local time of the daily snapshot taken by `memory serve`                   |
+| `backup_keep_daily`           | `7`                         | Newest snapshot per local day kept, for this many days                     |
+| `backup_keep_weekly`          | `4`                         | Newest snapshot per ISO week kept, older than the daily ones               |
+| `backup_pg_dump`              | `false`                     | Also store a `pg_dump`; it holds secrets in plain text                     |
+| `backup_journal_archive_days` | `365`                       | Days the archived journal text, saved before each retention sweep, is kept |
 
 A snapshot holds the store's namespaces, state and non-secret settings, never credentials, harness homes, logs or audit trails. `memory backup now`, `list`, `verify <id>` and `restore <id> [--into <config>]` work on any driver; a restore keeps the target's endpoints and secrets unless `--keep-endpoints` is passed. A container runs no scheduler, so run `memory backup now` from your own.
 

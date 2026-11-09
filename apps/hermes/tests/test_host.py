@@ -1,4 +1,3 @@
-import json
 import os
 import sys
 import tempfile
@@ -68,7 +67,7 @@ class Case(unittest.TestCase):
         return h
 
     def provider(self, f, session="sess-1", **kw):
-        (self.home / "memory.json").write_text(json.dumps({"endpoint": f.url, "timeout_ms": 2000}))
+        (self.home / "memory.toml").write_text(f'endpoint = "{f.url}"\ntimeout_ms = 2000\n')
         p = memory.MemoryProvider()
         p.initialize(session, hermes_home=str(self.home), platform="cli", **kw)
         self.addCleanup(p.shutdown)
@@ -147,15 +146,15 @@ class ProviderTest(Case):
         os.environ["HERMES_HOME"] = str(self.home)
         self.addCleanup(os.environ.pop, "HERMES_HOME", None)
         p = memory.MemoryProvider()
-        cfg = self.home / "memory.json"
+        cfg = self.home / "memory.toml"
         self.assertFalse(p.is_available())
-        cfg.write_text(json.dumps({"endpoint": "http://127.0.0.1:8788/aclp", "timeout_ms": 2000}))
+        cfg.write_text('endpoint = "http://127.0.0.1:8788/aclp"\ntimeout_ms = 2000\n')
         self.assertTrue(p.is_available())
-        cfg.write_text(json.dumps({"endpoint": "ftp://x", "timeout_ms": 2000}))
+        cfg.write_text('endpoint = "ftp://x"\ntimeout_ms = 2000\n')
         self.assertFalse(p.is_available())
-        cfg.write_text(json.dumps({"endpoint": "http://127.0.0.1:8788/aclp", "timeout_ms": True}))
+        cfg.write_text('endpoint = "http://127.0.0.1:8788/aclp"\ntimeout_ms = true\n')
         self.assertFalse(p.is_available())
-        cfg.write_text("{")
+        cfg.write_text("endpoint = ")
         self.assertFalse(p.is_available())
         self.assertEqual(p.name, "memory")
         self.assertEqual(p.get_tool_schemas(), [])

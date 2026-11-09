@@ -15,6 +15,7 @@ workspace = true
 # No module uses these crates yet.
 serde = { workspace = true }
 serde_json = { workspace = true }
+toml_edit = { workspace = true }
 sha2 = { workspace = true }
 chrono = { workspace = true }
 # Unpadded URL-safe base64: the pagination cursor format, and later the JOSE

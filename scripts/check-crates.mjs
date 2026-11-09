@@ -56,7 +56,9 @@ import { fileURLToPath } from "node:url";
 // crates and proc macros), `sqlite-vec` (registration needs `unsafe`, which
 // the workspace forbids) and `postgresql_embedded`. No `cache` feature, so
 // `hashlink`/`hashbrown`/`foldhash` stay out.
-export const MAX_RUNTIME_CRATES = 23;
+// Raised to 24 (2026-11-09): `toml_edit` for `memory.toml` and profiles.
+// Rejected: a hand-written reader, and staying on JSON (no comments).
+export const MAX_RUNTIME_CRATES = 24;
 
 // First measurement: 262 external packages in the normal-edge closure of the
 // five shipped crates. A ceiling on direct deps alone would let the
@@ -90,7 +92,8 @@ export const MAX_RUNTIME_CRATES = 23;
 // crate is deleted.
 // Lowered to 286 (2026-11-07): the janitor's removal dropped `cron` and
 // `chrono-tz` and their closure.
-export const MAX_LOCK_CRATES = 286;
+// Raised to 291 (2026-11-09): `toml_edit` and its closure.
+export const MAX_LOCK_CRATES = 291;
 
 // First measurement: 42 packages in the closure ship a `build.rs`. The count
 // includes platform shims the lock resolves but our three shipping targets

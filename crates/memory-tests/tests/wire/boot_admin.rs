@@ -55,9 +55,9 @@ fn an_unobserved_harness_event_is_a_no_op() {
         let dir = temp_dir("memory-boot-harness-event-");
         let raw = JsonValue::from_json_str(
             &json!({
-                "dataDir": dir.path().to_string_lossy(),
-                "storageDriver": "filesystem",
-                "listenAddress": "127.0.0.1",
+                "data_dir": dir.path().to_string_lossy(),
+                "storage_driver": "filesystem",
+                "listen_address": "127.0.0.1",
             })
             .to_string(),
         )
@@ -68,7 +68,7 @@ fn an_unobserved_harness_event_is_a_no_op() {
         std::fs::create_dir_all(&state).unwrap_or_else(|error| panic!("{error}"));
         std::fs::write(
             state.join("settings.json"),
-            json!({"agentOverrides": {"local": {"observeEvents": ["message.received"]}}})
+            json!({"agent_overrides": {"local": {"observeEvents": ["message.received"]}}})
                 .to_string(),
         )
         .unwrap_or_else(|error| panic!("{error}"));
@@ -128,11 +128,11 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         let dir = temp_dir("memory-personal-projects-");
         let raw = JsonValue::from_json_str(
             &json!({
-                "dataDir": dir.path().to_string_lossy(),
-                "storageDriver": "filesystem",
-                "embeddingDriver": "none",
-                "listenAddress": "127.0.0.1",
-                "defaultNamespace": "alpha",
+                "data_dir": dir.path().to_string_lossy(),
+                "storage_driver": "filesystem",
+                "embedding_driver": "none",
+                "listen_address": "127.0.0.1",
+                "default_namespace": "alpha",
                 "namespaces": [{"name": "alpha"}]
             })
             .to_string(),

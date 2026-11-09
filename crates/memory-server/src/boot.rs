@@ -64,7 +64,7 @@ pub struct BootOpts {
     pub port: Option<u16>,
     pub clock: Option<Clock>,
     pub quiet: bool,
-    /// The ACLP callback port; unset follows `aclpListenPort`, then the HTTP port plus one.
+    /// The ACLP callback port; unset follows `aclp_listen_port`, then the HTTP port plus one.
     pub aclp_port: Option<u16>,
 }
 
@@ -185,7 +185,7 @@ fn configured_namespaces(e: &Eff<'_>) -> Vec<String> {
         .filter_map(|namespace| namespace.get("name").and_then(JsonValue::as_str))
         .map(str::to_owned)
         .collect();
-    if let Some(default) = e.str("defaultNamespace")
+    if let Some(default) = e.str("default_namespace")
         && !namespaces.iter().any(|namespace| namespace == default)
     {
         namespaces.push(default.to_owned());
@@ -303,7 +303,7 @@ pub async fn boot_with<E: Edition>(
             let url = cfg
                 .database_url
                 .clone()
-                .ok_or_else(|| BootError("databaseUrl is required for postgres storage".into()))?;
+                .ok_or_else(|| BootError("database_url is required for postgres storage".into()))?;
             let cache: AnyCache = match cfg.cache_driver {
                 CacheDriver::Memory => {
                     AnyCache::Memory(MemoryCache::new(MemoryCacheOptions::default()))
@@ -442,15 +442,15 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
         Some(p) => p,
         None if cfg.aclp_listen_port.is_some() => cfg
             .aclp_port()
-            .ok_or_else(|| fail("aclpListenPort is out of range"))?,
+            .ok_or_else(|| fail("aclp_listen_port is out of range"))?,
         None if port == 0 => 0,
         None => port
             .checked_add(1)
-            .ok_or_else(|| fail("set aclpListenPort: listenPort has no next port"))?,
+            .ok_or_else(|| fail("set aclp_listen_port: listen_port has no next port"))?,
     };
     let aclp_listener = listen("127.0.0.1", aclp_port).await.map_err(|e| {
         fail(format!(
-            "ACLP endpoint 127.0.0.1:{aclp_port} (aclpListenPort): {e}"
+            "ACLP endpoint 127.0.0.1:{aclp_port} (aclp_listen_port): {e}"
         ))
     })?;
     let aclp_addr = aclp_listener.local_addr().map_err(fail)?;

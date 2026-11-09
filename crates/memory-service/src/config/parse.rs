@@ -13,8 +13,6 @@ use super::validate::{default_value, validate};
 use super::{ConfigError, SECRET_ENV, expand_tilde, join_path, secret_env_value};
 use crate::env_compat::{Env, env_value};
 
-// The parsed configuration.
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamespacePolicy {
     pub name: String,
@@ -75,8 +73,6 @@ enum_field!(
 enum_field!(LogLevel, Debug => "debug", Info => "info", Warn => "warn", Error => "error");
 enum_field!(BackupDriver, None => "none", Filesystem => "filesystem", S3 => "s3");
 
-/// The parsed configuration: every key, defaulted or absent, as Node's
-/// `parseConfig` returns it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub data_dir: String,
@@ -234,86 +230,83 @@ impl Config {
             }
         };
         Self {
-            data_dir: string_of(object, "dataDir"),
-            default_namespace: string_of(object, "defaultNamespace"),
+            data_dir: string_of(object, "data_dir"),
+            default_namespace: string_of(object, "default_namespace"),
             namespaces: namespaces_of(object),
-            listen_address: string_of(object, "listenAddress"),
-            ui_origins: strings_of(object, "uiOrigins"),
-            probe_set_path: optional_string_of(object, "probeSetPath"),
-            listen_port: number_of(object, "listenPort"),
-            aclp_listen_port: optional_number_of(object, "aclpListenPort"),
-            storage_driver: StorageDriver::parse(enum_of("storageDriver"))
+            listen_address: string_of(object, "listen_address"),
+            ui_origins: strings_of(object, "ui_origins"),
+            probe_set_path: optional_string_of(object, "probe_set_path"),
+            listen_port: number_of(object, "listen_port"),
+            aclp_listen_port: optional_number_of(object, "aclp_listen_port"),
+            storage_driver: StorageDriver::parse(enum_of("storage_driver"))
                 .unwrap_or(StorageDriver::PostgresEmbedded),
-            database_url: optional_string_of(object, "databaseUrl"),
-            cache_driver: CacheDriver::parse(enum_of("cacheDriver")).unwrap_or(CacheDriver::None),
-            redis_url: optional_string_of(object, "redisUrl"),
-            embedding_driver: EmbeddingDriver::parse(enum_of("embeddingDriver"))
+            database_url: optional_string_of(object, "database_url"),
+            cache_driver: CacheDriver::parse(enum_of("cache_driver")).unwrap_or(CacheDriver::None),
+            redis_url: optional_string_of(object, "redis_url"),
+            embedding_driver: EmbeddingDriver::parse(enum_of("embedding_driver"))
                 .unwrap_or(EmbeddingDriver::OpenAiCompatible),
-            embedding_base_url: string_of(object, "embeddingBaseUrl"),
-            embedding_api_key: optional_string_of(object, "embeddingApiKey"),
-            embedding_model: string_of(object, "embeddingModel"),
-            embedding_dimensions: optional_number_of(object, "embeddingDimensions"),
-            embedding_timeout_ms: number_of(object, "embeddingTimeoutMs"),
-            embedding_max_retries: number_of(object, "embeddingMaxRetries"),
-            llm_provider: LlmProvider::parse(enum_of("llmProvider")).unwrap_or(LlmProvider::OpenAi),
-            llm_base_url: string_of(object, "llmBaseUrl"),
-            llm_api_key: optional_string_of(object, "llmApiKey"),
-            llm_concurrency: number_of(object, "llmConcurrency"),
-            llm_timeout_ms: number_of(object, "llmTimeoutMs"),
-            codex_executable: string_of(object, "codexExecutable"),
-            codex_home: string_of(object, "codexHome"),
-            claude_executable: string_of(object, "claudeExecutable"),
-            claude_home: optional_string_of(object, "claudeHome"),
-            opencode_executable: string_of(object, "opencodeExecutable"),
-            opencode_home: string_of(object, "opencodeHome"),
-            model_fast: string_of(object, "modelFast"),
-            model_deep: string_of(object, "modelDeep"),
-            decision_provider: DecisionProvider::parse(enum_of("decisionProvider"))
+            embedding_base_url: string_of(object, "embedding_base_url"),
+            embedding_api_key: optional_string_of(object, "embedding_api_key"),
+            embedding_model: string_of(object, "embedding_model"),
+            embedding_dimensions: optional_number_of(object, "embedding_dimensions"),
+            embedding_timeout_ms: number_of(object, "embedding_timeout_ms"),
+            embedding_max_retries: number_of(object, "embedding_max_retries"),
+            llm_provider: LlmProvider::parse(enum_of("llm_provider"))
+                .unwrap_or(LlmProvider::OpenAi),
+            llm_base_url: string_of(object, "llm_base_url"),
+            llm_api_key: optional_string_of(object, "llm_api_key"),
+            llm_concurrency: number_of(object, "llm_concurrency"),
+            llm_timeout_ms: number_of(object, "llm_timeout_ms"),
+            codex_executable: string_of(object, "codex_executable"),
+            codex_home: string_of(object, "codex_home"),
+            claude_executable: string_of(object, "claude_executable"),
+            claude_home: optional_string_of(object, "claude_home"),
+            opencode_executable: string_of(object, "opencode_executable"),
+            opencode_home: string_of(object, "opencode_home"),
+            model_fast: string_of(object, "model_fast"),
+            model_deep: string_of(object, "model_deep"),
+            decision_provider: DecisionProvider::parse(enum_of("decision_provider"))
                 .unwrap_or(DecisionProvider::None),
-            decision_base_url: optional_string_of(object, "decisionBaseUrl"),
-            decision_model: optional_string_of(object, "decisionModel"),
-            decision_api_key: optional_string_of(object, "decisionApiKey"),
-            decision_timeout_ms: number_of(object, "decisionTimeoutMs"),
-            buffer_max_turns: number_of(object, "bufferMaxTurns"),
-            buffer_max_minutes: number_of(object, "bufferMaxMinutes"),
-            extraction_min_chars: number_of(object, "extractionMinChars"),
-            recall_token_budget: number_of(object, "recallTokenBudget"),
-            recall_max_results: number_of(object, "recallMaxResults"),
-            mmr_lambda: ratio_of(object, "mmrLambda"),
-            graph_enabled: bool_of(object, "graphEnabled"),
-            graph_max_hops: number_of(object, "graphMaxHops"),
-            graph_beam_width: number_of(object, "graphBeamWidth"),
-            graph_min_score: ratio_of(object, "graphMinScore"),
-            graph_hop_decay: ratio_of(object, "graphHopDecay"),
-            semantic_dedup_threshold: ratio_of(object, "semanticDedupThreshold"),
-            correction_confidence_floor: ratio_of(object, "correctionConfidenceFloor"),
-            never_store_patterns_path: optional_string_of(object, "neverStorePatternsPath"),
-            journal_retention_days: number_of(object, "journalRetentionDays"),
-            journal_max_age_days: number_of(object, "journalMaxAgeDays"),
-            observability_interval_minutes: number_of(object, "observabilityIntervalMinutes"),
-            alarm_window_hours: number_of(object, "alarmWindowHours"),
-            alarm_baseline_days: number_of(object, "alarmBaselineDays"),
-            alarm_cooldown_hours: number_of(object, "alarmCooldownHours"),
-            alarm_duplicate_share: ratio_of(object, "alarmDuplicateShare"),
-            telegram_bot_token: optional_string_of(object, "telegramBotToken"),
-            telegram_chat_id: optional_string_of(object, "telegramChatId"),
-            telegram_thread_id: optional_number_of(object, "telegramThreadId"),
-            log_level: LogLevel::parse(enum_of("logLevel")).unwrap_or(LogLevel::Info),
-            backup_driver: BackupDriver::parse(enum_of("backupDriver"))
+            decision_base_url: optional_string_of(object, "decision_base_url"),
+            decision_model: optional_string_of(object, "decision_model"),
+            decision_api_key: optional_string_of(object, "decision_api_key"),
+            decision_timeout_ms: number_of(object, "decision_timeout_ms"),
+            buffer_max_turns: number_of(object, "buffer_max_turns"),
+            buffer_max_minutes: number_of(object, "buffer_max_minutes"),
+            extraction_min_chars: number_of(object, "extraction_min_chars"),
+            recall_token_budget: number_of(object, "recall_token_budget"),
+            recall_max_results: number_of(object, "recall_max_results"),
+            mmr_lambda: ratio_of(object, "mmr_lambda"),
+            graph_enabled: bool_of(object, "graph_enabled"),
+            graph_max_hops: number_of(object, "graph_max_hops"),
+            graph_beam_width: number_of(object, "graph_beam_width"),
+            graph_min_score: ratio_of(object, "graph_min_score"),
+            graph_hop_decay: ratio_of(object, "graph_hop_decay"),
+            semantic_dedup_threshold: ratio_of(object, "semantic_dedup_threshold"),
+            correction_confidence_floor: ratio_of(object, "correction_confidence_floor"),
+            never_store_patterns_path: optional_string_of(object, "never_store_patterns_path"),
+            journal_retention_days: number_of(object, "journal_retention_days"),
+            journal_max_age_days: number_of(object, "journal_max_age_days"),
+            observability_interval_minutes: number_of(object, "observability_interval_minutes"),
+            alarm_window_hours: number_of(object, "alarm_window_hours"),
+            alarm_baseline_days: number_of(object, "alarm_baseline_days"),
+            alarm_cooldown_hours: number_of(object, "alarm_cooldown_hours"),
+            alarm_duplicate_share: ratio_of(object, "alarm_duplicate_share"),
+            telegram_bot_token: optional_string_of(object, "telegram_bot_token"),
+            telegram_chat_id: optional_string_of(object, "telegram_chat_id"),
+            telegram_thread_id: optional_number_of(object, "telegram_thread_id"),
+            log_level: LogLevel::parse(enum_of("log_level")).unwrap_or(LogLevel::Info),
+            backup_driver: BackupDriver::parse(enum_of("backup_driver"))
                 .unwrap_or(BackupDriver::None),
-            backup_dir: optional_string_of(object, "backupDir"),
-            backup_time_of_day: string_of(object, "backupTimeOfDay"),
-            backup_keep_daily: number_of(object, "backupKeepDaily"),
-            backup_keep_weekly: number_of(object, "backupKeepWeekly"),
-            backup_pg_dump: bool_of(object, "backupPgDump"),
-            backup_journal_archive_days: number_of(object, "backupJournalArchiveDays"),
+            backup_dir: optional_string_of(object, "backup_dir"),
+            backup_time_of_day: string_of(object, "backup_time_of_day"),
+            backup_keep_daily: number_of(object, "backup_keep_daily"),
+            backup_keep_weekly: number_of(object, "backup_keep_weekly"),
+            backup_pg_dump: bool_of(object, "backup_pg_dump"),
+            backup_journal_archive_days: number_of(object, "backup_journal_archive_days"),
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-
-// Host classification: loopback and "not the public internet".
 
 fn bare(hostname: &str) -> String {
     let mut host = hostname;
@@ -326,8 +319,6 @@ fn bare(hostname: &str) -> String {
     host.to_lowercase()
 }
 
-/// The four dotted-decimal parts when the whole host is one: 1-3 ASCII digits
-/// each, every value at most 255.
 fn dotted_quad(host: &str) -> Option<[u16; 4]> {
     let parts: Vec<&str> = host.split('.').collect();
     if parts.len() != 4 {
@@ -423,13 +414,6 @@ fn is_ipv6_private(host: &str) -> bool {
     false
 }
 
-// ---------------------------------------------------------------------------
-
-// The rules that span keys. Shared with the runtime store, which edits them one
-// at a time.
-
-/// `configInvariant`'s input. `uiOrigins` is in Node's `Pick` but the function
-/// never reads it; the port leaves it out.
 #[must_use]
 pub fn config_invariant(
     journal_max_age_days: u32,
@@ -441,14 +425,14 @@ pub fn config_invariant(
 ) -> Option<String> {
     if journal_max_age_days <= journal_retention_days {
         return Some(format!(
-            "journalMaxAgeDays ({journal_max_age_days}) must exceed journalRetentionDays ({journal_retention_days})"
+            "journal_max_age_days ({journal_max_age_days}) must exceed journal_retention_days ({journal_retention_days})"
         ));
     }
     let need_hours = alarm_window_hours + alarm_baseline_days * 24;
     if journal_max_age_days * 24 < need_hours {
         return Some(format!(
-            "journalMaxAgeDays ({journal_max_age_days}) drops journal entries before the alarm can see them: \
-             alarmWindowHours ({alarm_window_hours}) over alarmBaselineDays ({alarm_baseline_days}) needs at least {} days",
+            "journal_max_age_days ({journal_max_age_days}) drops journal entries before the alarm can see them: \
+             alarm_window_hours ({alarm_window_hours}) over alarm_baseline_days ({alarm_baseline_days}) needs at least {} days",
             need_hours.div_ceil(24)
         ));
     }
@@ -469,7 +453,6 @@ pub fn config_invariant(
 }
 
 impl Config {
-    /// The ACLP callback port: `aclpListenPort`, else the port after `listenPort`.
     #[must_use]
     pub fn aclp_port(&self) -> Option<u16> {
         let port = self
@@ -478,7 +461,6 @@ impl Config {
         u16::try_from(port).ok()
     }
 
-    /// `configInvariant(cfg)` over the seven keys it reads.
     #[must_use]
     pub fn invariant(&self) -> Option<String> {
         config_invariant(
@@ -492,14 +474,9 @@ impl Config {
     }
 }
 
-// ---------------------------------------------------------------------------
-
-// Discovery and the loader.
-
-/// `~/.memory/memory.json`, the file `init` writes.
 #[must_use]
 pub fn home_config_path(home: &str) -> String {
-    join_path(home, ".memory/memory.json")
+    join_path(home, ".memory/memory.toml")
 }
 
 fn valid_time_of_day(text: &str) -> bool {
@@ -514,9 +491,6 @@ fn default_from_home(home: &str, file: &str) -> String {
     join_path(home, &format!(".memory/{file}"))
 }
 
-/// The working directory first, so a project-local file still wins, then the
-/// home config `init` writes, so every command works from any directory. An
-/// explicit `--config` bypasses discovery entirely.
 pub fn read_config_path(argv: &[String], cwd: &str, home: &str) -> Result<String, ConfigError> {
     if let Some(index) = argv.iter().position(|argument| argument == "--config") {
         return match argv.get(index + 1) {
@@ -524,14 +498,12 @@ pub fn read_config_path(argv: &[String], cwd: &str, home: &str) -> Result<String
             _ => Err(ConfigError::message("--config requires a path")),
         };
     }
-    if Path::new(&join_path(cwd, "memory.json")).exists() {
-        return Ok("memory.json".to_owned());
+    if Path::new(&join_path(cwd, "memory.toml")).exists() {
+        return Ok("memory.toml".to_owned());
     }
     Ok(home_config_path(home))
 }
 
-/// The loader: not found, then the permission check, then the JSON parse, then
-/// `parse_config` — the same order and the same messages as Node.
 pub fn load_config_file(
     config_path: &str,
     env: &Env,
@@ -560,24 +532,21 @@ pub fn load_config_file(
         Ok(raw) => raw,
         Err(error) => {
             return Err(ConfigError::message(format!(
-                "config file is not valid JSON: {resolved} ({error})"
+                "config file is not valid TOML: {resolved} ({error})"
             )));
         }
     };
-    let parsed = match JsonValue::from_json_str(&raw) {
+    let parsed = match memory_core::toml_json::parse(&raw) {
         Ok(parsed) => parsed,
         Err(error) => {
             return Err(ConfigError::message(format!(
-                "config file is not valid JSON: {resolved} ({error})"
+                "config file is not valid TOML: {resolved} ({error})"
             )));
         }
     };
     parse_config(&parsed, env, home)
 }
 
-/// The permission bits; on a non-Unix host there is no mode to check, which is
-/// also what the Node implementation finds on Windows (its `stat.mode` is a
-/// synthesized 0666 there).
 fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
     #[cfg(unix)]
     {
@@ -591,20 +560,16 @@ fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
     }
 }
 
-// ---------------------------------------------------------------------------
-
-// The parser.
-
 // Every config `memory init` wrote before OSS dropped authentication and the
 // janitor carries some of these; refusing them as unrecognized would stop each
 // existing install from starting, so they are discarded on read and never
 // written.
 const RETIRED_KEYS: [&str; 5] = [
-    "tokenStorePath",
-    "publicUrl",
-    "retentionArchiveDays",
-    "retentionProtectedCategories",
-    "maintenanceProposalOnly",
+    "token_store_path",
+    "public_url",
+    "retention_archive_days",
+    "retention_protected_categories",
+    "maintenance_proposal_only",
 ];
 
 fn has_key(object: &[(String, JsonValue)], key: &str) -> bool {
@@ -619,18 +584,16 @@ fn set_key(object: &mut Vec<(String, JsonValue)>, key: &str, value: JsonValue) {
     object.push((key.to_owned(), value));
 }
 
-/// `parseConfig`: merge, validate, post-check — with the issue list joined the
-/// way Node joins it.
 pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, ConfigError> {
     let JsonValue::Object(input) = raw else {
-        return Err(ConfigError::message("config must be a JSON object"));
+        return Err(ConfigError::message("config must be a TOML table"));
     };
     let mut merged = input.clone();
     merged.retain(|(key, _)| !RETIRED_KEYS.contains(&key.as_str()));
-    if !has_key(&merged, "dataDir") {
+    if !has_key(&merged, "data_dir") {
         set_key(
             &mut merged,
-            "dataDir",
+            "data_dir",
             JsonValue::String(default_from_home(home, "data")),
         );
     }
@@ -640,10 +603,10 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
         }
     }
     if let Some(value) = env_value(env, "MEMORY_STORAGE_DRIVER") {
-        set_key(&mut merged, "storageDriver", JsonValue::String(value));
+        set_key(&mut merged, "storage_driver", JsonValue::String(value));
     }
     if let Some(value) = env_value(env, "MEMORY_CACHE_DRIVER") {
-        set_key(&mut merged, "cacheDriver", JsonValue::String(value));
+        set_key(&mut merged, "cache_driver", JsonValue::String(value));
     }
 
     let mut issues: Vec<String> = Vec::new();
@@ -687,19 +650,19 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
         && Path::new(dir).starts_with(&config.data_dir)
     {
         return Err(ConfigError::message(format!(
-            "backupDir ({dir}) must be outside dataDir ({}): a backup inside the store would back itself up",
+            "backup_dir ({dir}) must be outside data_dir ({}): a backup inside the store would back itself up",
             config.data_dir
         )));
     }
     if !valid_time_of_day(&config.backup_time_of_day) {
         return Err(ConfigError::message(format!(
-            "backupTimeOfDay must be HH:MM, got {:?}",
+            "backup_time_of_day must be HH:MM, got {:?}",
             config.backup_time_of_day
         )));
     }
     if config.storage_driver == StorageDriver::Postgres && config.database_url.is_none() {
         return Err(ConfigError::message(
-            "databaseUrl is required for postgres storage",
+            "database_url is required for postgres storage",
         ));
     }
     let sqlite_url = config
@@ -708,7 +671,7 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
         .is_some_and(|url| url.starts_with("sqlite:"));
     if config.storage_driver == StorageDriver::Postgres && sqlite_url {
         return Err(ConfigError::message(
-            "databaseUrl must use postgres protocol for postgres storage",
+            "database_url must use postgres protocol for postgres storage",
         ));
     }
     if config.storage_driver == StorageDriver::Sqlite
@@ -716,18 +679,20 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
         && !sqlite_url
     {
         return Err(ConfigError::message(
-            "databaseUrl must use sqlite protocol for sqlite storage",
+            "database_url must use sqlite protocol for sqlite storage",
         ));
     }
     if config.cache_driver == CacheDriver::Redis && config.redis_url.is_none() {
-        return Err(ConfigError::message("redisUrl is required for redis cache"));
+        return Err(ConfigError::message(
+            "redis_url is required for redis cache",
+        ));
     }
     if config.storage_driver != StorageDriver::Postgres
         && let Ok(metadata) = std::fs::metadata(&config.data_dir)
         && !metadata.is_dir()
     {
         return Err(ConfigError::message(format!(
-            "dataDir must be a directory, not a file: {}",
+            "data_dir must be a directory, not a file: {}",
             config.data_dir
         )));
     }
@@ -738,18 +703,13 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
 }
 
 impl Config {
-    /// The parsed configuration as a JSON object, in schema order, with an
-    /// absent optional key absent — the shape a writer (`init`, the container
-    /// entrypoint) and the settings store's `resolve` both need. This is the
-    /// writer half of the round-trip the lane checks: a file written this way
-    /// must read back in Node.
     #[must_use]
     pub fn to_json_value(&self) -> JsonValue {
         let mut object: Vec<(String, JsonValue)> = Vec::with_capacity(FIELDS.len());
         let mut put = |key: &str, value: JsonValue| object.push((key.to_owned(), value));
-        put("dataDir", JsonValue::String(self.data_dir.clone()));
+        put("data_dir", JsonValue::String(self.data_dir.clone()));
         put(
-            "defaultNamespace",
+            "default_namespace",
             JsonValue::String(self.default_namespace.clone()),
         );
         put(
@@ -767,214 +727,224 @@ impl Config {
             ),
         );
         put(
-            "listenAddress",
+            "listen_address",
             JsonValue::String(self.listen_address.clone()),
         );
-        put("uiOrigins", string_array(&self.ui_origins));
-        put_optional(&mut put, "probeSetPath", self.probe_set_path.as_deref());
-        put("listenPort", JsonValue::Number(f64::from(self.listen_port)));
+        put("ui_origins", string_array(&self.ui_origins));
+        put_optional(&mut put, "probe_set_path", self.probe_set_path.as_deref());
+        put(
+            "listen_port",
+            JsonValue::Number(f64::from(self.listen_port)),
+        );
         if let Some(value) = self.aclp_listen_port {
-            put("aclpListenPort", JsonValue::Number(f64::from(value)));
+            put("aclp_listen_port", JsonValue::Number(f64::from(value)));
         }
         put(
-            "storageDriver",
+            "storage_driver",
             JsonValue::String(self.storage_driver.as_str().to_owned()),
         );
-        put_optional(&mut put, "databaseUrl", self.database_url.as_deref());
+        put_optional(&mut put, "database_url", self.database_url.as_deref());
         put(
-            "cacheDriver",
+            "cache_driver",
             JsonValue::String(self.cache_driver.as_str().to_owned()),
         );
-        put_optional(&mut put, "redisUrl", self.redis_url.as_deref());
+        put_optional(&mut put, "redis_url", self.redis_url.as_deref());
         put(
-            "embeddingDriver",
+            "embedding_driver",
             JsonValue::String(self.embedding_driver.as_str().to_owned()),
         );
         put(
-            "embeddingBaseUrl",
+            "embedding_base_url",
             JsonValue::String(self.embedding_base_url.clone()),
         );
         put_optional(
             &mut put,
-            "embeddingApiKey",
+            "embedding_api_key",
             self.embedding_api_key.as_deref(),
         );
         put(
-            "embeddingModel",
+            "embedding_model",
             JsonValue::String(self.embedding_model.clone()),
         );
         if let Some(value) = self.embedding_dimensions {
-            put("embeddingDimensions", JsonValue::Number(f64::from(value)));
+            put("embedding_dimensions", JsonValue::Number(f64::from(value)));
         }
         put(
-            "embeddingTimeoutMs",
+            "embedding_timeout_ms",
             JsonValue::Number(f64::from(self.embedding_timeout_ms)),
         );
         put(
-            "embeddingMaxRetries",
+            "embedding_max_retries",
             JsonValue::Number(f64::from(self.embedding_max_retries)),
         );
         put(
-            "llmProvider",
+            "llm_provider",
             JsonValue::String(self.llm_provider.as_str().to_owned()),
         );
-        put("llmBaseUrl", JsonValue::String(self.llm_base_url.clone()));
-        put_optional(&mut put, "llmApiKey", self.llm_api_key.as_deref());
+        put("llm_base_url", JsonValue::String(self.llm_base_url.clone()));
+        put_optional(&mut put, "llm_api_key", self.llm_api_key.as_deref());
         put(
-            "llmConcurrency",
+            "llm_concurrency",
             JsonValue::Number(f64::from(self.llm_concurrency)),
         );
         put(
-            "llmTimeoutMs",
+            "llm_timeout_ms",
             JsonValue::Number(f64::from(self.llm_timeout_ms)),
         );
         put(
-            "codexExecutable",
+            "codex_executable",
             JsonValue::String(self.codex_executable.clone()),
         );
-        put("codexHome", JsonValue::String(self.codex_home.clone()));
+        put("codex_home", JsonValue::String(self.codex_home.clone()));
         put(
-            "claudeExecutable",
+            "claude_executable",
             JsonValue::String(self.claude_executable.clone()),
         );
-        put_optional(&mut put, "claudeHome", self.claude_home.as_deref());
+        put_optional(&mut put, "claude_home", self.claude_home.as_deref());
         put(
-            "opencodeExecutable",
+            "opencode_executable",
             JsonValue::String(self.opencode_executable.clone()),
         );
         put(
-            "opencodeHome",
+            "opencode_home",
             JsonValue::String(self.opencode_home.clone()),
         );
-        put("modelFast", JsonValue::String(self.model_fast.clone()));
-        put("modelDeep", JsonValue::String(self.model_deep.clone()));
+        put("model_fast", JsonValue::String(self.model_fast.clone()));
+        put("model_deep", JsonValue::String(self.model_deep.clone()));
         put(
-            "decisionProvider",
+            "decision_provider",
             JsonValue::String(self.decision_provider.as_str().to_owned()),
         );
         put_optional(
             &mut put,
-            "decisionBaseUrl",
+            "decision_base_url",
             self.decision_base_url.as_deref(),
         );
-        put_optional(&mut put, "decisionModel", self.decision_model.as_deref());
-        put_optional(&mut put, "decisionApiKey", self.decision_api_key.as_deref());
+        put_optional(&mut put, "decision_model", self.decision_model.as_deref());
+        put_optional(
+            &mut put,
+            "decision_api_key",
+            self.decision_api_key.as_deref(),
+        );
         put(
-            "decisionTimeoutMs",
+            "decision_timeout_ms",
             JsonValue::Number(f64::from(self.decision_timeout_ms)),
         );
         put(
-            "bufferMaxTurns",
+            "buffer_max_turns",
             JsonValue::Number(f64::from(self.buffer_max_turns)),
         );
         put(
-            "bufferMaxMinutes",
+            "buffer_max_minutes",
             JsonValue::Number(f64::from(self.buffer_max_minutes)),
         );
         put(
-            "extractionMinChars",
+            "extraction_min_chars",
             JsonValue::Number(f64::from(self.extraction_min_chars)),
         );
         put(
-            "recallTokenBudget",
+            "recall_token_budget",
             JsonValue::Number(f64::from(self.recall_token_budget)),
         );
         put(
-            "recallMaxResults",
+            "recall_max_results",
             JsonValue::Number(f64::from(self.recall_max_results)),
         );
-        put("mmrLambda", JsonValue::Number(self.mmr_lambda));
-        put("graphEnabled", JsonValue::Bool(self.graph_enabled));
+        put("mmr_lambda", JsonValue::Number(self.mmr_lambda));
+        put("graph_enabled", JsonValue::Bool(self.graph_enabled));
         put(
-            "graphMaxHops",
+            "graph_max_hops",
             JsonValue::Number(f64::from(self.graph_max_hops)),
         );
         put(
-            "graphBeamWidth",
+            "graph_beam_width",
             JsonValue::Number(f64::from(self.graph_beam_width)),
         );
-        put("graphMinScore", JsonValue::Number(self.graph_min_score));
-        put("graphHopDecay", JsonValue::Number(self.graph_hop_decay));
+        put("graph_min_score", JsonValue::Number(self.graph_min_score));
+        put("graph_hop_decay", JsonValue::Number(self.graph_hop_decay));
         put(
-            "semanticDedupThreshold",
+            "semantic_dedup_threshold",
             JsonValue::Number(self.semantic_dedup_threshold),
         );
         put(
-            "correctionConfidenceFloor",
+            "correction_confidence_floor",
             JsonValue::Number(self.correction_confidence_floor),
         );
         put_optional(
             &mut put,
-            "neverStorePatternsPath",
+            "never_store_patterns_path",
             self.never_store_patterns_path.as_deref(),
         );
         put(
-            "journalRetentionDays",
+            "journal_retention_days",
             JsonValue::Number(f64::from(self.journal_retention_days)),
         );
         put(
-            "journalMaxAgeDays",
+            "journal_max_age_days",
             JsonValue::Number(f64::from(self.journal_max_age_days)),
         );
         put(
-            "observabilityIntervalMinutes",
+            "observability_interval_minutes",
             JsonValue::Number(f64::from(self.observability_interval_minutes)),
         );
         put(
-            "alarmWindowHours",
+            "alarm_window_hours",
             JsonValue::Number(f64::from(self.alarm_window_hours)),
         );
         put(
-            "alarmBaselineDays",
+            "alarm_baseline_days",
             JsonValue::Number(f64::from(self.alarm_baseline_days)),
         );
         put(
-            "alarmCooldownHours",
+            "alarm_cooldown_hours",
             JsonValue::Number(f64::from(self.alarm_cooldown_hours)),
         );
         put(
-            "alarmDuplicateShare",
+            "alarm_duplicate_share",
             JsonValue::Number(self.alarm_duplicate_share),
         );
         put_optional(
             &mut put,
-            "telegramBotToken",
+            "telegram_bot_token",
             self.telegram_bot_token.as_deref(),
         );
-        put_optional(&mut put, "telegramChatId", self.telegram_chat_id.as_deref());
+        put_optional(
+            &mut put,
+            "telegram_chat_id",
+            self.telegram_chat_id.as_deref(),
+        );
         if let Some(value) = self.telegram_thread_id {
-            put("telegramThreadId", JsonValue::Number(f64::from(value)));
+            put("telegram_thread_id", JsonValue::Number(f64::from(value)));
         }
         put(
-            "logLevel",
+            "log_level",
             JsonValue::String(self.log_level.as_str().to_owned()),
         );
         put(
-            "backupDriver",
+            "backup_driver",
             JsonValue::String(self.backup_driver.as_str().to_owned()),
         );
-        put_optional(&mut put, "backupDir", self.backup_dir.as_deref());
+        put_optional(&mut put, "backup_dir", self.backup_dir.as_deref());
         put(
-            "backupTimeOfDay",
+            "backup_time_of_day",
             JsonValue::String(self.backup_time_of_day.clone()),
         );
         put(
-            "backupKeepDaily",
+            "backup_keep_daily",
             JsonValue::Number(f64::from(self.backup_keep_daily)),
         );
         put(
-            "backupKeepWeekly",
+            "backup_keep_weekly",
             JsonValue::Number(f64::from(self.backup_keep_weekly)),
         );
-        put("backupPgDump", JsonValue::Bool(self.backup_pg_dump));
+        put("backup_pg_dump", JsonValue::Bool(self.backup_pg_dump));
         put(
-            "backupJournalArchiveDays",
+            "backup_journal_archive_days",
             JsonValue::Number(f64::from(self.backup_journal_archive_days)),
         );
         JsonValue::Object(object)
     }
 
-    /// `backupDir`, or `backups` beside the data directory.
     #[must_use]
     pub fn backup_root(&self) -> String {
         match &self.backup_dir {
@@ -983,7 +953,6 @@ impl Config {
         }
     }
 
-    /// One key of [`Config::to_json_value`]; the settings store's keyed view.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<JsonValue> {
         self.to_json_value().get(key).cloned()
@@ -1031,15 +1000,16 @@ mod tests {
 
     #[test]
     fn backups_are_off_by_default_and_never_inside_the_store() {
-        let cfg = parse(r#"{"dataDir":"/srv/m/data"}"#).unwrap_or_else(|e| panic!("{e}"));
+        let cfg = parse(r#"{"data_dir":"/srv/m/data"}"#).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.backup_driver, super::BackupDriver::None);
         assert_eq!(cfg.backup_root(), "/srv/m/backups");
         assert!(
-            error_of(r#"{"dataDir":"/srv/m/data","backupDir":"/srv/m/data/b"}"#)
-                .contains("backupDir (/srv/m/data/b) must be outside dataDir")
+            error_of(r#"{"data_dir":"/srv/m/data","backup_dir":"/srv/m/data/b"}"#)
+                .contains("backup_dir (/srv/m/data/b) must be outside data_dir")
         );
         assert!(
-            error_of(r#"{"backupTimeOfDay":"25:00"}"#).contains("backupTimeOfDay must be HH:MM")
+            error_of(r#"{"backup_time_of_day":"25:00"}"#)
+                .contains("backup_time_of_day must be HH:MM")
         );
     }
 
@@ -1065,8 +1035,6 @@ mod tests {
             Some(entries) => entries.iter().map(|(key, _)| key.as_str()).collect(),
             None => panic!("not an object"),
         };
-        // The writer's keys are a subsequence of the schema order, and every
-        // field with a default is present.
         let mut remaining = FIELDS.iter().map(|field| field.key);
         for key in &keys {
             assert!(
@@ -1079,33 +1047,33 @@ mod tests {
                 assert!(keys.contains(&field.key), "{} is missing", field.key);
             }
         }
-        assert!(keys.contains(&"logLevel"), "the last field is written");
+        assert!(keys.contains(&"log_level"), "the last field is written");
     }
 
     #[test]
     fn a_config_written_before_auth_was_removed_still_loads() {
         let config = parse(
-            r#"{"tokenStorePath":"~/.memory/tokens.json","publicUrl":"https://m.example.com/"}"#,
+            r#"{"token_store_path":"~/.memory/tokens.json","public_url":"https://m.example.com/"}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
 
         let written = config.to_json_value().to_json_string();
 
-        assert!(!written.contains("tokenStorePath"), "{written}");
-        assert!(!written.contains("publicUrl"), "{written}");
+        assert!(!written.contains("token_store_path"), "{written}");
+        assert!(!written.contains("public_url"), "{written}");
     }
 
     #[test]
     fn a_config_written_before_the_janitor_was_removed_still_loads() {
         let config = parse(
-            r#"{"retentionArchiveDays":365,"retentionProtectedCategories":["decision"],"maintenanceProposalOnly":true}"#,
+            r#"{"retention_archive_days":365,"retention_protected_categories":["decision"],"maintenance_proposal_only":true}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
 
         let written = config.to_json_value().to_json_string();
 
-        assert!(!written.contains("retention"), "{written}");
-        assert!(!written.contains("maintenanceProposalOnly"), "{written}");
+        assert!(!written.contains("retention_archive_days"), "{written}");
+        assert!(!written.contains("maintenance_proposal_only"), "{written}");
     }
 
     #[test]
@@ -1136,7 +1104,7 @@ mod tests {
     #[test]
     fn string_numbers_and_booleans_are_coerced() {
         let config = parse(
-            r#"{"listenPort":"8788","graphEnabled":"YES","mmrLambda":"0.25","bufferMaxTurns":"3"}"#,
+            r#"{"listen_port":"8788","graph_enabled":"YES","mmr_lambda":"0.25","buffer_max_turns":"3"}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(config.listen_port, 8788);
@@ -1149,12 +1117,12 @@ mod tests {
     fn refusal_text_matches_the_recorded_node_text() {
         for (raw, expected) in [
             (
-                r#"{"listenPort":3.5,"mmrLambda":2,"graphEnabled":"maybe","nope":1,"uiOrigins":[1]}"#,
-                "invalid config - uiOrigins.0: Expected string, received number; listenPort: must be an integer in [1, 65535], got 3.5; mmrLambda: must be a number in [0, 1]; graphEnabled: not a boolean: \"maybe\"; <root>: Unrecognized key(s) in object: 'nope'",
+                r#"{"listen_port":3.5,"mmr_lambda":2,"graph_enabled":"maybe","nope":1,"ui_origins":[1]}"#,
+                "invalid config - ui_origins.0: Expected string, received number; listen_port: must be an integer in [1, 65535], got 3.5; mmr_lambda: must be a number in [0, 1]; graph_enabled: not a boolean: \"maybe\"; <root>: Unrecognized key(s) in object: 'nope'",
             ),
             (
-                r#"{"dataDir":""}"#,
-                "invalid config - dataDir: String must contain at least 1 character(s)",
+                r#"{"data_dir":""}"#,
+                "invalid config - data_dir: String must contain at least 1 character(s)",
             ),
             (
                 r#"{"namespaces":[{}]}"#,
@@ -1169,40 +1137,40 @@ mod tests {
                 "invalid config - namespaces.0: Unrecognized key(s) in object: 'nope'",
             ),
             (
-                r#"{"storageDriver":"mysql"}"#,
-                "invalid config - storageDriver: Invalid enum value. Expected 'filesystem' | 'sqlite' | 'postgres' | 'postgres-embedded', received 'mysql'",
+                r#"{"storage_driver":"mysql"}"#,
+                "invalid config - storage_driver: Invalid enum value. Expected 'filesystem' | 'sqlite' | 'postgres' | 'postgres-embedded', received 'mysql'",
             ),
             (
-                r#"{"storageDriver":"sqlite","databaseUrl":"postgres://user@host/db"}"#,
-                "databaseUrl must use sqlite protocol for sqlite storage",
+                r#"{"storage_driver":"sqlite","database_url":"postgres://user@host/db"}"#,
+                "database_url must use sqlite protocol for sqlite storage",
             ),
             (
-                r#"{"storageDriver":"postgres","databaseUrl":"sqlite:///tmp/x.sqlite3"}"#,
-                "databaseUrl must use postgres protocol for postgres storage",
+                r#"{"storage_driver":"postgres","database_url":"sqlite:///tmp/x.sqlite3"}"#,
+                "database_url must use postgres protocol for postgres storage",
             ),
             (
-                r#"{"graphEnabled":1}"#,
-                "invalid config - graphEnabled: Invalid input",
+                r#"{"graph_enabled":1}"#,
+                "invalid config - graph_enabled: Invalid input",
             ),
             (
-                r#"{"databaseUrl":"mysql://user@host/db","storageDriver":"postgres"}"#,
-                "invalid config - databaseUrl: must use postgres protocol",
+                r#"{"database_url":"mysql://user@host/db","storage_driver":"postgres"}"#,
+                "invalid config - database_url: must use postgres protocol",
             ),
             (
-                r#"{"journalMaxAgeDays":2,"alarmWindowHours":24,"alarmBaselineDays":7}"#,
-                "journalMaxAgeDays (2) must exceed journalRetentionDays (14)",
+                r#"{"journal_max_age_days":2,"alarm_window_hours":24,"alarm_baseline_days":7}"#,
+                "journal_max_age_days (2) must exceed journal_retention_days (14)",
             ),
             (
                 r#"{"namespaces":[{"name":"a"},{"name":"a"}]}"#,
                 "namespaces must not repeat a name",
             ),
             (
-                r#"{"storageDriver":"postgres"}"#,
-                "databaseUrl is required for postgres storage",
+                r#"{"storage_driver":"postgres"}"#,
+                "database_url is required for postgres storage",
             ),
             (
-                r#"{"storageDriver":"postgres-embedded","dataDir":"/dev/null"}"#,
-                "dataDir must be a directory, not a file: /dev/null",
+                r#"{"storage_driver":"postgres-embedded","data_dir":"/dev/null"}"#,
+                "data_dir must be a directory, not a file: /dev/null",
             ),
         ] {
             assert_eq!(error_of(raw), expected, "{raw}");
@@ -1212,8 +1180,8 @@ mod tests {
     #[test]
     fn sqlite_storage_takes_a_sqlite_url_or_none() {
         for raw in [
-            r#"{"storageDriver":"sqlite"}"#,
-            r#"{"storageDriver":"sqlite","databaseUrl":"sqlite:///tmp/nm.sqlite3"}"#,
+            r#"{"storage_driver":"sqlite"}"#,
+            r#"{"storage_driver":"sqlite","database_url":"sqlite:///tmp/nm.sqlite3"}"#,
         ] {
             let cfg = parse(raw).unwrap_or_else(|err| panic!("{raw}: {err}"));
             assert_eq!(cfg.storage_driver, StorageDriver::Sqlite);
@@ -1222,23 +1190,23 @@ mod tests {
 
     #[test]
     fn a_non_object_is_refused_with_the_same_sentence() {
-        assert_eq!(error_of("null"), "config must be a JSON object");
-        assert_eq!(error_of("[]"), "config must be a JSON object");
-        assert_eq!(error_of("\"config\""), "config must be a JSON object");
+        assert_eq!(error_of("null"), "config must be a TOML table");
+        assert_eq!(error_of("[]"), "config must be a TOML table");
+        assert_eq!(error_of("\"config\""), "config must be a TOML table");
     }
 
     #[test]
     fn an_invariant_that_only_shows_up_on_a_later_edit_is_reported() {
-        // journalMaxAgeDays 30 with retention 20 is fine; the alarm window
+        // journal_max_age_days 30 with retention 20 is fine; the alarm window
         // needs 24 + 7*24 = 192 hours = 8 days, so 30 is still fine.
-        assert!(parse(r#"{"journalMaxAgeDays":30,"journalRetentionDays":20}"#).is_ok());
+        assert!(parse(r#"{"journal_max_age_days":30,"journal_retention_days":20}"#).is_ok());
         assert_eq!(
-            error_of(r#"{"journalMaxAgeDays":7,"journalRetentionDays":7}"#),
-            "journalMaxAgeDays (7) must exceed journalRetentionDays (7)"
+            error_of(r#"{"journal_max_age_days":7,"journal_retention_days":7}"#),
+            "journal_max_age_days (7) must exceed journal_retention_days (7)"
         );
         assert_eq!(
-            error_of(r#"{"journalMaxAgeDays":7,"journalRetentionDays":6}"#),
-            "journalMaxAgeDays (7) drops journal entries before the alarm can see them: alarmWindowHours (24) over alarmBaselineDays (7) needs at least 8 days"
+            error_of(r#"{"journal_max_age_days":7,"journal_retention_days":6}"#),
+            "journal_max_age_days (7) drops journal entries before the alarm can see them: alarm_window_hours (24) over alarm_baseline_days (7) needs at least 8 days"
         );
     }
 
@@ -1319,6 +1287,6 @@ mod tests {
 
     #[test]
     fn the_home_config_path_is_the_current_name() {
-        assert_eq!(home_config_path("/h"), "/h/.memory/memory.json".to_owned());
+        assert_eq!(home_config_path("/h"), "/h/.memory/memory.toml".to_owned());
     }
 }

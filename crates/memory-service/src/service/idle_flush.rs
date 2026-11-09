@@ -62,7 +62,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             );
     }
 
-    /// Extracts every buffer older than `bufferMaxMinutes` through the
+    /// Extracts every buffer older than `buffer_max_minutes` through the
     /// explicit flush path; returns how many it flushed.
     pub async fn flush_idle(&self, now_ms: f64) -> usize {
         let max_ms = match self.ingest_policy().await {

@@ -34,7 +34,7 @@ impl PolicyReader {
 
     pub fn read(&self, eff: &Eff) -> Result<IngestPolicy, String> {
         let patterns = eff
-            .get("neverStorePatterns")
+            .get("never_store_patterns")
             .cloned()
             .unwrap_or(JsonValue::Array(Vec::new()));
         let key = patterns.to_json_string();
@@ -71,19 +71,19 @@ pub fn never_store_rules(
 pub fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> IngestPolicy {
     IngestPolicy {
         buffer: BufferPolicy {
-            buffer_max_turns: eff.num("bufferMaxTurns") as u32,
-            buffer_max_minutes: eff.num("bufferMaxMinutes"),
-            extraction_min_chars: eff.num("extractionMinChars"),
-            signal_words: eff.get("signalWords").map(SignalWords::from_json),
+            buffer_max_turns: eff.num("buffer_max_turns") as u32,
+            buffer_max_minutes: eff.num("buffer_max_minutes"),
+            extraction_min_chars: eff.num("extraction_min_chars"),
+            signal_words: eff.get("signal_words").map(SignalWords::from_json),
         },
         extraction_instruction: eff
-            .str("extractionInstruction")
+            .str("extraction_instruction")
             .unwrap_or_default()
             .to_owned(),
-        judge_enabled: eff.flag("judgeEnabled"),
+        judge_enabled: eff.flag("judge_enabled"),
         never_store,
-        semantic_dedup_threshold: eff.num("semanticDedupThreshold"),
-        model_fast: eff.str("modelFast").unwrap_or_default().to_owned(),
+        semantic_dedup_threshold: eff.num("semantic_dedup_threshold"),
+        model_fast: eff.str("model_fast").unwrap_or_default().to_owned(),
     }
 }
 

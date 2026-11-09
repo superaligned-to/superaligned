@@ -57,24 +57,24 @@ pub struct Switch<'a> {
 pub fn switch_config(config_path: &str, run_dir: &Path, s: &Switch<'_>) -> Result<PathBuf, String> {
     let raw = std::fs::read_to_string(config_path).map_err(|e| format!("{config_path}: {e}"))?;
     let JsonValue::Object(mut entries) =
-        JsonValue::from_json_str(&raw).map_err(|e| format!("{config_path}: {e}"))?
+        memory_core::toml_json::parse(&raw).map_err(|e| format!("{config_path}: {e}"))?
     else {
-        return Err(format!("{config_path} is not a JSON object"));
+        return Err(format!("{config_path} is not a TOML table"));
     };
     private_dir(run_dir)?;
-    let backup = run_dir.join("config.before.json");
+    let backup = run_dir.join("config.before.toml");
     write_private(&backup.to_string_lossy(), &raw)
         .map_err(|e| format!("{}: {e}", backup.display()))?;
-    entries.retain(|(k, _)| k != "databaseUrl");
+    entries.retain(|(k, _)| k != "database_url");
     let mut v = JsonValue::Object(entries);
-    v.object_insert("storageDriver", JsonValue::String(s.driver.to_owned()));
+    v.object_insert("storage_driver", JsonValue::String(s.driver.to_owned()));
     if let Some(u) = s.database_url {
-        v.object_insert("databaseUrl", JsonValue::String(u.to_owned()));
+        v.object_insert("database_url", JsonValue::String(u.to_owned()));
     }
     if let Some(d) = s.data_dir {
-        v.object_insert("dataDir", JsonValue::String(d.to_owned()));
+        v.object_insert("data_dir", JsonValue::String(d.to_owned()));
     }
-    write_private(config_path, &format!("{}\n", v.to_json_pretty_string()))
+    write_private(config_path, &memory_core::toml_json::to_string(&v))
         .map_err(|e| format!("{config_path}: {e}"))?;
     Ok(backup)
 }
@@ -87,8 +87,8 @@ mod tests {
     fn a_switch_keeps_a_backup_and_rewrites_only_the_store_keys() {
         let dir = std::env::temp_dir().join(format!("nm-switch-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::create_dir_all(&dir);
-        let cfg = dir.join("memory.json");
-        let before = "{\"dataDir\":\"/d\",\"storageDriver\":\"filesystem\",\"databaseUrl\":\"sqlite:///x\",\"listenPort\":9}\n";
+        let cfg = dir.join("memory.toml");
+        let before = "data_dir = \"/d\"\nstorage_driver = \"filesystem\"\ndatabase_url = \"sqlite:///x\"\nlisten_port = 9\n";
         let _ = std::fs::write(&cfg, before);
         let path = cfg.to_string_lossy().into_owned();
         let backup = switch_config(
@@ -102,14 +102,14 @@ mod tests {
         );
         assert!(backup.is_ok());
         let after = std::fs::read_to_string(&cfg).unwrap_or_default();
-        let v = JsonValue::from_json_str(&after).unwrap_or(JsonValue::Null);
+        let v = memory_core::toml_json::parse(&after).unwrap_or(JsonValue::Null);
         assert_eq!(
-            v.get("storageDriver").and_then(JsonValue::as_str),
+            v.get("storage_driver").and_then(JsonValue::as_str),
             Some("postgres-embedded")
         );
-        assert!(v.get("databaseUrl").is_none());
-        assert_eq!(v.get("listenPort").map(JsonValue::to_number), Some(9.0));
-        let kept = std::fs::read_to_string(dir.join("run").join("config.before.json"));
+        assert!(v.get("database_url").is_none());
+        assert_eq!(v.get("listen_port").map(JsonValue::to_number), Some(9.0));
+        let kept = std::fs::read_to_string(dir.join("run").join("config.before.toml"));
         assert_eq!(kept.ok().as_deref(), Some(before));
         use std::os::unix::fs::PermissionsExt as _;
         let mode = std::fs::metadata(&cfg).map(|m| m.permissions().mode() & 0o777);

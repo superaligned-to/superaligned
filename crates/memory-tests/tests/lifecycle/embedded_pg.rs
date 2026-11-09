@@ -103,7 +103,7 @@ fn home_of(d: &TempDir) -> String {
 
 fn config(home: &str, driver: &str) -> Config {
     let raw = JsonValue::from_json_str(&format!(
-        r#"{{"dataDir":"{home}/data","tokenStorePath":"{home}/tokens.json","storageDriver":"{driver}","embeddingApiKey":"sk-test","namespaces":[{{"name":"team"}}]}}"#
+        r#"{{"data_dir":"{home}/data","storage_driver":"{driver}","embedding_api_key":"sk-test","namespaces":[{{"name":"team"}}]}}"#
     ))
     .unwrap_or_else(|e| panic!("{e}"));
     parse_config(&raw, &Env::new(), home).unwrap_or_else(|e| panic!("{}", e.text()))
@@ -240,9 +240,10 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
     );
     restarted.stop().await.unwrap_or_else(|e| panic!("{e}"));
 
-    let cfg_file = Path::new(&home).join("memory.json");
+    let cfg_file = Path::new(&home).join("memory.toml");
     let body = config(&home, "postgres-embedded").to_json_value();
-    std::fs::write(&cfg_file, body.to_json_pretty_string()).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&cfg_file, memory_core::toml_json::to_string(&body))
+        .unwrap_or_else(|e| panic!("{e}"));
     let mut perm = std::fs::metadata(&cfg_file)
         .unwrap_or_else(|e| panic!("{e}"))
         .permissions();

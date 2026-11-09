@@ -146,7 +146,7 @@ async fn pg_dump(cfg: &Config, run: Option<&Running>, out: &Path) -> Result<bool
         return Ok(false);
     }
     let raw = cfg.database_url.as_deref().unwrap_or_default();
-    let mut url = url::Url::parse(raw).map_err(|e| format!("databaseUrl: {e}"))?;
+    let mut url = url::Url::parse(raw).map_err(|e| format!("database_url: {e}"))?;
     let pass = url.password().map(str::to_owned);
     let _ = url.set_password(None);
     let mut cmd = tokio::process::Command::new("pg_dump");

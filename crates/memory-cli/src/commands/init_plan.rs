@@ -107,7 +107,7 @@ pub const LOCAL_RUNTIMES: [LocalRuntime; 4] = [
 ];
 
 pub fn schema_defaults() -> Config {
-    let raw = obj(vec![("embeddingApiKey", str_val("x"))]);
+    let raw = obj(vec![("embedding_api_key", str_val("x"))]);
     match parse_config(&raw, &Env::new(), "/") {
         Ok(c) => c,
         Err(e) => panic!("config defaults do not parse: {}", e.text()),
@@ -215,8 +215,8 @@ pub fn read_quick_setup_env(env: &Env) -> QuickSetupEnv {
     let raw = read("MEMORY_LLM_BASE_URL");
     let problem = raw.as_deref().and_then(validate_url);
     QuickSetupEnv {
-        has_llm_key: has("llmApiKey"),
-        has_embedding_key: has("embeddingApiKey"),
+        has_llm_key: has("llm_api_key"),
+        has_embedding_key: has("embedding_api_key"),
         llm_base_url: match (&raw, &problem) {
             (Some(r), None) => Some(r.trim_end_matches('/').to_owned()),
             _ => None,
@@ -265,7 +265,7 @@ pub fn quick_setup_decision(env: &Env) -> DecisionConfig {
 }
 
 pub fn has_decision_env_key(env: &Env) -> bool {
-    secret_env_value(env, "decisionApiKey").is_some_and(|v| !v.trim().is_empty())
+    secret_env_value(env, "decision_api_key").is_some_and(|v| !v.trim().is_empty())
 }
 
 pub fn decision_key_note(a: &InitAnswers, env: &Env) -> Option<(String, String)> {
@@ -285,7 +285,7 @@ pub fn decision_key_note(a: &InitAnswers, env: &Env) -> Option<(String, String)>
 
 pub fn default_config_path(cwd: &str) -> String {
     Path::new(cwd)
-        .join("memory.json")
+        .join("memory.toml")
         .to_string_lossy()
         .into_owned()
 }
@@ -376,10 +376,10 @@ fn present(v: &Option<String>) -> Option<String> {
 pub fn build_config(a: &InitAnswers) -> JsonValue {
     let d = defaults();
     let mut c: Vec<(&str, JsonValue)> = vec![
-        ("dataDir", str_val(&a.data_dir)),
-        ("storageDriver", str_val(a.storage.driver())),
+        ("data_dir", str_val(&a.data_dir)),
+        ("storage_driver", str_val(a.storage.driver())),
         (
-            "defaultNamespace",
+            "default_namespace",
             a.namespaces.first().map_or(JsonValue::Null, |n| str_val(n)),
         ),
         (
@@ -391,46 +391,46 @@ pub fn build_config(a: &InitAnswers) -> JsonValue {
                     .collect(),
             ),
         ),
-        ("listenAddress", str_val(&a.listen_address)),
-        ("listenPort", JsonValue::Number(f64::from(a.listen_port))),
+        ("listen_address", str_val(&a.listen_address)),
+        ("listen_port", JsonValue::Number(f64::from(a.listen_port))),
     ];
     if let StorageChoice::Postgres(url) = &a.storage {
-        c.push(("databaseUrl", str_val(url.trim())));
+        c.push(("database_url", str_val(url.trim())));
     }
-    c.push(("embeddingBaseUrl", str_val(&a.embedding_base_url)));
-    c.push(("embeddingModel", str_val(&a.embedding_model)));
+    c.push(("embedding_base_url", str_val(&a.embedding_base_url)));
+    c.push(("embedding_model", str_val(&a.embedding_model)));
     if let Some(n) = a.embedding_dimensions {
-        c.push(("embeddingDimensions", JsonValue::Number(f64::from(n))));
+        c.push(("embedding_dimensions", JsonValue::Number(f64::from(n))));
     }
-    c.push(("llmProvider", str_val(&a.llm_provider)));
-    c.push(("modelFast", str_val(&a.model_fast)));
-    c.push(("modelDeep", str_val(&a.model_deep)));
+    c.push(("llm_provider", str_val(&a.llm_provider)));
+    c.push(("model_fast", str_val(&a.model_fast)));
+    c.push(("model_deep", str_val(&a.model_deep)));
     if a.llm_provider == "openai" {
         c.push((
-            "llmBaseUrl",
+            "llm_base_url",
             str_val(a.llm_base_url.as_deref().unwrap_or(d.embedding_base_url)),
         ));
     }
     if let Some(k) = present(&a.embedding_api_key) {
-        c.push(("embeddingApiKey", str_val(&k)));
+        c.push(("embedding_api_key", str_val(&k)));
     }
     if let Some(k) = present(&a.llm_api_key)
         && a.llm_provider == "openai"
     {
-        c.push(("llmApiKey", str_val(&k)));
+        c.push(("llm_api_key", str_val(&k)));
     }
     if a.decision_provider != DecisionProvider::None {
-        c.push(("decisionProvider", str_val(a.decision_provider.as_str())));
+        c.push(("decision_provider", str_val(a.decision_provider.as_str())));
         if let Some(u) = present(&a.decision_base_url) {
-            c.push(("decisionBaseUrl", str_val(&u)));
+            c.push(("decision_base_url", str_val(&u)));
         }
         if let Some(m) = present(&a.decision_model) {
-            c.push(("decisionModel", str_val(&m)));
+            c.push(("decision_model", str_val(&m)));
         }
         if let Some(k) = present(&a.decision_api_key)
             && a.decision_provider.needs_key()
         {
-            c.push(("decisionApiKey", str_val(&k)));
+            c.push(("decision_api_key", str_val(&k)));
         }
     }
     obj(c)
@@ -511,19 +511,19 @@ mod tests {
         assert!(namespaces[0].get("readPrincipals").is_none());
         assert!(namespaces[0].get("writePrincipals").is_none());
         assert_eq!(
-            cfg.get("storageDriver").and_then(JsonValue::as_str),
+            cfg.get("storage_driver").and_then(JsonValue::as_str),
             Some("postgres-embedded")
         );
-        assert!(cfg.get("databaseUrl").is_none());
+        assert!(cfg.get("database_url").is_none());
         assert_eq!(
-            cfg.get("llmApiKey").and_then(JsonValue::as_str),
+            cfg.get("llm_api_key").and_then(JsonValue::as_str),
             Some("sk-llm")
         );
         let mut a = answers();
         a.llm_provider = "codex".to_owned();
         let c = build_config(&a);
-        assert!(c.get("llmApiKey").is_none());
-        assert!(c.get("llmBaseUrl").is_none());
+        assert!(c.get("llm_api_key").is_none());
+        assert!(c.get("llm_base_url").is_none());
     }
 
     #[test]
@@ -534,9 +534,9 @@ mod tests {
         a.model_deep = "sonnet".to_owned();
         let c = build_config(&a);
         assert_eq!(validate_built_config(&c, "/home/x"), None);
-        assert_eq!(c.get("llmProvider"), Some(&str_val("claude")));
-        assert_eq!(c.get("modelFast"), Some(&str_val("haiku")));
-        assert!(c.get("llmApiKey").is_none() && c.get("llmBaseUrl").is_none());
+        assert_eq!(c.get("llm_provider"), Some(&str_val("claude")));
+        assert_eq!(c.get("model_fast"), Some(&str_val("haiku")));
+        assert!(c.get("llm_api_key").is_none() && c.get("llm_base_url").is_none());
         assert!(
             collected_secrets(&a)
                 .iter()
@@ -575,8 +575,8 @@ mod tests {
             a.storage = choice;
             let cfg = build_config(&a);
             assert_eq!(validate_built_config(&cfg, "/home/x"), None, "{driver}");
-            assert_eq!(cfg.get("storageDriver"), Some(&str_val(driver)));
-            assert_eq!(cfg.get("databaseUrl").and_then(JsonValue::as_str), url);
+            assert_eq!(cfg.get("storage_driver"), Some(&str_val(driver)));
+            assert_eq!(cfg.get("database_url").and_then(JsonValue::as_str), url);
         }
         let labels = storage_labels(Some(88), 0);
         assert!(labels[0].starts_with("Managed PostgreSQL (recommended)"));
@@ -664,13 +664,13 @@ mod tests {
         let a = decided(Some(" sk-dec "));
         let cfg = build_config(&a);
         assert_eq!(validate_built_config(&cfg, "/home/x"), None);
-        assert_eq!(cfg.get("decisionProvider"), Some(&str_val("jev")));
+        assert_eq!(cfg.get("decision_provider"), Some(&str_val("jev")));
         assert_eq!(
-            cfg.get("decisionBaseUrl"),
+            cfg.get("decision_base_url"),
             Some(&str_val("https://api.typesafe.ai"))
         );
-        assert_eq!(cfg.get("decisionModel"), Some(&str_val("jev-latest")));
-        assert_eq!(cfg.get("decisionApiKey"), Some(&str_val("sk-dec")));
+        assert_eq!(cfg.get("decision_model"), Some(&str_val("jev-latest")));
+        assert_eq!(cfg.get("decision_api_key"), Some(&str_val("sk-dec")));
         assert!(collected_secrets(&a).contains(&(API_KEY_ENV, "sk-dec".to_owned())));
         let parsed =
             parse_config(&cfg, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
@@ -684,8 +684,8 @@ mod tests {
         let env = env_of([(API_KEY_ENV, "from-env")]);
         let a = decided(None);
         let cfg = build_config(&a);
-        assert_eq!(cfg.get("decisionApiKey"), None);
-        assert_eq!(cfg.get("decisionProvider"), Some(&str_val("jev")));
+        assert_eq!(cfg.get("decision_api_key"), None);
+        assert_eq!(cfg.get("decision_provider"), Some(&str_val("jev")));
         assert!(collected_secrets(&a).iter().all(|(k, _)| *k != API_KEY_ENV));
         let (body, title) = decision_key_note(&a, &env).unwrap_or_else(|| panic!("no note"));
         assert_eq!(title, "Decision key");
@@ -705,7 +705,7 @@ mod tests {
         chat.decision_provider = DecisionProvider::Chat;
         chat.decision_api_key = Some("ignored".to_owned());
         let cfg = build_config(&chat);
-        assert_eq!(cfg.get("decisionProvider"), Some(&str_val("chat")));
-        assert_eq!(cfg.get("decisionApiKey"), None);
+        assert_eq!(cfg.get("decision_provider"), Some(&str_val("chat")));
+        assert_eq!(cfg.get("decision_api_key"), None);
     }
 }

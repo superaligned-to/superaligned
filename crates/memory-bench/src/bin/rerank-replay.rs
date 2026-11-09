@@ -81,9 +81,9 @@ fn decision_model(work: Option<&String>) -> Result<Option<Arc<dyn DecisionModel>
     let chat = if d.provider == DecisionProvider::Chat {
         let work = work.ok_or("provider chat needs --work DIR for the client's cost files")?;
         let raw = JsonValue::Object(vec![
-            ("dataDir".to_owned(), JsonValue::String(work.clone())),
+            ("data_dir".to_owned(), JsonValue::String(work.clone())),
             (
-                "storageDriver".to_owned(),
+                "storage_driver".to_owned(),
                 JsonValue::String("filesystem".to_owned()),
             ),
         ]);
