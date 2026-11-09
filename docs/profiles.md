@@ -245,7 +245,7 @@ A coding fixture in `memory-bench` compares `default` against `default` plus the
 | Preset    | Purpose                                                      | Status                |
 | --------- | ------------------------------------------------------------ | --------------------- |
 | `default` | General personal memory. Today's behaviour.                  | Exists                |
-| `coding`  | Agent sessions in a repository. Episodic only.               | Planned               |
+| `coding`  | Agent sessions in a repository. Episodic only.               | Shipped, experimental |
 | `product` | Product managers and founders steering agents with evidence. | Shipped, experimental |
 | `org`     | Ownership, roles and decisions in a team.                    | Shipped, experimental |
 
