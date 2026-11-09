@@ -124,8 +124,24 @@ impl Schema for VerdictSchema {
 /// `buildJudgeMessages`.
 #[must_use]
 pub fn build_judge_messages(fact: &ExtractedFact) -> Vec<ChatMessage> {
+    build_judge_messages_with(fact, None)
+}
+
+#[must_use]
+pub fn judge_system(fragment: Option<&str>) -> String {
+    match fragment.map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) => {
+            let capped: String = f.chars().take(crate::profile::JUDGE_MAX).collect();
+            format!("{JUDGE_SYSTEM}\n\n{capped}")
+        }
+        None => JUDGE_SYSTEM.to_owned(),
+    }
+}
+
+#[must_use]
+pub fn build_judge_messages_with(fact: &ExtractedFact, fragment: Option<&str>) -> Vec<ChatMessage> {
     vec![
-        system_message(JUDGE_SYSTEM),
+        system_message(judge_system(fragment)),
         user_message(format!("category: {}\n\n{}", fact.category, fact.content)),
     ]
 }
@@ -201,6 +217,48 @@ mod tests {
         assert_eq!(
             messages[1].content,
             "category: preference\n\nRob prefers Postgres"
+        );
+    }
+
+    #[test]
+    fn no_fragment_leaves_the_judge_text_byte_identical() {
+        assert_eq!(judge_system(None), JUDGE_SYSTEM);
+        assert_eq!(judge_system(Some("")), JUDGE_SYSTEM);
+        assert_eq!(judge_system(Some("  \n ")), JUDGE_SYSTEM);
+
+        let f = fact("Rob prefers Postgres", "preference");
+        assert_eq!(
+            build_judge_messages_with(&f, None)[0].content,
+            build_judge_messages(&f)[0].content
+        );
+    }
+
+    #[test]
+    fn a_fragment_is_appended_after_the_built_in_text() {
+        let text = judge_system(Some("Keep decisions with their reason."));
+        assert_eq!(
+            text,
+            format!("{JUDGE_SYSTEM}\n\nKeep decisions with their reason.")
+        );
+
+        let messages = build_judge_messages_with(
+            &fact("Rob prefers Postgres", "preference"),
+            Some("Keep decisions with their reason."),
+        );
+        assert_eq!(messages[0].content, text);
+        assert_eq!(
+            messages[1].content,
+            "category: preference\n\nRob prefers Postgres"
+        );
+    }
+
+    #[test]
+    fn a_fragment_longer_than_the_cap_is_cut_to_it() {
+        let long = "x".repeat(crate::profile::JUDGE_MAX + 50);
+        let text = judge_system(Some(&long));
+        assert_eq!(
+            text.chars().count(),
+            JUDGE_SYSTEM.chars().count() + 2 + crate::profile::JUDGE_MAX
         );
     }
 

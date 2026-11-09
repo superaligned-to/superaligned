@@ -164,12 +164,37 @@ pub fn request(
     salt: &str,
     timeout_ms: u64,
 ) -> DecisionRequest {
+    request_with(prompt, recent, cands, salt, timeout_ms, None)
+}
+
+#[must_use]
+pub fn question_text(i: usize, fragment: Option<&str>) -> String {
+    let base = format!("Memory [m{i}]. {INSTRUCTIONS}");
+
+    match fragment.map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) => {
+            let capped: String = f.chars().take(crate::profile::RERANK_MAX).collect();
+            format!("{base} {capped}")
+        }
+        None => base,
+    }
+}
+
+#[must_use]
+pub fn request_with(
+    prompt: &str,
+    recent: &[String],
+    cands: &[&MemoryFile],
+    salt: &str,
+    timeout_ms: u64,
+    fragment: Option<&str>,
+) -> DecisionRequest {
     DecisionRequest {
         state: state(prompt, recent, cands, salt),
         questions: (0..cands.len())
             .map(|i| Question::Probability {
                 name: format!("m{i}"),
-                instructions: format!("Memory [m{i}]. {INSTRUCTIONS}"),
+                instructions: question_text(i, fragment),
             })
             .collect(),
         timeout_ms: Some(timeout_ms),
@@ -220,6 +245,39 @@ pub fn outcome(err: &DecideError) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_fragment_leaves_each_question_byte_identical() {
+        assert_eq!(
+            question_text(3, None),
+            format!("Memory [m3]. {INSTRUCTIONS}")
+        );
+        assert_eq!(question_text(3, Some("  ")), question_text(3, None));
+
+        let a = request("p", &[], &[], "s", 500);
+        let b = request_with("p", &[], &[], "s", 500, None);
+        assert_eq!(a.questions.len(), b.questions.len());
+    }
+
+    #[test]
+    fn a_fragment_follows_the_built_in_question() {
+        assert_eq!(
+            question_text(0, Some("A convention is relevant.")),
+            format!("Memory [m0]. {INSTRUCTIONS} A convention is relevant.")
+        );
+    }
+
+    #[test]
+    fn an_appended_fragment_stays_under_the_rerank_cap() {
+        let long = "y".repeat(crate::profile::RERANK_MAX * 3);
+        let text = question_text(12, Some(&long));
+        let base = question_text(12, None);
+
+        assert_eq!(
+            text.chars().count(),
+            base.chars().count() + 1 + crate::profile::RERANK_MAX
+        );
+    }
     use crate::decide::DecideFuture;
     use crate::env_compat::env_of;
     use memory_core::types::{MemoryCategory, MemoryFrontmatter};
