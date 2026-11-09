@@ -6,6 +6,8 @@
 //! anything; a catch-all "related to" would connect everything to everything
 //! and turn the weights back into noise.
 //!
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::entity_type::EntitySubtype;
@@ -32,6 +34,7 @@ pub enum EdgeKind {
     Corrects,
     CoOccurs,
     Supersedes,
+    Relation,
 }
 
 impl EdgeKind {
@@ -45,6 +48,7 @@ impl EdgeKind {
             EdgeKind::Corrects => "corrects",
             EdgeKind::CoOccurs => "co_occurs",
             EdgeKind::Supersedes => "supersedes",
+            EdgeKind::Relation => "relation",
         }
     }
 
@@ -58,6 +62,7 @@ impl EdgeKind {
             "corrects" => EdgeKind::Corrects,
             "co_occurs" => EdgeKind::CoOccurs,
             "supersedes" => EdgeKind::Supersedes,
+            "relation" => EdgeKind::Relation,
             _ => return None,
         })
     }
@@ -76,6 +81,7 @@ pub const fn edge_weight(kind: EdgeKind) -> f64 {
         EdgeKind::Corrects => 0.9,
         EdgeKind::CoOccurs => 0.35,
         EdgeKind::Supersedes => 0.6,
+        EdgeKind::Relation => 0.5,
     }
 }
 
@@ -96,6 +102,7 @@ pub const fn is_timeless_kind(_kind: EdgeKind) -> bool {
         | EdgeKind::Corrects
         | EdgeKind::CoOccurs
         | EdgeKind::Supersedes => true,
+        EdgeKind::Relation => false,
     }
 }
 
@@ -121,7 +128,23 @@ pub struct GraphEdge {
     /// Event-time upper bound, exclusive. Derived when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invalid_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeless: Option<bool>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RelationDef {
+    pub weight: f64,
+    pub timeless: bool,
+}
+
+pub type RelationDefs = BTreeMap<String, RelationDef>;
 
 impl GraphEdge {
     #[must_use]
@@ -134,7 +157,38 @@ impl GraphEdge {
             confidence: 1.0,
             valid_at: None,
             invalid_at: None,
+            label: None,
+            origin: None,
+            weight: None,
+            timeless: None,
         }
+    }
+
+    #[must_use]
+    pub fn relation(
+        from: impl Into<String>,
+        to: impl Into<String>,
+        label: &str,
+        origin: &str,
+        def: Option<&RelationDef>,
+    ) -> Self {
+        let mut edge = Self::new(from, to, EdgeKind::Relation);
+        edge.label = Some(label.to_owned());
+        edge.origin = Some(origin.to_owned());
+        edge.weight = def.map(|d| d.weight);
+        edge.timeless = def.map(|d| d.timeless);
+        edge
+    }
+
+    #[must_use]
+    pub fn weight_of(&self) -> f64 {
+        self.weight.unwrap_or_else(|| edge_weight(self.kind))
+    }
+
+    #[must_use]
+    pub fn is_timeless(&self) -> bool {
+        self.timeless
+            .unwrap_or_else(|| is_timeless_kind(self.kind))
     }
 
     #[must_use]
@@ -214,7 +268,17 @@ pub fn is_entity_node(id: &str) -> bool {
 /// Stable identity for an edge, so a rebuild does not accumulate duplicates.
 #[must_use]
 pub fn edge_id(edge: &GraphEdge) -> String {
-    format!("{}\u{0}{}\u{0}{}", edge.from, edge.kind.as_str(), edge.to)
+    match (&edge.label, &edge.origin) {
+        (Some(label), Some(origin)) => format!(
+            "{}\u{0}{}:{}:{}\u{0}{}",
+            edge.from,
+            edge.kind.as_str(),
+            label,
+            origin,
+            edge.to
+        ),
+        _ => format!("{}\u{0}{}\u{0}{}", edge.from, edge.kind.as_str(), edge.to),
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -345,5 +409,35 @@ mod tests {
             Some("2026-03-01T00:00:00.000Z")
         );
         assert_eq!(node_interval_of(&fm).invalid_at, None);
+    }
+
+    #[test]
+    fn a_relation_edge_is_identified_by_its_label_and_origin() {
+        let a = GraphEdge::relation("x", "y", "depends_on", "m1", None);
+        let b = GraphEdge::relation("x", "y", "depends_on", "m2", None);
+        let c = GraphEdge::relation("x", "y", "owned_by", "m1", None);
+        assert_ne!(edge_id(&a), edge_id(&b));
+        assert_ne!(edge_id(&a), edge_id(&c));
+        assert_eq!(edge_id(&a), edge_id(&a.clone()));
+        assert_eq!(a.kind, EdgeKind::Relation);
+        assert_eq!(EdgeKind::parse("relation"), Some(EdgeKind::Relation));
+        assert_eq!(a.weight_of(), edge_weight(EdgeKind::Relation));
+        assert!(!a.is_timeless());
+    }
+
+    #[test]
+    fn an_edge_without_a_relation_serialises_as_it_always_did() {
+        let plain = serde_json::to_string(&GraphEdge::new("a", "b", EdgeKind::About))
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            plain,
+            "{\"from\":\"a\",\"to\":\"b\",\"kind\":\"about\",\"bidirectional\":true,\"confidence\":1.0}"
+        );
+        let relation = serde_json::to_string(&GraphEdge::relation("a", "b", "depends_on", "m1", None))
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(relation.contains("\"label\":\"depends_on\""));
+        assert!(relation.contains("\"origin\":\"m1\""));
+        let back: GraphEdge = serde_json::from_str(&plain).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(back, GraphEdge::new("a", "b", EdgeKind::About));
     }
 }

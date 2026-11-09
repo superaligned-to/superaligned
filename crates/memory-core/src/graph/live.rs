@@ -9,10 +9,12 @@ use crate::entity_alias::AliasTable;
 use crate::entity_type::{EntitySubtype, classify_entity_subtype, majority_subtype};
 use crate::graph::build::{
     ACTOR_IMPORTANCE, ENTITY_IMPORTANCE, GraphFacts, MENTION_STEP, THREAD_NEIGHBOUR_SPAN,
+    entity_node,
 };
 use crate::graph::traverse::GraphView;
 use crate::graph::types::{
-    EdgeKind, GraphEdge, GraphNode, NodeKind, edge_id, entity_node_id, resolved_entity_ref,
+    EdgeKind, GraphEdge, GraphNode, NodeKind, RelationDefs, edge_id, entity_node_id,
+    resolved_entity_ref,
 };
 use crate::namespaces::namespace_set;
 use crate::types::MemoryLinkKind;
@@ -27,11 +29,13 @@ enum Owner {
 pub struct LiveGraph {
     set: Vec<String>,
     aliases: Option<AliasTable>,
+    defs: RelationDefs,
     facts: HashMap<String, GraphFacts>,
     edges: BTreeMap<String, GraphEdge>,
     owned: HashMap<Owner, Vec<String>>,
     incident: HashMap<String, BTreeSet<String>>,
     by_entity: HashMap<String, BTreeSet<String>>,
+    by_relto: HashMap<String, BTreeSet<String>>,
     by_target: HashMap<String, BTreeSet<String>>,
     by_thread: HashMap<(String, String), BTreeSet<String>>,
     view: GraphView,
@@ -65,9 +69,20 @@ impl LiveGraph {
         key: &[String],
         aliases: Option<&AliasTable>,
     ) -> Self {
+        Self::build_with(facts, key, aliases, &RelationDefs::new())
+    }
+
+    #[must_use]
+    pub fn build_with<'a>(
+        facts: impl IntoIterator<Item = &'a GraphFacts>,
+        key: &[String],
+        aliases: Option<&AliasTable>,
+        defs: &RelationDefs,
+    ) -> Self {
         let mut g = Self {
             set: namespace_set(key),
             aliases: aliases.cloned(),
+            defs: defs.clone(),
             ..Self::default()
         };
         for f in facts {
@@ -85,7 +100,14 @@ impl LiveGraph {
             g.place(owner, fresh, &mut touched);
         }
         let ids: Vec<String> = g.facts.keys().cloned().collect();
-        let entities: Vec<String> = g.by_entity.keys().cloned().collect();
+        let entities: Vec<String> = g
+            .by_entity
+            .keys()
+            .chain(g.by_relto.keys())
+            .cloned()
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .collect();
         g.view.nodes = ids
             .iter()
             .map(|id| (id.clone(), memory_node(&g.facts[id])))
@@ -121,6 +143,7 @@ impl LiveGraph {
                 if let Some((e, _)) = self.entity_of(&old) {
                     entities.insert(e);
                 }
+                entities.extend(self.relation_nodes(&old).into_iter().map(|(n, _, _)| n));
             }
             self.view.nodes.remove(id);
         }
@@ -131,6 +154,7 @@ impl LiveGraph {
             if let Some((e, _)) = self.entity_of(&f) {
                 entities.insert(e);
             }
+            entities.extend(self.relation_nodes(&f).into_iter().map(|(n, _, _)| n));
             self.view.nodes.insert(f.id.clone(), memory_node(&f));
             self.index(f);
         }
@@ -164,6 +188,9 @@ impl LiveGraph {
         if let Some((e, _)) = self.entity_of(&f) {
             self.by_entity.entry(e).or_default().insert(f.id.clone());
         }
+        for (n, _, _) in self.relation_nodes(&f) {
+            self.by_relto.entry(n).or_default().insert(f.id.clone());
+        }
         for t in targets(&f) {
             self.by_target
                 .entry(t.clone())
@@ -180,6 +207,9 @@ impl LiveGraph {
         let f = self.facts.remove(id)?;
         if let Some((e, _)) = self.entity_of(&f) {
             drop_member(&mut self.by_entity, &e, id);
+        }
+        for (n, _, _) in self.relation_nodes(&f) {
+            drop_member(&mut self.by_relto, &n, id);
         }
         for t in targets(&f) {
             drop_member(&mut self.by_target, t, id);
@@ -200,6 +230,23 @@ impl LiveGraph {
         Some((entity_node_id(raw, resolve), subtype))
     }
 
+    fn relation_nodes(&self, f: &GraphFacts) -> Vec<(String, Option<EntitySubtype>, String)> {
+        if f.entity.is_none() {
+            return Vec::new();
+        }
+        let table = self.aliases.as_ref();
+        let by_table = |r: &str| table.map_or_else(|| r.to_owned(), |t| t.resolve(r));
+        let resolve = table.map(|_| &by_table as &dyn Fn(&str) -> String);
+        f.relations
+            .iter()
+            .map(|(label, target)| {
+                let subtype = classify_entity_subtype(target)
+                    .or_else(|| classify_entity_subtype(&resolved_entity_ref(target, resolve)));
+                (entity_node_id(target, resolve), subtype, label.clone())
+            })
+            .collect()
+    }
+
     fn owner_edges(&self, owner: &Owner) -> Vec<GraphEdge> {
         let mut out: BTreeMap<String, GraphEdge> = BTreeMap::new();
         let mut add = |edge: GraphEdge| {
@@ -217,6 +264,20 @@ impl LiveGraph {
                     return Vec::new();
                 };
                 if let Some((e, _)) = self.entity_of(f) {
+                    for (to, _, label) in self.relation_nodes(f) {
+                        let mut edge = GraphEdge::relation(
+                            e.clone(),
+                            to,
+                            &label,
+                            id,
+                            self.defs.get(&label),
+                        )
+                        .confident(f.confidence);
+                        if !edge.is_timeless() {
+                            edge = edge.between(f.valid_at.clone(), f.invalid_at.clone());
+                        }
+                        add(edge);
+                    }
                     add(GraphEdge::new(id.clone(), e, EdgeKind::About));
                 }
                 for (kind, target) in &f.links {
@@ -307,19 +368,44 @@ impl LiveGraph {
     }
 
     fn set_entity(&mut self, e: &str) {
-        let Some(members) = self.by_entity.get(e).filter(|m| !m.is_empty()) else {
+        let named: Vec<&GraphFacts> = self
+            .by_entity
+            .get(e)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.facts.get(id))
+            .collect();
+        let pointed: Vec<&GraphFacts> = self
+            .by_relto
+            .get(e)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.facts.get(id))
+            .collect();
+        if named.is_empty() && pointed.is_empty() {
             self.view.nodes.remove(e);
             return;
-        };
+        }
         let rank = |ns: &str| self.set.iter().position(|s| s == ns).unwrap_or(usize::MAX);
         let mut namespace: Option<&str> = None;
         let mut declared = Vec::new();
-        for f in members.iter().filter_map(|id| self.facts.get(id)) {
+        for f in named.iter().chain(&pointed) {
             if namespace.is_none_or(|ns| rank(&f.namespace) < rank(ns)) {
                 namespace = Some(&f.namespace);
             }
+        }
+        for f in &named {
             if let Some((_, Some(s))) = self.entity_of(f) {
                 declared.push(s);
+            }
+        }
+        for f in &pointed {
+            for (n, subtype, _) in self.relation_nodes(f) {
+                if n == e
+                    && let Some(s) = subtype
+                {
+                    declared.push(s);
+                }
             }
         }
         let subtype = majority_subtype(&declared);
@@ -328,15 +414,9 @@ impl LiveGraph {
         } else {
             ENTITY_IMPORTANCE
         };
-        let node = GraphNode {
-            id: e.to_owned(),
-            kind: NodeKind::Entity,
-            namespace: namespace.unwrap_or_default().to_owned(),
-            valid_at: None,
-            invalid_at: None,
-            importance: (base + MENTION_STEP * members.len().saturating_sub(1) as f64).min(1.0),
-            subtype,
-        };
+        let mut node = entity_node(e, namespace.unwrap_or_default());
+        node.importance = (base + MENTION_STEP * named.len().saturating_sub(1) as f64).min(1.0);
+        node.subtype = subtype;
         self.view.nodes.insert(e.to_owned(), node);
     }
 

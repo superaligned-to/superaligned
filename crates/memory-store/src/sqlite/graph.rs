@@ -28,6 +28,12 @@ create table if not exists graph_edges (
   kind text not null,
   target text not null,
   primary key (memory_id, ord));
+create table if not exists entity_relations (
+  memory_id text not null references graph_nodes(id) on delete cascade,
+  ord integer not null,
+  type text not null,
+  target text not null,
+  primary key (memory_id, ord));
 ";
 
 const UPSERT_NODE: &str = "insert into graph_nodes(id, namespace, created_ms, indexable, valid_at, invalid_at, importance, confidence, entity, thread, superseded_by) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) on conflict(id) do update set namespace = excluded.namespace, created_ms = excluded.created_ms, indexable = excluded.indexable, valid_at = excluded.valid_at, invalid_at = excluded.invalid_at, importance = excluded.importance, confidence = excluded.confidence, entity = excluded.entity, thread = excluded.thread, superseded_by = excluded.superseded_by";
@@ -55,6 +61,19 @@ fn write(conn: &Connection, f: &GraphFacts) -> Result<(), StoreError> {
             f.id,
             i64::try_from(i).unwrap_or(i64::MAX),
             kind.as_str(),
+            target
+        ])?;
+    }
+    conn.prepare("delete from entity_relations where memory_id = ?1")?
+        .execute([&f.id])?;
+    let mut insert_relation = conn.prepare(
+        "insert into entity_relations(memory_id, ord, type, target) values (?1, ?2, ?3, ?4)",
+    )?;
+    for (i, (kind, target)) in f.relations.iter().enumerate() {
+        insert_relation.execute(params![
+            f.id,
+            i64::try_from(i).unwrap_or(i64::MAX),
+            kind,
             target
         ])?;
     }
@@ -108,6 +127,16 @@ pub(super) fn read(
             links.entry(id).or_default().push((kind, target));
         }
     }
+    let mut relations: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let rows: Vec<(String, String, String)> = tx
+        .prepare(&format!(
+            "select r.memory_id, r.type, r.target from entity_relations r join graph_nodes n on n.id = r.memory_id where n.{column} in (select value from json_each(?1)) order by r.memory_id, r.ord"
+        ))?
+        .query_map([&arg], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, kind, target) in rows {
+        relations.entry(id).or_default().push((kind, target));
+    }
     let facts = tx
         .prepare(&format!(
             "select id, namespace, created_ms, indexable, valid_at, invalid_at, importance, confidence, entity, thread, superseded_by from graph_nodes where {column} in (select value from json_each(?1))"
@@ -126,12 +155,14 @@ pub(super) fn read(
                 thread: r.get(9)?,
                 superseded_by: r.get(10)?,
                 links: Vec::new(),
+                relations: Vec::new(),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .map(|mut f| {
             f.links = links.remove(&f.id).unwrap_or_default();
+            f.relations = relations.remove(&f.id).unwrap_or_default();
             f
         })
         .collect();

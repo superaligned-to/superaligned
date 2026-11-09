@@ -596,6 +596,7 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
         format!(
             "alter table {schema}.stream_entries alter column body type text using convert_from(body, 'UTF8')"
         ),
+        format!("drop table {schema}.entity_relations"),
         format!("drop table {schema}.graph_edges"),
         format!("drop table {schema}.graph_nodes"),
         format!("alter table {schema}.schema_version drop column projection_revision"),
@@ -692,6 +693,7 @@ async fn opening_a_version_three_store_backfills_its_graph_and_resumes() {
     let admin = admin_client(&url).await;
     ok(open(&url, &schema, None).await.close().await, "close fresh");
     for statement in [
+        format!("drop table {schema}.entity_relations"),
         format!("drop table {schema}.graph_edges"),
         format!("drop table {schema}.graph_nodes"),
         format!("update {schema}.schema_version set version = 3"),

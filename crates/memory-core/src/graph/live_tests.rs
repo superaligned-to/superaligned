@@ -1,5 +1,6 @@
 use super::*;
-use crate::graph::store::{facts_view, live_facts};
+use crate::graph::store::{facts_view_with, live_facts};
+use crate::graph::types::RelationDef;
 
 struct Rng(u64);
 
@@ -28,6 +29,7 @@ const ENTITIES: [&str; 6] = [
     "person:ann ",
 ];
 const NAMESPACES: [&str; 3] = ["team", "private:me", "other"];
+const RELATIONS: [&str; 3] = ["depends_on", "owned_by", "unmapped"];
 
 fn fact(r: &mut Rng, id: &str) -> GraphFacts {
     let pick = |r: &mut Rng, n: usize| format!("mem-{:03}", r.next(n));
@@ -46,12 +48,44 @@ fn fact(r: &mut Rng, id: &str) -> GraphFacts {
         links: (0..r.next(3))
             .map(|_| (KINDS[r.next(4)], pick(r, 40)))
             .collect(),
+        relations: Vec::new(),
     }
 }
 
-fn full(all: &BTreeMap<String, GraphFacts>, key: &[String]) -> GraphView {
+fn with_relations(r: &mut Rng, mut f: GraphFacts) -> GraphFacts {
+    f.relations = (0..r.next(3))
+        .map(|_| {
+            (
+                RELATIONS[r.next(RELATIONS.len())].to_owned(),
+                ENTITIES[r.next(ENTITIES.len())].trim().to_owned(),
+            )
+        })
+        .collect();
+    f
+}
+
+fn defs() -> RelationDefs {
+    RelationDefs::from([
+        (
+            "depends_on".to_owned(),
+            RelationDef {
+                weight: 0.6,
+                timeless: false,
+            },
+        ),
+        (
+            "owned_by".to_owned(),
+            RelationDef {
+                weight: 0.5,
+                timeless: true,
+            },
+        ),
+    ])
+}
+
+fn full(all: &BTreeMap<String, GraphFacts>, key: &[String], defs: &RelationDefs) -> GraphView {
     let facts: Vec<GraphFacts> = all.values().cloned().collect();
-    facts_view(&live_facts(&facts, key), None)
+    facts_view_with(&live_facts(&facts, key), None, defs)
 }
 
 fn live(all: &BTreeMap<String, GraphFacts>, key: &[String]) -> Vec<GraphFacts> {
@@ -59,18 +93,22 @@ fn live(all: &BTreeMap<String, GraphFacts>, key: &[String]) -> Vec<GraphFacts> {
     live_facts(&facts, key).into_iter().cloned().collect()
 }
 
-#[test]
-fn patched_views_equal_a_full_build_after_every_change() {
+fn make(r: &mut Rng, id: &str, rel: bool) -> GraphFacts {
+    let f = fact(r, id);
+    if rel { with_relations(r, f) } else { f }
+}
+
+fn check(rel: bool, defs: &RelationDefs) {
     for seed in [1u64, 7, 42, 1234] {
         let mut r = Rng(seed);
         let key = vec!["private:me".to_owned(), "team".to_owned()];
         let mut all: BTreeMap<String, GraphFacts> = BTreeMap::new();
         for i in 0..30 {
             let id = format!("mem-{i:03}");
-            all.insert(id.clone(), fact(&mut r, &id));
+            all.insert(id.clone(), make(&mut r, &id, rel));
         }
-        let mut g = LiveGraph::build(live(&all, &key).iter(), &key, None);
-        assert_eq!(*g.view(), full(&all, &key), "seed {seed} build");
+        let mut g = LiveGraph::build_with(live(&all, &key).iter(), &key, None, defs);
+        assert_eq!(*g.view(), full(&all, &key, defs), "seed {seed} build");
         for step in 0..150 {
             let mut changed = Vec::new();
             for _ in 0..1 + r.next(3) {
@@ -78,7 +116,7 @@ fn patched_views_equal_a_full_build_after_every_change() {
                 if r.next(4) == 0 {
                     all.remove(&id);
                 } else {
-                    let f = fact(&mut r, &id);
+                    let f = make(&mut r, &id, rel);
                     all.insert(id.clone(), f);
                 }
                 changed.push(id);
@@ -92,9 +130,28 @@ fn patched_views_equal_a_full_build_after_every_change() {
                 .cloned()
                 .collect();
             if !g.patch(&changed, fresh) {
-                g = LiveGraph::build(lives.iter(), &key, None);
+                g = LiveGraph::build_with(lives.iter(), &key, None, defs);
             }
-            assert_eq!(*g.view(), full(&all, &key), "seed {seed} step {step}");
+            assert_eq!(
+                *g.view(),
+                full(&all, &key, defs),
+                "seed {seed} step {step}"
+            );
         }
     }
+}
+
+#[test]
+fn patched_views_equal_a_full_build_after_every_change() {
+    check(false, &RelationDefs::new());
+}
+
+#[test]
+fn patched_views_with_relations_equal_a_full_build_after_every_change() {
+    check(true, &defs());
+}
+
+#[test]
+fn patched_views_with_unmapped_relations_equal_a_full_build() {
+    check(true, &RelationDefs::new());
 }

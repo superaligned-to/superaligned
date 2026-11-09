@@ -40,7 +40,7 @@ async fn a_reopened_file_keeps_its_identity_and_refuses_a_newer_schema() {
     }
     let conn =
         Connection::open(dir.path().join(DEFAULT_FILE)).unwrap_or_else(|err| panic!("{err}"));
-    conn.execute("update schema_version set version = 3", [])
+    conn.execute("update schema_version set version = 4", [])
         .unwrap_or_else(|err| panic!("{err}"));
     drop(conn);
     let err = open_sqlite(&dir.path().join(DEFAULT_FILE))
@@ -48,7 +48,7 @@ async fn a_reopened_file_keeps_its_identity_and_refuses_a_newer_schema() {
         .unwrap_or_else(|| panic!("a newer schema must be refused"));
     assert_eq!(
         err.to_string(),
-        "Unsupported SQLite storage schema version: 3"
+        "Unsupported SQLite storage schema version: 4"
     );
 }
 
@@ -335,4 +335,108 @@ fn unit_dot_over_normalized_rows_is_cosine() {
         unit_dot(&normalized(&[0.0, 0.0]), &normalized(&[1.0, 0.0])),
         0.0
     );
+}
+
+fn related(id: &str, items: &[(&str, &str)]) -> MemoryWrite {
+    let mut fm = MemoryFrontmatter::new(
+        id,
+        MemoryCategory::Fact,
+        "2026-03-01T00:00:00.000Z",
+        "2026-03-01T00:00:00.000Z",
+        "test",
+        "default",
+    );
+    fm.set("entityRef", "module:billing");
+    fm.set(
+        "relations",
+        JsonValue::Array(
+            items
+                .iter()
+                .map(|(kind, target)| {
+                    JsonValue::Object(vec![
+                        ("type".to_owned(), (*kind).into()),
+                        ("target".to_owned(), (*target).into()),
+                    ])
+                })
+                .collect(),
+        ),
+    );
+    MemoryWrite {
+        frontmatter: fm,
+        content: "body".to_owned(),
+    }
+}
+
+async fn relations_of(store: &SqliteStore, id: &str) -> Vec<(String, String)> {
+    let facts = store
+        .storage()
+        .graph_facts(&["default".to_owned()])
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+        .unwrap_or_default();
+    facts
+        .into_iter()
+        .find(|f| f.id == id)
+        .map(|f| f.relations)
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn relations_are_stored_beside_the_graph_row_and_replaced_on_a_rewrite() {
+    let dir = crate::tests_support::temp_dir("memory-sqlite-");
+    let store = open(dir.path());
+    let storage = store.storage();
+    storage
+        .write_memory(related("rel-1", &[("depends_on", "module:auth")]))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    storage
+        .write_memory(related("rel-2", &[("owned_by", "person:ann")]))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        relations_of(&store, "rel-1").await,
+        [("depends_on".to_owned(), "module:auth".to_owned())]
+    );
+    assert_eq!(
+        relations_of(&store, "rel-2").await,
+        [("owned_by".to_owned(), "person:ann".to_owned())]
+    );
+    storage
+        .write_memory(related(
+            "rel-1",
+            &[("owned_by", "person:bob"), ("depends_on", "module:db")],
+        ))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        relations_of(&store, "rel-1").await,
+        [
+            ("owned_by".to_owned(), "person:bob".to_owned()),
+            ("depends_on".to_owned(), "module:db".to_owned())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn relations_go_with_their_record() {
+    let dir = crate::tests_support::temp_dir("memory-sqlite-");
+    let store = open(dir.path());
+    store
+        .storage()
+        .write_memory(related("rel-1", &[("depends_on", "module:auth")]))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let conn =
+        Connection::open(dir.path().join(DEFAULT_FILE)).unwrap_or_else(|err| panic!("{err}"));
+    conn.pragma_update(None, "foreign_keys", "ON")
+        .unwrap_or_else(|err| panic!("{err}"));
+    let count = |conn: &Connection| -> i64 {
+        conn.query_row("select count(*) from entity_relations", [], |row| row.get(0))
+            .unwrap_or_else(|err| panic!("{err}"))
+    };
+    assert_eq!(count(&conn), 1);
+    conn.execute("delete from memories where id = 'rel-1'", [])
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(count(&conn), 0);
 }

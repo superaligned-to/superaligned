@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use crate::graph::types::{
-    EdgeKind, GraphEdge, GraphNode, NodeInterval, edge_weight, is_entity_node,
+    EdgeKind, GraphEdge, GraphNode, NodeInterval, is_entity_node,
 };
 use crate::graph::validity::is_edge_valid_as_of;
 
@@ -189,7 +189,7 @@ pub fn traverse(
                     continue;
                 }
                 let score =
-                    current.score * edge_weight(edge.kind) * edge.confidence * opts.hop_decay;
+                    current.score * edge.weight_of() * edge.confidence * opts.hop_decay;
                 // `!(score >= min_score)` culls a non-finite score; `score < min_score` would let NaN through.
                 #[allow(clippy::neg_cmp_op_on_partial_ord)]
                 let below_floor = !(score >= opts.min_score);
@@ -279,7 +279,7 @@ pub fn traverse(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::types::{GraphNode, NodeKind, entity_node_id};
+    use crate::graph::types::{GraphNode, NodeKind, edge_weight, entity_node_id};
 
     const NOW: f64 = 1_780_272_000_000.0; // 2026-06-01T00:00:00Z
 
@@ -815,5 +815,38 @@ mod tests {
         let mut telemetry = empty_telemetry();
         let with = traverse(&v, &[seed("a", 1.0)], &opts(), Some(&mut telemetry));
         assert_eq!(without, with);
+    }
+
+    fn through_a_relation(weight: Option<f64>) -> f64 {
+        let def = weight.map(|weight| crate::graph::types::RelationDef {
+            weight,
+            timeless: true,
+        });
+        let v = view(
+            &[node("m1"), entity("e1"), entity("e2"), node("m2")],
+            &[
+                GraphEdge::new("m1", "e1", EdgeKind::About),
+                GraphEdge::relation("e1", "e2", "depends_on", "m1", def.as_ref()),
+                GraphEdge::new("m2", "e2", EdgeKind::About),
+            ],
+        );
+        let hits = traverse(&v, &[seed("m1", 1.0)], &opts(), None);
+        match hits.iter().find(|hit| hit.id == "m2") {
+            Some(hit) => hit.score,
+            None => panic!("the far memory was never reached"),
+        }
+    }
+
+    #[test]
+    fn a_stamped_relation_weighs_the_hop_and_an_unstamped_one_falls_back() {
+        let hop = |weight: f64| weight * 0.8;
+        let about = 0.7 * 0.8;
+        let expected = |weight: f64| 1.0 * about * hop(weight) * about;
+        assert!((through_a_relation(Some(0.9)) - expected(0.9)).abs() < 1e-12);
+        assert!((through_a_relation(Some(0.2)) - expected(0.2)).abs() < 1e-12);
+        assert!(
+            (through_a_relation(None) - expected(edge_weight(EdgeKind::Relation))).abs() < 1e-12
+        );
+        assert!(through_a_relation(Some(0.9)) > through_a_relation(None));
     }
 }

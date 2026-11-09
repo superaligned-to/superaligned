@@ -12,7 +12,7 @@
 //! expire, and the entity kinds, where an entity node has no interval to
 //! constrain anything with.
 
-use crate::graph::types::{GraphEdge, NodeInterval, is_timeless_kind};
+use crate::graph::types::{GraphEdge, NodeInterval};
 use crate::temporal::is_interval_valid_as_of;
 
 #[must_use]
@@ -69,7 +69,7 @@ pub fn edge_interval(edge: &GraphEdge, from: &NodeInterval, to: &NodeInterval) -
             invalid_at: edge.invalid_at.clone(),
         };
     }
-    if is_timeless_kind(edge.kind) {
+    if edge.is_timeless() {
         return NodeInterval::default();
     }
     intersect(from, to)
@@ -323,5 +323,22 @@ mod tests {
                 Some(true)
             );
         }
+    }
+
+    #[test]
+    fn a_stamped_timeless_relation_has_no_window_and_an_unstamped_one_follows_its_ends() {
+        let def = crate::graph::types::RelationDef {
+            weight: 0.6,
+            timeless: true,
+        };
+        let from = NodeInterval {
+            valid_at: Some("2026-01-01T00:00:00.000Z".to_owned()),
+            invalid_at: None,
+        };
+        let to = NodeInterval::default();
+        let stamped = GraphEdge::relation("a", "b", "depends_on", "m1", Some(&def));
+        assert_eq!(edge_interval(&stamped, &from, &to), NodeInterval::default());
+        let unstamped = GraphEdge::relation("a", "b", "depends_on", "m1", None);
+        assert_eq!(edge_interval(&unstamped, &from, &to), from);
     }
 }

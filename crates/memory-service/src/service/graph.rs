@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use memory_core::access::AccessContext;
 use memory_core::graph::store::{facts_as_of, facts_view};
-use memory_core::graph::types::{GraphEdge, NodeKind, edge_id, edge_weight};
+use memory_core::graph::types::{GraphEdge, NodeKind, edge_id};
 use memory_core::js_json::JsonValue;
 use memory_core::source::MemorySource as _;
 use memory_core::temporal::parse_as_of_timestamp;
@@ -170,7 +170,7 @@ fn edge_json(e: &GraphEdge) -> JsonValue {
         ("from".to_owned(), s(&e.from)),
         ("to".to_owned(), s(&e.to)),
         ("kind".to_owned(), s(e.kind.as_str())),
-        ("weight".to_owned(), JsonValue::Number(edge_weight(e.kind))),
+        ("weight".to_owned(), JsonValue::Number(e.weight_of())),
         ("confidence".to_owned(), JsonValue::Number(e.confidence)),
     ])
 }

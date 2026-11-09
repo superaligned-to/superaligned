@@ -21,7 +21,7 @@ pub const DEFAULT_SCHEMA: &str = "memory";
 
 /// The versions this engine recognizes, and the one a fresh database gets.
 pub const OLDEST_RECOGNIZED_VERSION: i32 = 1;
-pub const CURRENT_VERSION: i32 = 4;
+pub const CURRENT_VERSION: i32 = 5;
 
 /// `PostgreSQL storage metadata is missing` — `revision()` with no row.
 pub const METADATA_MISSING: &str = "PostgreSQL storage metadata is missing";
@@ -133,6 +133,13 @@ pub const VERSION_4_STATEMENTS: [&str; 4] = [
     "update schema_version set version = 4 where singleton",
 ];
 
+/// The version-5 steps: one relation row per declared entity relation, deleted
+/// with the record's graph node and rewritten by the engine like the edge rows.
+pub const VERSION_5_STATEMENTS: [&str; 2] = [
+    "create table entity_relations (memory_id text not null references graph_nodes(id) on delete cascade, ord integer not null, type text not null, target text not null, primary key (memory_id, ord))",
+    "update schema_version set version = 5 where singleton",
+];
+
 /// The migration ladder, run inside the caller's transaction: the advisory
 /// lock, `create schema if not exists`, the idempotent steps, and the
 /// installation identity (an existing one is kept, a fresh database gets a new
@@ -206,6 +213,14 @@ pub async fn migrate(client: &Client, schema: &str) -> Result<String, StoreError
                 .map_err(|error| StoreError::message(error.to_string()))?;
         }
     }
+    if existing.is_none() || version < 5 {
+        for statement in VERSION_5_STATEMENTS {
+            client
+                .execute(statement, &[])
+                .await
+                .map_err(|error| StoreError::message(error.to_string()))?;
+        }
+    }
     for statement in RETIRED_JANITOR_STATEMENTS {
         client
             .execute(statement, &[])
@@ -251,14 +266,15 @@ mod tests {
     }
 
     #[test]
-    fn versions_one_through_four_are_recognized_and_newer_ones_are_not() {
+    fn versions_one_through_five_are_recognized_and_newer_ones_are_not() {
         assert!(version_is_recognized(1));
         assert!(version_is_recognized(2));
         assert!(version_is_recognized(3));
         assert!(version_is_recognized(4));
+        assert!(version_is_recognized(5));
         assert!(!version_is_recognized(0));
-        assert!(!version_is_recognized(5));
-        assert_eq!(CURRENT_VERSION, 4);
+        assert!(!version_is_recognized(6));
+        assert_eq!(CURRENT_VERSION, 5);
         assert_eq!(
             unsupported_version_message(999),
             "Unsupported PostgreSQL storage schema version: 999"
@@ -271,6 +287,7 @@ mod tests {
         assert_eq!(VERSION_2_STATEMENTS.len(), 3);
         assert_eq!(VERSION_3_STATEMENTS.len(), 3);
         assert_eq!(VERSION_4_STATEMENTS.len(), 4);
+        assert_eq!(VERSION_5_STATEMENTS.len(), 2);
         assert!(!CREATE_SCHEMA_VERSION_TABLE.contains("projection_revision"));
     }
 }

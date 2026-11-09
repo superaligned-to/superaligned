@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::entity_type::{EntitySubtype, classify_entity_subtype, majority_subtype};
 use crate::graph::types::{
-    EdgeKind, GraphEdge, GraphNode, NodeKind, edge_id, entity_node_id, node_interval_of,
-    resolved_entity_ref,
+    EdgeKind, GraphEdge, GraphNode, NodeKind, RelationDefs, edge_id, entity_node_id,
+    node_interval_of, resolved_entity_ref,
 };
 use crate::js_text::js_trim;
 use crate::types::{MemoryFile, MemoryLinkKind};
@@ -48,6 +48,25 @@ pub fn memory_links(file: &MemoryFile) -> Vec<(MemoryLinkKind, String)> {
             let kind = item.get("kind")?.as_str().and_then(MemoryLinkKind::parse)?;
             let target_id = item.get("targetId")?.as_str()?.to_owned();
             Some((kind, target_id))
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn memory_relations(file: &MemoryFile) -> Vec<(String, String)> {
+    let Some(items) = file
+        .frontmatter
+        .get("relations")
+        .and_then(crate::js_json::JsonValue::as_array)
+    else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let kind = js_trim(item.get("type")?.as_str()?);
+            let target = js_trim(item.get("target")?.as_str()?);
+            (!kind.is_empty() && !target.is_empty()).then(|| (kind.to_owned(), target.to_owned()))
         })
         .collect()
 }
@@ -88,6 +107,7 @@ pub struct GraphFacts {
     pub thread: Option<String>,
     pub superseded_by: Option<String>,
     pub links: Vec<(MemoryLinkKind, String)>,
+    pub relations: Vec<(String, String)>,
 }
 
 fn trimmed(fm: &crate::types::MemoryFrontmatter, key: &str) -> Option<String> {
@@ -126,6 +146,7 @@ pub fn graph_facts(file: &MemoryFile) -> Option<GraphFacts> {
             .filter(|v| !v.is_empty())
             .map(str::to_owned),
         links: memory_links(file),
+        relations: memory_relations(file),
     })
 }
 
@@ -134,11 +155,20 @@ pub fn build_graph<M: Borrow<MemoryFile>>(
     corpus: &[M],
     resolve: Option<&dyn Fn(&str) -> String>,
 ) -> BuiltGraph {
+    build_graph_with(corpus, resolve, &RelationDefs::new())
+}
+
+#[must_use]
+pub fn build_graph_with<M: Borrow<MemoryFile>>(
+    corpus: &[M],
+    resolve: Option<&dyn Fn(&str) -> String>,
+    defs: &RelationDefs,
+) -> BuiltGraph {
     let facts: Vec<GraphFacts> = corpus
         .iter()
         .filter_map(|m| graph_facts(m.borrow()))
         .collect();
-    assemble(&facts, resolve)
+    assemble_with(&facts, resolve, defs)
 }
 
 /// The graph a set of records' facts make. An entity node takes the namespace
@@ -148,6 +178,27 @@ pub fn build_graph<M: Borrow<MemoryFile>>(
 pub fn assemble<F: Borrow<GraphFacts>>(
     facts: &[F],
     resolve: Option<&dyn Fn(&str) -> String>,
+) -> BuiltGraph {
+    assemble_with(facts, resolve, &RelationDefs::new())
+}
+
+pub(crate) fn entity_node(id: &str, namespace: &str) -> GraphNode {
+    GraphNode {
+        id: id.to_owned(),
+        kind: NodeKind::Entity,
+        namespace: namespace.to_owned(),
+        valid_at: None,
+        invalid_at: None,
+        importance: ENTITY_IMPORTANCE,
+        subtype: None,
+    }
+}
+
+#[must_use]
+pub fn assemble_with<F: Borrow<GraphFacts>>(
+    facts: &[F],
+    resolve: Option<&dyn Fn(&str) -> String>,
+    defs: &RelationDefs,
 ) -> BuiltGraph {
     let mut nodes: BTreeMap<String, GraphNode> = BTreeMap::new();
     let mut seen: BTreeMap<String, GraphEdge> = BTreeMap::new();
@@ -212,21 +263,28 @@ pub fn assemble<F: Borrow<GraphFacts>>(
             // so it must never narrow the window of an edge that runs through
             // it.
             if !nodes.contains_key(&entity) {
-                nodes.insert(
-                    entity.clone(),
-                    GraphNode {
-                        id: entity.clone(),
-                        kind: NodeKind::Entity,
-                        namespace: f.namespace.clone(),
-                        valid_at: None,
-                        invalid_at: None,
-                        importance: ENTITY_IMPORTANCE,
-                        subtype: None,
-                    },
-                );
+                nodes.insert(entity.clone(), entity_node(&entity, &f.namespace));
             }
             if let Some(subtype) = subtype {
                 declared.entry(entity.clone()).or_default().push(subtype);
+            }
+            for (label, target) in &f.relations {
+                let to = entity_node_id(target, resolve);
+                if !nodes.contains_key(&to) {
+                    nodes.insert(to.clone(), entity_node(&to, &f.namespace));
+                }
+                let target_subtype = classify_entity_subtype(target)
+                    .or_else(|| classify_entity_subtype(&resolved_entity_ref(target, resolve)));
+                if let Some(subtype) = target_subtype {
+                    declared.entry(to.clone()).or_default().push(subtype);
+                }
+                let mut edge =
+                    GraphEdge::relation(entity.clone(), to, label, id, defs.get(label))
+                        .confident(f.confidence);
+                if !edge.is_timeless() {
+                    edge = edge.between(f.valid_at.clone(), f.invalid_at.clone());
+                }
+                add(edge);
             }
             add(GraphEdge::new(id, entity, EdgeKind::About));
         }
@@ -928,6 +986,233 @@ mod tests {
         assert_eq!(
             build_graph(&corpus, None).nodes,
             build_graph(&corpus, None).nodes
+        );
+    }
+
+    fn rels(items: &[(&str, &str)]) -> crate::js_json::JsonValue {
+        crate::js_json::JsonValue::Array(
+            items
+                .iter()
+                .map(|(kind, target)| {
+                    crate::js_json::JsonValue::Object(vec![
+                        ("type".to_owned(), (*kind).into()),
+                        ("target".to_owned(), (*target).into()),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    fn relation_edges(g: &BuiltGraph) -> Vec<&GraphEdge> {
+        g.edges
+            .iter()
+            .filter(|edge| edge.kind == EdgeKind::Relation)
+            .collect()
+    }
+
+    fn defs_of(weight: f64, timeless: bool) -> RelationDefs {
+        RelationDefs::from([(
+            "depends_on".to_owned(),
+            crate::graph::types::RelationDef { weight, timeless },
+        )])
+    }
+
+    #[test]
+    fn a_relation_runs_from_the_entity_of_its_record_to_the_target_entity() {
+        let g = build_graph(
+            &[mem(
+                "m1",
+                &[
+                    ("entityRef", "module:billing".into()),
+                    ("relations", rels(&[("depends_on", "Module:Auth ")])),
+                ],
+            )],
+            None,
+        );
+        let edges = relation_edges(&g);
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].from, "entity:module:billing");
+        assert_eq!(edges[0].to, "entity:module:auth");
+        assert_eq!(edges[0].label.as_deref(), Some("depends_on"));
+        assert_eq!(edges[0].origin.as_deref(), Some("m1"));
+        assert_eq!(edges[0].weight, None);
+        assert_eq!(edges[0].timeless, None);
+        let target = g.nodes.get("entity:module:auth");
+        assert_eq!(target.map(|n| n.kind), Some(NodeKind::Entity));
+        assert_eq!(target.map(|n| n.namespace.as_str()), Some("team"));
+    }
+
+    #[test]
+    fn a_relation_without_an_entity_on_its_record_is_not_an_edge() {
+        let g = build_graph(
+            &[mem(
+                "m1",
+                &[("relations", rels(&[("depends_on", "module:auth")]))],
+            )],
+            None,
+        );
+        assert!(relation_edges(&g).is_empty());
+        assert!(!g.nodes.contains_key("entity:module:auth"));
+    }
+
+    #[test]
+    fn a_stamped_relation_carries_its_weight_and_the_interval_of_its_record() {
+        let corpus = [mem(
+            "m1",
+            &[
+                ("entityRef", "module:billing".into()),
+                ("relations", rels(&[("depends_on", "module:auth")])),
+                ("valid_at", "2026-01-01T00:00:00.000Z".into()),
+                ("invalid_at", "2026-02-01T00:00:00.000Z".into()),
+            ],
+        )];
+        let g = build_graph_with(&corpus, None, &defs_of(0.9, false));
+        let edges = relation_edges(&g);
+        assert_eq!(edges[0].weight, Some(0.9));
+        assert_eq!(edges[0].timeless, Some(false));
+        assert_eq!(
+            edges[0].valid_at.as_deref(),
+            Some("2026-01-01T00:00:00.000Z")
+        );
+        assert_eq!(
+            edges[0].invalid_at.as_deref(),
+            Some("2026-02-01T00:00:00.000Z")
+        );
+        let ms = |text: &str| crate::temporal::parse_instant(text).unwrap_or_default();
+        let none = crate::graph::types::NodeInterval::default();
+        assert!(crate::graph::validity::is_edge_valid_as_of(
+            edges[0],
+            &none,
+            &none,
+            ms("2026-01-15T00:00:00.000Z")
+        ));
+        assert!(!crate::graph::validity::is_edge_valid_as_of(
+            edges[0],
+            &none,
+            &none,
+            ms("2026-03-01T00:00:00.000Z")
+        ));
+    }
+
+    #[test]
+    fn a_timeless_relation_has_no_interval_of_its_own() {
+        let corpus = [mem(
+            "m1",
+            &[
+                ("entityRef", "module:billing".into()),
+                ("relations", rels(&[("depends_on", "module:auth")])),
+                ("invalid_at", "2026-02-01T00:00:00.000Z".into()),
+            ],
+        )];
+        let g = build_graph_with(&corpus, None, &defs_of(0.6, true));
+        let edges = relation_edges(&g);
+        assert_eq!(edges[0].valid_at, None);
+        assert_eq!(edges[0].invalid_at, None);
+        assert!(edges[0].is_timeless());
+    }
+
+    #[test]
+    fn two_records_asserting_one_relation_keep_one_edge_each() {
+        let g = build_graph(
+            &[
+                mem(
+                    "m1",
+                    &[
+                        ("entityRef", "module:billing".into()),
+                        ("relations", rels(&[("depends_on", "module:auth")])),
+                    ],
+                ),
+                mem(
+                    "m2",
+                    &[
+                        ("entityRef", "module:billing".into()),
+                        ("relations", rels(&[("depends_on", "module:auth")])),
+                    ],
+                ),
+            ],
+            None,
+        );
+        let origins: Vec<&str> = relation_edges(&g)
+            .iter()
+            .filter_map(|edge| edge.origin.as_deref())
+            .collect();
+        assert_eq!(origins, ["m1", "m2"]);
+    }
+
+    #[test]
+    fn a_rebuild_from_frontmatter_reproduces_the_relation_edges() {
+        let corpus = [
+            mem(
+                "m1",
+                &[
+                    ("entityRef", "module:billing".into()),
+                    ("relations", rels(&[("depends_on", "module:auth")])),
+                ],
+            ),
+            mem("m2", &[("entityRef", "module:auth".into())]),
+        ];
+        let defs = defs_of(0.7, false);
+        let once = build_graph_with(&corpus, None, &defs);
+        assert_eq!(once, build_graph_with(&corpus, None, &defs));
+        let facts: Vec<GraphFacts> = corpus.iter().filter_map(graph_facts).collect();
+        assert_eq!(facts[0].relations, [("depends_on".to_owned(), "module:auth".to_owned())]);
+        assert_eq!(once, assemble_with(&facts, None, &defs));
+    }
+
+    #[test]
+    fn a_forgotten_record_leaves_no_relation_in_the_live_view() {
+        let live_one = mem(
+            "m1",
+            &[
+                ("entityRef", "module:billing".into()),
+                ("relations", rels(&[("depends_on", "module:auth")])),
+            ],
+        );
+        let gone = mem(
+            "m2",
+            &[
+                ("entityRef", "module:ledger".into()),
+                ("relations", rels(&[("depends_on", "module:auth")])),
+                ("status", "forgotten".into()),
+            ],
+        );
+        let facts: Vec<GraphFacts> = [live_one, gone].iter().filter_map(graph_facts).collect();
+        let key = vec!["team".to_owned()];
+        let view = crate::graph::store::facts_view(&crate::graph::store::live_facts(&facts, &key), None);
+        let origins: Vec<String> = view
+            .adjacency
+            .values()
+            .flatten()
+            .filter(|edge| edge.kind == EdgeKind::Relation)
+            .filter_map(|edge| edge.origin.clone())
+            .collect();
+        assert!(origins.iter().all(|origin| origin == "m1"));
+        assert!(!origins.is_empty());
+    }
+
+    #[test]
+    fn malformed_relations_are_skipped_and_the_rest_are_trimmed() {
+        let file = mem(
+            "m1",
+            &[(
+                "relations",
+                crate::js_json::JsonValue::Array(vec![
+                    crate::js_json::JsonValue::Object(vec![
+                        ("type".to_owned(), " depends_on ".into()),
+                        ("target".to_owned(), " module:auth ".into()),
+                    ]),
+                    crate::js_json::JsonValue::Object(vec![("type".to_owned(), "owned_by".into())]),
+                    crate::js_json::JsonValue::Object(vec![
+                        ("type".to_owned(), "  ".into()),
+                        ("target".to_owned(), "x".into()),
+                    ]),
+                    "stray".into(),
+                ]),
+            )],
+        );
+        assert_eq!(
+            memory_relations(&file),
+            [("depends_on".to_owned(), "module:auth".to_owned())]
         );
     }
 }
