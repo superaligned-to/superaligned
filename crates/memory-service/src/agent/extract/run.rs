@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use memory_core::entity_alias::{AliasBook, AliasEntry};
 
-use super::draft::Draft;
+use super::draft::{Draft, NoteCorrection};
 use super::lookup::Lookup;
 use super::tools::tool_set;
 use super::vocab::Vocab;
@@ -28,6 +28,7 @@ pub struct ToolOptions {
 
 pub struct Extracted {
     pub output: ExtractionOutput,
+    pub corrections: Vec<NoteCorrection>,
     pub book: AliasBook,
     pub usage: CompletionUsage,
     pub steps: Vec<Step>,
@@ -75,6 +76,7 @@ pub async fn extract_via_tools(
                 facts: Vec::new(),
                 corrections: Vec::new(),
             },
+            corrections: Vec::new(),
             book: AliasBook::new(opts.aliases),
             usage: CompletionUsage::default(),
             steps: Vec::new(),
@@ -114,8 +116,9 @@ pub async fn extract_via_tools(
         } => Ok(Extracted {
             output: ExtractionOutput {
                 facts: draft.notes,
-                corrections: draft.corrections,
+                corrections: Vec::new(),
             },
+            corrections: draft.corrections,
             book: draft.book,
             usage,
             steps,
@@ -397,8 +400,163 @@ mod tests {
         let got = extract_via_tools(&c, &turns(), opts(profile(), None)).await;
         let held = replies.lock().map(|g| g.clone()).unwrap_or_default();
 
-        assert!(got.is_ok_and(|g| g.output.corrections.is_empty()));
+        assert!(got.is_ok_and(|g| g.corrections.is_empty()));
         assert!(held[0].text.contains("not a stored note id"));
+    }
+
+    fn stored(id: &str, ns: &str, content: &str, replaced: bool) -> memory_core::types::MemoryFile {
+        let mut fm = memory_core::types::MemoryFrontmatter::new_named(
+            id,
+            "fix_pattern",
+            "2026-10-02T10:00:00.000Z",
+            "2026-10-02T10:00:00.000Z",
+            "observe",
+            ns,
+        );
+        fm.set("entityRef", "module:auth");
+
+        if replaced {
+            fm.set("status", "superseded");
+            fm.set("supersededBy", "mem-zzzzzzzz");
+            fm.set("invalid_at", "2026-10-03T00:00:00.000Z");
+        }
+
+        memory_core::types::MemoryFile {
+            locator: format!("{id}.md"),
+            frontmatter: fm,
+            content: content.to_owned(),
+        }
+    }
+
+    fn stored_opts() -> ToolOptions {
+        let files = vec![
+            stored("mem-aaaaaaaa", "work", "Auth tokens last 15 minutes", false),
+            stored("mem-bbbbbbbb", "other", "Auth keys rotate monthly", false),
+            stored("mem-cccccccc", "work", "Auth tokens last 5 minutes", true),
+        ];
+        let table = memory_core::entity_alias::build_alias_table(&[]);
+        let mut o = opts(profile(), None);
+
+        o.lookup = Arc::new(crate::agent::extract::lookup::Snapshot::build(
+            &files, table, 1.8e12, "work",
+        ));
+
+        o
+    }
+
+    async fn run_calls(calls: Vec<Event>) -> (Extracted, Vec<ToolReply>) {
+        let (c, replies) = client(calls);
+        let Ok(got) = extract_via_tools(&c, &turns(), stored_opts()).await else {
+            panic!("extraction failed");
+        };
+        let held = replies.lock().map(|g| g.clone()).unwrap_or_default();
+
+        (got, held)
+    }
+
+    #[tokio::test]
+    async fn a_correction_accepts_the_id_recall_returned() {
+        let (got, held) = run_calls(vec![
+            call("recall", r#"{"query":"auth"}"#),
+            call(
+                "correct",
+                r#"{"target":"mem-aaaaaaaa","text":"Auth tokens last 20 minutes"}"#,
+            ),
+            Event::Done,
+        ])
+        .await;
+
+        assert!(held[0].text.contains("mem-aaaaaaaa"));
+        assert_eq!(
+            got.corrections,
+            vec![NoteCorrection {
+                id: "mem-aaaaaaaa".to_owned(),
+                text: Some("Auth tokens last 20 minutes".to_owned()),
+            }]
+        );
+        assert!(got.output.corrections.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_retraction_carries_no_text() {
+        let (got, _) = run_calls(vec![
+            call("correct", r#"{"target":"mem-aaaaaaaa"}"#),
+            Event::Done,
+        ])
+        .await;
+
+        assert_eq!(
+            got.corrections,
+            vec![NoteCorrection {
+                id: "mem-aaaaaaaa".to_owned(),
+                text: None,
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_correction_of_a_note_in_a_read_only_namespace_is_refused() {
+        let (got, held) = run_calls(vec![
+            call(
+                "correct",
+                r#"{"target":"mem-bbbbbbbb","text":"Auth keys rotate weekly"}"#,
+            ),
+            Event::Done,
+        ])
+        .await;
+
+        assert!(got.corrections.is_empty());
+        assert!(held[0].text.contains("belongs to namespace other"));
+    }
+
+    #[tokio::test]
+    async fn a_correction_of_a_note_of_this_batch_is_refused() {
+        let (got, held) = run_calls(vec![
+            call(
+                "add_note",
+                r#"{"text":"Billing depends on auth","kind":"fact","about":"module:billing"}"#,
+            ),
+            call("correct", r#"{"target":"n1","text":"Billing needs auth"}"#),
+            Event::Done,
+        ])
+        .await;
+
+        assert!(got.corrections.is_empty());
+        assert!(held[1].text.contains("is a note of this batch"));
+    }
+
+    #[tokio::test]
+    async fn a_second_correction_of_the_same_id_is_refused() {
+        let (got, held) = run_calls(vec![
+            call(
+                "correct",
+                r#"{"target":"mem-aaaaaaaa","text":"Auth tokens last 20 minutes"}"#,
+            ),
+            call(
+                "correct",
+                r#"{"target":"mem-aaaaaaaa","text":"Auth tokens last 30 minutes"}"#,
+            ),
+            Event::Done,
+        ])
+        .await;
+
+        assert_eq!(got.corrections.len(), 1);
+        assert!(held[1].text.contains("already corrected in this batch"));
+    }
+
+    #[tokio::test]
+    async fn a_correction_of_a_replaced_note_is_refused() {
+        let (got, held) = run_calls(vec![
+            call(
+                "correct",
+                r#"{"target":"mem-cccccccc","text":"Auth tokens last 20 minutes"}"#,
+            ),
+            Event::Done,
+        ])
+        .await;
+
+        assert!(got.corrections.is_empty());
+        assert!(held[0].text.contains("no longer current"));
     }
 
     #[tokio::test]

@@ -1,16 +1,17 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use memory_core::correction::DetectedCorrection;
+use memory_core::correction::{DetectedCorrection, Polarity};
 use memory_core::js_json::JsonValue;
 use memory_core::supersession::supersession_key;
+use memory_core::supersession::supersession_patch;
 use memory_core::temporal::{is_current, parse_instant};
-use memory_core::types::{MemoryFile, MemoryFrontmatter};
+use memory_core::types::{MemoryFile, MemoryFrontmatter, SupersessionCause};
 use memory_store::port::{MemoryPatch, StorageLike, StoreError};
 
 use crate::correction::{
     ApplyRequest, CorrectionDeps, CorrectionMatch, NowFn, SearchRef, apply_correction,
-    correction_snapshot, match_correction_candidates, refuse_correction,
+    correction_snapshot, match_correction_candidates, patch_of, refuse_correction,
 };
 use crate::correction_ledger::{
     CorrectionEvent, CorrectionRecord, CorrectionSnapshot, correction_id, read_corrections,
@@ -482,6 +483,198 @@ pub async fn apply_detected_correction<S: StorageLike>(
     Ok(CorrectionApplyResult {
         outcome,
         successor: Some(successor),
+        target: Some(target.clone()),
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct NoteCorrectionInput {
+    pub namespace: String,
+    pub session_key: String,
+    pub token_id: String,
+    pub id: String,
+    pub text: Option<String>,
+}
+
+fn id_event(
+    input: &NoteCorrectionInput,
+    target: &MemoryFile,
+    at: &str,
+    text: Option<&str>,
+) -> CorrectionEvent {
+    let fm = &target.frontmatter;
+
+    CorrectionEvent {
+        at: at.to_owned(),
+        namespace: input.namespace.clone(),
+        kind: "applied".to_owned(),
+        trigger: "tool".to_owned(),
+        polarity: Some(if text.is_some() { "update" } else { "retract" }.to_owned()),
+        confidence: Some(1.0),
+        target_hint: Some(input.id.clone()),
+        superseded_id: Some(input.id.clone()),
+        target_key: supersession_key(fm, None),
+        previous_status: Some(
+            fm.get("status")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("active")
+                .to_owned(),
+        ),
+        previous: correction_snapshot(fm),
+        token_id: Some(input.token_id.clone()),
+        session_key: Some(input.session_key.clone()),
+        proposal: text.map(str::to_owned),
+        ..CorrectionEvent::default()
+    }
+}
+
+async fn close_by_id<S: StorageLike>(
+    storage: &S,
+    data_dir: &Path,
+    event: &CorrectionEvent,
+    patch: &MemoryPatch,
+    id: &str,
+) -> Result<Relabel, StoreError> {
+    let event_id = correction_id(event);
+    let (event_id, namespace, at) = (&event_id, event.namespace.as_str(), event.at.as_str());
+
+    with_corrections_lock(data_dir, |held| async move {
+        if held
+            .iter()
+            .any(|entry| &entry.id == event_id && entry.kind == "applied")
+        {
+            return Ok(Relabel::Replay);
+        }
+
+        let applied = count_applied_in(&held, namespace, at);
+
+        if applied >= CORRECTION_BURST_LIMIT {
+            return Ok(Relabel::Burst(applied));
+        }
+
+        storage.update_memory(id, patch, &[]).await?;
+        write_correction(data_dir, event).await;
+
+        Ok(Relabel::Relabelled)
+    })
+    .await
+}
+
+pub async fn apply_note_correction<S: StorageLike>(
+    deps: &mut CorrectionApplyDeps<'_, '_, S>,
+    input: &NoteCorrectionInput,
+) -> Result<CorrectionApplyResult, StoreError> {
+    let data_dir = deps.data_dir;
+    let storage = deps.storage;
+    let now = deps.now;
+    let alarm = deps.alarm;
+    let at = now();
+    let now_ms = parse_instant(&at).unwrap_or(f64::NAN);
+    let text = input
+        .text
+        .as_deref()
+        .map(memory_core::js_text::js_trim)
+        .filter(|t| !t.is_empty());
+
+    let Some(target) = storage
+        .get_memory_by_id(&input.id, Some(&input.namespace))
+        .await?
+    else {
+        return Ok(result_of(CorrectionApplyOutcome::Unresolved));
+    };
+    let fm = &target.frontmatter;
+    let in_namespace =
+        fm.get("namespace").and_then(JsonValue::as_str) == Some(input.namespace.as_str());
+
+    if !in_namespace || !is_current(fm, now_ms) {
+        return Ok(result_of(CorrectionApplyOutcome::Unresolved));
+    }
+
+    let in_window = count_applied_in(&read_corrections(data_dir).await?, &input.namespace, &at);
+
+    if in_window >= CORRECTION_BURST_LIMIT {
+        raise_burst_alarm(alarm, now, &input.namespace, in_window).await;
+        return Ok(result_of(CorrectionApplyOutcome::Burst));
+    }
+
+    let mut event = id_event(input, &target, &at, text);
+    let mut patch = MemoryPatch::new();
+    let mut successor: Option<MemoryFile> = None;
+
+    if let Some(t) = text {
+        let written = (deps.persist_successor)(CorrectionSuccessorFact {
+            content: t.to_owned(),
+            category: successor_category(fm),
+            entity_ref: fm
+                .get("entityRef")
+                .and_then(JsonValue::as_str)
+                .map(str::to_owned),
+            structured_attributes: fm.get("structuredAttributes").cloned(),
+        })
+        .await?;
+        let Some(written) = written else {
+            return Ok(result_of(CorrectionApplyOutcome::Unresolved));
+        };
+        let successor_id = written.frontmatter.id().unwrap_or_default().to_owned();
+
+        event.successor_id = Some(successor_id.clone());
+
+        if let Some(closed) = direct_closure(storage, &input.id, &written).await? {
+            let batch = DetectedBatchCorrection {
+                namespace: input.namespace.clone(),
+                session_key: input.session_key.clone(),
+                token_id: input.token_id.clone(),
+                detected: DetectedCorrection {
+                    target_hint: input.id.clone(),
+                    polarity: Polarity::Update,
+                    confidence: 1.0,
+                    trigger: "tool".to_owned(),
+                },
+                emitted: Some(ExtractedCorrection {
+                    target_hint: input.id.clone(),
+                    corrected_assertion: t.to_owned(),
+                    polarity: "update".to_owned(),
+                }),
+                written: Vec::new(),
+            };
+            let outcome = match relabel_direct(storage, data_dir, now, &batch, &closed).await? {
+                Relabel::Burst(applied) => {
+                    raise_burst_alarm(alarm, now, &input.namespace, applied).await;
+                    CorrectionApplyOutcome::Burst
+                }
+                Relabel::Relabelled => CorrectionApplyOutcome::Relabelled,
+                Relabel::Replay => CorrectionApplyOutcome::Unresolved,
+            };
+
+            return Ok(CorrectionApplyResult {
+                outcome,
+                successor: Some(written),
+                target: Some(target.clone()),
+            });
+        }
+
+        patch = patch_of(&supersession_patch(
+            successor_id,
+            at.clone(),
+            SupersessionCause::Correction,
+        ));
+        successor = Some(written);
+    } else {
+        patch.set("invalid_at", at.clone());
+    }
+
+    let outcome = match close_by_id(storage, data_dir, &event, &patch, &input.id).await? {
+        Relabel::Burst(applied) => {
+            raise_burst_alarm(alarm, now, &input.namespace, applied).await;
+            CorrectionApplyOutcome::Burst
+        }
+        Relabel::Relabelled => CorrectionApplyOutcome::Applied,
+        Relabel::Replay => CorrectionApplyOutcome::Unresolved,
+    };
+
+    Ok(CorrectionApplyResult {
+        outcome,
+        successor,
         target: Some(target.clone()),
     })
 }

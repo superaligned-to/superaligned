@@ -3,10 +3,10 @@ use std::sync::Arc;
 use memory_core::entity_alias::Stamp;
 use memory_core::js_json::JsonValue;
 
-use super::draft::{Draft, prefix_of};
+use super::draft::{Draft, NoteCorrection, prefix_of};
 use super::vocab::{CORE_LINKS, Vocab};
 use crate::agent::{Tool, ToolSet, ToolSpec};
-use crate::extraction::{ExtractedCorrection, SUBJECTS, validate_fact_in};
+use crate::extraction::{SUBJECTS, validate_fact_in};
 
 fn s(v: &str) -> JsonValue {
     JsonValue::String(v.to_owned())
@@ -200,22 +200,21 @@ fn link(d: &mut Draft, v: &Vocab, args: &JsonValue) -> Result<String, String> {
 fn correct(d: &mut Draft, args: &JsonValue) -> Result<String, String> {
     let target = req(args, "target")?;
 
-    if !d.lookup.has_note(target) {
+    if d.handle(target).is_ok() {
         return Err(format!(
-            "{target} is not a stored note id; find one with recall"
+            "{target} is a note of this batch; write the right text in add_note instead, correct only changes stored notes"
         ));
     }
 
-    if d.corrections.iter().any(|c| c.target_hint == target) {
+    d.lookup.corrigible(target)?;
+
+    if d.corrections.iter().any(|c| c.id == target) {
         return Err(format!("{target} is already corrected in this batch"));
     }
 
-    let text = opt(args, "text");
-
-    d.corrections.push(ExtractedCorrection {
-        target_hint: target.to_owned(),
-        corrected_assertion: text.unwrap_or_default().to_owned(),
-        polarity: if text.is_some() { "update" } else { "retract" }.to_owned(),
+    d.corrections.push(NoteCorrection {
+        id: target.to_owned(),
+        text: opt(args, "text").map(str::to_owned),
     });
 
     Ok("ok".to_owned())
@@ -319,7 +318,7 @@ pub fn tool_set(vocab: Arc<Vocab>) -> ToolSet<Draft> {
 
     let correct_spec = spec(
         "correct",
-        "Say a stored note is wrong. target is a stored note id from recall. With text, the new text replaces it; without text, the old note is simply no longer true.",
+        "Say a stored note is wrong. target is a stored note id from recall, of the namespace being written and still current; a note of this batch cannot be corrected. With text, the new text replaces it; without text, the old note is simply no longer true.",
         schema(
             vec![("target", text_prop()), ("text", prop("string"))],
             &["target"],

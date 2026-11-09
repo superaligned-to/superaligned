@@ -11,6 +11,7 @@ use memory_core::types::MemoryFile;
 use memory_store::pending::{PendingError, queue_pending_journal, with_pending_turns};
 use memory_store::port::{StorageLike, StoreError};
 
+use crate::agent::extract::draft::NoteCorrection;
 use crate::agent::extract::lookup::Snapshot;
 use crate::agent::extract::run::{Extracted, ToolOptions, extract_via_tools};
 use crate::agent::extract::vocab::Vocab;
@@ -19,7 +20,7 @@ use crate::alarm::deliver_alarm;
 use crate::buffer::{AddReason, Role, TriggerDecision, Turn};
 use crate::correction_apply::{
     CorrectionApplyDeps, CorrectionApplyOutcome, CorrectionSuccessorFact, DetectedBatchCorrection,
-    apply_detected_correction,
+    NoteCorrectionInput, apply_detected_correction, apply_note_correction,
 };
 use crate::correction_ledger::{CorrectionEvent, record_correction};
 use crate::costs::with_cost_stage;
@@ -300,7 +301,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 ToolOptions {
                     guidance: policy.guidance.clone(),
                     vocab: Arc::new(Vocab::new(&vocabulary)),
-                    lookup: Arc::new(Snapshot::build(&files, table, (self.clock.wall_ms)())),
+                    lookup: Arc::new(Snapshot::build(
+                        &files,
+                        table,
+                        (self.clock.wall_ms)(),
+                        &namespace,
+                    )),
                     aliases: entries,
                     batch: batch_id.clone(),
                     at: at.clone(),
@@ -310,7 +316,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ),
         )
         .await;
-        let Extracted { output, book, .. } = match extracted {
+        let Extracted {
+            output,
+            corrections: id_corrections,
+            book,
+            ..
+        } = match extracted {
             Ok(done) => done,
             Err(err) => {
                 return self
@@ -324,20 +335,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     .await;
             }
         };
-        let mut corrections: Vec<ExtractedCorrection> = Vec::new();
-
-        for c in output.corrections {
-            if let Some(f) = self.storage.get_memory_by_id(&c.target_hint, None).await? {
-                corrections.push(ExtractedCorrection {
-                    target_hint: f.content,
-                    ..c
-                });
-            }
-        }
-
         self.journal(extraction_entry(&ExtractionInput {
             facts: output.facts.len() as i64,
-            corrections: corrections.len() as i64,
+            corrections: id_corrections.len() as i64,
             latency_ms: elapsed(started),
             ..batch.clone()
         }))
@@ -420,16 +420,19 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         commit_alias_book(&self.data_dir, &namespace, &book).await?;
 
         let pending = self
-            .record_corrections(&namespace, &req.session_key, &turns, &corrections)
+            .record_corrections(&namespace, &req.session_key, &turns, &output.corrections)
             .await?;
         let eff = self.settings.read().await;
-        let applied = if !pending.is_empty() && eff.flag("corrections_enabled") {
+        let applied = if (!pending.is_empty() || !id_corrections.is_empty())
+            && eff.flag("corrections_enabled")
+        {
             self.apply_corrections(
                 context,
                 &policy,
                 &req.session_key,
                 &outcome.written,
                 &pending,
+                &id_corrections,
                 eff.num("correction_confidence_floor"),
             )
             .await?
@@ -523,6 +526,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         session_key: &str,
         written: &[MemoryFile],
         pending: &[Pending],
+        by_id: &[NoteCorrection],
         floor: f64,
     ) -> Result<bool, Fault> {
         let namespace = context.write_namespace.to_owned();
@@ -644,6 +648,25 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     detected: item.detected.clone(),
                     emitted: item.emitted.clone(),
                     written: written.to_vec(),
+                },
+            )
+            .await?;
+            if matches!(
+                result.outcome,
+                CorrectionApplyOutcome::Applied | CorrectionApplyOutcome::Relabelled
+            ) {
+                mutated = true;
+            }
+        }
+        for c in by_id {
+            let result = apply_note_correction(
+                &mut deps,
+                &NoteCorrectionInput {
+                    namespace: namespace.clone(),
+                    session_key: session_key.to_owned(),
+                    token_id: context.token_id.to_owned(),
+                    id: c.id.clone(),
+                    text: c.text.clone(),
                 },
             )
             .await?;

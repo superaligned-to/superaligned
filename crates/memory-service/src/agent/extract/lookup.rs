@@ -5,6 +5,7 @@ use memory_core::graph::build::graph_facts;
 use memory_core::graph::store::facts_view;
 use memory_core::graph::traverse::{GraphView, Seed, TraversalOptions, traverse};
 use memory_core::graph::types::ENTITY_PREFIX;
+use memory_core::temporal::is_current;
 use memory_core::types::MemoryFile;
 
 pub const MAX_NODES: usize = 20;
@@ -22,6 +23,8 @@ pub trait Lookup: Send + Sync {
     ) -> Result<String, String>;
 
     fn has_note(&self, id: &str) -> bool;
+
+    fn corrigible(&self, id: &str) -> Result<(), String>;
 
     fn has_entity(&self, slug: &str) -> bool;
 
@@ -45,6 +48,10 @@ impl Lookup for NoLookup {
         false
     }
 
+    fn corrigible(&self, id: &str) -> Result<(), String> {
+        Err(format!("{} is not a stored note id", id.trim()))
+    }
+
     fn has_entity(&self, _slug: &str) -> bool {
         false
     }
@@ -57,6 +64,8 @@ impl Lookup for NoLookup {
 struct Note {
     category: String,
     state: &'static str,
+    live: bool,
+    ns: String,
     day: String,
     content: String,
 }
@@ -66,11 +75,12 @@ pub struct Snapshot {
     notes: HashMap<String, Note>,
     aliases: AliasTable,
     now_ms: f64,
+    write_ns: String,
 }
 
 impl Snapshot {
     #[must_use]
-    pub fn build(files: &[MemoryFile], aliases: AliasTable, now_ms: f64) -> Self {
+    pub fn build(files: &[MemoryFile], aliases: AliasTable, now_ms: f64, write_ns: &str) -> Self {
         let facts: Vec<_> = files.iter().filter_map(graph_facts).collect();
         let view = facts_view(&facts, Some(&aliases));
 
@@ -86,13 +96,17 @@ impl Snapshot {
                     .chars()
                     .take(10)
                     .collect();
+                let live = is_current(&f.frontmatter, now_ms);
                 let note = Note {
                     category: f.frontmatter.category_name().unwrap_or("fact").to_owned(),
-                    state: if f.frontmatter.superseded_by().is_some() {
-                        "replaced"
-                    } else {
-                        "current"
-                    },
+                    state: if live { "current" } else { "replaced" },
+                    live,
+                    ns: f
+                        .frontmatter
+                        .get("namespace")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
                     day,
                     content: f.content.clone(),
                 };
@@ -106,6 +120,7 @@ impl Snapshot {
             notes,
             aliases,
             now_ms,
+            write_ns: write_ns.to_owned(),
         }
     }
 
@@ -270,6 +285,30 @@ impl Lookup for Snapshot {
         self.notes.contains_key(id.trim())
     }
 
+    fn corrigible(&self, id: &str) -> Result<(), String> {
+        let id = id.trim();
+        let Some(n) = self.notes.get(id) else {
+            return Err(format!(
+                "{id} is not a stored note id; find one with recall"
+            ));
+        };
+
+        if n.ns != self.write_ns {
+            return Err(format!(
+                "{id} belongs to namespace {}, which this run cannot change; only notes of {} can be corrected",
+                n.ns, self.write_ns
+            ));
+        }
+
+        if !n.live {
+            return Err(format!(
+                "{id} is no longer current; it was already replaced or retracted"
+            ));
+        }
+
+        Ok(())
+    }
+
     fn has_entity(&self, slug: &str) -> bool {
         self.view.nodes.contains_key(&self.entity_id(slug))
     }
@@ -324,7 +363,7 @@ mod tests {
             ),
         ];
 
-        Snapshot::build(&files, build_alias_table(&[]), 1.8e12)
+        Snapshot::build(&files, build_alias_table(&[]), 1.8e12, "work")
     }
 
     #[test]

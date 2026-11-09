@@ -4,11 +4,17 @@ use memory_core::entity_alias::{AliasBook, AliasEntry};
 
 use super::lookup::{Lookup, TEXT_BUDGET};
 use super::vocab::Vocab;
-use crate::extraction::{ExtractedCorrection, ExtractedFact};
+use crate::extraction::ExtractedFact;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteCorrection {
+    pub id: String,
+    pub text: Option<String>,
+}
 
 pub struct Draft {
     pub notes: Vec<ExtractedFact>,
-    pub corrections: Vec<ExtractedCorrection>,
+    pub corrections: Vec<NoteCorrection>,
     pub book: AliasBook,
     pub lookup: Arc<dyn Lookup>,
     pub left: usize,

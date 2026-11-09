@@ -156,6 +156,10 @@ path = "tests/curation/correction.rs"
 name = "curation_categories"
 path = "tests/curation/categories.rs"
 
+[[test]]
+name = "curation_note_corrections"
+path = "tests/curation/note_corrections.rs"
+
 
 [[test]]
 name = "contract_pg_move"
