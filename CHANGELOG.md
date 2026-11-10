@@ -44,6 +44,12 @@ The OSS repository is currently private.
 
 ### Removed
 
+- Rule proposals: the advice built from repeated corrections, the
+  `rule_proposals` MCP tool, `GET /v1/rule-proposals`, `memory export
+  --proposals`, the dashboard's rule proposals panel and the proposals sweep and
+  erase in the observe path, boot and `purge`. `memory purge` reports no
+  `proposalsErased`. Existing `state/rule-proposals*.jsonl` files stay on disk
+  unread and are no longer backed up. Corrections, `confirm` and `purge` remain.
 - The `memory hook` command, the compiled native hook host, the bundled native
   plugin modules and the install planning that wrote them. Hooks installed by
   earlier releases stop working until `memory install <harness>` is run again,
@@ -188,8 +194,8 @@ The OSS repository is currently private.
   `janitorBudget` load and drop them. Opening a PostgreSQL store drops the
   `janitor_jobs` and `janitor_watermarks` tables, the dirty-memory trigger and
   function under both names, and the janitor's entity indexes. Existing
-  derived, archived and superseded memories stay as data; corrections, rule
-  proposals, `confirm` and `purge` remain.
+  derived, archived and superseded memories stay as data; corrections,
+  `confirm` and `purge` remain.
 - `memory ui`, `memory serve --ui-dir`, `MEMORY_UI_DIR` and the server's static
   file handler. The `memory` server is HTTP/MCP only; the read-only dashboard
   is the separate `memory-ui` program, which reads the HTTP API. Non-API browser

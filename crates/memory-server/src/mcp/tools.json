@@ -668,37 +668,6 @@
     }
   },
   {
-    "name": "rule_proposals",
-    "description": "Rules proposed from repeated corrections, newest first.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional configured project namespace"
-        },
-        "since": {
-          "type": "string",
-          "description": "ISO instant; entries at or after it"
-        },
-        "until": {
-          "type": "string",
-          "description": "ISO instant; entries at or before it"
-        },
-        "cursor": {
-          "type": "string",
-          "description": "nextCursor from the previous page"
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 100
-        }
-      }
-    }
-  },
-  {
     "name": "document_list",
     "description": "Documents imported into the namespace, newest first.",
     "adminOnly": true,

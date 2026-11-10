@@ -33,7 +33,6 @@ use crate::ingest_queue::{
 };
 use crate::llm::TransportFuture;
 use crate::persist::{PersistDeps, PersistJournalRecord, PersistRequest, persist_facts};
-use crate::rule_proposals::emit_rule_proposals;
 use crate::sanitize::screen_content;
 use crate::telegram::{Alarm, TelegramConfig, is_telegram_configured, stage_error_alarm};
 
@@ -439,9 +438,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         } else {
             false
         };
-        if !pending.is_empty() {
-            emit_rule_proposals(&self.data_dir, Some(&namespace), parse_instant(&self.now())).await;
-        }
         if applied || !outcome.written.is_empty() {
             self.reindex(&namespace).await;
         }

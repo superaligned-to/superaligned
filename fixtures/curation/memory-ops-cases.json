@@ -273,8 +273,7 @@
     "sidecarSeed": "{\"version\":2,\"space\":{\"id\":\"fixture-model@3\",\"model\":\"fixture-model\",\"dimensions\":3}}\n{\"hash\":\"d3bab35fb62a4931f513fd5322a078fbc9dd888f33a2e4202446b1ae6dbccd43\",\"id\":\"mem-live\",\"v\":[1,1,2]}\n{\"hash\":\"006630b12c7157184d419533e0a626fc6f0983e4ac9e7d244037735f19ee42e9\",\"id\":\"mem-arch-old\",\"v\":[1,0,0]}\n{\"hash\":\"ce5a214a68158e4ac00f4ea61acbe26b66fc26d0f5207860775c56dda6f5b0e4\",\"id\":\"mem-forgot-old\",\"v\":[1,0,0]}\n{\"hash\":\"64b552cd4d424dd4997ce0580b149a996f413a5896511948a14be87406f0588d\",\"id\":\"mem-arch-unconfirmed\",\"v\":[1,0,1]}\n{\"hash\":\"4362846cc52544ee18dcd86b391807c16254d8c35a36091a8ed22f889f4fc5dc\",\"id\":\"mem-arch-recent\",\"v\":[1,3,0]}\n{\"hash\":\"02439a18e424fb834e93cf4ee969a699230bb269fd77e9eadb881a476681e9cc\",\"id\":\"mem-superseded\",\"v\":[1,2,2]}\n{\"hash\":\"cc01db186980bacdc820ea95237abf7c9ef65fd8b9c47c3fe1c7448e04772065\",\"id\":\"mem-arch-superseded\",\"v\":[1,1,1]}\n{\"hash\":\"b3bd27e7dc2e27e30855cdef3b4f6e0f6b0e6c887013bf7a48243028991b543c\",\"id\":\"mem-evidence\",\"v\":[1,2,0]}\n{\"hash\":\"9fe7904cb3809240b9c549592ef861727a48f4d663ad79499f64beac419b5422\",\"id\":\"mem-conclusion\",\"v\":[1,1,0]}\n{\"hash\":\"10eefde735618b58f65dc5cb84053b546dd9e9187fae995a49c2410c48d42a4d\",\"id\":\"mem-undated\",\"v\":[1,3,1]}\n{\"hash\":\"5b09358d491dd0c19aaa903493e701848119af9d356dc282c761f68afbed2fa4\",\"id\":\"mem-fails\",\"v\":[1,2,1]}\n",
     "files": {
       "state/corrections.jsonl": "{\"id\":\"cor_a\",\"at\":\"2026-02-01T00:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"targetHint\":\"the port\",\"supersededId\":\"mem-arch-old\",\"successorId\":\"mem-live\",\"proposal\":\"the port is 4000\"}\n{\"id\":\"cor_b\",\"at\":\"2026-02-02T00:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"targetHint\":\"the host\",\"supersededId\":\"mem-live\",\"successorId\":\"mem-conclusion\",\"proposal\":\"the host is x\"}\n",
-      "state/recall-feedback.jsonl": "{\"at\":\"2026-05-01T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-arch-old\",\"mem-live\"],\"verdict\":\"used\"}\n{\"at\":\"2026-05-02T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-forgot-old\"],\"verdict\":\"wrong\"}\n{\"at\":\"2026-05-03T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n",
-      "state/rule-proposals.jsonl": "{\"id\":\"rp_a\",\"at\":\"2026-06-01T00:00:00.000Z\",\"namespace\":\"main\",\"targetKey\":\"main\\u0000svc\\u0000field=port\",\"targetHint\":\"the port\",\"occurrenceCount\":3,\"sessions\":[\"s1\",\"s2\"],\"suggestedRule\":\"the port is 4000\",\"state\":\"proposed\"}\n{\"id\":\"rp_b\",\"at\":\"2026-06-01T00:00:00.000Z\",\"namespace\":\"main\",\"targetKey\":\"other\",\"targetHint\":\"other hint\",\"occurrenceCount\":3,\"state\":\"proposed\"}\n"
+      "state/recall-feedback.jsonl": "{\"at\":\"2026-05-01T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-arch-old\",\"mem-live\"],\"verdict\":\"used\"}\n{\"at\":\"2026-05-02T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-forgot-old\"],\"verdict\":\"wrong\"}\n{\"at\":\"2026-05-03T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n"
     },
     "runs": [
       {
@@ -289,7 +288,6 @@
           "failed": [],
           "feedbackErased": 0,
           "namespace": "main",
-          "proposalsErased": 0,
           "purged": [
             {
               "ageDays": 156,
@@ -495,7 +493,6 @@
         "files": {
           "state/corrections.jsonl": "{\"id\":\"cor_a\",\"at\":\"2026-02-01T00:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"targetHint\":\"the port\",\"supersededId\":\"mem-arch-old\",\"successorId\":\"mem-live\",\"proposal\":\"the port is 4000\"}\n{\"id\":\"cor_b\",\"at\":\"2026-02-02T00:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"targetHint\":\"the host\",\"supersededId\":\"mem-live\",\"successorId\":\"mem-conclusion\",\"proposal\":\"the host is x\"}\n",
           "state/recall-feedback.jsonl": "{\"at\":\"2026-05-01T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-arch-old\",\"mem-live\"],\"verdict\":\"used\"}\n{\"at\":\"2026-05-02T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-forgot-old\"],\"verdict\":\"wrong\"}\n{\"at\":\"2026-05-03T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n",
-          "state/rule-proposals.jsonl": "{\"id\":\"rp_a\",\"at\":\"2026-06-01T00:00:00.000Z\",\"namespace\":\"main\",\"targetKey\":\"main\\u0000svc\\u0000field=port\",\"targetHint\":\"the port\",\"occurrenceCount\":3,\"sessions\":[\"s1\",\"s2\"],\"suggestedRule\":\"the port is 4000\",\"state\":\"proposed\"}\n{\"id\":\"rp_b\",\"at\":\"2026-06-01T00:00:00.000Z\",\"namespace\":\"main\",\"targetKey\":\"other\",\"targetHint\":\"other hint\",\"occurrenceCount\":3,\"state\":\"proposed\"}\n",
           "main/vectors.jsonl": "{\"version\":2,\"space\":{\"id\":\"fixture-model@3\",\"model\":\"fixture-model\",\"dimensions\":3}}\n{\"hash\":\"d3bab35fb62a4931f513fd5322a078fbc9dd888f33a2e4202446b1ae6dbccd43\",\"id\":\"mem-live\",\"v\":[1,1,2]}\n{\"hash\":\"006630b12c7157184d419533e0a626fc6f0983e4ac9e7d244037735f19ee42e9\",\"id\":\"mem-arch-old\",\"v\":[1,0,0]}\n{\"hash\":\"ce5a214a68158e4ac00f4ea61acbe26b66fc26d0f5207860775c56dda6f5b0e4\",\"id\":\"mem-forgot-old\",\"v\":[1,0,0]}\n{\"hash\":\"64b552cd4d424dd4997ce0580b149a996f413a5896511948a14be87406f0588d\",\"id\":\"mem-arch-unconfirmed\",\"v\":[1,0,1]}\n{\"hash\":\"4362846cc52544ee18dcd86b391807c16254d8c35a36091a8ed22f889f4fc5dc\",\"id\":\"mem-arch-recent\",\"v\":[1,3,0]}\n{\"hash\":\"02439a18e424fb834e93cf4ee969a699230bb269fd77e9eadb881a476681e9cc\",\"id\":\"mem-superseded\",\"v\":[1,2,2]}\n{\"hash\":\"cc01db186980bacdc820ea95237abf7c9ef65fd8b9c47c3fe1c7448e04772065\",\"id\":\"mem-arch-superseded\",\"v\":[1,1,1]}\n{\"hash\":\"b3bd27e7dc2e27e30855cdef3b4f6e0f6b0e6c887013bf7a48243028991b543c\",\"id\":\"mem-evidence\",\"v\":[1,2,0]}\n{\"hash\":\"9fe7904cb3809240b9c549592ef861727a48f4d663ad79499f64beac419b5422\",\"id\":\"mem-conclusion\",\"v\":[1,1,0]}\n{\"hash\":\"10eefde735618b58f65dc5cb84053b546dd9e9187fae995a49c2410c48d42a4d\",\"id\":\"mem-undated\",\"v\":[1,3,1]}\n{\"hash\":\"5b09358d491dd0c19aaa903493e701848119af9d356dc282c761f68afbed2fa4\",\"id\":\"mem-fails\",\"v\":[1,2,1]}\n"
         }
       },
@@ -511,7 +508,6 @@
           "failed": [],
           "feedbackErased": 2,
           "namespace": "main",
-          "proposalsErased": 1,
           "purged": [
             {
               "ageDays": 156,
@@ -665,7 +661,6 @@
         "files": {
           "state/corrections.jsonl": "{\"id\":\"cor_a\",\"at\":\"2026-02-01T00:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"supersededId\":\"mem-arch-old\",\"successorId\":\"mem-live\"}\n{\"id\":\"cor_b\",\"at\":\"2026-02-02T00:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"targetHint\":\"the host\",\"supersededId\":\"mem-live\",\"successorId\":\"mem-conclusion\",\"proposal\":\"the host is x\"}\n",
           "state/recall-feedback.jsonl": "{\"at\":\"2026-05-01T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n{\"at\":\"2026-05-03T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n",
-          "state/rule-proposals.jsonl": "{\"id\":\"rp_a\",\"at\":\"2026-06-01T00:00:00.000Z\",\"namespace\":\"main\",\"occurrenceCount\":3,\"state\":\"proposed\",\"targetKey\":\"main\\u0000svc\\u0000field=port\"}\n{\"id\":\"rp_b\",\"at\":\"2026-06-01T00:00:00.000Z\",\"namespace\":\"main\",\"targetKey\":\"other\",\"targetHint\":\"other hint\",\"occurrenceCount\":3,\"state\":\"proposed\"}\n",
           "main/vectors.jsonl": "{\"version\":2,\"space\":{\"id\":\"fixture-model@3\",\"model\":\"fixture-model\",\"dimensions\":3}}\n{\"hash\":\"d3bab35fb62a4931f513fd5322a078fbc9dd888f33a2e4202446b1ae6dbccd43\",\"id\":\"mem-live\",\"v\":[1,1,2]}\n{\"hash\":\"64b552cd4d424dd4997ce0580b149a996f413a5896511948a14be87406f0588d\",\"id\":\"mem-arch-unconfirmed\",\"v\":[1,0,1]}\n{\"hash\":\"4362846cc52544ee18dcd86b391807c16254d8c35a36091a8ed22f889f4fc5dc\",\"id\":\"mem-arch-recent\",\"v\":[1,3,0]}\n{\"hash\":\"02439a18e424fb834e93cf4ee969a699230bb269fd77e9eadb881a476681e9cc\",\"id\":\"mem-superseded\",\"v\":[1,2,2]}\n{\"hash\":\"cc01db186980bacdc820ea95237abf7c9ef65fd8b9c47c3fe1c7448e04772065\",\"id\":\"mem-arch-superseded\",\"v\":[1,1,1]}\n{\"hash\":\"b3bd27e7dc2e27e30855cdef3b4f6e0f6b0e6c887013bf7a48243028991b543c\",\"id\":\"mem-evidence\",\"v\":[1,2,0]}\n{\"hash\":\"9fe7904cb3809240b9c549592ef861727a48f4d663ad79499f64beac419b5422\",\"id\":\"mem-conclusion\",\"v\":[1,1,0]}\n{\"hash\":\"10eefde735618b58f65dc5cb84053b546dd9e9187fae995a49c2410c48d42a4d\",\"id\":\"mem-undated\",\"v\":[1,3,1]}\n"
         }
       },
@@ -688,7 +683,6 @@
           ],
           "feedbackErased": 2,
           "namespace": "main",
-          "proposalsErased": 1,
           "purged": [
             {
               "ageDays": 156,
@@ -852,7 +846,6 @@
         "files": {
           "state/corrections.jsonl": "{\"id\":\"cor_a\",\"at\":\"2026-02-01T00:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"supersededId\":\"mem-arch-old\",\"successorId\":\"mem-live\"}\n{\"id\":\"cor_b\",\"at\":\"2026-02-02T00:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"targetHint\":\"the host\",\"supersededId\":\"mem-live\",\"successorId\":\"mem-conclusion\",\"proposal\":\"the host is x\"}\n",
           "state/recall-feedback.jsonl": "{\"at\":\"2026-05-01T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n{\"at\":\"2026-05-03T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n",
-          "state/rule-proposals.jsonl": "{\"id\":\"rp_a\",\"at\":\"2026-06-01T00:00:00.000Z\",\"namespace\":\"main\",\"occurrenceCount\":3,\"state\":\"proposed\",\"targetKey\":\"main\\u0000svc\\u0000field=port\"}\n{\"id\":\"rp_b\",\"at\":\"2026-06-01T00:00:00.000Z\",\"namespace\":\"main\",\"targetKey\":\"other\",\"targetHint\":\"other hint\",\"occurrenceCount\":3,\"state\":\"proposed\"}\n",
           "main/vectors.jsonl": "{\"version\":2,\"space\":{\"id\":\"fixture-model@3\",\"model\":\"fixture-model\",\"dimensions\":3}}\n{\"hash\":\"d3bab35fb62a4931f513fd5322a078fbc9dd888f33a2e4202446b1ae6dbccd43\",\"id\":\"mem-live\",\"v\":[1,1,2]}\n{\"hash\":\"64b552cd4d424dd4997ce0580b149a996f413a5896511948a14be87406f0588d\",\"id\":\"mem-arch-unconfirmed\",\"v\":[1,0,1]}\n{\"hash\":\"4362846cc52544ee18dcd86b391807c16254d8c35a36091a8ed22f889f4fc5dc\",\"id\":\"mem-arch-recent\",\"v\":[1,3,0]}\n{\"hash\":\"02439a18e424fb834e93cf4ee969a699230bb269fd77e9eadb881a476681e9cc\",\"id\":\"mem-superseded\",\"v\":[1,2,2]}\n{\"hash\":\"cc01db186980bacdc820ea95237abf7c9ef65fd8b9c47c3fe1c7448e04772065\",\"id\":\"mem-arch-superseded\",\"v\":[1,1,1]}\n{\"hash\":\"b3bd27e7dc2e27e30855cdef3b4f6e0f6b0e6c887013bf7a48243028991b543c\",\"id\":\"mem-evidence\",\"v\":[1,2,0]}\n{\"hash\":\"9fe7904cb3809240b9c549592ef861727a48f4d663ad79499f64beac419b5422\",\"id\":\"mem-conclusion\",\"v\":[1,1,0]}\n{\"hash\":\"10eefde735618b58f65dc5cb84053b546dd9e9187fae995a49c2410c48d42a4d\",\"id\":\"mem-undated\",\"v\":[1,3,1]}\n{\"hash\":\"5b09358d491dd0c19aaa903493e701848119af9d356dc282c761f68afbed2fa4\",\"id\":\"mem-fails\",\"v\":[1,2,1]}\n"
         }
       },
@@ -868,7 +861,6 @@
           "failed": [],
           "feedbackErased": 2,
           "namespace": "main",
-          "proposalsErased": 1,
           "purged": [
             {
               "ageDays": 156,
@@ -1021,8 +1013,7 @@
         ],
         "files": {
           "state/corrections.jsonl": "{\"id\":\"cor_a\",\"at\":\"2026-02-01T00:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"supersededId\":\"mem-arch-old\",\"successorId\":\"mem-live\"}\n{\"id\":\"cor_b\",\"at\":\"2026-02-02T00:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"targetHint\":\"the host\",\"supersededId\":\"mem-live\",\"successorId\":\"mem-conclusion\",\"proposal\":\"the host is x\"}\n",
-          "state/recall-feedback.jsonl": "{\"at\":\"2026-05-01T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n{\"at\":\"2026-05-03T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n",
-          "state/rule-proposals.jsonl": "{\"id\":\"rp_a\",\"at\":\"2026-06-01T00:00:00.000Z\",\"namespace\":\"main\",\"occurrenceCount\":3,\"state\":\"proposed\",\"targetKey\":\"main\\u0000svc\\u0000field=port\"}\n{\"id\":\"rp_b\",\"at\":\"2026-06-01T00:00:00.000Z\",\"namespace\":\"main\",\"targetKey\":\"other\",\"targetHint\":\"other hint\",\"occurrenceCount\":3,\"state\":\"proposed\"}\n"
+          "state/recall-feedback.jsonl": "{\"at\":\"2026-05-01T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n{\"at\":\"2026-05-03T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n"
         }
       },
       {
@@ -1037,7 +1028,6 @@
           "failed": [],
           "feedbackErased": 1,
           "namespace": "main",
-          "proposalsErased": 1,
           "purged": [
             {
               "ageDays": 156,
@@ -1200,8 +1190,7 @@
         ],
         "files": {
           "state/corrections.jsonl": "{\"id\":\"cor_a\",\"at\":\"2026-02-01T00:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"supersededId\":\"mem-arch-old\",\"successorId\":\"mem-live\"}\n{\"id\":\"cor_b\",\"at\":\"2026-02-02T00:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"targetHint\":\"the host\",\"supersededId\":\"mem-live\",\"successorId\":\"mem-conclusion\",\"proposal\":\"the host is x\"}\n",
-          "state/recall-feedback.jsonl": "{\"at\":\"2026-05-01T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n{\"at\":\"2026-05-02T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-forgot-old\"],\"verdict\":\"wrong\"}\n{\"at\":\"2026-05-03T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n",
-          "state/rule-proposals.jsonl": "{\"id\":\"rp_a\",\"at\":\"2026-06-01T00:00:00.000Z\",\"namespace\":\"main\",\"occurrenceCount\":3,\"state\":\"proposed\",\"targetKey\":\"main\\u0000svc\\u0000field=port\"}\n{\"id\":\"rp_b\",\"at\":\"2026-06-01T00:00:00.000Z\",\"namespace\":\"main\",\"targetKey\":\"other\",\"targetHint\":\"other hint\",\"occurrenceCount\":3,\"state\":\"proposed\"}\n"
+          "state/recall-feedback.jsonl": "{\"at\":\"2026-05-01T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n{\"at\":\"2026-05-02T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-forgot-old\"],\"verdict\":\"wrong\"}\n{\"at\":\"2026-05-03T00:00:00.000Z\",\"tokenId\":\"google:abc\",\"namespace\":\"main\",\"memoryIds\":[\"mem-live\"],\"verdict\":\"used\"}\n"
         }
       }
     ]

@@ -61,22 +61,6 @@ export const Changes = Schema.Struct({
 
 export type Changes = typeof Changes.Type;
 
-export const RuleProposals = Schema.Struct({
-  total: Num,
-  items: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      at: Schema.String,
-      occurrenceCount: Num,
-      state: Schema.String,
-      targetHint: Opt(Schema.String),
-      suggestedRule: Opt(Schema.String),
-    }),
-  ),
-});
-
-export type RuleProposals = typeof RuleProposals.Type;
-
 export const HEALTH_WINDOWS = [
   { value: "24", label: "Last 24 hours" },
   { value: "72", label: "Last 3 days" },
@@ -122,9 +106,6 @@ export const ingestionQueries = (request: Request, namespace: string | undefined
     ),
   changes: readOptions(["changes", namespace], () =>
     request(Changes, path("/v1/memories/changes", { namespace, limit: 12 })),
-  ),
-  proposals: readOptions(["rule-proposals", namespace], () =>
-    request(RuleProposals, path("/v1/rule-proposals", { namespace })),
   ),
   queue: (stage: string, verdict: string) =>
     infiniteQueryOptions({

@@ -10,9 +10,6 @@ use memory_store::port::{ListQuery, StorageLike};
 
 use crate::fault::Fault;
 use crate::request_filters::{request_instant, request_text};
-use crate::rule_proposals::{
-    RuleProposalsRequest, RuleProposalsResponse, page_rule_proposals, read_rule_proposals,
-};
 
 use super::MemoryService;
 use super::read::{CountRequest, ListRequest};
@@ -351,21 +348,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 ),
             ),
         ]))
-    }
-
-    pub async fn rule_proposals(
-        &self,
-        access: &AccessContext<'_>,
-        req: &RuleProposalsRequest,
-    ) -> Result<RuleProposalsResponse, Fault> {
-        let proposals = read_rule_proposals(&self.data_dir).await?;
-        page_rule_proposals(
-            &proposals,
-            req,
-            access.read_namespaces,
-            access.capabilities.admin,
-        )
-        .map_err(|e| Fault::range(e.message))
     }
 }
 

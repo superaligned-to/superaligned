@@ -1,4 +1,4 @@
-//! The curation ledgers lane: the corrections ledger, rule proposals, the
+//! The curation ledgers lane: the corrections ledger, the
 //! recall journal and recall feedback (part of `tests/curation/*`).
 //!
 //! `fixtures/curation/curation-cases.json`'s `ledgers` section is recorded
@@ -8,8 +8,6 @@
 //! - corrections: the derived ids, the write outcomes (recorded, replay,
 //!   occurrence append), the file bytes, the tolerant read and the
 //!   text-strip-then-drop sweep and erase;
-//! - rule proposals: the pure reduction over a recorded corrections list, the
-//!   recorded line bytes, the append guard and the sweep/erase bodies;
 //! - recall journal: prompt/context screening, newest-first reads, keyset
 //!   paging, and the sweep counts and bytes;
 //! - recall feedback: append/read, the erase that keeps survivors, and the
@@ -17,9 +15,8 @@
 
 use memory_core::js_json::JsonValue;
 use memory_service::correction_ledger::{
-    CorrectionEvent, CorrectionRecord, CorrectionRetention, correction_id, corrections_path,
-    erase_corrections_for, parse_correction_line, read_corrections,
-    read_dropped_correction_appends, sweep_corrections, write_correction,
+    CorrectionEvent, CorrectionRetention, correction_id, corrections_path, erase_corrections_for,
+    read_corrections, read_dropped_correction_appends, sweep_corrections, write_correction,
 };
 use memory_service::recall_feedback::{
     RecallFeedbackEntry, RecallFeedbackRetention, append_recall_feedback,
@@ -29,10 +26,6 @@ use memory_service::recall_journal::{
     RecallInput, RecallJournalEntry, RecallParams, RecallSweepPolicy, append_recall_entry,
     decode_cursor, page_recall_journal, read_recall_journal, recall_journal_path_for,
     sweep_recall_journals, without_prompt,
-};
-use memory_service::rule_proposals::{
-    RuleProposalBuild, append_rule_proposals, build_rule_proposals, erase_rule_proposals_for,
-    read_rule_proposals, rule_proposals_path, sweep_rule_proposals,
 };
 use memory_tests::temp_dir;
 
@@ -98,11 +91,6 @@ fn to_json<T: serde::Serialize>(value: &T) -> JsonValue {
 fn event_of(value: &JsonValue) -> CorrectionEvent {
     let line = value.to_json_string();
     serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}"))
-}
-
-fn record_of(value: &JsonValue) -> CorrectionRecord {
-    parse_correction_line(&value.to_json_string())
-        .unwrap_or_else(|| panic!("the recorded line reads"))
 }
 
 fn read(path: &std::path::Path) -> String {
@@ -203,86 +191,6 @@ async fn the_recorded_correction_ledger_replays() {
     assert_eq!(
         lines_json(&read(&corrections_path(sweep_dir.path()))),
         lines_json(text(field(case, "sweep"), "eraseBytes"))
-    );
-}
-
-#[tokio::test]
-async fn the_recorded_rule_proposals_replay() {
-    let fixture = fixture();
-    let case = field(field(&fixture, "ledgers"), "ruleProposals");
-    let corrections: Vec<CorrectionRecord> =
-        array(case, "corrections").iter().map(record_of).collect();
-    let now_ms = field(case, "nowMs").as_f64().unwrap_or_default();
-    let built = build_rule_proposals(&RuleProposalBuild {
-        corrections: &corrections,
-        namespace: None,
-        now_ms: Some(now_ms),
-    });
-    assert_eq!(
-        canonical(&JsonValue::Array(built.iter().map(to_json).collect())),
-        canonical(field(case, "built")),
-        "the reduction"
-    );
-
-    let dir = temp_dir("memory-curation-proposals-");
-    let appended = append_rule_proposals(dir.path(), &built)
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(
-        appended.len(),
-        field(case, "appended").as_f64().unwrap_or(0.0) as usize
-    );
-    let again = append_rule_proposals(dir.path(), &built)
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(
-        again.len(),
-        field(case, "appendedAgain").as_f64().unwrap_or(0.0) as usize
-    );
-    assert_eq!(read(&rule_proposals_path(dir.path())), text(case, "bytes"));
-
-    let read_back = read_rule_proposals(dir.path())
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(
-        canonical(&JsonValue::Array(read_back.iter().map(to_json).collect())),
-        canonical(field(case, "read"))
-    );
-
-    let sweep = sweep_rule_proposals(
-        dir.path(),
-        memory_service::rule_proposals::RuleProposalRetention {
-            journal_retention_days: 30.0,
-            journal_max_age_days: 365.0,
-        },
-        now_ms,
-    )
-    .await;
-    assert_eq!(
-        sweep.stripped,
-        field(field(case, "sweep"), "outcome")
-            .get("stripped")
-            .and_then(JsonValue::as_f64)
-            .unwrap_or(0.0) as u64
-    );
-    assert_eq!(
-        read(&rule_proposals_path(dir.path())),
-        text(field(case, "sweep"), "bytes")
-    );
-    let target_key = built
-        .first()
-        .and_then(|proposal| proposal.target_key.clone())
-        .unwrap_or_else(|| "key-1".to_owned());
-    let erased = erase_rule_proposals_for(dir.path(), &[target_key]).await;
-    assert_eq!(
-        erased,
-        field(field(case, "sweep"), "erased")
-            .as_f64()
-            .unwrap_or(0.0) as u64
-    );
-    assert_eq!(
-        read(&rule_proposals_path(dir.path())),
-        text(field(case, "sweep"), "eraseBytes")
     );
 }
 

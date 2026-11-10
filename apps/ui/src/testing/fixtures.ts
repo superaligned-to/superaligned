@@ -211,8 +211,6 @@ export const changes = {
   coverage: {},
 };
 
-export const noRuleProposals = { items: [], total: 0, limit: 20, nextCursor: null };
-
 export const dashboard = {
   "/v1/namespaces": namespaces,
   "/v1/overview": overview,
@@ -226,5 +224,4 @@ export const dashboard = {
   "/v1/ingest-queue/health": ingestHealth,
   "/v1/ingest-queue": ingestQueue,
   "/v1/memories/changes": changes,
-  "/v1/rule-proposals": noRuleProposals,
 };

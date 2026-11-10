@@ -8,7 +8,6 @@ use memory_service::admin::changes::{ChangesInput, ChangesRequest, build_changes
 use memory_service::buffer::Role;
 use memory_service::fault::{Fault, ServiceCode};
 use memory_service::memory_fields::memory_fields;
-use memory_service::rule_proposals::RuleProposalsRequest;
 use memory_service::service::{
     CountRequest, ListRequest, MemoryService, ObserveRequest, RecallIn, RecallOverrides,
     WriteRequest, Written,
@@ -18,7 +17,7 @@ use memory_store::port::StorageLike;
 
 use super::admin_views::alerts;
 use super::agent_conv::{
-    bflag, bnum, braw, bstr, fault_of_admin, json_of, list_response, n, obj, qs, qstr, s, strs,
+    bflag, bnum, braw, bstr, fault_of_admin, list_response, n, obj, qs, qstr, s, strs,
 };
 use super::agent_search::{SearchPage, SearchPageReq, search_page};
 use super::{ServiceBackend, fail_of};
@@ -307,31 +306,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 build_changes(&input, &req)
                     .map(Out::Json)
                     .map_err(|e| fail_of(&fault_of_admin(e)))
-            }
-            .await
-        }
-        "GET /v1/rule-proposals" => {
-            async {
-                let req = RuleProposalsRequest {
-                    namespace: None,
-                    since: qs(url, "since"),
-                    until: qs(url, "until"),
-                    limit: qs(url, "limit"),
-                    cursor: qs(url, "cursor"),
-                };
-                let page = svc
-                    .rule_proposals(access, &req)
-                    .await
-                    .map_err(|f| fail_of(&f))?;
-                Ok(Out::Json(obj(vec![
-                    ("items", json_of(&page.proposals)),
-                    (
-                        "nextCursor",
-                        page.next_cursor.as_deref().map_or(JsonValue::Null, s),
-                    ),
-                    ("total", n(page.total as f64)),
-                    ("limit", n(page.limit as f64)),
-                ])))
             }
             .await
         }

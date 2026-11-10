@@ -33,12 +33,3 @@ test("filtering the ingest queue by stage reads only that stage", async () => {
 
   await until(() => view?.calls.includes("/v1/ingest-queue?stage=persist&limit=30") === true);
 });
-
-test("with no rule proposals the panel does not render", async () => {
-  view = await renderRoute("/ingestion", dashboard);
-
-  await until(() => view?.calls.some((c) => c.startsWith("/v1/rule-proposals")) === true);
-  await until(() => view?.host.textContent?.includes("mid-cutover") === true);
-
-  expect(view.host.querySelector('[aria-label="Rule proposals"]')).toBeNull();
-});
