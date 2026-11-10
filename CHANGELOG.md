@@ -8,6 +8,14 @@ The OSS repository is currently private.
 
 ## Unreleased
 
+### Added
+
+- Session-aware prompt recall over ACLP. The endpoint accepts `workspace.changed`
+  and reads `{cwd, root, repo, branch, date}` from `input.submitted`
+  `structuredContent`; the recall query gains the session's repository and
+  branch, and a follow-up with fewer than two meaningful words ("keep going")
+  recalls with the session's last meaningful prompt.
+
 ### Removed
 
 - The Hermes provider (`apps/hermes`) and `memory install hermes`, with its

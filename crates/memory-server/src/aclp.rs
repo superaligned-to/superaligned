@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use aclp::events::{
     ContentBlock, InputSubmittedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
-    ToolFinishedParams,
+    ToolFinishedParams, WorkspaceChange, WorkspaceChangedParams,
 };
 use aclp::{CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
 use memory_core::access::{AccessContext, Capabilities};
@@ -17,6 +17,10 @@ use tokio::sync::mpsc;
 
 use crate::log;
 use crate::seam::{Backend, McpCall};
+
+mod session;
+
+use session::{Sessions, Workspace};
 
 /// The `input.submitted` result contract, shared with every ACLP client memory installs.
 pub const CONTEXT_SCHEMA: &str = r#"{"type":"object","properties":{"context":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","minLength":1},"content":{"type":"string"}},"required":["id","content"],"additionalProperties":false}}},"required":["context"],"additionalProperties":false}"#;
@@ -95,6 +99,7 @@ struct Ctx {
 struct Hooks {
     ctx: Arc<Ctx>,
     jobs: mpsc::Sender<Job>,
+    sessions: Sessions,
 }
 
 fn text(v: &str) -> JsonValue {
@@ -332,6 +337,8 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
 
     let end = Arc::clone(hooks);
 
+    let moved = Arc::clone(hooks);
+
     Callbacks::new()
         .request(schema, move |params: InputSubmittedParams| {
             let hooks = Arc::clone(&input);
@@ -345,7 +352,14 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
                     return Ok(ContextReply::default());
                 }
 
-                let context = hooks.ctx.recall(&params.session_id, &prompt).await?;
+                let workspace = params
+                    .structured_content
+                    .as_ref()
+                    .and_then(Workspace::from_structured);
+
+                let query = hooks.sessions.query(&params.session_id, &prompt, workspace);
+
+                let context = hooks.ctx.recall(&params.session_id, &query).await?;
 
                 Ok::<_, String>(ContextReply { context })
             }
@@ -358,7 +372,23 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
             async { Ok::<_, Infallible>(()) }
         })
         .notification(|_: SessionStartedParams| async { Ok::<_, Infallible>(()) })
+        .notification(move |params: WorkspaceChangedParams| {
+            if let Some(id) = &params.session_id {
+                let workspace = match params.change {
+                    WorkspaceChange::Closed => None,
+                    WorkspaceChange::Opened | WorkspaceChange::Updated => {
+                        Workspace::from_ref(&params.workspace.uri, params.workspace.name.as_deref())
+                    }
+                };
+
+                moved.sessions.set_workspace(id, workspace);
+            }
+
+            async { Ok::<_, Infallible>(()) }
+        })
         .notification(move |params: SessionEndedParams| {
+            end.sessions.end(&params.session_id);
+
             end.enqueue(Job {
                 session: params.session_id,
                 role: "assistant",
@@ -415,7 +445,14 @@ pub async fn serve(
         }
     };
 
-    let callbacks = callbacks(&Arc::new(Hooks { ctx, jobs }), &schema);
+    let callbacks = callbacks(
+        &Arc::new(Hooks {
+            ctx,
+            jobs,
+            sessions: Sessions::default(),
+        }),
+        &schema,
+    );
 
     match Server::new(callbacks, opts) {
         Ok(server) => server.serve(listener, shutdown).await,

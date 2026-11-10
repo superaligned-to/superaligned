@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use aclp::events::{
     ContentBlock, InputSubmittedParams, ObservedToolCall, SessionEndedParams, ToolCompletion,
-    ToolFinishedParams,
+    ToolFinishedParams, WorkspaceChange, WorkspaceChangedParams, WorkspaceRef,
 };
 use aclp::{Client, ClientError, ClientOptions, DiscoverOptions, discover};
 use memory_core::js_json::JsonValue;
@@ -249,6 +249,67 @@ fn observe_policy_disables_recall_and_unsupported_calls_fail_closed() {
 }
 
 #[test]
+fn a_follow_up_recalls_from_the_last_prompt_and_the_workspace_is_accepted() {
+    runtime()
+        .unwrap_or_else(|error| panic!("{error}"))
+        .block_on(async {
+            let dir = temp_dir("memory-aclp-follow-up-");
+            let live = start(dir.path(), None).await;
+            tool(
+                live.port(),
+                "memory_write",
+                json!({"content": MEMORY, "category": "fact"}),
+            )
+            .await;
+            let client = client(&live);
+            let has = |reply: &memory_server::aclp::ContextReply| {
+                reply.context.iter().any(|item| item.content == MEMORY)
+            };
+
+            let cold = client
+                .request(&input("keep going"), &schema())
+                .await
+                .unwrap_or_else(|error| panic!("{error}"));
+            assert!(!has(&cold), "{cold:?}");
+
+            client
+                .notify(&WorkspaceChangedParams {
+                    session_id: Some("aclp-session".to_owned()),
+                    run_id: None,
+                    agent_id: None,
+                    workspace: WorkspaceRef {
+                        uri: "file:///w/amber".to_owned(),
+                        name: Some("amber".to_owned()),
+                    },
+                    change: WorkspaceChange::Opened,
+                })
+                .unwrap_or_else(|error| panic!("{error}"));
+            client
+                .flush()
+                .await
+                .unwrap_or_else(|error| panic!("{error}"));
+
+            let mut asked = input("Where does the amber renderer deploy?");
+            asked.structured_content = Some(json!({
+                "cwd": "/w/amber", "root": "/w/amber", "repo": "amber",
+                "branch": "main", "date": "2026-11-10"
+            }));
+            let first = client
+                .request(&asked, &schema())
+                .await
+                .unwrap_or_else(|error| panic!("{error}"));
+            assert!(has(&first), "{first:?}");
+
+            let follow = client
+                .request(&input("keep going"), &schema())
+                .await
+                .unwrap_or_else(|error| panic!("{error}"));
+            assert!(has(&follow), "{follow:?}");
+            live.stop().await;
+        });
+}
+
+#[test]
 fn discovery_advertises_the_endpoint_its_events_and_input_submitted_as_a_request() {
     runtime()
         .unwrap_or_else(|error| panic!("{error}"))
@@ -268,7 +329,8 @@ fn discovery_advertises_the_endpoint_its_events_and_input_submitted_as_a_request
                     "input.submitted",
                     "session.ended",
                     "session.started",
-                    "tool.finished"
+                    "tool.finished",
+                    "workspace.changed"
                 ]
             );
             assert_eq!(doc.requests, ["input.submitted"]);
