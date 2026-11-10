@@ -22,13 +22,13 @@ http-body-util = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
 reqwest = { workspace = true }
+rustls = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
 aclp = { workspace = true }
-memory-bench = { path = "../memory-bench", version = "0.1.0" }
 tokio-postgres = { workspace = true }
 # A lane is a file under `tests/<lane>/`; Cargo only autodiscovers top-level
 # `tests/*.rs`, so every lane names its target here.
@@ -185,6 +185,10 @@ path = "tests/service/semantic_budget.rs"
 [[test]]
 name = "service_vectors_by_driver"
 path = "tests/service/vectors_by_driver.rs"
+
+[[test]]
+name = "service_embeddings_rebuild"
+path = "tests/service/embeddings_rebuild.rs"
 
 [[test]]
 name = "service_recall_cache"

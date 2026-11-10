@@ -106,6 +106,13 @@ impl AnyVectorStore {
         }
     }
 
+    pub async fn drop_space(&self, ns: &str, space_id: &str) -> Result<u64, StoreError> {
+        match self {
+            AnyVectorStore::Postgres(s) => s.drop_space(ns, space_id).await,
+            AnyVectorStore::Sqlite(s) => s.drop_space(ns, space_id).await,
+        }
+    }
+
     /// One page of rows ordered by hash, starting after `after`; the cursor a
     /// resumable copy needs.
     pub async fn iter(

@@ -60,7 +60,7 @@ struct Provider {
 
 impl Provider {
     async fn start() -> Self {
-        memory_bench::replay::install_crypto_provider();
+        memory_tests::install_crypto_provider();
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind the bounded embedding fixture");

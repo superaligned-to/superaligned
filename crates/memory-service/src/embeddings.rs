@@ -158,6 +158,8 @@ pub struct EmbeddingError {
     pub detail: String,
     /// The HTTP status of a refused call, when there was one.
     pub status: Option<u16>,
+    /// How long the provider asked callers to wait, from `Retry-After`.
+    pub retry_after_ms: Option<u64>,
 }
 
 impl EmbeddingError {
@@ -168,6 +170,7 @@ impl EmbeddingError {
             message: message.into(),
             detail: String::new(),
             status: None,
+            retry_after_ms: None,
         }
     }
 
@@ -204,6 +207,21 @@ impl EmbeddingError {
         self.status = Some(status);
         self
     }
+
+    #[must_use]
+    pub fn with_retry_after(mut self, ms: Option<u64>) -> Self {
+        self.retry_after_ms = ms;
+        self
+    }
+}
+
+const RETRY_AFTER_CAP_MS: u64 = 30_000;
+
+/// `Retry-After` as whole seconds; a date form is ignored, and a long wait is capped.
+#[must_use]
+pub fn retry_after_ms(value: &str) -> Option<u64> {
+    let secs: u64 = value.trim().parse().ok()?;
+    Some((secs.saturating_mul(1000)).min(RETRY_AFTER_CAP_MS))
 }
 
 impl std::fmt::Display for EmbeddingError {
@@ -546,6 +564,11 @@ impl OpenAiEmbeddings {
             .get("x-request-id")
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
+        let retry_after = response
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(retry_after_ms);
         let text = response.text().await.unwrap_or_default();
         crate::costs::meter::finish_opt(dir, call, status, request_id.as_deref(), &text).await;
         if !(200..300).contains(&status) {
@@ -564,7 +587,8 @@ impl OpenAiEmbeddings {
                 }
             ))
             .with_detail(detail)
-            .with_status(status));
+            .with_status(status)
+            .with_retry_after(retry_after));
         }
         let payload = JsonValue::from_json_str(&text).map_err(|error| {
             EmbeddingError::malformed(format!("{} returned unparseable JSON", self.url))
@@ -589,7 +613,7 @@ impl OpenAiEmbeddings {
                     if !worth_retrying || attempt >= opts.max_retries.unwrap_or(self.max_retries) {
                         return Err(error);
                     }
-                    let ms = backoff_ms(attempt);
+                    let ms = backoff_ms(attempt).max(error.retry_after_ms.unwrap_or(0));
                     tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
                     attempt += 1;
                 }
@@ -830,6 +854,10 @@ mod tests {
         for status in [408u16, 429, 500, 502, 599] {
             assert!(is_retryable(status), "{status}");
         }
+        assert_eq!(retry_after_ms("3"), Some(3000));
+        assert_eq!(retry_after_ms(" 0 "), Some(0));
+        assert_eq!(retry_after_ms("86400"), Some(30_000));
+        assert_eq!(retry_after_ms("Wed, 21 Oct 2026 07:28:00 GMT"), None);
         assert_eq!(backoff_ms(0), 250);
         assert_eq!(backoff_ms(4), 4000);
         assert_eq!(backoff_ms(10), 4000);

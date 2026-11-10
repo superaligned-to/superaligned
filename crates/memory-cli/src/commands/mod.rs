@@ -3,6 +3,7 @@ pub mod backup;
 pub mod container;
 pub mod doctor;
 pub mod embedding_catalog;
+pub mod embeddings;
 pub mod export;
 pub mod ingest_queue;
 pub mod init;

@@ -247,6 +247,19 @@ impl SqliteVectors {
         Ok(())
     }
 
+    pub async fn drop_space(&self, ns: &str, space_id: &str) -> Result<u64, StoreError> {
+        let (ns, space_id) = (ns.to_owned(), space_id.to_owned());
+        self.db
+            .mutate(move |tx| {
+                let n = tx.execute(
+                    "delete from vectors where namespace = ?1 and space_id = ?2",
+                    (&ns, &space_id),
+                )?;
+                Ok((n as u64, (n > 0).then_some(VECTORS)))
+            })
+            .await
+    }
+
     pub async fn count(&self, ns: &str, space_id: &str) -> Result<u64, StoreError> {
         let (ns, space_id) = (ns.to_owned(), space_id.to_owned());
         self.db

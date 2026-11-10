@@ -809,7 +809,7 @@ async fn serve(listener: TcpListener, specs: Arc<JsonValue>) {
 
 #[tokio::test]
 async fn the_url_fetch_guards_replay() {
-    memory_bench::replay::install_crypto_provider();
+    memory_tests::install_crypto_provider();
     let fx = fixture();
     let urls = field(field(&fx, "sources"), "urls");
     let listener = TcpListener::bind("127.0.0.1:0")

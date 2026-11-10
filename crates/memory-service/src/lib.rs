@@ -27,6 +27,7 @@ pub mod costs;
 pub mod decide;
 pub mod doctor;
 pub mod embeddings;
+pub mod embeddings_rebuild;
 pub mod entity_alias;
 pub mod env_compat;
 pub mod extraction;

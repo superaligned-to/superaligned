@@ -323,7 +323,7 @@ async fn the_recorded_openai_requests_go_out_over_a_real_socket() {
     // provider has to be installed as the process default once. The bench
     // runner exposes exactly that step, so the lane reuses it rather than
     // growing a new dev-dependency edge.
-    memory_bench::replay::install_crypto_provider();
+    memory_tests::install_crypto_provider();
     let fixture = fixture();
     for case in array(field(&fixture, "openai"), "requests") {
         let name = text(case, "name");

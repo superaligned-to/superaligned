@@ -39,7 +39,7 @@ What follows from this:
 
 - What gets stored and in what form matters more than graph shape, so the instruction text is the main lever.
 - Keep the vocabulary one namespace sees small, about 10 per kind. `memory doctor` warns above that.
-- The mechanism ships as a whole. Each preset is labelled experimental until `memory-bench` has a fixture where it beats `default`.
+- The mechanism ships as a whole. Each preset is labelled experimental until the bench has a fixture where it beats `default`.
 
 ## What a profile contains
 
@@ -238,7 +238,7 @@ Presets ship with the program. User profiles live in `<home>/.memory/profiles/<i
 
 ## Evaluation
 
-A coding fixture in `memory-bench` compares `default` against `default` plus the `coding` profile, with one arm per part: instructions and vocabulary, then edge types, then the `judge` fragment. A gain or a loss can then be attributed to a part. A separate pair of arms compares today's JSON extraction with the tool loop on the same conversations, on a hosted OpenAI-compatible model, on a local one and through Codex. It reports extraction quality, model calls per batch, latency and tokens. Every other preset needs its own fixture before it loses the experimental label. The `judge` arm is the first to drop if it shows no gain.
+The bench crate moved to `superaligned-to/membench` after the benchmark was run. The extraction bench (`extraction-bench`, the coding fixture, the arms and the rule) last lived in this repository at commit `21c9996` and still has to be ported there. A coding fixture compares `default` against `default` plus the `coding` profile, with one arm per part: instructions and vocabulary, then edge types, then the `judge` fragment. A gain or a loss can then be attributed to a part. A separate pair of arms compares today's JSON extraction with the tool loop on the same conversations, on a hosted OpenAI-compatible model, on a local one and through Codex. It reports extraction quality, model calls per batch, latency and tokens. Every other preset needs its own fixture before it loses the experimental label. The `judge` arm is the first to drop if it shows no gain.
 
 ## Presets
 
@@ -482,7 +482,7 @@ This is the original plan. The section "What was built" lists where the result d
 - `memory-server/src/mcp/tools.json` and the REST write schema: category is no longer a closed enum.
 - `apps/ui`: `payload.ts` subtype decoding, `cluster-layout.ts` and `scene.ts` category handling.
 - `memory-cli`: the `memory doctor` checks for vocabulary size and unbound prefixes.
-- New: the preset files and the `memory-bench` coding fixture.
+- New: the preset files and the coding extraction fixture, now to be ported to `membench`.
 
 ## What was built
 

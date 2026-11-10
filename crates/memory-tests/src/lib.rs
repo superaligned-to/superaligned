@@ -8,6 +8,7 @@
 pub mod conformance;
 pub mod http_bridge;
 pub mod lifecycle;
+pub mod recall_bench;
 pub mod stored_graph;
 
 use std::collections::BTreeMap;
@@ -19,6 +20,10 @@ use memory_core::js_json::JsonValue;
 use memory_core::types::MemoryFrontmatter;
 use memory_store::filesystem::{FilesystemStateStore, FsStorage};
 use memory_store::port::{StateStore, StorageLike};
+
+pub fn install_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
 
 /// The repository root: `crates/memory-tests` is two levels down.
 #[must_use]
