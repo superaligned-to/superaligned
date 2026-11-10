@@ -545,7 +545,7 @@ pub(crate) const FIELDS: [Field; 80] = [
         key: "recall_include_source",
         mutability: Mutability::Mutable { settings: 47 },
         scope: Scope::Config,
-        default: Default::Bool(false),
+        default: Default::Bool(true),
         validator: Validator::Boolish,
     },
     Field {

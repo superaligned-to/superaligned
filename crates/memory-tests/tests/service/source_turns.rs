@@ -30,9 +30,9 @@ async fn say(bench: &Bench, session: &str, text: &str, at: &str) {
         .unwrap_or_else(|e| panic!("{}", e.message()));
 }
 
-async fn recall(bench: &Bench, prompt: &str, source: bool) -> String {
+async fn recall(bench: &Bench, prompt: &str, source: Option<bool>) -> String {
     let mut req = RecallIn::new(prompt);
-    req.overrides.include_source = Some(source);
+    req.overrides.include_source = source;
     bench
         .svc
         .recall(&bench.access_context(), &req)
@@ -59,10 +59,10 @@ async fn every_observed_turn_is_kept_and_recalled_with_its_neighbours_on_request
     say(&bench, "s1", "Raj: key AKIAIOSFODNN7EXAMPLE leaked", at).await;
     say(&bench, "s1", "Dana: lunch at noon?", at).await;
 
-    let off = recall(&bench, "zeppelin hangar", false).await;
+    let off = recall(&bench, "zeppelin hangar", Some(false)).await;
     assert!(!off.contains("Source turns"));
 
-    let on = recall(&bench, "zeppelin hangar", true).await;
+    let on = recall(&bench, "zeppelin hangar", None).await;
     let pos = |needle: &str| {
         on.find(needle)
             .unwrap_or_else(|| panic!("{needle:?} is not in {on:?}"))
@@ -79,7 +79,7 @@ async fn every_observed_turn_is_kept_and_recalled_with_its_neighbours_on_request
     drop(bench);
     let again = open(dir.path()).await;
     say(&again, "s1", "Raj: the zeppelin hangar moved to ten", at).await;
-    let on = recall(&again, "zeppelin hangar", true).await;
+    let on = recall(&again, "zeppelin hangar", Some(true)).await;
     assert!(on.contains("- Raj: yes the zeppelin hangar opens at nine"));
     assert!(on.contains("- Raj: the zeppelin hangar moved to ten"));
 }
