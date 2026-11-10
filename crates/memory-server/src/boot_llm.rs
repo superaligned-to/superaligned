@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex, RwLock};
 
 use memory_service::admin::eff::Eff;
+use memory_service::agent::Session;
 use memory_service::config::{Config, LlmProvider};
 use memory_service::decide::select::{DecisionConfig, DecisionProvider, select_decision_model};
 use memory_service::decide::{
@@ -8,7 +9,7 @@ use memory_service::decide::{
 };
 use memory_service::llm::select::select_transport;
 use memory_service::llm::{
-    CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
+    CompletionResult, LlmClient, LlmError, LlmOptions, SessionRequest, Transport, TransportFuture,
     TransportRequest, create_llm_client,
 };
 use memory_service::settings::{StoreEntries, read_store_async, resolve};
@@ -62,6 +63,16 @@ impl Transport for Routed {
         Box::pin(async move {
             let t = self.current().await?;
             t.complete(request).await
+        })
+    }
+
+    fn session<'a>(
+        &'a self,
+        request: SessionRequest,
+    ) -> TransportFuture<'a, Result<Box<dyn Session>, LlmError>> {
+        Box::pin(async move {
+            let t = self.current().await?;
+            t.session(request).await
         })
     }
 }
@@ -250,6 +261,42 @@ mod tests {
             "{r:?}"
         );
         assert_eq!(m.caps(), DecisionProvider::None.caps());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_routed_transport_opens_tool_sessions_on_the_selected_provider() {
+        memory_service::tls::install_crypto_provider();
+        let dir = std::env::temp_dir().join(format!(
+            "nm-routed-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let raw = format!(
+            r#"{{"data_dir":"{}","embedding_driver":"none","llm_provider":"openai","llm_base_url":"http://127.0.0.1:9","llm_api_key":"k"}}"#,
+            dir.display()
+        );
+        let v = JsonValue::from_json_str(&raw).unwrap_or_else(|e| panic!("{e}"));
+        let cfg =
+            parse_config(&v, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
+        let routed = Routed {
+            cfg,
+            held: Mutex::new(None),
+        };
+        let r = routed
+            .session(SessionRequest {
+                spec: memory_service::agent::SessionSpec {
+                    system: "s".to_owned(),
+                    tools: Vec::new(),
+                },
+                model: "m".to_owned(),
+                timeout_ms: 1000,
+            })
+            .await;
+        assert!(r.is_ok(), "{:?}", r.err().map(|e| e.to_string()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
