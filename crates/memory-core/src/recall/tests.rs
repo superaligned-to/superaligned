@@ -1031,3 +1031,50 @@ fn the_search_width_follows_the_cap_or_else_the_budget() {
     assert_eq!(cap_of(0), None);
     assert_eq!(cap_of(8), Some(8));
 }
+
+#[test]
+fn a_memory_from_the_callers_workspace_wins_a_tie_and_others_still_recall() {
+    let files = vec![
+        mem(
+            "mem-elsewhere",
+            "The staging port is 8080.",
+            "team",
+            &[("workspace", JsonValue::String("varco".into()))],
+        ),
+        mem(
+            "mem-here",
+            "The staging port is 8080.",
+            "team",
+            &[("workspace", JsonValue::String("plasma".into()))],
+        ),
+    ];
+    let source = source_of(&files);
+    let ids = |workspace: Option<&str>| -> Result<Vec<String>, RecallError> {
+        let mut req = request("team");
+        req.workspace = workspace.map(str::to_owned);
+        Ok(run(&source, &req)?
+            .included_memories
+            .iter()
+            .map(|m| m.id.clone())
+            .collect())
+    };
+
+    assert_eq!(
+        ids(Some("plasma"))
+            .ok()
+            .and_then(|v| v.first().cloned())
+            .as_deref(),
+        Some("mem-here")
+    );
+    assert_eq!(
+        ids(Some("varco"))
+            .ok()
+            .and_then(|v| v.first().cloned())
+            .as_deref(),
+        Some("mem-elsewhere")
+    );
+    assert!(
+        ids(Some("other")).is_ok_and(|v| v.len() == 2),
+        "a boost, never a filter"
+    );
+}

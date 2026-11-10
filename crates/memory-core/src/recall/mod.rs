@@ -128,6 +128,9 @@ pub struct RecallRequest {
     /// has already leaked cannot be tightened; one that is closed can be
     /// opened.
     pub include_derived: bool,
+    /// The repository or directory the caller works in; a memory captured
+    /// there ranks above an equal one from elsewhere.
+    pub workspace: Option<String>,
 }
 
 impl RecallRequest {
@@ -145,6 +148,7 @@ impl RecallRequest {
             bind: false,
             count_access: None,
             include_derived: false,
+            workspace: None,
         }
     }
 
@@ -591,6 +595,22 @@ pub fn boost(file: &MemoryFile, base: f64, now_ms: f64) -> f64 {
     base * (1.0 + 0.5 * importance + 0.3 * recency)
 }
 
+/// A boost, not a filter: work in one repository still recalls what was
+/// learned in another, but a memory from this one wins a near tie.
+const SAME_WORKSPACE: f64 = 1.3;
+
+fn here(file: &MemoryFile, workspace: Option<&str>) -> f64 {
+    match (
+        workspace,
+        file.frontmatter
+            .get("workspace")
+            .and_then(JsonValue::as_str),
+    ) {
+        (Some(want), Some(got)) if want == got => SAME_WORKSPACE,
+        _ => 1.0,
+    }
+}
+
 /// Maximal marginal relevance over token overlap; no embeddings needed here.
 ///
 /// The comparator is `value > bestValue` — a strict improvement wins, so equal
@@ -768,7 +788,7 @@ pub fn assembly_kept(
         .filter_map(|hit| {
             let file = by_id.get(&hit.id)?;
             Some(Ranked {
-                score: boost(file, hit.score, as_of_ms),
+                score: boost(file, hit.score, as_of_ms) * here(file, request.workspace.as_deref()),
                 file: file.clone(),
             })
         })

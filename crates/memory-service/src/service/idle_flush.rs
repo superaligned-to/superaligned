@@ -270,6 +270,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 capabilities: Capabilities::default(),
             };
             let req = ObserveRequest {
+                workspace: None,
                 session_key: sk,
                 role: Role::User,
                 content: String::new(),

@@ -327,6 +327,7 @@ fn discovery_advertises_the_endpoint_its_events_and_input_submitted_as_a_request
                 doc.events,
                 [
                     "input.submitted",
+                    "model.finished",
                     "session.ended",
                     "session.started",
                     "tool.finished",

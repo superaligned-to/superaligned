@@ -430,6 +430,7 @@ async fn service_with(
 
 fn idle_turn(content: &str, role: Role, flush: bool) -> memory_service::service::ObserveRequest {
     memory_service::service::ObserveRequest {
+        workspace: None,
         session_key: "s1".to_owned(),
         role,
         content: content.to_owned(),

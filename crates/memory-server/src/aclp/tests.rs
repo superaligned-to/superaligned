@@ -138,3 +138,52 @@ fn the_published_fixture_is_the_compiled_schema() {
 
     assert_eq!(&fixture, schema.schema());
 }
+
+fn finished(text: &str, calls: bool) -> ModelFinishedParams {
+    serde_json::from_value(serde_json::json!({
+        "sessionId": "s",
+        "outcome": {
+            "status": "succeeded",
+            "output": {
+                "content": [{ "type": "text", "text": text }],
+                "calls": if calls {
+                    serde_json::json!([{ "name": "read", "arguments": {} }])
+                } else {
+                    serde_json::Value::Null
+                }
+            }
+        }
+    }))
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn a_reply_is_captured_only_from_a_step_that_called_no_tools() {
+    let job = reply_job(&finished("The policy fails open.", false));
+
+    assert_eq!(
+        job.map(|j| (j.role, j.content, j.event)),
+        Some((
+            "assistant",
+            "The policy fails open.".to_owned(),
+            "message.received"
+        ))
+    );
+    assert!(reply_job(&finished("Let me look.", true)).is_none());
+    assert!(reply_job(&finished("   ", false)).is_none());
+}
+
+#[test]
+fn a_session_remembers_its_workspace_name_until_it_ends() {
+    let sessions = Sessions::default();
+
+    assert_eq!(sessions.workspace("s"), None);
+
+    sessions.set_workspace("s", Workspace::from_ref("file:///w/plasma", None));
+
+    assert_eq!(sessions.workspace("s").as_deref(), Some("plasma"));
+
+    sessions.end("s");
+
+    assert_eq!(sessions.workspace("s"), None);
+}

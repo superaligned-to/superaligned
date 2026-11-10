@@ -52,6 +52,9 @@ pub struct ObserveRequest {
     pub flush: bool,
     pub agent: Option<AgentIdentity>,
     pub observed_at: Option<String>,
+    /// The repository or directory the session works in; memories drawn
+    /// from the turn carry it.
+    pub workspace: Option<String>,
 }
 
 struct Pending {
@@ -370,6 +373,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     now: &now,
                 },
                 &PersistRequest {
+                    workspace: req.workspace.clone(),
                     facts: crate::extraction::anchor_dates(output.facts.clone(), &turns),
                     namespace: namespace.clone(),
                     namespaces: namespaces.clone(),
@@ -591,6 +595,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         now,
                     },
                     &PersistRequest {
+                        workspace: None,
                         facts: vec![ExtractedFact {
                             content: fact.content.clone(),
                             category,

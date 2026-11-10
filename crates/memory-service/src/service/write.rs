@@ -119,6 +119,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 now: &now,
             },
             &PersistRequest {
+                workspace: None,
                 facts: vec![ExtractedFact {
                     content: req.content.clone(),
                     category: req.category.clone(),

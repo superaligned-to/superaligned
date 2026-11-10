@@ -201,6 +201,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             return Ok(obj(vec![("extracted", n(0.0))]));
         }
         let r = ObserveRequest {
+            workspace: req.workspace.clone(),
             session_key: req.session_key.clone(),
             role: match req.role {
                 Role::User => memory_service::buffer::Role::User,
@@ -266,6 +267,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             .to_json());
         }
         let r = RecallIn {
+            workspace: req.workspace.clone(),
             prompt: Some(s(&req.prompt)),
             session_key: req.session_key.clone(),
             semantic_budget_ms: req.semantic_budget_ms.clone(),

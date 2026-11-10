@@ -4,8 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aclp::events::{
-    ContentBlock, InputSubmittedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
-    ToolFinishedParams, WorkspaceChange, WorkspaceChangedParams,
+    ContentBlock, InputSubmittedParams, ModelCompletion, ModelFinishedParams, SessionEndedParams,
+    SessionStartedParams, ToolCompletion, ToolFinishedParams, WorkspaceChange,
+    WorkspaceChangedParams,
 };
 use aclp::{CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
 use memory_core::access::{AccessContext, Capabilities};
@@ -88,6 +89,8 @@ pub struct Job {
     content: String,
     event: &'static str,
     flush: bool,
+    /// The session's repository or directory when the job was queued.
+    workspace: Option<String>,
 }
 
 struct Ctx {
@@ -178,6 +181,47 @@ pub fn tool_job(params: &ToolFinishedParams) -> Option<Job> {
         content: summary(name, params.call.arguments.as_ref(), status),
         event: "tool.completed",
         flush: false,
+        workspace: None,
+    })
+}
+
+/// The capture of a model's reply: the text of a step that called no tools,
+/// which is what the agent said to the user rather than how it got there.
+#[must_use]
+pub fn reply_job(params: &ModelFinishedParams) -> Option<Job> {
+    let ModelCompletion::Succeeded { output: Some(out) } = &params.outcome else {
+        return None;
+    };
+
+    if out.calls.as_ref().is_some_and(|c| !c.is_empty()) {
+        return None;
+    }
+
+    let text = out
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let text = text.trim();
+
+    if text.is_empty() {
+        return None;
+    }
+
+    // Observe-policy names predate assistant capture; a reply is a message of
+    // the conversation like the prompt, so it shares the prompt's switch.
+    Some(Job {
+        session: params.session_id.clone(),
+        role: "assistant",
+        content: text.to_owned(),
+        event: "message.received",
+        flush: false,
+        workspace: None,
     })
 }
 
@@ -276,16 +320,25 @@ impl Ctx {
         JsonValue::from_json_str(body).map_err(|e| format!("{name}: {e}"))
     }
 
-    async fn recall(&self, session: &str, prompt: &str) -> Result<Vec<ContextItem>, String> {
-        let args = object(vec![
+    async fn recall(
+        &self,
+        session: &str,
+        prompt: &str,
+        workspace: Option<&str>,
+    ) -> Result<Vec<ContextItem>, String> {
+        let mut args = vec![
             ("prompt", text(prompt)),
             ("limit", JsonValue::Number(MAX_ITEMS as f64)),
             ("sessionKey", text(session)),
             ("harnessEvent", text(RECALL_EVENT)),
             ("withMemories", JsonValue::Bool(true)),
-        ]);
+        ];
 
-        let recalled = self.tool("recall_run", args).await?;
+        if let Some(w) = workspace {
+            args.push(("workspace", text(w)));
+        }
+
+        let recalled = self.tool("recall_run", object(args)).await?;
 
         Ok(build_items(memories(&recalled), MAX_ITEMS, MAX_BYTES))
     }
@@ -302,6 +355,10 @@ impl Ctx {
             args.push(("flush", JsonValue::Bool(true)));
         }
 
+        if let Some(w) = job.workspace {
+            args.push(("workspace", JsonValue::String(w)));
+        }
+
         if let Err(err) = self.tool("turn_observe", object(args)).await {
             log::warn(&format!("aclp: turn_observe: {err}"), &[]);
         }
@@ -309,7 +366,11 @@ impl Ctx {
 }
 
 impl Hooks {
-    fn enqueue(&self, job: Job) {
+    fn enqueue(&self, mut job: Job) {
+        if job.workspace.is_none() {
+            job.workspace = self.sessions.workspace(&job.session);
+        }
+
         if self.jobs.try_send(job).is_err() {
             log::warn("aclp: capture queue full; dropped", &[]);
         }
@@ -326,6 +387,7 @@ impl Hooks {
             content: prompt.to_owned(),
             event: "message.received",
             flush: false,
+            workspace: None,
         });
     }
 }
@@ -339,6 +401,8 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
 
     let moved = Arc::clone(hooks);
 
+    let reply = Arc::clone(hooks);
+
     Callbacks::new()
         .request(schema, move |params: InputSubmittedParams| {
             let hooks = Arc::clone(&input);
@@ -346,20 +410,29 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
             async move {
                 let prompt = prompt(&params);
 
+                let workspace = params
+                    .structured_content
+                    .as_ref()
+                    .and_then(Workspace::from_structured);
+
+                if workspace.is_some() {
+                    hooks.sessions.set_workspace(&params.session_id, workspace);
+                }
+
                 hooks.capture_prompt(&params, &prompt);
 
                 if memory_core::recall::gated(&prompt) {
                     return Ok(ContextReply::default());
                 }
 
-                let workspace = params
-                    .structured_content
-                    .as_ref()
-                    .and_then(Workspace::from_structured);
+                let query = hooks.sessions.query(&params.session_id, &prompt, None);
 
-                let query = hooks.sessions.query(&params.session_id, &prompt, workspace);
+                let here = hooks.sessions.workspace(&params.session_id);
 
-                let context = hooks.ctx.recall(&params.session_id, &query).await?;
+                let context = hooks
+                    .ctx
+                    .recall(&params.session_id, &query, here.as_deref())
+                    .await?;
 
                 Ok::<_, String>(ContextReply { context })
             }
@@ -367,6 +440,13 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
         .notification(move |params: ToolFinishedParams| {
             if let Some(job) = tool_job(&params) {
                 tool.enqueue(job);
+            }
+
+            async { Ok::<_, Infallible>(()) }
+        })
+        .notification(move |params: ModelFinishedParams| {
+            if let Some(job) = reply_job(&params) {
+                reply.enqueue(job);
             }
 
             async { Ok::<_, Infallible>(()) }
@@ -387,6 +467,8 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
             async { Ok::<_, Infallible>(()) }
         })
         .notification(move |params: SessionEndedParams| {
+            let workspace = end.sessions.workspace(&params.session_id);
+
             end.sessions.end(&params.session_id);
 
             end.enqueue(Job {
@@ -395,6 +477,7 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
                 content: String::new(),
                 event: "session.ended",
                 flush: true,
+                workspace,
             });
 
             async { Ok::<_, Infallible>(()) }

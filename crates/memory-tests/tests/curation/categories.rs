@@ -93,6 +93,7 @@ async fn persist_one<S: StorageLike>(
             now: &now,
         },
         &PersistRequest {
+            workspace: None,
             facts: vec![fact(content, category)],
             namespace: "main".to_owned(),
             namespaces: vec!["main".to_owned()],
@@ -220,6 +221,7 @@ async fn relations_and_links_of_a_fact_are_stored_with_the_note() {
             now: &now,
         },
         &PersistRequest {
+            workspace: None,
             facts: vec![f],
             namespace: "main".to_owned(),
             namespaces: vec!["main".to_owned()],

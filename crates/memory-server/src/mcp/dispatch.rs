@@ -452,6 +452,7 @@ async fn run_tool<B: McpBackend>(
                         flush: a.b("flush"),
                         harness_event: harness_event(a)?,
                         observed_at: a.s("observedAt"),
+                        workspace: a.s("workspace"),
                     },
                 )
                 .await
@@ -485,6 +486,7 @@ async fn run_tool<B: McpBackend>(
                         limit: a.n("limit"),
                         harness_event: harness_event(a)?,
                         with_memories: a.b("withMemories") == Some(true),
+                        workspace: a.s("workspace"),
                     },
                 )
                 .await

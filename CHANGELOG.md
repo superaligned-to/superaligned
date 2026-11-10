@@ -15,6 +15,13 @@ The OSS repository is currently private.
   `structuredContent`; the recall query gains the session's repository and
   branch, and a follow-up with fewer than two meaningful words ("keep going")
   recalls with the session's last meaningful prompt.
+- Workspace provenance. `turn_observe` and `recall_run` take an optional
+  `workspace`; memories drawn from a turn record it in frontmatter, and recall
+  ranks a memory from the caller's workspace 1.3 times higher (a boost, never a
+  filter). The ACLP endpoint fills it from the session.
+- Assistant replies over ACLP. The endpoint accepts `model.finished` and
+  captures the text of a model step that called no tools as the assistant's
+  turn, under the `message.received` observe switch.
 
 ### Removed
 

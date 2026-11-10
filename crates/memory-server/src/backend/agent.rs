@@ -55,6 +55,7 @@ fn need_text(body: &JsonValue, k: &str) -> Result<String, Fail> {
 
 pub(super) fn recall_in(body: &JsonValue) -> RecallIn {
     RecallIn {
+        workspace: None,
         prompt: braw(body, "prompt"),
         session_key: braw(body, "sessionKey"),
         semantic_budget_ms: braw(body, "semanticBudgetMs"),
@@ -181,6 +182,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .and_then(|r| Role::parse(r.as_str()))
                     .ok_or_else(|| Fail::new(400, "role must be user or assistant"))?;
                 let req = ObserveRequest {
+                    workspace: None,
                     session_key: need_text(body, "sessionKey")?,
                     role,
                     content: need_text(body, "content")?,

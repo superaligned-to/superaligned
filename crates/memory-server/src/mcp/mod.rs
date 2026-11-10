@@ -119,6 +119,7 @@ pub struct ObserveReq {
     pub flush: Option<bool>,
     pub harness_event: Option<String>,
     pub observed_at: Option<String>,
+    pub workspace: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WriteReq {
@@ -139,6 +140,7 @@ pub struct RecallReq {
     pub limit: Option<f64>,
     pub harness_event: Option<String>,
     pub with_memories: bool,
+    pub workspace: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

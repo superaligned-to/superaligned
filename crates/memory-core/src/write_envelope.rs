@@ -45,6 +45,8 @@ pub struct MemoryWriteInput {
     pub chunk_hash: Option<String>,
     pub thread_id: Option<String>,
     pub agent: Option<String>,
+    /// The repository or directory the source session worked in.
+    pub workspace: Option<String>,
     pub structured_attributes: Option<Vec<(String, String)>>,
     pub importance: Option<ImportanceScore>,
     pub sources: Option<Vec<ProvenanceSource>>,
@@ -346,6 +348,9 @@ pub fn compose_memory_envelope_in(
     if let Some(agent) = &input.agent {
         frontmatter.set("agent", agent.clone());
     }
+    if let Some(workspace) = &input.workspace {
+        frontmatter.set("workspace", workspace.clone());
+    }
     if let Some(attributes) = &input.structured_attributes {
         frontmatter.set(
             "structuredAttributes",
@@ -461,6 +466,28 @@ mod tests {
             message.starts_with("category must be one of: fact, decision"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_write_records_the_workspace_it_came_from() {
+        let mut here = input("a durable fact");
+        here.workspace = Some("plasma".to_owned());
+        let sealed = compose_memory_envelope(&here, &context(), ComposeOptions::default())
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            sealed
+                .frontmatter
+                .get("workspace")
+                .and_then(JsonValue::as_str),
+            Some("plasma")
+        );
+        let plain = compose_memory_envelope(
+            &input("a durable fact"),
+            &context(),
+            ComposeOptions::default(),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert!(plain.frontmatter.get("workspace").is_none());
     }
 
     #[test]

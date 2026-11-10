@@ -182,6 +182,7 @@ impl Bench {
             bind: false,
             count_access: None,
             include_derived: false,
+            workspace: None,
         };
         let snap = snapshot(&*self.storage, &self.read_namespaces)
             .await

@@ -98,6 +98,17 @@ impl Sessions {
         self.with(id, |s| s.workspace = workspace);
     }
 
+    /// The name of the repository or directory `id` works in, if known.
+    pub fn workspace(&self, id: &str) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)?
+            .workspace
+            .as_ref()
+            .map(|w| w.name.clone())
+    }
+
     pub fn end(&self, id: &str) {
         self.0
             .lock()

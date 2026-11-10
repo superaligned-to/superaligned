@@ -298,6 +298,7 @@ async fn the_recorded_persist_cases_replay() {
                 now: &now,
             },
             &PersistRequest {
+                workspace: None,
                 facts,
                 namespace: "main".to_owned(),
                 namespaces: case

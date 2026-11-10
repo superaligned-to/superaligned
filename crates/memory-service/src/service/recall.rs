@@ -71,6 +71,8 @@ pub struct RecallIn {
     pub surface: Option<Surface>,
     /// Return each packed memory's id and content with the result.
     pub with_memories: bool,
+    /// The caller's repository or directory; its memories rank first on a tie.
+    pub workspace: Option<String>,
 }
 
 impl RecallIn {
@@ -85,6 +87,7 @@ impl RecallIn {
             as_of: None,
             surface: None,
             with_memories: false,
+            workspace: None,
         }
     }
 }
@@ -274,6 +277,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             bind: req.overrides.bind,
             count_access: None,
             include_derived: req.overrides.include_derived,
+            workspace: req.workspace.clone(),
         };
         laps.lap("context");
         let width = seed_width(limit, settings.budget_tokens as i64);

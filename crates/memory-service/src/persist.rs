@@ -108,6 +108,8 @@ pub struct PersistRequest {
     pub chunk_hash: Option<String>,
     /// When the batch's turns were said; the persist instant otherwise.
     pub observed_at: Option<String>,
+    /// Where the batch's session worked; set on each memory it writes.
+    pub workspace: Option<String>,
 }
 
 /// The dependencies the write path runs with. `S` is the concrete store: the
@@ -318,6 +320,7 @@ pub async fn persist_facts<S: StorageLike>(
                 namespace: request.namespace.clone(),
                 importance: Some(importance.clone()),
                 agent: request.agent.clone(),
+                workspace: request.workspace.clone(),
                 links: if links.is_empty() { None } else { Some(links) },
                 confidence: fact.confidence,
                 subject: fact.subject.clone(),

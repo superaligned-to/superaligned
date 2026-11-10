@@ -129,6 +129,7 @@ pub async fn persist_via_facts<S: StorageLike>(
     chunk: &Chunk,
 ) -> Result<ChunkPersisted, String> {
     let req = PersistRequest {
+        workspace: None,
         facts: facts.to_vec(),
         namespace: namespace.to_owned(),
         namespaces: namespaces.to_vec(),

@@ -121,6 +121,7 @@ async fn put<S: StorageLike>(storage: &S, ns: &str, content: &str) -> MemoryFile
             now: &now,
         },
         &PersistRequest {
+            workspace: None,
             facts: vec![fact(content)],
             namespace: ns.to_owned(),
             namespaces: vec![ns.to_owned()],
@@ -177,6 +178,7 @@ async fn correct<S: StorageLike>(
                     now,
                 },
                 &PersistRequest {
+                    workspace: None,
                     facts: vec![ExtractedFact {
                         category: f.category,
                         entity_ref: f.entity_ref,

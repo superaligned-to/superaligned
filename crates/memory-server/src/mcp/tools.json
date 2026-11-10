@@ -35,6 +35,10 @@
           "type": "string",
           "enum": ["context.resolve", "message.received", "tool.completed", "session.ended"],
           "description": "the harness lifecycle event behind this call; a no-op when the agent's observeEvents leave it out"
+        },
+        "workspace": {
+          "type": "string",
+          "description": "the repository or directory the session works in; memories drawn from the turn carry it"
         }
       }
     }
@@ -214,6 +218,10 @@
           "type": "string",
           "enum": ["context.resolve", "message.received", "tool.completed", "session.ended"],
           "description": "the harness lifecycle event behind this call; a no-op when the agent's observeEvents leave it out"
+        },
+        "workspace": {
+          "type": "string",
+          "description": "the caller's repository or directory; memories captured there rank first on a near tie"
         },
         "withMemories": {
           "type": "boolean",
