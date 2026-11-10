@@ -1038,9 +1038,12 @@ mod tests {
         let body = ": keepalive\n".repeat(MAX_BODY_BYTES / 12 + 1024);
         let (url, _) = serve(vec![ok(body)]).await;
         let t = transport(&url, Counting::new());
+        let mut r = req(vec![user_message("hi")]);
+
+        r.timeout_ms = 120_000;
 
         let msg = t
-            .complete(req(vec![user_message("hi")]))
+            .complete(r)
             .await
             .err()
             .map(|e| e.message)
