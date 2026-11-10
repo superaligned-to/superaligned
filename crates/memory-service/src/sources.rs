@@ -14,6 +14,7 @@ use crate::sanitize::{NeverStoreRule, screen_content};
 use crate::vector_store::vector_store_for;
 
 pub const FILE: &str = "source-turns.jsonl";
+pub const MAX_TURN_CHARS: usize = 8000;
 
 #[must_use]
 pub fn path_for(data_dir: &Path, namespace: &str) -> PathBuf {
@@ -33,7 +34,8 @@ pub fn turn_id(observation_id: &str) -> String {
 #[must_use]
 pub fn clean(text: &str, never_store: &[NeverStoreRule]) -> Option<String> {
     let text = text.trim();
-    (!text.is_empty() && screen_content(text, never_store).store).then(|| scrub_text(text))
+    (!text.is_empty() && screen_content(text, never_store).store)
+        .then(|| scrub_text(&text.chars().take(MAX_TURN_CHARS).collect::<String>()))
 }
 
 pub async fn read(data_dir: &Path, namespace: &str) -> Result<Vec<SourceTurn>, StoreError> {
@@ -160,6 +162,11 @@ mod tests {
         assert_eq!(clean(" hello ", &rules).as_deref(), Some("hello"));
         assert!(clean("the secret plan is", &rules).is_none());
         assert!(clean("   ", &rules).is_none());
+        let long = "a ".repeat(MAX_TURN_CHARS);
+        assert_eq!(
+            clean(&long, &rules).map(|t| t.chars().count()),
+            Some(MAX_TURN_CHARS)
+        );
     }
 
     #[tokio::test]
