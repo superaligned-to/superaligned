@@ -15,6 +15,13 @@ The OSS repository is currently private.
 
 ### Added
 
+- The OpenClaw plugin registers a memory provider runtime for the memory slot:
+  Gateway `memory.search`, `memory.get` and `memory.status` read the daemon's
+  loopback REST API (`apiUrl`, by default the port below `aclpUrl`) with
+  conservative owner-private authorization, and `before_compaction` flushes the
+  session's buffered turns with `session.ended`. The host's `providerRuntime`
+  is not in an OpenClaw release yet (on `main` after 2026.11.3), and older
+  hosts ignore it.
 - `memory install <harness>` installs hooks the ACLP way for every harness
   except OpenClaw. It removes memory's earlier native hooks, loader
   plugins and the earlier stdio `memory` entry in `~/.config/aclp/servers.json`

@@ -1,6 +1,6 @@
 # memory OpenClaw plugin
 
-An OpenClaw memory-slot plugin that reaches the memory daemon's local ACLP endpoint over HTTP. It never spawns memory and never calls the memory HTTP API.
+An OpenClaw memory-slot plugin that reaches the memory daemon's local ACLP endpoint over HTTP. It never spawns memory. Hooks go over ACLP; the memory provider runtime reads the daemon's loopback REST API (`GET /v1/memories`, `GET /v1/memories/{id}`, `GET /v1/health`) and never writes through it.
 
 `pnpm --filter @superaligned-to/memory-openclaw build` bundles `src/index.ts` with `@superaligned/aclp` into one dependency-free file, `crates/memory-cli/assets/openclaw/index.mjs`. The Rust installer embeds that file. `test/bundle.test.ts` fails when the committed file is not a fresh build.
 
@@ -11,11 +11,30 @@ An OpenClaw memory-slot plugin that reaches the memory daemon's local ACLP endpo
 | `registerService` stop | flushes queued notifications, waiting up to 2 s                                                                             |
 | `before_prompt_build`  | one `input.submitted` request with `currentUserMessage ?? prompt`; returns `{prependContext}` wrapped in `<memory-context>` |
 | `agent_end` (success)  | `input.submitted` notification with the last user message, unless the recall already carried it                             |
-| `session_end`          | `session.ended`, except reason `compaction`, which sends nothing                                                            |
+| `before_compaction`    | `session.ended` notification, which makes the daemon extract the session's buffered turns before the context shrinks        |
+| `session_end`          | `session.ended`, except reason `compaction`, which sends nothing (`before_compaction` already flushed)                      |
 
-The ACLP session id is OpenClaw's `sessionId`, falling back to `sessionKey`. The daemon binds the namespace. Incognito sessions are skipped. Phase 2 (`providerRuntime` search, Active Memory) is deferred (O15).
+The ACLP session id is OpenClaw's `sessionId`, falling back to `sessionKey`. The daemon binds the namespace. Incognito sessions are skipped.
 
-Config (`plugins.entries.memory.config`): `aclpUrl` (default `http://127.0.0.1:8788/aclp`) and `timeoutMs` (1 to 9000, default 8000), which keeps a recall under the 15 s hook budget.
+## Memory provider runtime
+
+`registerMemoryCapability({ providerRuntime })` gives OpenClaw's Gateway `memory.search` (v2), `memory.get` and `memory.status` a record-based provider (`src/memory.ts`):
+
+| Member         | Behavior                                                                                                                                                                                                                                                 |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capabilities` | sources `["memory"]`, no pagination, no candidates, no project filter. Automatic trigger recall stays with the `before_prompt_build` hook, so nothing is injected twice                                                                                  |
+| `search`       | `GET /v1/memories?q=&limit=` (1 to 50, default 5). Hits carry a provider-scoped reference `{providerId: "memory", id}`, the memory text as `excerpt` and a `memory:<id>` citation. memory ranks without scores, so `minScore` is reported as not applied |
+| `get`          | `GET /v1/memories/{id}`, line-windowed with `from` and `lines`. Other providers' references, revisioned references and ids that are not `mem-<hex>` are `not_found`                                                                                      |
+| `health`       | `GET /v1/health`: `ready`, or `unavailable` with no host details                                                                                                                                                                                         |
+
+Authorization is conservative. An operator reads. A session reads only under an owner-private audience for the same agent. A host authority or a conversation audience gets no hits and a warning from `search`, and an error from `get`. Every call re-checks `assertCurrent()` and the abort signal, and is bounded by `timeoutMs`.
+
+The REST endpoint is `apiUrl`. It defaults to the loopback host one port below `aclpUrl` (8788 gives 8787), which is how the daemon pairs its two ports. A remote `aclpUrl` has no default: set `apiUrl`, which sends no credentials. Without one, `health` reports `unavailable` and `search` fails with an error the host shows.
+
+The host's `providerRuntime` is on OpenClaw `main` but not in a release as of `2026.11.3`, and older hosts ignore the field, so `openclaw.compat.pluginApi` is unchanged. The pre-compaction flush uses the `before_compaction` hook and not `providerFlushPlanResolver`. The resolver's tools arm needs plugin-owned persistence tools and a model turn, and the daemon already extracts from the buffered turns.
+
+
+Config (`plugins.entries.memory.config`): `aclpUrl` (default `http://127.0.0.1:8788/aclp`), `apiUrl` (derived from `aclpUrl`, see above) and `timeoutMs` (1 to 9000, default 8000), which keeps a recall under the 15 s hook budget.
 
 ## Pins
 

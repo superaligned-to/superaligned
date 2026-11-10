@@ -1,7 +1,9 @@
 import { type Client, createClient, defineResult } from "@superaligned/aclp";
+import { apiUrlFor, createRuntime, type ProviderRuntime } from "./memory.ts";
 
 export interface Cfg {
   readonly aclpUrl: string;
+  readonly apiUrl: string | undefined;
   readonly timeoutMs: number;
 }
 
@@ -21,6 +23,10 @@ export interface AgentEndEvent {
   readonly success: boolean;
 }
 
+export interface CompactionEvent {
+  readonly messageCount: number;
+}
+
 export interface SessionEndEvent {
   readonly sessionId: string;
   readonly reason?: string;
@@ -34,7 +40,7 @@ export interface Logger {
 export interface PluginApi {
   readonly pluginConfig?: Record<string, unknown>;
   readonly logger: Logger;
-  registerMemoryCapability(cap: Record<string, never>): void;
+  registerMemoryCapability(cap: { readonly providerRuntime: ProviderRuntime }): void;
   registerService(svc: {
     readonly id: string;
     readonly start: () => Promise<void>;
@@ -45,6 +51,7 @@ export interface PluginApi {
     fn: (event: PromptEvent, ctx: HookCtx) => Promise<{ prependContext: string } | undefined>,
   ): void;
   on(name: "agent_end", fn: (event: AgentEndEvent, ctx: HookCtx) => Promise<void>): void;
+  on(name: "before_compaction", fn: (event: CompactionEvent, ctx: HookCtx) => Promise<void>): void;
   on(name: "session_end", fn: (event: SessionEndEvent, ctx: HookCtx) => Promise<void>): void;
 }
 
@@ -90,8 +97,10 @@ function int(val: unknown, fallback: number, max: number): number {
 
 export function config(raw: Record<string, unknown> | undefined): Cfg {
   const v = raw ?? {};
+  const aclpUrl = str(v.aclpUrl) ?? DEFAULT_URL;
   return {
-    aclpUrl: str(v.aclpUrl) ?? DEFAULT_URL,
+    aclpUrl,
+    apiUrl: str(v.apiUrl) ?? apiUrlFor(aclpUrl),
     timeoutMs: int(v.timeoutMs, 8000, MAX_TIMEOUT_MS),
   };
 }
@@ -155,7 +164,9 @@ export function register(api: PluginApi): void {
     }
   };
 
-  api.registerMemoryCapability({});
+  api.registerMemoryCapability({
+    providerRuntime: createRuntime({ apiUrl: cfg.apiUrl, timeoutMs: cfg.timeoutMs, warn: (m) => log.warn(m) }),
+  });
 
   api.registerService({
     id: "memory",
@@ -201,6 +212,13 @@ export function register(api: PluginApi): void {
     recalled.delete(id);
     if (seen) return;
     notify((c) => c.notify("input.submitted", text(id, last)), "capture");
+  });
+
+  api.on("before_compaction", async (_event, ctx) => {
+    if (incognito(ctx.sessionKey)) return;
+    const id = str(ctx.sessionId) ?? str(ctx.sessionKey);
+    if (!id) return;
+    notify((c) => c.notify("session.ended", { sessionId: id }), "compaction flush");
   });
 
   api.on("session_end", async (event, ctx) => {
