@@ -1060,7 +1060,7 @@ mod tests {
         assert_eq!(READ_ONLY_KEYS.len(), 35);
         assert_eq!(SECRET_KEYS.len(), 6);
         assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
-        assert_eq!(editable_keys().len(), 41);
-        assert_eq!(config_keys().len(), 69);
+        assert_eq!(editable_keys().len(), 42);
+        assert_eq!(config_keys().len(), 70);
     }
 }
