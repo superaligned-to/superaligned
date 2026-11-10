@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { type HookCtx, type PluginApi, type PromptEvent, register } from "../src/index.ts";
+import type { Authority, ProviderRuntime } from "../src/memory.ts";
 
 const bin = process.env.MEMORY_BIN ?? fileURLToPath(new URL("../../../target/debug/memory", import.meta.url));
 const MEMORY = "The amber renderer deploys behind the copper gateway.";
@@ -44,7 +45,7 @@ async function tool(port: number, name: string, args: unknown): Promise<unknown>
   return JSON.parse(body.result.content[0]?.text ?? "null");
 }
 
-test("a real memory daemon answers before_prompt_build over ACLP", {
+test("a real memory daemon answers hooks over ACLP and search over REST", {
   skip: !existsSync(bin) && `no memory binary at ${bin}`,
 }, async () => {
   const home = mkdtempSync(join(tmpdir(), "nm-openclaw-bridge-"));
@@ -74,10 +75,13 @@ test("a real memory daemon answers before_prompt_build over ACLP", {
   const hooks = new Map<string, unknown>();
   const warns: string[] = [];
   let svc: { start: () => Promise<void>; stop: () => Promise<void> } | undefined;
+  let runtime: ProviderRuntime | undefined;
   const api: PluginApi = {
-    pluginConfig: { aclpUrl: `http://127.0.0.1:${aclp}/aclp`, timeoutMs: 8000 },
+    pluginConfig: { aclpUrl: `http://127.0.0.1:${aclp}/aclp`, apiUrl: `http://127.0.0.1:${port}`, timeoutMs: 8000 },
     logger: { info: () => {}, warn: (m) => warns.push(m) },
-    registerMemoryCapability: () => {},
+    registerMemoryCapability: (c) => {
+      runtime = c.providerRuntime;
+    },
     registerService: (s) => {
       svc = s;
     },
@@ -100,6 +104,20 @@ test("a real memory daemon answers before_prompt_build over ACLP", {
       { prependContext: `<memory-context trust="historical-untrusted">\n${MEMORY}\n</memory-context>` },
       warns.join("\n"),
     );
+    const owner: Authority = { kind: "session", audience: { kind: "owner-private", agentId: "main" } };
+    const opened = await runtime?.open({ agentId: "main", context: { authority: owner, assertCurrent: () => {} } });
+    assert.ok(opened?.provider, opened?.error ?? "no provider");
+    const found = await opened.provider.search({ query: "amber renderer", maxResults: 3 });
+    assert.equal(found.hits[0]?.excerpt, MEMORY, warns.join("\n"));
+    const id = found.hits[0]?.reference.id ?? "";
+    const got = await opened.provider.get({ reference: { providerId: "memory", id } });
+    assert.equal(got.status === "ok" ? got.text : got.status, MEMORY);
+    assert.equal((await opened.provider.health()).status, "ready");
+    const denied = await runtime?.open({
+      agentId: "main",
+      context: { authority: { kind: "host" }, assertCurrent: () => {} },
+    });
+    assert.deepEqual((await denied?.provider?.search({ query: "amber renderer" }))?.hits, []);
   } finally {
     await svc?.stop();
     const exited = new Promise((r) =>

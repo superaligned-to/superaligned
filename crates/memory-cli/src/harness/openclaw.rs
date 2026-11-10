@@ -42,7 +42,7 @@ pub fn manifest() -> JsonValue {
         ("name", s("Memory")),
         (
             "description",
-            s("Long-term memory served by memory over ACLP."),
+            s("Long-term memory served by memory over ACLP, with search for the memory slot."),
         ),
         ("kind", s("memory")),
         (
@@ -54,6 +54,7 @@ pub fn manifest() -> JsonValue {
                     "properties",
                     obj(vec![
                         ("aclpUrl", obj(vec![("type", s("string"))])),
+                        ("apiUrl", obj(vec![("type", s("string"))])),
                         ("timeoutMs", ranged(9000)),
                     ]),
                 ),

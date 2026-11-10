@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createServer, defineResult } from "@superaligned/aclp";
 import {
   type AgentEndEvent,
+  type CompactionEvent,
   config,
   type HookCtx,
   incognito,
@@ -26,6 +27,7 @@ interface Call {
 type PromptFn = (e: PromptEvent, c: HookCtx) => Promise<{ prependContext: string } | undefined>;
 type EndFn = (e: AgentEndEvent, c: HookCtx) => Promise<void>;
 type SessionFn = (e: SessionEndEvent, c: HookCtx) => Promise<void>;
+type CompactFn = (e: CompactionEvent, c: HookCtx) => Promise<void>;
 
 interface Plugin {
   readonly warns: string[];
@@ -35,6 +37,7 @@ interface Plugin {
   readonly prompt: PromptFn;
   readonly end: EndFn;
   readonly sessionEnd: SessionFn;
+  readonly compact: CompactFn;
 }
 
 interface Fake {
@@ -110,6 +113,7 @@ function plugin(cfg: Record<string, unknown>): Omit<Plugin, "calls"> & { start: 
     prompt: hook<PromptFn>("before_prompt_build"),
     end: hook<EndFn>("agent_end"),
     sessionEnd: hook<SessionFn>("session_end"),
+    compact: hook<CompactFn>("before_compaction"),
   };
 }
 
@@ -125,11 +129,21 @@ async function setup(fake: Fake = {}, cfg: Record<string, unknown> = {}): Promis
 const ctx: HookCtx = { sessionKey: "agent:main:main", sessionId: "s1" };
 
 test("config falls back to the local endpoint and caps the timeout under the hook budget", () => {
-  assert.deepEqual(config(undefined), { aclpUrl: "http://127.0.0.1:8788/aclp", timeoutMs: 8000 });
+  assert.deepEqual(config(undefined), {
+    aclpUrl: "http://127.0.0.1:8788/aclp",
+    apiUrl: "http://127.0.0.1:8787",
+    timeoutMs: 8000,
+  });
   assert.deepEqual(config({ aclpUrl: "http://127.0.0.1:9/aclp", timeoutMs: 60000 }), {
     aclpUrl: "http://127.0.0.1:9/aclp",
+    apiUrl: "http://127.0.0.1:8",
     timeoutMs: 9000,
   });
+  assert.equal(config({ aclpUrl: "https://memory.example/aclp" }).apiUrl, undefined);
+  assert.equal(
+    config({ aclpUrl: "https://memory.example/aclp", apiUrl: "https://memory.example" }).apiUrl,
+    "https://memory.example",
+  );
 });
 
 test("incognito keys follow the gateway's session key shape", () => {
@@ -175,7 +189,8 @@ test("before_prompt_build is one input.submitted request and returns prependCont
       client: "memory-openclaw/0.1.0 openclaw",
     },
   ]);
-  assert.deepEqual(p.caps, [{}]);
+  assert.equal(p.caps.length, 1);
+  assert.deepEqual(Object.keys(p.caps[0] as object), ["providerRuntime"]);
 });
 
 test("agent_end captures only prompts no recall carried", async () => {
@@ -227,6 +242,18 @@ test("session_end sends session.ended except on compaction", async () => {
     [["session.ended", { sessionId: "s1" }]],
   );
   assert.deepEqual(p.warns, []);
+});
+
+test("before_compaction flushes the session with session.ended and skips incognito", async () => {
+  const p = await setup();
+  await p.compact({ messageCount: 40 }, ctx);
+  await p.compact({ messageCount: 40 }, { sessionKey: "agent:main:dashboard:incognito-x", sessionId: "s2" });
+  await p.compact({ messageCount: 40 }, {});
+  await p.stop();
+  assert.deepEqual(
+    p.calls.map((c) => [c.method, c.params]),
+    [["session.ended", { sessionId: "s1" }]],
+  );
 });
 
 test("stop ends delivery and later hooks do nothing", async () => {

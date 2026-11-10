@@ -9068,6 +9068,169 @@ function createClient(options) {
 	};
 }
 //#endregion
+//#region src/memory.ts
+const PROVIDER_ID = "memory";
+const MEMORY_ID = /^mem-[0-9a-f]+$/u;
+const DEFAULT_RESULTS = 5;
+const MAX_RESULTS = 50;
+const MAX_EXCERPT = 4e3;
+const norm = (id) => (id ?? "").trim().toLowerCase();
+function denial(authority, agentId) {
+	if (authority.kind === "operator") return void 0;
+	if (authority.kind === "host") return "host operations cannot read stored memories";
+	const a = authority.audience;
+	if (a?.kind !== "owner-private") return "this session has no owner-private memory audience";
+	if (norm(a.agentId) !== norm(agentId)) return "the memory audience belongs to another agent";
+}
+function apiUrlFor(aclpUrl) {
+	try {
+		const u = new URL(aclpUrl);
+		const loop = u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]";
+		const port = Number(u.port);
+		if (!loop || !Number.isInteger(port) || port < 2) return void 0;
+		return `${u.protocol}//${u.hostname}:${port - 1}`;
+	} catch {
+		return;
+	}
+}
+function slice(text, from, lines) {
+	const all = text.split("\n");
+	const start = Math.max(1, Math.floor(from ?? 1));
+	const count = lines === void 0 ? all.length : Math.max(1, Math.floor(lines));
+	const picked = all.slice(start - 1, start - 1 + count);
+	const end = start - 1 + picked.length;
+	const truncated = end < all.length;
+	return {
+		text: picked.join("\n"),
+		from: start,
+		lines: picked.length,
+		truncated,
+		...truncated ? { nextFrom: end + 1 } : {}
+	};
+}
+const cut = (text) => text.length > MAX_EXCERPT ? `${text.slice(0, MAX_EXCERPT)}…` : text;
+const message$1 = (err) => err instanceof Error ? err.message : String(err);
+function createRuntime(deps) {
+	const doFetch = deps.fetch ?? fetch;
+	const ref = (id) => ({
+		providerId: PROVIDER_ID,
+		id
+	});
+	const cite = (id) => ({
+		label: `memory:${id}`,
+		reference: ref(id)
+	});
+	const call = async (path, ctx) => {
+		if (!deps.apiUrl) throw new Error("memory: no REST endpoint is configured for search");
+		const timeout = AbortSignal.timeout(deps.timeoutMs);
+		const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+		return doFetch(`${deps.apiUrl}${path}`, {
+			signal,
+			headers: { accept: "application/json" }
+		});
+	};
+	return { async open({ agentId, context }) {
+		const id = norm(agentId);
+		const deny = denial(context.authority, id);
+		const live = () => {
+			context.assertCurrent();
+			context.signal?.throwIfAborted();
+		};
+		const allowed = () => {
+			if (deny) throw new Error(`memory: access denied: ${deny}`);
+			live();
+		};
+		return { provider: {
+			capabilities: {
+				sources: ["memory"],
+				pagination: false,
+				candidates: [],
+				projectFilter: false
+			},
+			async search(req) {
+				live();
+				if (deny) return {
+					hits: [],
+					warning: `memory: stored memories were not searched: ${deny}`
+				};
+				const q = req.query.trim();
+				if (!q) return {
+					hits: [],
+					coverage: "complete"
+				};
+				const n = Math.min(MAX_RESULTS, Math.max(1, Math.floor(req.maxResults ?? DEFAULT_RESULTS)));
+				const res = await call(`/v1/memories?q=${encodeURIComponent(q)}&limit=${n}`, context);
+				if (!res.ok) throw new Error(`memory: search answered ${res.status}`);
+				const body = await res.json();
+				live();
+				const hits = (body && typeof body === "object" && "items" in body && Array.isArray(body.items) ? body.items : []).flatMap((it) => {
+					if (!it || typeof it !== "object") return [];
+					const { id: hid, content } = it;
+					if (typeof hid !== "string" || typeof content !== "string") return [];
+					return [{
+						reference: ref(hid),
+						excerpt: cut(content),
+						source: "memory",
+						citations: [cite(hid)]
+					}];
+				});
+				const warning = req.minScore ? "memory ranks results without scores, so minScore was not applied" : void 0;
+				return {
+					hits: hits.slice(0, n),
+					coverage: "complete",
+					...warning ? { warning } : {}
+				};
+			},
+			async get(req) {
+				allowed();
+				const { id: rid, revision, providerId } = req.reference;
+				if (providerId !== "memory" || revision !== void 0 || !MEMORY_ID.test(rid)) return { status: "not_found" };
+				const res = await call(`/v1/memories/${rid}`, context);
+				if (res.status === 404) return { status: "not_found" };
+				if (!res.ok) throw new Error(`memory: get answered ${res.status}`);
+				const body = await res.json();
+				live();
+				const content = body && typeof body === "object" && "content" in body && typeof body.content === "string" ? body.content : void 0;
+				if (content === void 0) return { status: "not_found" };
+				return {
+					status: "ok",
+					reference: ref(rid),
+					citations: [cite(rid)],
+					...slice(content, req.from, req.lines)
+				};
+			},
+			async health() {
+				live();
+				if (!deps.apiUrl) return {
+					status: "unavailable",
+					message: "memory has no REST endpoint configured",
+					details: { backend: "memory" }
+				};
+				try {
+					const res = await call("/v1/health", context);
+					if (!res.ok) return {
+						status: "unavailable",
+						message: `memory answered ${res.status}`,
+						details: { backend: "memory" }
+					};
+					return {
+						status: "ready",
+						details: { backend: "memory" }
+					};
+				} catch (err) {
+					deps.warn(`memory: health check failed (${message$1(err)})`);
+					return {
+						status: "unavailable",
+						message: "memory could not be reached",
+						details: { backend: "memory" }
+					};
+				}
+			},
+			async close() {}
+		} };
+	} };
+}
+//#endregion
 //#region src/index.ts
 const VERSION = "0.1.0";
 const DEFAULT_URL = "http://127.0.0.1:8788/aclp";
@@ -9106,8 +9269,10 @@ function int(val, fallback, max) {
 }
 function config(raw) {
 	const v = raw ?? {};
+	const aclpUrl = str(v.aclpUrl) ?? DEFAULT_URL;
 	return {
-		aclpUrl: str(v.aclpUrl) ?? DEFAULT_URL,
+		aclpUrl,
+		apiUrl: str(v.apiUrl) ?? apiUrlFor(aclpUrl),
 		timeoutMs: int(v.timeoutMs, 8e3, MAX_TIMEOUT_MS)
 	};
 }
@@ -9164,7 +9329,11 @@ function register(api) {
 			log.warn(`memory: ${what} failed (${message(err)})`);
 		}
 	};
-	api.registerMemoryCapability({});
+	api.registerMemoryCapability({ providerRuntime: createRuntime({
+		apiUrl: cfg.apiUrl,
+		timeoutMs: cfg.timeoutMs,
+		warn: (m) => log.warn(m)
+	}) });
 	api.registerService({
 		id: "memory",
 		start: async () => {
@@ -9207,6 +9376,12 @@ function register(api) {
 		recalled.delete(id);
 		if (seen) return;
 		notify((c) => c.notify("input.submitted", text(id, last)), "capture");
+	});
+	api.on("before_compaction", async (_event, ctx) => {
+		if (incognito(ctx.sessionKey)) return;
+		const id = str(ctx.sessionId) ?? str(ctx.sessionKey);
+		if (!id) return;
+		notify((c) => c.notify("session.ended", { sessionId: id }), "compaction flush");
 	});
 	api.on("session_end", async (event, ctx) => {
 		if (event.reason === "compaction" || incognito(ctx.sessionKey)) return;
