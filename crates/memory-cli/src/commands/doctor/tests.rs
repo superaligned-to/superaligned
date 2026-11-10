@@ -1119,3 +1119,18 @@ async fn the_old_adapter_runtime_dir_is_flagged_but_the_aclp_ts_runtime_is_not()
         r.err
     );
 }
+
+#[tokio::test]
+async fn an_aclp_managed_opencode_plugin_is_not_flagged() {
+    let mut files = BTreeMap::new();
+    files.insert(
+        format!("{HOME}/.config/opencode/plugins/aclp.js"),
+        "// Managed by aclp; reinstall with `npx aclp install opencode`.\n".to_owned(),
+    );
+    let r = run_harness_doctor_with(&probe(files, ok_answer())).await;
+    assert!(
+        !r.out.join("\n").contains("was not written by memory"),
+        "{:?}",
+        r.out
+    );
+}

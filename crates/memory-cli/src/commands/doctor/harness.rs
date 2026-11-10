@@ -264,6 +264,7 @@ fn check_plugins(i: &Install, out: &mut Vec<String>) {
     for p in opencode_plugins(i) {
         if let Some(raw) = (i.read)(&p)
             && !is_generated_plugin(&raw)
+            && !raw.starts_with("// Managed by aclp")
         {
             out.push(format!(
                 "warning: {p} was not written by memory; remove it if it still talks to memory"
