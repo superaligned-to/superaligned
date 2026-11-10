@@ -47,7 +47,10 @@ pub use agent::{
 };
 pub use buffer::SharedBuffer;
 pub use diagnose::Diagnosis;
-pub use idle_flush::IDLE_FLUSH_INTERVAL;
+pub use idle_flush::{
+    BACKOFF_BASE_MS, BACKOFF_CAP_MS, IDLE_FLUSH_INTERVAL, MAX_ATTEMPTS, RECOVER_MAX_AGE_MS,
+    Recovered, backoff_delay_ms,
+};
 pub use imports::StartImport;
 pub use observe::ObserveRequest;
 pub use ops::{ConfirmRequest, FeedbackWindows, MIN_PURGE_WINDOW_DAYS, PurgeRequest};
@@ -163,6 +166,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) clock: Clock,
     pub(crate) buffer: Arc<SharedBuffer>,
     pub(crate) writers: std::sync::Mutex<idle_flush::Writers>,
+    pub(crate) backoff: std::sync::Mutex<idle_flush::Backoffs>,
     pub(crate) imports: ImportJobs,
     pub(crate) import_fetch: Option<UrlFetchOptions>,
     pub(crate) feedback: FeedbackWindows,
@@ -227,6 +231,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             imports: ImportJobs::new(&data_dir, move || now()),
             buffer: Arc::new(SharedBuffer::new(move || wall())),
             writers: std::sync::Mutex::default(),
+            backoff: std::sync::Mutex::default(),
             data_dir,
             cfg: deps.cfg,
             storage: deps.storage,

@@ -712,3 +712,199 @@ fn a_turn_with_an_unparseable_observed_at_is_refused() {
         assert_eq!(extractions(&journal), 0);
     });
 }
+
+struct CountingSessions {
+    opened: Arc<std::sync::atomic::AtomicUsize>,
+    fail: bool,
+}
+
+impl memory_service::llm::Transport for CountingSessions {
+    fn complete<'a>(
+        &'a self,
+        _request: memory_service::llm::TransportRequest,
+    ) -> memory_service::llm::TransportFuture<
+        'a,
+        Result<memory_service::llm::CompletionResult, memory_service::llm::LlmError>,
+    > {
+        Box::pin(async {
+            Err(memory_service::llm::LlmError::message(
+                "completions are not used",
+            ))
+        })
+    }
+
+    fn session<'a>(
+        &'a self,
+        _request: memory_service::llm::SessionRequest,
+    ) -> memory_service::llm::TransportFuture<
+        'a,
+        Result<Box<dyn memory_service::agent::Session>, memory_service::llm::LlmError>,
+    > {
+        self.opened
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
+        if self.fail {
+            return Box::pin(async {
+                Err(memory_service::llm::LlmError::message("model is down"))
+            });
+        }
+
+        open_script(Vec::new(), Arc::default())
+    }
+}
+
+async fn service_on_disk(
+    dir: &std::path::Path,
+    transport: Arc<dyn memory_service::llm::Transport>,
+) -> Svc {
+    use memory_store::port::{StorageFactory as _, StorageLike as _};
+    let raw = JsonValue::from_json_str(&format!(
+        r#"{{"data_dir":"{}","embedding_api_key":"sk-test","namespaces":[{{"name":"alpha"}}],"buffer_max_minutes":15}}"#,
+        dir.display()
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let cfg = memory_service::config::parse_config(
+        &raw,
+        &memory_service::env_compat::Env::new(),
+        "/nonexistent-home",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    let storage = Arc::new(memory_store::filesystem::FS_STORAGE_FACTORY.create(dir));
+    storage
+        .ensure_directories()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let client = memory_service::llm::create_llm_client(memory_service::llm::LlmOptions {
+        transport,
+        max_in_flight: 4,
+        max_queue: 16,
+        models: Box::new(|| ("stub-fast".to_owned(), "stub-deep".to_owned())),
+    });
+    let mut deps = memory_service::service::ServiceDeps::new(cfg, storage, Arc::new(client));
+    deps.clock = memory_service::service::Clock::fixed("2026-03-01T00:00:00.000Z", AT_MS);
+    memory_service::service::MemoryService::open(deps)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn opened(counter: &std::sync::atomic::AtomicUsize) -> usize {
+    counter.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[test]
+fn a_failing_extractor_is_retried_with_growing_gaps_then_parked() {
+    on_worker(async {
+        let dir = memory_tests::temp_dir("memory-idle-backoff-");
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let svc = service_on_disk(
+            dir.path(),
+            Arc::new(CountingSessions {
+                opened: count.clone(),
+                fail: true,
+            }),
+        )
+        .await;
+        let who = idle_agent();
+        hold_two_turns(&svc, &who).await;
+
+        let t0 = AT_MS + MAX_MS;
+        assert_eq!(svc.flush_idle(t0).await, 0);
+        assert_eq!(opened(&count), 1);
+        assert_eq!(svc.flush_idle(t0 + 30_000.0).await, 0);
+        assert_eq!(opened(&count), 1, "inside the first gap");
+        assert_eq!(svc.flush_idle(t0 + 80_000.0).await, 0);
+        assert_eq!(opened(&count), 2, "past the first gap");
+        assert_eq!(svc.flush_idle(t0 + 80_000.0 + 90_000.0).await, 0);
+        assert_eq!(opened(&count), 2, "inside the doubled gap");
+        assert_eq!(svc.flush_idle(t0 + 80_000.0 + 150_000.0).await, 0);
+        assert_eq!(opened(&count), 3, "past the doubled gap");
+
+        for hour in 1..=12 {
+            svc.flush_idle(t0 + f64::from(hour) * 3_600_000.0).await;
+        }
+
+        let parked = opened(&count);
+        assert_eq!(parked, memory_service::service::MAX_ATTEMPTS as usize);
+        svc.flush_idle(t0 + 40.0 * 3_600_000.0).await;
+        assert_eq!(opened(&count), parked, "a parked key is not retried");
+
+        svc.observe(
+            &who,
+            &idle_turn("another turn about the release", Role::User, false),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        svc.flush_idle(t0 + 41.0 * 3_600_000.0).await;
+        assert_eq!(opened(&count), parked + 1, "a new observe unparks the key");
+    });
+}
+
+#[test]
+fn a_pending_batch_without_a_writer_is_flushed_after_a_restart() {
+    on_worker(async {
+        let dir = memory_tests::temp_dir("memory-pending-recovery-");
+        let first = service_on_disk(
+            dir.path(),
+            Arc::new(CountingSessions {
+                opened: Arc::default(),
+                fail: false,
+            }),
+        )
+        .await;
+        hold_two_turns(&first, &idle_agent()).await;
+        drop(first);
+
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let second = service_on_disk(
+            dir.path(),
+            Arc::new(CountingSessions {
+                opened: count.clone(),
+                fail: false,
+            }),
+        )
+        .await;
+
+        assert_eq!(second.flush_idle(AT_MS + MAX_MS).await, 0);
+        assert_eq!(opened(&count), 0, "nothing registers the stranded key");
+
+        let found = second.recover_pending(AT_MS + MAX_MS).await;
+        assert_eq!((found.registered, found.stale, found.unmatched), (1, 0, 0));
+        assert_eq!(second.flush_idle(AT_MS + MAX_MS).await, 1);
+        assert_eq!(opened(&count), 1);
+        assert_eq!(second.flush_idle(AT_MS + MAX_MS + 60_000.0).await, 0);
+        assert_eq!(opened(&count), 1, "the flushed batch is gone");
+    });
+}
+
+#[test]
+fn a_pending_batch_older_than_the_cap_is_left_alone() {
+    on_worker(async {
+        let dir = memory_tests::temp_dir("memory-pending-stale-");
+        let first = service_on_disk(
+            dir.path(),
+            Arc::new(CountingSessions {
+                opened: Arc::default(),
+                fail: false,
+            }),
+        )
+        .await;
+        hold_two_turns(&first, &idle_agent()).await;
+        drop(first);
+
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let second = service_on_disk(
+            dir.path(),
+            Arc::new(CountingSessions {
+                opened: count.clone(),
+                fail: false,
+            }),
+        )
+        .await;
+        let late = AT_MS + memory_service::service::RECOVER_MAX_AGE_MS + 1_000.0;
+        let found = second.recover_pending(late).await;
+
+        assert_eq!((found.registered, found.stale), (0, 1));
+        assert_eq!(second.flush_idle(late + MAX_MS).await, 0);
+        assert_eq!(opened(&count), 0);
+    });
+}

@@ -531,6 +531,10 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
             !opts.container,
             rx.clone(),
         ));
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_millis() as f64);
+        svc.recover_pending(now_ms).await;
         tasks.push(spawn_idle_flush(Arc::clone(&svc), rx));
     }
     {

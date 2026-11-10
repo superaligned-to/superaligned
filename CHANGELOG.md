@@ -15,6 +15,18 @@ The OSS repository is currently private.
 
 ### Fixed
 
+- Buffered turns stranded by a restart or a failing model. The idle flush only
+  covered sessions seen since startup, so a pending batch (`state/pending/*`)
+  waited until that exact session observed again, and a failing extraction was
+  retried every 60 s with no limit. On boot the daemon now registers pending
+  batches opened in the last 24 h for the idle flush: the file name is a hash
+  of `namespace`, a NUL and `sessionKey`, so the plain key is recovered from
+  the ingest journal's `observed` entries and accepted only when it hashes to
+  the file name. Older batches are left alone and counted in the boot log. The
+  idle flush now extracts at most 8 buffers per tick and backs a failing key
+  off with jitter (1, 2, 4 min, up to 30 min), parks it after 8 consecutive
+  failures with one warning, and unparks it on the session's next observe or a
+  restart.
 - Prompt-time recall (the ACLP `input.submitted` request and the hook surface)
   returned its top candidates even when nothing stored was close to the
   prompt, so an unrelated prompt got unrelated context. Fused scores are
