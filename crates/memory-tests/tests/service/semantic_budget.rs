@@ -12,6 +12,7 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use memory_core::access::{AccessContext, Capabilities};
 use memory_core::js_json::JsonValue;
+use memory_core::recall::Surface;
 use memory_core::types::{MemoryCategory, MemoryFile, MemoryFrontmatter, MemoryWrite};
 use memory_service::config::parse_config;
 use memory_service::embeddings::{
@@ -644,4 +645,99 @@ async fn a_cold_service_answers_lexical_graph_until_warmed_then_semantic() {
     assert!(!warm.result.degraded, "{:?}", warm.result.degraded_reason);
     let trace = warm.result.trace.as_ref().expect("requested recall trace");
     assert!(trace.vector.iter().any(|hit| hit.id == SEMANTIC));
+}
+
+async fn restore_semantic_vector(dir: &Path, vector: Vec<f64>) {
+    let space = make_space("budget-fixture", 2.0, None).expect("fixture vector space");
+    vector_store_for(dir, "team", &space)
+        .upsert(&[(
+            SEMANTIC.to_owned(),
+            "release coordination belongs to Sahana".to_owned(),
+            vector,
+        )])
+        .await
+        .expect("store the candidate vector");
+}
+
+fn on(surface: Option<Surface>) -> RecallIn {
+    let mut req = request("quartz gateway", None);
+    req.surface = surface;
+    req
+}
+
+#[tokio::test]
+async fn a_prompt_with_no_close_memory_injects_nothing_on_the_prompt_surfaces() {
+    let provider = Provider::start().await;
+    let dir = temp_dir("memory-prompt-floor-far-");
+    let storage = Arc::new(FsStorage::new(dir.path()));
+    let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
+    seed(storage.as_ref(), dir.path()).await;
+    restore_semantic_vector(dir.path(), vec![0.3, 0.9539]).await;
+    svc.begin_warm();
+    svc.warm(&["team".to_owned()]).await;
+    for surface in [Surface::Hook, Surface::Aclp] {
+        let out = svc
+            .recall(&access(), &on(Some(surface)))
+            .await
+            .expect("prompt-time recall succeeds");
+        let (similarity, floor) = out.abstained.expect("nothing close enough to inject");
+        assert!(similarity < floor, "{similarity} vs {floor}");
+        assert!((floor - 0.65).abs() < 1e-9);
+        assert!(out.result.context.is_empty());
+        assert!(out.result.included_memories.is_empty());
+        assert!(out.to_json().get("abstained").is_some());
+    }
+    for surface in [Some(Surface::Mcp), None] {
+        let out = svc
+            .recall(&access(), &on(surface))
+            .await
+            .expect("explicit recall succeeds");
+        assert!(out.abstained.is_none());
+        assert!(!out.result.included_memories.is_empty());
+        assert!(out.to_json().get("abstained").is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_prompt_with_a_close_memory_still_gets_context() {
+    let provider = Provider::start().await;
+    let dir = temp_dir("memory-prompt-floor-near-");
+    let storage = Arc::new(FsStorage::new(dir.path()));
+    let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
+    seed(storage.as_ref(), dir.path()).await;
+    svc.begin_warm();
+    svc.warm(&["team".to_owned()]).await;
+    let out = svc
+        .recall(&access(), &on(Some(Surface::Aclp)))
+        .await
+        .expect("prompt-time recall succeeds");
+    assert!(out.abstained.is_none());
+    assert!(
+        out.result
+            .included_memories
+            .iter()
+            .any(|memory| memory.id == SEMANTIC)
+    );
+}
+
+#[tokio::test]
+async fn a_recall_without_vector_evidence_never_abstains() {
+    let provider = Provider::start().await;
+    let dir = temp_dir("memory-prompt-floor-cold-");
+    let storage = Arc::new(FsStorage::new(dir.path()));
+    let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
+    seed(storage.as_ref(), dir.path()).await;
+    restore_semantic_vector(dir.path(), vec![0.3, 0.9539]).await;
+    svc.begin_warm();
+    let out = svc
+        .recall(&access(), &on(Some(Surface::Hook)))
+        .await
+        .expect("cold recall succeeds");
+    assert!(out.abstained.is_none());
+    assert!(
+        out.result
+            .included_memories
+            .iter()
+            .any(|memory| memory.id == LEXICAL)
+    );
 }

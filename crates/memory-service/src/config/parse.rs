@@ -125,6 +125,7 @@ pub struct Config {
     pub graph_beam_width: u32,
     pub graph_min_score: f64,
     pub graph_hop_decay: f64,
+    pub recall_prompt_min_similarity: f64,
     pub semantic_dedup_threshold: f64,
     pub correction_confidence_floor: f64,
     pub never_store_patterns_path: Option<String>,
@@ -285,6 +286,7 @@ impl Config {
             graph_beam_width: number_of(object, "graph_beam_width"),
             graph_min_score: ratio_of(object, "graph_min_score"),
             graph_hop_decay: ratio_of(object, "graph_hop_decay"),
+            recall_prompt_min_similarity: ratio_of(object, "recall_prompt_min_similarity"),
             semantic_dedup_threshold: ratio_of(object, "semantic_dedup_threshold"),
             correction_confidence_floor: ratio_of(object, "correction_confidence_floor"),
             never_store_patterns_path: optional_string_of(object, "never_store_patterns_path"),
@@ -879,6 +881,10 @@ impl Config {
         put("graph_min_score", JsonValue::Number(self.graph_min_score));
         put("graph_hop_decay", JsonValue::Number(self.graph_hop_decay));
         put(
+            "recall_prompt_min_similarity",
+            JsonValue::Number(self.recall_prompt_min_similarity),
+        );
+        put(
             "semantic_dedup_threshold",
             JsonValue::Number(self.semantic_dedup_threshold),
         );
@@ -1030,17 +1036,17 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_is_sixty_nine_fields_and_keys() {
-        assert_eq!(config_fields().count(), 69);
-        assert_eq!(config_key_count(), 70);
-        assert_eq!(schema_shape().len(), 69);
+    fn the_schema_is_seventy_fields_and_keys() {
+        assert_eq!(config_fields().count(), 70);
+        assert_eq!(config_key_count(), 71);
+        assert_eq!(schema_shape().len(), 70);
         let object_arrays: Vec<&str> = schema_shape()
             .iter()
             .filter(|field| field.object_array_properties.is_some())
             .map(|field| field.name)
             .collect();
         assert_eq!(object_arrays, ["namespaces"]);
-        assert_eq!(config_keys().len(), 69);
+        assert_eq!(config_keys().len(), 70);
     }
 
     #[test]

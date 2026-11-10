@@ -13,6 +13,23 @@ The OSS repository is currently private.
 - The Hermes provider (`apps/hermes`) and `memory install hermes`, with its
   doctor checks, CI workflow and Python test step.
 
+### Fixed
+
+- Prompt-time recall (the ACLP `input.submitted` request and the hook surface)
+  returned its top candidates even when nothing stored was close to the
+  prompt, so an unrelated prompt got unrelated context. Fused scores are
+  normalised against the best hit, so they carry no absolute relevance. It now
+  abstains when the closest memory's cosine similarity is under
+  `recall_prompt_min_similarity` (default 0.65, set 0 to turn it off): no
+  context and no memories are returned, the recall is still journaled with
+  empty selections, and the response carries `abstained: {similarity, floor}`.
+  Explicit recall (`memory_search`, `recall_run` without `harnessEvent`) is
+  unchanged. With no vector evidence (no embeddings, still warming, embedding
+  failed or over its budget) it never abstains. The floor is a cosine, so
+  retune it if the embedding model changes. On a 13-prompt probe of the live
+  store, the closest-memory cosine was 0.73 to 0.83 for prompts the store
+  answers and 0.24 to 0.58 for the rest.
+
 ### Added
 
 - The OpenClaw plugin registers a memory provider runtime for the memory slot:

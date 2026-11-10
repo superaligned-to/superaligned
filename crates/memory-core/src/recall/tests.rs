@@ -16,6 +16,41 @@ fn empty_prompts_and_task_notifications_are_gated() {
     assert!(!gated("deploy staging"));
 }
 
+fn trace_of(vector: &[f64]) -> RecallTrace {
+    RecallTrace {
+        lexical: Vec::new(),
+        vector: vector
+            .iter()
+            .enumerate()
+            .map(|(i, score)| SearchHit {
+                id: format!("m{i}"),
+                score: *score,
+            })
+            .collect(),
+        merged: Vec::new(),
+        walk: Vec::new(),
+        dropped: Vec::new(),
+        ranked: Vec::new(),
+        selected: Vec::new(),
+    }
+}
+
+#[test]
+fn a_prompt_whose_closest_memory_is_under_the_floor_abstains() {
+    assert_eq!(
+        abstain_below(&trace_of(&[0.56, 0.49, 0.31]), 0.65),
+        Some(0.56)
+    );
+    assert_eq!(abstain_below(&trace_of(&[0.31, 0.74]), 0.65), None);
+    assert_eq!(abstain_below(&trace_of(&[0.65]), 0.65), None);
+}
+
+#[test]
+fn no_vector_evidence_or_a_zero_floor_never_abstains() {
+    assert_eq!(abstain_below(&trace_of(&[]), 0.65), None);
+    assert_eq!(abstain_below(&trace_of(&[0.01]), 0.0), None);
+}
+
 #[test]
 fn a_superseded_memory_is_hidden_now_and_visible_as_of_its_own_window() {
     let source = source_of(&[

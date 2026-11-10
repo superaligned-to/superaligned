@@ -157,7 +157,7 @@ const DECISION_PROVIDERS: [&str; 4] = ["none", "jev", "openai", "chat"];
 const LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 const BACKUP_DRIVERS: [&str; 3] = ["none", "filesystem", "s3"];
 
-pub(crate) const FIELDS: [Field; 79] = [
+pub(crate) const FIELDS: [Field; 80] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -581,6 +581,13 @@ pub(crate) const FIELDS: [Field; 79] = [
         mutability: Mutability::Mutable { settings: 18 },
         scope: Scope::Config,
         default: Default::Ratio(0.75),
+        validator: Validator::Ratio,
+    },
+    Field {
+        key: "recall_prompt_min_similarity",
+        mutability: Mutability::Mutable { settings: 47 },
+        scope: Scope::Config,
+        default: Default::Ratio(0.65),
         validator: Validator::Ratio,
     },
     Field {
@@ -1053,7 +1060,7 @@ mod tests {
         assert_eq!(READ_ONLY_KEYS.len(), 35);
         assert_eq!(SECRET_KEYS.len(), 6);
         assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
-        assert_eq!(editable_keys().len(), 41);
-        assert_eq!(config_keys().len(), 69);
+        assert_eq!(editable_keys().len(), 42);
+        assert_eq!(config_keys().len(), 70);
     }
 }

@@ -3,8 +3,8 @@ use std::collections::{BTreeSet, HashMap};
 use memory_core::access::AccessContext;
 use memory_core::js_json::JsonValue;
 use memory_core::recall::{
-    RecallDeps, RecallRequest, RecallResult, Surface, assembly_kept, assembly_stage, cap_of, gated,
-    seed_stage, seed_width,
+    RecallDeps, RecallRequest, RecallResult, Surface, abstain_below, assembly_kept, assembly_stage,
+    cap_of, gated, seed_stage, seed_width,
 };
 use memory_core::recall_sections::estimate_tokens;
 use memory_core::source::{MapSource, MemorySource};
@@ -97,6 +97,9 @@ pub struct RecallOut {
     pub stages: Stages,
     /// The packed memories as `(id, content)`, in packed order, when asked.
     pub memories: Option<Vec<(String, String)>>,
+    /// The best vector similarity and the floor, when a prompt-time recall
+    /// found nothing close enough and returned no context.
+    pub abstained: Option<(f64, f64)>,
 }
 
 impl RecallOut {
@@ -114,6 +117,15 @@ impl RecallOut {
                 })
                 .collect();
             fields.push(("memories".to_owned(), JsonValue::Array(items)));
+        }
+        if let (Some((similarity, floor)), JsonValue::Object(fields)) = (self.abstained, &mut out) {
+            fields.push((
+                "abstained".to_owned(),
+                JsonValue::Object(vec![
+                    ("similarity".to_owned(), JsonValue::Number(similarity)),
+                    ("floor".to_owned(), JsonValue::Number(floor)),
+                ]),
+            ));
         }
         out
     }
@@ -340,9 +352,24 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             (r, seeded)
         };
         laps.lap("assembly");
-        let rerank = self
-            .rerank_pass(req, context, &prompt, &eff, &result, &proj.snap)
-            .await;
+        let mut result = result;
+        let abstained = matches!(req.surface, Some(Surface::Hook | Surface::Aclp))
+            .then(|| eff.num("recall_prompt_min_similarity"))
+            .and_then(|floor| {
+                let best = abstain_below(result.trace.as_ref()?, floor)?;
+                Some((best, floor))
+            });
+        if abstained.is_some() {
+            result.context.clear();
+            result.included_memories.clear();
+            result.truncated = false;
+        }
+        let rerank = if abstained.is_some() {
+            None
+        } else {
+            self.rerank_pass(req, context, &prompt, &eff, &result, &proj.snap)
+                .await
+        };
         let result = match &rerank {
             Some((Some(keep), _)) => {
                 let mut search = ArmedSearch::new(&proj.snap, HashMap::new());
@@ -448,6 +475,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             trace: req.overrides.trace,
             stages: laps.stages,
             memories,
+            abstained,
         })
     }
 }
