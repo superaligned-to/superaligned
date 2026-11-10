@@ -14,7 +14,6 @@ use memory_service::correction_ledger::{CorrectionRetention, sweep_corrections};
 use memory_service::ingest_queue::{read_dropped_appends, read_journal_since, sweep_journals};
 use memory_service::recall_feedback::{RecallFeedbackRetention, sweep_recall_feedback};
 use memory_service::recall_journal::{RecallSweepPolicy, sweep_recall_journals};
-use memory_service::rule_proposals::{RuleProposalRetention, sweep_rule_proposals};
 use memory_service::settings::{StoreEntries, read_store_async};
 use memory_service::telegram::{TelegramConfig, is_telegram_configured};
 use memory_store::backup::{BackupSink, SharedSink};
@@ -76,15 +75,6 @@ pub async fn sweep_all(
     let _ = sweep_corrections(
         dir,
         CorrectionRetention {
-            journal_retention_days: retention,
-            journal_max_age_days: max_age,
-        },
-        at,
-    )
-    .await;
-    let _ = sweep_rule_proposals(
-        dir,
-        RuleProposalRetention {
             journal_retention_days: retention,
             journal_max_age_days: max_age,
         },

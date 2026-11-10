@@ -29,14 +29,12 @@ const NAMESPACE_FILES: [&str; 7] = [
     "documents.json",
     "vectors.jsonl",
 ];
-const STATE_FILES: [&str; 8] = [
+const STATE_FILES: [&str; 6] = [
     "settings.json",
     "corrections.jsonl",
     "corrections-dropped.json",
     "recall-feedback.jsonl",
     "recall-feedback-dropped.json",
-    "rule-proposals.jsonl",
-    "rule-proposals-dropped.json",
     "idempotency.jsonl",
 ];
 const STATE_DIRS: [&str; 3] = ["pending/", "idempotency/", "costs/"];
@@ -158,7 +156,6 @@ mod tests {
             "team/memories/a/b.md",
             "team/vectors.jsonl",
             "state/settings.json",
-            "state/rule-proposals.jsonl",
             "state/pending/abc.json",
             "stats/team/ingest-hours/1.json",
         ] {
@@ -175,6 +172,7 @@ mod tests {
             "state/text-read-audit.jsonl",
             "state/server.json",
             "state/ingest-alarm.json",
+            "state/rule-proposals.jsonl",
             "state/janitor-ledger.jsonl",
             "state/janitor-proposals/janitor-1.json",
             "state/governance/gov-1.json",

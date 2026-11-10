@@ -180,7 +180,6 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
             "ingest_queue",
             "recall_history",
             "activity",
-            "rule_proposals",
             "document_list",
         ] {
             let res = tool(port, name, json!({})).await;

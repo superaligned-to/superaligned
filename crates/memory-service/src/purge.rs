@@ -1,7 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use memory_core::supersession::supersession_key;
 use memory_core::temporal::{is_administratively_removed, is_current, parse_instant};
 use memory_core::types::{MemoryFile, MemoryFrontmatter};
 use memory_store::port::{StorageLike, StoreError};
@@ -10,7 +9,6 @@ use serde::Serialize;
 use crate::correction_ledger::erase_corrections_for;
 use crate::embeddings::Embeddings;
 use crate::recall_feedback::erase_recall_feedback_for;
-use crate::rule_proposals::erase_rule_proposals_for;
 use crate::vector_store::vector_store_for;
 
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
@@ -46,7 +44,6 @@ pub struct PurgeReport {
     pub purged: Vec<PurgeCandidate>,
     pub failed: Vec<PurgeFailure>,
     pub feedback_erased: u64,
-    pub proposals_erased: u64,
     pub examined: usize,
 }
 
@@ -137,7 +134,6 @@ pub async fn run_purge<S: StorageLike>(
     let mut removed: Vec<PurgeCandidate> = Vec::new();
     let mut failed: Vec<PurgeFailure> = Vec::new();
     let mut feedback_erased = 0;
-    let mut proposals_erased = 0;
     if opts.apply {
         for cand in &purged {
             match deps
@@ -172,19 +168,6 @@ pub async fn run_purge<S: StorageLike>(
             let ids: Vec<String> = removed.iter().map(|cand| cand.id.clone()).collect();
             erase_corrections_for(deps.data_dir, &ids).await;
             feedback_erased = erase_recall_feedback_for(deps.data_dir, &ids).await;
-            let by_id: BTreeMap<&str, &MemoryFrontmatter> = corpus
-                .iter()
-                .filter_map(|file| file.frontmatter.id().map(|id| (id, &file.frontmatter)))
-                .collect();
-            let keys: Vec<String> = removed
-                .iter()
-                .filter_map(|cand| {
-                    by_id
-                        .get(cand.id.as_str())
-                        .and_then(|fm| supersession_key(fm, None))
-                })
-                .collect();
-            proposals_erased = erase_rule_proposals_for(deps.data_dir, &keys).await;
         }
     }
 
@@ -195,7 +178,6 @@ pub async fn run_purge<S: StorageLike>(
         purged: if opts.apply { removed } else { purged },
         failed,
         feedback_erased,
-        proposals_erased,
         examined: corpus.len(),
     })
 }

@@ -5,7 +5,6 @@ use memory_service::correction_ledger::read_corrections;
 use memory_service::ingest_queue::read_journal;
 use memory_service::recall_feedback::read_recall_feedback;
 use memory_service::recall_journal::read_recall_journal;
-use memory_service::rule_proposals::read_rule_proposals;
 use memory_store::filesystem::FsStorage;
 use memory_store::port::StorageLike;
 use std::path::Path;
@@ -15,27 +14,25 @@ use crate::args::{last_of, parse_long};
 use crate::backend::{Backend, Storage};
 use crate::result::CommandResult;
 
-pub const EXPORT_STREAMS: [&str; 6] = [
+pub const EXPORT_STREAMS: [&str; 5] = [
     "memories",
     "ingest-queue",
     "recalls",
     "feedback",
-    "proposals",
     "corrections",
 ];
 
 pub const EXPORT_FORMAT_VERSION: u32 = 1;
 
-const STREAM_FLAGS: [(&str, &str); 6] = [
+const STREAM_FLAGS: [(&str, &str); 5] = [
     ("--memories", "memories"),
     ("--ingest-queue", "ingest-queue"),
     ("--recalls", "recalls"),
     ("--feedback", "feedback"),
-    ("--proposals", "proposals"),
     ("--corrections", "corrections"),
 ];
 
-pub const EXPORT_USAGE: &str = "usage: memory export [--namespace <ns>] [--since <iso>] [--until <iso>] [--memories] [--ingest-queue] [--recalls] [--feedback] [--proposals] [--corrections] [--out <file>]\n       memory export --format markdown --out <dir> [--namespace <ns>] [--since <iso>] [--until <iso>]";
+pub const EXPORT_USAGE: &str = "usage: memory export [--namespace <ns>] [--since <iso>] [--until <iso>] [--memories] [--ingest-queue] [--recalls] [--feedback] [--corrections] [--out <file>]\n       memory export --format markdown --out <dir> [--namespace <ns>] [--since <iso>] [--until <iso>]";
 
 fn bad(msg: String) -> CommandResult {
     CommandResult::fail(vec![msg, EXPORT_USAGE.to_owned()])
@@ -119,13 +116,6 @@ async fn read_stream<S: StorageLike>(
                 .collect()
         }
         "feedback" => read_recall_feedback(dir)
-            .await
-            .map_err(e)?
-            .into_iter()
-            .filter(|x| x.namespace == ns && in_window(&x.at, b))
-            .map(|x| json_of(&x))
-            .collect(),
-        "proposals" => read_rule_proposals(dir)
             .await
             .map_err(e)?
             .into_iter()

@@ -51,7 +51,6 @@ pub mod random;
 pub mod recall_feedback;
 pub mod recall_journal;
 pub mod request_filters;
-pub mod rule_proposals;
 pub mod sanitize;
 pub mod service;
 pub mod settings;
