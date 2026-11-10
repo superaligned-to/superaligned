@@ -317,6 +317,7 @@ async fn the_recorded_persist_cases_replay() {
                 document_ref: None,
                 chunk_hash: None,
                 observed_at: None,
+                turns: Vec::new(),
             },
             &mut |record| records.push(record),
         )

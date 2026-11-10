@@ -16,6 +16,7 @@ mod recall_json;
 mod recorder;
 mod scoped;
 mod settings;
+mod sources;
 mod transfer;
 mod vectors;
 mod warm;
@@ -174,6 +175,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) decision: Option<Arc<dyn DecisionModel>>,
     pub(crate) rerank: Option<(RerankCfg, Recent)>,
     pub(crate) projections: Arc<projection::Projections>,
+    pub(crate) sources: sources::SourceStore,
     pub(crate) recorder: recorder::Recorder,
     pub(crate) warming: std::sync::atomic::AtomicBool,
 }
@@ -248,6 +250,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             decision: deps.decision,
             rerank: deps.rerank.map(|c| (c, Recent::default())),
             projections: Arc::default(),
+            sources: sources::SourceStore::default(),
             recorder,
             warming: std::sync::atomic::AtomicBool::new(false),
         })

@@ -56,6 +56,8 @@ pub mod service;
 pub mod settings;
 pub mod sha1;
 pub mod signal;
+pub mod sources;
+pub mod sources_backfill;
 pub mod sweep;
 pub mod telegram;
 pub mod tls;

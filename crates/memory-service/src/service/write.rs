@@ -145,6 +145,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 document_ref: None,
                 chunk_hash: None,
                 observed_at: None,
+                turns: Vec::new(),
             },
             &mut |_| {},
         )

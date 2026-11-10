@@ -20,7 +20,7 @@ pub const ENDPOINT_KEYS: [&str; 5] = [
     "telegram_thread_id",
 ];
 
-const NAMESPACE_FILES: [&str; 7] = [
+const NAMESPACE_FILES: [&str; 8] = [
     "ingest-journal.jsonl",
     "ingest-journal-dropped.json",
     "recall-journal.jsonl",
@@ -28,6 +28,7 @@ const NAMESPACE_FILES: [&str; 7] = [
     "aliases.jsonl",
     "documents.json",
     "vectors.jsonl",
+    "source-turns.jsonl",
 ];
 const STATE_FILES: [&str; 6] = [
     "settings.json",

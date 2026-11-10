@@ -54,6 +54,7 @@ pub struct MemoryWriteInput {
     pub supersedes: Option<String>,
     /// Ids this claim was concluded from. Present only on a derived memory.
     pub derived_from: Option<Vec<String>>,
+    pub source_turn_ids: Option<Vec<String>>,
 }
 
 /// The envelope context.
@@ -360,6 +361,12 @@ pub fn compose_memory_envelope_in(
                     .map(|(key, value)| (key.clone(), JsonValue::String(value.clone())))
                     .collect(),
             ),
+        );
+    }
+    if let Some(ids) = input.source_turn_ids.as_ref().filter(|ids| !ids.is_empty()) {
+        frontmatter.set(
+            "sourceTurnIds",
+            JsonValue::Array(ids.iter().cloned().map(JsonValue::String).collect()),
         );
     }
     if let Some(importance) = &input.importance {

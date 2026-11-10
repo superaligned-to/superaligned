@@ -34,7 +34,9 @@ use crate::ingest_queue::{
 use crate::llm::TransportFuture;
 use crate::persist::{PersistDeps, PersistJournalRecord, PersistRequest, persist_facts};
 use crate::sanitize::screen_content;
+use crate::sources;
 use crate::telegram::{Alarm, TelegramConfig, is_telegram_configured, stage_error_alarm};
+use memory_core::source_turn::SourceTurn;
 
 use super::MemoryService;
 use super::agent::{RecallOverrides, resolve_agent_settings};
@@ -201,6 +203,19 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             never_store: policy.never_store.clone(),
             token_id: Some(context.token_id.to_owned()),
         }))
+        .await;
+        self.record_turn(
+            SourceTurn {
+                id: sources::turn_id(&observation_id),
+                namespace: namespace.clone(),
+                session_key: req.session_key.clone(),
+                pos: 0,
+                role: req.role.as_str().to_owned(),
+                at: req.observed_at.clone().unwrap_or_else(|| self.now()),
+                text: req.content.clone(),
+            },
+            &policy.never_store,
+        )
         .await;
 
         let stamp = |verdict: &str, content: Option<&str>, buffered: Option<i64>| BufferInput {
@@ -383,6 +398,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     document_ref: None,
                     chunk_hash: None,
                     observed_at: turns.last().map(|t| t.at.clone()),
+                    turns: self.batch_turns(
+                        &namespace,
+                        &observation_ids,
+                        &turns,
+                        &policy.never_store,
+                    ),
                 },
                 &mut sink,
             )
@@ -618,6 +639,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         document_ref: None,
                         chunk_hash: None,
                         observed_at: None,
+                        turns: Vec::new(),
                     },
                     &mut |_| {},
                 )

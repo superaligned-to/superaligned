@@ -110,6 +110,8 @@ pub struct PersistRequest {
     pub observed_at: Option<String>,
     /// Where the batch's session worked; set on each memory it writes.
     pub workspace: Option<String>,
+    /// The batch's source turns as `(id, text)`; a fact links to the one it came from.
+    pub turns: Vec<(String, String)>,
 }
 
 /// The dependencies the write path runs with. `S` is the concrete store: the
@@ -331,6 +333,11 @@ pub async fn persist_facts<S: StorageLike>(
                 tags: fact.tags.clone(),
                 valid_at: fact.valid_at.clone(),
                 observed_at: request.observed_at.clone(),
+                source_turn_ids: Some(crate::sources::link_turns(
+                    &fact.content,
+                    fact.quote.as_deref(),
+                    &request.turns,
+                )),
                 sources: fact.quote.as_ref().map(|quote| {
                     vec![memory_core::types::ProvenanceSource {
                         session_key: request.session_key.clone(),
