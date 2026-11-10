@@ -453,6 +453,35 @@ pub fn status(creds: Option<&Creds>) -> String {
     }
 }
 
+pub async fn list_models(
+    tokens: &dyn AccessToken,
+    http: &reqwest::Client,
+    base_url: &str,
+) -> Result<Vec<String>, LlmError> {
+    let token = tokens.token().await?;
+    let res = http
+        .get(format!("{}/models", base_url.trim_end_matches('/')))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| LlmError::message(format!("models request failed: {}", e.without_url())))?;
+    let code = res.status();
+    if !code.is_success() {
+        return Err(LlmError::message(format!("models request answered {code}")));
+    }
+    let body: serde_json::Value = res.json().await.map_err(|e| {
+        LlmError::message(format!("models response was not JSON: {}", e.without_url()))
+    })?;
+    Ok(body
+        .get("models")
+        .and_then(|m| m.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|m| m.get("visibility").and_then(|v| v.as_str()) == Some("list"))
+        .filter_map(|m| m.get("slug").and_then(|v| v.as_str()).map(str::to_owned))
+        .collect())
+}
+
 async fn wait_callback(
     listener: tokio::net::TcpListener,
     state: &str,
@@ -583,7 +612,7 @@ mod tests {
         reqwest::Client::new()
     }
 
-    type Handler =Arc<dyn Fn(&str) -> (u16, String) + Send + Sync>;
+    type Handler = Arc<dyn Fn(&str) -> (u16, String) + Send + Sync>;
 
     async fn serve(handler: Handler) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -749,8 +778,8 @@ mod tests {
             store.load().unwrap_or_else(|e| panic!("{e}")),
             Some(creds(6))
         );
-        assert_eq!(store.clear().unwrap_or_else(|e| panic!("{e}")), true);
-        assert_eq!(store.clear().unwrap_or_else(|e| panic!("{e}")), false);
+        assert!(store.clear().unwrap_or_else(|e| panic!("{e}")));
+        assert!(!store.clear().unwrap_or_else(|e| panic!("{e}")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

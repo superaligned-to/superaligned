@@ -9,6 +9,7 @@ pub mod init;
 pub mod init_agent;
 pub mod init_plan;
 pub mod install;
+pub mod login;
 pub mod memories;
 pub mod migrate_store;
 pub mod postgres;

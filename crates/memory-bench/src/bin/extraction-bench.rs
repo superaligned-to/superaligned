@@ -117,7 +117,7 @@ fn build_model(label: &str, path: &str) -> Result<Model, String> {
     let backend = match cfg.llm_provider {
         LlmProvider::OpenAi => Backend::Chat,
         LlmProvider::Codex => Backend::Codex,
-        LlmProvider::Claude | LlmProvider::OpenCode => Backend::Other,
+        LlmProvider::Claude | LlmProvider::OpenCode | LlmProvider::ChatGpt => Backend::Other,
     };
 
     Ok(Model::new(

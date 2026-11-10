@@ -505,7 +505,7 @@ pub async fn cli_check(cfg: &Config) -> Option<Result<Readiness, String>> {
             )
             .await
         }
-        LlmProvider::Codex | LlmProvider::OpenAi => return None,
+        LlmProvider::Codex | LlmProvider::OpenAi | LlmProvider::ChatGpt => return None,
     };
     Some(r.map_err(|e| e.message))
 }
@@ -582,6 +582,9 @@ pub async fn run_doctor_with<F: ProbeFetch>(
                 Err(e) => out.push(format!("warning: codex tools: {e}")),
             }
         }
+    }
+    if cfg.llm_provider == LlmProvider::ChatGpt {
+        failed |= chatgpt_check(cfg, &mut out, &mut err).await;
     }
     if let Some(r) = &opts.cli
         && report_cli(cfg.llm_provider.as_str(), r, &mut out, &mut err)
@@ -825,3 +828,47 @@ pub async fn run_doctor_cli(
 
 #[cfg(test)]
 mod tests;
+
+async fn chatgpt_check(cfg: &Config, out: &mut Vec<String>, err: &mut Vec<String>) -> bool {
+    use memory_service::llm::chatgpt_auth::{ChatGptTokens, Endpoints, Store, list_models, status};
+
+    memory_service::tls::install_crypto_provider();
+    let store = Store::in_dir(std::path::Path::new(&cfg.data_dir));
+    let creds = match store.load() {
+        Ok(c) => c,
+        Err(e) => {
+            err.push(format!("chatgpt auth: {}", e.message));
+            return true;
+        }
+    };
+    out.push(format!("chatgpt auth: {}", status(creds.as_ref())));
+    if creds.is_none() {
+        err.push("not signed in with ChatGPT - run `memory login chatgpt`".to_owned());
+        return true;
+    }
+    let http = match memory_service::llm::openai::http_client() {
+        Ok(h) => h,
+        Err(e) => {
+            err.push(e.message);
+            return true;
+        }
+    };
+    let tokens = ChatGptTokens::new(store, http.clone(), Endpoints::default());
+    match list_models(&tokens, &http, &cfg.llm_base_url).await {
+        Ok(models) => {
+            out.push(format!("chatgpt models: {}", models.join(", ")));
+            let mut bad = false;
+            for m in [&cfg.model_fast, &cfg.model_deep] {
+                if !models.contains(m) {
+                    err.push(format!("model {m} is not available on this ChatGPT plan"));
+                    bad = true;
+                }
+            }
+            bad
+        }
+        Err(e) => {
+            err.push(format!("chatgpt models: {}", e.message));
+            true
+        }
+    }
+}

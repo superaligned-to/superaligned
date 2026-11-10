@@ -8,7 +8,7 @@ use memory_service::env_compat::{Env, env_value};
 
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
-    alias, container, doctor, export, ingest_queue, init, install, memories, migrate_store,
+    alias, container, doctor, export, ingest_queue, init, install, login, memories, migrate_store,
     postgres, purge, serve, service, stats,
 };
 use crate::harness::plan::is_harness_id;
@@ -42,6 +42,7 @@ pub fn usage() -> Vec<String> {
         [
             "  purge                     remove confirmed, long-invisible records from disk",
             "  stats rebuild [--namespace <name>]  rebuild the overview counts",
+            "  login chatgpt [--status]  sign in with a ChatGPT subscription; logout chatgpt signs out",
             "  alias list|remove <name> [--namespace <ns>]",
             "                            list entity aliases, or remove one and restore the previous target",
             "  ingest-queue              print ingest queue entries, newest first, as JSONL",
@@ -58,7 +59,7 @@ pub fn usage() -> Vec<String> {
 }
 
 const STORE_BOUND: [&str; 5] = ["purge", "ingest-queue", "export", "stats", "alias"];
-const COMMANDS: [&str; 20] = [
+const COMMANDS: [&str; 22] = [
     "init",
     "container",
     "memories",
@@ -79,6 +80,8 @@ const COMMANDS: [&str; 20] = [
     "doctor",
     "stats",
     "alias",
+    "login",
+    "logout",
 ];
 
 fn usage_only(command: &str, rest: &[String]) -> bool {
@@ -292,6 +295,8 @@ async fn run_bound(
         "backup" => crate::commands::backup::run_backup(cfg, rest, sys).await,
         "stats" => stats::run(cfg, rest, backend).await,
         "alias" => alias::run_alias(cfg, rest).await,
+        "login" => login::run_login(cfg, rest).await,
+        "logout" => login::run_logout(cfg, rest),
         "doctor" => doctor::run_doctor_cli(cfg, rest, config_path, sys).await,
         _ => {
             let mut e = vec![format!("unknown command: {command}")];
