@@ -140,8 +140,6 @@ fn install_inner(
             return Err(format!("unknown install option: {flag}"));
         }
     }
-    crate::harness::native::preflight(harness, &sys.home, &sys.cwd, &sys.env)
-        .map_err(|error| error.0)?;
     let native = crate::harness::native::IDS.contains(&harness);
     let requested_settings = read_flag(rest, "settings-file")?;
     let selected_native = native

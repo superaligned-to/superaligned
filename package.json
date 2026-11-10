@@ -17,7 +17,7 @@
     "dev": "pnpm --filter memory-ui dev",
     "build": "pnpm -r build",
     "check:ui": "pnpm --filter memory-ui check-types && pnpm --filter memory-ui test && pnpm --filter memory-ui build",
-    "check:integrations": "pnpm --filter @superaligned-to/memory-openclaw check-types && pnpm --filter @superaligned-to/memory-openclaw test && node --test crates/memory-cli/assets/native/*.test.mjs && python3 -m unittest discover -s apps/hermes/tests",
+    "check:integrations": "pnpm --filter @superaligned-to/memory-openclaw check-types && pnpm --filter @superaligned-to/memory-openclaw test && python3 -m unittest discover -s apps/hermes/tests",
     "check:all": "node scripts/check-all.mjs",
     "format": "biome check --write . && prettier --write pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}'",
     "check:format": "biome check . && prettier --check pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}' && markdownlint-cli2",

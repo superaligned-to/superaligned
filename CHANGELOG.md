@@ -34,9 +34,16 @@ The OSS repository is currently private.
 ### Changed
 
 - Claude Code, Codex, OpenCode, OMP, Amp, Cline, Cursor, Gemini CLI, Copilot
-  CLI, Kiro CLI and Devin CLI no longer run `memory hook`. The command stays so
-  hooks installed by earlier releases keep working until `memory install` is
-  run again.
+  CLI, Kiro CLI and Devin CLI no longer run `memory hook`; their hooks come
+  from `aclp install`.
+
+### Removed
+
+- The `memory hook` command, the compiled native hook host, the bundled native
+  plugin modules and the install planning that wrote them. Hooks installed by
+  earlier releases stop working until `memory install <harness>` is run again,
+  which strips them and installs the ACLP hook. `memory doctor` flags any that
+  remain.
 
 - Floating graph controls, local search, traced recall submission and live
   agent-recall playback.

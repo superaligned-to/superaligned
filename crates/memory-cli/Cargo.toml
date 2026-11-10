@@ -35,4 +35,3 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 form_urlencoded = { workspace = true }
 rustls = { workspace = true }
-aclp = { workspace = true }

@@ -399,19 +399,6 @@ fn apply_target(t: &InstallTarget) -> Result<Applied, InstallError> {
         }
     };
     let merged = match t.merge {
-        Merge::JsonMergeNativeHooks => {
-            let base = JsonValue::Object(existing.unwrap_or_default()).to_json_string();
-            let source = JsonValue::Object(incoming).to_json_string();
-            let base = serde_json::from_str(&base).map_err(|e| InstallError(e.to_string()))?;
-            let source = serde_json::from_str(&source).map_err(|e| InstallError(e.to_string()))?;
-            let merged = super::native::merge_hooks(base, &source)?;
-            match JsonValue::from_json_str(&merged.to_string())
-                .map_err(|e| InstallError(e.to_string()))?
-            {
-                JsonValue::Object(entries) => entries,
-                _ => return fail("native hook merge produced a non-object".into()),
-            }
-        }
         Merge::JsonMergeMcp => merge_mcp_servers(existing.as_deref(), &incoming)?,
         Merge::Replace | Merge::RemoveLegacy | Merge::RemoveManaged | Merge::StripNativeHooks => {
             return fail(format!("invalid JSON merge for {}", t.path));

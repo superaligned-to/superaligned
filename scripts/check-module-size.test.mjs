@@ -34,7 +34,7 @@ test("only the generated bundle is exempt", () => {
     "vendor/unknown/src/lib.rs",
     "apps/ui/src/generated.ts",
     "crates/memory-core/src/assets/source.rs",
-    "crates/memory-cli/assets/native/omp.mjs",
+    "crates/memory-cli/assets/other/omp.mjs",
   ]) {
     assert.equal(checkModuleSize([{ path, lines: MAX_LINES + 1 }]).ok, false, path);
   }

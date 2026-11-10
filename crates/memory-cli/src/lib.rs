@@ -10,7 +10,6 @@ pub mod harness;
 pub mod http;
 pub mod install_paths;
 pub mod mcp_bridge;
-pub mod native_hooks;
 pub mod pg_embedded;
 pub mod private_file;
 pub mod prompt;

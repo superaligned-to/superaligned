@@ -33,7 +33,6 @@ pub fn usage() -> Vec<String> {
         "  memories [--namespace <ns>]",
         "                            list memories available to the local access context",
         "  install <harness>         inject local memory hooks into a supported harness",
-        "  hook <harness> <event>    native memory context and capture",
     ]
     .iter()
     .map(|s| (*s).to_owned())
@@ -68,13 +67,12 @@ const STORE_BOUND: [&str; 6] = [
     "alias",
     "embeddings",
 ];
-const COMMANDS: [&str; 23] = [
+const COMMANDS: [&str; 22] = [
     "init",
     "container",
     "memories",
     "postgres",
     "install",
-    "hook",
     "serve",
     "start",
     "stop",
@@ -180,9 +178,6 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     let usage = usage_only(command, &argv[1..]);
     if command == "init" {
         return init::run_init(&argv[1..], sys).await;
-    }
-    if command == "hook" {
-        return crate::native_hooks::run(&argv[1..], sys, tokio::io::stdin()).await;
     }
     let rest: Vec<String> = argv[1..].to_vec();
     if command == "container" {

@@ -46,7 +46,6 @@ pub fn is_harness_id(raw: &str) -> bool {
 pub enum Merge {
     Replace,
     JsonMergeMcp,
-    JsonMergeNativeHooks,
     StripNativeHooks,
     RemoveLegacy,
     RemoveManaged,
@@ -57,7 +56,6 @@ impl Merge {
         match self {
             Merge::Replace => "replace",
             Merge::JsonMergeMcp => "json-merge-mcp",
-            Merge::JsonMergeNativeHooks => "json-merge-native-hooks",
             Merge::StripNativeHooks => "strip-native-hooks",
             Merge::RemoveLegacy => "remove-legacy",
             Merge::RemoveManaged => "remove-managed",

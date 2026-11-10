@@ -218,11 +218,6 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
         Ok(file) => file,
         Err(error) => return Ok(fail1(error)),
     };
-    if let Err(error) =
-        crate::harness::native::preflight_selected(&harnesses, home, &sys.cwd, &sys.env)
-    {
-        return Ok(fail1(error.0));
-    }
     let base = if harnesses
         .iter()
         .any(|h| crate::harness::native::IDS.contains(h))
