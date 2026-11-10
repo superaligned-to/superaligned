@@ -197,3 +197,126 @@ pub async fn backfill<S: StorageLike>(
     }
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests {
+    use memory_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+    use memory_store::filesystem::FsStorage;
+
+    use super::*;
+    use crate::ingest_queue::{
+        ExtractionInput, ObservedInput, PersistInput, append_journal_entry, extraction_entry,
+        observed_entry, persist_entry,
+    };
+    use crate::test_support::temp_dir;
+
+    const NS: &str = "team";
+    const SAID: &str = "2023-05-08T13:56:00.000Z";
+
+    async fn observed(dir: &Path, id: &str, session: &str, text: &str) {
+        let entry = observed_entry(&ObservedInput {
+            at: Some("2026-11-09T13:20:35.895Z".to_owned()),
+            namespace: NS.to_owned(),
+            session_key: session.to_owned(),
+            observation_id: id.to_owned(),
+            role: Some("user".to_owned()),
+            content: Some(text.to_owned()),
+            ..ObservedInput::default()
+        });
+        append_journal_entry(dir, &entry).await;
+    }
+
+    #[tokio::test]
+    async fn turns_come_back_dated_and_ordered_and_each_fact_links_to_its_own_turn() {
+        let dir = temp_dir("memory-backfill-");
+        let st = FsStorage::new(dir.path());
+        let mut fm = MemoryFrontmatter::new(
+            "mem-0000000a",
+            MemoryCategory::Fact,
+            SAID,
+            SAID,
+            "observe",
+            NS,
+        );
+        fm.set("observedAt", SAID);
+        st.write_memory(MemoryWrite {
+            frontmatter: fm,
+            content: "Melanie painted a lake sunrise last year".to_owned(),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        observed(dir.path(), "o1", "s1", "Caroline: how was the weekend?").await;
+        observed(
+            dir.path(),
+            "o2",
+            "s1",
+            "Melanie: I painted a lake sunrise last year",
+        )
+        .await;
+        observed(dir.path(), "o3", "s1", "Caroline: lovely").await;
+        let ids: Vec<String> = ["o1", "o2", "o3"].iter().map(|s| (*s).to_owned()).collect();
+        let batch = ExtractionInput {
+            at: Some(SAID.to_owned()),
+            namespace: NS.to_owned(),
+            session_key: "s1".to_owned(),
+            observation_id: "o3".to_owned(),
+            batch_id: "b1".to_owned(),
+            observation_ids: ids.clone(),
+            facts: 1,
+            ..ExtractionInput::default()
+        };
+        append_journal_entry(dir.path(), &extraction_entry(&batch)).await;
+        append_journal_entry(
+            dir.path(),
+            &persist_entry(&PersistInput {
+                at: Some(SAID.to_owned()),
+                namespace: NS.to_owned(),
+                session_key: "s1".to_owned(),
+                observation_id: "o3".to_owned(),
+                batch_id: "b1".to_owned(),
+                observation_ids: ids,
+                verdict: "written".to_owned(),
+                content: Some("Melanie painted a lake sunrise last year".to_owned()),
+                memory_id: Some("mem-0000000a".to_owned()),
+                ..PersistInput::default()
+            }),
+        )
+        .await;
+
+        let report = backfill(&st, dir.path(), None, &[], NS, 8, false)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((report.written, report.linked, report.unlinked), (3, 1, 0));
+        let turns = sources::read(dir.path(), NS)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let got: Vec<(&str, u32, &str)> = turns
+            .iter()
+            .map(|t| (t.id.as_str(), t.pos, t.at.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("turn-o1", 0, SAID),
+                ("turn-o2", 1, SAID),
+                ("turn-o3", 2, SAID)
+            ]
+        );
+        let fact = st
+            .get_memory_by_id("mem-0000000a", None)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("memory is gone"));
+        assert_eq!(
+            fact.frontmatter
+                .get("sourceTurnIds")
+                .map(JsonValue::to_json_string),
+            Some("[\"turn-o2\"]".to_owned())
+        );
+
+        let again = backfill(&st, dir.path(), None, &[], NS, 8, false)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((again.written, again.existing, again.linked), (0, 3, 0));
+    }
+}
