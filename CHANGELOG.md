@@ -113,6 +113,13 @@ The OSS repository is currently private.
   which strips them and installs the ACLP hook. `memory doctor` flags any that
   remain.
 
+- Source turns. Every observed turn is kept after the never-store screen, as a
+  record with a stable id, its place in its session, role, date and text, and
+  each extracted fact stores the turn it came from in `sourceTurnIds`. Recall
+  takes `includeSource` (HTTP, MCP `recall_run`, or the `recall_include_source`
+  setting) to pack those turns, their neighbours and turns that match the
+  prompt themselves, inside the same token budget. `memory sources backfill`
+  rebuilds the records of an existing store from its ingest queue.
 - Floating graph controls, local search, traced recall submission and live
   agent-recall playback.
 - A Labels switch with viewport culling and distance-based detail.
