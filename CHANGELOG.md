@@ -20,7 +20,7 @@ The OSS repository is currently private.
   prompt, so an unrelated prompt got unrelated context. Fused scores are
   normalised against the best hit, so they carry no absolute relevance. It now
   abstains when the closest memory's cosine similarity is under
-  `recall_prompt_min_similarity` (default 0.65, set 0 to turn it off): no
+  `recall_prompt_min_similarity` (default 0.6, set 0 to turn it off): no
   context and no memories are returned, the recall is still journaled with
   empty selections, and the response carries `abstained: {similarity, floor}`.
   Explicit recall (`memory_search`, `recall_run` without `harnessEvent`) is

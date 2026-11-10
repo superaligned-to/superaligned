@@ -682,7 +682,7 @@ async fn a_prompt_with_no_close_memory_injects_nothing_on_the_prompt_surfaces() 
             .expect("prompt-time recall succeeds");
         let (similarity, floor) = out.abstained.expect("nothing close enough to inject");
         assert!(similarity < floor, "{similarity} vs {floor}");
-        assert!((floor - 0.65).abs() < 1e-9);
+        assert!((floor - 0.6).abs() < 1e-9);
         assert!(out.result.context.is_empty());
         assert!(out.result.included_memories.is_empty());
         assert!(out.to_json().get("abstained").is_some());
