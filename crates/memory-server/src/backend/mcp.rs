@@ -261,6 +261,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
                 trace: false,
                 stages: Vec::new(),
                 memories: req.with_memories.then(Vec::new),
+                abstained: None,
             }
             .to_json());
         }

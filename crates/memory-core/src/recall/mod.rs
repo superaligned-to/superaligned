@@ -56,6 +56,20 @@ pub fn gated(prompt: &str) -> bool {
     p.is_empty() || p.starts_with("<task-notification")
 }
 
+/// The best query-to-memory cosine when it is under `floor`: a prompt whose
+/// closest memory is that far away has nothing to recall, so a prompt-time
+/// caller injects nothing. No vector evidence, or a zero floor, never abstains.
+#[must_use]
+pub fn abstain_below(trace: &RecallTrace, floor: f64) -> Option<f64> {
+    if floor <= 0.0 {
+        return None;
+    }
+
+    let best = trace.vector.iter().map(|hit| hit.score).reduce(f64::max)?;
+
+    (best < floor).then_some(best)
+}
+
 const ARTIFACT_PREFIXES: [&str; 2] = ["artifacts/", "work/"];
 
 /// How many candidates a budget-filled recall draws: the search width and the
