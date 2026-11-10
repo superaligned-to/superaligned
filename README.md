@@ -40,7 +40,7 @@ Open <http://127.0.0.1:8788>.
 
 ## Agents
 
-`memory install <target>` wires an agent host: `claude-code`, `codex`, `opencode`, `openclaw`, `hermes`, `omp`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`. Add `--dry-run` to preview the files it writes. Reinstalling replaces hooks from earlier memory integrations and the aclp-ts runtime, and leaves your other hooks alone.
+`memory install <target>` wires an agent host: `claude-code`, `codex`, `opencode`, `openclaw`, `hermes`, `omp`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`. For every host except OpenClaw and Hermes it is `aclp install <host>` plus `aclp server add memory --url <aclp endpoint> --harness <host>`: the host gets one ACLP hook that sends each event to every registered ACLP server, and memory is one of them. That needs Node.js 22+ and `aclp` (`npm i -g @superaligned/aclp`) or `npx`. Add `--dry-run` to preview the commands and files. Reinstalling removes memory's earlier hooks and plugins and leaves your other hooks alone.
 
 MCP-only clients can launch the bridge, which forwards to the running service:
 

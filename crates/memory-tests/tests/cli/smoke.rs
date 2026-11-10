@@ -30,6 +30,27 @@ async fn cli(a: &[&str], home: &Path, cwd: &Path) -> CommandResult {
     main_fn(&args(a), &sys_in(home, cwd)).await
 }
 
+fn aclp_tools() -> TempDir {
+    let bin = temp_dir("cli-smoke-bin-");
+    std::fs::write(bin.path().join("node"), "").unwrap_or_else(|e| panic!("{e}"));
+    let aclp = bin.path().join("aclp");
+    std::fs::write(
+        &aclp,
+        "#!/bin/sh\ncase \"$*\" in *\"server list\"*) echo '[]';; *) echo ok;; esac\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::set_permissions(&aclp, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    bin
+}
+
+async fn cli_with_tools(a: &[&str], home: &Path, cwd: &Path, bin: &Path) -> CommandResult {
+    let mut sys = sys_in(home, cwd);
+    sys.env
+        .insert("PATH".to_owned(), bin.to_string_lossy().into_owned());
+    main_fn(&args(a), &sys).await
+}
+
 struct Ws {
     dir: TempDir,
     home: TempDir,
@@ -128,11 +149,13 @@ async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
     let url = mode_server("none").await;
     use_home_config(&ws);
     let cwd = temp_dir("cli-install-cwd-");
+    let bin = aclp_tools();
     for h in ["claude-code", "codex", "opencode", "openclaw"] {
-        let r = cli(
+        let r = cli_with_tools(
             &["install", h, "--url", &url, "--namespace", "team"],
             ws.home.path(),
             cwd.path(),
+            bin.path(),
         )
         .await;
         assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);
@@ -148,7 +171,7 @@ async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
             && !body.contains("scope"),
         "{body}"
     );
-    let dry = cli(
+    let dry = cli_with_tools(
         &[
             "install",
             "codex",
@@ -160,6 +183,7 @@ async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
         ],
         ws.home.path(),
         cwd.path(),
+        bin.path(),
     )
     .await;
     assert_eq!(dry.exit_code, 0, "{:?}", dry.err);

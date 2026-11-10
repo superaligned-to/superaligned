@@ -10,15 +10,33 @@ The OSS repository is currently private.
 
 ### Added
 
-- `memory install` removes hooks left by the `@superaligned/aclp` runtime
-  (`aclp-hook.js`, anything under `~/.config/aclp/runtime` or `bin`) from the
-  Claude Code and Codex settings and keeps every other hook. For those three
-  hosts it also drops the earlier stdio `memory` entry from
-  `~/.config/aclp/servers.json` and leaves other servers and the file mode
-  alone. `--dry-run` reports both, and prints the `aclp endpoint` that is
-  written to `harness.json` as `aclpUrl`.
-- `memory doctor` flags the aclp-ts runtime hooks and plugins in any harness
-  config, and a leftover stdio `memory` entry in `~/.config/aclp/servers.json`.
+- `memory install <harness>` installs hooks the ACLP way for every harness
+  except OpenClaw and Hermes. It removes memory's earlier native hooks, loader
+  plugins and the earlier stdio `memory` entry in `~/.config/aclp/servers.json`
+  (every other hook and server is kept), runs `aclp install <harness> --yes`,
+  then registers memory with `aclp server add memory --url <aclpUrl> --harness
+  <harness>` for `session.started`, `session.ended`, `input.submitted` and
+  `tool.finished`. Re-running merges the harness into an existing `memory`
+  registration and keeps the events the user switched off. It uses `aclp` on
+  `PATH`, else `npx -y @superaligned/aclp@0.1.0`, and needs Node.js 22+. A
+  remote memory server has no loopback ACLP endpoint, so the hook is installed
+  and the registration is skipped with a message. `--dry-run` prints the exact
+  commands and runs nothing but `aclp install --dry-run`. The installed hook
+  fans each event out to every registered ACLP server with per-server and
+  per-event consent.
+- `memory doctor` checks `aclp status --json` (hook installed per harness) and
+  `aclp server list --json` (memory registered for the harness, events shared),
+  flags memory's own native hooks and the old adapter as superseded, and warns
+  when Node.js or `aclp` is missing.
+- `harness.json` carries `aclpUrl`, and `memory install` prints it as `aclp
+  endpoint`.
+
+### Changed
+
+- Claude Code, Codex, OpenCode, OMP, Amp, Cline, Cursor, Gemini CLI, Copilot
+  CLI, Kiro CLI and Devin CLI no longer run `memory hook`. The command stays so
+  hooks installed by earlier releases keep working until `memory install` is
+  run again.
 
 - Floating graph controls, local search, traced recall submission and live
   agent-recall playback.
