@@ -61,6 +61,7 @@ enum_field!(
     OpenAi => "openai",
     Claude => "claude",
     OpenCode => "opencode",
+    ChatGpt => "chatgpt",
 );
 enum_field!(
     #[derive(Default)]

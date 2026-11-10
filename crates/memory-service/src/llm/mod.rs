@@ -13,6 +13,8 @@
 //! place that turns configuration into a transport, so `serve` and `doctor`
 //! cannot end up disagreeing about which provider is in use.
 
+pub mod chatgpt;
+pub mod chatgpt_auth;
 pub mod claude;
 pub mod cli;
 pub mod codex;

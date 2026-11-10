@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use crate::config::{Config, is_private_host};
 
+use super::chatgpt::ChatGptTransport;
+use super::chatgpt_auth::{ChatGptTokens, Endpoints, Store};
 use super::claude::{ClaudeTransport, ClaudeTransportOptions};
 use super::cli::{ContainedRunner, contained_env};
 use super::codex::{CodexTransport, CodexTransportOptions, ProcessSpawner};
@@ -43,6 +45,23 @@ pub fn select_transport(
                 reasoning_effort: None,
                 spawner: Arc::new(ProcessSpawner),
             })))
+        }
+        crate::config::LlmProvider::ChatGpt => {
+            let http = match client {
+                Some(client) => client,
+                None => http_client()?,
+            };
+            let tokens = ChatGptTokens::new(
+                Store::in_dir(std::path::Path::new(&config.data_dir)),
+                http.clone(),
+                Endpoints::default(),
+            );
+
+            Ok(Arc::new(ChatGptTransport::new(
+                Arc::new(tokens),
+                config.llm_base_url.clone(),
+                http,
+            )))
         }
         crate::config::LlmProvider::Claude => {
             Ok(Arc::new(ClaudeTransport::new(ClaudeTransportOptions {
@@ -100,6 +119,7 @@ pub fn describe_provider(config: &Config) -> String {
         crate::config::LlmProvider::Codex => {
             format!("codex CLI ({})", config.codex_executable)
         }
+        crate::config::LlmProvider::ChatGpt => "ChatGPT sign-in".to_owned(),
         crate::config::LlmProvider::Claude => {
             format!("claude CLI ({})", config.claude_executable)
         }
