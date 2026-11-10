@@ -36,6 +36,7 @@ use crate::sys::now_ms;
 
 pub mod harness;
 pub mod ollama;
+pub mod probe;
 pub mod profiles;
 pub mod storage;
 
@@ -769,6 +770,15 @@ pub async fn run_doctor_cli(
     sys: &Sys,
 ) -> CommandResult {
     let mut res = run_doctor(cfg, sys).await;
+    if argv.iter().any(|a| a == "--probe-hooks") {
+        let with_prompt = argv.iter().any(|a| a == "--with-prompt");
+        let report = probe::run(&probe::real(&sys.home, &sys.env, with_prompt));
+        res.out.extend(report.out);
+        if !report.err.is_empty() {
+            res.err.extend(report.err);
+            res.exit_code = 1;
+        }
+    }
     let embedded = cfg.storage_driver == memory_service::config::StorageDriver::PostgresEmbedded;
     if embedded && argv.iter().any(|a| a == "--fix") {
         match ensure_dist(&sys.home, &cfg.data_dir).await {

@@ -26,6 +26,8 @@ memory serve
 
 `init` writes `~/.memory/memory.toml` and chooses storage, inference and agent connections. The service is HTTP/MCP only at <http://127.0.0.1:8787>. Local access needs no login, so keep the service on loopback.
 
+`memory doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to memory. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest journal, which the idle flush sends to extraction.
+
 ## Dashboard
 
 `memory-ui` is a separate, read-only dashboard over the HTTP API: overview, memories, activity and recalls, ingestion, and the 3D graph. Writes and admin changes go through the CLI and MCP. Build it with Node.js 26.11.1 and pnpm 10.30.3, then start it next to a running server:

@@ -22,6 +22,12 @@ The OSS repository is currently private.
   session's buffered turns with `session.ended`. The host's `providerRuntime`
   is not in an OpenClaw release yet (on `main` after 2026.11.3), and older
   hosts ignore it.
+- `memory doctor --probe-hooks` runs each installed command-style aclp hook (Claude
+  Code, Codex, Cursor, Gemini CLI, Copilot CLI, Kiro CLI) with a synthetic
+  `session.started` event under a scratch `ACLP_CONFIG_DIR`, so delivery to
+  memory is judged from that run alone and nothing is stored. Plugin-style
+  harnesses are checked statically. `--with-prompt` also sends a synthetic
+  prompt and reports returned context.
 - `memory install <harness>` installs hooks the ACLP way for every harness
   except OpenClaw. It removes memory's earlier native hooks, loader
   plugins and the earlier stdio `memory` entry in `~/.config/aclp/servers.json`
