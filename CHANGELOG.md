@@ -10,6 +10,16 @@ The OSS repository is currently private.
 
 ### Added
 
+- `memory install` removes hooks left by the `@superaligned/aclp` runtime
+  (`aclp-hook.js`, anything under `~/.config/aclp/runtime` or `bin`) from the
+  Claude Code and Codex settings and keeps every other hook. For those three
+  hosts it also drops the earlier stdio `memory` entry from
+  `~/.config/aclp/servers.json` and leaves other servers and the file mode
+  alone. `--dry-run` reports both, and prints the `aclp endpoint` that is
+  written to `harness.json` as `aclpUrl`.
+- `memory doctor` flags the aclp-ts runtime hooks and plugins in any harness
+  config, and a leftover stdio `memory` entry in `~/.config/aclp/servers.json`.
+
 - Floating graph controls, local search, traced recall submission and live
   agent-recall playback.
 - A Labels switch with viewport culling and distance-based detail.

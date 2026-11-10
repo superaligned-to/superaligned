@@ -4,6 +4,7 @@ use memory_service::config::Config;
 use memory_service::env_compat::Env;
 
 use crate::args::read_flag;
+use crate::harness::aclp_registry::{has_stale_memory, registry_path, remove_stale_memory};
 use crate::harness::install::apply;
 use crate::harness::openclaw::{activate, activation, run_quiet};
 use crate::harness::plan::shell_quote;
@@ -36,6 +37,11 @@ pub fn install_usage() -> Vec<String> {
 }
 
 const HERMES_ACTIVATE: [&str; 4] = ["config", "set", "memory.provider", "memory"];
+
+fn stale_registry(harness: &str, home: &str) -> bool {
+    matches!(harness, "claude-code" | "codex" | "opencode")
+        && std::fs::read_to_string(registry_path(home)).is_ok_and(|raw| has_stale_memory(&raw))
+}
 
 pub fn hermes_home(env: &Env) -> Option<String> {
     env.get("HERMES_HOME")
@@ -218,8 +224,17 @@ async fn install_inner(
                 .iter()
                 .map(|c| format!("  run: {}", c.join(" "))),
         );
+        if stale_registry(harness, &sys.home) {
+            out.push(format!(
+                "  remove: the earlier memory entry in {}",
+                registry_path(&sys.home)
+            ));
+        }
         out.push(String::new());
         out.push(format!("local service: {server}"));
+        if let Some(a) = &aclp {
+            out.push(format!("aclp endpoint: {a}"));
+        }
         out.push(format!("namespace: {namespace}"));
         out.push(String::new());
         out.extend(plan.notes.iter().map(|n| format!("  {n}")));
@@ -245,8 +260,17 @@ async fn install_inner(
     let res = apply(&plan, &sys.home, path).map_err(|e| e.0)?;
     let mut out = vec![format!("installed memory hooks for {}:", plan.harness)];
     out.extend(res.written.iter().map(|p| format!("  {p}")));
+    if stale_registry(harness, &sys.home) && remove_stale_memory(&sys.home).map_err(|e| e.0)? {
+        out.push(format!(
+            "  removed the earlier memory entry from {}",
+            registry_path(&sys.home)
+        ));
+    }
     out.push(String::new());
     out.push(format!("local service: {server}"));
+    if let Some(a) = &aclp {
+        out.push(format!("aclp endpoint: {a}"));
+    }
     out.push(format!("namespace: {namespace}"));
     out.push(String::new());
     out.extend(res.notes.iter().map(|n| format!("  {n}")));
@@ -262,4 +286,114 @@ async fn install_inner(
         out.push(activate_hermes(&hdir, &sys.env, false));
     }
     Ok(ok(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    const OLD: &str = r#"{"version":1,"servers":[
+        {"id":"memory","manifest":{"transport":{"type":"stdio","command":"/b/memory","args":["aclp","serve"]}}},
+        {"id":"endurance","endpoint":"https://e.example/aclp"}
+    ]}"#;
+
+    fn home(tag: &str) -> Sys {
+        let dir = std::env::temp_dir().join(format!("memory-install-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".config/aclp")).unwrap_or_else(|e| panic!("{e}"));
+        let h = dir.to_string_lossy().into_owned();
+        Sys {
+            home: h.clone(),
+            cwd: h,
+            env: Env::default(),
+        }
+    }
+
+    fn seed(sys: &Sys) -> String {
+        let path = registry_path(&sys.home);
+        std::fs::write(&path, OLD).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .unwrap_or_else(|e| panic!("{e}"));
+        path
+    }
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[tokio::test]
+    async fn install_removes_only_the_stale_registry_entry_and_records_the_aclp_endpoint() {
+        let sys = home("real");
+        let path = seed(&sys);
+        let r = run_install(
+            None,
+            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        )
+        .await;
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        let raw = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            raw.contains("endurance") && !raw.contains("\"serve\""),
+            "{raw}"
+        );
+        let mode = std::fs::metadata(&path)
+            .map(|m| m.permissions().mode() & 0o777)
+            .unwrap_or(0);
+        assert_eq!(mode, 0o600);
+        let settings = std::fs::read_to_string(format!("{}/.memory/harness.json", sys.home))
+            .unwrap_or_default();
+        assert!(
+            settings.contains("\"aclpUrl\": \"http://127.0.0.1:8788/aclp\""),
+            "{settings}"
+        );
+        assert!(
+            r.out
+                .iter()
+                .any(|l| l == "aclp endpoint: http://127.0.0.1:8788/aclp")
+        );
+        assert!(
+            r.out
+                .iter()
+                .any(|l| l.contains("removed the earlier memory entry"))
+        );
+
+        let again = run_install(
+            None,
+            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        )
+        .await;
+        assert_eq!(again.exit_code, 0, "{:?}", again.err);
+        assert!(!again.out.iter().any(|l| l.contains("earlier memory entry")));
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn dry_run_reports_the_registry_removal_and_changes_nothing() {
+        let sys = home("dry");
+        let path = seed(&sys);
+        let r = run_install(
+            None,
+            &args(&["codex", "--url", "http://127.0.0.1:8787", "--dry-run"]),
+            &sys,
+        )
+        .await;
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        assert!(
+            r.out
+                .iter()
+                .any(|l| l.contains("remove: the earlier memory entry"))
+        );
+        assert!(
+            r.out
+                .iter()
+                .any(|l| l == "aclp endpoint: http://127.0.0.1:8788/aclp")
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), OLD);
+        assert!(!std::path::Path::new(&format!("{}/.memory/harness.json", sys.home)).exists());
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
 }

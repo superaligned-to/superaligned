@@ -254,7 +254,7 @@ fn io_err(target: &str, e: std::io::Error) -> InstallError {
     InstallError(format!("{target}: {e}"))
 }
 
-fn write_atomic(target: &str, contents: &str, mode: u32) -> Result<(), InstallError> {
+pub fn write_atomic(target: &str, contents: &str, mode: u32) -> Result<(), InstallError> {
     let resolved = match fs::symlink_metadata(target) {
         Ok(m) if m.file_type().is_symlink() => fs::canonicalize(target)
             .map_err(|e| io_err(target, e))?

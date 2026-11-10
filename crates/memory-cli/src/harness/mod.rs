@@ -1,3 +1,4 @@
+pub mod aclp_registry;
 pub mod hook_command;
 pub mod install;
 pub mod native;

@@ -140,9 +140,18 @@ pub async fn check_harness<F: ProbeFetch>(
         read: &read,
         executable: &*deps.executable,
     };
+    let registry = crate::harness::aclp_registry::registry_path(&deps.home);
+    let stale_registry =
+        read(&registry).is_some_and(|raw| crate::harness::aclp_registry::has_stale_memory(&raw));
+    if stale_registry {
+        err.push(format!(
+            "aclp registry: {registry} still lists memory as a stdio server (`memory aclp serve`), which no longer exists. Run: memory install claude-code (it removes the entry), or `aclp server remove memory` if you use aclp-ts"
+        ));
+    }
     let Some(mut failed) = check_install(&install, out, err) else {
         return true;
     };
+    failed |= stale_registry;
     let default = settings_path(&deps.env, &deps.home);
     let mut files = Vec::new();
     for harness in harness::installed(&install) {

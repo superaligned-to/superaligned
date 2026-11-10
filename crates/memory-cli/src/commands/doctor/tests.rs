@@ -527,6 +527,63 @@ async fn leftover_opencode_plugins_are_flagged() {
 }
 
 #[tokio::test]
+async fn the_aclp_ts_runtime_is_flagged_as_an_earlier_integration() {
+    let mut files = installed_files();
+    add_claude_hook(
+        &mut files,
+        "Stop",
+        serde_json::json!(["/home/op/.config/aclp/runtime/aclp-hook.js", "claude-code"]),
+    );
+    files.insert(
+        format!("{HOME}/.config/opencode/plugins/aclp.js"),
+        "import '/home/op/.config/aclp/runtime/aclp-opencode.js'\n".to_owned(),
+    );
+    let r = run_harness_doctor_with(&probe(files, ok_answer())).await;
+    let errs = r.err.join("\n");
+    assert_eq!(r.exit_code, 1, "{errs}");
+    assert!(
+        errs.contains("harness hooks (claude-code)")
+            && errs.contains("Run: memory install claude-code"),
+        "{errs}"
+    );
+    assert!(
+        errs.contains(
+            "/home/op/.config/opencode/plugins/aclp.js still run an earlier memory integration"
+        ),
+        "{errs}"
+    );
+}
+
+#[tokio::test]
+async fn the_old_stdio_registry_entry_is_flagged_and_other_servers_are_not() {
+    let path = format!("{HOME}/.config/aclp/servers.json");
+    let old = r#"{"version":1,"servers":[{"id":"memory","manifest":{"transport":{"type":"stdio","command":"/b/memory","args":["aclp","serve"]}}}]}"#;
+    let mut files = installed_files();
+    files.insert(path.clone(), old.to_owned());
+    let r = run_harness_doctor_with(&probe(files, ok_answer())).await;
+    let errs = r.err.join("\n");
+    assert_eq!(r.exit_code, 1, "{errs}");
+    assert!(
+        errs.contains(&format!("aclp registry: {path}"))
+            && errs.contains("aclp server remove memory"),
+        "{errs}"
+    );
+
+    let mut files = installed_files();
+    files.insert(
+        path,
+        r#"{"version":1,"servers":[{"id":"endurance","endpoint":"https://e.example/aclp"}]}"#
+            .to_owned(),
+    );
+    let r = run_harness_doctor_with(&probe(files, ok_answer())).await;
+    assert!(
+        !r.err.iter().any(|e| e.contains("aclp registry")),
+        "{:?}",
+        r.err
+    );
+}
+
+#[tokio::test]
 async fn an_unreachable_namespace_is_a_failure() {
     let answer: Answer = Arc::new(|_| {
         json(

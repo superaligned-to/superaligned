@@ -40,7 +40,7 @@ Open <http://127.0.0.1:8788>.
 
 ## Agents
 
-`memory install <target>` wires an agent host: `claude-code`, `codex`, `opencode`, `openclaw`, `hermes`, `omp`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`. Add `--dry-run` to preview the files it writes.
+`memory install <target>` wires an agent host: `claude-code`, `codex`, `opencode`, `openclaw`, `hermes`, `omp`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`. Add `--dry-run` to preview the files it writes. Reinstalling replaces hooks from earlier memory integrations and the aclp-ts runtime, and leaves your other hooks alone.
 
 MCP-only clients can launch the bridge, which forwards to the running service:
 

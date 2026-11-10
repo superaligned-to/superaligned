@@ -1063,6 +1063,35 @@ mod coexistence_tests {
     }
 
     #[test]
+    fn reinstall_strips_the_aclp_ts_runtime_and_keeps_user_hooks() {
+        let home = Home::new();
+        let user = |cmd: &str| json!({"matcher":"*","hooks":[{"type":"command","command":cmd}]});
+        home.put(
+            ".claude/settings.json",
+            &json!({"theme":"dark","hooks":{
+                "UserPromptSubmit":[
+                    user("endurance-hook prompt"),
+                    user("node /h/.config/aclp/runtime/aclp-hook.js claude-code UserPromptSubmit")
+                ],
+                "PostToolUse":[user("rtk rewrite"), user("tmux-notify")]
+            }}),
+        );
+        home.install("claude-code");
+        let raw = std::fs::read_to_string(home.0.join(".claude/settings.json"))
+            .expect("Claude settings should be readable");
+        assert!(!raw.contains("aclp-hook.js"), "{raw}");
+        for keep in [
+            "endurance-hook prompt",
+            "rtk rewrite",
+            "tmux-notify",
+            "\"theme\"",
+        ] {
+            assert!(raw.contains(keep), "{keep}: {raw}");
+        }
+        assert!(raw.contains("memory"), "{raw}");
+    }
+
+    #[test]
     fn explicit_import_disable_is_respected_but_project_reenable_conflicts() {
         let home = Home::new();
         home.install("claude-code");

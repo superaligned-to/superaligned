@@ -1,7 +1,7 @@
 use memory_core::js_json::JsonValue;
 use memory_service::env_compat::Env;
 
-use crate::harness::hook_command::{is_adapter_handler, is_generated_plugin};
+use crate::harness::hook_command::{has_adapter_text, is_adapter_handler, is_generated_plugin};
 use crate::harness::install::strip_jsonc;
 use crate::harness::native::{IDS, config_path};
 use crate::harness::plan::{HERMES_FILES, path_join};
@@ -169,7 +169,7 @@ fn stale(i: &Install, harness: &str) -> Vec<String> {
     let Ok(path) = config_path(harness, i.home, i.env) else {
         return Vec::new();
     };
-    match harness {
+    let mut found: Vec<String> = match harness {
         "claude-code" | "codex" => json((i.read)(&path))
             .map(|cfg| {
                 events(&cfg)
@@ -181,10 +181,16 @@ fn stale(i: &Install, harness: &str) -> Vec<String> {
             .unwrap_or_default(),
         "opencode" => opencode_plugins(i)
             .into_iter()
-            .filter(|p| (i.read)(p).is_some_and(|raw| is_generated_plugin(&raw)))
+            .filter(|p| {
+                (i.read)(p).is_some_and(|raw| is_generated_plugin(&raw) || has_adapter_text(&raw))
+            })
             .collect(),
         _ => Vec::new(),
+    };
+    if found.is_empty() && (i.read)(&path).is_some_and(|raw| has_adapter_text(&raw)) {
+        found.push(path);
     }
+    found
 }
 
 pub fn installed(i: &Install) -> Vec<&'static str> {
