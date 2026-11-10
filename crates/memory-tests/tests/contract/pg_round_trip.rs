@@ -724,7 +724,10 @@ async fn opening_a_version_three_store_backfills_its_graph_and_resumes() {
         .query_one(&format!("select version from {schema}.schema_version"), &[])
         .await
         .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(version.get::<_, i32>(0), 4);
+    assert_eq!(
+        version.get::<_, i32>(0),
+        memory_store::schema::CURRENT_VERSION
+    );
     ok(store.close().await, "close backfilled");
 
     admin
