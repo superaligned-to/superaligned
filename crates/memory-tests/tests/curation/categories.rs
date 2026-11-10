@@ -103,6 +103,7 @@ async fn persist_one<S: StorageLike>(
             document_ref: None,
             chunk_hash: None,
             observed_at: None,
+            turns: Vec::new(),
         },
         &mut |_| {},
     )
@@ -231,6 +232,7 @@ async fn relations_and_links_of_a_fact_are_stored_with_the_note() {
             document_ref: None,
             chunk_hash: None,
             observed_at: None,
+            turns: Vec::new(),
         },
         &mut |_| {},
     )

@@ -131,6 +131,7 @@ async fn put<S: StorageLike>(storage: &S, ns: &str, content: &str) -> MemoryFile
             document_ref: None,
             chunk_hash: None,
             observed_at: None,
+            turns: Vec::new(),
         },
         &mut |_| {},
     )
@@ -192,6 +193,7 @@ async fn correct<S: StorageLike>(
                     document_ref: None,
                     chunk_hash: None,
                     observed_at: None,
+                    turns: Vec::new(),
                 },
                 &mut |_| {},
             )
