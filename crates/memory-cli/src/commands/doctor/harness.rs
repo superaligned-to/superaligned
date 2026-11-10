@@ -4,12 +4,11 @@ use memory_service::env_compat::Env;
 use crate::harness::hook_command::{has_adapter_text, is_adapter_handler, is_generated_plugin};
 use crate::harness::install::strip_jsonc;
 use crate::harness::native::{IDS, config_path};
-use crate::harness::plan::{HERMES_FILES, path_join};
+use crate::harness::plan::path_join;
 
 pub struct Install<'a> {
     pub aclp: &'a crate::harness::aclp_cli::Aclp,
     pub home: &'a str,
-    pub hermes: &'a str,
     pub env: &'a Env,
     pub read: &'a dyn Fn(&str) -> Option<String>,
     pub executable: &'a dyn Fn(&str) -> bool,
@@ -26,10 +25,6 @@ fn arr(v: Option<&JsonValue>) -> Vec<JsonValue> {
     v.and_then(JsonValue::as_array)
         .map(<[_]>::to_vec)
         .unwrap_or_default()
-}
-
-fn text(v: Option<&JsonValue>) -> Option<&str> {
-    v.and_then(JsonValue::as_str)
 }
 
 fn handlers(cfg: &JsonValue, event: &str) -> Vec<JsonValue> {
@@ -66,10 +61,6 @@ const OPENCLAW_FILES: [&str; 3] = ["index.mjs", "package.json", "openclaw.plugin
 
 fn openclaw_dir(home: &str) -> String {
     path_join(&[home, ".openclaw", "extensions", "memory"])
-}
-
-fn hermes_plugin_dir(hermes: &str) -> String {
-    path_join(&[hermes, "plugins", "memory"])
 }
 
 pub(super) fn managed_native_settings(harness: &str, home: &str, raw: &str) -> Option<Vec<String>> {
@@ -196,11 +187,6 @@ fn stale(i: &Install, harness: &str) -> Vec<String> {
 
 pub fn installed(i: &Install) -> Vec<&'static str> {
     let mut out = Vec::new();
-    if (i.read)(&path_join(&[i.hermes, "memory.toml"])).is_some()
-        || (i.read)(&path_join(&[&hermes_plugin_dir(i.hermes), "__init__.py"])).is_some()
-    {
-        out.push("hermes");
-    }
     if (i.read)(&path_join(&[&openclaw_dir(i.home), "openclaw.plugin.json"])).is_some() {
         out.push("openclaw");
     }
@@ -226,10 +212,6 @@ fn native_left(i: &Install, harness: &str) -> Option<String> {
 fn check_bundles(i: &Install, hs: &[&str], out: &mut Vec<String>, err: &mut Vec<String>) {
     for h in hs {
         let (dir, files): (String, Vec<&str>) = match *h {
-            "hermes" => (
-                hermes_plugin_dir(i.hermes),
-                HERMES_FILES.iter().map(|(n, _)| *n).collect(),
-            ),
             "openclaw" => (openclaw_dir(i.home), OPENCLAW_FILES.to_vec()),
             _ => continue,
         };
@@ -244,18 +226,6 @@ fn check_bundles(i: &Install, hs: &[&str], out: &mut Vec<String>, err: &mut Vec<
                 "{h} plugin: {dir} is missing {}. Run: memory install {h}",
                 missing.join(", ")
             ));
-        }
-    }
-    if hs.contains(&"hermes") {
-        let p = path_join(&[i.hermes, "memory.toml"]);
-        let cfg = (i.read)(&p).and_then(|raw| memory_core::toml_json::parse(&raw).ok());
-        match text(cfg.as_ref().and_then(|c| c.get("endpoint"))) {
-            Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
-                out.push(format!("hermes config: {p} posts to {url}"));
-            }
-            _ => err.push(format!(
-                "hermes config: {p} names no memory ACLP endpoint. Run: memory install hermes"
-            )),
         }
     }
 }

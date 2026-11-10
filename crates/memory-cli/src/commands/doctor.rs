@@ -138,12 +138,9 @@ pub async fn check_harness<F: ProbeFetch>(
     err: &mut Vec<String>,
 ) -> bool {
     let read = |p: &str| (deps.read_text)(p);
-    let hermes = crate::commands::install::hermes_home(&deps.env)
-        .unwrap_or_else(|| crate::harness::plan::path_join(&[&deps.home, ".hermes"]));
     let aclp = crate::harness::aclp_cli::probe(&deps.aclp_base, &*deps.aclp_run);
     let install = Install {
         home: &deps.home,
-        hermes: &hermes,
         env: &deps.env,
         read: &read,
         executable: &*deps.executable,

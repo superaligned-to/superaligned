@@ -4,15 +4,13 @@ use memory_core::js_json::JsonValue;
 
 use super::openclaw;
 
-const HERMES_TIMEOUT_MS: u64 = 120_000;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub const HARNESS_IDS: [&str; 13] = [
+pub const HARNESS_IDS: [&str; 12] = [
     "claude-code",
     "codex",
     "opencode",
     "openclaw",
-    "hermes",
     "omp",
     "cursor",
     "gemini-cli",
@@ -21,21 +19,6 @@ pub const HARNESS_IDS: [&str; 13] = [
     "amp",
     "cline-cli",
     "devin-cli",
-];
-
-pub const HERMES_FILES: [(&str, &str); 3] = [
-    (
-        "__init__.py",
-        include_str!("../../../../apps/hermes/memory/__init__.py"),
-    ),
-    (
-        "host.py",
-        include_str!("../../../../apps/hermes/memory/host.py"),
-    ),
-    (
-        "plugin.yaml",
-        include_str!("../../../../apps/hermes/memory/plugin.yaml"),
-    ),
 ];
 
 pub fn is_harness_id(raw: &str) -> bool {
@@ -87,7 +70,6 @@ pub struct InstallOpts {
     pub namespace: String,
     pub home: String,
     pub settings_file: Option<String>,
-    pub hermes_home: Option<String>,
     pub aclp_url: Option<String>,
 }
 
@@ -185,9 +167,6 @@ fn validate(opts: &InstallOpts) -> Result<(), InstallError> {
     }
     require_absolute("memory binary", &opts.bin)?;
     require_absolute("home", &opts.home)?;
-    if let Some(h) = &opts.hermes_home {
-        require_absolute("HERMES_HOME", h)?;
-    }
     if let Some(sf) = &opts.settings_file {
         require_absolute("settings file", sf)?;
         if opts.harness == "openclaw" {
@@ -264,54 +243,6 @@ pub fn claude_code_mcp_servers(bin: &str) -> JsonValue {
     )])
 }
 
-pub fn hermes_dir(opts: &InstallOpts) -> String {
-    opts.hermes_home
-        .clone()
-        .unwrap_or_else(|| path_join(&[&opts.home, ".hermes"]))
-}
-
-pub fn hermes_config(opts: &InstallOpts) -> JsonValue {
-    let endpoint = opts
-        .aclp_url
-        .clone()
-        .or_else(|| crate::install_paths::aclp_url(&opts.url, None));
-    let mut entries = Vec::new();
-    if let Some(endpoint) = endpoint {
-        entries.push(("endpoint", s(&endpoint)));
-    }
-    entries.push(("timeout_ms", JsonValue::from(HERMES_TIMEOUT_MS)));
-    obj(entries)
-}
-
-fn hermes_plan(opts: &InstallOpts, secret: InstallTarget) -> InstallPlan {
-    let dir = hermes_dir(opts);
-    let mut targets = vec![secret];
-    for (name, body) in HERMES_FILES {
-        targets.push(target(
-            path_join(&[&dir, "plugins", "memory", name]),
-            body.to_owned(),
-            0o644,
-            Merge::Replace,
-        ));
-    }
-    targets.push(target(
-        path_join(&[&dir, "memory.toml"]),
-        memory_core::toml_json::to_string(&hermes_config(opts)),
-        0o644,
-        Merge::Replace,
-    ));
-    InstallPlan {
-        harness: "hermes".to_owned(),
-        targets,
-        commands: Vec::new(),
-        notes: vec![
-            format!("Hermes loads the provider from {dir}/plugins/memory and reads {dir}/memory.toml."),
-            "The provider posts each turn to memory's local ACLP endpoint; it fails open when memory is not running.".to_owned(),
-            "Activate with: hermes config set memory.provider memory, restart Hermes, then confirm with: hermes memory status".to_owned(),
-        ],
-    }
-}
-
 fn target(path: String, contents: String, mode: u32, merge: Merge) -> InstallTarget {
     InstallTarget {
         path,
@@ -371,40 +302,37 @@ pub fn plan_for_env(
     }
     let secret = secret_target(opts);
     let home = opts.home.as_str();
-    let plan = match opts.harness.as_str() {
-        "hermes" => hermes_plan(opts, secret),
-        _ => {
-            let dir = path_join(&[home, ".openclaw", "extensions", "memory"]);
-            InstallPlan {
-                harness: "openclaw".to_owned(),
-                targets: vec![
-                    secret,
-                    target(
-                        path_join(&[&dir, "index.mjs"]),
-                        openclaw::BUNDLE.to_owned(),
-                        0o644,
-                        Merge::Replace,
-                    ),
-                    target(
-                        path_join(&[&dir, "package.json"]),
-                        pretty(&openclaw::package()),
-                        0o644,
-                        Merge::Replace,
-                    ),
-                    target(
-                        path_join(&[&dir, "openclaw.plugin.json"]),
-                        pretty(&openclaw::manifest()),
-                        0o644,
-                        Merge::Replace,
-                    ),
-                ],
-                commands: Vec::new(),
-                notes: notes(&[
-                    "OpenClaw loads the plugin from ~/.openclaw/extensions/memory; it reaches memory through its local ACLP endpoint.",
-                    "Activation sets plugins.slots.memory, the plugin entry, conversation access and its config with openclaw config set, which needs the gateway stopped.",
-                    "Restart the gateway, then confirm with: openclaw plugins inspect memory --runtime --json",
-                ]),
-            }
+    let plan = {
+        let dir = path_join(&[home, ".openclaw", "extensions", "memory"]);
+        InstallPlan {
+            harness: "openclaw".to_owned(),
+            targets: vec![
+                secret,
+                target(
+                    path_join(&[&dir, "index.mjs"]),
+                    openclaw::BUNDLE.to_owned(),
+                    0o644,
+                    Merge::Replace,
+                ),
+                target(
+                    path_join(&[&dir, "package.json"]),
+                    pretty(&openclaw::package()),
+                    0o644,
+                    Merge::Replace,
+                ),
+                target(
+                    path_join(&[&dir, "openclaw.plugin.json"]),
+                    pretty(&openclaw::manifest()),
+                    0o644,
+                    Merge::Replace,
+                ),
+            ],
+            commands: Vec::new(),
+            notes: notes(&[
+                "OpenClaw loads the plugin from ~/.openclaw/extensions/memory; it reaches memory through its local ACLP endpoint.",
+                "Activation sets plugins.slots.memory, the plugin entry, conversation access and its config with openclaw config set, which needs the gateway stopped.",
+                "Restart the gateway, then confirm with: openclaw plugins inspect memory --runtime --json",
+            ]),
         }
     };
     Ok(plan)

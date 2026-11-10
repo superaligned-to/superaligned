@@ -32,7 +32,7 @@ pub fn usage() -> Vec<String> {
         "  doctor                    check local service and model configuration",
         "  memories [--namespace <ns>]",
         "                            list memories available to the local access context",
-        "  install <harness>         inject local memory hooks into a supported harness",
+        "  install <harness>         install the aclp hook and register memory with it",
     ]
     .iter()
     .map(|s| (*s).to_owned())

@@ -327,8 +327,8 @@ async fn native_doctor_ignores_the_ambient_namespace() {
 }
 
 #[tokio::test]
-async fn a_hermes_or_openclaw_only_install_reaches_the_bridge_checks() {
-    for harness in ["hermes", "openclaw"] {
+async fn an_openclaw_only_install_reaches_the_bridge_checks() {
+    for harness in ["openclaw"] {
         let mut files = BTreeMap::new();
         install_into(&mut files, harness);
         files.insert(

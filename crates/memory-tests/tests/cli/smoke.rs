@@ -6,7 +6,6 @@ use std::path::Path;
 use memory_cli::dispatch::main_fn;
 use memory_cli::result::CommandResult;
 use memory_cli::sys::Sys;
-use memory_core::js_json::JsonValue;
 use memory_service::env_compat::Env;
 use memory_tests::{TempDir, temp_dir};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -289,87 +288,6 @@ async fn a_stopped_daemon_reports_itself_and_init_needs_a_terminal() {
     let init = ws.run(&["init"]).await;
     assert_eq!(init.exit_code, 1);
     assert!(joined(&init.err).contains("needs a terminal to ask questions"));
-}
-
-fn fake_hermes(dir: &Path) -> std::path::PathBuf {
-    let calls = dir.join("calls");
-    let script = dir.join("hermes");
-    let body = format!(
-        "#!/bin/sh\necho \"$HERMES_HOME $*\" >> '{}'\n",
-        calls.display()
-    );
-    if let Err(e) = std::fs::write(&script, body) {
-        panic!("{e}");
-    }
-    if let Err(e) = std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)) {
-        panic!("{e}");
-    }
-    calls
-}
-
-async fn install_hermes(sys: &Sys, url: &str, extra: &[&str]) -> CommandResult {
-    let mut a = vec!["install", "hermes", "--url", url, "--namespace", "team"];
-    a.extend_from_slice(extra);
-    main_fn(&args(&a), sys).await
-}
-
-#[tokio::test]
-async fn install_hermes_writes_under_hermes_home_and_activates_through_its_cli() {
-    let ws = workspace();
-    use_home_config(&ws);
-    let cwd = temp_dir("cli-hermes-cwd-");
-    let url = mode_server("none").await;
-    let hh = temp_dir("cli-hermes-home-");
-    let bin = temp_dir("cli-hermes-bin-");
-    let calls = fake_hermes(bin.path());
-    let hdir = hh.path().to_string_lossy().into_owned();
-    let mut sys = sys_in(ws.home.path(), cwd.path());
-    sys.env.insert("HERMES_HOME".to_owned(), hdir.clone());
-    sys.env.insert(
-        "PATH".to_owned(),
-        format!("{}:/usr/bin:/bin", bin.path().display()),
-    );
-    let dry = install_hermes(&sys, &url, &["--dry-run"]).await;
-    assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
-    assert!(!calls.exists());
-    assert!(!hh.path().join("memory.toml").exists());
-    assert_ne!(hh.path(), ws.home.path());
-    let done = install_hermes(&sys, &url, &[]).await;
-    assert_eq!(done.exit_code, 0, "{:?}", done.err);
-    let called = std::fs::read_to_string(&calls).unwrap_or_default();
-    assert_eq!(
-        called,
-        format!("{hdir} config set memory.provider memory\n")
-    );
-    let written = std::fs::read_to_string(hh.path().join("memory.toml")).unwrap_or_default();
-    let parsed = memory_core::toml_json::parse(&written).unwrap_or(JsonValue::Null);
-    let endpoint = parsed
-        .get("endpoint")
-        .and_then(JsonValue::as_str)
-        .unwrap_or_default();
-    assert!(
-        endpoint.starts_with("http://127.0.0.1:") && endpoint.ends_with("/aclp"),
-        "{written}"
-    );
-    assert!(parsed.get("command").is_none(), "{written}");
-    assert!(
-        !written.contains("token") && !written.contains("clientId") && !written.contains("scope")
-    );
-    assert!(
-        hh.path()
-            .join("plugins")
-            .join("memory")
-            .join("host.py")
-            .is_file()
-    );
-
-    if let Err(e) = std::fs::write(hh.path().join("gateway.pid"), "{}") {
-        panic!("{e}");
-    }
-    let running = install_hermes(&sys, &url, &[]).await;
-    assert_eq!(running.exit_code, 0, "{:?}", running.err);
-    let called = std::fs::read_to_string(&calls).unwrap_or_default();
-    assert_eq!(called.lines().count(), 1);
 }
 
 #[tokio::test]

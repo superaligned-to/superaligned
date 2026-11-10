@@ -8,10 +8,15 @@ The OSS repository is currently private.
 
 ## Unreleased
 
+### Removed
+
+- The Hermes provider (`apps/hermes`) and `memory install hermes`, with its
+  doctor checks, CI workflow and Python test step.
+
 ### Added
 
 - `memory install <harness>` installs hooks the ACLP way for every harness
-  except OpenClaw and Hermes. It removes memory's earlier native hooks, loader
+  except OpenClaw. It removes memory's earlier native hooks, loader
   plugins and the earlier stdio `memory` entry in `~/.config/aclp/servers.json`
   (every other hook and server is kept), runs `aclp install <harness> --yes`,
   then registers memory with `aclp server add memory --url <aclpUrl> --harness

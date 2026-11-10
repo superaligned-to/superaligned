@@ -1,17 +1,12 @@
-use std::path::Path;
-
 use memory_service::config::Config;
-use memory_service::env_compat::Env;
 
 use crate::args::read_flag;
-use crate::harness::aclp_cli::{self, on_path};
+use crate::harness::aclp_cli;
 use crate::harness::aclp_registry::{has_stale_memory, registry_path};
 use crate::harness::install::{Run, apply, run_command};
 use crate::harness::openclaw::{activate, activation, run_quiet};
 use crate::harness::plan::shell_quote;
-use crate::harness::plan::{
-    HARNESS_IDS, InstallOpts, hermes_dir, is_absolute, is_harness_id, plan_for_env,
-};
+use crate::harness::plan::{HARNESS_IDS, InstallOpts, is_absolute, is_harness_id, plan_for_env};
 use crate::harness::settings::read_settings;
 use crate::install_paths::{default_url, hook_binary_path, normalize_server_url};
 use crate::result::{CommandResult, fail, ok};
@@ -29,8 +24,7 @@ pub fn install_usage() -> Vec<String> {
         "  --settings-file <path>  settings path for the harness login".to_owned(),
         "  --dry-run             print what would be written and change nothing".to_owned(),
         String::new(),
-        "hermes installs into $HERMES_HOME (default ~/.hermes); openclaw into ~/.openclaw."
-            .to_owned(),
+        "openclaw installs into ~/.openclaw.".to_owned(),
         "Every other harness gets the ACLP hook from `aclp install <harness>` and memory"
             .to_owned(),
         "registered with `aclp server add memory`; that needs Node.js 22+ and `aclp` or npx."
@@ -39,53 +33,9 @@ pub fn install_usage() -> Vec<String> {
     ]
 }
 
-const HERMES_ACTIVATE: [&str; 4] = ["config", "set", "memory.provider", "memory"];
-
 fn stale_registry(harness: &str, home: &str) -> bool {
     crate::harness::native::IDS.contains(&harness)
         && std::fs::read_to_string(registry_path(home)).is_ok_and(|raw| has_stale_memory(&raw))
-}
-
-pub fn hermes_home(env: &Env) -> Option<String> {
-    env.get("HERMES_HOME")
-        .map(|h| h.trim().to_owned())
-        .filter(|h| !h.is_empty())
-}
-
-pub fn activate_hermes(dir: &str, env: &Env, dry: bool) -> String {
-    let cmd = format!("hermes {}", HERMES_ACTIVATE.join(" "));
-    let shown = match hermes_home(env) {
-        Some(_) => format!("HERMES_HOME={} {cmd}", shell_quote(dir, true)),
-        None => cmd.clone(),
-    };
-    let Some(bin) = on_path("hermes", env) else {
-        return format!("hermes is not on PATH; activate with: {shown}");
-    };
-    if Path::new(dir).join("gateway.pid").exists() {
-        return format!("the Hermes gateway is running; stop it, then run: {shown}");
-    }
-    if dry {
-        return format!("would run: {shown}");
-    }
-    let mut child = std::process::Command::new(&bin);
-    child
-        .args(HERMES_ACTIVATE)
-        .env_clear()
-        .env("HERMES_HOME", dir)
-        .stdin(std::process::Stdio::null());
-    for k in ["PATH", "HOME"] {
-        if let Some(v) = env.get(k) {
-            child.env(k, v);
-        }
-    }
-    match child.output() {
-        Ok(o) if o.status.success() => format!("activated: ran {shown}"),
-        Ok(o) => format!(
-            "{cmd} failed (exit {}); run it yourself: {shown}",
-            o.status.code().unwrap_or(-1)
-        ),
-        Err(e) => format!("{cmd} could not start ({e}); run it yourself: {shown}"),
-    }
 }
 
 pub async fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandResult {
@@ -194,12 +144,6 @@ fn install_inner(
     let dry = rest.iter().any(|a| a == "--dry-run");
     let via_aclp = native;
     let path = sys.env.get("PATH").map_or("", String::as_str);
-    let hermes = hermes_home(&sys.env);
-    let hdir = hermes_dir(&InstallOpts {
-        home: sys.home.clone(),
-        hermes_home: hermes.clone(),
-        ..InstallOpts::default()
-    });
     let plan_for_namespace = || {
         plan_for_env(
             &InstallOpts {
@@ -209,7 +153,6 @@ fn install_inner(
                 namespace: namespace.clone(),
                 home: sys.home.clone(),
                 settings_file: settings_file.clone(),
-                hermes_home: hermes.clone(),
                 aclp_url: aclp.clone(),
             },
             &sys.env,
@@ -218,7 +161,7 @@ fn install_inner(
     };
     if dry {
         let plan = plan_for_namespace()?;
-        let mut out = vec![format!("would install memory hooks for {}:", plan.harness)];
+        let mut out = vec![format!("would connect {} to memory:", plan.harness)];
         out.extend(
             plan.targets
                 .iter()
@@ -262,9 +205,6 @@ fn install_inner(
                 )
             }));
         }
-        if harness == "hermes" {
-            out.push(activate_hermes(&hdir, &sys.env, true));
-        }
         return Ok(ok(out));
     }
     let plan = plan_for_namespace()?;
@@ -274,7 +214,7 @@ fn install_inner(
         None
     };
     let res = apply(&plan, &sys.home, path).map_err(|e| e.0)?;
-    let mut out = vec![format!("installed memory hooks for {}:", plan.harness)];
+    let mut out = vec![format!("connected {} to memory:", plan.harness)];
     out.extend(res.written.iter().map(|p| format!("  {p}")));
     if let Some(base) = &base {
         let done = aclp_cli::finish(run, base, &sys.home, harness, aclp.as_deref())?;
@@ -296,15 +236,14 @@ fn install_inner(
             &mut |a| run_quiet(a, &sys.home),
         ));
     }
-    if harness == "hermes" {
-        out.push(activate_hermes(&hdir, &sys.env, false));
-    }
     Ok(ok(out))
 }
 
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
+
+    use memory_service::env_compat::Env;
 
     use super::*;
 

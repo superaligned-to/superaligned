@@ -1,7 +1,7 @@
 # Contributing to memory by superaligned
 
 `crates/` is the Rust engine, CLI and HTTP/MCP service. `apps/ui/` is the 3D
-graph viewer. `apps/openclaw/` and `apps/hermes/` are agent integrations.
+graph viewer. `apps/openclaw/` is the OpenClaw agent integration.
 `fixtures/` holds recorded contracts.
 
 ## Toolchain
@@ -12,7 +12,6 @@ graph viewer. `apps/openclaw/` and `apps/hermes/` are agent integrations.
 | pnpm       | `10.30.3`                     | Root `packageManager`, CI                    |
 | Rust       | `1.98.0`, `rustfmt`, `clippy` | `rust-toolchain.toml`                        |
 | cargo-deny | `0.20.2`                      | CI, `deny.toml`                              |
-| Python     | `3.11.15`                     | CI; Hermes uses the standard library         |
 | Biome      | `2.6.4`                       | Root development dependency and `biome.json` |
 
 ```bash

@@ -109,7 +109,6 @@ fn labels() -> Vec<(&'static str, &'static str)> {
             "openclaw",
             "OpenClaw  (a plugin under ~/.openclaw/extensions)",
         ),
-        ("hermes", "Hermes  (~/.hermes/plugins)"),
         ("omp", "OMP  (active profile extensions)"),
         (
             "cursor",
@@ -163,7 +162,7 @@ fn init_settings_file(
     if std::path::Path::new(&selected) != std::path::Path::new(&default)
         && let Some(harness) = harnesses
             .iter()
-            .find(|harness| !crate::harness::native::IDS.contains(harness) && **harness != "hermes")
+            .find(|harness| !crate::harness::native::IDS.contains(harness))
     {
         return Err(format!(
             "{harness} cannot share a custom native settings profile; install it separately."
@@ -270,7 +269,6 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
                 home: home.to_owned(),
                 settings_file: target_settings_file(h, selected_settings.as_deref(), home),
                 aclp_url: crate::install_paths::aclp_url(&server, None),
-                ..InstallOpts::default()
             },
             &sys.env,
         ) {
@@ -324,7 +322,7 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
     Ok(CommandResult::ok(Vec::new()))
 }
 
-pub fn known_harnesses() -> [&'static str; 13] {
+pub fn known_harnesses() -> [&'static str; 12] {
     HARNESS_IDS
 }
 
@@ -348,14 +346,11 @@ mod tests {
     fn native_and_compatible_targets_share_the_selected_login_profile() {
         let env =
             memory_service::env_compat::env_of([("MEMORY_HARNESS_CONFIG", "/accounts/work.json")]);
-        let selected = init_settings_file(
-            &["omp", "cursor", "codex", "opencode", "hermes"],
-            "/home/test",
-            &env,
-        )
-        .expect("compatible agents accept the selected login profile");
+        let selected =
+            init_settings_file(&["omp", "cursor", "codex", "opencode"], "/home/test", &env)
+                .expect("compatible agents accept the selected login profile");
         assert_eq!(selected.as_deref(), Some("/accounts/work.json"));
-        for harness in ["omp", "cursor", "codex", "opencode", "hermes"] {
+        for harness in ["omp", "cursor", "codex", "opencode"] {
             let plan = plan_for_env(
                 &InstallOpts {
                     harness: harness.into(),

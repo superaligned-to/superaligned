@@ -1,4 +1,0 @@
-name: memory
-version: 0.1.0
-kind: exclusive
-description: "memory long-term memory over ACLP (posts to the memory ACLP endpoint)."
