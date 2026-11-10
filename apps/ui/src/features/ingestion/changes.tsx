@@ -4,7 +4,6 @@ import type { ReactElement } from "react";
 import { useRequest } from "../../api/context.tsx";
 import { BarList } from "../../charts/bar-list.tsx";
 import { Badge } from "../../controls/badge.tsx";
-import { Panel } from "../../controls/panel.tsx";
 import { QueryState } from "../../controls/query-state.tsx";
 import { formatAge } from "../../format/age.ts";
 import { ingestionQueries } from "./api.ts";
@@ -38,33 +37,5 @@ export function RecentChanges({ namespace }: { namespace: string | undefined }):
         </>
       )}
     </QueryState>
-  );
-}
-
-export function RuleProposals({ namespace }: { namespace: string | undefined }): ReactElement | null {
-  const request = useRequest();
-
-  const proposals = useQuery(ingestionQueries(request, namespace).proposals);
-
-  if (proposals.data?.items.length === 0) {
-    return null;
-  }
-
-  return (
-    <Panel title="Rule proposals">
-      <QueryState query={proposals}>
-        {(data) => (
-          <ul className="rows rows--compact">
-            {data.items.map((p) => (
-              <li key={p.id}>
-                <Badge>{p.state}</Badge>
-                <span className="rows__text">{p.suggestedRule ?? p.targetHint ?? p.id}</span>
-                <span className="muted">{p.occurrenceCount}×</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </QueryState>
-    </Panel>
   );
 }
