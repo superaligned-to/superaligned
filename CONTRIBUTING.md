@@ -26,8 +26,8 @@ services: PostgreSQL 18 with pgvector, PostgreSQL 18 without pgvector, and
 Redis 8. CI pins all three by image digest.
 
 ```bash
-export MEMORY_TEST_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:5432/memory_test
-export MEMORY_TEST_PORTABLE_DATABASE_URL=postgres://postgres:test-only@127.0.0.1:5433/memory_test
+export MEMORY_TEST_DATABASE_URL=postgres://postgres:memory-test-only@127.0.0.1:5432/memory_test
+export MEMORY_TEST_PORTABLE_DATABASE_URL=postgres://postgres:memory-test-only@127.0.0.1:5433/memory_test
 export MEMORY_TEST_REDIS_URL=redis://127.0.0.1:6379
 pnpm check:all
 ```
