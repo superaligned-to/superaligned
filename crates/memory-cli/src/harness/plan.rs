@@ -47,7 +47,9 @@ pub enum Merge {
     Replace,
     JsonMergeMcp,
     JsonMergeNativeHooks,
+    StripNativeHooks,
     RemoveLegacy,
+    RemoveManaged,
 }
 
 impl Merge {
@@ -56,7 +58,9 @@ impl Merge {
             Merge::Replace => "replace",
             Merge::JsonMergeMcp => "json-merge-mcp",
             Merge::JsonMergeNativeHooks => "json-merge-native-hooks",
+            Merge::StripNativeHooks => "strip-native-hooks",
             Merge::RemoveLegacy => "remove-legacy",
+            Merge::RemoveManaged => "remove-managed",
         }
     }
 }
@@ -341,10 +345,14 @@ pub fn plan_for_env(
         );
         validate(&resolved)?;
         let secret = secret_target(&resolved);
-        let mut plan = super::native::plan(&resolved, env)?;
-        plan.targets.insert(0, secret);
+        let mut targets = vec![secret];
+        targets.extend(super::native::cleanup(&resolved, env)?);
+        let mut notes = vec![format!(
+            "{} hooks come from aclp (`aclp install {}`), and memory is registered as an ACLP server; restart the host after installation.",
+            opts.harness, opts.harness
+        )];
         if opts.harness == "claude-code" {
-            plan.targets.push(target(
+            targets.push(target(
                 path_join(&[&opts.home, ".claude.json"]),
                 pretty(&obj(vec![(
                     "mcpServers",
@@ -353,7 +361,14 @@ pub fn plan_for_env(
                 0o600,
                 Merge::JsonMergeMcp,
             ));
+            notes.push("Quit Claude Code before installing; it rewrites ~/.claude.json while running. Restart it, then confirm with: memory doctor and /mcp".into());
         }
+        let plan = InstallPlan {
+            harness: opts.harness.clone(),
+            targets,
+            commands: Vec::new(),
+            notes,
+        };
         return Ok(plan);
     }
     let secret = secret_target(opts);

@@ -90,12 +90,60 @@ fn json(ok: bool, status: u16, body: &str) -> Result<ProbeResponse, ProbeError> 
 
 const HOME: &str = "/home/op";
 
+fn status_for(hs: &[&str]) -> String {
+    let rows: Vec<String> = hs
+        .iter()
+        .map(|h| {
+            format!(r#"{{"harness":"{h}","installed":true,"partial":false,"servers":["memory"]}}"#)
+        })
+        .collect();
+    format!("[{}]", rows.join(","))
+}
+
+fn list_for(hs: &[&str], events: &[&str]) -> String {
+    let h: Vec<String> = hs.iter().map(|x| format!("\"{x}\"")).collect();
+    let e: Vec<String> = events.iter().map(|x| format!("\"{x}\"")).collect();
+    format!(
+        r#"[{{"name":"memory","endpoint":"http://127.0.0.1:8788/aclp","harnesses":[{}],"events":[{}],"requests":[],"auth":{{"type":"none"}}}}]"#,
+        h.join(","),
+        e.join(",")
+    )
+}
+
+const ALL_EVENTS: [&str; 4] = [
+    "session.started",
+    "session.ended",
+    "input.submitted",
+    "tool.finished",
+];
+
+fn set_aclp(deps: &mut HarnessProbe<Fake>, status: String, list: String) {
+    deps.aclp_run = Box::new(move |a| {
+        Ok(if a.iter().any(|x| x == "status") {
+            status.clone()
+        } else {
+            list.clone()
+        })
+    });
+}
+
+const STATUS: &str = "┌  aclp\n[{\"harness\":\"claude-code\",\"installed\":true,\"partial\":false,\"servers\":[\"memory\"]},{\"harness\":\"codex\",\"installed\":false,\"partial\":false,\"servers\":[]}]\n└  Done\n";
+const LIST: &str = "[{\"name\":\"memory\",\"endpoint\":\"http://127.0.0.1:8788/aclp\",\"harnesses\":[\"claude-code\"],\"events\":[\"session.started\",\"session.ended\",\"input.submitted\",\"tool.finished\"],\"requests\":[\"input.submitted\"],\"auth\":{\"type\":\"none\"}}]";
+
 fn probe(files: BTreeMap<String, String>, answer: Answer) -> HarnessProbe<Fake> {
     HarnessProbe {
         home: HOME.to_owned(),
         env: Env::new(),
         read_text: Box::new(move |p| files.get(p).cloned()),
         executable: Box::new(|p| p == "/opt/memory/bin/memory"),
+        aclp_base: Ok(vec!["aclp".to_owned()]),
+        aclp_run: Box::new(|a| {
+            Ok(if a.iter().any(|x| x == "status") {
+                STATUS.to_owned()
+            } else {
+                LIST.to_owned()
+            })
+        }),
         fetch: Fake(answer),
         timeout_ms: 1000,
     }
@@ -228,62 +276,6 @@ async fn a_failing_tier_is_reported_and_skips_the_rate() {
 }
 
 #[tokio::test]
-async fn harness_not_installed_names_every_config_path() {
-    let h = probe(BTreeMap::new(), ok_answer());
-    let r = run_harness_doctor_with(&h).await;
-    assert_eq!(r.exit_code, 1);
-    assert!(r.err[0].starts_with("harness hooks: not installed - no harness config at /home/op/.claude/settings.json or /home/op/.codex/hooks.json or "));
-    assert!(r.err[0].ends_with(". Run: memory install claude-code"));
-}
-
-#[tokio::test]
-async fn native_installs_report_their_environment_selected_registration() {
-    for harness in crate::harness::native::IDS {
-        let env = Env::from([
-            ("OMP_PROFILE".to_owned(), "work".to_owned()),
-            ("XDG_CONFIG_HOME".to_owned(), "/custom/config".to_owned()),
-            ("COPILOT_HOME".to_owned(), "/custom/copilot".to_owned()),
-        ]);
-        let plan = crate::harness::plan::plan_for_env(
-            &InstallOpts {
-                harness: harness.to_owned(),
-                home: HOME.to_owned(),
-                bin: "/opt/memory/bin/memory".to_owned(),
-                url: "http://127.0.0.1:8787".to_owned(),
-                namespace: "default".to_owned(),
-                ..InstallOpts::default()
-            },
-            &env,
-        )
-        .expect("native harness install plan should be valid");
-        let path = crate::harness::native::config_path(harness, HOME, &env)
-            .expect("native harness should have an environment-selected configuration path");
-        let mut files = BTreeMap::new();
-        for target in plan.targets {
-            if target.merge != Merge::RemoveLegacy {
-                files.insert(target.path, target.contents);
-            }
-        }
-        files.insert(
-            format!("{HOME}/.memory/harness.json"),
-            r#"{"version":2,"url":"http://127.0.0.1:8081","namespace":"default"}"#.to_owned(),
-        );
-        let mut deps = probe(files, ok_answer());
-        deps.env = env;
-        let result = run_harness_doctor_with(&deps).await;
-        assert_eq!(result.exit_code, 0, "{harness}: {:?}", result.err);
-        assert!(
-            result
-                .out
-                .iter()
-                .any(|line| line.contains(harness) && line.contains(&path)),
-            "{harness}: {:?}",
-            result.out
-        );
-    }
-}
-
-#[tokio::test]
 async fn unrelated_native_configuration_is_not_an_installation() {
     let mut files = BTreeMap::new();
     files.insert(
@@ -300,64 +292,6 @@ async fn unrelated_native_configuration_is_not_an_installation() {
         "{:?}",
         result.out
     );
-}
-
-#[tokio::test]
-async fn native_doctor_probes_selected_settings_not_the_default_profile() {
-    let selected = "/accounts/work.json";
-    let plan = crate::harness::plan::plan_for_env(
-        &InstallOpts {
-            harness: "cursor".to_owned(),
-            home: HOME.to_owned(),
-            bin: "/opt/memory/bin/memory".to_owned(),
-            url: "http://127.0.0.1:8787".to_owned(),
-            namespace: "default".to_owned(),
-            settings_file: Some(selected.to_owned()),
-            ..InstallOpts::default()
-        },
-        &Env::new(),
-    )
-    .expect("Cursor install plan with selected settings should be valid");
-    let mut files = BTreeMap::new();
-    for target in plan.targets {
-        if target.merge != Merge::RemoveLegacy {
-            files.insert(target.path, target.contents);
-        }
-    }
-    files.insert(
-        selected.to_owned(),
-        r#"{"version":2,"url":"http://selected:8081","namespace":"default"}"#.to_owned(),
-    );
-    files.insert(
-        format!("{HOME}/.memory/harness.json"),
-        r#"{"version":2,"url":"http://wrong-account:8081","namespace":"default"}"#.to_owned(),
-    );
-    let answer: Answer = Arc::new(|url| {
-        assert!(url.starts_with("http://selected:8081/"), "{url}");
-        assert!(!url.contains("wrong-account"), "{url}");
-        if url.contains("/v1/namespaces") {
-            json(
-                true,
-                200,
-                r#"{"items":["default"],"nextCursor":null,"total":1}"#,
-            )
-        } else {
-            json(true, 200, r#"{"memories":[]}"#)
-        }
-    });
-    let mut deps = probe(files, answer);
-    deps.env = Env::from([
-        (
-            "MEMORY_URL".to_owned(),
-            "http://ambient-wrong:8081".to_owned(),
-        ),
-        (
-            "MEMORY_NAMESPACE".to_owned(),
-            "wrong-account-namespace".to_owned(),
-        ),
-    ]);
-    let result = run_harness_doctor_with(&deps).await;
-    assert_eq!(result.exit_code, 0, "{:?}", result.err);
 }
 
 #[tokio::test]
@@ -379,62 +313,17 @@ async fn native_doctor_ignores_the_ambient_namespace() {
         }
     });
     let mut deps = probe(files, answer);
+    set_aclp(
+        &mut deps,
+        status_for(&["cursor"]),
+        list_for(&["cursor"], &ALL_EVENTS),
+    );
     deps.env = Env::from([(
         "MEMORY_NAMESPACE".to_owned(),
         "ambient-wrong-namespace".to_owned(),
     )]);
     let result = run_harness_doctor_with(&deps).await;
     assert_eq!(result.exit_code, 0, "{:?}", result.err);
-}
-
-#[tokio::test]
-async fn native_plugin_modules_must_exist_and_match_the_shipped_assets() {
-    for harness in ["omp", "amp", "cline-cli"] {
-        for module in [format!("{harness}.mjs"), "process.mjs".to_owned()] {
-            for corrupt in [false, true] {
-                let mut files = BTreeMap::new();
-                install_into(&mut files, harness);
-                let path = format!("{HOME}/.memory/agents/native/{module}");
-                if corrupt {
-                    files.insert(path.clone(), "export default {};".to_owned());
-                } else {
-                    files.remove(&path);
-                }
-                let result = run_harness_doctor_with(&probe(files, ok_answer())).await;
-                assert_eq!(result.exit_code, 1, "{harness}: {path}: {:?}", result.out);
-                assert!(
-                    result.err.iter().any(|line| line.contains(&path)),
-                    "{:?}",
-                    result.err
-                );
-            }
-        }
-    }
-}
-
-#[tokio::test]
-async fn native_plugin_loader_must_import_the_managed_factory() {
-    let mut files = BTreeMap::new();
-    install_into(&mut files, "omp");
-    let path = crate::harness::native::config_path("omp", HOME, &Env::new())
-        .expect("OMP should have a configuration path");
-    let loader = files
-        .get_mut(&path)
-        .expect("installed OMP files should contain the plugin loader");
-    *loader = loader.replace("/native/omp.mjs", "/native/unmanaged.mjs");
-    let result = run_harness_doctor_with(&probe(files, ok_answer())).await;
-    assert_eq!(result.exit_code, 1, "{:?}", result.out);
-}
-
-#[tokio::test]
-async fn a_fresh_install_reports_its_native_hooks() {
-    let r = run_harness_doctor_with(&probe(installed_files(), ok_answer())).await;
-    assert_eq!(r.exit_code, 0, "{:?}", r.err);
-    let text = r.out.join("\n");
-    assert!(
-        text.contains("native hooks (claude-code): /home/op/.claude/settings.json; settings: /home/op/.memory/harness.json"),
-        "{text}"
-    );
 }
 
 #[tokio::test]
@@ -522,34 +411,6 @@ async fn leftover_opencode_plugins_are_flagged() {
     let errs = r.err.join("\n");
     assert!(
         errs.contains("/home/op/.config/opencode/plugins/aclp.js still run an earlier memory integration. Run: memory install opencode"),
-        "{errs}"
-    );
-}
-
-#[tokio::test]
-async fn the_aclp_ts_runtime_is_flagged_as_an_earlier_integration() {
-    let mut files = installed_files();
-    add_claude_hook(
-        &mut files,
-        "Stop",
-        serde_json::json!(["/home/op/.config/aclp/runtime/aclp-hook.js", "claude-code"]),
-    );
-    files.insert(
-        format!("{HOME}/.config/opencode/plugins/aclp.js"),
-        "import '/home/op/.config/aclp/runtime/aclp-opencode.js'\n".to_owned(),
-    );
-    let r = run_harness_doctor_with(&probe(files, ok_answer())).await;
-    let errs = r.err.join("\n");
-    assert_eq!(r.exit_code, 1, "{errs}");
-    assert!(
-        errs.contains("harness hooks (claude-code)")
-            && errs.contains("Run: memory install claude-code"),
-        "{errs}"
-    );
-    assert!(
-        errs.contains(
-            "/home/op/.config/opencode/plugins/aclp.js still run an earlier memory integration"
-        ),
         "{errs}"
     );
 }
@@ -1072,5 +933,189 @@ async fn a_configured_aclp_endpoint_must_admit_a_notification() {
             .any(|l| l.contains("answered 400 instead of 202")),
         "{:?}",
         refused.err
+    );
+}
+
+#[tokio::test]
+async fn a_fresh_install_reports_its_aclp_hook_and_server() {
+    let r = run_harness_doctor_with(&probe(installed_files(), ok_answer())).await;
+    assert_eq!(r.exit_code, 0, "{:?}", r.err);
+    let text = r.out.join("\n");
+    assert!(
+        text.contains("aclp hook (claude-code): installed"),
+        "{text}"
+    );
+    assert!(
+        text.contains("aclp server (claude-code): memory at http://127.0.0.1:8788/aclp"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn no_aclp_hook_anywhere_names_the_fix() {
+    let mut deps = probe(BTreeMap::new(), ok_answer());
+    set_aclp(&mut deps, "[]".to_owned(), "[]".to_owned());
+    let r = run_harness_doctor_with(&deps).await;
+    assert_eq!(r.exit_code, 1);
+    assert!(
+        r.err[0].starts_with("harness hooks: no ACLP hook is installed for any harness")
+            && r.err[0].ends_with("Run: memory install claude-code"),
+        "{:?}",
+        r.err
+    );
+}
+
+#[tokio::test]
+async fn every_aclp_harness_is_checked_with_its_own_environment_path() {
+    for harness in crate::harness::native::IDS {
+        let mut deps = probe(installed_files(), ok_answer());
+        deps.env = Env::from([("XDG_CONFIG_HOME".to_owned(), "/custom/config".to_owned())]);
+        set_aclp(
+            &mut deps,
+            status_for(&[harness]),
+            list_for(&[harness], &ALL_EVENTS),
+        );
+        let r = run_harness_doctor_with(&deps).await;
+        assert_eq!(r.exit_code, 0, "{harness}: {:?}", r.err);
+        assert!(
+            r.out
+                .iter()
+                .any(|l| l == &format!("aclp hook ({harness}): installed")),
+            "{harness}: {:?}",
+            r.out
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_missing_memory_registration_is_a_failure() {
+    let mut deps = probe(installed_files(), ok_answer());
+    set_aclp(&mut deps, status_for(&["claude-code"]), "[]".to_owned());
+    let r = run_harness_doctor_with(&deps).await;
+    assert_eq!(r.exit_code, 1);
+    assert!(
+        r.err
+            .iter()
+            .any(|l| l.contains("aclp server: memory is not registered")
+                && l.contains("Run: memory install claude-code")),
+        "{:?}",
+        r.err
+    );
+}
+
+#[tokio::test]
+async fn a_registration_for_other_harnesses_does_not_cover_this_one() {
+    let mut deps = probe(installed_files(), ok_answer());
+    set_aclp(
+        &mut deps,
+        status_for(&["claude-code"]),
+        list_for(&["codex"], &ALL_EVENTS),
+    );
+    let r = run_harness_doctor_with(&deps).await;
+    assert_eq!(r.exit_code, 1);
+    assert!(
+        r.err
+            .iter()
+            .any(|l| l.contains("memory is not registered for claude-code")),
+        "{:?}",
+        r.err
+    );
+}
+
+#[tokio::test]
+async fn events_the_user_turned_off_are_a_warning_not_a_failure() {
+    let mut deps = probe(installed_files(), ok_answer());
+    set_aclp(
+        &mut deps,
+        status_for(&["claude-code"]),
+        list_for(&["claude-code"], &["session.started"]),
+    );
+    let r = run_harness_doctor_with(&deps).await;
+    assert_eq!(r.exit_code, 0, "{:?}", r.err);
+    assert!(
+        r.out.iter().any(|l| l.starts_with("warning: aclp server: memory is not shared session.ended, input.submitted, tool.finished")),
+        "{:?}",
+        r.out
+    );
+}
+
+#[tokio::test]
+async fn a_hook_missing_from_aclp_status_is_a_failure() {
+    let mut files = installed_files();
+    add_native_hook(&mut files);
+    let mut deps = probe(files, ok_answer());
+    set_aclp(
+        &mut deps,
+        "[{\"harness\":\"claude-code\",\"installed\":false,\"partial\":false,\"servers\":[]}]"
+            .to_owned(),
+        list_for(&["claude-code"], &ALL_EVENTS),
+    );
+    let r = run_harness_doctor_with(&deps).await;
+    assert_eq!(r.exit_code, 1);
+    assert!(
+        r.err
+            .iter()
+            .any(|l| l.contains("aclp hook (claude-code): not installed")),
+        "{:?}",
+        r.err
+    );
+}
+
+#[tokio::test]
+async fn missing_aclp_tooling_is_a_warning_when_a_native_leftover_exists() {
+    let mut files = installed_files();
+    add_native_hook(&mut files);
+    let mut deps = probe(files, ok_answer());
+    deps.aclp_base = Err("ACLP hooks need Node.js 22+".to_owned());
+    let r = run_harness_doctor_with(&deps).await;
+    assert!(
+        r.out
+            .iter()
+            .any(|l| l.starts_with("warning: aclp: ACLP hooks need Node.js 22+")),
+        "{:?}",
+        r.out
+    );
+}
+
+fn add_native_hook(m: &mut BTreeMap<String, String>) {
+    let p = format!("{HOME}/.claude/settings.json");
+    let doc = serde_json::json!({"hooks": {"UserPromptSubmit": [{"matcher": "*", "hooks": [{"type": "command", "command": "'/opt/memory/bin/memory' hook claude-code UserPromptSubmit --timeout-ms 9850 --settings-file '/home/op/.memory/harness.json' # memory-native:claude-code"}]}]}});
+    m.insert(p, doc.to_string());
+}
+
+#[tokio::test]
+async fn memorys_own_native_hooks_are_flagged_as_superseded() {
+    let mut files = installed_files();
+    add_native_hook(&mut files);
+    let r = run_harness_doctor_with(&probe(files, ok_answer())).await;
+    let errs = r.err.join("\n");
+    assert_eq!(r.exit_code, 1, "{errs}");
+    assert!(
+        errs.contains("/home/op/.claude/settings.json still holds memory's native hooks, which the ACLP hook supersedes. Run: memory install claude-code"),
+        "{errs}"
+    );
+}
+
+#[tokio::test]
+async fn the_old_adapter_runtime_dir_is_flagged_but_the_aclp_ts_runtime_is_not() {
+    let mut files = installed_files();
+    add_claude_hook(
+        &mut files,
+        "Stop",
+        serde_json::json!(["/home/op/.config/aclp/runtime/aclp-hook.js", "claude-code"]),
+    );
+    let r = run_harness_doctor_with(&probe(files.clone(), ok_answer())).await;
+    assert_eq!(r.exit_code, 0, "{:?}", r.err);
+    add_claude_hook(
+        &mut files,
+        "Stop",
+        serde_json::json!(["/home/op/.config/aclp/bin/aclp-hook.mjs", "claude-code"]),
+    );
+    let r = run_harness_doctor_with(&probe(files, ok_answer())).await;
+    assert_eq!(r.exit_code, 1);
+    assert!(
+        r.err.join("\n").contains("harness hooks (claude-code)"),
+        "{:?}",
+        r.err
     );
 }

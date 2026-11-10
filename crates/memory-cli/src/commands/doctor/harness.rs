@@ -7,6 +7,7 @@ use crate::harness::native::{IDS, config_path};
 use crate::harness::plan::{HERMES_FILES, path_join};
 
 pub struct Install<'a> {
+    pub aclp: &'a crate::harness::aclp_cli::Aclp,
     pub home: &'a str,
     pub hermes: &'a str,
     pub env: &'a Env,
@@ -204,15 +205,22 @@ pub fn installed(i: &Install) -> Vec<&'static str> {
         out.push("openclaw");
     }
     for harness in IDS {
-        let managed = config_path(harness, i.home, i.env)
-            .ok()
-            .and_then(|path| (i.read)(&path))
-            .is_some_and(|raw| managed_native_settings(harness, i.home, &raw).is_some());
-        if managed || !stale(i, harness).is_empty() {
+        let hooked = i
+            .aclp
+            .hooks
+            .as_ref()
+            .is_ok_and(|hs| hs.iter().any(|h| h.harness == harness && h.installed));
+        if hooked || native_left(i, harness).is_some() || !stale(i, harness).is_empty() {
             out.push(harness);
         }
     }
     out
+}
+
+fn native_left(i: &Install, harness: &str) -> Option<String> {
+    let path = config_path(harness, i.home, i.env).ok()?;
+    let raw = (i.read)(&path)?;
+    managed_native_settings(harness, i.home, &raw).map(|_| path)
 }
 
 fn check_bundles(i: &Install, hs: &[&str], out: &mut Vec<String>, err: &mut Vec<String>) {
@@ -264,61 +272,23 @@ fn check_plugins(i: &Install, out: &mut Vec<String>) {
     }
 }
 
-fn check_native_bundle(
-    i: &Install,
-    harness: &str,
-    loader: &str,
-    raw: &str,
-    out: &mut Vec<String>,
-    err: &mut Vec<String>,
-) {
-    let source = match harness {
-        "omp" => include_str!("../../../assets/native/omp.mjs"),
-        "amp" => include_str!("../../../assets/native/amp.mjs"),
-        "cline-cli" => include_str!("../../../assets/native/cline-cli.mjs"),
-        "opencode" => include_str!("../../../assets/native/opencode.mjs"),
-        _ => return,
-    };
-    let dir = path_join(&[i.home, ".memory", "agents", "native"]);
-    let factory = path_join(&[&dir, &format!("{harness}.mjs")]);
-    let imported = raw
-        .lines()
-        .find_map(|line| line.strip_prefix("import create from ")?.strip_suffix(';'))
-        .and_then(|value| serde_json::from_str::<String>(value).ok())
-        .and_then(|value| url::Url::parse(&value).ok())
-        .and_then(|url| url.to_file_path().ok());
-    if imported.as_deref() != Some(std::path::Path::new(&factory)) {
-        err.push(format!("native plugin ({harness}): {loader} does not import the managed factory {factory}. Run: memory install {harness}"));
-    }
-    for (path, expected) in [
-        (factory, source),
-        (
-            path_join(&[&dir, "process.mjs"]),
-            include_str!("../../../assets/native/process.mjs"),
-        ),
-    ] {
-        match (i.read)(&path) {
-            Some(actual) if actual == expected => out.push(format!("native plugin ({harness}): {path} matches the shipped module")),
-            Some(_) => err.push(format!("native plugin ({harness}): {path} does not match the shipped module. Run: memory install {harness}")),
-            None => err.push(format!("native plugin ({harness}): {path} is missing. Run: memory install {harness}")),
-        }
-    }
-}
-
 pub fn check_install(i: &Install, out: &mut Vec<String>, err: &mut Vec<String>) -> Option<bool> {
     let hs = installed(i);
     if hs.is_empty() {
-        let paths: Vec<String> = IDS
-            .iter()
-            .filter_map(|harness| config_path(harness, i.home, i.env).ok())
-            .collect();
-        err.push(format!(
-            "harness hooks: not installed - no harness config at {}. Run: memory install claude-code",
-            paths.join(" or ")
-        ));
+        if let Err(e) = &i.aclp.hooks {
+            out.push(format!("warning: aclp: {e}"));
+        }
+        err.push(
+            "harness hooks: no ACLP hook is installed for any harness. Run: memory install claude-code"
+                .to_owned(),
+        );
         return None;
     }
     let before = err.len();
+    let ids: Vec<&&str> = hs.iter().filter(|h| IDS.contains(h)).collect();
+    if !ids.is_empty() {
+        check_aclp(i, &ids, out, err);
+    }
     for h in &hs {
         let leftovers = stale(i, h);
         if !leftovers.is_empty() {
@@ -327,33 +297,70 @@ pub fn check_install(i: &Install, out: &mut Vec<String>, err: &mut Vec<String>) 
                 leftovers.join(", ")
             ));
         }
-        if IDS.contains(h) {
-            let Ok(path) = config_path(h, i.home, i.env) else {
-                continue;
-            };
-            if let Some(raw) = (i.read)(&path) {
-                let files = managed_native_settings(h, i.home, &raw).unwrap_or_default();
-                let files = if files.is_empty() {
-                    vec![crate::harness::settings::settings_path(i.env, i.home)]
-                } else {
-                    files
-                };
-                check_native_bundle(i, h, &path, &raw, out, err);
-                out.push(format!(
-                    "native hooks ({h}): {path}; settings: {}",
-                    files.join(", ")
+        if let Some(path) = native_left(i, h) {
+            err.push(format!(
+                "harness hooks ({h}): {path} still holds memory's native hooks, which the ACLP hook supersedes. Run: memory install {h}"
+            ));
+            if (i.read)(&path).is_some_and(|raw| leaks(&raw)) {
+                err.push(format!(
+                    "native hooks ({h}): {path} carries a credential. Run: memory install {h}"
                 ));
-                if leaks(&raw) {
-                    err.push(format!(
-                        "native hooks ({h}): {path} carries a credential. Run: memory install {h}"
-                    ));
-                }
             }
         }
     }
     check_plugins(i, out);
     check_bundles(i, &hs, out, err);
     Some(err.len() > before)
+}
+
+fn check_aclp(i: &Install, hs: &[&&str], out: &mut Vec<String>, err: &mut Vec<String>) {
+    use crate::harness::aclp_cli::{EVENTS, SERVER};
+    let hooks = match &i.aclp.hooks {
+        Ok(h) => h,
+        Err(e) => {
+            out.push(format!("warning: aclp: {e}; ACLP hook checks skipped"));
+            return;
+        }
+    };
+    let rows = match &i.aclp.servers {
+        Ok(r) => r,
+        Err(e) => {
+            out.push(format!("warning: aclp: {e}; ACLP server checks skipped"));
+            return;
+        }
+    };
+    let row = rows.iter().find(|r| r.name == SERVER);
+    for h in hs {
+        if hooks.iter().any(|x| x.harness == **h && x.installed) {
+            out.push(format!("aclp hook ({h}): installed"));
+        } else {
+            err.push(format!(
+                "aclp hook ({h}): not installed. Run: memory install {h}"
+            ));
+        }
+        match row {
+            None => err.push(format!(
+                "aclp server: {SERVER} is not registered, so {h} events do not reach memory. Run: memory install {h}"
+            )),
+            Some(r) if !r.harnesses.covers(h) => err.push(format!(
+                "aclp server: {SERVER} is not registered for {h}. Run: memory install {h}"
+            )),
+            Some(r) => {
+                out.push(format!("aclp server ({h}): {SERVER} at {}", r.endpoint));
+                let off: Vec<&str> = EVENTS
+                    .iter()
+                    .copied()
+                    .filter(|e| !r.events.iter().any(|x| x == e))
+                    .collect();
+                if !off.is_empty() {
+                    out.push(format!(
+                        "warning: aclp server: {SERVER} is not shared {}; turn them on with `aclp server events {SERVER}`",
+                        off.join(", ")
+                    ));
+                }
+            }
+        }
+    }
 }
 
 pub fn is_executable(p: &str) -> bool {

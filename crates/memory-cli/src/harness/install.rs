@@ -293,6 +293,7 @@ pub fn run_command(argv: &[String], home: &str, path: &str) -> Result<String, St
     };
     let res = std::process::Command::new(cmd)
         .args(args)
+        .stdin(std::process::Stdio::null())
         .env("HOME", home)
         .env("PATH", path)
         .output()
@@ -320,11 +321,30 @@ fn remove_target(t: &InstallTarget, notes: &mut Vec<String>) -> Result<bool, Ins
         ));
         return Ok(false);
     }
+    if t.merge == Merge::RemoveManaged
+        && !t.path.contains("/.memory/agents/native/")
+        && !super::native::is_managed_loader(&raw)
+    {
+        notes.push(format!(
+            "kept {}: it was not written by memory; remove it by hand if it still talks to memory",
+            t.path
+        ));
+        return Ok(false);
+    }
     fs::remove_file(&t.path).map_err(|e| io_err(&t.path, e))?;
     Ok(true)
 }
 
-fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
+struct Applied {
+    wrote: bool,
+    note: Option<String>,
+}
+
+fn applied(wrote: bool, note: Option<String>) -> Result<Applied, InstallError> {
+    Ok(Applied { wrote, note })
+}
+
+fn apply_target(t: &InstallTarget) -> Result<Applied, InstallError> {
     if t.merge == Merge::Replace && t.contents.starts_with("// Managed by memory.\n") {
         match fs::read_to_string(&t.path) {
             Ok(old) if !old.starts_with("// Managed by memory.\n") => {
@@ -338,9 +358,37 @@ fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
         }
     }
     if t.merge == Merge::Replace {
-        return write_atomic(&t.path, &t.contents, t.mode).map(|()| None);
+        write_atomic(&t.path, &t.contents, t.mode)?;
+        return applied(true, None);
     }
     let (existing, jsonc) = read_json_object(&t.path)?;
+    if t.merge == Merge::StripNativeHooks {
+        let Some(entries) = existing else {
+            return applied(false, None);
+        };
+        let base = serde_json::from_str(&JsonValue::Object(entries).to_json_string())
+            .map_err(|e| InstallError(e.to_string()))?;
+        let (next, changed) = super::native::strip_hooks(base)?;
+        if !changed {
+            return applied(false, None);
+        }
+        let out = format!(
+            "{}\n",
+            serde_json::to_string_pretty(&next).map_err(|e| InstallError(e.to_string()))?
+        );
+        let note = jsonc.then(|| {
+            format!(
+                "{} was rewritten as plain JSON, so its comments and trailing commas are gone",
+                t.path
+            )
+        });
+        write_atomic(
+            &t.path,
+            &out,
+            fs::metadata(&t.path).map_or(0o644, |m| m.permissions().mode() & 0o777),
+        )?;
+        return applied(true, note);
+    }
     let incoming = match JsonValue::from_json_str(&t.contents) {
         Ok(JsonValue::Object(o)) => o,
         _ => {
@@ -365,7 +413,7 @@ fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
             }
         }
         Merge::JsonMergeMcp => merge_mcp_servers(existing.as_deref(), &incoming)?,
-        Merge::Replace | Merge::RemoveLegacy => {
+        Merge::Replace | Merge::RemoveLegacy | Merge::RemoveManaged | Merge::StripNativeHooks => {
             return fail(format!("invalid JSON merge for {}", t.path));
         }
     };
@@ -381,7 +429,7 @@ fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
         None
     };
     write_atomic(&t.path, &out, t.mode)?;
-    Ok(note)
+    applied(true, note)
 }
 
 pub fn apply(plan: &InstallPlan, home: &str, path: &str) -> Result<ApplyResult, InstallError> {
@@ -392,16 +440,19 @@ pub fn apply_with(plan: &InstallPlan, run: Run) -> Result<ApplyResult, InstallEr
     let mut written = Vec::new();
     let mut notes = Vec::new();
     for t in &plan.targets {
-        if t.merge == Merge::RemoveLegacy {
+        if matches!(t.merge, Merge::RemoveLegacy | Merge::RemoveManaged) {
             if remove_target(t, &mut notes)? {
                 written.push(format!("removed {}", t.path));
             }
             continue;
         }
-        if let Some(n) = apply_target(t)? {
+        let res = apply_target(t)?;
+        if let Some(n) = res.note {
             notes.push(n);
         }
-        written.push(t.path.clone());
+        if res.wrote {
+            written.push(t.path.clone());
+        }
     }
     for c in &plan.commands {
         run(c).map_err(InstallError)?;
@@ -580,15 +631,19 @@ mod tests {
     }
 
     #[test]
-    fn foreign_native_loader_is_not_overwritten() {
+    fn a_loader_memory_did_not_write_is_kept_with_a_note() {
         let h = Home::new();
         h.put(
             ".omp/agent/extensions/memory.ts",
             "export default function userExtension() {}",
         );
+        let r = h.install("omp", None);
         assert!(
-            h.install("omp", None)
-                .is_err_and(|error| error.0.contains("not a memory-managed loader"))
+            r.as_ref().is_ok_and(|r| r
+                .notes
+                .iter()
+                .any(|n| n.contains("was not written by memory"))),
+            "{r:?}"
         );
         assert_eq!(
             h.read(".omp/agent/extensions/memory.ts"),
@@ -596,6 +651,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_managed_loader_and_its_modules_are_removed() {
+        let h = Home::new();
+        h.put(
+            ".omp/agent/extensions/memory.ts",
+            "// Managed by memory.\nimport create from \"file:///x/omp.mjs\";\nexport default create({});\n",
+        );
+        h.put(".memory/agents/native/omp.mjs", "export default () => {};");
+        h.put(".memory/agents/native/process.mjs", "export {};");
+        let r = h.install("omp", None);
+        assert!(r.is_ok(), "{r:?}");
+        assert!(!h.0.join(".omp/agent/extensions/memory.ts").exists());
+        assert!(!h.0.join(".memory/agents/native/omp.mjs").exists());
+    }
     fn handlers(cfg: &JsonValue, event: &str) -> Vec<String> {
         cfg.get("hooks")
             .and_then(|h| h.get(event))
@@ -613,7 +682,7 @@ mod tests {
     }
 
     #[test]
-    fn reinstall_keeps_foreign_hooks_and_is_byte_identical() {
+    fn cleanup_keeps_foreign_hooks_drops_memory_native_and_adapter_hooks_and_is_idempotent() {
         let h = Home::new();
         let home = h.s();
         h.put(
@@ -622,6 +691,7 @@ mod tests {
                 r#"{{"theme":"dark","hooks":{{
                   "SessionStart":[
                     {{"matcher":"*","hooks":[{{"type":"command","command":"/usr/bin/greet"}}]}}],
+                  "SessionEnd":[{{"matcher":"*","hooks":[{{"type":"command","command":"'{BIN}' hook claude-code SessionEnd --timeout-ms 9850 --settings-file '{home}/.memory/harness.json' # memory-native:claude-code"}}]}}],
                   "PostToolUse":[{{"matcher":"Bash","hooks":[{{"type":"command","command":"MEMORY_HARNESS_CONFIG='{home}/.memory/x.json' /usr/bin/audit"}}]}},
                     {{"matcher":"Write","hooks":[{{"type":"command","command":"node","args":["{home}/.config/aclp/bin/aclp-hook.mjs","--harness","claude-code"]}}]}}]}}}}"#
             ),
@@ -634,28 +704,26 @@ mod tests {
             handlers(&cfg, "SessionStart"),
             vec![r#"{"type":"command","command":"/usr/bin/greet"}"#.to_owned()]
         );
-        let end = handlers(&cfg, "SessionEnd");
-        assert_eq!(end.len(), 1, "{end:?}");
-        assert!(end[0].contains(" hook claude-code SessionEnd "), "{end:?}");
+        assert!(handlers(&cfg, "SessionEnd").is_empty());
         let post = handlers(&cfg, "PostToolUse");
-        assert_eq!(post.len(), 2, "{post:?}");
-        assert!(post[0].contains(&format!(
-            "MEMORY_HARNESS_CONFIG='{home}/.memory/x.json' /usr/bin/audit"
-        )));
-        assert!(
-            post[1].contains(" hook claude-code PostToolUse "),
-            "{post:?}"
-        );
-        assert!(!first.contains("aclp-hook.mjs"));
-        assert_eq!(handlers(&cfg, "UserPromptSubmit").len(), 1);
+        assert_eq!(post.len(), 1, "{post:?}");
+        assert!(post[0].contains("/usr/bin/audit"));
+        assert!(!first.contains("aclp-hook.mjs") && !first.contains("memory-native"));
         assert!(h.install("claude-code", None).is_ok());
         assert_eq!(h.read(".claude/settings.json"), first);
     }
-
     #[test]
     fn a_symlinked_config_is_written_through_the_link() {
         let h = Home::new();
-        h.put("dotfiles/claude-settings.json", r#"{"theme":"dark"}"#);
+        let native = format!(
+            "'{BIN}' hook claude-code SessionEnd --timeout-ms 9850 --settings-file '/x.json' # memory-native:claude-code"
+        );
+        h.put(
+            "dotfiles/claude-settings.json",
+            &format!(
+                r#"{{"theme":"dark","hooks":{{"SessionEnd":[{{"matcher":"*","hooks":[{{"type":"command","command":"{native}"}}]}}]}}}}"#
+            ),
+        );
         let _ = fs::create_dir_all(h.0.join(".claude"));
         let link = h.0.join(".claude/settings.json");
         let _ = std::os::unix::fs::symlink(h.0.join("dotfiles/claude-settings.json"), &link);
@@ -666,9 +734,8 @@ mod tests {
         );
         let cfg = h.json("dotfiles/claude-settings.json");
         assert_eq!(cfg.get("theme").and_then(JsonValue::as_str), Some("dark"));
-        assert!(!handlers(&cfg, "UserPromptSubmit").is_empty());
+        assert!(handlers(&cfg, "SessionEnd").is_empty());
     }
-
     #[test]
     fn an_unreadable_config_is_refused_and_left_untouched() {
         let h = Home::new();
@@ -696,10 +763,7 @@ mod tests {
         let r = h.install("opencode", None);
         assert!(r.is_ok(), "{r:?}");
         assert!(!h.0.join(path).exists());
-        assert!(
-            h.read(".config/opencode/plugins/memory.js")
-                .starts_with("// Managed by memory.\nimport create from ")
-        );
+        assert!(!h.0.join(".config/opencode/plugins/memory.js").exists());
 
         let foreign = "export default { id: \"mine\" };";
         h.put(path, foreign);
@@ -707,27 +771,23 @@ mod tests {
         assert!(again.is_ok(), "{again:?}");
         assert_eq!(h.read(path), foreign);
     }
-
     #[test]
-    fn codex_hooks_run_memory_hook_with_the_selected_settings() {
+    fn codex_cleanup_removes_native_hooks_and_writes_no_aclp_files() {
         let h = Home::new();
-        let settings = format!("{}/work.json", h.s());
-        assert!(h.install("codex", Some(&settings)).is_ok());
+        let native = format!(
+            "'{BIN}' hook codex UserPromptSubmit --timeout-ms 9850 --settings-file '/x.json' # memory-native:codex"
+        );
+        h.put(
+            ".codex/hooks.json",
+            &format!(
+                r#"{{"hooks":{{"UserPromptSubmit":[{{"matcher":"*","hooks":[{{"type":"command","command":"{native}"}}]}}]}}}}"#
+            ),
+        );
+        assert!(h.install("codex", None).is_ok());
         let cfg = h.json(".codex/hooks.json");
-        for event in ["UserPromptSubmit", "PostToolUse"] {
-            let found = handlers(&cfg, event);
-            assert_eq!(found.len(), 1, "{event}: {found:?}");
-            assert!(
-                found[0].contains(&format!(" hook codex {event} ")),
-                "{found:?}"
-            );
-            assert!(found[0].contains("work.json"), "{found:?}");
-        }
-        assert!(handlers(&cfg, "SessionEnd").is_empty());
+        assert!(handlers(&cfg, "UserPromptSubmit").is_empty());
         assert!(!h.0.join(".config/aclp").exists());
-        assert!(!h.read(".codex/hooks.json").contains("\"token\""));
     }
-
     #[test]
     fn commands_run_with_the_install_home_and_path() {
         let h = Home::new();

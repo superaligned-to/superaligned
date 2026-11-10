@@ -4,8 +4,9 @@ use memory_service::config::Config;
 use memory_service::env_compat::Env;
 
 use crate::args::read_flag;
-use crate::harness::aclp_registry::{has_stale_memory, registry_path, remove_stale_memory};
-use crate::harness::install::apply;
+use crate::harness::aclp_cli::{self, on_path};
+use crate::harness::aclp_registry::{has_stale_memory, registry_path};
+use crate::harness::install::{Run, apply, run_command};
 use crate::harness::openclaw::{activate, activation, run_quiet};
 use crate::harness::plan::shell_quote;
 use crate::harness::plan::{
@@ -25,21 +26,23 @@ pub fn install_usage() -> Vec<String> {
         String::new(),
         "  --url <url>           local service base URL".to_owned(),
         "  --namespace <name>    namespace the harness reads and writes".to_owned(),
-        "  --settings-file <path>  settings path for native integrations".to_owned(),
+        "  --settings-file <path>  settings path for the harness login".to_owned(),
         "  --dry-run             print what would be written and change nothing".to_owned(),
         String::new(),
-        "hermes installs into $HERMES_HOME (default ~/.hermes).".to_owned(),
-        "Native plugins follow OMP_PROFILE/PI_PROFILE, PI_CONFIG_DIR, PI_CODING_AGENT_DIR,"
+        "hermes installs into $HERMES_HOME (default ~/.hermes); openclaw into ~/.openclaw."
             .to_owned(),
-        "XDG_CONFIG_HOME (Amp/Devin), and COPILOT_HOME. Settings paths must be absolute."
+        "Every other harness gets the ACLP hook from `aclp install <harness>` and memory"
             .to_owned(),
+        "registered with `aclp server add memory`; that needs Node.js 22+ and `aclp` or npx."
+            .to_owned(),
+        "Settings paths must be absolute.".to_owned(),
     ]
 }
 
 const HERMES_ACTIVATE: [&str; 4] = ["config", "set", "memory.provider", "memory"];
 
 fn stale_registry(harness: &str, home: &str) -> bool {
-    matches!(harness, "claude-code" | "codex" | "opencode")
+    crate::harness::native::IDS.contains(&harness)
         && std::fs::read_to_string(registry_path(home)).is_ok_and(|raw| has_stale_memory(&raw))
 }
 
@@ -47,15 +50,6 @@ pub fn hermes_home(env: &Env) -> Option<String> {
     env.get("HERMES_HOME")
         .map(|h| h.trim().to_owned())
         .filter(|h| !h.is_empty())
-}
-
-fn on_path(name: &str, env: &Env) -> Option<String> {
-    env.get("PATH")?
-        .split(':')
-        .filter(|d| !d.is_empty())
-        .map(|d| Path::new(d).join(name))
-        .find(|p| p.is_file())
-        .map(|p| p.to_string_lossy().into_owned())
 }
 
 pub fn activate_hermes(dir: &str, env: &Env, dry: bool) -> String {
@@ -95,6 +89,17 @@ pub fn activate_hermes(dir: &str, env: &Env, dry: bool) -> String {
 }
 
 pub async fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandResult {
+    let path = sys.env.get("PATH").cloned().unwrap_or_default();
+    let run = |a: &[String]| run_command(a, &sys.home, &path);
+    run_install_with(cfg, argv, sys, &run)
+}
+
+pub fn run_install_with(
+    cfg: Option<&Config>,
+    argv: &[String],
+    sys: &Sys,
+    run: Run,
+) -> CommandResult {
     let Some(harness) = argv.first().map(String::as_str) else {
         return CommandResult {
             exit_code: 1,
@@ -114,17 +119,18 @@ pub async fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> Co
         e.extend(install_usage());
         return fail(e);
     }
-    match install_inner(cfg, harness, &argv[1..], sys).await {
+    match install_inner(cfg, harness, &argv[1..], sys, run) {
         Ok(r) => r,
         Err(e) => fail(vec![e]),
     }
 }
 
-async fn install_inner(
+fn install_inner(
     cfg: Option<&Config>,
     harness: &str,
     rest: &[String],
     sys: &Sys,
+    run: Run,
 ) -> Result<CommandResult, String> {
     for flag in rest.iter().filter(|arg| arg.starts_with("--")) {
         if !matches!(
@@ -188,6 +194,7 @@ async fn install_inner(
         .flatten()
         .or_else(|| crate::install_paths::aclp_url(&server, cfg));
     let dry = rest.iter().any(|a| a == "--dry-run");
+    let via_aclp = native;
     let path = sys.env.get("PATH").map_or("", String::as_str);
     let hermes = hermes_home(&sys.env);
     let hdir = hermes_dir(&InstallOpts {
@@ -230,6 +237,12 @@ async fn install_inner(
                 registry_path(&sys.home)
             ));
         }
+        if via_aclp {
+            match aclp_cli::base(&sys.env) {
+                Ok(base) => out.extend(aclp_cli::dry_lines(&base, harness, aclp.as_deref(), run)),
+                Err(e) => out.push(format!("  warning: {e}")),
+            }
+        }
         out.push(String::new());
         out.push(format!("local service: {server}"));
         if let Some(a) = &aclp {
@@ -257,14 +270,17 @@ async fn install_inner(
         return Ok(ok(out));
     }
     let plan = plan_for_namespace()?;
+    let base = if via_aclp {
+        Some(aclp_cli::base(&sys.env)?)
+    } else {
+        None
+    };
     let res = apply(&plan, &sys.home, path).map_err(|e| e.0)?;
     let mut out = vec![format!("installed memory hooks for {}:", plan.harness)];
     out.extend(res.written.iter().map(|p| format!("  {p}")));
-    if stale_registry(harness, &sys.home) && remove_stale_memory(&sys.home).map_err(|e| e.0)? {
-        out.push(format!(
-            "  removed the earlier memory entry from {}",
-            registry_path(&sys.home)
-        ));
+    if let Some(base) = &base {
+        let done = aclp_cli::finish(run, base, &sys.home, harness, aclp.as_deref())?;
+        out.extend(done.into_iter().map(|l| format!("  {l}")));
     }
     out.push(String::new());
     out.push(format!("local service: {server}"));
@@ -303,13 +319,19 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("memory-install-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(".config/aclp")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(dir.join("bin")).unwrap_or_else(|e| panic!("{e}"));
+        for tool in ["node", "aclp"] {
+            std::fs::write(dir.join("bin").join(tool), "").unwrap_or_else(|e| panic!("{e}"));
+        }
         let h = dir.to_string_lossy().into_owned();
         Sys {
             home: h.clone(),
-            cwd: h,
-            env: Env::default(),
+            cwd: h.clone(),
+            env: memory_service::env_compat::env_of([("PATH", format!("{h}/bin").as_str())]),
         }
     }
+
+    const REGISTERED: &str = r#"[{"name":"memory","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":["session.started","session.ended","input.submitted","tool.finished"],"requests":[],"auth":{"type":"none"}}]"#;
 
     fn seed(sys: &Sys) -> String {
         let path = registry_path(&sys.home);
@@ -323,17 +345,37 @@ mod tests {
         items.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    #[tokio::test]
-    async fn install_removes_only_the_stale_registry_entry_and_records_the_aclp_endpoint() {
+    const ADD: &str = "aclp server add memory --url http://127.0.0.1:8788/aclp --harness claude-code --events session.started,session.ended,input.submitted,tool.finished";
+
+    #[test]
+    fn install_removes_the_stale_registry_entry_then_runs_aclp_and_records_the_endpoint() {
         let sys = home("real");
         let path = seed(&sys);
-        let r = run_install(
+        let seen = std::cell::RefCell::new(Vec::new());
+        let run = |a: &[String]| -> Result<String, String> {
+            seen.borrow_mut()
+                .push(a.join(" ").replace(&format!("{}/bin/", sys.home), ""));
+            Ok(if a.iter().any(|x| x == "list") {
+                "[]".to_owned()
+            } else {
+                String::new()
+            })
+        };
+        let r = run_install_with(
             None,
             &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
             &sys,
-        )
-        .await;
+            &run,
+        );
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        assert_eq!(
+            *seen.borrow(),
+            vec![
+                "aclp install claude-code --yes".to_owned(),
+                "aclp server list --json".to_owned(),
+                ADD.to_owned()
+            ]
+        );
         let raw = std::fs::read_to_string(&path).unwrap_or_default();
         assert!(
             raw.contains("endurance") && !raw.contains("\"serve\""),
@@ -359,38 +401,112 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("removed the earlier memory entry"))
         );
-
-        let again = run_install(
-            None,
-            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
-            &sys,
-        )
-        .await;
-        assert_eq!(again.exit_code, 0, "{:?}", again.err);
-        assert!(!again.out.iter().any(|l| l.contains("earlier memory entry")));
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 
-    #[tokio::test]
-    async fn dry_run_reports_the_registry_removal_and_changes_nothing() {
+    #[test]
+    fn a_second_install_adds_nothing_when_memory_is_already_registered() {
+        let sys = home("again");
+        let seen = std::cell::RefCell::new(Vec::new());
+        let run = |a: &[String]| -> Result<String, String> {
+            seen.borrow_mut().push(a.join(" "));
+            Ok(if a.iter().any(|x| x == "list") {
+                REGISTERED.to_owned()
+            } else {
+                String::new()
+            })
+        };
+        let r = run_install_with(
+            None,
+            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+            &run,
+        );
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        assert!(!seen.borrow().iter().any(|c| c.contains("server add")));
+        assert!(
+            r.out
+                .iter()
+                .any(|l| l.contains("memory is already registered with aclp for claude-code"))
+        );
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn a_remote_server_installs_the_hook_but_registers_nothing() {
+        let sys = home("remote");
+        let seen = std::cell::RefCell::new(Vec::new());
+        let run = |a: &[String]| -> Result<String, String> {
+            seen.borrow_mut().push(a.join(" "));
+            Ok(String::new())
+        };
+        let r = run_install_with(
+            None,
+            &args(&["claude-code", "--url", "https://memory.example.com"]),
+            &sys,
+            &run,
+        );
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        assert_eq!(seen.borrow().len(), 1, "{:?}", seen.borrow());
+        assert!(
+            r.out
+                .iter()
+                .any(|l| l.contains("no loopback ACLP endpoint")),
+            "{:?}",
+            r.out
+        );
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn a_missing_node_fails_before_anything_is_written() {
+        let mut sys = home("nonode");
+        sys.env = Env::default();
+        let run = |_: &[String]| -> Result<String, String> { unreachable!() };
+        let r = run_install_with(
+            None,
+            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+            &run,
+        );
+        assert_eq!(r.exit_code, 1);
+        assert!(r.err.join("\n").contains("Node.js 22+"), "{:?}", r.err);
+        assert!(!std::path::Path::new(&format!("{}/.memory/harness.json", sys.home)).exists());
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn dry_run_prints_the_commands_reports_the_registry_removal_and_changes_nothing() {
         let sys = home("dry");
         let path = seed(&sys);
-        let r = run_install(
+        let seen = std::cell::RefCell::new(Vec::new());
+        let run = |a: &[String]| -> Result<String, String> {
+            seen.borrow_mut().push(a.join(" "));
+            Ok("would write the hook".to_owned())
+        };
+        let r = run_install_with(
             None,
             &args(&["codex", "--url", "http://127.0.0.1:8787", "--dry-run"]),
             &sys,
-        )
-        .await;
+            &run,
+        );
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        let text = r.out.join("\n");
+        assert!(text.contains("remove: the earlier memory entry"), "{text}");
         assert!(
-            r.out
-                .iter()
-                .any(|l| l.contains("remove: the earlier memory entry"))
+            text.contains("server add memory --url http://127.0.0.1:8788/aclp --harness codex"),
+            "{text}"
         );
         assert!(
-            r.out
+            text.contains("aclp endpoint: http://127.0.0.1:8788/aclp"),
+            "{text}"
+        );
+        assert!(
+            seen.borrow()
                 .iter()
-                .any(|l| l == "aclp endpoint: http://127.0.0.1:8788/aclp")
+                .all(|c| c.ends_with("install codex --dry-run")),
+            "{:?}",
+            seen.borrow()
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), OLD);
         assert!(!std::path::Path::new(&format!("{}/.memory/harness.json", sys.home)).exists());

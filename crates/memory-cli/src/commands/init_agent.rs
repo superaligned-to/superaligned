@@ -223,6 +223,17 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
     {
         return Ok(fail1(error.0));
     }
+    let base = if harnesses
+        .iter()
+        .any(|h| crate::harness::native::IDS.contains(h))
+    {
+        match crate::harness::aclp_cli::base(&sys.env) {
+            Ok(b) => Some(b),
+            Err(e) => return Ok(fail1(e)),
+        }
+    } else {
+        None
+    };
     let reach = reach_server(&server).await;
     if reach.ok {
         println!("{}", reach.detail);
@@ -283,11 +294,28 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
         println!("Nothing was written.");
         return Ok(CommandResult::ok(Vec::new()));
     }
+    let path = std::env::var("PATH").unwrap_or_default();
+    let run = |a: &[String]| crate::harness::install::run_command(a, home, &path);
+    let aclp = crate::install_paths::aclp_url(&server, None);
     for p in &plans {
-        match apply(p, home, &std::env::var("PATH").unwrap_or_default()) {
+        match apply(p, home, &path) {
             Ok(r) => {
                 for w in &r.written {
                     println!("{w}");
+                }
+                if let Some(base) = &base
+                    && crate::harness::native::IDS.contains(&p.harness.as_str())
+                {
+                    match crate::harness::aclp_cli::finish(
+                        &run,
+                        base,
+                        home,
+                        &p.harness,
+                        aclp.as_deref(),
+                    ) {
+                        Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+                        Err(e) => return Ok(fail1(e)),
+                    }
                 }
                 println!("{}", p.harness);
                 for n in &r.notes {

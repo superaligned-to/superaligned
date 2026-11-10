@@ -43,12 +43,15 @@ use harness::{Install, check_install, is_executable};
 
 type Reader = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 type Exists = Box<dyn Fn(&str) -> bool + Send + Sync>;
+type AclpRun = Box<dyn Fn(&[String]) -> Result<String, String> + Send + Sync>;
 
 pub struct HarnessProbe<F> {
     pub home: String,
     pub env: Env,
     pub read_text: Reader,
     pub executable: Exists,
+    pub aclp_base: Result<Vec<String>, String>,
+    pub aclp_run: AclpRun,
     pub fetch: F,
     pub timeout_ms: u64,
 }
@@ -59,11 +62,15 @@ pub fn real_harness_probe(
 ) -> Result<HarnessProbe<ReqwestProbeFetch>, String> {
     memory_service::tls::install_crypto_provider();
     let fetch = ReqwestProbeFetch::new().map_err(|e| e.message)?;
+    let path = env.get("PATH").cloned().unwrap_or_default();
+    let run_home = home.to_owned();
     Ok(HarnessProbe {
         home: home.to_owned(),
         env: env.clone(),
         read_text: Box::new(|p| std::fs::read_to_string(p).ok()),
         executable: Box::new(is_executable),
+        aclp_base: crate::harness::aclp_cli::base(env),
+        aclp_run: Box::new(move |a| crate::harness::install::run_command(a, &run_home, &path)),
         fetch,
         timeout_ms: 5000,
     })
@@ -133,12 +140,14 @@ pub async fn check_harness<F: ProbeFetch>(
     let read = |p: &str| (deps.read_text)(p);
     let hermes = crate::commands::install::hermes_home(&deps.env)
         .unwrap_or_else(|| crate::harness::plan::path_join(&[&deps.home, ".hermes"]));
+    let aclp = crate::harness::aclp_cli::probe(&deps.aclp_base, &*deps.aclp_run);
     let install = Install {
         home: &deps.home,
         hermes: &hermes,
         env: &deps.env,
         read: &read,
         executable: &*deps.executable,
+        aclp: &aclp,
     };
     let registry = crate::harness::aclp_registry::registry_path(&deps.home);
     let stale_registry =
@@ -153,35 +162,10 @@ pub async fn check_harness<F: ProbeFetch>(
     };
     failed |= stale_registry;
     let default = settings_path(&deps.env, &deps.home);
-    let mut files = Vec::new();
-    for harness in harness::installed(&install) {
-        if crate::harness::native::IDS.contains(&harness) {
-            if let Ok(path) = crate::harness::native::config_path(harness, &deps.home, &deps.env)
-                && let Some(raw) = read(&path)
-                && let Some(settings_files) =
-                    harness::managed_native_settings(harness, &deps.home, &raw)
-            {
-                let entries = if settings_files.is_empty() {
-                    vec![(default.clone(), false)]
-                } else {
-                    settings_files
-                        .into_iter()
-                        .map(|file| (file, true))
-                        .collect()
-                };
-                for entry in entries {
-                    if !files.contains(&entry) {
-                        files.push(entry);
-                    }
-                }
-            }
-        } else {
-            let entry = (default.clone(), false);
-            if !files.contains(&entry) {
-                files.push(entry);
-            }
-        }
-    }
+    let selected = harness::installed(&install)
+        .iter()
+        .all(|h| crate::harness::native::IDS.contains(h));
+    let files = vec![(default, selected)];
     for (configured, selected) in files {
         failed |= check_bridge(deps, &configured, selected, out, err).await;
     }
