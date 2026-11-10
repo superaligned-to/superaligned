@@ -57,6 +57,7 @@ pub struct RecallOverrides {
     pub trace: bool,
     pub bind: bool,
     pub include_derived: bool,
+    pub include_source: Option<bool>,
 }
 
 #[must_use]

@@ -226,6 +226,10 @@
         "withMemories": {
           "type": "boolean",
           "description": "also return each packed memory's id and content, in packed order"
+        },
+        "includeSource": {
+          "type": "boolean",
+          "description": "also pack the conversation turns the matching memories came from, with the turns next to them, and turns that match the prompt themselves, inside the same token budget"
         }
       }
     }

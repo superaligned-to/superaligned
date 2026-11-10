@@ -49,8 +49,8 @@ pub const SECTIONS: [Section; 5] = [
     },
     Section {
         id: SectionId::Transcript,
-        title: "Recent turns",
-        max_chars: Some(1600),
+        title: "Source turns",
+        max_chars: None,
     },
     Section {
         id: SectionId::Summaries,
@@ -154,13 +154,13 @@ mod tests {
     fn the_declared_caps_are_the_node_table() {
         assert_eq!(section_max_chars(SectionId::Profile), Some(1200));
         assert_eq!(section_max_chars(SectionId::Entities), Some(2400));
-        assert_eq!(section_max_chars(SectionId::Transcript), Some(1600));
+        assert_eq!(section_max_chars(SectionId::Transcript), None);
         assert_eq!(section_max_chars(SectionId::Summaries), Some(1200));
         assert_eq!(section_max_chars(SectionId::Memories), None);
         assert_eq!(section_title(SectionId::Memories), "Relevant memories");
         assert_eq!(section_title(SectionId::Profile), "User profile");
         assert_eq!(section_title(SectionId::Entities), "Related entities");
-        assert_eq!(section_title(SectionId::Transcript), "Recent turns");
+        assert_eq!(section_title(SectionId::Transcript), "Source turns");
         assert_eq!(section_title(SectionId::Summaries), "Recent summaries");
     }
 

@@ -26,6 +26,7 @@ content, prompts, credentials or tokens.
 | `ingest/signal-buffer.json` | `memory-tests/tests/ingest/signal_buffer_golden.rs` |
 | `lifecycle-matrix.json` | `memory-tests/tests/lifecycle/matrix.rs` |
 | `parity/{baseline,queries,graph-queries,recall-vectors}.json` | `memory-tests/tests/parity/recall_floors.rs` |
+| `recall/source-turns.json` | `memory-tests/tests/parity/recall_sources.rs` |
 | `search/ranking-vectors.json` | `memory-tests/tests/wire/search_golden.rs` |
 | `store/frontmatter-shapes.json` | `memory-tests/tests/wire/frontmatter_golden.rs`, `memory-core/src/frontmatter.rs` |
 | `store/fs-small.json`, `store/fs-small/` | `memory-tests/tests/contract/fs_round_trip.rs` |

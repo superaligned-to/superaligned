@@ -141,6 +141,7 @@ pub struct RecallReq {
     pub harness_event: Option<String>,
     pub with_memories: bool,
     pub workspace: Option<String>,
+    pub include_source: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

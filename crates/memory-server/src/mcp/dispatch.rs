@@ -487,6 +487,7 @@ async fn run_tool<B: McpBackend>(
                         harness_event: harness_event(a)?,
                         with_memories: a.b("withMemories") == Some(true),
                         workspace: a.s("workspace"),
+                        include_source: a.b("includeSource"),
                     },
                 )
                 .await

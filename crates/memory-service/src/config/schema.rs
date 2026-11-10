@@ -542,6 +542,13 @@ pub(crate) const FIELDS: [Field; 80] = [
         validator: Validator::Intish { min: 0, max: 500 },
     },
     Field {
+        key: "recall_include_source",
+        mutability: Mutability::Mutable { settings: 47 },
+        scope: Scope::Config,
+        default: Default::Bool(false),
+        validator: Validator::Boolish,
+    },
+    Field {
         key: "mmr_lambda",
         mutability: Mutability::Mutable { settings: 13 },
         scope: Scope::Config,

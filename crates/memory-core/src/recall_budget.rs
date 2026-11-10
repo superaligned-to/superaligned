@@ -210,7 +210,7 @@ pub fn assemble_sections(buckets: &[SectionBucket], budget: Budget) -> AssembleR
         }
 
         let body = match *id {
-            MEMORIES_SECTION => render_memories(
+            MEMORIES_SECTION | SectionId::Transcript => render_memories(
                 bucket,
                 available_chars,
                 available_tokens,

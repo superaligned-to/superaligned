@@ -40,6 +40,9 @@ fn lines(out: &Outcome, dry_run: bool) -> Vec<String> {
             "{}: {} eligible, {} already embedded, {} embedded now, {} without a vector",
             r.namespace, r.eligible, r.present, r.embedded, r.remaining
         );
+        if r.turns > 0 {
+            line.push_str(&format!(", {} source turns", r.turns));
+        }
         if r.pruned > 0 {
             let verb = if dry_run { "would remove" } else { "removed" };
             line.push_str(&format!(", {verb} {} vectors of other spaces", r.pruned));

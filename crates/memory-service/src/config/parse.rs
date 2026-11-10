@@ -119,6 +119,7 @@ pub struct Config {
     pub extraction_min_chars: u32,
     pub recall_token_budget: u32,
     pub recall_max_results: u32,
+    pub recall_include_source: bool,
     pub mmr_lambda: f64,
     pub graph_enabled: bool,
     pub graph_max_hops: u32,
@@ -280,6 +281,7 @@ impl Config {
             extraction_min_chars: number_of(object, "extraction_min_chars"),
             recall_token_budget: number_of(object, "recall_token_budget"),
             recall_max_results: number_of(object, "recall_max_results"),
+            recall_include_source: bool_of(object, "recall_include_source"),
             mmr_lambda: ratio_of(object, "mmr_lambda"),
             graph_enabled: bool_of(object, "graph_enabled"),
             graph_max_hops: number_of(object, "graph_max_hops"),
@@ -867,6 +869,10 @@ impl Config {
         put(
             "recall_max_results",
             JsonValue::Number(f64::from(self.recall_max_results)),
+        );
+        put(
+            "recall_include_source",
+            JsonValue::Bool(self.recall_include_source),
         );
         put("mmr_lambda", JsonValue::Number(self.mmr_lambda));
         put("graph_enabled", JsonValue::Bool(self.graph_enabled));

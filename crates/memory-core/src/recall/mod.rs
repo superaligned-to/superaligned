@@ -731,6 +731,18 @@ pub fn assembly_kept(
     seed_outcome: &SeedOutcome,
     keep: Option<&BTreeSet<String>>,
 ) -> Result<RecallResult, RecallError> {
+    assembly_sourced(deps, request, seed_outcome, keep, None)
+}
+
+/// `assembly_kept` with the source turns of the winning memories, and the
+/// turns that matched the prompt themselves, packed ahead of the memories.
+pub fn assembly_sourced(
+    deps: &RecallDeps<'_>,
+    request: &RecallRequest,
+    seed_outcome: &SeedOutcome,
+    keep: Option<&BTreeSet<String>>,
+    turns: Option<&TurnSeeds<'_>>,
+) -> Result<RecallResult, RecallError> {
     let outcome = seed_outcome;
     let as_of_ms = seed_outcome.as_of_ms;
     let namespaces = request
@@ -910,6 +922,12 @@ pub fn assembly_kept(
             && keep.is_none_or(|k| file.frontmatter.id().is_some_and(|id| k.contains(id)))
     };
     let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit);
+    if let Some(seeds) = turns {
+        let chunks = sources::source_chunks(&selected, seeds, request.budget_tokens);
+        if !chunks.is_empty() {
+            buckets.push(SectionBucket::new(SectionId::Transcript, chunks));
+        }
+    }
     let memory_chunks = chunks_for(&grouped(&selected));
     if !memory_chunks.is_empty() {
         buckets.push(SectionBucket::new(SectionId::Memories, memory_chunks));
@@ -1016,6 +1034,9 @@ pub fn assembly_kept(
         bind,
     })
 }
+
+mod sources;
+pub use sources::TurnSeeds;
 
 #[cfg(test)]
 mod fixtures;

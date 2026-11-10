@@ -236,6 +236,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
         crate::mcp::dispatch::validate_semantic_budget(req.semantic_budget_ms.as_ref())?;
         let overrides = RecallOverrides {
             limit: req.limit,
+            include_source: req.include_source,
             ..RecallOverrides::default()
         };
         let svc = &*self.b.svc;

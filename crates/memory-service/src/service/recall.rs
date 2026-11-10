@@ -3,10 +3,11 @@ use std::collections::{BTreeSet, HashMap};
 use memory_core::access::AccessContext;
 use memory_core::js_json::JsonValue;
 use memory_core::recall::{
-    RecallDeps, RecallRequest, RecallResult, Surface, abstain_below, assembly_kept, assembly_stage,
+    RecallDeps, RecallRequest, RecallResult, Surface, TurnSeeds, abstain_below, assembly_sourced,
     cap_of, gated, seed_stage, seed_width,
 };
 use memory_core::recall_sections::estimate_tokens;
+use memory_core::search::port::SearchHit;
 use memory_core::source::{MapSource, MemorySource};
 use memory_core::temporal::{iso_instant, parse_as_of_timestamp};
 
@@ -26,7 +27,7 @@ use super::recall_json::recall_json;
 use super::settings::Eff;
 
 use super::recorder::Served;
-use super::vectors::{ArmedSearch, EXCEEDED, arm_one};
+use super::vectors::{ArmedSearch, EXCEEDED, arm_one, arm_with_turns};
 use super::{MemoryService, MsFn, require_text};
 
 pub type Stages = Vec<(&'static str, f64)>;
@@ -281,6 +282,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         };
         laps.lap("context");
         let width = seed_width(limit, settings.budget_tokens as i64);
+        let include_source = req
+            .overrides
+            .include_source
+            .unwrap_or_else(|| eff.flag("recall_include_source"));
+        let turn_idx = if include_source {
+            self.turn_index(context.read_namespaces).await
+        } else {
+            None
+        };
+        let with_turns = turn_idx.is_some();
         let embed = {
             let warming = self.embeddings.is_some() && self.is_warming();
             let (dir, emb, mono) = (
@@ -295,6 +306,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             );
             tokio::spawn(crate::costs::carried(async move {
                 let at = mono();
+                if let (false, true, Some(emb)) = (warming, with_turns, emb.as_deref()) {
+                    let (vectors, turns) =
+                        arm_with_turns(&dir, emb, &write, &read, &text, width, semantic_deadline)
+                            .await;
+                    return (vectors, turns.ok(), mono() - at);
+                }
                 let vectors = if warming {
                     HashMap::from([(text, Err(super::warm::WARMING.to_owned()))])
                 } else {
@@ -309,7 +326,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     )
                     .await
                 };
-                (vectors, mono() - at)
+                (vectors, None, mono() - at)
             }))
         };
         let at = (self.clock.mono_ms)();
@@ -325,9 +342,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let late = semantic_deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
         let lexical = proj.bm25.search(&prompt, width);
         let prep_ms = (self.clock.mono_ms)() - at;
-        let (mut vectors, embed_ms) = embed.await.unwrap_or_else(|e| {
+        let (mut vectors, turn_vectors, embed_ms) = embed.await.unwrap_or_else(|e| {
             let failed = format!("query embedding failed: {e}");
-            (HashMap::from([(prompt.clone(), Err(failed))]), 0.0)
+            (HashMap::from([(prompt.clone(), Err(failed))]), None, 0.0)
         });
         let warming = matches!(vectors.get(&prompt), Some(Err(e)) if e == super::warm::WARMING);
         if late && self.embeddings.is_some() && !warming {
@@ -335,6 +352,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         laps.overlapped(&[("projection", prep_ms), ("vectors", embed_ms)]);
         let now_ms = (self.clock.wall_ms)();
+        let turn_seeds = turn_idx.as_ref().map(|idx| TurnSeeds {
+            turns: &idx.turns,
+            lexical: idx
+                .bm25
+                .search(&prompt, width)
+                .into_iter()
+                .map(|(id, score)| SearchHit { id, score })
+                .collect(),
+            vector: turn_vectors.unwrap_or_default(),
+        });
         let (result, seeded) = {
             let mut search = ArmedSearch::new(&proj.snap, vectors)
                 .primed(proj.key.clone(), proj.bm25.clone())
@@ -351,8 +378,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             };
             let seeded = seed_stage(&mut deps, &rreq).map_err(|e| Fault::internal(e.message))?;
             laps.lap("seed");
-            let r =
-                assembly_stage(&deps, &rreq, &seeded).map_err(|e| Fault::internal(e.message))?;
+            let r = assembly_sourced(&deps, &rreq, &seeded, None, turn_seeds.as_ref())
+                .map_err(|e| Fault::internal(e.message))?;
             (r, seeded)
         };
         laps.lap("assembly");
@@ -387,7 +414,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     profile: None,
                     aliases: Some(&proj.aliases),
                 };
-                assembly_kept(&deps, &rreq, &seeded, Some(keep))
+                assembly_sourced(&deps, &rreq, &seeded, Some(keep), turn_seeds.as_ref())
                     .map_err(|e| Fault::internal(e.message))?
             }
             _ => result,

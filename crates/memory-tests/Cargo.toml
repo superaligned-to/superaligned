@@ -55,6 +55,14 @@ path = "tests/wire/pagination_golden.rs"
 
 
 [[test]]
+name = "service_source_turns"
+path = "tests/service/source_turns.rs"
+
+[[test]]
+name = "parity_recall_sources"
+path = "tests/parity/recall_sources.rs"
+
+[[test]]
 name = "parity_recall_floors"
 path = "tests/parity/recall_floors.rs"
 

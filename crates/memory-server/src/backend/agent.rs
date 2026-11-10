@@ -71,6 +71,7 @@ pub(super) fn recall_in(body: &JsonValue) -> RecallIn {
             trace: bflag(body, "trace"),
             bind: bflag(body, "bind"),
             include_derived: bflag(body, "includeDerived"),
+            include_source: body.get("includeSource").and_then(JsonValue::as_bool),
         },
         as_of: bstr(body, "asOf"),
         surface: Some(Surface::Hook),

@@ -13,6 +13,7 @@ use memory_store::port::{StorageLike, StoreError};
 use crate::costs::with_cost_stage;
 use crate::embeddings::{EmbedOpts, EmbeddingSpace, Embeddings};
 use crate::persist::{VectorFuture, VectorIndex};
+use crate::sources;
 use crate::vector_store::{VectorStore, search_sidecars, vector_store_for};
 
 pub struct ReadSetVectors {
@@ -88,14 +89,11 @@ pub type VectorHalf = Result<Vec<SearchHit>, String>;
 
 pub const EXCEEDED: &str = "query embedding exceeded semantic budget";
 
-pub async fn vector_half(
-    data_dir: &Path,
+async fn embed_query(
     embeddings: &dyn Embeddings,
-    set: &[String],
     text: &str,
-    limit: i64,
     semantic_deadline: Option<tokio::time::Instant>,
-) -> VectorHalf {
+) -> Result<Vec<f64>, String> {
     let embed = async {
         let opts = match semantic_deadline {
             Some(deadline) => {
@@ -124,9 +122,19 @@ pub async fn vector_half(
             .map_err(|_| EXCEEDED.to_owned())??,
         None => embed.await?,
     };
-    let Some(query) = vectors.first() else {
-        return Err("no query vector".to_owned());
-    };
+    vectors
+        .into_iter()
+        .next()
+        .ok_or_else(|| "no query vector".to_owned())
+}
+
+async fn search_half(
+    data_dir: &Path,
+    embeddings: &dyn Embeddings,
+    set: &[String],
+    query: &[f64],
+    limit: i64,
+) -> VectorHalf {
     let space = embeddings.space().map_err(|e| e.to_string())?;
     let hits = search_sidecars(data_dir, set, &space, query, limit.max(0) as usize).await?;
     Ok(hits
@@ -136,6 +144,36 @@ pub async fn vector_half(
             score: h.score,
         })
         .collect())
+}
+
+pub async fn vector_half(
+    data_dir: &Path,
+    embeddings: &dyn Embeddings,
+    set: &[String],
+    text: &str,
+    limit: i64,
+    semantic_deadline: Option<tokio::time::Instant>,
+) -> VectorHalf {
+    let query = embed_query(embeddings, text, semantic_deadline).await?;
+    search_half(data_dir, embeddings, set, &query, limit).await
+}
+
+pub async fn vector_halves(
+    data_dir: &Path,
+    embeddings: &dyn Embeddings,
+    set: &[String],
+    turn_set: &[String],
+    text: &str,
+    limit: i64,
+    semantic_deadline: Option<tokio::time::Instant>,
+) -> (VectorHalf, VectorHalf) {
+    let query = match embed_query(embeddings, text, semantic_deadline).await {
+        Ok(q) => q,
+        Err(e) => return (Err(e.clone()), Err(e)),
+    };
+    let facts = search_half(data_dir, embeddings, set, &query, limit).await;
+    let turns = search_half(data_dir, embeddings, turn_set, &query, limit).await;
+    (facts, turns)
 }
 
 #[must_use]
@@ -318,6 +356,33 @@ pub async fn arm_one(
         vector_half(data_dir, embeddings, &set, text, limit, semantic_deadline).await,
     );
     out
+}
+
+pub async fn arm_with_turns(
+    data_dir: &Path,
+    embeddings: &dyn Embeddings,
+    namespace: &str,
+    namespaces: &[String],
+    text: &str,
+    limit: i64,
+    semantic_deadline: Option<tokio::time::Instant>,
+) -> (HashMap<String, VectorHalf>, VectorHalf) {
+    let set = namespace_set(namespaces);
+    let turn_set: Vec<String> = set.iter().map(|ns| sources::vector_namespace(ns)).collect();
+    if limit <= 0 || namespace.trim().is_empty() {
+        return (HashMap::new(), Err("no query".to_owned()));
+    }
+    let (facts, turns) = vector_halves(
+        data_dir,
+        embeddings,
+        &set,
+        &turn_set,
+        text,
+        limit,
+        semantic_deadline,
+    )
+    .await;
+    (HashMap::from([(text.to_owned(), facts)]), turns)
 }
 
 #[cfg(test)]

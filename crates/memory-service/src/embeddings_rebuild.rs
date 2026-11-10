@@ -35,6 +35,7 @@ pub struct NsReport {
     pub embedded: usize,
     pub remaining: usize,
     pub pruned: u64,
+    pub turns: usize,
 }
 
 #[derive(Debug, Default)]
@@ -224,6 +225,46 @@ async fn rebuild_ns<S: StorageLike>(
     (report, None)
 }
 
+async fn rebuild_turns<S>(
+    deps: &RebuildDeps<'_, S>,
+    opts: &RebuildOpts,
+    space: &EmbeddingSpace,
+    ns: &str,
+) -> Result<usize, String> {
+    let turns = crate::sources::read(deps.data_dir, ns)
+        .await
+        .map_err(|e| format!("{ns}: {e}"))?;
+    let items: Vec<(String, String)> = turns.into_iter().map(|t| (t.id, t.text)).collect();
+    let store = vector_store_for(deps.data_dir, &crate::sources::vector_namespace(ns), space);
+    let todo = missing_ids(&store, &items).await;
+    if opts.dry_run {
+        return Ok(todo.len());
+    }
+    for chunk in todo.chunks(opts.batch.max(1)) {
+        let texts: Vec<String> = chunk.iter().map(|(_, c)| c.clone()).collect();
+        let vectors = embed_rounds(deps.embeddings, &texts, opts.backoff_base_ms)
+            .await
+            .map_err(|e| format!("{ns}: {e}"))?;
+        if vectors.len() != chunk.len() {
+            return Err(format!(
+                "{ns}: asked for {} vectors, got {}",
+                chunk.len(),
+                vectors.len()
+            ));
+        }
+        let entries: Vec<(String, String, Vec<f64>)> = chunk
+            .iter()
+            .zip(vectors)
+            .map(|((id, content), v)| (id.clone(), content.clone(), v))
+            .collect();
+        store
+            .upsert(&entries)
+            .await
+            .map_err(|e| format!("{ns}: {}", e.message))?;
+    }
+    Ok(todo.len())
+}
+
 pub async fn rebuild<S: StorageLike>(
     deps: &RebuildDeps<'_, S>,
     opts: &RebuildOpts,
@@ -243,7 +284,13 @@ pub async fn rebuild<S: StorageLike>(
         ..Outcome::default()
     };
     for ns in &opts.namespaces {
-        let (report, error) = rebuild_ns(deps, opts, &space, ns, progress).await;
+        let (mut report, mut error) = rebuild_ns(deps, opts, &space, ns, progress).await;
+        if error.is_none() {
+            match rebuild_turns(deps, opts, &space, ns).await {
+                Ok(n) => report.turns = n,
+                Err(e) => error = Some(e),
+            }
+        }
         out.reports.push(report);
         if error.is_some() {
             out.error = error;
