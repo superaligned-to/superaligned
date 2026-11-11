@@ -155,26 +155,32 @@ pub async fn rebuild_ingest(data_dir: &Path, namespace: &str) -> Result<IngestSt
             .await?
             .first()
             .and_then(|e| crate::parse_instant(&e.at));
-        let mut entries = match newest {
-            Some(ms) => {
-                crate::ingest_queue::read_queue_since(data_dir, namespace, ms - 15.0 * 86_400_000.0)
-                    .await?
+        let mut bound = newest.map_or(f64::INFINITY, |ms| ms - 16.0 * 86_400_000.0);
+        loop {
+            let mut any_kept = false;
+            memory_store::ledger::each_since::<QueueEntry>(
+                &target,
+                bound,
+                |e| crate::parse_instant(&e.at),
+                |entry| {
+                    any_kept |= IngestCounts::of(&entry).kept > 0;
+                    if let Some((hour, at, counts)) = apply_ingest(&mut row, &entry) {
+                        hours
+                            .entry(hour)
+                            .or_default()
+                            .entry(at)
+                            .or_default()
+                            .add(counts);
+                    }
+                },
+            )
+            .await?;
+            if any_kept || bound <= 0.0 {
+                break;
             }
-            None => Vec::new(),
-        };
-        let kept = |e: &QueueEntry| IngestCounts::of(e).kept > 0;
-        if !entries.iter().any(kept) {
-            entries = read_queue(data_dir, namespace, usize::MAX).await?;
-        }
-        for entry in entries.iter().rev() {
-            if let Some((hour, at, counts)) = apply_ingest(&mut row, entry) {
-                hours
-                    .entry(hour)
-                    .or_default()
-                    .entry(at)
-                    .or_default()
-                    .add(counts);
-            }
+            row = IngestStats::default();
+            hours.clear();
+            bound = 0.0;
         }
         if let Some(newest) = row.hours.keys().next_back().copied() {
             row.hours.retain(|hour, _| *hour >= newest - 15 * 24);

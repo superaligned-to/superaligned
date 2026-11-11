@@ -454,6 +454,7 @@ async fn rewrite_namespace(
         text_cutoff_ms,
         drop_cutoff_ms,
         max_rows: crate::ingest_queue::QUEUE_MAX_ROWS as u64,
+        full_scan_rows: crate::stream_sweep::FULL_SCAN_ROWS,
         verdict: &verdict,
         archive: None,
     };

@@ -12,6 +12,7 @@ use memory_store::registry::{AnyStateStore, read_state, state_resource, write_st
 const PAGE: usize = 2_000;
 const BATCH_BYTES: usize = 8 * 1024 * 1024;
 const BATCH_ROWS: usize = 20_000;
+pub const FULL_SCAN_ROWS: u64 = 50_000;
 
 pub struct Verdict {
     pub body: String,
@@ -28,6 +29,7 @@ pub struct Plan<'a> {
     pub text_cutoff_ms: f64,
     pub drop_cutoff_ms: f64,
     pub max_rows: u64,
+    pub full_scan_rows: u64,
     pub verdict: &'a (dyn Fn(&str) -> Verdict + Sync),
     pub archive: Option<Archive<'a>>,
 }
@@ -167,6 +169,11 @@ pub async fn sweep(target: &Path, mark: &Path, plan: &Plan<'_>) -> Result<Counts
         counts: Counts::default(),
         batch: Batch::default(),
     };
+    if store.stream_count(&key).await? <= plan.full_scan_rows {
+        run.range(lo, hi + 1, plan.verdict).await?;
+        run.flush().await?;
+        return Ok(run.counts);
+    }
     let drop_seq = first_since(&store, &key, lo, hi, plan.drop_cutoff_ms, &first_line_at).await?;
     let text_seq = first_since(&store, &key, lo, hi, plan.text_cutoff_ms, &first_line_at)
         .await?
@@ -215,12 +222,17 @@ mod tests {
     }
 
     async fn run(target: &Path, mark: &Path, max_rows: u64) -> Counts {
+        pass(target, mark, max_rows, 0).await
+    }
+
+    async fn pass(target: &Path, mark: &Path, max_rows: u64, full_scan_rows: u64) -> Counts {
         let (text_cutoff_ms, drop_cutoff_ms) = (NOW - 14.0 * DAY, NOW - 90.0 * DAY);
         let verdict = |raw: &str| strip(raw, text_cutoff_ms, drop_cutoff_ms);
         let plan = Plan {
             text_cutoff_ms,
             drop_cutoff_ms,
             max_rows,
+            full_scan_rows,
             verdict: &verdict,
             archive: None,
         };
@@ -257,6 +269,22 @@ mod tests {
                 .is_some_and(|(lo, _)| lo > 0),
             "the rows never become one body"
         );
+    }
+
+    #[tokio::test]
+    async fn a_small_stream_is_swept_whole_whatever_order_its_rows_arrived_in() {
+        let dir = crate::test_support::bound_dir("memory-stream-small-");
+        let target = dir.join("team").join("recall-log.jsonl");
+        let mark = dir.join("team").join("recall-log-swept.json");
+        for (n, age) in [1.0, 200.0, 30.0, 2.0, 150.0].iter().enumerate() {
+            append_state_file(&target, &line(*age, n, true))
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let counts = pass(&target, &mark, 100_000, FULL_SCAN_ROWS).await;
+        assert_eq!((counts.stripped, counts.removed), (1, 2));
+        let (store, key) = state_resource(&target).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(store.stream_count(&key).await.ok(), Some(3));
     }
 
     #[tokio::test]
