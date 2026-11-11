@@ -38,7 +38,7 @@ pnpm --filter memory-ui build
 pnpm --filter memory-ui start -- --url http://127.0.0.1:8787
 ```
 
-Open <http://127.0.0.1:8790>. The dashboard defaults to 8790 because the daemon uses 8787 for HTTP and MCP and 8788 for ACLP.
+Open <http://127.0.0.1:8790>. Navigation is a collapsible sidebar that becomes an icon rail on narrow windows; the dashboard remembers its last overview reads and shows them while it revalidates. The dashboard defaults to 8790 because the daemon uses 8787 for HTTP and MCP and 8788 for ACLP.
 
 The macOS desktop app in `apps/desktop` wraps the same dashboard in a Tauri shell with a menu-bar status icon and a quick recall shortcut. See `apps/desktop/README.md`.
 

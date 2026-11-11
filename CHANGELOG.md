@@ -10,6 +10,28 @@ The OSS repository is currently private.
 
 ### Changed
 
+- The dashboard navigates from a collapsible sidebar with a hand-built icon
+  set, a new mark and favicon (sources in `apps/ui/public/brand`), the
+  namespace switcher and a live status dot. Below 1040 px it collapses to an
+  icon rail. The overview adds keep rate, today against the weekly average,
+  recall hit rate and recall latency, all derived from the existing API.
+  Inside the desktop app (`data-desktop` on `<html>`) the sidebar and main
+  pane reserve a 40 px title strip for the overlay title bar and the
+  dashboard origin may start a window drag, nothing else. `?shell=desktop`
+  and `?theme=light|dark` force those modes for screenshots. The light
+  `--ui-fg-4` token darkened to reach 4.5:1 on the canvas; a test now checks
+  the token contrast of both themes.
+- Dashboard reads are faster. A request header, `x-memory-stale-ok: <secs>`
+  (at most 60), lets the daemon answer the heavy reads (`/v1/overview`,
+  `/v1/memories/counts`, `/v1/activity`, `/v1/ingest-queue/health`,
+  `/v1/recalls`, `/v1/graph`) from a per-token, per-namespace cache with one
+  computation shared by concurrent callers; any write clears it, and callers
+  that do not send the header are unaffected. `GET /v1/recalls?view=summary`
+  drops `context`, `seeds`, `walk` and `scores`. The dashboard persists its
+  last overview reads for a day and shows them at once while revalidating,
+  rounds the activity window so repeat reads share a cache key, and opens the
+  activity page on the last 24 hours.
+
 - Observing a turn is idempotent. A turn's id derives from its namespace,
   session, role, `observedAt` and text, so re-sending a session (a restarted
   run, a retried hook) adds no second observation, source turn, embedding or
