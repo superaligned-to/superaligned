@@ -27,12 +27,7 @@ export function trailOfResult(result: RecallResult, color: string, now: number):
   };
 }
 
-export function trailOfEntry(
-  entry: RecallLogEntry,
-  color: string,
-  now: number,
-  kind: "live" | "past" = "live",
-): Trail {
+export function trailOfEntry(entry: RecallLogEntry, color: string, now: number, kind: "live" | "past" = "live"): Trail {
   const walk = entry.walk ?? [];
   const roots = entry.seeds
     .filter((seed) => !walk.some((hit) => hit.id === seed.id))

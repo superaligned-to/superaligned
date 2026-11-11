@@ -9,7 +9,7 @@ import { Switch } from "../../controls/switch.tsx";
 import { TextField } from "../../controls/text-field.tsx";
 import { Toolbar } from "../../controls/toolbar.tsx";
 import type { Galaxy, GraphPayload, RawEdge, RawNode, Target } from "../../graph/index.ts";
-import { recallLogId, RecallInputSchema } from "./api.ts";
+import { RecallInputSchema, recallLogId } from "./api.ts";
 import { liveMachine } from "./live-machine.ts";
 import { manualMachine } from "./manual-machine.ts";
 import type { ExplorerServices } from "./root.tsx";

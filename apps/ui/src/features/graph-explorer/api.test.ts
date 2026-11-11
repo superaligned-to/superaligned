@@ -191,7 +191,9 @@ test("recall traces and recallLog entries reject malformed nested wire fields", 
   const badRecall = createGraphApi(async () =>
     Response.json({ ...recall, trace: { walk: [{ id: "m1", score: "high", hops: 0 }], selected: [] } }),
   );
-  const badRecallLog = createGraphApi(async () => Response.json({ ...slice, items: [{ ...entry, selectedIds: [42] }] }));
+  const badRecallLog = createGraphApi(async () =>
+    Response.json({ ...slice, items: [{ ...entry, selectedIds: [42] }] }),
+  );
 
   const recallResult = await Effect.runPromise(
     Effect.either(badRecall.recall({ prompt: "why", namespace: "main", sessionKey: "ui", trace: true })),

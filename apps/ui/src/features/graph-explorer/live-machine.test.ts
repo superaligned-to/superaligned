@@ -3,7 +3,7 @@ import { setImmediate as settle } from "node:timers/promises";
 import { onTestFinished, test } from "vitest";
 import { createActor, SimulatedClock } from "xstate";
 import { ApiTransportError } from "../../api/errors.ts";
-import type { RecallLogQuery, RecallLogEntry, RecallLogSlice } from "./api.ts";
+import type { RecallLogEntry, RecallLogQuery, RecallLogSlice } from "./api.ts";
 import { liveMachine } from "./live-machine.ts";
 
 interface Deferred<T> {

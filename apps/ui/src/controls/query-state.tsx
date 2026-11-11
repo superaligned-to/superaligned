@@ -33,7 +33,9 @@ export function QueryState<T>({ query, slow, children }: QueryStateProps<T>): Re
           <span />
           <span />
         </div>
-        <p>{slow ? "Reading the ingest queue and recall log. On a large store this can take a few minutes." : "Loading…"}</p>
+        <p>
+          {slow ? "Reading the ingest queue and recall log. On a large store this can take a few minutes." : "Loading…"}
+        </p>
       </div>
     );
   }
