@@ -399,6 +399,19 @@ impl<S: memory_store::port::StorageLike + 'static> MemoryService<S> {
         if names.is_empty() {
             return out;
         }
+        let mut oldest_fresh: Option<f64> = None;
+        for name in &names {
+            let Ok(Some(raw)) = read_state(&dir.join(name)).await else {
+                continue;
+            };
+            let Ok(entry) = serde_json::from_str::<PendingEntry>(&raw) else {
+                continue;
+            };
+            let opened = entry.opened_at_ms.as_f64().unwrap_or(0.0);
+            if now_ms - opened <= PENDING_MAX_AGE_MS {
+                oldest_fresh = Some(oldest_fresh.map_or(opened, |o| o.min(opened)));
+            }
+        }
         let mut seen: Option<Seen> = None;
         for name in names {
             let Some(hash) = name.strip_suffix(".json") else {
@@ -417,7 +430,8 @@ impl<S: memory_store::port::StorageLike + 'static> MemoryService<S> {
                 None
             } else {
                 if seen.is_none() {
-                    seen = Some(self.observed_since(now_ms - PENDING_MAX_AGE_MS).await);
+                    let since = oldest_fresh.unwrap_or(now_ms) - 3_600_000.0;
+                    seen = Some(self.observed_since(since).await);
                 }
                 seen.as_ref().and_then(|m| {
                     entry.observation_ids.iter().find_map(|id| {
