@@ -12,10 +12,23 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
-const ITEMS: usize = 100_000;
+fn items_total() -> usize {
+    std::env::var("MEMORY_BENCH_ITEMS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100_000)
+}
 const BATCH: usize = 500;
 
 fn item(prefix: &str, n: usize) -> Value {
+    if std::env::var("MEMORY_BENCH_KIND").is_ok_and(|k| k == "event") {
+        return json!({
+            "source": "bench",
+            "kind": "event",
+            "externalId": format!("{prefix}-{n}"),
+            "payload": {"text": format!("benchmark event {n}")}
+        });
+    }
     json!({
         "source": "bench",
         "kind": "turn",
@@ -69,21 +82,21 @@ async fn database(url: &str) -> String {
     format!("{}/{name}", &url[..cut])
 }
 
-async fn batches(port: u16, workers: usize) {
+async fn batches(port: u16, workers: usize, prefix: &str) {
     let http = reqwest::Client::new();
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let started = Instant::now();
     let mut set = tokio::task::JoinSet::new();
     for _ in 0..workers {
-        let (http, next) = (http.clone(), Arc::clone(&next));
+        let (http, next, prefix) = (http.clone(), Arc::clone(&next), prefix.to_owned());
         set.spawn(async move {
             let mut lat = Vec::new();
             loop {
                 let from = next.fetch_add(BATCH, std::sync::atomic::Ordering::SeqCst);
-                if from >= ITEMS {
+                if from >= items_total() {
                     return lat;
                 }
-                let items: Vec<Value> = (from..from + BATCH).map(|n| item("batch", n)).collect();
+                let items: Vec<Value> = (from..from + BATCH).map(|n| item(&prefix, n)).collect();
                 let body = json!({ "items": items }).to_string();
                 let t = Instant::now();
                 let res = http
@@ -105,7 +118,7 @@ async fn batches(port: u16, workers: usize) {
     }
     report(
         &format!("batch POST ({workers} clients, {BATCH}/request)"),
-        ITEMS,
+        items_total(),
         started.elapsed(),
         lat,
     );
@@ -154,6 +167,7 @@ async fn stream(port: u16, window: usize) {
         tokio::spawn(async move {
             let mut buf = vec![0u8; 65536];
             let mut tail = String::new();
+            let mut lines = 0usize;
             let mut seen = 0usize;
             loop {
                 let n = rd.read(&mut buf).await.unwrap_or(0);
@@ -164,18 +178,25 @@ async fn stream(port: u16, window: usize) {
                 let now = Instant::now();
                 let cut = tail.rfind('\n').map_or(0, |i| i + 1);
                 let done: String = tail.drain(..cut).collect();
+                let mut finished = false;
                 for line in done.lines() {
-                    if line.contains("\"credit\"") {
-                        let at = sent.lock().unwrap_or_else(|e| e.into_inner())[seen];
-                        acked
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .push(now.duration_since(at));
-                        seen += 1;
-                        credits.store(seen, std::sync::atomic::Ordering::SeqCst);
+                    if line.contains("\"status\"") {
+                        lines += 1;
                     } else if line.contains("\"done\"") {
-                        return;
+                        finished = true;
                     }
+                }
+                while (seen + 1) * BATCH <= lines {
+                    let at = sent.lock().unwrap_or_else(|e| e.into_inner())[seen];
+                    acked
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(now.duration_since(at));
+                    seen += 1;
+                    credits.store(seen, std::sync::atomic::Ordering::SeqCst);
+                }
+                if finished {
+                    return;
                 }
             }
         })
@@ -183,7 +204,7 @@ async fn stream(port: u16, window: usize) {
     let started = Instant::now();
     let mut n = 0usize;
     let mut batches = 0usize;
-    while n < ITEMS {
+    while n < items_total() {
         while batches.saturating_sub(credits.load(std::sync::atomic::Ordering::SeqCst)) >= window {
             tokio::time::sleep(Duration::from_micros(200)).await;
         }
@@ -210,7 +231,7 @@ async fn stream(port: u16, window: usize) {
     let lat = acked.lock().unwrap_or_else(|e| e.into_inner()).clone();
     report(
         &format!("stream (window {window} x {BATCH} lines)"),
-        ITEMS,
+        items_total(),
         wall,
         lat,
     );
@@ -261,8 +282,8 @@ fn ingest_throughput() {
         let port = live.port();
         println!("backend: {backend}");
         singles(port).await;
-        batches(port, 1).await;
-        batches(port, 4).await;
+        batches(port, 1, "b1").await;
+        batches(port, 4, "b4").await;
         stream(port, 1).await;
         stream(port, 4).await;
         live.stop().await;
