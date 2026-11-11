@@ -1,8 +1,8 @@
 //! `memory-store` — the storage seam and its backends.
 //!
 //! `StorageLike`/`StorageFactory`/`StateStore`/`Cache` ports, locators,
-//! rename-based atomic writes, the filesystem tree, PostgreSQL schema v3, SQLite and
-//! the Redis cache. Formats are frozen: a tree written by either engine reads
+//! rename-based atomic writes, the filesystem tree, PostgreSQL schema v3 and SQLite.
+//! Formats are frozen: a tree written by either engine reads
 //! in the other.
 
 #![forbid(unsafe_code)]

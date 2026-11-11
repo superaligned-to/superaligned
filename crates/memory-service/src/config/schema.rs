@@ -150,14 +150,14 @@ pub const NEVER_STORE_PATTERN_MAX: usize = 256;
 pub(crate) const NAMESPACE_PROPERTIES: [&str; 2] = ["name", "profiles"];
 
 const STORAGE_DRIVERS: [&str; 4] = ["filesystem", "sqlite", "postgres", "postgres-embedded"];
-const NONE_MEMORY_REDIS: [&str; 3] = ["none", "memory", "redis"];
+const NONE_MEMORY: [&str; 2] = ["none", "memory"];
 const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const LLM_PROVIDERS: [&str; 5] = ["codex", "openai", "claude", "opencode", "chatgpt"];
 const DECISION_PROVIDERS: [&str; 4] = ["none", "jev", "openai", "chat"];
 const LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 const BACKUP_DRIVERS: [&str; 3] = ["none", "filesystem", "s3"];
 
-pub(crate) const FIELDS: [Field; 74] = [
+pub(crate) const FIELDS: [Field; 73] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -250,17 +250,7 @@ pub(crate) const FIELDS: [Field; 74] = [
         mutability: Mutability::ReadOnly { registry: 1 },
         scope: Scope::Config,
         default: Default::Str("none"),
-        validator: Validator::Enum(&NONE_MEMORY_REDIS),
-    },
-    Field {
-        key: "redis_url",
-        mutability: Mutability::Secret { registry: 4 },
-        scope: Scope::Config,
-        default: Default::None,
-        validator: Validator::UrlProtocol {
-            prefixes: &["redis:", "rediss:"],
-            message: "must use redis protocol",
-        },
+        validator: Validator::Enum(&NONE_MEMORY),
     },
     Field {
         key: "embedding_driver",
@@ -1007,9 +997,9 @@ mod tests {
             }
         }
         assert_eq!(READ_ONLY_KEYS.len(), 35);
-        assert_eq!(SECRET_KEYS.len(), 5);
+        assert_eq!(SECRET_KEYS.len(), 4);
         assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
         assert_eq!(editable_keys().len(), 37);
-        assert_eq!(config_keys().len(), 64);
+        assert_eq!(config_keys().len(), 63);
     }
 }

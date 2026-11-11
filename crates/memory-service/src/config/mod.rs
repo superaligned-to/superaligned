@@ -11,7 +11,7 @@ pub struct SecretEnv {
     pub name: &'static str,
 }
 
-pub const SECRET_ENV: [SecretEnv; 5] = [
+pub const SECRET_ENV: [SecretEnv; 4] = [
     SecretEnv {
         key: "embedding_api_key",
         name: "MEMORY_EMBEDDING_API_KEY",
@@ -27,10 +27,6 @@ pub const SECRET_ENV: [SecretEnv; 5] = [
     SecretEnv {
         key: "database_url",
         name: "MEMORY_DATABASE_URL",
-    },
-    SecretEnv {
-        key: "redis_url",
-        name: "MEMORY_REDIS_URL",
     },
 ];
 

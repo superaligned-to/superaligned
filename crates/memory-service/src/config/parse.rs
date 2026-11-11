@@ -53,7 +53,7 @@ enum_field!(
     Postgres => "postgres",
     PostgresEmbedded => "postgres-embedded",
 );
-enum_field!(CacheDriver, None => "none", Memory => "memory", Redis => "redis");
+enum_field!(CacheDriver, None => "none", Memory => "memory");
 enum_field!(EmbeddingDriver, OpenAiCompatible => "openai-compatible", None => "none");
 enum_field!(
     LlmProvider,
@@ -88,7 +88,6 @@ pub struct Config {
     pub storage_driver: StorageDriver,
     pub database_url: Option<String>,
     pub cache_driver: CacheDriver,
-    pub redis_url: Option<String>,
     pub embedding_driver: EmbeddingDriver,
     pub embedding_base_url: String,
     pub embedding_api_key: Option<String>,
@@ -240,7 +239,6 @@ impl Config {
                 .unwrap_or(StorageDriver::PostgresEmbedded),
             database_url: optional_string_of(object, "database_url"),
             cache_driver: CacheDriver::parse(enum_of("cache_driver")).unwrap_or(CacheDriver::None),
-            redis_url: optional_string_of(object, "redis_url"),
             embedding_driver: EmbeddingDriver::parse(enum_of("embedding_driver"))
                 .unwrap_or(EmbeddingDriver::OpenAiCompatible),
             embedding_base_url: string_of(object, "embedding_base_url"),
@@ -554,7 +552,7 @@ fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
 // janitor carries some of these; refusing them as unrecognized would stop each
 // existing install from starting, so they are discarded on read and never
 // written.
-const RETIRED_KEYS: [&str; 15] = [
+const RETIRED_KEYS: [&str; 16] = [
     "token_store_path",
     "public_url",
     "retention_archive_days",
@@ -570,6 +568,7 @@ const RETIRED_KEYS: [&str; 15] = [
     "janitor_schedule",
     "janitor_mode",
     "janitor_budget",
+    "redis_url",
 ];
 
 fn has_key(object: &[(String, JsonValue)], key: &str) -> bool {
@@ -682,11 +681,6 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
             "database_url must use sqlite protocol for sqlite storage",
         ));
     }
-    if config.cache_driver == CacheDriver::Redis && config.redis_url.is_none() {
-        return Err(ConfigError::message(
-            "redis_url is required for redis cache",
-        ));
-    }
     if config.storage_driver != StorageDriver::Postgres
         && let Ok(metadata) = std::fs::metadata(&config.data_dir)
         && !metadata.is_dir()
@@ -752,7 +746,6 @@ impl Config {
             "cache_driver",
             JsonValue::String(self.cache_driver.as_str().to_owned()),
         );
-        put_optional(&mut put, "redis_url", self.redis_url.as_deref());
         put(
             "embedding_driver",
             JsonValue::String(self.embedding_driver.as_str().to_owned()),
@@ -997,17 +990,17 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_is_sixty_four_fields() {
-        assert_eq!(config_fields().count(), 64);
-        assert_eq!(config_key_count(), 65);
-        assert_eq!(schema_shape().len(), 64);
+    fn the_schema_is_sixty_three_fields() {
+        assert_eq!(config_fields().count(), 63);
+        assert_eq!(config_key_count(), 64);
+        assert_eq!(schema_shape().len(), 63);
         let object_arrays: Vec<&str> = schema_shape()
             .iter()
             .filter(|field| field.object_array_properties.is_some())
             .map(|field| field.name)
             .collect();
         assert_eq!(object_arrays, ["namespaces"]);
-        assert_eq!(config_keys().len(), 64);
+        assert_eq!(config_keys().len(), 63);
     }
 
     #[test]

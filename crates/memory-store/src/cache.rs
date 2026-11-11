@@ -1,21 +1,14 @@
-//! Disposable storage acceleration: the no-op cache, the bounded memory
-//! cache, and the Redis arm.
+//! Disposable storage acceleration: the no-op cache and the bounded memory cache.
 //!
 //! Ported from `apps/server/src/persistence/cache.ts`. Semantics preserved
 //! deliberately: a fixed 30 s default TTL, a
 //! bounded entry count and byte budget over UTF-8 lengths including the key,
 //! least-recently-read eviction, and the rule that an oversized replacement
-//! deletes the old value rather than leaving a stale body behind. The Redis
-//! arm keeps the Node client's contract too: one caller prefix, per-operation
-//! timeouts (100 ms default, 1000 ms cap), fail-open degradation to a no-op
-//! once the connection is gone, bounded reads (`GETRANGE` one byte past the
-//! value budget) and oversize writes that delete instead of storing.
+//! deletes the old value rather than leaving a stale body behind.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-use redis::aio::MultiplexedConnection;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::port::Cache;
 
@@ -224,7 +217,6 @@ impl Cache for MemoryCache {
 pub enum CacheKind {
     Noop,
     Memory,
-    Redis,
 }
 
 /// The closed set of cache implementations a store can hold. `Cache` is not
@@ -233,7 +225,6 @@ pub enum CacheKind {
 pub enum AnyCache {
     Noop(NoopCache),
     Memory(MemoryCache),
-    Redis(RedisCache),
 }
 
 impl AnyCache {
@@ -242,7 +233,6 @@ impl AnyCache {
         match self {
             AnyCache::Noop(_) => CacheKind::Noop,
             AnyCache::Memory(_) => CacheKind::Memory,
-            AnyCache::Redis(_) => CacheKind::Redis,
         }
     }
 
@@ -250,7 +240,6 @@ impl AnyCache {
         match self {
             AnyCache::Noop(cache) => cache.get(key).await,
             AnyCache::Memory(cache) => cache.get(key).await,
-            AnyCache::Redis(cache) => cache.get(key).await,
         }
     }
 
@@ -258,7 +247,6 @@ impl AnyCache {
         match self {
             AnyCache::Noop(cache) => cache.set(key, value).await,
             AnyCache::Memory(cache) => cache.set(key, value).await,
-            AnyCache::Redis(cache) => cache.set(key, value).await,
         }
     }
 
@@ -266,7 +254,6 @@ impl AnyCache {
         match self {
             AnyCache::Noop(cache) => cache.delete(key).await,
             AnyCache::Memory(cache) => cache.delete(key).await,
-            AnyCache::Redis(cache) => cache.delete(key).await,
         }
     }
 
@@ -274,167 +261,7 @@ impl AnyCache {
         match self {
             AnyCache::Noop(cache) => cache.close().await,
             AnyCache::Memory(cache) => cache.close().await,
-            AnyCache::Redis(cache) => cache.close().await,
         }
-    }
-}
-
-/// `createRedisCache`'s options. `url: None` means the client default
-/// (`redis://127.0.0.1/`), exactly as the Node client falls back.
-#[derive(Clone, Debug, Default)]
-pub struct RedisCacheOptions {
-    pub url: Option<String>,
-    pub prefix: String,
-    pub timeout_ms: Option<u64>,
-    pub ttl_ms: Option<u64>,
-    pub max_value_bytes: Option<u64>,
-}
-
-/// A live Redis cache. Every operation is bounded by `timeout`; the first
-/// failure (or timeout) closes the connection, and every later operation
-/// answers "no value" — Node's `attempt()`/`close()` pair, which exists so an
-/// unreachable or dropped Redis degrades storage to uncached rather than
-/// failing it.
-pub struct RedisCache {
-    connection: tokio::sync::Mutex<Option<MultiplexedConnection>>,
-    prefix: String,
-    timeout: Duration,
-    ttl_ms: u64,
-    max_value_bytes: u64,
-}
-
-/// Opens the Redis cache, or answers the no-op cache when there is nothing to
-/// connect to (empty/oversized prefix, an unparseable URL, a failed or
-/// timed-out connect). A failed startup degrades until the process restarts
-/// with a service to talk to.
-pub async fn open_redis_cache(options: RedisCacheOptions) -> AnyCache {
-    let timeout_ms = positive(options.timeout_ms, 100).min(1000);
-    let ttl_ms = positive(options.ttl_ms, DEFAULT_TTL_MS);
-    let max_value_bytes = positive(options.max_value_bytes, DEFAULT_VALUE_BYTES);
-    if options.prefix.is_empty() || options.prefix.len() as u64 > MAX_KEY_BYTES {
-        return AnyCache::Noop(NoopCache);
-    }
-    let Ok(client) = redis::Client::open(
-        options
-            .url
-            .as_deref()
-            .unwrap_or("redis://127.0.0.1/")
-            .to_owned(),
-    ) else {
-        return AnyCache::Noop(NoopCache);
-    };
-    let timeout = Duration::from_millis(timeout_ms);
-    match tokio::time::timeout(timeout, client.get_multiplexed_async_connection()).await {
-        Ok(Ok(connection)) => AnyCache::Redis(RedisCache {
-            connection: tokio::sync::Mutex::new(Some(connection)),
-            prefix: options.prefix,
-            timeout,
-            ttl_ms,
-            max_value_bytes,
-        }),
-        // The error is deliberately not carried anywhere: client errors can
-        // contain the connection URL, credentials included.
-        _ => AnyCache::Noop(NoopCache),
-    }
-}
-
-impl RedisCache {
-    fn key_for(&self, key: &str) -> Option<String> {
-        let full = format!("{}{}", self.prefix, key);
-        (full.len() as u64 <= MAX_KEY_BYTES).then_some(full)
-    }
-
-    /// Runs one command under the operation timeout; any failure or timeout
-    /// closes the cache and answers `None`.
-    async fn attempt<T, F, Fut>(&self, run: F) -> Option<T>
-    where
-        F: FnOnce(MultiplexedConnection) -> Fut,
-        Fut: std::future::Future<Output = redis::RedisResult<T>> + Send,
-    {
-        let connection = self.connection.lock().await.clone()?;
-        match tokio::time::timeout(self.timeout, run(connection)).await {
-            Ok(Ok(value)) => Some(value),
-            Ok(Err(_)) | Err(_) => {
-                self.close_connection().await;
-                None
-            }
-        }
-    }
-
-    async fn close_connection(&self) {
-        let taken = self.connection.lock().await.take();
-        drop(taken);
-    }
-}
-
-impl Cache for RedisCache {
-    async fn get(&self, key: &str) -> Option<String> {
-        let full = self.key_for(key)?;
-        let limit = self.max_value_bytes;
-        // Read one extra byte: a value over the budget is rejected without
-        // downloading it whole, exactly as the Node `getRange` call does.
-        let raw = self
-            .attempt(move |mut connection| async move {
-                redis::cmd("GETRANGE")
-                    .arg(full)
-                    .arg(0_u64)
-                    .arg(limit)
-                    .query_async::<Option<Vec<u8>>>(&mut connection)
-                    .await
-            })
-            .await?;
-        let value = raw?;
-        if value.is_empty() || value.len() as u64 > self.max_value_bytes {
-            return None;
-        }
-        Some(String::from_utf8_lossy(&value).into_owned())
-    }
-
-    async fn set(&self, key: &str, value: &str) {
-        let Some(full) = self.key_for(key) else {
-            return;
-        };
-        if value.len() as u64 > self.max_value_bytes {
-            // An oversized replacement deletes the old value; leaving it
-            // standing would serve a stale body.
-            self.attempt(move |mut connection| async move {
-                redis::cmd("DEL")
-                    .arg(full)
-                    .query_async::<i64>(&mut connection)
-                    .await
-            })
-            .await;
-            return;
-        }
-        let ttl_ms = self.ttl_ms;
-        let body = value.to_owned();
-        self.attempt(move |mut connection| async move {
-            redis::cmd("SET")
-                .arg(full)
-                .arg(body)
-                .arg("PX")
-                .arg(ttl_ms)
-                .query_async::<()>(&mut connection)
-                .await
-        })
-        .await;
-    }
-
-    async fn delete(&self, key: &str) {
-        let Some(full) = self.key_for(key) else {
-            return;
-        };
-        self.attempt(move |mut connection| async move {
-            redis::cmd("DEL")
-                .arg(full)
-                .query_async::<i64>(&mut connection)
-                .await
-        })
-        .await;
-    }
-
-    async fn close(&self) {
-        self.close_connection().await;
     }
 }
 
@@ -513,39 +340,6 @@ mod tests {
         let cache = NoopCache;
         cache.set("a", "secret").await;
         assert_eq!(cache.get("a").await, None);
-        cache.delete("a").await;
-        cache.close().await;
-    }
-
-    #[tokio::test]
-    async fn a_redis_prefix_that_cannot_key_is_a_noop_cache() {
-        for prefix in [String::new(), "p".repeat(MAX_KEY_BYTES as usize + 1)] {
-            let cache = open_redis_cache(RedisCacheOptions {
-                url: Some("redis://127.0.0.1:1".to_owned()),
-                prefix,
-                ..Default::default()
-            })
-            .await;
-            assert_eq!(cache.kind(), CacheKind::Noop);
-        }
-    }
-
-    #[tokio::test]
-    async fn an_unreachable_redis_degrades_to_the_noop_cache() {
-        let cache = open_redis_cache(RedisCacheOptions {
-            url: Some("redis://127.0.0.1:1".to_owned()),
-            prefix: "memory:test:".to_owned(),
-            timeout_ms: Some(100),
-            ..Default::default()
-        })
-        .await;
-        assert_eq!(
-            cache.kind(),
-            CacheKind::Noop,
-            "a failed connect must degrade, never fail"
-        );
-        assert_eq!(cache.get("a").await, None);
-        cache.set("a", "value").await;
         cache.delete("a").await;
         cache.close().await;
     }

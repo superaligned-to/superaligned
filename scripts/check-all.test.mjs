@@ -5,7 +5,6 @@ import { checkGateEnvironment, gateSteps } from "./check-all.mjs";
 const environment = {
   MEMORY_TEST_DATABASE_URL: "postgres://localhost/native_test",
   MEMORY_TEST_PORTABLE_DATABASE_URL: "postgres://localhost/portable_test",
-  MEMORY_TEST_REDIS_URL: "redis://localhost:6379/15",
 };
 
 test("the full gate requires every external service and an unprivileged supported host", () => {

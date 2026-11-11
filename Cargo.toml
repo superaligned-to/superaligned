@@ -101,17 +101,6 @@ rustls = { version = "0.23", default-features = false, features = [
   "ring",
 ] }
 rustls-native-certs = "0.8"
-# Features are pinned here with the version: `aio` +
-# `tokio-comp` are the async connection this store needs, and
-# `tokio-rustls-comp` lets a `rediss://` URL work — the Node client accepts one,
-# and the TLS stack is already in this graph for PostgreSQL. The crate's
-# default features (`acl`, `streams`, `geospatial`, `script`, `num-bigint`) are
-# off: the cache uses five commands and nothing else.
-redis = { version = "1.7", default-features = false, features = [
-  "aio",
-  "tokio-comp",
-  "tokio-rustls-comp",
-] }
 # SHA-256 content hashes.
 sha2 = "0.11"
 # OS randomness (`OsRng`) for keys, ids and lock names; the full `rand`

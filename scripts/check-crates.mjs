@@ -58,7 +58,8 @@ import { fileURLToPath } from "node:url";
 // `hashlink`/`hashbrown`/`foldhash` stay out.
 // Raised to 24 (2026-11-09): `toml_edit` for `memory.toml` and profiles.
 // Rejected: a hand-written reader, and staying on JSON (no comments).
-export const MAX_RUNTIME_CRATES = 24;
+// Lowered to 23 (2026-11-11): the Redis cache and its client are gone.
+export const MAX_RUNTIME_CRATES = 23;
 
 // First measurement: 262 external packages in the normal-edge closure of the
 // five shipped crates. A ceiling on direct deps alone would let the
@@ -93,7 +94,8 @@ export const MAX_RUNTIME_CRATES = 24;
 // Lowered to 286 (2026-11-07): the janitor's removal dropped `cron` and
 // `chrono-tz` and their closure.
 // Raised to 291 (2026-11-09): `toml_edit` and its closure.
-export const MAX_LOCK_CRATES = 291;
+// Lowered to 283 (2026-11-11): the Redis client and its closure are gone.
+export const MAX_LOCK_CRATES = 283;
 
 // First measurement: 42 packages in the closure ship a `build.rs`. The count
 // includes platform shims the lock resolves but our three shipping targets

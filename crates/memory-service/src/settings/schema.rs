@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn the_key_space_contains_only_generic_settings() {
         assert_eq!(editable_keys().len(), 37);
-        assert_eq!(SECRET_KEYS.len(), 5);
+        assert_eq!(SECRET_KEYS.len(), 4);
         assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
         assert_eq!(READ_ONLY_KEYS.len(), 35);
         assert_eq!(editable_keys()[0], "namespaces");

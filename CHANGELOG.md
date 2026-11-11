@@ -39,6 +39,10 @@ The OSS repository is currently private.
   alarm items of the overview. A stale backup now logs a warning, which shows in
   the health alerts; extraction errors are still journaled. `ingest_health`
   defaults to a 24 hour window with a 7 day baseline.
+- The Redis cache. `cache_driver` takes `none` or `memory`; a config that still
+  holds `redis_url` loads and the key is dropped, and one that sets
+  `cache_driver = "redis"` is refused. `pnpm check:all` needs only the two
+  PostgreSQL services.
 
 ### Fixed
 
