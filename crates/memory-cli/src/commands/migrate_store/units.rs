@@ -60,7 +60,7 @@ pub fn chunks(body: &str) -> Vec<&str> {
     out
 }
 
-fn journal(key: &str) -> bool {
+fn is_stream(key: &str) -> bool {
     key.ends_with(".jsonl")
 }
 
@@ -107,7 +107,8 @@ pub async fn copy(src: &Side, dst: &Side, opts: Opts) -> Result<Copied, String> 
         let Some(body) = src.read(&k).await? else {
             continue;
         };
-        if journal(&k) {
+        if is_stream(&k) {
+            let k = memory_store::renames::current_key(&k);
             let have = dst.read(&k).await?.unwrap_or_default();
             let Some(rest) = body.strip_prefix(have.as_str()) else {
                 return Err(format!(
@@ -120,7 +121,8 @@ pub async fn copy(src: &Side, dst: &Side, opts: Opts) -> Result<Copied, String> 
             }
         } else {
             steps.tick()?;
-            dst.write(&k, &body).await?;
+            dst.write(&memory_store::renames::current_key(&k), &body)
+                .await?;
         }
         c.keys += 1;
     }

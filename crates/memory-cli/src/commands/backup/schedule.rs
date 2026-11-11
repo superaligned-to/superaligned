@@ -13,7 +13,7 @@ async fn seeded(cfg: &Config, zone: &chrono::Local) -> Option<String> {
 }
 
 /// A separate `memory backup now` process per run: a snapshot reads whole
-/// journals into memory, and the server should not carry that peak.
+/// queues into memory, and the server should not carry that peak.
 async fn run_once(config_path: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let out = tokio::process::Command::new(exe)

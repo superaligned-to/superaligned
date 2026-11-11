@@ -50,21 +50,17 @@ async fn fixture(data: &Path) {
     for (id, ns) in [("a1", "team"), ("a2", "team"), ("b1", "ops")] {
         tree::write_memory(data, &write_in(id, ns)).unwrap_or_else(|e| panic!("{e}"));
     }
-    let journal: String = (0..50)
+    let queue: String = (0..50)
         .map(|i| format!("{{\"observationId\":\"o{i}\",\"text\":\"line {i}\"}}\n"))
         .collect();
-    put(data, "team/ingest-journal.jsonl", &journal);
+    put(data, "team/ingest-queue.jsonl", &queue);
     put(
         data,
         "team/aliases.jsonl",
         "{\"from\":\"a0\",\"to\":\"a1\"}\n",
     );
     put(data, "team/documents.json", "{\"docs\":[\"x\"]}\n");
-    put(
-        data,
-        "ops/recall-journal.jsonl",
-        "{\"at\":\"t\",\"seq\":1}\n",
-    );
+    put(data, "ops/recall-log.jsonl", "{\"at\":\"t\",\"seq\":1}\n");
     put(data, "state/settings.toml", "observe_events = []\n");
     put(data, "team/vectors.jsonl", TEAM_SIDECAR);
     put(data, "ops/vectors.jsonl", OPS_SIDECAR);

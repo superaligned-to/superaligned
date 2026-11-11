@@ -1,7 +1,7 @@
 import { assign, fromPromise, setup } from "xstate";
 import { apiErrorMessage, isApiError } from "../../api/errors.ts";
-import type { JournalQuery, RecallJournalEntry, RecallJournalSlice } from "./api.ts";
-import { compareEntries, journalId } from "./api.ts";
+import type { RecallLogQuery, RecallLogEntry, RecallLogSlice } from "./api.ts";
+import { compareEntries, recallLogId } from "./api.ts";
 
 const PAGE_LIMIT = 10;
 
@@ -17,9 +17,9 @@ interface LiveInput {
   namespace: string;
   sessionKey: string;
 
-  readJournal(namespace: string, query: JournalQuery, signal: AbortSignal): Promise<RecallJournalSlice>;
+  readRecallLog(namespace: string, query: RecallLogQuery, signal: AbortSignal): Promise<RecallLogSlice>;
 
-  play(entry: RecallJournalEntry, signal: AbortSignal): Promise<void>;
+  play(entry: RecallLogEntry, signal: AbortSignal): Promise<void>;
 
   pollMs?: number;
   playMs?: number;
@@ -31,16 +31,16 @@ interface LiveContext {
   input: LiveInput;
   hidden: boolean;
   bootstrapped: boolean;
-  // These are a frozen catchup transaction, not a second journal cache.
-  baseline: RecallJournalEntry | undefined;
-  windowHead: RecallJournalEntry | undefined;
+  // These are a frozen catchup transaction, not a second recallLog cache.
+  baseline: RecallLogEntry | undefined;
+  windowHead: RecallLogEntry | undefined;
   cursor: string | undefined;
   pagesRead: number;
-  pending: readonly RecallJournalEntry[];
-  queue: readonly RecallJournalEntry[];
+  pending: readonly RecallLogEntry[];
+  queue: readonly RecallLogEntry[];
   seen: ReadonlySet<string>;
   skipped: number;
-  history: readonly RecallJournalEntry[];
+  history: readonly RecallLogEntry[];
   pollError: string | null;
   playError: string | null;
   error: string | null;
@@ -49,27 +49,27 @@ interface LiveContext {
 
 interface ReadInput {
   namespace: string;
-  query: JournalQuery;
-  readJournal: LiveInput["readJournal"];
+  query: RecallLogQuery;
+  readRecallLog: LiveInput["readRecallLog"];
 }
 
 interface PlayInput {
-  entry: RecallJournalEntry;
+  entry: RecallLogEntry;
   play: LiveInput["play"];
 }
 
 interface StagedEntries {
-  pending: readonly RecallJournalEntry[];
+  pending: readonly RecallLogEntry[];
   seen: ReadonlySet<string>;
   skipped: number;
 }
 
-function stageEntries(context: LiveContext, entries: readonly RecallJournalEntry[]): StagedEntries {
+function stageEntries(context: LiveContext, entries: readonly RecallLogEntry[]): StagedEntries {
   const seen = new Set(context.seen);
   const pending = [...context.pending];
 
   for (const entry of entries) {
-    const id = journalId(entry);
+    const id = recallLogId(entry);
     if (seen.has(id)) {
       continue;
     }
@@ -98,7 +98,7 @@ function stageEntries(context: LiveContext, entries: readonly RecallJournalEntry
   return { pending, seen, skipped: context.skipped + dropped };
 }
 
-function completeWindow(context: LiveContext, head: RecallJournalEntry, staged: StagedEntries) {
+function completeWindow(context: LiveContext, head: RecallLogEntry, staged: StagedEntries) {
   const queue = [...context.queue, ...staged.pending].sort(compareEntries);
   const dropped = Math.max(0, queue.length - QUEUE_CAP);
   if (dropped > 0) {
@@ -139,11 +139,11 @@ const machineTypes: {
 export const liveMachine = setup({
   types: machineTypes,
   actors: {
-    readJournal: fromPromise<RecallJournalSlice, ReadInput>(({ input, signal }) =>
-      input.readJournal(input.namespace, input.query, signal),
+    readRecallLog: fromPromise<RecallLogSlice, ReadInput>(({ input, signal }) =>
+      input.readRecallLog(input.namespace, input.query, signal),
     ),
 
-    playEntry: fromPromise<RecallJournalEntry, PlayInput>(async ({ input, signal }) => {
+    playEntry: fromPromise<RecallLogEntry, PlayInput>(async ({ input, signal }) => {
       signal.throwIfAborted();
       await input.play(input.entry, signal);
       signal.throwIfAborted();
@@ -243,11 +243,11 @@ export const liveMachine = setup({
             },
             BOOTSTRAPPING: {
               invoke: {
-                src: "readJournal",
+                src: "readRecallLog",
                 input: ({ context }) => ({
                   namespace: context.input.namespace,
                   query: { limit: 1 },
-                  readJournal: context.input.readJournal,
+                  readRecallLog: context.input.readRecallLog,
                 }),
                 onDone: {
                   target: "WAITING",
@@ -274,11 +274,11 @@ export const liveMachine = setup({
             },
             READING_HEAD: {
               invoke: {
-                src: "readJournal",
+                src: "readRecallLog",
                 input: ({ context }) => ({
                   namespace: context.input.namespace,
                   query: { limit: 1 },
-                  readJournal: context.input.readJournal,
+                  readRecallLog: context.input.readRecallLog,
                 }),
                 onDone: {
                   target: "CHECKING_DRAIN",
@@ -319,7 +319,7 @@ export const liveMachine = setup({
             },
             READING_PAGE: {
               invoke: {
-                src: "readJournal",
+                src: "readRecallLog",
                 input: ({ context }) => {
                   if (context.cursor === undefined) {
                     throw new Error("Live recall drain requires a cursor");
@@ -328,7 +328,7 @@ export const liveMachine = setup({
                   return {
                     namespace: context.input.namespace,
                     query: { cursor: context.cursor, limit: PAGE_LIMIT },
-                    readJournal: context.input.readJournal,
+                    readRecallLog: context.input.readRecallLog,
                   };
                 },
                 onDone: {
@@ -409,10 +409,10 @@ export const liveMachine = setup({
                   target: "WAITING",
                   actions: assign(({ context, event }) => {
                     const entry = event.output;
-                    const id = journalId(entry);
+                    const id = recallLogId(entry);
                     return {
-                      queue: context.queue.filter((queued) => journalId(queued) !== id),
-                      history: [entry, ...context.history.filter((previous) => journalId(previous) !== id)].slice(
+                      queue: context.queue.filter((queued) => recallLogId(queued) !== id),
+                      history: [entry, ...context.history.filter((previous) => recallLogId(previous) !== id)].slice(
                         0,
                         HISTORY_CAP,
                       ),

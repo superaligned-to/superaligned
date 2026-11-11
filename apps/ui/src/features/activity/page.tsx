@@ -85,7 +85,7 @@ export function ActivityPage({ namespace }: ActivityPageProps): ReactElement {
 
   const activity = useQuery(activityOptions(request, namespace, days));
 
-  const journal = useNamespace(namespace);
+  const recallLog = useNamespace(namespace);
 
   return (
     <div className="page">
@@ -98,7 +98,7 @@ export function ActivityPage({ namespace }: ActivityPageProps): ReactElement {
           {(data) => <Summary data={data} />}
         </QueryState>
         <Panel title="Recalls injected" full>
-          {journal ? <Recalls namespace={journal} /> : null}
+          {recallLog ? <Recalls namespace={recallLog} /> : null}
         </Panel>
       </div>
     </div>

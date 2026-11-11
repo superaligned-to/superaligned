@@ -34,13 +34,13 @@ use crate::config::Config;
 use crate::embeddings::Embeddings;
 use crate::import_admin::ImportJobs;
 use crate::import_sources::UrlFetchOptions;
-use crate::ingest_queue::{JournalEntry, append_journal_entry};
+use crate::ingest_queue::{QueueEntry, append_queue_entry};
 use crate::llm::{LlmClient, TransportFuture};
 use crate::sanitize::NeverStoreRule;
 use crate::settings::{SettingsStore, open_settings};
 
 pub use crate::fault::{Fault, ServiceCode, ServiceError};
-pub use admin_reads::{IngestQueueIn, JOURNAL_SLICE_MAX, RecallJournalIn};
+pub use admin_reads::{IngestQueueIn, QUEUE_SLICE_MAX, RecallLogIn};
 pub use agent::{
     RecallOverrides, ResolvedSettings, clamp, graph_options_of, resolve_agent_settings,
 };
@@ -76,8 +76,8 @@ pub const ADMIN_OPERATIONS: [&str; 5] = [
     "alerts",
 ];
 
-pub type JournalSink =
-    Arc<dyn Fn(JournalEntry) -> TransportFuture<'static, Result<(), String>> + Send + Sync>;
+pub type QueueSink =
+    Arc<dyn Fn(QueueEntry) -> TransportFuture<'static, Result<(), String>> + Send + Sync>;
 
 pub type NowFn = Arc<dyn Fn() -> String + Send + Sync>;
 pub type MsFn = Arc<dyn Fn() -> f64 + Send + Sync>;
@@ -123,7 +123,7 @@ pub struct ServiceDeps<S: StorageLike + 'static> {
     pub client: Arc<LlmClient>,
     pub embeddings: Option<Arc<dyn Embeddings>>,
     pub never_store: Vec<NeverStoreRule>,
-    pub journal: Option<JournalSink>,
+    pub queue: Option<QueueSink>,
     pub settings: Option<SettingsStore>,
     pub import_fetch: Option<UrlFetchOptions>,
     pub clock: Clock,
@@ -138,7 +138,7 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
             client,
             embeddings: None,
             never_store: Vec::new(),
-            journal: None,
+            queue: None,
             settings: None,
             import_fetch: None,
             clock: Clock::system(),
@@ -152,7 +152,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) storage: Arc<S>,
     pub(crate) client: Arc<LlmClient>,
     pub(crate) embeddings: Option<Arc<dyn Embeddings>>,
-    pub(crate) sink: JournalSink,
+    pub(crate) sink: QueueSink,
     pub(crate) settings: Arc<SharedSettings>,
     pub(crate) policy: PolicyReader,
     pub(crate) clock: Clock,
@@ -200,14 +200,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             None => open_settings(&deps.cfg).await?,
         };
         let data_dir = PathBuf::from(&deps.cfg.data_dir);
-        let sink: JournalSink = match deps.journal {
+        let sink: QueueSink = match deps.queue {
             Some(sink) => sink,
             None => {
                 let dir = data_dir.clone();
-                Arc::new(move |entry: JournalEntry| {
+                Arc::new(move |entry: QueueEntry| {
                     let dir = dir.clone();
                     Box::pin(async move {
-                        append_journal_entry(&dir, &entry).await;
+                        append_queue_entry(&dir, &entry).await;
                         Ok(())
                     })
                 })

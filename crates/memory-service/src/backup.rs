@@ -13,7 +13,9 @@ use memory_store::backup::{FsSink, SharedSink};
 use crate::config::{BackupDriver, Config};
 
 pub const MANIFEST: &str = "manifest.json";
-pub const JOURNAL: &str = "journal";
+pub const QUEUE: &str = "queue";
+/// The prefix the archive had while it was called the journal archive.
+pub const EARLIER_QUEUE: &str = "journal";
 pub const STALE_MS: f64 = 36.0 * 3_600_000.0;
 pub const ORPHAN_MS: f64 = 6.0 * 3_600_000.0;
 const DAY_MS: f64 = 86_400_000.0;
@@ -295,12 +297,14 @@ pub fn expired<Z: TimeZone>(
         .collect()
 }
 
-/// Archived journal objects older than `days`, by the stamp in their name.
+/// Archived queue objects older than `days`, by the stamp in their name.
 #[must_use]
 pub fn expired_archive(keys: &[String], days: u32, now: f64) -> Vec<String> {
     let cutoff = now - f64::from(days) * DAY_MS;
     keys.iter()
-        .filter(|k| k.starts_with(&format!("{JOURNAL}/")))
+        .filter(|k| {
+            k.starts_with(&format!("{QUEUE}/")) || k.starts_with(&format!("{EARLIER_QUEUE}/"))
+        })
         .filter(|k| {
             k.rsplit('/')
                 .next()
@@ -440,19 +444,19 @@ mod tests {
         assert!(parse_id("20260601T030000Z").is_some());
         assert!(parse_id("20260601T030000Z-").is_none());
         assert!(parse_id("20260601T030000Z-xyz").is_none());
-        assert!(parse_id("journal").is_none());
+        assert!(parse_id("queue").is_none());
     }
 
     #[test]
-    fn the_journal_archive_expires_by_its_stamp() {
+    fn the_queue_archive_expires_by_its_stamp() {
         let keys = vec![
-            "journal/team/ingest/20250101T000000Z-aa.jsonl".to_owned(),
-            "journal/team/ingest/20260601T000000Z-bb.jsonl".to_owned(),
+            "queue/team/ingest/20250101T000000Z-aa.jsonl".to_owned(),
+            "queue/team/ingest/20260601T000000Z-bb.jsonl".to_owned(),
             "20250101T000000Z/manifest.json".to_owned(),
         ];
         assert_eq!(
             expired_archive(&keys, 365, ms(2, 0)),
-            vec!["journal/team/ingest/20250101T000000Z-aa.jsonl".to_owned()]
+            vec!["queue/team/ingest/20250101T000000Z-aa.jsonl".to_owned()]
         );
     }
 

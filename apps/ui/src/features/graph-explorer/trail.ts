@@ -1,6 +1,6 @@
 import type { Trail, TrailStep } from "../../graph/index.ts";
-import type { RecallJournalEntry, RecallResult, TraceHit } from "./api.ts";
-import { journalId } from "./api.ts";
+import type { RecallLogEntry, RecallResult, TraceHit } from "./api.ts";
+import { recallLogId } from "./api.ts";
 
 const stepsOf = (walk: readonly TraceHit[]): TrailStep[] =>
   walk.map((hit) => ({
@@ -28,7 +28,7 @@ export function trailOfResult(result: RecallResult, color: string, now: number):
 }
 
 export function trailOfEntry(
-  entry: RecallJournalEntry,
+  entry: RecallLogEntry,
   color: string,
   now: number,
   kind: "live" | "past" = "live",
@@ -39,7 +39,7 @@ export function trailOfEntry(
     .map((seed) => ({ ...seed, hops: 0 }));
 
   return {
-    id: journalId(entry),
+    id: recallLogId(entry),
     kind,
     color,
     t0: now,

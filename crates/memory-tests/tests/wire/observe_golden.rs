@@ -7,7 +7,7 @@
 //! store with a seeded corpus and a stub client; the lane replays
 //! it through the Rust path:
 //!
-//! - the journal records the sink received, in order (verdict, content,
+//! - the queue records the sink received, in order (verdict, content,
 //!   detail, kept id, memory id);
 //! - the outcome (written ids, rejections, superseded ids);
 //! - every memory file afterwards, byte for byte — the frontmatter writer and
@@ -29,7 +29,7 @@ use memory_service::llm::{
     CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
     TransportRequest, create_llm_client,
 };
-use memory_service::persist::{PersistDeps, PersistJournalRecord, PersistRequest, persist_facts};
+use memory_service::persist::{PersistDeps, PersistQueueRecord, PersistRequest, persist_facts};
 use memory_service::sanitize::parse_never_store;
 use memory_store::port::StorageLike;
 use memory_store::sqlite::SqliteStorage;
@@ -275,7 +275,7 @@ async fn the_recorded_persist_cases_replay() {
         let facts: Vec<ExtractedFact> = array(case, "facts").iter().map(fact_of).collect();
         let at = text(&fixture, "at").to_owned();
         let now = move || at.clone();
-        let mut records: Vec<PersistJournalRecord> = Vec::new();
+        let mut records: Vec<PersistQueueRecord> = Vec::new();
         let outcome = persist_facts(
             &PersistDeps {
                 categories: None,
@@ -317,7 +317,7 @@ async fn the_recorded_persist_cases_replay() {
         .await
         .unwrap_or_else(|error| panic!("{name}: {error}"));
 
-        // The journal records, in order.
+        // The queue records, in order.
         let recorded: Vec<JsonValue> = records
             .iter()
             .map(|record| {
@@ -345,8 +345,8 @@ async fn the_recorded_persist_cases_replay() {
             .collect();
         assert_eq!(
             canonical(&JsonValue::Array(recorded)),
-            canonical(&JsonValue::Array(array(case, "journal").to_vec())),
-            "{name}: journal records"
+            canonical(&JsonValue::Array(array(case, "queue").to_vec())),
+            "{name}: queue records"
         );
 
         // The outcome.

@@ -7,7 +7,7 @@ use memory_store::ledger::read_jsonl;
 use memory_store::port::{MemoryPatch, StorageLike};
 
 use crate::embeddings::Embeddings;
-use crate::ingest_queue::{JournalEntry, journal_path_for};
+use crate::ingest_queue::{QueueEntry, queue_path_for};
 use crate::sanitize::NeverStoreRule;
 use crate::sources;
 
@@ -38,7 +38,7 @@ pub async fn backfill<S: StorageLike>(
     batch: usize,
     dry_run: bool,
 ) -> Result<BackfillReport, String> {
-    let journal: Vec<JournalEntry> = read_jsonl(&journal_path_for(data_dir, namespace))
+    let queue: Vec<QueueEntry> = read_jsonl(&queue_path_for(data_dir, namespace))
         .await
         .map_err(|e| e.to_string())?;
     let held = sources::read(data_dir, namespace)
@@ -63,7 +63,7 @@ pub async fn backfill<S: StorageLike>(
     let mut batch_of: HashMap<&str, &str> = HashMap::new();
     let mut batch_date: HashMap<&str, String> = HashMap::new();
     let mut written_by_batch: Vec<(&str, &str)> = Vec::new();
-    for e in &journal {
+    for e in &queue {
         let (Some(b), Some(ids)) = (e.batch_id.as_deref(), e.observation_ids.as_ref()) else {
             continue;
         };
@@ -85,7 +85,7 @@ pub async fn backfill<S: StorageLike>(
         }
     }
     let mut session_date: HashMap<&str, String> = HashMap::new();
-    for e in journal.iter().filter(|e| e.stage == "observed") {
+    for e in queue.iter().filter(|e| e.stage == "observed") {
         if let Some(d) = batch_of
             .get(e.observation_id.as_str())
             .and_then(|b| batch_date.get(b))
@@ -101,7 +101,7 @@ pub async fn backfill<S: StorageLike>(
         ..BackfillReport::default()
     };
     let mut fresh: Vec<SourceTurn> = Vec::new();
-    for e in journal.iter().filter(|e| e.stage == "observed") {
+    for e in queue.iter().filter(|e| e.stage == "observed") {
         report.observed += 1;
         let id = sources::turn_id(&e.observation_id);
         if have.contains(&id) {
@@ -141,7 +141,7 @@ pub async fn backfill<S: StorageLike>(
         .map(|t| (t.id.clone(), t.text.clone()))
         .collect();
     let mut batches: HashMap<&str, Vec<(String, String)>> = HashMap::new();
-    for e in journal.iter().filter(|e| e.stage == "extraction") {
+    for e in queue.iter().filter(|e| e.stage == "extraction") {
         let (Some(b), Some(ids)) = (e.batch_id.as_deref(), e.observation_ids.as_ref()) else {
             continue;
         };
@@ -204,7 +204,7 @@ mod tests {
 
     use super::*;
     use crate::ingest_queue::{
-        ExtractionInput, ObservedInput, PersistInput, append_journal_entry, extraction_entry,
+        ExtractionInput, ObservedInput, PersistInput, append_queue_entry, extraction_entry,
         observed_entry, persist_entry,
     };
     use crate::test_support::temp_dir;
@@ -222,7 +222,7 @@ mod tests {
             content: Some(text.to_owned()),
             ..ObservedInput::default()
         });
-        append_journal_entry(dir, &entry).await;
+        append_queue_entry(dir, &entry).await;
     }
 
     #[tokio::test]
@@ -264,8 +264,8 @@ mod tests {
             facts: 1,
             ..ExtractionInput::default()
         };
-        append_journal_entry(dir.path(), &extraction_entry(&batch)).await;
-        append_journal_entry(
+        append_queue_entry(dir.path(), &extraction_entry(&batch)).await;
+        append_queue_entry(
             dir.path(),
             &persist_entry(&PersistInput {
                 at: Some(SAID.to_owned()),

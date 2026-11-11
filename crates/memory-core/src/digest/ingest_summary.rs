@@ -1,7 +1,7 @@
-//! The ingest funnel, derived from the journal rather than kept alongside it
+//! The ingest funnel, derived from the queue rather than kept alongside it
 //! (ported from `apps/server/src/ingest-summary.ts`).
 //!
-//! The journal entries are the only source of truth, so this reads them and
+//! The queue entries are the only source of truth, so this reads them and
 //! nothing else: no clock, no disk, no model. The window boundaries and the
 //! dropped-append count arrive from the caller, which is what lets the
 //! summary be tested from a fixture rather than a live corpus.
@@ -28,13 +28,13 @@ pub const REJECT_REASONS: [&str; 6] = [
     "semantic_duplicate",
 ];
 
-pub const JOURNAL_STAGES: [&str; 5] = ["observed", "buffer", "extraction", "persist", "promoted"];
+pub const QUEUE_STAGES: [&str; 5] = ["observed", "buffer", "extraction", "persist", "promoted"];
 
-/// A journal entry as the summary reads it: the instant, the stage, the verdict
+/// A queue entry as the summary reads it: the instant, the stage, the verdict
 /// where the stage has one, the fact count for an extraction, and the `error`
 /// member that marks a stage error.
 #[derive(Clone, Debug, PartialEq)]
-pub struct JournalEntry {
+pub struct QueueEntry {
     pub at: String,
     pub stage: String,
     pub verdict: Option<String>,
@@ -43,7 +43,7 @@ pub struct JournalEntry {
     pub error: Option<JsonValue>,
 }
 
-impl JournalEntry {
+impl QueueEntry {
     #[must_use]
     pub fn new(at: impl Into<String>, stage: impl Into<String>) -> Self {
         Self {
@@ -114,7 +114,7 @@ fn iso_or_empty(ms: f64) -> String {
 }
 
 /// A zeroed counter list: a JS object's insertion order, and open to a verdict
-/// the vocabulary does not know (a foreign journal line), exactly as
+/// the vocabulary does not know (a foreign queue line), exactly as
 /// `record[verdict] += 1` is.
 fn zeroed(keys: &[&str]) -> Vec<(String, f64)> {
     keys.iter().map(|key| ((*key).to_owned(), 0.0)).collect()
@@ -179,7 +179,7 @@ pub struct IngestSummary {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SummaryInput {
-    pub entries: Vec<JournalEntry>,
+    pub entries: Vec<QueueEntry>,
     pub window: TimeWindow,
     pub baseline: TimeWindow,
     pub dropped_appends: f64,
@@ -371,7 +371,7 @@ mod tests {
     const BASE_FROM: &str = "2026-06-01T00:00:00.000Z";
     const BASE_TO: &str = "2026-06-03T00:00:00.000Z";
 
-    fn input(entries: Vec<JournalEntry>) -> SummaryInput {
+    fn input(entries: Vec<QueueEntry>) -> SummaryInput {
         SummaryInput {
             entries,
             window: TimeWindow {
@@ -387,18 +387,18 @@ mod tests {
     }
 
     #[test]
-    fn the_funnel_counts_each_stage_from_the_journal_alone() {
+    fn the_funnel_counts_each_stage_from_the_queue_alone() {
         let summary = summarize_ingest(&input(vec![
-            JournalEntry::new("2026-06-03T10:00:00.000Z", "observed"),
-            JournalEntry::new("2026-06-03T10:00:01.000Z", "buffer").with_verdict("queued"),
-            JournalEntry::new("2026-06-03T10:00:02.000Z", "buffer").with_verdict("deduped"),
-            JournalEntry::new("2026-06-03T10:00:03.000Z", "extraction").with_facts(4.0),
-            JournalEntry::new("2026-06-03T10:00:04.000Z", "persist").with_verdict("written"),
-            JournalEntry::new("2026-06-03T10:00:05.000Z", "persist").with_verdict("duplicate"),
-            JournalEntry::new("2026-06-03T10:00:06.000Z", "persist")
+            QueueEntry::new("2026-06-03T10:00:00.000Z", "observed"),
+            QueueEntry::new("2026-06-03T10:00:01.000Z", "buffer").with_verdict("queued"),
+            QueueEntry::new("2026-06-03T10:00:02.000Z", "buffer").with_verdict("deduped"),
+            QueueEntry::new("2026-06-03T10:00:03.000Z", "extraction").with_facts(4.0),
+            QueueEntry::new("2026-06-03T10:00:04.000Z", "persist").with_verdict("written"),
+            QueueEntry::new("2026-06-03T10:00:05.000Z", "persist").with_verdict("duplicate"),
+            QueueEntry::new("2026-06-03T10:00:06.000Z", "persist")
                 .with_verdict("semantic_duplicate"),
-            JournalEntry::new("2026-06-03T10:00:07.000Z", "persist").with_verdict("credential"),
-            JournalEntry::new("2026-06-03T10:00:08.000Z", "persist").with_verdict("judge"),
+            QueueEntry::new("2026-06-03T10:00:07.000Z", "persist").with_verdict("credential"),
+            QueueEntry::new("2026-06-03T10:00:08.000Z", "persist").with_verdict("judge"),
         ]));
         assert_eq!(summary.observations, 1.0);
         assert_eq!(count_of(&summary.buffer_verdicts, "queued"), 1.0);
@@ -422,8 +422,8 @@ mod tests {
     #[test]
     fn a_stage_error_produces_nothing_and_is_counted_apart() {
         let summary = summarize_ingest(&input(vec![
-            JournalEntry::new("2026-06-03T10:00:00.000Z", "extraction").stage_error("boom"),
-            JournalEntry::new("2026-06-03T10:00:01.000Z", "persist")
+            QueueEntry::new("2026-06-03T10:00:00.000Z", "extraction").stage_error("boom"),
+            QueueEntry::new("2026-06-03T10:00:01.000Z", "persist")
                 .with_verdict("written")
                 .stage_error("boom"),
         ]));
@@ -436,10 +436,10 @@ mod tests {
     #[test]
     fn the_baseline_is_counted_independently_of_the_window() {
         let summary = summarize_ingest(&input(vec![
-            JournalEntry::new("2026-06-01T09:00:00.000Z", "observed"),
-            JournalEntry::new("2026-06-02T09:00:00.000Z", "observed"),
-            JournalEntry::new("2026-06-03T09:00:00.000Z", "observed"),
-            JournalEntry::new("2026-06-06T09:00:00.000Z", "observed"),
+            QueueEntry::new("2026-06-01T09:00:00.000Z", "observed"),
+            QueueEntry::new("2026-06-02T09:00:00.000Z", "observed"),
+            QueueEntry::new("2026-06-03T09:00:00.000Z", "observed"),
+            QueueEntry::new("2026-06-06T09:00:00.000Z", "observed"),
         ]));
         assert_eq!(summary.baseline_observations, 2.0);
         assert_eq!(summary.observations, 1.0);
@@ -448,9 +448,9 @@ mod tests {
     #[test]
     fn the_day_series_covers_the_window_and_buckets_by_utc_day() {
         let summary = summarize_ingest(&input(vec![
-            JournalEntry::new("2026-06-03T23:00:00.000Z", "observed"),
-            JournalEntry::new("2026-06-04T01:00:00.000Z", "observed"),
-            JournalEntry::new("2026-06-04T12:00:00.000Z", "persist").with_verdict("written"),
+            QueueEntry::new("2026-06-03T23:00:00.000Z", "observed"),
+            QueueEntry::new("2026-06-04T01:00:00.000Z", "observed"),
+            QueueEntry::new("2026-06-04T12:00:00.000Z", "persist").with_verdict("written"),
         ]));
         assert_eq!(
             summary.observed_per_day,
@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn an_unknown_verdict_opens_a_counter_the_way_a_js_object_would() {
         let summary = summarize_ingest(&input(vec![
-            JournalEntry::new("2026-06-03T10:00:00.000Z", "buffer").with_verdict("unknown_future"),
+            QueueEntry::new("2026-06-03T10:00:00.000Z", "buffer").with_verdict("unknown_future"),
         ]));
         assert_eq!(count_of(&summary.buffer_verdicts, "unknown_future"), 1.0);
         let json = summary.to_json();

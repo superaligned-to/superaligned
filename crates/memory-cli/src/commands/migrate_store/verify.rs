@@ -91,7 +91,10 @@ pub async fn digest(side: &Side) -> Result<Digest, String> {
     }
     for k in side.keys().await? {
         if let Some(body) = side.read(&k).await? {
-            d.state.insert(k, hex(&Sha256::digest(body.as_bytes())));
+            d.state.insert(
+                memory_store::renames::current_key(&k),
+                hex(&Sha256::digest(body.as_bytes())),
+            );
         }
     }
     for (ns, space) in side.vector_layout().await? {

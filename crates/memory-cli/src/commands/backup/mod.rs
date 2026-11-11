@@ -126,8 +126,8 @@ pub async fn now(cfg: &Config, home: &str, sink: &SharedSink) -> Result<Vec<Stri
     Ok(out)
 }
 
-/// Expired snapshots, snapshots that never got a manifest, and journal
-/// archive older than `backup_journal_archive_days`.
+/// Expired snapshots, snapshots that never got a manifest, and queue
+/// archive older than `backup_queue_archive_days`.
 pub async fn prune(
     cfg: &Config,
     sink: &SharedSink,
@@ -147,11 +147,18 @@ pub async fn prune(
     for id in &gone {
         bundle::delete(sink, id).await?;
     }
-    let archive = sink
-        .list(&format!("{}/", memory_service::backup::JOURNAL))
-        .await
-        .map_err(|e| e.to_string())?;
-    let old = expired_archive(&archive, cfg.backup_journal_archive_days, now);
+    let mut archive = Vec::new();
+    for prefix in [
+        memory_service::backup::QUEUE,
+        memory_service::backup::EARLIER_QUEUE,
+    ] {
+        archive.extend(
+            sink.list(&format!("{prefix}/"))
+                .await
+                .map_err(|e| e.to_string())?,
+        );
+    }
+    let old = expired_archive(&archive, cfg.backup_queue_archive_days, now);
     for k in &old {
         sink.delete(k).await.map_err(|e| format!("{k}: {e}"))?;
     }
@@ -161,7 +168,7 @@ pub async fn prune(
     }
     if !old.is_empty() {
         out.push(format!(
-            "retention removed {} journal archive object(s)",
+            "retention removed {} queue archive object(s)",
             old.len()
         ));
     }

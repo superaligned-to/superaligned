@@ -28,7 +28,7 @@ export function GraphExplorer(): ReactNode {
       sessionKey,
       currentGraph: (): GraphPayload | undefined => queryClient.getQueryData<GraphPayload>(options.queryKey),
       cancelLiveRequests: (namespace: string): Promise<void> =>
-        queryClient.cancelQueries({ queryKey: ["recall-journal", namespace] }),
+        queryClient.cancelQueries({ queryKey: ["recall-log", namespace] }),
       ensureNodes: async (ids: readonly string[], namespace: string, signal: AbortSignal): Promise<void> => {
         let graph = queryClient.getQueryData<GraphPayload>(options.queryKey);
         const known = new Set(graph?.nodes.map((node) => node.id));
@@ -50,7 +50,7 @@ export function GraphExplorer(): ReactNode {
     const hide = (): void => {
       if (document.hidden) {
         void queryClient.cancelQueries({ queryKey: ["memory-graph"] });
-        void queryClient.cancelQueries({ queryKey: ["recall-journal"] });
+        void queryClient.cancelQueries({ queryKey: ["recall-log"] });
       } else if (!queryClient.getQueryData(graphQueryOptions(services.api).queryKey)) {
         void queryClient.refetchQueries({ queryKey: ["memory-graph"], type: "active" }, { cancelRefetch: false });
       }
@@ -62,7 +62,7 @@ export function GraphExplorer(): ReactNode {
     return () => {
       document.removeEventListener("visibilitychange", hide);
       void queryClient.cancelQueries({ queryKey: ["memory-graph"] });
-      void queryClient.cancelQueries({ queryKey: ["recall-journal"] });
+      void queryClient.cancelQueries({ queryKey: ["recall-log"] });
     };
   }, [queryClient, services]);
 

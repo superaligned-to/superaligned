@@ -3,7 +3,7 @@ import { setImmediate as settle } from "node:timers/promises";
 import { onTestFinished, test } from "vitest";
 import { createActor, SimulatedClock } from "xstate";
 import { ApiTransportError } from "../../api/errors.ts";
-import type { JournalQuery, RecallJournalEntry, RecallJournalSlice } from "./api.ts";
+import type { RecallLogQuery, RecallLogEntry, RecallLogSlice } from "./api.ts";
 import { liveMachine } from "./live-machine.ts";
 
 interface Deferred<T> {
@@ -38,7 +38,7 @@ function deferred<T>(): Deferred<T> {
   };
 }
 
-function entry(seq: number, sessionKey: string | null = "agent-session", tokenId = "agent-token"): RecallJournalEntry {
+function entry(seq: number, sessionKey: string | null = "agent-session", tokenId = "agent-token"): RecallLogEntry {
   return {
     at: "2026-11-06T00:00:00.000Z",
     seq,
@@ -53,7 +53,7 @@ function entry(seq: number, sessionKey: string | null = "agent-session", tokenId
   };
 }
 
-function page(entries: RecallJournalEntry[], cursor: string | null = null): RecallJournalSlice {
+function page(entries: RecallLogEntry[], cursor: string | null = null): RecallLogSlice {
   return { namespace: "notes", items: entries, nextCursor: cursor, limit: 10, clamped: false };
 }
 
@@ -61,12 +61,12 @@ function harness(playMs = 1000) {
   const clock = new SimulatedClock();
   const requests: {
     namespace: string;
-    query: JournalQuery;
+    query: RecallLogQuery;
     signal: AbortSignal;
-    reply: Deferred<RecallJournalSlice>;
+    reply: Deferred<RecallLogSlice>;
   }[] = [];
   const plays: {
-    entry: RecallJournalEntry;
+    entry: RecallLogEntry;
     signal: AbortSignal;
     reply: Deferred<void>;
   }[] = [];
@@ -77,8 +77,8 @@ function harness(playMs = 1000) {
       sessionKey: "this-session",
       pollMs: 100,
       playMs,
-      readJournal(namespace, query, signal) {
-        const reply = deferred<RecallJournalSlice>();
+      readRecallLog(namespace, query, signal) {
+        const reply = deferred<RecallLogSlice>();
         requests.push({ namespace, query, signal, reply });
         return reply.promise;
       },
@@ -112,7 +112,7 @@ function harness(playMs = 1000) {
   };
 }
 
-test("bootstrap captures only the head without replaying existing journal rows", async () => {
+test("bootstrap captures only the head without replaying existing recallLog rows", async () => {
   const live = harness();
   assert.equal(live.request().namespace, "notes");
   assert.deepEqual(live.request().query, { limit: 1 });
@@ -398,11 +398,11 @@ test("expected poll failures remain visible until a successful retry of the same
     new ApiTransportError({
       url: "/v1/recalls",
       cause: new Error("offline"),
-      message: "Journal is offline",
+      message: "RecallLog is offline",
     }),
   );
   await settle();
-  assert.equal(live.actor.getSnapshot().context.error, "Journal is offline");
+  assert.equal(live.actor.getSnapshot().context.error, "RecallLog is offline");
   live.clock.increment(100);
   assert.deepEqual(live.request().query, { cursor: "remaining", limit: 10 });
   live.request().reply.resolve(page([entry(1), entry(0)]));
@@ -417,7 +417,7 @@ test("a programming defect reaches the actor error observer instead of becoming 
   const live = harness();
   const errors: unknown[] = [];
   live.actor.subscribe({ error: (cause) => errors.push(cause) });
-  const defect = new TypeError("broken journal adapter");
+  const defect = new TypeError("broken recallLog adapter");
   live.request().reply.reject(defect);
   await settle();
   assert.deepEqual(errors, [defect]);
@@ -447,7 +447,7 @@ test("showing a paused actor does not restart it and resuming while hidden waits
   assert.equal(live.actor.getSnapshot().context.status, "Waiting for agent recalls");
 });
 
-test("playback failures retain their entry and remain visible through successful journal polls", async () => {
+test("playback failures retain their entry and remain visible through successful recallLog polls", async () => {
   const live = harness();
   live.request().reply.resolve(page([entry(0)]));
   await settle();

@@ -2,8 +2,7 @@ use memory_core::js_json::JsonValue;
 use memory_core::temporal::parse_instant;
 use memory_service::config::Config;
 use memory_service::ingest_queue::{
-    JOURNAL_STAGES, JOURNAL_VERDICTS, JournalMatch, journal_matches, read_queue_tail,
-    select_journal_entries,
+    QUEUE_STAGES, QUEUE_VERDICTS, QueueMatch, queue_matches, read_queue_tail, select_queue_entries,
 };
 
 use crate::args::{last_of, parse_long};
@@ -29,23 +28,20 @@ fn bad(msg: String) -> CommandResult {
     CommandResult::fail(vec![msg, INGEST_QUEUE_USAGE.to_owned()])
 }
 
-fn filters(parsed: &[(String, String)]) -> Result<JournalMatch, String> {
+fn filters(parsed: &[(String, String)]) -> Result<QueueMatch, String> {
     let stage = last_of(parsed, "--stage");
     if let Some(s) = stage
-        && !JOURNAL_STAGES.contains(&s)
+        && !QUEUE_STAGES.contains(&s)
     {
-        return Err(format!(
-            "--stage takes one of: {}",
-            JOURNAL_STAGES.join(", ")
-        ));
+        return Err(format!("--stage takes one of: {}", QUEUE_STAGES.join(", ")));
     }
     let reason = last_of(parsed, "--reason");
     if let Some(r) = reason
-        && !JOURNAL_VERDICTS.contains(&r)
+        && !QUEUE_VERDICTS.contains(&r)
     {
         return Err(format!(
             "--reason takes one of: {}",
-            JOURNAL_VERDICTS.join(", ")
+            QUEUE_VERDICTS.join(", ")
         ));
     }
     let mut limit = DEFAULT_LIMIT;
@@ -71,7 +67,7 @@ fn filters(parsed: &[(String, String)]) -> Result<JournalMatch, String> {
     {
         return Err("--until is before --since".to_owned());
     }
-    Ok(JournalMatch {
+    Ok(QueueMatch {
         stage: stage.map(str::to_owned),
         verdict: reason.map(str::to_owned),
         session: last_of(parsed, "--session").map(str::to_owned),
@@ -92,14 +88,13 @@ pub async fn run_ingest_queue(cfg: &Config, argv: &[String]) -> CommandResult {
         Err(e) => return bad(e),
     };
     let ns = last_of(&parsed, "--namespace").unwrap_or(&cfg.default_namespace);
-    let enough =
-        |rows: &[_]| journal_matches(rows, &sel).iter().filter(|k| **k).count() >= sel.limit;
+    let enough = |rows: &[_]| queue_matches(rows, &sel).iter().filter(|k| **k).count() >= sel.limit;
     let mut entries = match read_queue_tail(std::path::Path::new(&cfg.data_dir), ns, enough).await {
         Ok(e) => e,
         Err(e) => return CommandResult::fail(vec![e.to_string()]),
     };
     entries.reverse();
-    let out = select_journal_entries(&entries, &sel)
+    let out = select_queue_entries(&entries, &sel)
         .iter()
         .filter_map(|e| serde_json::to_string(e).ok())
         .collect();

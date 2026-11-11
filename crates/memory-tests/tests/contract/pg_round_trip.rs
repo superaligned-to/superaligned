@@ -164,12 +164,12 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
     .to_string_lossy()
     .into_owned();
 
-    // A dedicated revision separates hot projections from journal writes.
+    // A dedicated revision separates hot projections from queue writes.
     let projection = ok(a.state().projection_revision().await, "projection")
         .unwrap_or_else(|| panic!("the postgres state store answers a projection revision"));
     ok(
-        a.state().append("alpha/ingest-journal.jsonl", "{}\n").await,
-        "append journal",
+        a.state().append("alpha/ingest-queue.jsonl", "{}\n").await,
+        "append queue",
     );
     ok(
         a.storage()
@@ -180,7 +180,7 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
     assert_eq!(
         ok(a.state().projection_revision().await, "projection"),
         Some(projection.clone()),
-        "a journal write and a no-op access must not move the projection revision"
+        "a queue write and a no-op access must not move the projection revision"
     );
 
     // The other store reads the trimmed body (the writer trims, as Node does).
@@ -306,7 +306,7 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
     for index in 0..10 {
         let state = if index % 2 == 0 { a.state() } else { b.state() };
         appends.push(tokio::spawn(async move {
-            state.append("journal/log", &format!("{index}\n")).await
+            state.append("queue/log", &format!("{index}\n")).await
         }));
     }
     for append in appends {
@@ -315,19 +315,13 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
             "concurrent append",
         );
     }
-    let journal = ok(b.state().read("journal/log").await, "read journal")
-        .unwrap_or_else(|| panic!("the journal must exist"));
-    assert_eq!(journal.trim().lines().count(), 10);
-    ok(
-        a.state().write("journal/log", "reset\n").await,
-        "reset journal",
-    );
-    ok(
-        b.state().append("journal/log", "next\n").await,
-        "append next",
-    );
+    let queue = ok(b.state().read("queue/log").await, "read queue")
+        .unwrap_or_else(|| panic!("the queue must exist"));
+    assert_eq!(queue.trim().lines().count(), 10);
+    ok(a.state().write("queue/log", "reset\n").await, "reset queue");
+    ok(b.state().append("queue/log", "next\n").await, "append next");
     assert_eq!(
-        ok(a.state().read("journal/log").await, "read journal").as_deref(),
+        ok(a.state().read("queue/log").await, "read queue").as_deref(),
         Some("reset\nnext\n")
     );
     ok(
@@ -444,8 +438,8 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
         Some("10")
     );
     assert_eq!(
-        ok(a.state().list("journal/").await, "list"),
-        ["journal/log".to_owned()]
+        ok(a.state().list("queue/").await, "list"),
+        ["queue/log".to_owned()]
     );
 
     // Close and reopen: durable rows, the byte sequence, and the counters.
@@ -839,12 +833,12 @@ async fn a_bound_postgres_state_store_serves_registry_access() {
         error.is_persistence(),
         "the registry must wrap (or pass) the database class: {error}"
     );
-    let journal = root.join("state").join("ingest-journal.jsonl");
+    let queue = root.join("state").join("ingest-queue.jsonl");
     assert!(
-        memory_store::ledger::read_jsonl_window::<JsonValue>(&journal, 10)
+        memory_store::ledger::read_jsonl_window::<JsonValue>(&queue, 10)
             .await
             .is_err(),
-        "a closed database must not read as an empty journal"
+        "a closed database must not read as an empty queue"
     );
     drop(binding);
 
@@ -852,7 +846,7 @@ async fn a_bound_postgres_state_store_serves_registry_access() {
 }
 
 /// Named contract change against Node: the Rust PostgreSQL store has a real
-/// `read_tail` (Node has none and reads journals whole), so the shared state
+/// `read_tail` (Node has none and reads queues whole), so the shared state
 /// scenarios run here unchanged, tail window included.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn read_tail_and_the_shared_state_contract_hold_on_postgres() {

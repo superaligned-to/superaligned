@@ -119,7 +119,7 @@ fn decode_cursor(cursor: &str, fingerprint: &str) -> Result<String, PagingError>
 /// the scope fingerprint, and the sorted remainder paged after the cursor's key.
 ///
 /// `descending` is the default; `max_limit` is 100 for most routes and 1000 for
-/// the journal.
+/// the queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageWindow {
     pub limit: usize,

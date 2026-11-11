@@ -63,7 +63,7 @@ export const RecallResult = Schema.Struct({
 
 export type RecallResult = typeof RecallResult.Type;
 
-export const RecallJournalEntry = Schema.Struct({
+export const RecallLogEntry = Schema.Struct({
   at: Schema.String,
   seq: Count,
   tokenId: Schema.String,
@@ -94,24 +94,24 @@ export const RecallJournalEntry = Schema.Struct({
   latencyMs: Schema.Finite,
 });
 
-export type RecallJournalEntry = typeof RecallJournalEntry.Type;
+export type RecallLogEntry = typeof RecallLogEntry.Type;
 
-export const RecallJournalSlice = Schema.Struct({
+export const RecallLogSlice = Schema.Struct({
   namespace: Schema.String,
-  items: Schema.mutable(Schema.Array(RecallJournalEntry)),
+  items: Schema.mutable(Schema.Array(RecallLogEntry)),
   nextCursor: Schema.NullOr(Schema.String),
   limit: Count,
   clamped: Schema.Boolean,
 });
 
-export type RecallJournalSlice = typeof RecallJournalSlice.Type;
+export type RecallLogSlice = typeof RecallLogSlice.Type;
 
-export const JournalQuery = Schema.Struct({
+export const RecallLogQuery = Schema.Struct({
   cursor: Schema.optionalWith(NonBlank, { exact: true }),
   limit: Schema.Number.pipe(Schema.int(), Schema.positive()),
 });
 
-export type JournalQuery = typeof JournalQuery.Type;
+export type RecallLogQuery = typeof RecallLogQuery.Type;
 
 export const RecallInputSchema = Schema.Struct({
   prompt: NonBlank,
@@ -127,7 +127,7 @@ export interface GraphApi {
 
   recall(input: RecallInput): Effect.Effect<RecallResult, ApiError>;
 
-  journal(namespace: string, query: JournalQuery): Effect.Effect<RecallJournalSlice, ApiError>;
+  recallLog(namespace: string, query: RecallLogQuery): Effect.Effect<RecallLogSlice, ApiError>;
 }
 
 function validate<A, I>(schema: Schema.Schema<A, I>, input: unknown, name: string): Effect.Effect<A, ApiInputError> {
@@ -168,10 +168,10 @@ export function createGraphApi(fetchPort: typeof fetch): GraphApi {
         ),
       ),
 
-    journal: (namespace, query) =>
+    recallLog: (namespace, query) =>
       Effect.gen(function* () {
-        const selected = yield* validate(NonBlank, namespace, "journal namespace");
-        const decoded = yield* validate(JournalQuery, query, "journal query");
+        const selected = yield* validate(NonBlank, namespace, "recallLog namespace");
+        const decoded = yield* validate(RecallLogQuery, query, "recallLog query");
 
         const params = new URLSearchParams({ namespace: selected, limit: String(decoded.limit) });
 
@@ -179,12 +179,12 @@ export function createGraphApi(fetchPort: typeof fetch): GraphApi {
           params.set("cursor", decoded.cursor);
         }
 
-        return yield* request(RecallJournalSlice, `/v1/recalls?${params}`);
+        return yield* request(RecallLogSlice, `/v1/recalls?${params}`);
       }),
   };
 }
 
-export const journalId = (entry: RecallJournalEntry): string => `${entry.at}:${entry.seq}:${entry.tokenId}`;
+export const recallLogId = (entry: RecallLogEntry): string => `${entry.at}:${entry.seq}:${entry.tokenId}`;
 
-export const compareEntries = (a: RecallJournalEntry, b: RecallJournalEntry): number =>
+export const compareEntries = (a: RecallLogEntry, b: RecallLogEntry): number =>
   a.at.localeCompare(b.at) || a.seq - b.seq || a.tokenId.localeCompare(b.tokenId);

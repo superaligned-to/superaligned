@@ -5,14 +5,14 @@ use std::time::Duration;
 use memory_store::port::StorageLike;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::recall_journal::{RecallJournalEntry, append_recall_entry, recall_dropped_path_for};
+use crate::recall_log::{RecallLogEntry, append_recall_entry, recall_dropped_path_for};
 
 const QUEUE: usize = 1024;
 
 pub struct Served {
     pub ids: Vec<String>,
     pub at: String,
-    pub entry: RecallJournalEntry,
+    pub entry: RecallLogEntry,
 }
 
 enum Job {
@@ -21,7 +21,7 @@ enum Job {
 }
 
 /// Records what a recall served after the caller has its answer: access
-/// counts first, then the journal line, one job at a time in arrival order.
+/// counts first, then the queue line, one job at a time in arrival order.
 /// A failure or a full queue costs the record, never the answer.
 pub struct Recorder {
     tx: mpsc::Sender<Job>,
@@ -59,8 +59,8 @@ impl Recorder {
             let target = recall_dropped_path_for(&self.data_dir, &s.entry.namespace);
             let namespace = s.entry.namespace.clone();
             tokio::spawn(async move {
-                let _ = crate::ingest_queue::record_dropped(&target, "recall journal", &namespace)
-                    .await;
+                let _ =
+                    crate::ingest_queue::record_dropped(&target, "recall log", &namespace).await;
             });
         }
     }
@@ -89,13 +89,13 @@ mod tests {
     use memory_store::sqlite::SqliteStorage;
 
     use super::*;
-    use crate::recall_journal::{RecallParams, read_recall_journal};
+    use crate::recall_log::{RecallParams, read_recall_log};
     use crate::test_support::{TempDir, temp_dir};
 
     const AT: &str = "2026-06-01T00:00:00.000Z";
 
-    fn entry(seq: u64, prompt: &str) -> RecallJournalEntry {
-        RecallJournalEntry {
+    fn entry(seq: u64, prompt: &str) -> RecallLogEntry {
+        RecallLogEntry {
             at: AT.to_owned(),
             seq,
             token_id: "local".to_owned(),
@@ -139,7 +139,7 @@ mod tests {
     }
 
     async fn prompts(dir: &Path) -> Vec<String> {
-        let mut out: Vec<String> = read_recall_journal(dir, "team")
+        let mut out: Vec<String> = read_recall_log(dir, "team")
             .await
             .unwrap_or_else(|e| panic!("{e}"))
             .into_iter()

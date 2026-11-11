@@ -153,7 +153,7 @@ pub trait Edition: Send + Sync + 'static {
         configured_namespaces(&Eff(entries))
     }
 
-    /// The namespaces the journal retention sweeps cover.
+    /// The namespaces the queue retention sweeps cover.
     fn swept_namespaces(&self, entries: &StoreEntries) -> Vec<String> {
         self.namespaces(entries)
     }

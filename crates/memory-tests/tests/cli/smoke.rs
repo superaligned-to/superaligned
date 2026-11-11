@@ -265,7 +265,7 @@ async fn export_writes_a_header_and_a_private_file() {
 async fn removed_commands_are_unknown() {
     let ws = workspace();
     let cfg = ws.cfg();
-    for command in ["journal"] {
+    for command in ["queue"] {
         let res = ws.run(&[command, "--config", &cfg]).await;
         assert_eq!(res.exit_code, 1, "{command}");
         assert!(

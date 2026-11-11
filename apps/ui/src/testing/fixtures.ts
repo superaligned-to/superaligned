@@ -37,7 +37,7 @@ export const overview = {
     dataDir: "/tmp/memory",
     totalBytes: 1257429375,
     files: 28459,
-    streams: [{ name: "ingest queue", where: "*/ingest-journal.jsonl", bytes: 551465871, files: 1 }],
+    streams: [{ name: "ingest queue", where: "*/ingest-queue.jsonl", bytes: 551465871, files: 1 }],
     connections: 0,
   },
 };

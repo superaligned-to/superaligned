@@ -1,5 +1,5 @@
 //! The curation ledgers lane: the corrections ledger, the
-//! recall journal and recall feedback (part of `tests/curation/*`).
+//! recall log and recall feedback (part of `tests/curation/*`).
 //!
 //! `fixtures/curation/curation-cases.json`'s `ledgers` section is recorded
 //! from the running Node implementation by
@@ -8,7 +8,7 @@
 //! - corrections: the derived ids, the write outcomes (recorded, replay,
 //!   occurrence append), the file bytes, the tolerant read and the
 //!   text-strip-then-drop sweep and erase;
-//! - recall journal: prompt/context screening, newest-first reads, keyset
+//! - recall log: prompt/context screening, newest-first reads, keyset
 //!   paging, and the sweep counts and bytes;
 //! - recall feedback: append/read, the erase that keeps survivors, and the
 //!   whole-line sweep.
@@ -24,10 +24,10 @@ use memory_service::recall_feedback::{
     RecallFeedbackEntry, RecallFeedbackRetention, append_recall_feedback,
     erase_recall_feedback_for, read_recall_feedback, recall_feedback_path, sweep_recall_feedback,
 };
-use memory_service::recall_journal::{
-    RecallInput, RecallJournalEntry, RecallParams, RecallSweepPolicy, append_recall_entry,
-    decode_cursor, page_recall_journal, read_recall_journal, recall_journal_path_for,
-    sweep_recall_journals, without_prompt,
+use memory_service::recall_log::{
+    RecallInput, RecallLogEntry, RecallParams, RecallSweepPolicy, append_recall_entry,
+    decode_cursor, page_recall_log, read_recall_log, recall_log_path_for, sweep_recall_logs,
+    without_prompt,
 };
 use memory_tests::temp_dir;
 
@@ -175,8 +175,8 @@ async fn the_recorded_correction_ledger_replays() {
     let outcome = sweep_corrections(
         sweep_dir.path(),
         CorrectionRetention {
-            journal_retention_days: 30.0,
-            journal_max_age_days: 365.0,
+            queue_retention_days: 30.0,
+            queue_max_age_days: 365.0,
         },
         now_ms,
     )
@@ -206,12 +206,12 @@ fn params_of(value: &JsonValue) -> RecallParams {
 }
 
 #[tokio::test]
-async fn the_recorded_recall_journal_replays() {
+async fn the_recorded_recall_log_replays() {
     let fixture = fixture();
-    let case = field(field(&fixture, "ledgers"), "recallJournal");
+    let case = field(field(&fixture, "ledgers"), "recallLog");
     // The screening: a credential-shaped prompt keeps its hash and loses its
     // text; the context survives.
-    let screened = memory_service::recall_journal::recall_entry(&RecallInput {
+    let screened = memory_service::recall_log::recall_entry(&RecallInput {
         at: "2026-06-15T00:00:00.000Z".to_owned(),
         token_id: "google:abc".to_owned(),
         namespace: "main".to_owned(),
@@ -239,12 +239,12 @@ async fn the_recorded_recall_journal_replays() {
     assert_eq!(screened.token_id, text(expected, "tokenId"));
 
     // The file: append the recorded rows, read newest first, page by keyset.
-    let dir = temp_dir("memory-curation-recall-journal-");
+    let dir = temp_dir("memory-curation-recall-log-");
     let now_ms =
         memory_core::temporal::parse_instant("2026-06-15T00:00:00.000Z").unwrap_or_default();
     let day = 86_400_000.0;
     let params = params_of(field(field(case, "screenedFields"), "params"));
-    let entry_a = RecallJournalEntry {
+    let entry_a = RecallLogEntry {
         at: memory_core::iso_instant(now_ms - 40.0 * day).unwrap_or_default(),
         seq: 1,
         token_id: "google:abc".to_owned(),
@@ -263,7 +263,7 @@ async fn the_recorded_recall_journal_replays() {
         truncated: false,
         latency_ms: 1.0,
     };
-    let entry_b = RecallJournalEntry {
+    let entry_b = RecallLogEntry {
         at: "2026-06-15T00:00:00.000Z".to_owned(),
         seq: 2,
         token_id: "google:abc".to_owned(),
@@ -282,7 +282,7 @@ async fn the_recorded_recall_journal_replays() {
         truncated: false,
         latency_ms: 1.0,
     };
-    let entry_c = RecallJournalEntry {
+    let entry_c = RecallLogEntry {
         at: memory_core::iso_instant(now_ms - 500.0 * day).unwrap_or_default(),
         seq: 3,
         token_id: "google:abc".to_owned(),
@@ -304,7 +304,7 @@ async fn the_recorded_recall_journal_replays() {
     for entry in [&entry_a, &entry_b, &entry_c] {
         append_recall_entry(dir.path(), entry).await;
     }
-    let read_back = read_recall_journal(dir.path(), "main")
+    let read_back = read_recall_log(dir.path(), "main")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     // The recorded `read` is newest first: seq 2, seq 1, seq 3.
@@ -320,28 +320,28 @@ async fn the_recorded_recall_journal_replays() {
             .map(|entry| field(entry, "seq").as_f64().unwrap_or(0.0) as u64)
             .collect::<Vec<u64>>()
     );
-    let page = page_recall_journal(&read_back, None, 1);
+    let page = page_recall_log(&read_back, None, 1);
     assert_eq!(page.entries.len(), 1);
     let cursor = page.cursor.clone().unwrap_or_else(|| panic!("a cursor"));
     assert_eq!(cursor, text(field(case, "page"), "cursor"));
     // The recorded page is the first of three; the cursor walks to the end.
-    let next = page_recall_journal(&read_back, decode_cursor(&cursor).as_ref(), 1);
+    let next = page_recall_log(&read_back, decode_cursor(&cursor).as_ref(), 1);
     assert_eq!(next.entries.len(), 1);
     assert_eq!(next.entries[0].seq, 1);
     let last_cursor = next
         .cursor
         .clone()
         .unwrap_or_else(|| panic!("a second cursor"));
-    let last = page_recall_journal(&read_back, decode_cursor(&last_cursor).as_ref(), 1);
+    let last = page_recall_log(&read_back, decode_cursor(&last_cursor).as_ref(), 1);
     assert_eq!(last.entries.len(), 1);
     assert_eq!(last.entries[0].seq, 3);
     assert!(last.cursor.is_none());
 
-    let outcomes = sweep_recall_journals(
+    let outcomes = sweep_recall_logs(
         dir.path(),
         &RecallSweepPolicy {
-            journal_retention_days: 30.0,
-            recall_journal_retention_days: Some(365.0),
+            queue_retention_days: 30.0,
+            recall_log_retention_days: Some(365.0),
             namespaces: vec!["main".to_owned()],
         },
         now_ms,
@@ -351,7 +351,7 @@ async fn the_recorded_recall_journal_replays() {
     assert_eq!(outcomes[0].stripped, 1);
     assert_eq!(outcomes[0].removed, 1);
     assert_eq!(
-        lines_json(&read(&recall_journal_path_for(dir.path(), "main")).await),
+        lines_json(&read(&recall_log_path_for(dir.path(), "main")).await),
         lines_json(text(field(case, "sweep"), "bytes"))
     );
     let stripped = without_prompt(&entry_b);
@@ -408,7 +408,7 @@ async fn the_recorded_recall_feedback_replays() {
     let sweep = sweep_recall_feedback(
         sweep_dir.path(),
         RecallFeedbackRetention {
-            recall_journal_retention_days: Some(365.0),
+            recall_log_retention_days: Some(365.0),
         },
         now_ms,
     )

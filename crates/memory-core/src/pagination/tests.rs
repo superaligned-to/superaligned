@@ -279,7 +279,7 @@ fn a_cursor_longer_than_the_bound_refuses_before_decoding() {
 }
 
 #[test]
-fn the_journal_route_lifts_the_limit_ceiling() {
+fn the_queue_route_lifts_the_limit_ceiling() {
     let error = paginate(
         &rows(),
         &request(Some(JsonValue::Number(1001.0))),

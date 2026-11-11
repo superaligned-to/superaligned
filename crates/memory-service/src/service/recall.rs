@@ -14,7 +14,7 @@ use memory_core::temporal::{iso_instant, parse_as_of_timestamp};
 use memory_store::port::StorageLike;
 
 use crate::fault::Fault;
-use crate::recall_journal::{RecallInput, RecallParams, RecordedWalk, recall_entry};
+use crate::recall_log::{RecallInput, RecallParams, RecordedWalk, recall_entry};
 
 use super::agent::{RecallOverrides, ResolvedSettings, graph_options_of, resolve_agent_settings};
 use super::recall_json::recall_json;
@@ -358,7 +358,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             at: accessed,
             entry,
         });
-        laps.lap("journal");
+        laps.lap("queue");
         let memories = req.with_memories.then(|| {
             result
                 .included_memories

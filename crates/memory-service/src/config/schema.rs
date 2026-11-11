@@ -553,14 +553,14 @@ pub(crate) const FIELDS: [Field; 65] = [
         },
     },
     Field {
-        key: "journal_retention_days",
+        key: "queue_retention_days",
         mutability: Mutability::Mutable { settings: 20 },
         scope: Scope::Config,
         default: Default::Int(14),
         validator: Validator::Intish { min: 0, max: 3650 },
     },
     Field {
-        key: "journal_max_age_days",
+        key: "queue_max_age_days",
         mutability: Mutability::Mutable { settings: 21 },
         scope: Scope::Config,
         default: Default::Int(90),
@@ -622,7 +622,7 @@ pub(crate) const FIELDS: [Field; 65] = [
         validator: Validator::Boolish,
     },
     Field {
-        key: "backup_journal_archive_days",
+        key: "backup_queue_archive_days",
         mutability: Mutability::ReadOnly { registry: 31 },
         scope: Scope::Config,
         default: Default::Int(365),
@@ -674,7 +674,7 @@ pub(crate) const FIELDS: [Field; 65] = [
         scope: Scope::Settings,
     },
     Field {
-        key: "recall_journal_retention_days",
+        key: "recall_log_retention_days",
         default: Default::None,
         validator: Validator::StrictNumber {
             min: 0.0,

@@ -9,7 +9,7 @@ use memory_core::entity_alias::{AliasEntry, AliasTable};
 use memory_core::js_text::js_trim;
 use memory_core::temporal::parse_instant;
 use memory_core::types::MemoryFile;
-use memory_store::pending::{PendingError, queue_pending_journal, with_pending_turns};
+use memory_store::pending::{PendingError, queue_pending_entries, with_pending_turns};
 use memory_store::port::{StorageLike, StoreError};
 
 use crate::agent::extract::draft::NoteCorrection;
@@ -28,11 +28,11 @@ use crate::entity_alias::{commit_alias_book, read_alias_log, read_alias_table_fo
 use crate::extraction::{ExtractedCorrection, ExtractedFact};
 use crate::fault::Fault;
 use crate::ingest_queue::{
-    BufferInput, ExtractionInput, JournalEntry, ObservedInput, PersistInput, buffer_entry,
+    BufferInput, ExtractionInput, ObservedInput, PersistInput, QueueEntry, buffer_entry,
     extraction_entry, observed_entry, persist_entry, stage_error_entry,
 };
 use crate::llm::TransportFuture;
-use crate::persist::{PersistDeps, PersistJournalRecord, PersistRequest, persist_facts};
+use crate::persist::{PersistDeps, PersistQueueRecord, PersistRequest, persist_facts};
 use crate::sanitize::screen_content;
 use crate::sources;
 use memory_core::source_turn::SourceTurn;
@@ -137,7 +137,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         };
 
         if !dup {
-            self.journal(observed_entry(&ObservedInput {
+            self.queue(observed_entry(&ObservedInput {
                 at: Some(at.clone()),
                 namespace: namespace.clone(),
                 session_key: req.session_key.clone(),
@@ -225,8 +225,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             },
             work,
             |item: Box<dyn Any + Send>| async move {
-                if let Ok(entry) = item.downcast::<JournalEntry>() {
-                    self.send_journal(*entry).await;
+                if let Ok(entry) = item.downcast::<QueueEntry>() {
+                    self.send_queue(*entry).await;
                 }
             },
         ))
@@ -269,7 +269,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 } else {
                     "held"
                 };
-                self.journal(buffer_entry(&stamp(
+                self.queue(buffer_entry(&stamp(
                     verdict,
                     Some(&req.content),
                     Some(added.buffered as i64),
@@ -278,8 +278,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 return Ok(false);
             }
         } else if !has_text && !req.flush {
-            self.journal(buffer_entry(&stamp("empty", None, None)))
-                .await;
+            self.queue(buffer_entry(&stamp("empty", None, None))).await;
             return Ok(false);
         }
         Ok(true)
@@ -293,12 +292,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     ) -> Result<Option<(Vec<Turn>, Vec<String>)>, Fault> {
         let size = self.buffer.lock().size(key);
         if size == 0 {
-            self.journal(buffer_entry(&stamp("empty", None, None)))
-                .await;
+            self.queue(buffer_entry(&stamp("empty", None, None))).await;
             return Ok(None);
         }
         if !self.buffer.lock().should_queue(key, req.flush) {
-            self.journal(buffer_entry(&stamp(
+            self.queue(buffer_entry(&stamp(
                 "deduped",
                 Some(&req.content),
                 Some(size as i64),
@@ -307,20 +305,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             return Ok(None);
         }
         let observation_ids = self.buffer.lock().observation_ids(key).to_vec();
-        self.journal(buffer_entry(&stamp("queued", None, Some(size as i64))))
+        self.queue(buffer_entry(&stamp("queued", None, Some(size as i64))))
             .await;
         let turns = self.buffer.lock().borrow(key);
         Ok(Some((turns, observation_ids)))
     }
 
-    pub(crate) async fn journal(&self, entry: JournalEntry) {
-        if queue_pending_journal(entry.clone()) {
+    pub(crate) async fn queue(&self, entry: QueueEntry) {
+        if queue_pending_entries(entry.clone()) {
             return;
         }
-        self.send_journal(entry).await;
+        self.send_queue(entry).await;
     }
 
-    async fn send_journal(&self, entry: JournalEntry) {
+    async fn send_queue(&self, entry: QueueEntry) {
         let stage = entry.stage.clone();
         if let Err(reason) = (self.sink)(entry).await {
             eprintln!("memory: ingest queue entry dropped stage={stage} reason={reason}");
@@ -427,7 +425,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     .await;
             }
         };
-        self.journal(extraction_entry(&ExtractionInput {
+        self.queue(extraction_entry(&ExtractionInput {
             facts: output.facts.len() as i64,
             corrections: id_corrections.len() as i64,
             latency_ms: elapsed(started),
@@ -443,9 +441,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     .map_err(Fault::internal)?,
             ),
         };
-        let mut records: Vec<PersistJournalRecord> = Vec::new();
+        let mut records: Vec<PersistQueueRecord> = Vec::new();
         let persisted = {
-            let mut sink = |record: PersistJournalRecord| records.push(record);
+            let mut sink = |record: PersistQueueRecord| records.push(record);
             persist_facts(
                 &PersistDeps {
                     categories: Some(&policy.categories),
@@ -485,7 +483,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .await
         };
         for record in records {
-            self.journal(persist_entry(&PersistInput {
+            self.queue(persist_entry(&PersistInput {
                 at: Some(self.now()),
                 namespace: namespace.clone(),
                 session_key: req.session_key.clone(),
@@ -554,7 +552,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             latency_ms,
             ..batch.clone()
         };
-        self.journal(stage_error_entry(&failed, stage, fault.message()))
+        self.queue(stage_error_entry(&failed, stage, fault.message()))
             .await;
         Err(fault)
     }

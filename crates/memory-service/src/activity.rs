@@ -10,8 +10,8 @@ use memory_store::port::StoreError;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::ingest_queue::{JournalEntry, read_journal_since};
-use crate::recall_journal::{RecallJournalEntry, read_recall_journal_since};
+use crate::ingest_queue::{QueueEntry, read_queue_since};
+use crate::recall_log::{RecallLogEntry, read_recall_log_since};
 use crate::{iso_instant, parse_instant};
 
 const DAY: f64 = 86_400_000.0;
@@ -50,8 +50,8 @@ pub struct ActivityFilters {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum EventEntry {
-    Observe(Box<JournalEntry>),
-    Recall(Box<RecallJournalEntry>),
+    Observe(Box<QueueEntry>),
+    Recall(Box<RecallLogEntry>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -63,7 +63,7 @@ pub struct ActivityEvent {
     pub token_id: Option<String>,
     pub session_key: Option<String>,
     pub entry: EventEntry,
-    pub outcomes: Vec<JournalEntry>,
+    pub outcomes: Vec<QueueEntry>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -408,8 +408,8 @@ fn resolve_query(
 }
 
 fn collect_events(
-    ingest: &[JournalEntry],
-    recalls: &[RecallJournalEntry],
+    ingest: &[QueueEntry],
+    recalls: &[RecallLogEntry],
     namespace: &str,
     window: (f64, f64),
     token: Option<&str>,
@@ -420,8 +420,8 @@ fn collect_events(
         time >= from && time <= to
     };
     let allowed = |id: Option<&str>| token.is_none() || id == token;
-    let local: Vec<&JournalEntry> = ingest.iter().filter(|e| e.namespace == namespace).collect();
-    let mut outcomes: HashMap<String, Vec<JournalEntry>> = HashMap::new();
+    let local: Vec<&QueueEntry> = ingest.iter().filter(|e| e.namespace == namespace).collect();
+    let mut outcomes: HashMap<String, Vec<QueueEntry>> = HashMap::new();
     for entry in &local {
         if entry.stage == "observed" || ms_of(&entry.at) > to {
             continue;
@@ -600,8 +600,8 @@ fn summarize_events(events: &[ActivityEvent], namespace: &str) -> Summary {
 }
 
 fn build_activity_with_query(
-    ingest: &[JournalEntry],
-    recalls: &[RecallJournalEntry],
+    ingest: &[QueueEntry],
+    recalls: &[RecallLogEntry],
     namespace: &str,
     filters: &ActivityFilters,
     query: Query,
@@ -684,8 +684,8 @@ pub async fn read_activity(
     now_ms: f64,
 ) -> Result<ActivityResponse, ActivityError> {
     let query = resolve_query(access, namespace, filters, now_ms)?;
-    let ingest = read_journal_since(data_dir, namespace, query.from).await?;
-    let recalls = read_recall_journal_since(data_dir, namespace, query.from).await?;
+    let ingest = read_queue_since(data_dir, namespace, query.from).await?;
+    let recalls = read_recall_log_since(data_dir, namespace, query.from).await?;
     build_activity_with_query(&ingest, &recalls, namespace, filters, query)
 }
 

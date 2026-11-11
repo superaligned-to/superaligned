@@ -279,7 +279,7 @@ pub fn iso_instant(ms: f64) -> Option<String> {
 /// Shared with the graph's interval intersection (`graph::validity`) so an
 /// unparseable edge bound means what an unparseable record bound means.
 /// `Date.parse`: epoch milliseconds, `None` for an unparseable stamp. Public
-/// because the journal sweep compares stamps.
+/// because the queue sweep compares stamps.
 pub fn parse_instant(text: &str) -> Option<f64> {
     let text = js_trim(text);
     if let Ok(parsed) = DateTime::parse_from_rfc3339(text) {

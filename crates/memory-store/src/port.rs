@@ -101,7 +101,7 @@ impl StoreError {
     }
 
     /// True for the database-class error callers must not swallow when they
-    /// degrade a missing journal to an empty page (`rethrowPersistenceError`).
+    /// degrade a missing queue to an empty page (`rethrowPersistenceError`).
     #[must_use]
     pub fn is_persistence(&self) -> bool {
         matches!(self, StoreError::Persistence(_))

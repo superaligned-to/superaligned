@@ -1,7 +1,7 @@
 //! The ingest queue: what became of every observation, at every stage, in a
 //! file meant to be scanned.
 //!
-//! Ported from `apps/server/src/ingest-journal.ts`. Aggregates
+//! Ported from `apps/server/src/ingest-queue.ts`. Aggregates
 //! derive from these lines rather than from a parallel counter, so there is no
 //! second thing that can be wrong — which is why a dropped append is itself
 //! counted.
@@ -28,7 +28,7 @@ use crate::sanitize::{NeverStoreRule, screen_content};
 /// names them.
 pub const BUFFER_VERDICTS: [&str; 5] = ["queued", "held", "below_min_chars", "deduped", "empty"];
 
-/// `REJECT_REASONS`, composed here because the journal is what writes them.
+/// `REJECT_REASONS`, composed here because the queue is what writes them.
 pub const REJECT_REASONS: [&str; 6] = [
     "credential",
     "never_store",
@@ -38,11 +38,11 @@ pub const REJECT_REASONS: [&str; 6] = [
     "semantic_duplicate",
 ];
 
-/// The stages a journal line can belong to.
-pub const JOURNAL_STAGES: [&str; 4] = ["observed", "buffer", "extraction", "persist"];
+/// The stages a queue line can belong to.
+pub const QUEUE_STAGES: [&str; 4] = ["observed", "buffer", "extraction", "persist"];
 
 /// Composed, never retyped: `retain_text` is exhaustive over exactly this set.
-pub const JOURNAL_VERDICTS: [&str; 13] = [
+pub const QUEUE_VERDICTS: [&str; 13] = [
     "queued",
     "held",
     "below_min_chars",
@@ -79,10 +79,10 @@ pub fn retain_text(verdict: &str) -> TextRetention {
     }
 }
 
-/// One journal line: the union of every stage's fields, with absent fields
+/// One queue line: the union of every stage's fields, with absent fields
 /// skipped. The key set is the constructor's, which is what the format is.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct JournalEntry {
+pub struct QueueEntry {
     pub at: String,
     pub namespace: String,
     #[serde(rename = "sessionKey")]
@@ -143,7 +143,7 @@ pub struct RefusedFields {
     pub hash: Option<String>,
 }
 
-impl JournalEntry {
+impl QueueEntry {
     fn base(
         at: &str,
         namespace: &str,
@@ -238,10 +238,10 @@ pub struct PersistInput {
 }
 
 #[must_use]
-pub fn persist_entry(input: &PersistInput) -> JournalEntry {
+pub fn persist_entry(input: &PersistInput) -> QueueEntry {
     let (text, hash) =
         text_fields_for(&input.verdict, input.content.as_deref(), &input.never_store);
-    let mut entry = JournalEntry::base(
+    let mut entry = QueueEntry::base(
         &stamp(input.at.as_deref()),
         &input.namespace,
         &input.session_key,
@@ -273,8 +273,8 @@ pub struct ObservedInput {
 }
 
 #[must_use]
-pub fn observed_entry(input: &ObservedInput) -> JournalEntry {
-    let mut entry = JournalEntry::base(
+pub fn observed_entry(input: &ObservedInput) -> QueueEntry {
+    let mut entry = QueueEntry::base(
         &stamp(input.at.as_deref()),
         &input.namespace,
         &input.session_key,
@@ -306,10 +306,10 @@ pub struct BufferInput {
 }
 
 #[must_use]
-pub fn buffer_entry(input: &BufferInput) -> JournalEntry {
+pub fn buffer_entry(input: &BufferInput) -> QueueEntry {
     let (text, hash) =
         text_fields_for(&input.verdict, input.content.as_deref(), &input.never_store);
-    let mut entry = JournalEntry::base(
+    let mut entry = QueueEntry::base(
         &stamp(input.at.as_deref()),
         &input.namespace,
         &input.session_key,
@@ -339,8 +339,8 @@ pub struct ExtractionInput {
 }
 
 #[must_use]
-pub fn extraction_entry(input: &ExtractionInput) -> JournalEntry {
-    let mut entry = JournalEntry::base(
+pub fn extraction_entry(input: &ExtractionInput) -> QueueEntry {
+    let mut entry = QueueEntry::base(
         &stamp(input.at.as_deref()),
         &input.namespace,
         &input.session_key,
@@ -360,7 +360,7 @@ pub fn extraction_entry(input: &ExtractionInput) -> JournalEntry {
 /// the summary counts the two apart. The message is scrubbed, because a stage
 /// tends to quote what it choked on.
 #[must_use]
-pub fn stage_error_entry(input: &ExtractionInput, stage: &str, error: &str) -> JournalEntry {
+pub fn stage_error_entry(input: &ExtractionInput, stage: &str, error: &str) -> QueueEntry {
     let mut entry = extraction_entry(input);
     entry.stage = stage.to_owned();
     entry.error = Some(scrub_text(error));
@@ -368,17 +368,17 @@ pub fn stage_error_entry(input: &ExtractionInput, stage: &str, error: &str) -> J
 }
 
 #[must_use]
-pub fn journal_path_for(data_dir: &Path, namespace: &str) -> PathBuf {
+pub fn queue_path_for(data_dir: &Path, namespace: &str) -> PathBuf {
     data_dir
         .join(memory_core::namespaces::encode_namespace(namespace))
-        .join("ingest-journal.jsonl")
+        .join("ingest-queue.jsonl")
 }
 
 #[must_use]
 pub fn dropped_append_path_for(data_dir: &Path, namespace: &str) -> PathBuf {
     data_dir
         .join(memory_core::namespaces::encode_namespace(namespace))
-        .join("ingest-journal-dropped.json")
+        .join("ingest-queue-dropped.json")
 }
 
 /// A counter file that was never written is genuinely no drops; a file that
@@ -393,10 +393,10 @@ pub async fn read_dropped_appends(data_dir: &Path, namespace: &str) -> Result<f6
 /// lock the sweep uses.
 pub async fn record_dropped(
     target: &Path,
-    journal: &str,
+    queue: &str,
     _namespace: &str,
 ) -> Result<(), StoreError> {
-    let _ = journal;
+    let _ = queue;
     let target = target.to_path_buf();
     one_per_file_lock(&target, || async {
         let current = read_dropped_count(&target).await?.count as f64;
@@ -416,10 +416,10 @@ pub async fn record_dropped(
 
 /// Never throws: losing observability must not lose the memory it observes.
 /// A dropped append is counted, not propagated.
-pub async fn append_journal_entry(data_dir: &Path, entry: &JournalEntry) {
-    let gate = journal_path_for(data_dir, &entry.namespace);
+pub async fn append_queue_entry(data_dir: &Path, entry: &QueueEntry) {
+    let gate = queue_path_for(data_dir, &entry.namespace);
     one_per_file_lock(&gate, || async {
-        let target = journal_path_for(data_dir, &entry.namespace);
+        let target = queue_path_for(data_dir, &entry.namespace);
         let line = match serde_json::to_string(entry) {
             Ok(line) => line,
             Err(_) => return,
@@ -427,7 +427,7 @@ pub async fn append_journal_entry(data_dir: &Path, entry: &JournalEntry) {
         if append_line(&target, &format!("{line}\n")).await.is_err() {
             let dropped = dropped_append_path_for(data_dir, &entry.namespace);
             let _ = record_dropped(&dropped, "ingest queue", &entry.namespace).await;
-        } else if crate::overview_stats::journal_appended(data_dir, entry)
+        } else if crate::overview_stats::queue_appended(data_dir, entry)
             .await
             .is_err()
         {
@@ -445,17 +445,17 @@ pub async fn append_journal_entry(data_dir: &Path, entry: &JournalEntry) {
 
 /// Newest first, `limit` lines. The tail window serves the common page; the
 /// whole-file read answers the rest.
-pub async fn read_journal(
+pub async fn read_queue(
     data_dir: &Path,
     namespace: &str,
     limit: usize,
-) -> Result<Vec<JournalEntry>, StoreError> {
-    let target = journal_path_for(data_dir, namespace);
-    let entries = match read_jsonl_window::<JournalEntry>(&target, limit).await? {
+) -> Result<Vec<QueueEntry>, StoreError> {
+    let target = queue_path_for(data_dir, namespace);
+    let entries = match read_jsonl_window::<QueueEntry>(&target, limit).await? {
         Some(window) => window,
-        None => read_jsonl::<JournalEntry>(&target).await?,
+        None => read_jsonl::<QueueEntry>(&target).await?,
     };
-    let mut tail: Vec<JournalEntry> = entries;
+    let mut tail: Vec<QueueEntry> = entries;
     if tail.len() > limit {
         tail = tail.split_off(tail.len() - limit);
     }
@@ -468,20 +468,20 @@ pub async fn read_journal(
 pub async fn read_queue_tail(
     data_dir: &Path,
     namespace: &str,
-    enough: impl Fn(&[JournalEntry]) -> bool,
-) -> Result<Vec<JournalEntry>, StoreError> {
-    let target = journal_path_for(data_dir, namespace);
-    match read_jsonl_tail::<JournalEntry>(&target, enough).await? {
+    enough: impl Fn(&[QueueEntry]) -> bool,
+) -> Result<Vec<QueueEntry>, StoreError> {
+    let target = queue_path_for(data_dir, namespace);
+    match read_jsonl_tail::<QueueEntry>(&target, enough).await? {
         Some(rows) => Ok(rows),
         None => read_jsonl(&target).await,
     }
 }
 
-pub async fn read_journal_since(
+pub async fn read_queue_since(
     data_dir: &Path,
     namespace: &str,
     since_ms: f64,
-) -> Result<Vec<JournalEntry>, StoreError> {
+) -> Result<Vec<QueueEntry>, StoreError> {
     let entries = read_queue_tail(data_dir, namespace, |rows| {
         rows.iter()
             .any(|e| crate::parse_instant(&e.at).is_some_and(|at| at < since_ms - 86_400_000.0))
@@ -490,9 +490,9 @@ pub async fn read_journal_since(
     Ok(entries.into_iter().rev().collect())
 }
 
-/// The journal-selection filter, the semantics of `memory ingest-queue`.
+/// The queue-selection filter, the semantics of `memory ingest-queue`.
 #[derive(Clone, Debug, Default)]
-pub struct JournalMatch {
+pub struct QueueMatch {
     pub stage: Option<String>,
     pub verdict: Option<String>,
     pub session: Option<String>,
@@ -505,7 +505,7 @@ pub struct JournalMatch {
     pub limit: usize,
 }
 
-fn observations_of(entries: &[JournalEntry], token_id: &str) -> Vec<String> {
+fn observations_of(entries: &[QueueEntry], token_id: &str) -> Vec<String> {
     entries
         .iter()
         .filter(|entry| entry.stage == "observed" && entry.token_id.as_deref() == Some(token_id))
@@ -513,7 +513,7 @@ fn observations_of(entries: &[JournalEntry], token_id: &str) -> Vec<String> {
         .collect()
 }
 
-fn touches(entry: &JournalEntry, ids: &[String]) -> bool {
+fn touches(entry: &QueueEntry, ids: &[String]) -> bool {
     if ids.contains(&entry.observation_id) {
         return true;
     }
@@ -523,7 +523,7 @@ fn touches(entry: &JournalEntry, ids: &[String]) -> bool {
         .is_some_and(|list| list.iter().any(|id| ids.contains(id)))
 }
 
-fn matches_journal_entry(entry: &JournalEntry, filter: &JournalMatch) -> bool {
+fn matches_queue_entry(entry: &QueueEntry, filter: &QueueMatch) -> bool {
     if let Some(stage) = &filter.stage
         && &entry.stage != stage
     {
@@ -561,7 +561,7 @@ fn matches_journal_entry(entry: &JournalEntry, filter: &JournalMatch) -> bool {
 
 /// Which of `entries` the filter keeps, position by position.
 #[must_use]
-pub fn journal_matches(entries: &[JournalEntry], filter: &JournalMatch) -> Vec<bool> {
+pub fn queue_matches(entries: &[QueueEntry], filter: &QueueMatch) -> Vec<bool> {
     let ids = filter
         .token_id
         .as_deref()
@@ -569,20 +569,16 @@ pub fn journal_matches(entries: &[JournalEntry], filter: &JournalMatch) -> Vec<b
     entries
         .iter()
         .map(|entry| {
-            matches_journal_entry(entry, filter)
-                && ids.as_ref().is_none_or(|ids| touches(entry, ids))
+            matches_queue_entry(entry, filter) && ids.as_ref().is_none_or(|ids| touches(entry, ids))
         })
         .collect()
 }
 
 #[must_use]
-pub fn select_journal_entries(
-    entries: &[JournalEntry],
-    filter: &JournalMatch,
-) -> Vec<JournalEntry> {
+pub fn select_queue_entries(entries: &[QueueEntry], filter: &QueueMatch) -> Vec<QueueEntry> {
     entries
         .iter()
-        .zip(journal_matches(entries, filter))
+        .zip(queue_matches(entries, filter))
         .filter(|(_, keep)| *keep)
         .map(|(entry, _)| entry.clone())
         .take(filter.limit)
@@ -600,11 +596,11 @@ pub struct SweepOutcome {
 }
 
 /// Lines past the text window beyond this many go, oldest first, so a busy
-/// store's journal stays a bounded read. Lines inside the window always stay.
-pub const JOURNAL_MAX_ROWS: usize = 100_000;
+/// store's queue stays a bounded read. Lines inside the window always stay.
+pub const QUEUE_MAX_ROWS: usize = 100_000;
 
 /// What the sweep does to one file body. A line the sweep cannot date is a
-/// line it cannot bound, so it goes: `read_journal` already reads past it, and
+/// line it cannot bound, so it goes: `read_queue` already reads past it, and
 /// keeping it would make it the one thing in the file that never expires.
 #[must_use]
 pub fn sweep_body(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) -> (String, i64, i64) {
@@ -688,7 +684,7 @@ pub fn sweep_body_archived(
         }
         kept.push((trimmed.to_owned(), at < text_cutoff_ms));
     }
-    let mut over = kept.len().saturating_sub(JOURNAL_MAX_ROWS);
+    let mut over = kept.len().saturating_sub(QUEUE_MAX_ROWS);
     if over > 0 {
         kept.retain(|(line, old)| {
             if over == 0 || !*old {
@@ -710,18 +706,18 @@ pub fn sweep_body_archived(
 }
 
 /// What landed while the sweep was deciding. Appends only ever grow the
-/// journal, so the bytes the sweep read must still be its prefix; anything else
+/// queue, so the bytes the sweep read must still be its prefix; anything else
 /// means the file was rewritten under the sweep and the offset names nothing.
 #[must_use]
 pub fn appended_tail(before: &str, after: &str) -> Option<String> {
     after.strip_prefix(before).map(str::to_owned)
 }
 
-/// `journal/<ns>/ingest/<id>-<n>.jsonl`, unique per sweep.
+/// `queue/<ns>/ingest/<id>-<n>.jsonl`, unique per sweep.
 #[must_use]
 pub fn archive_key(namespace: &str, now_ms: f64) -> String {
     format!(
-        "journal/{}/ingest/{}-{}.jsonl",
+        "queue/{}/ingest/{}-{}.jsonl",
         memory_core::namespaces::encode_namespace(namespace),
         crate::backup::id_of(now_ms),
         &uuid::Uuid::new_v4().simple().to_string()[..8]
@@ -747,7 +743,7 @@ pub async fn sweep_namespace(
 }
 
 /// [`sweep_namespace`] that first archives what it strips or drops into
-/// `sink`; when that write fails the journal is left as it was.
+/// `sink`; when that write fails the queue is left as it was.
 pub async fn sweep_namespace_into(
     data_dir: &Path,
     namespace: &str,
@@ -756,7 +752,7 @@ pub async fn sweep_namespace_into(
     sink: Option<&dyn BackupSink>,
     now_ms: f64,
 ) -> Option<SweepOutcome> {
-    let target = journal_path_for(data_dir, namespace);
+    let target = queue_path_for(data_dir, namespace);
     let namespace_owned = namespace.to_owned();
     let mut archived_lines: Option<std::collections::HashSet<String>> = None;
     if let Some(sink) = sink {
@@ -769,7 +765,7 @@ pub async fn sweep_namespace_into(
             let lines = format!("{}\n", archived.join("\n"));
             if let Err(e) = sink.put(&key, lines.as_bytes()).await {
                 eprintln!(
-                    "memory: journal archive to {} failed, nothing stripped: {e}",
+                    "memory: queue archive to {} failed, nothing stripped: {e}",
                     sink.describe()
                 );
                 return None;
@@ -813,17 +809,17 @@ pub async fn sweep_namespace_into(
 
 /// Retained text expires, whole lines expire later, and every configured
 /// namespace is swept.
-pub async fn sweep_journals(
+pub async fn sweep_queues(
     data_dir: &Path,
     namespaces: &[String],
-    journal_retention_days: u32,
-    journal_max_age_days: u32,
+    queue_retention_days: u32,
+    queue_max_age_days: u32,
     now_ms: f64,
     audit_retention_days: Option<u32>,
     sink: Option<&dyn BackupSink>,
 ) -> Vec<SweepOutcome> {
-    let text_cutoff_ms = now_ms - f64::from(journal_retention_days) * DAY_MS;
-    let drop_cutoff_ms = now_ms - f64::from(journal_max_age_days) * DAY_MS;
+    let text_cutoff_ms = now_ms - f64::from(queue_retention_days) * DAY_MS;
+    let drop_cutoff_ms = now_ms - f64::from(queue_max_age_days) * DAY_MS;
     let mut swept = Vec::new();
     for namespace in namespaces {
         if let Some(outcome) = sweep_namespace_into(
@@ -855,7 +851,7 @@ mod tests {
 
     #[test]
     fn retention_is_exhaustive_over_the_verdict_set() {
-        for verdict in JOURNAL_VERDICTS {
+        for verdict in QUEUE_VERDICTS {
             let retention = retain_text(verdict);
             match verdict {
                 "credential" | "never_store" => assert_eq!(retention, TextRetention::HashOnly),
@@ -915,7 +911,7 @@ mod tests {
 
     #[tokio::test]
     async fn appends_reads_and_drops_round_trip() {
-        let dir = namespace_dir("memory-journal-");
+        let dir = namespace_dir("memory-queue-");
         let entry = buffer_entry(&BufferInput {
             at: Some("2026-03-01T10:00:00.000Z".to_owned()),
             namespace: "main".to_owned(),
@@ -926,9 +922,9 @@ mod tests {
             buffered: Some(2),
             never_store: Vec::new(),
         });
-        append_journal_entry(&dir, &entry).await;
-        append_journal_entry(&dir, &entry).await;
-        let read = read_journal(&dir, "main", 10)
+        append_queue_entry(&dir, &entry).await;
+        append_queue_entry(&dir, &entry).await;
+        let read = read_queue(&dir, "main", 10)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
@@ -973,33 +969,33 @@ mod tests {
             never_store: Vec::new(),
         });
         let entries = vec![buffer.clone(), observed.clone()];
-        let filter = JournalMatch {
+        let filter = QueueMatch {
             stage: Some("buffer".to_owned()),
             limit: 200,
-            ..JournalMatch::default()
+            ..QueueMatch::default()
         };
         assert_eq!(
-            select_journal_entries(&entries, &filter),
+            select_queue_entries(&entries, &filter),
             vec![buffer.clone()]
         );
-        let filter = JournalMatch {
+        let filter = QueueMatch {
             verdict: Some("held".to_owned()),
             limit: 200,
-            ..JournalMatch::default()
+            ..QueueMatch::default()
         };
-        assert_eq!(select_journal_entries(&entries, &filter), vec![buffer]);
-        let filter = JournalMatch {
+        assert_eq!(select_queue_entries(&entries, &filter), vec![buffer]);
+        let filter = QueueMatch {
             token_id: Some("google:abc".to_owned()),
             limit: 200,
-            ..JournalMatch::default()
+            ..QueueMatch::default()
         };
-        assert_eq!(select_journal_entries(&entries, &filter), entries);
-        let filter = JournalMatch {
+        assert_eq!(select_queue_entries(&entries, &filter), entries);
+        let filter = QueueMatch {
             token_id: Some("someone-else".to_owned()),
             limit: 200,
-            ..JournalMatch::default()
+            ..QueueMatch::default()
         };
-        assert!(select_journal_entries(&entries, &filter).is_empty());
+        assert!(select_queue_entries(&entries, &filter).is_empty());
     }
 
     async fn sweep_fixture(
@@ -1036,7 +1032,7 @@ mod tests {
             body.push('\n');
         }
         body.push_str("{not json\n");
-        let file = journal_path_for(&dir, "main");
+        let file = queue_path_for(&dir, "main");
         memory_store::registry::write_state_file(&file, &body)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
@@ -1146,7 +1142,7 @@ mod tests {
         .await
         .unwrap_or_else(|| panic!("the sweep ran"));
         assert_eq!((outcome.stripped, outcome.removed), (1, 2));
-        let keys = sink.list("journal/main/ingest/").await.unwrap_or_default();
+        let keys = sink.list("queue/main/ingest/").await.unwrap_or_default();
         assert_eq!(keys.len(), 1, "{keys:?}");
         let got = sink.get(&keys[0]).await.ok().flatten().unwrap_or_default();
         let got = String::from_utf8(got).unwrap_or_default();
@@ -1171,7 +1167,7 @@ mod tests {
                 memory_core::temporal::iso_instant(ms).unwrap_or_default()
             )
         };
-        let old = JOURNAL_MAX_ROWS + 10;
+        let old = QUEUE_MAX_ROWS + 10;
         let mut raw = String::new();
         for n in 0..old {
             raw.push_str(&line(now - 20.0 * day + n as f64, n));
@@ -1184,7 +1180,7 @@ mod tests {
         let (body, _, removed, archived) =
             sweep_body_archived(&raw, now - 14.0 * day, now - 90.0 * day);
         let kept: Vec<&str> = body.lines().collect();
-        assert_eq!(kept.len(), JOURNAL_MAX_ROWS);
+        assert_eq!(kept.len(), QUEUE_MAX_ROWS);
         assert_eq!(removed, 15);
         assert_eq!(archived.len(), 15);
         assert!(kept[0].contains(r#""n":15}"#));
@@ -1194,12 +1190,12 @@ mod tests {
         );
 
         let mut fresh = String::new();
-        for n in 0..JOURNAL_MAX_ROWS + 3 {
+        for n in 0..QUEUE_MAX_ROWS + 3 {
             fresh.push_str(&line(now - day + n as f64, n));
             fresh.push('\n');
         }
         let (body, _, removed, _) = sweep_body_archived(&fresh, now - 14.0 * day, now - 90.0 * day);
         assert_eq!(removed, 0, "lines inside the text window are never capped");
-        assert_eq!(body.lines().count(), JOURNAL_MAX_ROWS + 3);
+        assert_eq!(body.lines().count(), QUEUE_MAX_ROWS + 3);
     }
 }

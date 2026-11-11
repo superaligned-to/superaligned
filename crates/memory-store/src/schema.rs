@@ -5,7 +5,7 @@
 //! default schema is `memory`.
 //!
 //! The ladder recognizes versions 1–3 and is idempotent: version 1 creates the
-//! tables, version 2 moves journal bodies to `bytea` (journal text can carry
+//! tables, version 2 moves queue bodies to `bytea` (queue text can carry
 //! NUL separators, which PostgreSQL `text` cannot), version 3 adds the
 //! `projection_revision` counter and the per-memory `version` uuid. A newer
 //! version is refused with the Node message shape; the DDL text is the Node
@@ -93,7 +93,7 @@ pub const VERSION_1_STATEMENTS: [&str; 6] = [
     "create index stream_entries_key_sequence on stream_entries(key, sequence)",
 ];
 
-/// The version-2 steps: journal bodies become `bytea`.
+/// The version-2 steps: queue bodies become `bytea`.
 pub const VERSION_2_STATEMENTS: [&str; 3] = [
     "alter table documents alter column body type bytea using convert_to(body, 'UTF8')",
     "alter table stream_entries alter column body type bytea using convert_to(body, 'UTF8')",
@@ -207,6 +207,85 @@ pub async fn migrate(client: &Client, schema: &str) -> Result<String, StoreError
         }
     }
     Ok(identity)
+}
+
+/// Renames the state keys the journals were stored under, once, in its own
+/// transaction on the migration connection.
+pub async fn rename_queue_keys(client: &Client, schema: &str) -> Result<(), StoreError> {
+    use crate::renames::{MARKER, RENAMED, conflict, pairs_of};
+    let fail = |error: tokio_postgres::Error| StoreError::message(error.to_string());
+    client.execute("begin", &[]).await.map_err(fail)?;
+    let run = async {
+        client
+            .execute(ADVISORY_XACT_LOCK, &[&migrate_lock_key(schema)])
+            .await
+            .map_err(fail)?;
+        let done = client
+            .query_opt("select 1 from documents where key = $1", &[&MARKER])
+            .await
+            .map_err(fail)?;
+        if done.is_some() {
+            return Ok(());
+        }
+        let mut keys = Vec::new();
+        for (old, _) in RENAMED {
+            let like = format!("%{old}");
+            let rows = client
+                .query(
+                    "select key from documents where key like $1 union select key from stream_entries where key like $1",
+                    &[&like],
+                )
+                .await
+                .map_err(fail)?;
+            keys.extend(rows.iter().map(|r| r.get::<_, String>(0)));
+        }
+        for (old, new) in pairs_of(&keys) {
+            let taken = client
+                .query_opt(
+                    "select 1 from documents where key = $1 union all select 1 from stream_entries where key = $1 limit 1",
+                    &[&new],
+                )
+                .await
+                .map_err(fail)?;
+            if taken.is_some() {
+                eprintln!("memory: {}", conflict(&old, &new));
+                continue;
+            }
+            client
+                .execute(
+                    "update documents set key = $2 where key = $1",
+                    &[&old, &new],
+                )
+                .await
+                .map_err(fail)?;
+            client
+                .execute(
+                    "update stream_entries set key = $2 where key = $1",
+                    &[&old, &new],
+                )
+                .await
+                .map_err(fail)?;
+        }
+        client
+            .execute(
+                "insert into documents(key, body) values ($1, convert_to('1', 'UTF8')) on conflict do nothing",
+                &[&MARKER],
+            )
+            .await
+            .map_err(fail)?;
+        Ok(())
+    };
+    match run.await {
+        Ok(()) => client
+            .execute("commit", &[])
+            .await
+            .map(|_| ())
+            .map_err(fail),
+        Err(error) => {
+            let _ = client.execute("rollback", &[]).await;
+            Err(error)
+        }
+    }
 }
 
 #[cfg(test)]

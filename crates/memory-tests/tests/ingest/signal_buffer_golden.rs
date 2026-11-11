@@ -376,7 +376,7 @@ async fn idle_service(
     dir: &std::path::Path,
 ) -> (
     Svc,
-    Arc<Mutex<Vec<memory_service::ingest_queue::JournalEntry>>>,
+    Arc<Mutex<Vec<memory_service::ingest_queue::QueueEntry>>>,
 ) {
     service_with(dir, Arc::new(NoFacts)).await
 }
@@ -386,7 +386,7 @@ async fn service_with(
     transport: Arc<dyn memory_service::llm::Transport>,
 ) -> (
     Svc,
-    Arc<Mutex<Vec<memory_service::ingest_queue::JournalEntry>>>,
+    Arc<Mutex<Vec<memory_service::ingest_queue::QueueEntry>>>,
 ) {
     use memory_store::port::StorageLike as _;
     let raw = JsonValue::from_json_str(&format!(
@@ -411,11 +411,11 @@ async fn service_with(
         max_queue: 16,
         models: Box::new(|| ("stub-fast".to_owned(), "stub-deep".to_owned())),
     });
-    let journal = Arc::new(Mutex::new(Vec::new()));
-    let held = journal.clone();
+    let queue = Arc::new(Mutex::new(Vec::new()));
+    let held = queue.clone();
     let mut deps = memory_service::service::ServiceDeps::new(cfg, storage, Arc::new(client));
     deps.clock = memory_service::service::Clock::fixed("2026-03-01T00:00:00.000Z", AT_MS);
-    deps.journal = Some(Arc::new(move |entry| {
+    deps.queue = Some(Arc::new(move |entry| {
         let held = held.clone();
         Box::pin(async move {
             held.lock().unwrap_or_else(|e| e.into_inner()).push(entry);
@@ -425,7 +425,7 @@ async fn service_with(
     let svc = memory_service::service::MemoryService::open(deps)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    (svc, journal)
+    (svc, queue)
 }
 
 fn idle_turn(content: &str, role: Role, flush: bool) -> memory_service::service::ObserveRequest {
@@ -441,8 +441,8 @@ fn idle_turn(content: &str, role: Role, flush: bool) -> memory_service::service:
     }
 }
 
-fn extractions(journal: &Mutex<Vec<memory_service::ingest_queue::JournalEntry>>) -> usize {
-    journal
+fn extractions(queue: &Mutex<Vec<memory_service::ingest_queue::QueueEntry>>) -> usize {
+    queue
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
@@ -482,16 +482,16 @@ fn on_worker(fut: impl std::future::Future<Output = ()> + Send + 'static) {
 fn a_quiet_buffer_is_extracted_once_after_buffer_max_minutes() {
     on_worker(async {
         let dir = memory_tests::temp_dir("memory-idle-flush-");
-        let (svc, journal) = idle_service(dir.path()).await;
+        let (svc, queue) = idle_service(dir.path()).await;
         let who = idle_agent();
         hold_two_turns(&svc, &who).await;
-        assert_eq!(extractions(&journal), 0);
+        assert_eq!(extractions(&queue), 0);
         assert_eq!(svc.flush_idle(AT_MS + MAX_MS - 1000.0).await, 0);
-        assert_eq!(extractions(&journal), 0);
+        assert_eq!(extractions(&queue), 0);
         assert_eq!(svc.flush_idle(AT_MS + MAX_MS).await, 1);
-        assert_eq!(extractions(&journal), 1);
+        assert_eq!(extractions(&queue), 1);
         assert_eq!(svc.flush_idle(AT_MS + MAX_MS + 60_000.0).await, 0);
-        assert_eq!(extractions(&journal), 1);
+        assert_eq!(extractions(&queue), 1);
     });
 }
 
@@ -499,15 +499,15 @@ fn a_quiet_buffer_is_extracted_once_after_buffer_max_minutes() {
 fn a_buffer_flushed_by_session_ended_is_not_extracted_again() {
     on_worker(async {
         let dir = memory_tests::temp_dir("memory-idle-flush-");
-        let (svc, journal) = idle_service(dir.path()).await;
+        let (svc, queue) = idle_service(dir.path()).await;
         let who = idle_agent();
         hold_two_turns(&svc, &who).await;
         svc.observe(&who, &idle_turn("", Role::User, true))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(extractions(&journal), 1);
+        assert_eq!(extractions(&queue), 1);
         assert_eq!(svc.flush_idle(AT_MS + MAX_MS).await, 0);
-        assert_eq!(extractions(&journal), 1);
+        assert_eq!(extractions(&queue), 1);
     });
 }
 
@@ -701,7 +701,7 @@ fn a_tool_run_stores_its_note_and_commits_its_aliases() {
 fn a_turn_with_an_unparseable_observed_at_is_refused() {
     on_worker(async {
         let dir = memory_tests::temp_dir("memory-observed-at-");
-        let (svc, journal) = idle_service(dir.path()).await;
+        let (svc, queue) = idle_service(dir.path()).await;
         let turn = memory_service::service::ObserveRequest {
             observed_at: Some("8 May, 2023".to_owned()),
             turn_id: None,
@@ -713,7 +713,7 @@ fn a_turn_with_an_unparseable_observed_at_is_refused() {
             .err()
             .unwrap_or_else(|| panic!("an unparseable observedAt is refused"));
         assert!(err.to_string().contains("observedAt"), "{err}");
-        assert_eq!(extractions(&journal), 0);
+        assert_eq!(extractions(&queue), 0);
     });
 }
 
@@ -950,8 +950,8 @@ async fn stored(dir: &std::path::Path) -> usize {
         .len()
 }
 
-fn observed(journal: &Mutex<Vec<memory_service::ingest_queue::JournalEntry>>) -> usize {
-    journal
+fn observed(queue: &Mutex<Vec<memory_service::ingest_queue::QueueEntry>>) -> usize {
+    queue
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
@@ -1039,12 +1039,12 @@ fn a_turn_is_kept_once_per_identity() {
     for (name, turns, want) in table {
         on_worker(async move {
             let dir = memory_tests::temp_dir("memory-turn-identity-");
-            let (svc, journal) = idle_service(dir.path()).await;
+            let (svc, queue) = idle_service(dir.path()).await;
             for t in &turns {
                 send(&svc, t).await;
             }
             assert_eq!(stored(dir.path()).await, want, "{name}");
-            assert_eq!(observed(&journal), want, "{name}");
+            assert_eq!(observed(&queue), want, "{name}");
         });
     }
 }
@@ -1053,7 +1053,7 @@ fn a_turn_is_kept_once_per_identity() {
 fn a_session_sent_twice_adds_nothing_the_second_time() {
     on_worker(async {
         let dir = memory_tests::temp_dir("memory-turn-resend-");
-        let (svc, journal) = idle_service(dir.path()).await;
+        let (svc, queue) = idle_service(dir.path()).await;
         let texts: Vec<String> = (0..30)
             .map(|i| format!("turn number {i} of the talk"))
             .collect();
@@ -1071,13 +1071,13 @@ fn a_session_sent_twice_adds_nothing_the_second_time() {
             }
         };
         pass(&svc).await;
-        assert_eq!(observed(&journal), 30);
+        assert_eq!(observed(&queue), 30);
         assert_eq!(stored(dir.path()).await, 30);
-        let ran = extractions(&journal);
+        let ran = extractions(&queue);
         assert!(ran >= 1);
         pass(&svc).await;
-        assert_eq!(observed(&journal), 30);
+        assert_eq!(observed(&queue), 30);
         assert_eq!(stored(dir.path()).await, 30);
-        assert_eq!(extractions(&journal), ran);
+        assert_eq!(extractions(&queue), ran);
     });
 }

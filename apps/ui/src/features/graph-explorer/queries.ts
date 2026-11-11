@@ -2,11 +2,11 @@ import type { QueryClient } from "@tanstack/react-query";
 import { isCancelledError, queryOptions } from "@tanstack/react-query";
 import { ApiAborted } from "../../api/errors.ts";
 import { runQuery } from "../../api/run-query.ts";
-import type { GraphApi, GraphPayload, JournalQuery, RecallJournalSlice } from "./api.ts";
+import type { GraphApi, GraphPayload, RecallLogQuery, RecallLogSlice } from "./api.ts";
 
 const GRAPH_CACHE_MS = 5 * 60 * 1000;
 
-const JOURNAL_CACHE_MS = 30 * 1000;
+const RECALL_LOG_CACHE_MS = 30 * 1000;
 
 export function graphQueryOptions(api: GraphApi, namespace?: string) {
   return queryOptions({
@@ -20,12 +20,12 @@ export function graphQueryOptions(api: GraphApi, namespace?: string) {
   });
 }
 
-function journalQueryOptions(api: GraphApi, namespace: string, query: JournalQuery) {
+function recallLogQueryOptions(api: GraphApi, namespace: string, query: RecallLogQuery) {
   return queryOptions({
-    queryKey: ["recall-journal", namespace, query.cursor ?? null, query.limit] as const,
-    queryFn: ({ signal }) => runQuery(api.journal(namespace, query), signal),
+    queryKey: ["recall-log", namespace, query.cursor ?? null, query.limit] as const,
+    queryFn: ({ signal }) => runQuery(api.recallLog(namespace, query), signal),
     staleTime: 0,
-    gcTime: JOURNAL_CACHE_MS,
+    gcTime: RECALL_LOG_CACHE_MS,
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -70,7 +70,7 @@ function consumeQuery<A>(signal: AbortSignal, read: () => Promise<A>): Promise<A
 export interface GraphQueries {
   refreshGraph(namespace: string | undefined, signal: AbortSignal): Promise<GraphPayload>;
 
-  readJournal(namespace: string, query: JournalQuery, signal: AbortSignal): Promise<RecallJournalSlice>;
+  readRecallLog(namespace: string, query: RecallLogQuery, signal: AbortSignal): Promise<RecallLogSlice>;
 }
 
 export function createGraphQueries(api: GraphApi, queryClient: QueryClient): GraphQueries {
@@ -89,8 +89,8 @@ export function createGraphQueries(api: GraphApi, queryClient: QueryClient): Gra
       });
     },
 
-    readJournal: (namespace, query, signal) => {
-      const options = journalQueryOptions(api, namespace, query);
+    readRecallLog: (namespace, query, signal) => {
+      const options = recallLogQueryOptions(api, namespace, query);
 
       return consumeQuery(signal, () => queryClient.fetchQuery(options));
     },

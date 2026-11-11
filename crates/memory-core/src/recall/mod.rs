@@ -100,7 +100,7 @@ pub type GraphRecallOptions = TraversalOptions;
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecallRequest {
     pub prompt: String,
-    /// The write namespace: what journals and the profile key on.
+    /// The write namespace: what queues and the profile key on.
     pub namespace: String,
     /// The namespaces to read, defaulting to `[namespace]`. A hit from any
     /// namespace in the set is kept.

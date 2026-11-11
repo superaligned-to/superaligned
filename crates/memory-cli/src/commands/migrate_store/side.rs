@@ -42,7 +42,10 @@ fn err(e: StoreError) -> String {
 #[must_use]
 pub fn keep(key: &str) -> bool {
     let parts: Vec<&str> = key.split('/').collect();
-    if matches!(parts.first(), Some(&"logs")) || key == "state/server.json" {
+    if matches!(parts.first(), Some(&"logs"))
+        || key == "state/server.json"
+        || key == memory_store::renames::MARKER
+    {
         return false;
     }
     if parts.len() == 1 && key.contains(".sqlite3") {

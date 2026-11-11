@@ -110,7 +110,7 @@ fn excerpt_of(content: &str, start: usize, end: usize) -> String {
 }
 
 /// One operator rule: a compiled pattern and its source, which appears in
-/// refusals and journal details.
+/// refusals and queue details.
 #[derive(Clone, Debug)]
 pub struct NeverStoreRule {
     pub pattern: Pattern,

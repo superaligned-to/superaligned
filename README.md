@@ -26,7 +26,7 @@ memory serve
 
 `init` writes `~/.memory/memory.toml` and chooses storage, inference and agent connections. Every config file of a local install is TOML: `memory.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI, API or dashboard), `~/.memory/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.memory/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`. The service is HTTP/MCP only at <http://127.0.0.1:8787>. Local access needs no login, so keep the service on loopback.
 
-`memory doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to memory. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest journal, which the idle flush sends to extraction.
+`memory doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to memory. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest queue, which the idle flush sends to extraction.
 
 ## Dashboard
 
@@ -96,7 +96,7 @@ Backups are off until `backup_driver` is set.
 | `backup_keep_daily`           | `7`                         | Newest snapshot per local day kept, for this many days                     |
 | `backup_keep_weekly`          | `4`                         | Newest snapshot per ISO week kept, older than the daily ones               |
 | `backup_pg_dump`              | `false`                     | Also store a `pg_dump`; it holds secrets in plain text                     |
-| `backup_journal_archive_days` | `365`                       | Days the archived journal text, saved before each retention sweep, is kept |
+| `backup_queue_archive_days` | `365`                       | Days the archived queue text, saved before each retention sweep, is kept |
 
 A snapshot holds the store's namespaces, state and non-secret settings, never credentials, harness homes, logs or audit trails. `memory backup now`, `list`, `verify <id>` and `restore <id> [--into <config>]` work on any driver; a restore keeps the target's endpoints and secrets unless `--keep-endpoints` is passed. A container runs no scheduler, so run `memory backup now` from your own.
 

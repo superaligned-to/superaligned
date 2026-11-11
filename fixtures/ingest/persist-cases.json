@@ -53,7 +53,7 @@
       "namespaces": [
         "main"
       ],
-      "journal": [
+      "queue": [
         {
           "verdict": "written",
           "content": "Rob prefers Postgres for the main store",
@@ -140,7 +140,7 @@
       "namespaces": [
         "main"
       ],
-      "journal": [
+      "queue": [
         {
           "verdict": "written",
           "content": "Rob prefers Postgres",
@@ -199,7 +199,7 @@
       "namespaces": [
         "main"
       ],
-      "journal": [
+      "queue": [
         {
           "verdict": "credential",
           "content": "the api key is sk-abcdefghij0123456789xy",
@@ -269,7 +269,7 @@
       "namespaces": [
         "main"
       ],
-      "journal": [
+      "queue": [
         {
           "verdict": "importance",
           "content": "a moment",

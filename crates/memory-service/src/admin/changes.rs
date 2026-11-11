@@ -391,7 +391,7 @@ pub fn build_changes(
             "coverage",
             obj(vec![
                 ("memoriesOnly", JsonValue::Bool(true)),
-                ("journalsRead", JsonValue::Bool(false)),
+                ("queuesRead", JsonValue::Bool(false)),
                 ("restoresRepresented", JsonValue::Bool(false)),
                 ("purgesRepresented", JsonValue::Bool(false)),
                 ("historicalRecordsReadAsNew", JsonValue::Bool(true)),

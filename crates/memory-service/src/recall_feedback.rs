@@ -154,12 +154,12 @@ impl LockFailed for RecallFeedbackSweep {
     }
 }
 
-/// The recall journal's whole-line retention, applied to feedback.
+/// The recall log's whole-line retention, applied to feedback.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RecallFeedbackRetention {
-    /// Whole lines expire with the recall journal's entries; absent skips the
+    /// Whole lines expire with the recall log's entries; absent skips the
     /// sweep.
-    pub recall_journal_retention_days: Option<f64>,
+    pub recall_log_retention_days: Option<f64>,
 }
 
 /// `sweepRecallFeedback`.
@@ -168,7 +168,7 @@ pub async fn sweep_recall_feedback(
     retention: RecallFeedbackRetention,
     now_ms: f64,
 ) -> RecallFeedbackSweep {
-    let Some(days) = retention.recall_journal_retention_days else {
+    let Some(days) = retention.recall_log_retention_days else {
         return RecallFeedbackSweep::default();
     };
     let target = recall_feedback_path(data_dir);

@@ -104,7 +104,7 @@ pub(crate) mod validate;
 
 pub use parse::{
     BackupDriver, CacheDriver, Config, EmbeddingDriver, LEGACY_KEYS, LlmProvider, NamespacePolicy,
-    StorageDriver, config_invariant, home_config_path, is_loopback_host, is_private_host,
-    load_config_file, parse_config, read_config_path,
+    RENAMED_KEYS, StorageDriver, config_invariant, home_config_path, is_loopback_host,
+    is_private_host, load_config_file, parse_config, read_config_path, rename_legacy_keys,
 };
 pub use schema::{SchemaField, config_key_count, config_keys, schema_shape};

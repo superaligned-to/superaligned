@@ -242,6 +242,6 @@ mod tests {
     #[test]
     fn store_only_values_are_checked() {
         assert!(parse_patch(&patch(r#"{"judge_enabled":"yes"}"#)).is_err());
-        assert!(parse_patch(&patch(r#"{"recall_journal_retention_days":"7"}"#)).is_err());
+        assert!(parse_patch(&patch(r#"{"recall_log_retention_days":"7"}"#)).is_err());
     }
 }

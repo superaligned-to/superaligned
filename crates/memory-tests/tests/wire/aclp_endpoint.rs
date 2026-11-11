@@ -109,10 +109,10 @@ fn tool_call(name: &str, outcome: ToolCompletion) -> ToolFinishedParams {
 
 async fn observed(dir: &Path, want: impl Fn(&str) -> bool) -> bool {
     for _ in 0..100 {
-        let journal = memory_service::ingest_queue::read_journal(dir, "alpha", usize::MAX)
+        let queue = memory_service::ingest_queue::read_queue(dir, "alpha", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
-        if journal
+        if queue
             .iter()
             .any(|e| e.stage == "observed" && e.text.as_deref().is_some_and(&want))
         {
@@ -192,16 +192,15 @@ fn prompts_recall_context_and_events_are_captured_over_aclp() {
                 })
                 .await
             );
-            let journal =
-                memory_service::ingest_queue::read_journal(dir.path(), "alpha", usize::MAX)
-                    .await
-                    .unwrap_or_else(|error| panic!("{error}"));
+            let queue = memory_service::ingest_queue::read_queue(dir.path(), "alpha", usize::MAX)
+                .await
+                .unwrap_or_else(|error| panic!("{error}"));
             assert!(
-                !journal
+                !queue
                     .iter()
                     .any(|e| e.text.as_deref().is_some_and(|t| t.contains("tool: Read")))
             );
-            assert!(!journal.iter().any(|e| {
+            assert!(!queue.iter().any(|e| {
                 e.text
                     .as_deref()
                     .is_some_and(|t| t.contains("private body"))

@@ -14,8 +14,8 @@ import {
   isApiError,
 } from "../../api/errors.ts";
 import { GraphPayload } from "../../graph/index.ts";
-import type { RecallJournalEntry } from "./api.ts";
-import { compareEntries, createGraphApi, journalId } from "./api.ts";
+import type { RecallLogEntry } from "./api.ts";
+import { compareEntries, createGraphApi, recallLogId } from "./api.ts";
 import { liveMachine } from "./live-machine.ts";
 import { createGraphQueries, graphQueryOptions } from "./queries.ts";
 
@@ -30,7 +30,7 @@ const recall = {
   expandedCount: 0,
 };
 
-const entry: RecallJournalEntry = {
+const entry: RecallLogEntry = {
   at: "2026-11-06T12:00:00.000Z",
   seq: 1,
   tokenId: "local",
@@ -116,7 +116,7 @@ test("API serializes validated recall input and decodes result", async () => {
   assert.ok(requests[0]?.init?.signal instanceof AbortSignal);
 });
 
-test("invalid recall input and journal query never reach fetch", async () => {
+test("invalid recall input and recallLog query never reach fetch", async () => {
   let calls = 0;
   const api = createGraphApi(async () => {
     calls += 1;
@@ -127,14 +127,14 @@ test("invalid recall input and journal query never reach fetch", async () => {
   const invalidRecall = await Effect.runPromise(
     Effect.either(api.recall({ prompt: "   ", namespace: "main", sessionKey: "ui", trace: true })),
   );
-  const invalidJournal = await Effect.runPromise(Effect.either(api.journal("main", { limit: 0 })));
+  const invalidRecallLog = await Effect.runPromise(Effect.either(api.recallLog("main", { limit: 0 })));
 
   assert.ok(Either.isLeft(invalidRecall) && invalidRecall.left instanceof ApiInputError);
-  assert.ok(Either.isLeft(invalidJournal) && invalidJournal.left instanceof ApiInputError);
+  assert.ok(Either.isLeft(invalidRecallLog) && invalidRecallLog.left instanceof ApiInputError);
   assert.equal(calls, 0);
 });
 
-test("journal requests encode namespace and cursor without since filters", async () => {
+test("recallLog requests encode namespace and cursor without since filters", async () => {
   const urls: string[] = [];
   const api = createGraphApi(async (url) => {
     urls.push(String(url));
@@ -142,8 +142,8 @@ test("journal requests encode namespace and cursor without since filters", async
     return Response.json(slice);
   });
 
-  await Effect.runPromise(api.journal("team / main", { limit: 1 }));
-  await Effect.runPromise(api.journal("team / main", { cursor: "before+one/=", limit: 10 }));
+  await Effect.runPromise(api.recallLog("team / main", { limit: 1 }));
+  await Effect.runPromise(api.recallLog("team / main", { cursor: "before+one/=", limit: 10 }));
 
   const head = new URL(urls[0] ?? "", "https://memory.test");
   const next = new URL(urls[1] ?? "", "https://memory.test");
@@ -187,19 +187,19 @@ test("invalid JSON differs from valid JSON with the wrong response shape", async
   assert.ok(Either.isLeft(invalidShape) && invalidShape.left instanceof ApiDecodeError);
 });
 
-test("recall traces and journal entries reject malformed nested wire fields", async () => {
+test("recall traces and recallLog entries reject malformed nested wire fields", async () => {
   const badRecall = createGraphApi(async () =>
     Response.json({ ...recall, trace: { walk: [{ id: "m1", score: "high", hops: 0 }], selected: [] } }),
   );
-  const badJournal = createGraphApi(async () => Response.json({ ...slice, items: [{ ...entry, selectedIds: [42] }] }));
+  const badRecallLog = createGraphApi(async () => Response.json({ ...slice, items: [{ ...entry, selectedIds: [42] }] }));
 
   const recallResult = await Effect.runPromise(
     Effect.either(badRecall.recall({ prompt: "why", namespace: "main", sessionKey: "ui", trace: true })),
   );
-  const journalResult = await Effect.runPromise(Effect.either(badJournal.journal("main", { limit: 1 })));
+  const recallLogResult = await Effect.runPromise(Effect.either(badRecallLog.recallLog("main", { limit: 1 })));
 
   assert.ok(Either.isLeft(recallResult) && recallResult.left instanceof ApiDecodeError);
-  assert.ok(Either.isLeft(journalResult) && journalResult.left instanceof ApiDecodeError);
+  assert.ok(Either.isLeft(recallLogResult) && recallLogResult.left instanceof ApiDecodeError);
 });
 
 test("unsafe HTTP bodies never appear as invented server messages", async () => {
@@ -285,7 +285,7 @@ test("Query retains tagged protocol failures for workflow error handling", async
   }
 });
 
-test("cancelling one journal consumer leaves the shared Query request alive", async () => {
+test("cancelling one recallLog consumer leaves the shared Query request alive", async () => {
   const started = deferred<AbortSignal>();
   const pending = deferred<Response>();
   const api = createGraphApi(async (_url, init) => {
@@ -298,8 +298,8 @@ test("cancelling one journal consumer leaves the shared Query request alive", as
   try {
     const controller = new AbortController();
     const adapters = createGraphQueries(api, queryClient);
-    const read = adapters.readJournal("main", { limit: 1 }, controller.signal);
-    const joined = adapters.readJournal("main", { limit: 1 }, new AbortController().signal);
+    const read = adapters.readRecallLog("main", { limit: 1 }, controller.signal);
+    const joined = adapters.readRecallLog("main", { limit: 1 }, new AbortController().signal);
     const rejected = assert.rejects(read, (error: unknown) => isApiError(error) && error._tag === "ApiAborted");
 
     const fetchSignal = await started.promise;
@@ -311,7 +311,7 @@ test("cancelling one journal consumer leaves the shared Query request alive", as
     pending.resolve(Response.json(slice));
     assert.deepEqual(await joined, slice);
 
-    assert.deepEqual(queryClient.getQueryData(["recall-journal", "main", null, 1]), slice);
+    assert.deepEqual(queryClient.getQueryData(["recall-log", "main", null, 1]), slice);
   } finally {
     queryClient.clear();
   }
@@ -378,7 +378,7 @@ test("cancelling manual graph refresh does not cancel shared live playback", asy
   const played = deferred<GraphPayload>();
   const clock = new SimulatedClock();
   let graphReads = 0;
-  let journalReads = 0;
+  let recallLogReads = 0;
   const api = createGraphApi(async (url, init) => {
     if (String(url).startsWith("/v1/graph")) {
       assert.ok(init?.signal);
@@ -388,9 +388,9 @@ test("cancelling manual graph refresh does not cancel shared live playback", asy
       return pending.promise;
     }
 
-    journalReads += 1;
+    recallLogReads += 1;
 
-    return Response.json({ ...slice, items: [{ ...entry, seq: Math.min(journalReads, 2) }] });
+    return Response.json({ ...slice, items: [{ ...entry, seq: Math.min(recallLogReads, 2) }] });
   });
   const queryClient = client();
   const adapters = createGraphQueries(api, queryClient);
@@ -401,7 +401,7 @@ test("cancelling manual graph refresh does not cancel shared live playback", asy
       sessionKey: "manual-session",
       pollMs: 10,
       playMs: 20,
-      readJournal: adapters.readJournal,
+      readRecallLog: adapters.readRecallLog,
       async play(_entry, signal) {
         playing.resolve();
         played.resolve(await adapters.refreshGraph("main", signal));
@@ -441,7 +441,7 @@ test("cancelling manual graph refresh does not cancel shared live playback", asy
   }
 });
 
-test("Query-owner journal cancellation becomes an expected failure and live polling recovers", async () => {
+test("Query-owner recallLog cancellation becomes an expected failure and live polling recovers", async () => {
   const started = deferred<AbortSignal>();
   const pending = deferred<Response>();
   const clock = new SimulatedClock();
@@ -466,17 +466,17 @@ test("Query-owner journal cancellation becomes an expected failure and live poll
       namespace: "main",
       sessionKey: "manual-session",
       pollMs: 10,
-      readJournal: adapters.readJournal,
+      readRecallLog: adapters.readRecallLog,
       play: async () => undefined,
     },
   }).start();
 
   try {
     const fetchSignal = await started.promise;
-    const joined = adapters.readJournal("main", { limit: 1 }, new AbortController().signal);
+    const joined = adapters.readRecallLog("main", { limit: 1 }, new AbortController().signal);
     const rejected = assert.rejects(joined, (error: unknown) => isApiError(error) && error._tag === "ApiAborted");
 
-    await queryClient.cancelQueries({ queryKey: ["recall-journal", "main", null, 1], exact: true });
+    await queryClient.cancelQueries({ queryKey: ["recall-log", "main", null, 1], exact: true });
     await rejected;
     await settle();
 
@@ -497,10 +497,10 @@ test("Query-owner journal cancellation becomes an expected failure and live poll
   }
 });
 
-test("journal identity and ordering retain local-token entries", () => {
+test("recallLog identity and ordering retain local-token entries", () => {
   const later = { ...entry, seq: 2, sessionKey: "another-ui" };
 
-  assert.notEqual(journalId(entry), journalId(later));
+  assert.notEqual(recallLogId(entry), recallLogId(later));
   assert.ok(compareEntries(entry, later) < 0);
   assert.ok(compareEntries(later, entry) > 0);
   assert.equal(compareEntries(entry, entry), 0);

@@ -88,6 +88,55 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<String, StoreError> {
             identity
         }
     };
+    rename_keys(&tx)?;
     tx.commit()?;
     Ok(identity)
+}
+
+/// Renames the state keys the journals were stored under, once.
+fn rename_keys(tx: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
+    use crate::renames::{MARKER, RENAMED, conflict, pairs_of};
+    let done: Option<i64> = tx
+        .query_row("select 1 from documents where key = ?1", [MARKER], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if done.is_some() {
+        return Ok(());
+    }
+    let mut keys = Vec::new();
+    for (old, _) in RENAMED {
+        let like = format!("%{old}");
+        for table in ["documents", "stream_entries"] {
+            let mut st = tx.prepare(&format!(
+                "select distinct key from {table} where key like ?1"
+            ))?;
+            for k in st.query_map([&like], |r| r.get::<_, String>(0))? {
+                keys.push(k?);
+            }
+        }
+    }
+    for (old, new) in pairs_of(&keys) {
+        let taken: Option<i64> = tx
+            .query_row(
+                "select 1 from documents where key = ?1 union all select 1 from stream_entries where key = ?1 limit 1",
+                [&new],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if taken.is_some() {
+            eprintln!("memory: {}", conflict(&old, &new));
+            continue;
+        }
+        tx.execute("update documents set key = ?2 where key = ?1", [&old, &new])?;
+        tx.execute(
+            "update stream_entries set key = ?2 where key = ?1",
+            [&old, &new],
+        )?;
+    }
+    tx.execute(
+        "insert into documents(key, body) values (?1, cast('1' as blob))",
+        [MARKER],
+    )?;
+    Ok(())
 }

@@ -199,19 +199,19 @@
     {
       "name": "an-invariant-violation",
       "patch": {
-        "journal_max_age_days": 3,
-        "journal_retention_days": 3
+        "queue_max_age_days": 3,
+        "queue_retention_days": 3
       },
-      "message": "journal_max_age_days (3) must exceed journal_retention_days (3)",
+      "message": "queue_max_age_days (3) must exceed queue_retention_days (3)",
       "storeUntouched": true,
       "audited": false
     },
     {
       "name": "a-store-only-number-as-a-string",
       "patch": {
-        "recall_journal_retention_days": "7"
+        "recall_log_retention_days": "7"
       },
-      "message": "recall_journal_retention_days: Expected number, received string",
+      "message": "recall_log_retention_days: Expected number, received string",
       "storeUntouched": true,
       "audited": false
     }

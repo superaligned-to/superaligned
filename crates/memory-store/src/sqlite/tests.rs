@@ -148,12 +148,12 @@ async fn a_memory_id_cannot_move_namespaces_by_writing() {
 }
 
 #[tokio::test]
-async fn aliases_move_the_projection_revision_and_journals_do_not() {
+async fn aliases_move_the_projection_revision_and_queues_do_not() {
     let dir = crate::tests_support::temp_dir("memory-sqlite-");
     let state = open(dir.path()).state();
     let p0 = state.projection_revision().await.ok().flatten();
     state
-        .append("team/ingest-journal.jsonl", "{}\n")
+        .append("team/ingest-queue.jsonl", "{}\n")
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(state.projection_revision().await.ok().flatten(), p0);
@@ -441,4 +441,69 @@ async fn relations_go_with_their_record() {
     conn.execute("delete from memories where id = 'rel-1'", [])
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(count(&conn), 0);
+}
+
+#[tokio::test]
+async fn earlier_state_names_are_renamed_once_and_a_clash_is_left_alone() {
+    let dir = crate::tests_support::temp_dir("memory-sqlite-renames-");
+    let path = {
+        let store = open(dir.path());
+        let state = store.state();
+        for (k, body) in [
+            ("team/ingest-journal.jsonl", "{\"a\":1}\n"),
+            ("team/ingest-journal.jsonl", "{\"a\":2}\n"),
+            ("ops/ingest-journal.jsonl", "old\n"),
+            ("ops/ingest-queue.jsonl", "new\n"),
+        ] {
+            state
+                .append(k, body)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        state
+            .write("team/recall-journal-dropped.json", "{\"dropped\":1}\n")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        store.path().to_path_buf()
+    };
+    let conn = Connection::open(&path).unwrap_or_else(|e| panic!("{e}"));
+    conn.execute(
+        "delete from documents where key = ?1",
+        [crate::renames::MARKER],
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    drop(conn);
+    let state = open(dir.path()).state();
+    let read = |k: &'static str| {
+        let state = state.clone();
+        async move { state.read(k).await.ok().flatten() }
+    };
+    assert_eq!(
+        read("team/ingest-queue.jsonl").await.as_deref(),
+        Some("{\"a\":1}\n{\"a\":2}\n")
+    );
+    assert_eq!(read("team/ingest-journal.jsonl").await, None);
+    assert_eq!(
+        read("team/recall-log-dropped.json").await.as_deref(),
+        Some("{\"dropped\":1}\n")
+    );
+    assert_eq!(
+        read("ops/ingest-journal.jsonl").await.as_deref(),
+        Some("old\n")
+    );
+    assert_eq!(
+        read("ops/ingest-queue.jsonl").await.as_deref(),
+        Some("new\n")
+    );
+    assert!(read(crate::renames::MARKER).await.is_some());
+    let again = open(dir.path()).state();
+    assert_eq!(
+        again
+            .read("team/ingest-queue.jsonl")
+            .await
+            .ok()
+            .flatten()
+            .as_deref(),
+        Some("{\"a\":1}\n{\"a\":2}\n")
+    );
 }

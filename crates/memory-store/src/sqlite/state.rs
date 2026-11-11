@@ -159,9 +159,10 @@ impl StateStore for SqliteStateStore {
                        where key is not null and substr(key, 1, length(?1)) = ?1 \
                      order by key",
                 )?;
-                let keys = stmt
+                let mut keys = stmt
                     .query_map([&prefix], |r| r.get::<_, String>(0))?
                     .collect::<Result<Vec<_>, _>>()?;
+                keys.retain(|k| k != crate::renames::MARKER);
                 Ok(keys)
             })
             .await

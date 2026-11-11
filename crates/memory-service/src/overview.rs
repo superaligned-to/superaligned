@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use memory_core::digest::ingest_summary::{
-    JournalEntry as SummaryEntry, SummaryInput, TimeWindow, summarize_ingest, window_bounds,
+    QueueEntry as SummaryEntry, SummaryInput, TimeWindow, summarize_ingest, window_bounds,
 };
 use memory_core::graph::traverse::GraphView;
 use memory_core::graph::types::edge_id;
@@ -11,7 +11,7 @@ use memory_store::port::{StorageLike, StoreError};
 use serde::Serialize;
 
 use crate::agent_identity::AgentIdentity;
-use crate::ingest_queue::JournalEntry;
+use crate::ingest_queue::QueueEntry;
 use crate::memory_summary::MemorySummary;
 use crate::token_usage::TokenUsageMap;
 use crate::usage::{UsageReport, cached_usage};
@@ -95,7 +95,7 @@ impl Overview {
 pub struct OverviewInput {
     pub namespace: String,
     pub now_ms: f64,
-    pub entries: Vec<JournalEntry>,
+    pub entries: Vec<QueueEntry>,
     pub memory_write_at: Option<String>,
     pub agents: Vec<AgentIdentity>,
     pub usage: TokenUsageMap,
@@ -136,7 +136,7 @@ fn agent_of(
     }
 }
 
-fn summary_entries(entries: &[JournalEntry]) -> Vec<SummaryEntry> {
+fn summary_entries(entries: &[QueueEntry]) -> Vec<SummaryEntry> {
     entries
         .iter()
         .map(|entry| SummaryEntry {
@@ -197,7 +197,7 @@ pub fn summarize_overview(input: &OverviewInput) -> Overview {
         from: iso_instant(0.0).unwrap_or_default(),
         to: window.to.clone(),
     };
-    let journal_write = run(&all_time);
+    let queue_write = run(&all_time);
 
     let agents: Vec<OverviewAgent> = input
         .agents
@@ -266,7 +266,7 @@ pub fn summarize_overview(input: &OverviewInput) -> Overview {
             count: day.stage_errors,
             text: format!("{} today", plural(day.stage_errors, "stage error")),
             view: "pipeline",
-            query: query(&[("section", "journal"), ("stage", "error")]),
+            query: query(&[("section", "queue"), ("stage", "error")]),
         });
     }
 
@@ -274,7 +274,7 @@ pub fn summarize_overview(input: &OverviewInput) -> Overview {
         memories: None,
         storage: None,
         namespace: input.namespace.clone(),
-        last_write_at: newest(input.memory_write_at.clone(), journal_write.last_write_at),
+        last_write_at: newest(input.memory_write_at.clone(), queue_write.last_write_at),
         today: DayCounts {
             arrived: day.observations,
             kept: day.written,
@@ -410,7 +410,7 @@ pub async fn build_overview<S: StorageLike>(
             day.errors,
             format!("{} today", plural(day.errors as f64, "stage error")),
             BTreeMap::from([
-                ("section".to_owned(), "journal".to_owned()),
+                ("section".to_owned(), "queue".to_owned()),
                 ("stage".to_owned(), "error".to_owned()),
             ]),
         ),

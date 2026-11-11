@@ -4774,7 +4774,7 @@
           "private:alice",
           "main"
         ],
-        "journal": [
+        "queue": [
           {
             "at": "2026-06-15T00:00:00.000Z",
             "from": "private:alice",
@@ -4815,7 +4815,7 @@
         },
         "reindexed": [],
         "invalidated": [],
-        "journal": [],
+        "queue": [],
         "audit": []
       },
       {
@@ -4831,7 +4831,7 @@
         },
         "reindexed": [],
         "invalidated": [],
-        "journal": [],
+        "queue": [],
         "audit": []
       },
       {
@@ -4847,7 +4847,7 @@
         },
         "reindexed": [],
         "invalidated": [],
-        "journal": [],
+        "queue": [],
         "audit": []
       },
       {
@@ -4876,7 +4876,7 @@
           "private:alice",
           "main"
         ],
-        "journal": [
+        "queue": [
           {
             "at": "2026-06-15T00:00:00.000Z",
             "from": "private:alice",
@@ -4927,7 +4927,7 @@
           "private:alice",
           "team"
         ],
-        "journal": [
+        "queue": [
           {
             "at": "2026-06-15T00:00:00.000Z",
             "from": "private:alice",
@@ -4954,7 +4954,7 @@
         },
         "reindexed": [],
         "invalidated": [],
-        "journal": [],
+        "queue": [],
         "audit": []
       },
       {
@@ -4970,7 +4970,7 @@
         },
         "reindexed": [],
         "invalidated": [],
-        "journal": [],
+        "queue": [],
         "audit": []
       },
       {
@@ -4984,7 +4984,7 @@
         },
         "reindexed": [],
         "invalidated": [],
-        "journal": [],
+        "queue": [],
         "audit": []
       },
       {
@@ -5000,7 +5000,7 @@
         },
         "reindexed": [],
         "invalidated": [],
-        "journal": [],
+        "queue": [],
         "audit": []
       },
       {
@@ -5023,7 +5023,7 @@
         },
         "reindexed": [],
         "invalidated": [],
-        "journal": [],
+        "queue": [],
         "audit": []
       },
       {
@@ -5039,7 +5039,7 @@
         },
         "reindexed": [],
         "invalidated": [],
-        "journal": [],
+        "queue": [],
         "audit": []
       },
       {
@@ -5056,7 +5056,7 @@
         },
         "reindexed": [],
         "invalidated": [],
-        "journal": [],
+        "queue": [],
         "audit": []
       },
       {
@@ -5073,7 +5073,7 @@
         },
         "reindexed": [],
         "invalidated": [],
-        "journal": [],
+        "queue": [],
         "audit": []
       },
       {
@@ -5102,7 +5102,7 @@
           "private:alice",
           "main"
         ],
-        "journal": [
+        "queue": [
           {
             "at": "2026-06-15T00:00:00.000Z",
             "from": "private:alice",
@@ -5141,7 +5141,7 @@
           "private:bob",
           "main"
         ],
-        "journal": [
+        "queue": [
           {
             "at": "2026-06-15T00:00:00.000Z",
             "from": "private:bob",

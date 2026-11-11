@@ -3,7 +3,7 @@ import { assign, fromPromise, setup } from "xstate";
 import type { ApiError } from "../../api/errors.ts";
 import { apiErrorMessage, isApiError } from "../../api/errors.ts";
 import type { Target, Trail } from "../../graph/index.ts";
-import type { RecallInput, RecallJournalEntry, RecallResult } from "./api.ts";
+import type { RecallInput, RecallLogEntry, RecallResult } from "./api.ts";
 import { trailIds, trailOfEntry, trailOfResult } from "./trail.ts";
 
 type Input = {
@@ -23,7 +23,7 @@ type Context = Input & {
   selected: Target | null;
   inspector: "node" | "recall" | "history" | null;
   result: RecallResult | null;
-  liveDetail: RecallJournalEntry | null;
+  liveDetail: RecallLogEntry | null;
   error: string | null;
   trails: Trail[];
   pending: Trail | null;
@@ -34,7 +34,7 @@ type Context = Input & {
 type Event =
   | { type: "SUBMIT"; prompt: string }
   | { type: "SELECT"; target: Target | null }
-  | { type: "HISTORY"; entry: RecallJournalEntry }
+  | { type: "HISTORY"; entry: RecallLogEntry }
   | { type: "CLOSE" }
   | { type: "CANCEL" }
   | { type: "LIVE_TRAIL"; trail: Trail }

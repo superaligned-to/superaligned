@@ -9,7 +9,7 @@ import { Switch } from "../../controls/switch.tsx";
 import { TextField } from "../../controls/text-field.tsx";
 import { Toolbar } from "../../controls/toolbar.tsx";
 import type { Galaxy, GraphPayload, RawEdge, RawNode, Target } from "../../graph/index.ts";
-import { journalId, RecallInputSchema } from "./api.ts";
+import { recallLogId, RecallInputSchema } from "./api.ts";
 import { liveMachine } from "./live-machine.ts";
 import { manualMachine } from "./manual-machine.ts";
 import type { ExplorerServices } from "./root.tsx";
@@ -60,7 +60,7 @@ export function ExplorerPage({
     input: {
       namespace: payload.namespace,
       sessionKey: services.sessionKey,
-      readJournal: services.queries.readJournal,
+      readRecallLog: services.queries.readRecallLog,
       play: async (entry, signal) => {
         const trail = trailOfEntry(entry, colors.live, performance.now());
 
@@ -347,7 +347,7 @@ export function ExplorerPage({
               <Button
                 size="sm"
                 variant="ghost"
-                aria-label={`Live recall details: ${liveError ? "journal unavailable" : liveStatus}`}
+                aria-label={`Live recall details: ${liveError ? "recallLog unavailable" : liveStatus}`}
                 aria-expanded={showLive}
                 aria-controls="live-recall-details"
                 title={liveError || liveStatus}
@@ -364,7 +364,7 @@ export function ExplorerPage({
           </Toolbar>
           {liveError && (
             <span className="ui-visually-hidden" role="alert">
-              Live journal: {liveError}. Retrying automatically.
+              Live recallLog: {liveError}. Retrying automatically.
             </span>
           )}
           {showLive && (
@@ -375,7 +375,7 @@ export function ExplorerPage({
                   Close
                 </Button>
               </div>
-              {liveError && <p className="error-text">Live journal: {liveError}. Retrying automatically.</p>}
+              {liveError && <p className="error-text">Live recallLog: {liveError}. Retrying automatically.</p>}
               {latest && (
                 <div className="live-latest">
                   <p className="live-attribution">
@@ -402,7 +402,7 @@ export function ExplorerPage({
                   <h2>Recent recalls</h2>
                   <ul>
                     {history.map((entry) => (
-                      <li key={journalId(entry)}>
+                      <li key={recallLogId(entry)}>
                         <button
                           type="button"
                           onClick={() => {
@@ -501,7 +501,7 @@ export function ExplorerPage({
                 </p>
               )}
               <pre className="recall-context">
-                {liveDetail.context || "This journal entry did not include context text."}
+                {liveDetail.context || "This recallLog entry did not include context text."}
               </pre>
             </>
           ) : (

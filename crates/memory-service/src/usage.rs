@@ -43,9 +43,9 @@ static CACHE: Mutex<BTreeMap<String, (f64, UsageReport)>> = Mutex::new(BTreeMap:
 const BUCKETS: [(&str, &str); 11] = [
     ("memories", "*/memories/<day>/"),
     ("vectors", "*/vectors.jsonl"),
-    ("ingest queue", "*/ingest-journal.jsonl"),
+    ("ingest queue", "*/ingest-queue.jsonl"),
     ("source turns", "*/source-turns.jsonl"),
-    ("recall journal", "*/recall-journal.jsonl"),
+    ("recall log", "*/recall-log.jsonl"),
     ("aliases", "*/aliases.jsonl"),
     ("temporary", "*.tmp"),
     ("costs", "state/costs/"),
@@ -78,12 +78,12 @@ fn bucket_of(rel: &str) -> &'static str {
         "memories"
     } else if rel.ends_with("/vectors.jsonl") {
         "vectors"
-    } else if rel.ends_with("/ingest-journal.jsonl") {
+    } else if rel.ends_with("/ingest-queue.jsonl") {
         "ingest queue"
     } else if rel.ends_with("/source-turns.jsonl") {
         "source turns"
-    } else if rel.ends_with("/recall-journal.jsonl") {
-        "recall journal"
+    } else if rel.ends_with("/recall-log.jsonl") {
+        "recall log"
     } else if rel.ends_with("/aliases.jsonl") {
         "aliases"
     } else if rel.ends_with(".tmp") {

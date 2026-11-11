@@ -603,7 +603,7 @@ pub async fn state_lists_by_prefix<S: StateStore>(s: &S) {
 
 pub async fn state_reads_a_tail_window<S: StateStore>(s: &S) {
     assert!(s.has_read_tail());
-    let key = "team/ingest-journal.jsonl";
+    let key = "team/ingest-queue.jsonl";
     for i in 1..=5 {
         ok(s.append(key, &format!("l{i}\n")).await, "append");
     }

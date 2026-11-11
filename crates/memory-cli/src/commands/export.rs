@@ -2,9 +2,9 @@ use memory_core::js_json::JsonValue;
 use memory_core::temporal::{is_indexable, iso_instant, parse_instant};
 use memory_service::config::Config;
 use memory_service::correction_ledger::read_corrections;
-use memory_service::ingest_queue::read_journal;
+use memory_service::ingest_queue::read_queue;
 use memory_service::recall_feedback::read_recall_feedback;
-use memory_service::recall_journal::read_recall_journal;
+use memory_service::recall_log::read_recall_log;
 use memory_store::port::StorageLike;
 use std::path::Path;
 
@@ -89,7 +89,7 @@ async fn read_stream<S: StorageLike>(
             })
             .collect(),
         "ingest-queue" => {
-            let mut entries = read_journal(dir, ns, usize::MAX).await.map_err(e)?;
+            let mut entries = read_queue(dir, ns, usize::MAX).await.map_err(e)?;
             entries.reverse();
             entries
                 .into_iter()
@@ -98,7 +98,7 @@ async fn read_stream<S: StorageLike>(
                 .collect()
         }
         "recalls" => {
-            let mut entries = read_recall_journal(dir, ns).await.map_err(e)?;
+            let mut entries = read_recall_log(dir, ns).await.map_err(e)?;
             entries.reverse();
             entries
                 .into_iter()

@@ -283,14 +283,14 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
             .await,
         );
         assert_eq!(observed, json!({"extracted": 0}));
-        let beta = memory_service::ingest_queue::read_journal(dir.path(), "beta", usize::MAX)
+        let beta = memory_service::ingest_queue::read_queue(dir.path(), "beta", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(
             beta.iter()
                 .any(|entry| entry.stage == "observed" && entry.text.as_deref() == Some(marker))
         );
-        let alpha = memory_service::ingest_queue::read_journal(dir.path(), "alpha", usize::MAX)
+        let alpha = memory_service::ingest_queue::read_queue(dir.path(), "alpha", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(
@@ -310,7 +310,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
             )
             .await;
         }
-        let queued = memory_service::ingest_queue::read_journal(dir.path(), "beta", usize::MAX)
+        let queued = memory_service::ingest_queue::read_queue(dir.path(), "beta", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"))
             .len();

@@ -4,9 +4,9 @@ use memory_core::js_json::JsonValue;
 use memory_service::admin::eff::Eff;
 use memory_service::config::Config;
 use memory_service::correction_ledger::{CorrectionRetention, sweep_corrections};
-use memory_service::ingest_queue::sweep_journals;
+use memory_service::ingest_queue::sweep_queues;
 use memory_service::recall_feedback::{RecallFeedbackRetention, sweep_recall_feedback};
-use memory_service::recall_journal::{RecallSweepPolicy, sweep_recall_journals};
+use memory_service::recall_log::{RecallSweepPolicy, sweep_recall_logs};
 use memory_service::settings::{StoreEntries, read_store_async};
 use memory_store::backup::{BackupSink, SharedSink};
 
@@ -27,16 +27,16 @@ pub async fn sweep_all(
 ) {
     let e = Eff(entries);
     let dir = Path::new(e.str("data_dir").unwrap_or_default());
-    let retention = e.num("journal_retention_days");
-    let max_age = e.num("journal_max_age_days");
+    let retention = e.num("queue_retention_days");
+    let max_age = e.num("queue_max_age_days");
     let recall = e
-        .get("recall_journal_retention_days")
+        .get("recall_log_retention_days")
         .and_then(JsonValue::as_f64);
     let audit = e
         .get("audit_retention_days")
         .and_then(JsonValue::as_f64)
         .map(|d| d.max(0.0) as u32);
-    let _ = sweep_journals(
+    let _ = sweep_queues(
         dir,
         &namespaces,
         retention.max(0.0) as u32,
@@ -46,11 +46,11 @@ pub async fn sweep_all(
         sink,
     )
     .await;
-    let _ = sweep_recall_journals(
+    let _ = sweep_recall_logs(
         dir,
         &RecallSweepPolicy {
-            journal_retention_days: retention,
-            recall_journal_retention_days: recall,
+            queue_retention_days: retention,
+            recall_log_retention_days: recall,
             namespaces,
         },
         at,
@@ -59,7 +59,7 @@ pub async fn sweep_all(
     let _ = sweep_recall_feedback(
         dir,
         RecallFeedbackRetention {
-            recall_journal_retention_days: recall,
+            recall_log_retention_days: recall,
         },
         at,
     )
@@ -67,8 +67,8 @@ pub async fn sweep_all(
     let _ = sweep_corrections(
         dir,
         CorrectionRetention {
-            journal_retention_days: retention,
-            journal_max_age_days: max_age,
+            queue_retention_days: retention,
+            queue_max_age_days: max_age,
         },
         at,
     )
@@ -96,7 +96,7 @@ pub async fn pass<E: Edition>(cfg: &Config, edition: &E, scheduled: bool) {
         }
         Err(e) => {
             log::warn(
-                "journal sweep skipped: the backup sink is unusable",
+                "queue sweep skipped: the backup sink is unusable",
                 &[("error", JsonValue::String(e))],
             );
             None

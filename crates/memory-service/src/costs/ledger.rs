@@ -1,5 +1,5 @@
 //! The cost ledger's durable half: the tracking stamp, the two-line attempt
-//! journal (`begin` then `finish`), and the reader.
+//! queue (`begin` then `finish`), and the reader.
 //!
 //! Ported from `apps/server/src/costs/ledger.ts`. One JSONL file
 //! per UTC day under `<data_dir>/state/costs/`; `beginAttempt` refuses to make

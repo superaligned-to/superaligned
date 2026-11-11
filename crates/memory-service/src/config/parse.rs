@@ -112,8 +112,8 @@ pub struct Config {
     pub semantic_dedup_threshold: f64,
     pub correction_confidence_floor: f64,
     pub never_store_patterns_path: Option<String>,
-    pub journal_retention_days: u32,
-    pub journal_max_age_days: u32,
+    pub queue_retention_days: u32,
+    pub queue_max_age_days: u32,
     pub observability_interval_minutes: u32,
     pub backup_driver: BackupDriver,
     pub backup_dir: Option<String>,
@@ -121,7 +121,7 @@ pub struct Config {
     pub backup_keep_daily: u32,
     pub backup_keep_weekly: u32,
     pub backup_pg_dump: bool,
-    pub backup_journal_archive_days: u32,
+    pub backup_queue_archive_days: u32,
 }
 
 fn field<'a>(object: &'a [(String, JsonValue)], key: &str) -> &'a JsonValue {
@@ -258,8 +258,8 @@ impl Config {
             semantic_dedup_threshold: ratio_of(object, "semantic_dedup_threshold"),
             correction_confidence_floor: ratio_of(object, "correction_confidence_floor"),
             never_store_patterns_path: optional_string_of(object, "never_store_patterns_path"),
-            journal_retention_days: number_of(object, "journal_retention_days"),
-            journal_max_age_days: number_of(object, "journal_max_age_days"),
+            queue_retention_days: number_of(object, "queue_retention_days"),
+            queue_max_age_days: number_of(object, "queue_max_age_days"),
             observability_interval_minutes: number_of(object, "observability_interval_minutes"),
             backup_driver: BackupDriver::parse(enum_of("backup_driver"))
                 .unwrap_or(BackupDriver::None),
@@ -268,7 +268,7 @@ impl Config {
             backup_keep_daily: number_of(object, "backup_keep_daily"),
             backup_keep_weekly: number_of(object, "backup_keep_weekly"),
             backup_pg_dump: bool_of(object, "backup_pg_dump"),
-            backup_journal_archive_days: number_of(object, "backup_journal_archive_days"),
+            backup_queue_archive_days: number_of(object, "backup_queue_archive_days"),
         }
     }
 }
@@ -381,14 +381,14 @@ fn is_ipv6_private(host: &str) -> bool {
 
 #[must_use]
 pub fn config_invariant(
-    journal_max_age_days: u32,
-    journal_retention_days: u32,
+    queue_max_age_days: u32,
+    queue_retention_days: u32,
     default_namespace: &str,
     namespaces: &[NamespacePolicy],
 ) -> Option<String> {
-    if journal_max_age_days <= journal_retention_days {
+    if queue_max_age_days <= queue_retention_days {
         return Some(format!(
-            "journal_max_age_days ({journal_max_age_days}) must exceed journal_retention_days ({journal_retention_days})"
+            "queue_max_age_days ({queue_max_age_days}) must exceed queue_retention_days ({queue_retention_days})"
         ));
     }
     let mut declared: HashSet<&str> = HashSet::with_capacity(namespaces.len() + 1);
@@ -428,8 +428,8 @@ impl Config {
     #[must_use]
     pub fn invariant(&self) -> Option<String> {
         config_invariant(
-            self.journal_max_age_days,
-            self.journal_retention_days,
+            self.queue_max_age_days,
+            self.queue_retention_days,
             &self.default_namespace,
             &self.namespaces,
         )
@@ -554,6 +554,27 @@ pub const LEGACY_KEYS: [&str; 25] = [
     "log_level",
 ];
 
+pub const RENAMED_KEYS: [(&str, &str); 4] = [
+    ("journal_retention_days", "queue_retention_days"),
+    ("journal_max_age_days", "queue_max_age_days"),
+    ("recall_journal_retention_days", "recall_log_retention_days"),
+    ("backup_journal_archive_days", "backup_queue_archive_days"),
+];
+
+/// Moves a value written under a key's earlier name to its current name, so
+/// an install that stored the earlier name keeps its setting.
+pub fn rename_legacy_keys(object: &mut Vec<(String, JsonValue)>) {
+    for (old, new) in RENAMED_KEYS {
+        let Some(at) = object.iter().position(|(k, _)| k == old) else {
+            continue;
+        };
+        let (_, value) = object.remove(at);
+        if !object.iter().any(|(k, _)| k == new) {
+            object.push((new.to_owned(), value));
+        }
+    }
+}
+
 fn has_key(object: &[(String, JsonValue)], key: &str) -> bool {
     object.iter().any(|(name, _)| name == key)
 }
@@ -572,6 +593,7 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
     };
     let mut merged = input.clone();
     merged.retain(|(key, _)| !LEGACY_KEYS.contains(&key.as_str()));
+    rename_legacy_keys(&mut merged);
     if !has_key(&merged, "data_dir") {
         set_key(
             &mut merged,
@@ -852,12 +874,12 @@ impl Config {
             self.never_store_patterns_path.as_deref(),
         );
         put(
-            "journal_retention_days",
-            JsonValue::Number(f64::from(self.journal_retention_days)),
+            "queue_retention_days",
+            JsonValue::Number(f64::from(self.queue_retention_days)),
         );
         put(
-            "journal_max_age_days",
-            JsonValue::Number(f64::from(self.journal_max_age_days)),
+            "queue_max_age_days",
+            JsonValue::Number(f64::from(self.queue_max_age_days)),
         );
         put(
             "observability_interval_minutes",
@@ -882,8 +904,8 @@ impl Config {
         );
         put("backup_pg_dump", JsonValue::Bool(self.backup_pg_dump));
         put(
-            "backup_journal_archive_days",
-            JsonValue::Number(f64::from(self.backup_journal_archive_days)),
+            "backup_queue_archive_days",
+            JsonValue::Number(f64::from(self.backup_queue_archive_days)),
         );
         JsonValue::Object(object)
     }
@@ -1113,8 +1135,8 @@ mod tests {
                 "invalid config - database_url: must use postgres protocol",
             ),
             (
-                r#"{"journal_max_age_days":2}"#,
-                "journal_max_age_days (2) must exceed journal_retention_days (14)",
+                r#"{"queue_max_age_days":2}"#,
+                "queue_max_age_days (2) must exceed queue_retention_days (14)",
             ),
             (
                 r#"{"namespaces":[{"name":"a"},{"name":"a"}]}"#,
@@ -1186,11 +1208,21 @@ mod tests {
     }
 
     #[test]
+    fn the_earlier_names_of_renamed_keys_still_load() {
+        let cfg = parse(
+            r#"{"journal_max_age_days":30,"journal_retention_days":20,"backup_journal_archive_days":9}"#,
+        )
+        .unwrap_or_else(|e| panic!("{}", e.text()));
+        assert_eq!((cfg.queue_max_age_days, cfg.queue_retention_days), (30, 20));
+        assert_eq!(cfg.backup_queue_archive_days, 9);
+    }
+
+    #[test]
     fn an_invariant_that_only_shows_up_on_a_later_edit_is_reported() {
-        assert!(parse(r#"{"journal_max_age_days":30,"journal_retention_days":20}"#).is_ok());
+        assert!(parse(r#"{"queue_max_age_days":30,"queue_retention_days":20}"#).is_ok());
         assert_eq!(
-            error_of(r#"{"journal_max_age_days":7,"journal_retention_days":7}"#),
-            "journal_max_age_days (7) must exceed journal_retention_days (7)"
+            error_of(r#"{"queue_max_age_days":7,"queue_retention_days":7}"#),
+            "queue_max_age_days (7) must exceed queue_retention_days (7)"
         );
     }
 

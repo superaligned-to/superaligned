@@ -59,21 +59,21 @@ function Recall({ entry, open, onToggle }: { entry: RecallEntry; open: boolean; 
 export function Recalls({ namespace }: { namespace: string }): ReactElement {
   const request = useRequest();
 
-  const journal = useInfiniteQuery(recallOptions(request, namespace));
+  const recallLog = useInfiniteQuery(recallOptions(request, namespace));
 
   const [open, setOpen] = useState<string | null>(null);
 
-  const entries = journal.data?.pages.flatMap((p) => p.items) ?? [];
+  const entries = recallLog.data?.pages.flatMap((p) => p.items) ?? [];
 
-  if (journal.error) {
+  if (recallLog.error) {
     return (
       <div className="ui-state ui-state--error" role="alert">
-        <p>{apiErrorMessage(journal.error)}</p>
+        <p>{apiErrorMessage(recallLog.error)}</p>
       </div>
     );
   }
 
-  if (journal.isPending) {
+  if (recallLog.isPending) {
     return (
       <div className="ui-state" role="status">
         <span className="ui-state__pulse" aria-hidden="true" />
@@ -93,14 +93,14 @@ export function Recalls({ namespace }: { namespace: string }): ReactElement {
           );
         })}
       </ul>
-      {journal.hasNextPage ? (
+      {recallLog.hasNextPage ? (
         <Button
           size="sm"
           variant="ghost"
-          disabled={journal.isFetchingNextPage}
-          onClick={() => void journal.fetchNextPage()}
+          disabled={recallLog.isFetchingNextPage}
+          onClick={() => void recallLog.fetchNextPage()}
         >
-          {journal.isFetchingNextPage ? "Loading…" : "Older recalls"}
+          {recallLog.isFetchingNextPage ? "Loading…" : "Older recalls"}
         </Button>
       ) : null}
     </>

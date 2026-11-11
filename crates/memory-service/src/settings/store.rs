@@ -61,7 +61,7 @@ pub fn store_defaults() -> StoreEntries {
     put("judge_enabled", JsonValue::Bool(true));
     put("corrections_enabled", JsonValue::Bool(true));
     put("never_store_patterns", JsonValue::Array(Vec::new()));
-    put("recall_journal_retention_days", JsonValue::Number(7.0));
+    put("recall_log_retention_days", JsonValue::Number(7.0));
     put("agent_silence_hours", JsonValue::Number(24.0));
     put("audit_retention_days", JsonValue::Number(90.0));
     put("agent_overrides", JsonValue::Object(Vec::new()));
@@ -124,6 +124,7 @@ pub fn upgraded_store(raw: &JsonValue) -> JsonValue {
         .filter(|(key, _)| !crate::config::LEGACY_KEYS.contains(&key.as_str()))
         .cloned()
         .collect();
+    crate::config::rename_legacy_keys(&mut personal);
     for (key, value) in &mut personal {
         match (key.as_str(), value) {
             ("namespaces", JsonValue::Array(namespaces)) => {
@@ -415,8 +416,8 @@ fn invariant_of(effective: &StoreEntries) -> Option<String> {
             _ => Vec::new(),
         };
     crate::config::config_invariant(
-        number("journal_max_age_days"),
-        number("journal_retention_days"),
+        number("queue_max_age_days"),
+        number("queue_retention_days"),
         &default_namespace,
         &namespaces,
     )
@@ -742,10 +743,10 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
         "A fact at or above {} similarity to an existing memory is treated as a duplicate and not written again.",
         render_number(effective_get(effective, "semantic_dedup_threshold"))
     );
-    let journal = format!(
+    let queue = format!(
         "The ingest queue keeps refused text for {} and its entries for {}.",
-        plural(number("journal_retention_days"), "day"),
-        plural(number("journal_max_age_days"), "day")
+        plural(number("queue_retention_days"), "day"),
+        plural(number("queue_max_age_days"), "day")
     );
     let corrections = if flag("corrections_enabled") {
         "Detected corrections are applied to the memories they name, and the ledger records each application."
@@ -760,7 +761,7 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
         judge,
         screening,
         dedup,
-        journal,
+        queue,
         corrections,
     ]
 }
@@ -1187,7 +1188,7 @@ mod tests {
         for raw in [
             r#"{"listen_port":9}"#,
             r#"{"nope":1}"#,
-            r#"{"journal_max_age_days":1}"#,
+            r#"{"queue_max_age_days":1}"#,
             r#"{"storage_driver":"postgres"}"#,
         ] {
             let result = write_store(&config, &patch(raw), "actor", "at").await;

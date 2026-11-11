@@ -16,11 +16,15 @@ const LEGACY_SETTINGS: &str = "state/settings.json";
 /// target's own unless asked not to.
 pub const ENDPOINT_KEYS: [&str; 1] = ["llm_base_url"];
 
-const NAMESPACE_FILES: [&str; 8] = [
+const NAMESPACE_FILES: [&str; 12] = [
     "ingest-journal.jsonl",
     "ingest-journal-dropped.json",
     "recall-journal.jsonl",
     "recall-journal-dropped.json",
+    "ingest-queue.jsonl",
+    "ingest-queue-dropped.json",
+    "recall-log.jsonl",
+    "recall-log-dropped.json",
     "aliases.jsonl",
     "documents.json",
     "vectors.jsonl",
@@ -175,7 +179,7 @@ mod tests {
     fn only_store_content_is_allowed() {
         let ns = namespace_dirs(["team"]);
         for k in [
-            "team/ingest-journal.jsonl",
+            "team/ingest-queue.jsonl",
             "team/memories/a/b.md",
             "team/vectors.jsonl",
             "state/settings.toml",

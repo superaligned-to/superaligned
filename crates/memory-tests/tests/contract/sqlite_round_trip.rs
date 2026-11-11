@@ -101,7 +101,7 @@ async fn everything_lives_in_one_file_and_a_second_connection_sees_it() {
     ok(s.write_memory(write("mem-1")).await, "write");
     ok(
         state(dir.path())
-            .append("team/recall-journal.jsonl", "{}\n")
+            .append("team/recall-log.jsonl", "{}\n")
             .await,
         "append",
     );
@@ -115,7 +115,7 @@ async fn everything_lives_in_one_file_and_a_second_connection_sees_it() {
     assert_eq!(names, [DEFAULT_FILE]);
     let other = state(dir.path());
     assert_eq!(
-        ok(other.read("team/recall-journal.jsonl").await, "read"),
+        ok(other.read("team/recall-log.jsonl").await, "read"),
         Some("{}\n".to_owned())
     );
     let file = ok(

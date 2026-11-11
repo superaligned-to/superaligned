@@ -1,6 +1,6 @@
 //! One line per recall, beside the ingest queue: what was asked, under which
 //! parameters, what came back and how long it took (ported from
-//! `apps/server/src/recall-journal.ts`).
+//! `apps/server/src/recall-log.ts`).
 //!
 //! Prompt and returned context pass the same screening and expiration rules as
 //! retained ingest text; only an admin reads their content back.
@@ -46,10 +46,10 @@ pub struct RecordedWalk {
     pub from: Option<String>,
 }
 
-/// One journal line.
+/// One queue line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RecallJournalEntry {
+pub struct RecallLogEntry {
     pub at: String,
     /// Orders entries that share an instant; with `at`, the pagination cursor.
     pub seq: u64,
@@ -101,7 +101,7 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// `recallEntry`: the next process sequence number, screening the text.
 #[must_use]
-pub fn recall_entry(input: &RecallInput) -> RecallJournalEntry {
+pub fn recall_entry(input: &RecallInput) -> RecallLogEntry {
     let seq = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let prompt_hash = compute_hash(&input.prompt);
     let (prompt, prompt_hash) = if screen_content(&input.prompt, &input.never_store).store {
@@ -117,7 +117,7 @@ pub fn recall_entry(input: &RecallInput) -> RecallJournalEntry {
         Some(_) => None,
         None => None,
     };
-    RecallJournalEntry {
+    RecallLogEntry {
         at: input.at.clone(),
         seq,
         token_id: input.token_id.clone(),
@@ -151,8 +151,8 @@ pub fn scores_json(ranked: &[(String, f64)]) -> JsonValue {
 
 /// `withoutPrompt`: the line minus prompt and context.
 #[must_use]
-pub fn without_prompt(entry: &RecallJournalEntry) -> RecallJournalEntry {
-    RecallJournalEntry {
+pub fn without_prompt(entry: &RecallLogEntry) -> RecallLogEntry {
+    RecallLogEntry {
         prompt: None,
         context: None,
         ..entry.clone()
@@ -160,23 +160,23 @@ pub fn without_prompt(entry: &RecallJournalEntry) -> RecallJournalEntry {
 }
 
 #[must_use]
-pub fn recall_journal_path_for(data_dir: &Path, namespace: &str) -> PathBuf {
+pub fn recall_log_path_for(data_dir: &Path, namespace: &str) -> PathBuf {
     data_dir
         .join(encode_namespace(namespace))
-        .join("recall-journal.jsonl")
+        .join("recall-log.jsonl")
 }
 
 #[must_use]
 pub fn recall_dropped_path_for(data_dir: &Path, namespace: &str) -> PathBuf {
     data_dir
         .join(encode_namespace(namespace))
-        .join("recall-journal-dropped.json")
+        .join("recall-log-dropped.json")
 }
 
 /// `appendRecallEntry`: never throws — losing the record of a recall must not
 /// lose the recall.
-pub async fn append_recall_entry(data_dir: &Path, entry: &RecallJournalEntry) {
-    let target = recall_journal_path_for(data_dir, &entry.namespace);
+pub async fn append_recall_entry(data_dir: &Path, entry: &RecallLogEntry) {
+    let target = recall_log_path_for(data_dir, &entry.namespace);
     let line = match serde_json::to_string(entry) {
         Ok(line) => line,
         Err(_) => return,
@@ -187,23 +187,23 @@ pub async fn append_recall_entry(data_dir: &Path, entry: &RecallJournalEntry) {
     {
         let _ = record_dropped(
             &recall_dropped_path_for(data_dir, &entry.namespace),
-            "recall journal",
+            "recall log",
             &entry.namespace,
         )
         .await;
     }
 }
 
-/// `readRecallJournal`: newest first, by instant then sequence.
-pub async fn read_recall_journal(
+/// `readRecallLog`: newest first, by instant then sequence.
+pub async fn read_recall_log(
     data_dir: &Path,
     namespace: &str,
-) -> Result<Vec<RecallJournalEntry>, StoreError> {
-    let raw = read_state(&recall_journal_path_for(data_dir, namespace)).await?;
+) -> Result<Vec<RecallLogEntry>, StoreError> {
+    let raw = read_state(&recall_log_path_for(data_dir, namespace)).await?;
     let Some(raw) = raw else {
         return Ok(Vec::new());
     };
-    let mut entries: Vec<RecallJournalEntry> = raw
+    let mut entries: Vec<RecallLogEntry> = raw
         .split('\n')
         .filter_map(|line| {
             let trimmed = line.trim();
@@ -218,26 +218,26 @@ pub async fn read_recall_journal(
     Ok(entries)
 }
 
-pub async fn read_recall_journal_tail(
+pub async fn read_recall_log_tail(
     data_dir: &Path,
     namespace: &str,
-    enough: impl Fn(&[RecallJournalEntry]) -> bool,
-) -> Result<Vec<RecallJournalEntry>, StoreError> {
-    let target = recall_journal_path_for(data_dir, namespace);
+    enough: impl Fn(&[RecallLogEntry]) -> bool,
+) -> Result<Vec<RecallLogEntry>, StoreError> {
+    let target = recall_log_path_for(data_dir, namespace);
     let mut entries = match memory_store::ledger::read_jsonl_tail(&target, enough).await? {
         Some(rows) => rows,
-        None => return read_recall_journal(data_dir, namespace).await,
+        None => return read_recall_log(data_dir, namespace).await,
     };
     entries.sort_by(newer);
     Ok(entries)
 }
 
-pub async fn read_recall_journal_since(
+pub async fn read_recall_log_since(
     data_dir: &Path,
     namespace: &str,
     since_ms: f64,
-) -> Result<Vec<RecallJournalEntry>, StoreError> {
-    read_recall_journal_tail(data_dir, namespace, |rows| {
+) -> Result<Vec<RecallLogEntry>, StoreError> {
+    read_recall_log_tail(data_dir, namespace, |rows| {
         rows.iter()
             .any(|e| crate::parse_instant(&e.at).is_some_and(|at| at < since_ms - 86_400_000.0))
     })
@@ -246,7 +246,7 @@ pub async fn read_recall_journal_since(
 
 /// `newer`: descending by instant, then sequence.
 #[must_use]
-pub fn newer(left: &RecallJournalEntry, right: &RecallJournalEntry) -> std::cmp::Ordering {
+pub fn newer(left: &RecallLogEntry, right: &RecallLogEntry) -> std::cmp::Ordering {
     if left.at != right.at {
         // Newest first: a later instant sorts before.
         return right.at.cmp(&left.at);
@@ -264,7 +264,7 @@ pub struct RecallMatch {
 }
 
 #[must_use]
-pub fn matches_recall_entry(entry: &RecallJournalEntry, filter: &RecallMatch) -> bool {
+pub fn matches_recall_entry(entry: &RecallLogEntry, filter: &RecallMatch) -> bool {
     if filter
         .session
         .as_deref()
@@ -312,22 +312,22 @@ pub fn decode_cursor(raw: &str) -> Option<Cursor> {
     serde_json::from_str(&json).ok()
 }
 
-/// One page of the journal.
+/// One page of the queue.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecallPage {
-    pub entries: Vec<RecallJournalEntry>,
+    pub entries: Vec<RecallLogEntry>,
     /// Names the last entry returned; `None` when nothing older remains.
     pub cursor: Option<String>,
 }
 
-/// `pageRecallJournal`: the cursor names an entry, not an offset.
+/// `pageRecallLog`: the cursor names an entry, not an offset.
 #[must_use]
-pub fn page_recall_journal(
-    entries: &[RecallJournalEntry],
+pub fn page_recall_log(
+    entries: &[RecallLogEntry],
     cursor: Option<&Cursor>,
     limit: usize,
 ) -> RecallPage {
-    let from: Vec<&RecallJournalEntry> = match cursor {
+    let from: Vec<&RecallLogEntry> = match cursor {
         None => entries.iter().collect(),
         Some(cursor) => entries
             .iter()
@@ -340,7 +340,7 @@ pub fn page_recall_journal(
             })
             .collect(),
     };
-    let page: Vec<RecallJournalEntry> = from
+    let page: Vec<RecallLogEntry> = from
         .iter()
         .take(limit)
         .map(|entry| (*entry).clone())
@@ -379,7 +379,7 @@ pub fn sweep_body(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) -> (Strin
         if trimmed.is_empty() {
             continue;
         }
-        let Ok(entry) = serde_json::from_str::<RecallJournalEntry>(trimmed) else {
+        let Ok(entry) = serde_json::from_str::<RecallLogEntry>(trimmed) else {
             removed += 1;
             continue;
         };
@@ -403,7 +403,7 @@ pub fn sweep_body(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) -> (Strin
     }
     let mut over = kept
         .len()
-        .saturating_sub(crate::ingest_queue::JOURNAL_MAX_ROWS);
+        .saturating_sub(crate::ingest_queue::QUEUE_MAX_ROWS);
     kept.retain(|(_, old)| {
         if over == 0 || !*old {
             return true;
@@ -427,7 +427,7 @@ async fn rewrite_namespace(
     text_cutoff_ms: f64,
     drop_cutoff_ms: f64,
 ) -> Option<RecallSweepOutcome> {
-    let target = recall_journal_path_for(data_dir, namespace);
+    let target = recall_log_path_for(data_dir, namespace);
     let namespace_owned = namespace.to_owned();
     one_per_file(&target, || async {
         let Ok(before) = memory_store::registry::read_state_file(&target).await else {
@@ -461,22 +461,22 @@ async fn rewrite_namespace(
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecallSweepPolicy {
     /// Prompt text expires with the ingest queue's retained text.
-    pub journal_retention_days: f64,
+    pub queue_retention_days: f64,
     /// Whole entries expire sooner; absent skips the sweep.
-    pub recall_journal_retention_days: Option<f64>,
+    pub recall_log_retention_days: Option<f64>,
     pub namespaces: Vec<String>,
 }
 
-/// `sweepRecallJournals`.
-pub async fn sweep_recall_journals(
+/// `sweepRecallLogs`.
+pub async fn sweep_recall_logs(
     data_dir: &Path,
     policy: &RecallSweepPolicy,
     now_ms: f64,
 ) -> Vec<RecallSweepOutcome> {
-    let Some(entry_days) = policy.recall_journal_retention_days else {
+    let Some(entry_days) = policy.recall_log_retention_days else {
         return Vec::new();
     };
-    let text_cutoff_ms = now_ms - policy.journal_retention_days * DAY_MS;
+    let text_cutoff_ms = now_ms - policy.queue_retention_days * DAY_MS;
     let drop_cutoff_ms = now_ms - entry_days * DAY_MS;
     let mut swept = Vec::new();
     for namespace in &policy.namespaces {
@@ -512,8 +512,8 @@ mod tests {
         }
     }
 
-    fn entry(seq: u64, at: &str) -> RecallJournalEntry {
-        RecallJournalEntry {
+    fn entry(seq: u64, at: &str) -> RecallLogEntry {
+        RecallLogEntry {
             at: at.to_owned(),
             seq,
             token_id: "google:abc".to_owned(),
@@ -572,10 +572,10 @@ mod tests {
             sorted.iter().map(|entry| entry.seq).collect::<Vec<u64>>(),
             vec![2, 1, 3]
         );
-        let page = page_recall_journal(&sorted, None, 2);
+        let page = page_recall_log(&sorted, None, 2);
         assert_eq!(page.entries.len(), 2);
         let cursor = page.cursor.clone().unwrap_or_else(|| panic!("a cursor"));
-        let next = page_recall_journal(&sorted, decode_cursor(&cursor).as_ref(), 2);
+        let next = page_recall_log(&sorted, decode_cursor(&cursor).as_ref(), 2);
         assert_eq!(next.entries.len(), 1);
         assert_eq!(next.entries[0].seq, 3);
         assert!(next.cursor.is_none());

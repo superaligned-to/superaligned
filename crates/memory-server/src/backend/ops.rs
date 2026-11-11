@@ -1,7 +1,7 @@
 use memory_core::js_json::JsonValue;
 use memory_service::activity::{ActivityRequest, UnlinkedInput};
 use memory_service::service::{
-    ConfirmRequest, Diagnosis, IngestQueueIn, PurgeRequest, RecallJournalIn, StartImport,
+    ConfirmRequest, Diagnosis, IngestQueueIn, PurgeRequest, RecallLogIn, StartImport,
 };
 use memory_store::port::StorageLike;
 
@@ -114,7 +114,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 .map_err(|f| fail_of(&f))
         }
         "GET /v1/recalls" => {
-            let req = RecallJournalIn {
+            let req = RecallLogIn {
                 token_id: None,
                 since: qstr(url, "since"),
                 until: qstr(url, "until"),
@@ -122,7 +122,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 limit: q_num(c, "limit"),
             };
             let summary = c.url.get("view") == Some("summary");
-            svc.recall_journal(p, &req)
+            svc.recall_log(p, &req)
                 .await
                 .map(|v| Out::Json(if summary { slim_recalls(v) } else { v }))
                 .map_err(|f| fail_of(&f))

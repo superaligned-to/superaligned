@@ -4,15 +4,15 @@
 //!
 //! Ported from `apps/server/src/persistence/pending.ts`. The
 //! module is deliberately dependency-inverted: the buffer entry type, the
-//! never-store screen and the diagnostic journal all belong to other crates,
+//! never-store screen and the diagnostic queue all belong to other crates,
 //! so `with_pending_turns` is generic over the entry, takes the screen as a
-//! closure, and hands queued journal items back to the caller's flush as
-//! opaque values (`queue_pending_journal` / downcast at the flush site). That
+//! closure, and hands queued queue items back to the caller's flush as
+//! opaque values (`queue_pending_entries` / downcast at the flush site). That
 //! keeps the store crate free of a dependency on the service crate while the
 //! observable behavior — durable batch, restore on failure, flush even when
 //! the work throws — matches Node exactly.
 //!
-//! The task-local journal queue is the `AsyncLocalStorage` analog. A spawned
+//! The task-local pending set is the `AsyncLocalStorage` analog. A spawned
 //! task does not inherit it (Node's context would): a queue call from spawned
 //! work answers `false`, and the caller writes that item directly.
 
@@ -32,16 +32,16 @@ use crate::registry::{read_state, remove_state_file, with_state_lock, write_stat
 pub type PendingError = Box<dyn std::error::Error + Send + Sync>;
 
 tokio::task_local! {
-    /// Journal items queued by the work running inside one pending
+    /// Queue items queued by the work running inside one pending
     /// transaction; flushed after it settles.
-    static PENDING_JOURNAL: RefCell<Vec<Box<dyn Any + Send>>>;
+    static PENDING_QUEUE: RefCell<Vec<Box<dyn Any + Send>>>;
 }
 
-/// Queues one diagnostic journal item into the active pending transaction.
+/// Queues one diagnostic queue item into the active pending transaction.
 /// Returns `false` outside any pending transaction, in which case the caller
-/// writes the item directly (see the Node `queueObservationJournal`).
-pub fn queue_pending_journal<J: Any + Send + 'static>(item: J) -> bool {
-    PENDING_JOURNAL
+/// writes the item directly (see the Node `queueObservationQueue`).
+pub fn queue_pending_entries<J: Any + Send + 'static>(item: J) -> bool {
+    PENDING_QUEUE
         .try_with(|queue| {
             queue.borrow_mut().push(Box::new(item));
             true
@@ -61,7 +61,7 @@ pub trait PendingBuffer {
 /// Runs `work` inside the pending transaction for `key`: restores the durable
 /// batch first, writes back the screened snapshot on success, removes the file
 /// when nothing survives, and restores the previous batch when `work` fails.
-/// Queued journal items are flushed in every case.
+/// Queued queue items are flushed in every case.
 pub async fn with_pending_turns<E, B, T, W, WErr, S, F, Fut>(
     data_dir: &Path,
     key: &str,
@@ -84,10 +84,10 @@ where
         .join("state")
         .join("pending")
         .join(format!("{}.json", sha256_hex(key)));
-    let (result, items) = PENDING_JOURNAL
+    let (result, items) = PENDING_QUEUE
         .scope(RefCell::new(Vec::new()), async {
             let outcome = pending_inner(&target, key, buffer, &mut screen, work).await;
-            let items = PENDING_JOURNAL.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
+            let items = PENDING_QUEUE.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
             (outcome, items)
         })
         .await;
@@ -451,8 +451,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn queued_journal_items_flush_even_when_the_work_fails() {
-        let dir = crate::tests_support::temp_store("memory-pending-journal-");
+    async fn queued_queue_items_flush_even_when_the_work_fails() {
+        let dir = crate::tests_support::temp_store("memory-pending-queue-");
         let key = "default\u{0}session-5";
         let buffer = TestBuffer::new();
         let received: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -463,7 +463,7 @@ mod tests {
             buffer.as_ref(),
             screen,
             async {
-                assert!(queue_pending_journal("observed".to_owned()));
+                assert!(queue_pending_entries("observed".to_owned()));
                 Err(WorkError("work failed".to_owned()))
             },
             move |item| {
@@ -486,7 +486,7 @@ mod tests {
             "a diagnostic event survives a failed transaction"
         );
         assert!(
-            !queue_pending_journal("outside".to_owned()),
+            !queue_pending_entries("outside".to_owned()),
             "outside a pending transaction the caller writes directly"
         );
     }
