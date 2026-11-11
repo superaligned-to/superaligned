@@ -34,7 +34,9 @@ const alpha = (v: string): number => Number(/rgba\([^)]*,\s*([\d.]+)\)/.exec(v)?
 const over = (fg: string, bg: Rgb): Rgb => {
   const a = alpha(fg);
 
-  return rgb(fg).map((c, i) => c * a + (bg[i] ?? 0) * (1 - a)) as Rgb;
+  const [r, g, b] = rgb(fg);
+
+  return [r * a + bg[0] * (1 - a), g * a + bg[1] * (1 - a), b * a + bg[2] * (1 - a)];
 };
 
 const lum = ([r, g, b]: Rgb): number => {

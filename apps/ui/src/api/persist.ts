@@ -8,6 +8,12 @@ const KEEP = new Set(["overview", "count", "health", "health-ok", "diagnostics",
 
 type Snapshot = { at: number; state: DehydratedState };
 
+const isDehydrated = (v: unknown): v is DehydratedState =>
+  typeof v === "object" && v !== null && "queries" in v && Array.isArray(v.queries) && "mutations" in v;
+
+const isSnapshot = (v: unknown): v is Snapshot =>
+  typeof v === "object" && v !== null && "at" in v && typeof v.at === "number" && "state" in v && isDehydrated(v.state);
+
 const read = (store: Storage, now: number): DehydratedState | null => {
   try {
     const raw = store.getItem(KEY);
@@ -16,9 +22,9 @@ const read = (store: Storage, now: number): DehydratedState | null => {
       return null;
     }
 
-    const snap = JSON.parse(raw) as Snapshot;
+    const snap: unknown = JSON.parse(raw);
 
-    return now - snap.at < MAX_AGE_MS ? snap.state : null;
+    return isSnapshot(snap) && now - snap.at < MAX_AGE_MS ? snap.state : null;
   } catch {
     return null;
   }

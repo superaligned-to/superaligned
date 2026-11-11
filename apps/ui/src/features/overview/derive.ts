@@ -1,4 +1,4 @@
-import type { RecallEntry } from "../activity/api.ts";
+import type { RecallEntry } from "../activity/index.ts";
 
 export type Day = { arrived: number; kept: number };
 

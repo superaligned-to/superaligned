@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { RecallEntry } from "../activity/api.ts";
+import type { RecallEntry } from "../activity/index.ts";
 import { keepRate, percent, recallStats, signedPercent, versusAverage } from "./derive.ts";
 
 const recall = (ms: number, used: number, tokens: number): RecallEntry => ({
