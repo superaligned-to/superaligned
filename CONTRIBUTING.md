@@ -37,6 +37,12 @@ suites against those services and embedded PostgreSQL. Run it as a normal user;
 the embedded PostgreSQL tests need outbound HTTPS for the pinned downloads.
 `pnpm format` applies the formatters; `pnpm check:format` never writes.
 
+`apps/desktop` is its own Cargo project with its own `Cargo.lock` and is not
+part of `check:all`. `pnpm check:desktop` runs its fmt, clippy and tests; CI
+should run it as a separate macOS job, not in the Linux gate. The updater
+stays behind the `updater` cargo feature until a signing key and endpoint
+exist. Never commit the key: pass it through `TAURI_SIGNING_PRIVATE_KEY`.
+
 ## Adding a setting
 
 `crates/memory-service/src/config/schema.rs` owns every key. Add one `Field`

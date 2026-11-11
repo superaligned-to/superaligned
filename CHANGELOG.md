@@ -28,6 +28,12 @@ The OSS repository is currently private.
 
 ### Added
 
+- Desktop app (`apps/desktop`): a Tauri 2 shell with a menu-bar status icon, the
+  dashboard in the main window with an offline screen and a Start memory
+  button, a global-shortcut quick recall popup, a hook probe window and a
+  `desktop.toml` config. It is its own Cargo project outside the workspace and
+  outside `check:all`; `pnpm check:desktop` checks it. The updater is wired but
+  disabled until a signing key and endpoint exist.
 - Session-aware prompt recall over ACLP. The endpoint accepts `workspace.changed`
   and reads `{cwd, root, repo, branch, date}` from `input.submitted`
   `structuredContent`; the recall query gains the session's repository and

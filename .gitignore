@@ -12,6 +12,7 @@ __pycache__/
 # Rust: one workspace-level target dir; Cargo.lock is committed on purpose
 # (KTD-3, GEN-EP-001) so it is not ignored here.
 target/
+apps/desktop/src-tauri/gen/
 
 # Never commit a live config, a corpus, or a key.
 .env
