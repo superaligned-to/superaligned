@@ -149,7 +149,7 @@ fn init_settings_file(
 ) -> Result<Option<String>, String> {
     if !harnesses
         .iter()
-        .any(|harness| crate::harness::native::IDS.contains(harness))
+        .any(|harness| crate::harness::aclp::IDS.contains(harness))
     {
         return Ok(None);
     }
@@ -162,10 +162,10 @@ fn init_settings_file(
     if std::path::Path::new(&selected) != std::path::Path::new(&default)
         && let Some(harness) = harnesses
             .iter()
-            .find(|harness| !crate::harness::native::IDS.contains(harness))
+            .find(|harness| !crate::harness::aclp::IDS.contains(harness))
     {
         return Err(format!(
-            "{harness} cannot share a custom native settings profile; install it separately."
+            "{harness} cannot share a custom settings profile; install it separately."
         ));
     }
     Ok(Some(selected))
@@ -174,7 +174,7 @@ fn init_settings_file(
 fn target_settings_file(harness: &str, selected: Option<&str>, home: &str) -> Option<String> {
     selected
         .filter(|selected| {
-            crate::harness::native::IDS.contains(&harness)
+            crate::harness::aclp::IDS.contains(&harness)
                 || std::path::Path::new(selected)
                     != std::path::Path::new(&crate::harness::settings::settings_path(
                         &memory_service::env_compat::Env::default(),
@@ -219,7 +219,7 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
     };
     let base = if harnesses
         .iter()
-        .any(|h| crate::harness::native::IDS.contains(h))
+        .any(|h| crate::harness::aclp::IDS.contains(h))
     {
         match crate::harness::aclp_cli::base(&sys.env) {
             Ok(b) => Some(b),
@@ -297,7 +297,7 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
                     println!("{w}");
                 }
                 if let Some(base) = &base
-                    && crate::harness::native::IDS.contains(&p.harness.as_str())
+                    && crate::harness::aclp::IDS.contains(&p.harness.as_str())
                 {
                     match crate::harness::aclp_cli::connect(&run, base, &p.harness, aclp.as_deref())
                     {
@@ -335,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn native_and_compatible_targets_share_the_selected_login_profile() {
+    fn aclp_and_compatible_targets_share_the_selected_login_profile() {
         let env =
             memory_service::env_compat::env_of([("MEMORY_HARNESS_CONFIG", "/accounts/work.json")]);
         let selected =
@@ -360,29 +360,29 @@ mod tests {
                 plan.targets[0].path,
                 selected
                     .as_deref()
-                    .expect("native selection resolves a profile")
+                    .expect("aclp selection resolves a profile")
             );
         }
     }
 
     #[test]
-    fn custom_native_profile_rejects_incompatible_mixed_targets() {
+    fn custom_profile_rejects_incompatible_mixed_targets() {
         let env =
             memory_service::env_compat::env_of([("MEMORY_HARNESS_CONFIG", "/accounts/work.json")]);
         let error = init_settings_file(&["omp", "openclaw"], "/home/test", &env)
-            .expect_err("incompatible legacy target must reject a custom native profile");
+            .expect_err("incompatible legacy target must reject a custom profile");
         assert!(error.contains("openclaw"));
         assert!(error.contains("separate"));
     }
 
     #[test]
-    fn default_native_mixed_install_keeps_existing_account_and_legacy_paths() {
+    fn default_profile_mixed_install_keeps_existing_account_and_legacy_paths() {
         let selected = init_settings_file(
             &["cursor", "claude-code", "openclaw"],
             "/home/test",
             &memory_service::env_compat::Env::default(),
         )
-        .expect("default native profile remains compatible with legacy targets");
+        .expect("default profile remains compatible with legacy targets");
         assert_eq!(selected.as_deref(), Some("/home/test/.memory/harness.toml"));
         assert_eq!(
             target_settings_file("cursor", selected.as_deref(), "/home/test"),

@@ -112,8 +112,6 @@ pub fn setting_keys() -> Vec<&'static str> {
     keys
 }
 
-// Recall and observe settings do not contain namespace or tier policy.
-
 fn number_bounds_issues(
     path: &mut Vec<String>,
     key: &str,

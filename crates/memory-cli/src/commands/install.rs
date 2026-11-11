@@ -84,22 +84,23 @@ fn install_inner(
             return Err(format!("unknown install option: {flag}"));
         }
     }
-    let native = crate::harness::native::IDS.contains(&harness);
+    let supported = crate::harness::aclp::IDS.contains(&harness);
     let requested_settings = read_flag(rest, "settings-file")?;
-    let selected_native = native
+    let custom_settings = supported
         && (requested_settings.is_some()
             || sys
                 .env
                 .get("MEMORY_HARNESS_CONFIG")
                 .is_some_and(|path| !path.is_empty()));
-    let settings_file = requested_settings
-        .or_else(|| native.then(|| crate::harness::settings::settings_path(&sys.env, &sys.home)));
+    let settings_file = requested_settings.or_else(|| {
+        supported.then(|| crate::harness::settings::settings_path(&sys.env, &sys.home))
+    });
     if let Some(f) = &settings_file
         && !is_absolute(f)
     {
         return Err(format!("--settings-file must be an absolute path: {f}"));
     }
-    let settings_env = if native {
+    let settings_env = if supported {
         let mut env = sys.env.clone();
         env.remove("MEMORY_NAMESPACE");
         env.insert(
@@ -112,7 +113,7 @@ fn install_inner(
     };
     let settings = read_settings(&settings_env, &sys.home);
     let url = match read_flag(rest, "url")?
-        .or_else(|| selected_native.then(|| settings.url.clone()).flatten())
+        .or_else(|| custom_settings.then(|| settings.url.clone()).flatten())
         .or_else(|| cfg.map(default_url))
     {
         Some(u) => u,
@@ -125,18 +126,18 @@ fn install_inner(
     let server = normalize_server_url(&url)?;
     let namespace = match read_flag(rest, "namespace")? {
         Some(n) => n,
-        None if selected_native => settings.namespace,
+        None if custom_settings => settings.namespace,
         None => match cfg {
             Some(c) => c.default_namespace.clone(),
             None => settings.namespace,
         },
     };
-    let aclp = selected_native
+    let aclp = custom_settings
         .then(|| settings.aclp_url.clone())
         .flatten()
         .or_else(|| crate::install_paths::aclp_url(&server, cfg));
     let dry = rest.iter().any(|a| a == "--dry-run");
-    let via_aclp = native;
+    let via_aclp = supported;
     let path = sys.env.get("PATH").map_or("", String::as_str);
     let plan_for_namespace = || {
         plan_for_env(

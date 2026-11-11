@@ -1,6 +1,6 @@
 use memory_service::env_compat::Env;
 
-use crate::harness::native::IDS;
+use crate::harness::aclp::IDS;
 use crate::harness::plan::path_join;
 
 pub struct Install<'a> {

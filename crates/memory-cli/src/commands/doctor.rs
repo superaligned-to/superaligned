@@ -153,7 +153,7 @@ pub async fn check_harness<F: ProbeFetch>(
     let default = settings_path(&deps.env, &deps.home);
     let selected = harness::installed(&install)
         .iter()
-        .all(|h| crate::harness::native::IDS.contains(h));
+        .all(|h| crate::harness::aclp::IDS.contains(h));
     let files = vec![(default, selected)];
     for (configured, selected) in files {
         failed |= check_bridge(deps, &configured, selected, out, err).await;

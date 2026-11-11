@@ -259,7 +259,7 @@ pub fn plan_for_env(
     env: &memory_service::env_compat::Env,
 ) -> Result<InstallPlan, InstallError> {
     validate(opts)?;
-    if super::native::IDS.contains(&opts.harness.as_str()) {
+    if super::aclp::IDS.contains(&opts.harness.as_str()) {
         let mut resolved = opts.clone();
         resolved.settings_file = Some(
             opts.settings_file

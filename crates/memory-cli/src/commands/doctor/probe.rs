@@ -56,7 +56,7 @@ pub struct Report {
     pub err: Vec<String>,
 }
 
-struct Native {
+struct CommandHook {
     id: &'static str,
     cfg: fn(&str, &Env) -> String,
     start: &'static str,
@@ -151,8 +151,8 @@ fn cfg_kiro(home: &str, _: &Env) -> String {
     path_join(&[home, ".kiro", "hooks", "aclp.json"])
 }
 
-const NATIVE: [Native; 6] = [
-    Native {
+const COMMAND_HOOKS: [CommandHook; 6] = [
+    CommandHook {
         id: "claude-code",
         cfg: cfg_claude,
         start: "SessionStart",
@@ -160,7 +160,7 @@ const NATIVE: [Native; 6] = [
         payload: payload_claude,
         shape: Shape::Additional,
     },
-    Native {
+    CommandHook {
         id: "codex",
         cfg: cfg_codex,
         start: "SessionStart",
@@ -168,7 +168,7 @@ const NATIVE: [Native; 6] = [
         payload: payload_claude,
         shape: Shape::Additional,
     },
-    Native {
+    CommandHook {
         id: "cursor",
         cfg: cfg_cursor,
         start: "sessionStart",
@@ -176,7 +176,7 @@ const NATIVE: [Native; 6] = [
         payload: payload_cursor,
         shape: Shape::None,
     },
-    Native {
+    CommandHook {
         id: "gemini-cli",
         cfg: cfg_gemini,
         start: "SessionStart",
@@ -184,7 +184,7 @@ const NATIVE: [Native; 6] = [
         payload: payload_claude,
         shape: Shape::Additional,
     },
-    Native {
+    CommandHook {
         id: "copilot-cli",
         cfg: cfg_copilot,
         start: "sessionStart",
@@ -192,7 +192,7 @@ const NATIVE: [Native; 6] = [
         payload: payload_copilot,
         shape: Shape::Modified,
     },
-    Native {
+    CommandHook {
         id: "kiro-cli",
         cfg: cfg_kiro,
         start: "SessionStart",
@@ -432,7 +432,7 @@ fn fault(s: &Spawned, d: &Delivery) -> Option<String> {
     }
 }
 
-fn native(p: &Probe, n: &Native, registry: &str, rep: &mut Report) {
+fn command_hook(p: &Probe, n: &CommandHook, registry: &str, rep: &mut Report) {
     let id = n.id;
     let path = (n.cfg)(&p.home, &p.env);
     let Some(raw) = (p.read)(&path) else {
@@ -562,7 +562,7 @@ pub fn run(p: &Probe) -> Report {
         }
     };
     let installed = |id: &str| hooks.iter().any(|h| h.harness == id && h.installed);
-    let wanted: Vec<&Native> = NATIVE.iter().filter(|n| installed(n.id)).collect();
+    let wanted: Vec<&CommandHook> = COMMAND_HOOKS.iter().filter(|n| installed(n.id)).collect();
     let plugins: Vec<&Plugin> = PLUGINS.iter().filter(|x| installed(x.id)).collect();
 
     if wanted.is_empty() && plugins.is_empty() {
@@ -608,7 +608,7 @@ pub fn run(p: &Probe) -> Report {
     }
 
     for n in wanted {
-        native(p, n, &registry, &mut rep);
+        command_hook(p, n, &registry, &mut rep);
     }
     for pl in plugins {
         plugin(p, pl, &mut rep);

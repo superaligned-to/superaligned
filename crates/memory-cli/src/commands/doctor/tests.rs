@@ -272,7 +272,7 @@ async fn a_failing_tier_is_reported_and_skips_the_rate() {
 }
 
 #[tokio::test]
-async fn unrelated_native_configuration_is_not_an_installation() {
+async fn an_unrelated_cursor_hook_is_not_reported_as_memory() {
     let mut files = BTreeMap::new();
     files.insert(
         format!("{HOME}/.cursor/hooks.json"),
@@ -284,7 +284,7 @@ async fn unrelated_native_configuration_is_not_an_installation() {
         !result
             .out
             .iter()
-            .any(|line| line.starts_with("native hooks (cursor):")),
+            .any(|line| line.starts_with("aclp hook (cursor):")),
         "{:?}",
         result.out
     );
@@ -878,7 +878,7 @@ async fn no_aclp_hook_anywhere_names_the_fix() {
 
 #[tokio::test]
 async fn every_aclp_harness_is_checked_with_its_own_environment_path() {
-    for harness in crate::harness::native::IDS {
+    for harness in crate::harness::aclp::IDS {
         let mut deps = probe(installed_files(), ok_answer());
         deps.env = Env::from([("XDG_CONFIG_HOME".to_owned(), "/custom/config".to_owned())]);
         set_aclp(
