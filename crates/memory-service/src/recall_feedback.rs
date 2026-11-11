@@ -1,6 +1,5 @@
 //! What an agent said about a recall's outcome, the file side (ported from
-//! `apps/server/src/recall-feedback.ts`; the pure aggregation is
-//! `memory_core::digest::recall_feedback`).
+//! `apps/server/src/recall-feedback.ts`).
 //!
 //! The record is advisory: it never feeds ranking, corrections or forgetting,
 //! and it carries no free text, so the only thing retained is which memory a
