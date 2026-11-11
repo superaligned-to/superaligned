@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use memory_core::js_json::JsonValue;
-use memory_store::registry::{read_state, with_state_lock, write_state_file};
+use memory_core::toml_json;
+use memory_store::registry::{read_state, remove_state_file, with_state_lock, write_state_file};
 
 use crate::agent_settings::migrate_stored_settings;
 use crate::config::Config;
@@ -14,11 +15,19 @@ use crate::signal::default_signal_words;
 use super::schema::{
     AUDIT_TAIL, SECRET_KEYS, SettingsError, StoreEntries, editable_keys, parse_patch,
 };
-pub const SETTINGS_RESOURCE: &str = "settings.json";
+pub const SETTINGS_RESOURCE: &str = "settings.toml";
+pub const LEGACY_SETTINGS_RESOURCE: &str = "settings.json";
 
 #[must_use]
 pub fn settings_path(data_dir: &str) -> PathBuf {
-    Path::new(data_dir).join("state").join("settings.json")
+    Path::new(data_dir).join("state").join(SETTINGS_RESOURCE)
+}
+
+#[must_use]
+pub fn legacy_settings_path(data_dir: &str) -> PathBuf {
+    Path::new(data_dir)
+        .join("state")
+        .join(LEGACY_SETTINGS_RESOURCE)
 }
 
 #[must_use]
@@ -143,27 +152,39 @@ pub fn parse_store(raw: &JsonValue) -> Result<StoreEntries, SettingsError> {
     let stripped = upgraded_store(raw);
     let JsonValue::Object(entries) = &stripped else {
         return Err(SettingsError::message(
-            "settings.json is invalid - <root>: Expected object, received ".to_owned()
+            "settings.toml is invalid - <root>: Expected object, received ".to_owned()
                 + type_name(&stripped),
         ));
     };
     match super::schema::validate_entries(entries) {
         Ok(parsed) => Ok(parsed),
         Err(issues) => Err(SettingsError::message(format!(
-            "settings.json is invalid - {}",
+            "settings.toml is invalid - {}",
             issues.join("; ")
         ))),
     }
 }
 
-pub async fn read_store_async(data_dir: &str) -> Result<StoreEntries, SettingsError> {
+async fn read_raw(data_dir: &str) -> Result<Option<JsonValue>, SettingsError> {
     match read_state(&settings_path(data_dir)).await {
-        Ok(None) => Ok(Vec::new()),
-        Ok(Some(raw)) => {
-            let parsed = JsonValue::from_json_str(&raw).unwrap_or(JsonValue::Null);
-            parse_store(&parsed)
-        }
+        Ok(Some(raw)) => toml_json::parse(&raw)
+            .map(Some)
+            .map_err(|error| SettingsError::message(format!("settings.toml is invalid - {error}"))),
+        Ok(None) => match read_state(&legacy_settings_path(data_dir)).await {
+            Ok(Some(raw)) => Ok(Some(
+                JsonValue::from_json_str(&raw).unwrap_or(JsonValue::Null),
+            )),
+            Ok(None) => Ok(None),
+            Err(error) => Err(SettingsError::message(error.to_string())),
+        },
         Err(error) => Err(SettingsError::message(error.to_string())),
+    }
+}
+
+pub async fn read_store_async(data_dir: &str) -> Result<StoreEntries, SettingsError> {
+    match read_raw(data_dir).await? {
+        None => Ok(Vec::new()),
+        Some(parsed) => parse_store(&parsed),
     }
 }
 
@@ -181,15 +202,25 @@ fn editable_of(effective: &StoreEntries) -> StoreEntries {
 }
 
 fn render_store(store: &StoreEntries) -> String {
-    format!(
-        "{}\n",
-        JsonValue::Object(store.to_vec()).to_json_pretty_string()
-    )
+    let order = editable_keys();
+    let mut sorted = store.to_vec();
+    sorted.sort_by_key(|(key, _)| {
+        order
+            .iter()
+            .position(|known| known == key)
+            .unwrap_or(order.len())
+    });
+    toml_json::to_string(&JsonValue::Object(sorted))
 }
 
 pub async fn seed_store(config: &Config) -> Result<(), SettingsError> {
     let path = settings_path(&config.data_dir);
-    if matches!(read_state(&path).await, Ok(Some(_))) {
+    if matches!(read_state(&path).await, Ok(Some(_)))
+        || matches!(
+            read_state(&legacy_settings_path(&config.data_dir)).await,
+            Ok(Some(_))
+        )
+    {
         return Ok(());
     }
     let seeded = editable_of(&resolve(config, &Vec::new()));
@@ -800,21 +831,43 @@ impl SettingsStore {
 
 async fn migrate_store(config: &Config) -> Result<(), SettingsError> {
     let path = settings_path(&config.data_dir);
+    let legacy = legacy_settings_path(&config.data_dir);
     with_state_lock(&path, || async {
-        let raw = read_state(&path)
-            .await
-            .map_err(|error| SettingsError::message(error.to_string()))?;
-        let Some(next) = raw
-            .and_then(|raw| JsonValue::from_json_str(&raw).ok())
-            .and_then(|parsed| migrate_stored_settings(&parsed))
-        else {
+        let fail =
+            |error: memory_store::port::StoreError| SettingsError::message(error.to_string());
+        let current = read_state(&path).await.map_err(fail)?;
+        if let Some(raw) = current {
+            let Some(next) = toml_json::parse(&raw)
+                .ok()
+                .and_then(|parsed| migrate_stored_settings(&parsed))
+            else {
+                return Ok(());
+            };
+            return write_state_file(&path, &toml_json::to_string(&next))
+                .await
+                .map_err(fail);
+        }
+        let Some(old) = read_state(&legacy).await.map_err(fail)? else {
             return Ok(());
         };
-        write_state_file(&path, &format!("{}\n", next.to_json_pretty_string()))
+        let parsed = JsonValue::from_json_str(&old).unwrap_or(JsonValue::Null);
+        let upgraded = upgraded_store(&parsed);
+        let JsonValue::Object(entries) = &upgraded else {
+            return Ok(());
+        };
+        write_state_file(&path, &render_store(&entries.to_vec()))
             .await
-            .map_err(|error| SettingsError::message(error.to_string()))
+            .map_err(fail)?;
+        write_state_file(&migrated_path(&legacy), &old)
+            .await
+            .map_err(fail)?;
+        remove_state_file(&legacy).await.map_err(fail)
     })
     .await
+}
+
+fn migrated_path(legacy: &Path) -> PathBuf {
+    legacy.with_file_name(format!("{LEGACY_SETTINGS_RESOURCE}.migrated"))
 }
 
 pub async fn open_settings(config: &Config) -> Result<SettingsStore, SettingsError> {
@@ -887,8 +940,8 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"));
         let raw = std::fs::read_to_string(settings_path(&config.data_dir))
             .unwrap_or_else(|error| panic!("{error}"));
-        assert!(raw.ends_with("}\n"), "the file ends with a newline");
-        let parsed = match JsonValue::from_json_str(&raw) {
+        assert!(raw.ends_with('\n'), "the file ends with a newline");
+        let parsed = match toml_json::parse(&raw) {
             Ok(parsed) => parsed,
             Err(error) => panic!("{error}"),
         };
@@ -897,12 +950,28 @@ mod tests {
             None => panic!("not an object"),
         };
         assert!(!keys.is_empty(), "the seeded key set is nonempty");
-        let mut remaining = editable_keys().into_iter();
-        for key in &keys {
-            assert!(
-                remaining.any(|schema_key| schema_key == *key),
-                "{key} is out of schema order"
-            );
+        let entries = parsed.as_object().unwrap_or(&[]);
+        let is_table = |key: &str| {
+            entries
+                .iter()
+                .find(|(k, _)| k == key)
+                .is_some_and(|(_, v)| {
+                    matches!(v, JsonValue::Object(_))
+                        || v.as_array().is_some_and(|a| {
+                            a.first().is_some_and(|f| matches!(f, JsonValue::Object(_)))
+                        })
+                })
+        };
+        let (scalars, tables): (Vec<&str>, Vec<&str>) =
+            keys.iter().copied().partition(|key| !is_table(key));
+        for group in [scalars, tables] {
+            let mut remaining = editable_keys().into_iter();
+            for key in &group {
+                assert!(
+                    remaining.any(|schema_key| schema_key == *key),
+                    "{key} is out of schema order"
+                );
+            }
         }
         assert_eq!(keys[0], "namespaces");
         std::fs::write(settings_path(&config.data_dir), "{}\n")
@@ -967,19 +1036,29 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_pre_aclp_override_loads_migrated_and_is_rewritten_once() {
-        let dir = temp_dir("memory-settings-migrate-");
-        let config = config_at(&dir.path().to_string_lossy());
-        let path = settings_path(&config.data_dir);
-        if let Some(parent) = Path::new(&path).parent() {
+    fn write_file(path: &Path, body: &str) {
+        if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).unwrap_or_else(|error| panic!("{error}"));
         }
-        std::fs::write(
-            &path,
-            r#"{"agent_overrides":{"google:1":{"limit":4,"observeEvents":["user-prompt-recall"]}}}"#,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
+        std::fs::write(path, body).unwrap_or_else(|error| panic!("{error}"));
+    }
+
+    const LEGACY: &str = r#"{
+        "model_fast": "m-fast",
+        "judge_enabled": false,
+        "never_store_patterns": ["secret\\w+"],
+        "namespaces": [{"name": "team"}, {"name": "scratch"}],
+        "signal_words": {"high": ["decid\\w*"], "medium": [], "low": ["remember"]},
+        "agent_overrides": {"google:1": {"limit": 4, "observeEvents": ["user-prompt-recall"]}},
+        "alarm_window_hours": 24
+    }"#;
+
+    #[tokio::test]
+    async fn a_legacy_json_file_is_converted_once_and_kept_as_migrated() {
+        let dir = temp_dir("memory-settings-migrate-");
+        let config = config_at(&dir.path().to_string_lossy());
+        let legacy = legacy_settings_path(&config.data_dir);
+        write_file(&legacy, LEGACY);
         let handle = open_settings(&config)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
@@ -989,16 +1068,88 @@ mod tests {
             effective_get(handle.read(), "agent_overrides").map(JsonValue::to_json_string),
             Some(want.to_owned())
         );
+        assert_eq!(
+            effective_get(handle.read(), "model_fast"),
+            Some(&JsonValue::String("m-fast".to_owned()))
+        );
+        assert_eq!(
+            effective_get(handle.read(), "judge_enabled"),
+            Some(&JsonValue::Bool(false))
+        );
+        assert!(!legacy.exists());
+        let kept = legacy.with_file_name("settings.json.migrated");
+        assert_eq!(std::fs::read_to_string(kept).unwrap_or_default(), LEGACY);
+        let path = settings_path(&config.data_dir);
         let body = std::fs::read_to_string(&path).unwrap_or_default();
-        let stored = JsonValue::from_json_str(&body).unwrap_or(JsonValue::Null);
+        assert!(!body.contains("alarm_window_hours"), "{body}");
+        let stored = toml_json::parse(&body).unwrap_or(JsonValue::Null);
         assert_eq!(
             stored.get("agent_overrides").map(JsonValue::to_json_string),
             Some(want.to_owned())
+        );
+        assert!(
+            stored
+                .get("namespaces")
+                .is_some_and(|n| n.as_array().is_some_and(|a| a.len() == 2))
         );
         open_settings(&config)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), body);
+    }
+
+    #[tokio::test]
+    async fn settings_toml_wins_over_a_leftover_json_file() {
+        let dir = temp_dir("memory-settings-both-");
+        let config = config_at(&dir.path().to_string_lossy());
+        write_file(
+            &legacy_settings_path(&config.data_dir),
+            r#"{"model_fast":"from-json"}"#,
+        );
+        write_file(
+            &settings_path(&config.data_dir),
+            "model_fast = \"from-toml\"\n",
+        );
+        let handle = open_settings(&config)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            effective_get(handle.read(), "model_fast"),
+            Some(&JsonValue::String("from-toml".to_owned()))
+        );
+        assert!(legacy_settings_path(&config.data_dir).exists());
+    }
+
+    #[tokio::test]
+    async fn every_default_and_a_rich_store_survive_the_toml_round_trip() {
+        let rich = JsonValue::from_json_str(LEGACY).unwrap_or(JsonValue::Null);
+        let mut stores = vec![store_defaults()];
+        if let Ok(entries) = parse_store(&rich) {
+            stores.push(entries);
+        }
+        for store in stores {
+            let text = render_store(&store);
+            let back = toml_json::parse(&text).unwrap_or(JsonValue::Null);
+            let reparsed = parse_store(&back).unwrap_or_else(|error| panic!("{error}"));
+            let ordered = |entries: &StoreEntries| {
+                let mut v = entries.clone();
+                v.sort_by(|a, b| a.0.cmp(&b.0));
+                JsonValue::Object(v).to_json_string()
+            };
+            assert_eq!(ordered(&reparsed), ordered(&store), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_broken_settings_toml_names_the_file() {
+        let dir = temp_dir("memory-settings-broken-");
+        let config = config_at(&dir.path().to_string_lossy());
+        write_file(&settings_path(&config.data_dir), "model_fast = [\n");
+        let err = read_store_async(&config.data_dir).await.err();
+        assert!(
+            err.is_some_and(|e| e.to_string().starts_with("settings.toml is invalid")),
+            "broken file must be refused by name"
+        );
     }
 
     #[tokio::test]

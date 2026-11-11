@@ -48,6 +48,10 @@ fn secret(k: &str) -> String {
 
 /// Every secret settings key at the top and nested, a token store, and an
 /// `llmBaseUrl` the restore tests follow.
+fn as_toml(json: &str) -> String {
+    memory_core::toml_json::to_string(&JsonValue::from_json_str(json).unwrap_or(JsonValue::Null))
+}
+
 fn settings_with_secrets() -> String {
     let mut top: Vec<(String, JsonValue)> = SECRET_KEYS
         .iter()
@@ -91,14 +95,18 @@ async fn fixture(data: &Path, secrets: bool) {
     );
     put(data, "team/vectors.jsonl", SIDECAR);
     if secrets {
-        put(data, "state/settings.json", &settings_with_secrets());
+        put(
+            data,
+            "state/settings.toml",
+            &as_toml(&settings_with_secrets()),
+        );
         put(
             data,
             "state/tokens.json",
             &format!("{{\"tokens\":[{{\"secret\":\"{}\"}}]}}", secret("tokens")),
         );
     } else {
-        put(data, "state/settings.json", "{\"model_fast\":\"m-fast\"}");
+        put(data, "state/settings.toml", "model_fast = \"m-fast\"\n");
     }
 }
 
@@ -182,7 +190,7 @@ async fn cli(home: &Path, args: &[&str]) -> (u32, Vec<String>, Vec<String>) {
 fn without_settings(d: &Digest) -> Digest {
     let mut d = d.clone();
     d.state.remove("state/tokens.json");
-    d.state.remove("state/settings.json");
+    d.state.remove("state/settings.toml");
     d
 }
 
@@ -203,8 +211,8 @@ fn every_file(root: &Path) -> Vec<PathBuf> {
 }
 
 fn settings_at(data: &Path) -> JsonValue {
-    JsonValue::from_json_str(
-        &std::fs::read_to_string(data.join("state/settings.json")).unwrap_or_default(),
+    memory_core::toml_json::parse(
+        &std::fs::read_to_string(data.join("state/settings.toml")).unwrap_or_default(),
     )
     .unwrap_or(JsonValue::Null)
 }
@@ -371,6 +379,7 @@ async fn only_allow_listed_files_are_bundled() {
     let denied = [
         "memory.toml",
         "harness.json",
+        "harness.toml",
         "harness-credential.json",
         "codex/auth.json",
         "claude/.credentials.json",
@@ -423,7 +432,7 @@ async fn only_allow_listed_files_are_bundled() {
         .collect();
     let mut want: BTreeSet<&str> = allowed.iter().copied().collect();
     want.extend([
-        "state/settings.json",
+        "state/settings.toml",
         "team/ingest-journal.jsonl",
         "team/aliases.jsonl",
         "team/vectors.jsonl",
