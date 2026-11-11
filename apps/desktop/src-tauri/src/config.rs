@@ -23,7 +23,7 @@ start_daemon = false\n\
 shortcut = \"CmdOrCtrl+Shift+M\"\n\
 \n\
 # Show the Dock icon. By default the app lives in the menu bar only.\n\
-show_dock = false\n\
+show_dock = true\n\
 \n\
 # Seconds between health checks.\n\
 poll_secs = 5\n\
@@ -52,7 +52,7 @@ impl Default for Config {
             namespace: String::new(),
             start_daemon: false,
             shortcut: DEFAULT_SHORTCUT.to_owned(),
-            show_dock: false,
+            show_dock: true,
             poll_secs: 5,
             memory_bin: String::new(),
         }

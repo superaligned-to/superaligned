@@ -21,7 +21,7 @@ Run it from `apps/desktop`. `beforeBuildCommand` builds `apps/ui` and the deskto
 - The dashboard is `apps/ui/dist`, bundled as a resource and served by an embedded loopback HTTP server on a random port. It allows only `GET`/`HEAD` on `/v1/*` plus `POST /v1/recalls`, proxied to the daemon, and rejects foreign `Host` headers.
 - Tray menu: Open dashboard, Quick recall, Start/Restart daemon, Hook probe, Settings, Quit.
 - Quick recall is a frameless popup. The Rust side calls `POST /v1/recalls`; if memory abstains it falls back to a memory search.
-- On macOS the Dock icon is hidden unless `show_dock = true`.
+- On macOS the Dock icon is shown unless `show_dock = false` (a tray-only app).
 
 ## Security
 
@@ -41,7 +41,7 @@ dashboard = ""
 namespace = ""
 start_daemon = false
 shortcut = "CmdOrCtrl+Shift+M"
-show_dock = false
+show_dock = true
 poll_secs = 5
 memory_bin = ""
 ```

@@ -605,6 +605,11 @@ pub fn run() {
 
             build_windows(&handle)?;
 
+            if let Some(w) = main_window(&handle) {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+
             let menu = build_menu(&handle, &Status::down("starting"), &shortcut)?;
             let mut tray = TrayIconBuilder::with_id("memory")
                 .tooltip("memory")
