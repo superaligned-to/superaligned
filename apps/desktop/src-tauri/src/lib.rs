@@ -48,6 +48,12 @@ const GPU_SCRIPT: &str = r#"(() => {
   else check();
 })();"#;
 
+const DESKTOP_SCRIPT: &str = r#"(() => {
+  const mark = () => { document.documentElement.dataset.desktop = ""; };
+  if (document.documentElement) mark();
+  else addEventListener("DOMContentLoaded", mark);
+})();"#;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Gpu {
     supported: bool,
@@ -494,12 +500,19 @@ fn dashboard_dir(app: &AppHandle) -> Option<PathBuf> {
 }
 
 fn build_windows(app: &AppHandle) -> tauri::Result<()> {
-    let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("offline.html".into()))
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("offline.html".into()))
         .title("memory")
         .inner_size(1280.0, 860.0)
         .min_inner_size(720.0, 520.0)
         .initialization_script(GPU_SCRIPT)
-        .build()?;
+        .initialization_script(DESKTOP_SCRIPT);
+
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
+
+    let main = builder.build()?;
 
     let hide_on_close = |w: WebviewWindow| {
         let handle = w.clone();

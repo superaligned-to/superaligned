@@ -3,18 +3,31 @@ import { RouterProvider } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { Component, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { persistCache, restoreCache } from "./api/persist.ts";
 import { applyTheme, resolveTheme } from "./design/theme.ts";
 import { createAppRouter } from "./router.ts";
+import { bindDesktop } from "./shell/desktop.ts";
 import "@fontsource-variable/geist";
 import "./design/tokens.css";
 import "./controls/styles.css";
 import "./charts/charts.css";
+import "./shell/side.css";
 import "./shell/layout.css";
 import "./index.css";
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: 600_000 } } });
 
 applyTheme(resolveTheme());
+bindDesktop(window, document.documentElement);
+document.documentElement.dataset.boot = "";
+setTimeout(() => delete document.documentElement.dataset.boot, 900);
+
+try {
+  restoreCache(queryClient, localStorage);
+  persistCache(queryClient, localStorage);
+} catch {
+  queryClient.clear();
+}
 
 const router = createAppRouter();
 

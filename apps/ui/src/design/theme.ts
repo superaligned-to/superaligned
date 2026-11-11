@@ -12,8 +12,14 @@ const stored = (): Theme | null => {
   }
 };
 
+const forced = (): Theme | null => {
+  const v = new URLSearchParams(window.location.search).get("theme");
+
+  return v === "dark" || v === "light" ? v : null;
+};
+
 export const resolveTheme = (): Theme =>
-  stored() ?? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  forced() ?? stored() ?? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
 
 export const currentTheme = (): Theme => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
 

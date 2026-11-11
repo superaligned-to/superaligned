@@ -4,18 +4,41 @@ import type { ReactElement, ReactNode } from "react";
 import { useState } from "react";
 import { useRequest } from "../api/context.tsx";
 import { Select } from "../controls/select.tsx";
+import { Icon, type IconName, Logo } from "../design/icons.tsx";
 import { applyTheme, currentTheme, saveTheme, type Theme } from "../design/theme.ts";
 import { overviewQueries } from "../features/overview/index.ts";
 import { useNamespaces } from "./namespaces.ts";
 import { withNamespace } from "./search.ts";
 
-const SECTIONS = [
-  { to: "/", label: "Overview" },
-  { to: "/memories", label: "Memories" },
-  { to: "/activity", label: "Activity" },
-  { to: "/ingestion", label: "Ingestion" },
-  { to: "/graph", label: "Graph" },
-] as const;
+const SECTIONS: readonly {
+  to: "/" | "/memories" | "/activity" | "/ingestion" | "/graph";
+  label: string;
+  icon: IconName;
+}[] = [
+  { to: "/", label: "Overview", icon: "overview" },
+  { to: "/memories", label: "Memories", icon: "memories" },
+  { to: "/activity", label: "Activity", icon: "activity" },
+  { to: "/ingestion", label: "Ingestion", icon: "ingestion" },
+  { to: "/graph", label: "Graph", icon: "graph" },
+];
+
+const COLLAPSE_KEY = "memory-ui-sidebar";
+
+const readCollapsed = (): boolean => {
+  try {
+    return localStorage.getItem(COLLAPSE_KEY) === "collapsed";
+  } catch {
+    return false;
+  }
+};
+
+const saveCollapsed = (v: boolean): void => {
+  try {
+    localStorage.setItem(COLLAPSE_KEY, v ? "collapsed" : "open");
+  } catch {
+    return;
+  }
+};
 
 function NamespacePicker(): ReactElement | null {
   const names = useNamespaces();
@@ -29,7 +52,7 @@ function NamespacePicker(): ReactElement | null {
   }
 
   if (names.length === 1) {
-    return <span className="shell__namespace mono">{names[0]}</span>;
+    return <span className="side__ns mono">{names[0]}</span>;
   }
 
   return (
@@ -53,9 +76,9 @@ function Status(): ReactElement {
   const label = { down: "Offline", ok: "Healthy", warn: "Degraded", idle: "Checking" }[state];
 
   return (
-    <span className="shell__status" role="status">
+    <span className="side__status" role="status">
       <span className={`shell__dot shell__dot--${state}`} aria-hidden="true" />
-      {label}
+      <span className="side__label">{label}</span>
     </span>
   );
 }
@@ -68,7 +91,7 @@ function ThemeToggle(): ReactElement {
   return (
     <button
       type="button"
-      className="shell__icon"
+      className="side__btn"
       aria-label={`Switch to ${next} mode`}
       title={`Switch to ${next} mode`}
       onClick={() => {
@@ -77,45 +100,68 @@ function ThemeToggle(): ReactElement {
         setTheme(next);
       }}
     >
-      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-        <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        <path d={theme === "dark" ? "M8 2.5a5.5 5.5 0 0 1 0 11z" : "M8 2.5a5.5 5.5 0 0 0 0 11z"} fill="currentColor" />
-      </svg>
+      <Icon name={theme === "dark" ? "sun" : "moon"} />
     </button>
   );
 }
 
 export function Shell({ children }: { children: ReactNode }): ReactElement {
+  const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
+
   return (
-    <div className="shell">
-      <header className="shell__bar" data-drag-region>
-        <Link to="/" search={withNamespace} className="shell__brand" aria-label="memory, overview">
-          <span className="shell__mark" aria-hidden="true" />
-          <span className="shell__word">memory</span>
-        </Link>
-        <nav className="shell__nav" aria-label="Sections">
-          <ul className="shell__links">
+    <div className="shell" data-collapsed={collapsed}>
+      <aside className="side" aria-label="Primary">
+        <div className="side__top" data-tauri-drag-region>
+          <Link to="/" search={withNamespace} className="side__brand" aria-label="memory, overview">
+            <span className="side__mark">
+              <Logo />
+            </span>
+            <span className="side__word side__label">memory</span>
+          </Link>
+        </div>
+        <div className="side__ns-row">
+          <NamespacePicker />
+        </div>
+        <nav className="side__nav" aria-label="Sections">
+          <ul className="side__links">
             {SECTIONS.map((s) => (
               <li key={s.to}>
                 <Link
                   to={s.to}
                   search={withNamespace}
-                  className="shell__link"
-                  activeProps={{ className: "shell__link shell__link--active", "aria-current": "page" }}
+                  className="side__link"
+                  title={s.label}
+                  activeProps={{ className: "side__link side__link--active", "aria-current": "page" }}
                   activeOptions={{ exact: s.to === "/", includeSearch: false }}
                 >
-                  {s.label}
+                  <Icon name={s.icon} />
+                  <span className="side__label">{s.label}</span>
                 </Link>
               </li>
             ))}
           </ul>
         </nav>
-        <div className="shell__tools">
-          <NamespacePicker />
+        <div className="side__foot">
           <Status />
-          <ThemeToggle />
+          <div className="side__tools">
+            <ThemeToggle />
+            <button
+              type="button"
+              className="side__btn"
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-pressed={collapsed}
+              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              onClick={() => {
+                saveCollapsed(!collapsed);
+                setCollapsed(!collapsed);
+              }}
+            >
+              <Icon name="sidebar" />
+            </button>
+          </div>
         </div>
-      </header>
+      </aside>
+      <div className="shell__drag" data-tauri-drag-region aria-hidden="true" />
       <main className="shell__main">{children}</main>
     </div>
   );

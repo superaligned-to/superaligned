@@ -27,8 +27,12 @@ export function QueryState<T>({ query, slow, children }: QueryStateProps<T>): Re
 
   if (query.data === undefined) {
     return (
-      <div className="ui-state" role="status">
-        <span className="ui-state__pulse" aria-hidden="true" />
+      <div className="ui-state ui-state--loading" role="status" aria-busy="true">
+        <div className="ui-skeleton" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </div>
         <p>{slow ? "Reading the journals. On a large store this can take a few minutes." : "Loading…"}</p>
       </div>
     );

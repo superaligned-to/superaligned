@@ -87,8 +87,17 @@
   --ui-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --ui-dur-fast: 120ms;
   --ui-header-h: 52px;
+  --ui-hairline: 1px;
+  --ui-inset-top: 0px;
+  --ui-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ui-dur-base: 200ms;
+  --ui-dur-slow: 280ms;
 
   color-scheme: dark;
+}
+
+:root[data-desktop] {
+  --ui-inset-top: 40px;
 }
 
 :root[data-theme="light"] {
@@ -103,7 +112,7 @@
   --ui-fg: #14171f;
   --ui-fg-2: #333a47;
   --ui-fg-3: #566070;
-  --ui-fg-4: #6f7a8a;
+  --ui-fg-4: #5f6a7a;
   --ui-inverse: #14171f;
   --ui-inverse-hover: #333a47;
   --ui-on-inverse: #f6f4ef;
