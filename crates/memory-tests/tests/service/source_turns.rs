@@ -1,8 +1,8 @@
 use memory_core::js_json::JsonValue;
-use memory_store::port::StorageLike;
 use memory_service::buffer::Role;
 use memory_service::service::Clock;
 use memory_service::service::{ObserveRequest, RecallIn};
+use memory_store::port::StorageLike;
 use memory_tests::recall_bench::{Bench, open_bench};
 use memory_tests::temp_dir;
 
