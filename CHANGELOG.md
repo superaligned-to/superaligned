@@ -34,6 +34,22 @@ The OSS repository is currently private.
 
 ### Added
 
+- A front door for any sender. `POST /v1/ingest` takes one envelope or
+  `{items: [...]}` (source, kind, `externalId`, `at`, session, actor, payload)
+  and answers at once with a result per item: 202 when none was rejected, 207
+  when some were, 422 when all were, 413 over `ingest_max_batch` items or
+  `ingest_max_body_bytes`, and 429 with `Retry-After` when the queue is full.
+  The same namespace, source and `externalId` is accepted once. The kinds are
+  `turn` (joins the session buffer and is extracted with it), `fact` (a worker
+  writes it as a memory), `document` (a worker starts a text import) and
+  `event` (recorded in the ingest log, never extracted).
+  `POST /v1/ingest/stream` takes the same envelopes as NDJSON over one open
+  request and answers a line per item plus `{"credit": n}` after each batch;
+  it tolerates bad lines and ends on EOF, `ingest_stream_idle_secs` of silence
+  or `ingest_stream_max_items` items. `memory ingest` and the MCP tool
+  `ingest` send to them, and `docs/ingest.md` describes the API. There is no
+  source registry: a source is a label on each item.
+
 - The ingest queue: a table in the store (PostgreSQL schema version 6, SQLite
   version 4) that every turn from a harness hook, the MCP `turn_observe` tool
   and the ACLP endpoint goes through before extraction. An item carries its

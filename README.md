@@ -189,6 +189,8 @@ curl -fsS http://127.0.0.1:8787/v1/recalls -H 'Content-Type: application/json' \
   -d '{"prompt":"Which datastore should this project use?","trace":true}'
 ```
 
+Anything else can feed memory through `POST /v1/ingest` (a batch) and `POST /v1/ingest/stream` (NDJSON); see [docs/ingest.md](docs/ingest.md).
+
 Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `?namespace=`. Lists answer `{items, nextCursor, total?}` and take `?limit=&cursor=`. Errors answer `{error: {code, message}}` with a stable `code`; an enterprise-only route answers `404 not_available_on_edition`. `GET /v1/capabilities` lists the routes and MCP tools this server serves; the table is `crates/memory-server/src/routes.rs`.
 
 ## Configuration
@@ -218,6 +220,10 @@ Turns from harness hooks and the ACLP endpoint are queued in the store before ex
 | `ingest_queue_max_attempts`        | `8`     | Attempts before an item is parked as failed                      |
 | `ingest_queue_lease_secs`          | `300`   | Seconds a claim lasts before another worker may take the item    |
 | `ingest_queue_done_retention_days` | `7`     | Days finished items are kept                                     |
+| `ingest_max_batch`                 | `500`   | Items in one `POST /v1/ingest` batch                             |
+| `ingest_max_body_bytes`            | `8388608` | Bytes in the body of `POST /v1/ingest`                         |
+| `ingest_stream_idle_secs`          | `60`    | Seconds without data before `/v1/ingest/stream` closes           |
+| `ingest_stream_max_items`          | `1000000` | Items one stream may carry                                     |
 
 `memory ingest-queue stats` shows the depth, `memory ingest-queue --status failed` lists parked items, and `memory ingest-queue retry` puts them back.
 
