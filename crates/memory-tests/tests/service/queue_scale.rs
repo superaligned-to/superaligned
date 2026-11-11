@@ -37,7 +37,7 @@ fn line(i: u64, at: &str) -> String {
         2 => ("extraction", None, None),
         _ => (
             "persist",
-            Some(if group % 3 == 0 {
+            Some(if group.is_multiple_of(3) {
                 "written"
             } else {
                 "duplicate"
