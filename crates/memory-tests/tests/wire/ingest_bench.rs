@@ -35,7 +35,7 @@ fn item(prefix: &str, n: usize) -> Value {
         "externalId": format!("{prefix}-{n}"),
         "session": format!("s{}", n % 50),
         "payload": {
-            "role": if n % 2 == 0 { "user" } else { "assistant" },
+            "role": if n.is_multiple_of(2) { "user" } else { "assistant" },
             "content": format!("benchmark turn {n} about the deploy window and the release train"),
         }
     })

@@ -14,7 +14,7 @@ use tokio::net::TcpStream;
 
 struct Daemon {
     live: Booted,
-    dir: memory_tests::TempDir,
+    _dir: memory_tests::TempDir,
 }
 
 async fn fresh_database(url: &str) -> String {
@@ -77,7 +77,7 @@ async fn start(extra: Value) -> Daemon {
     )
     .await
     .unwrap_or_else(|e| panic!("{e}"));
-    Daemon { live, dir }
+    Daemon { live, _dir: dir }
 }
 
 struct Res {
