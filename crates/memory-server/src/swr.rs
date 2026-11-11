@@ -68,6 +68,8 @@ impl Swr {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     fn ok(body: &str) -> Reply {
@@ -91,23 +93,23 @@ mod tests {
     #[tokio::test]
     async fn concurrent_fills_run_once_and_errors_are_not_cached() {
         let swr = Arc::new(Swr::default());
-        let n = Arc::new(Mutex::new(0));
+        let n = Arc::new(AtomicUsize::new(0));
         let mut hs = Vec::new();
         for _ in 0..8 {
             let (swr, n) = (swr.clone(), n.clone());
             hs.push(tokio::spawn(async move {
                 swr.get_or("k", Duration::from_secs(5), || async {
                     tokio::time::sleep(Duration::from_millis(20)).await;
-                    *n.lock().unwrap() += 1;
+                    n.fetch_add(1, Ordering::SeqCst);
                     ok("a")
                 })
                 .await
             }));
         }
         for h in hs {
-            assert_eq!(h.await.unwrap().status, 200);
+            assert_eq!(h.await.unwrap_or_else(|e| panic!("{e}")).status, 200);
         }
-        assert_eq!(*n.lock().unwrap(), 1);
+        assert_eq!(n.load(Ordering::SeqCst), 1);
         let bad = swr
             .get_or("e", Duration::from_secs(5), || async { Reply::empty(500) })
             .await;

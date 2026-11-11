@@ -244,7 +244,7 @@ mod tests {
         let src = JsonValue::from_json_str(
             r#"{"namespace":"a","items":[{"at":"t","prompt":"p","context":"c","seeds":[1],"walk":[],"scores":{},"selectedIds":["x"]}],"nextCursor":null}"#,
         )
-        .unwrap();
+        .unwrap_or_else(|err| panic!("{err}"));
         let out = slim_recalls(src).to_json_string();
         assert_eq!(
             out,
