@@ -25,6 +25,16 @@ The OSS repository is currently private.
 
 ### Removed
 
+- Eight redundant MCP tools, folded into their neighbours (26 tools down to
+  18). `memory_get_many` is `memory_get` with `ids`. `memory_count` is
+  `memory_list` with `groupBy`, and `memory_changes` is `memory_list` with
+  `since` or `until` and no `groupBy`. `system_health`, `system_overview` and
+  `ingest_health` are `system_diagnostics` with `section` set to `health`,
+  `overview` or `ingest`, and the tool is no longer admin only: each section
+  keeps its own access check. `recall_probe_status` is `recall_diagnose` with
+  only `jobId`, and `document_import_status` is `document_import` with only
+  `jobId`. The standalone bridge's legacy aliases follow the folded tools
+  (`health` is gone). REST routes are unchanged.
 - The Hermes provider (`apps/hermes`) and `memory install hermes`, with its
   doctor checks, CI workflow and Python test step.
 - Tiers, to be reimplemented in memory-ee: the local gate no longer refuses the

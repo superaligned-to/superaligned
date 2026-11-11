@@ -172,11 +172,8 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         assert!(listed("routes", "GET /v1/ingest-queue"), "{caps}");
         assert!(listed("mcpTools", "ingest_queue"), "{caps}");
         for name in [
-            "system_health",
             "system_diagnostics",
-            "system_overview",
             "settings_get",
-            "ingest_health",
             "ingest_queue",
             "recall_history",
             "activity",
@@ -184,6 +181,10 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         ] {
             let res = tool(port, name, json!({})).await;
             assert!(res.get("error").is_none(), "{name}: {res}");
+        }
+        for section in ["health", "overview", "ingest"] {
+            let res = tool(port, "system_diagnostics", json!({"section": section})).await;
+            assert!(res.get("error").is_none(), "{section}: {res}");
         }
         let undo = tool(port, "correction_undo", json!({"id": "c-missing"})).await;
         assert!(undo["error"]["data"]["code"].is_string(), "{undo}");
@@ -224,6 +225,44 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         )
         .await;
         assert_eq!(status, 404);
+
+        let many = text_of(
+            &tool(
+                port,
+                "memory_get",
+                json!({"namespace": "beta", "ids": [id, "mem-00000000000000000000aaaa"]}),
+            )
+            .await,
+        );
+        assert_eq!(many["items"].as_array().map(Vec::len), Some(1), "{many}");
+        assert_eq!(many["missing"], json!(["mem-00000000000000000000aaaa"]));
+        let both = tool(
+            port,
+            "memory_get",
+            json!({"namespace": "beta", "id": id, "ids": [id]}),
+        )
+        .await;
+        assert!(both["error"].is_object(), "{both}");
+        let counts = text_of(
+            &tool(
+                port,
+                "memory_list",
+                json!({"namespace": "beta", "groupBy": "category"}),
+            )
+            .await,
+        );
+        assert!(counts["total"].as_u64().is_some_and(|n| n >= 1), "{counts}");
+        let changes = tool(
+            port,
+            "memory_list",
+            json!({"namespace": "beta", "since": "2020-01-01T00:00:00.000Z"}),
+        )
+        .await;
+        assert!(changes.get("error").is_none(), "{changes}");
+        let bad = tool(port, "system_diagnostics", json!({"section": "nope"})).await;
+        assert!(bad["error"].is_object(), "{bad}");
+        let gone = tool(port, "system_health", json!({})).await;
+        assert!(gone["error"].is_object(), "{gone}");
 
         let marker = "The beta project capture belongs only to beta.";
         let observed = text_of(

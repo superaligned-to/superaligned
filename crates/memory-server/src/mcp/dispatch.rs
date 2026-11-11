@@ -385,6 +385,9 @@ async fn run_tool<B: McpBackend>(
 ) -> McpResult {
     match name {
         "recall_diagnose" => {
+            if let Some(job) = a.s("jobId") {
+                return backend.probe_status(principal, Some(&job)).await;
+            }
             let combinations = a.raw("combinations").and_then(JsonValue::as_array);
             backend
                 .diagnose_recall(
@@ -398,12 +401,10 @@ async fn run_tool<B: McpBackend>(
                 )
                 .await
         }
-        "recall_probe_status" => {
-            backend
-                .probe_status(principal, a.s("jobId").as_deref())
-                .await
-        }
         "document_import" => {
+            if let Some(job) = a.s("jobId") {
+                return backend.import_status(principal, Some(&job)).await;
+            }
             backend
                 .start_import(
                     principal,
@@ -414,11 +415,6 @@ async fn run_tool<B: McpBackend>(
                         max_chunks: a.n("maxChunks"),
                     },
                 )
-                .await
-        }
-        "document_import_status" => {
-            backend
-                .import_status(principal, a.s("jobId").as_deref())
                 .await
         }
         "turn_observe" => {
@@ -514,6 +510,21 @@ async fn run_tool<B: McpBackend>(
                 )
                 .await
         }
+        "memory_list" if a.raw("groupBy").is_some() => count(backend, principal, a).await,
+        "memory_list" if a.raw("since").is_some() || a.raw("until").is_some() => {
+            backend
+                .changes(
+                    principal,
+                    &ChangesReq {
+                        namespace: a.s("namespace"),
+                        since: a.s("since"),
+                        until: a.s("until"),
+                        cursor: a.s("cursor"),
+                        limit: a.n("limit"),
+                    },
+                )
+                .await
+        }
         "memory_list" => {
             let limit = a
                 .n("limit")
@@ -543,54 +554,65 @@ async fn run_tool<B: McpBackend>(
             consume_list_budget(principal.token_id, rows, now_ms())?;
             Ok(listing)
         }
-        "memory_get" => backend.get(principal, a.raw("id")).await,
-        "memory_get_many" => get_many(backend, principal, a.raw("ids")).await,
+        "memory_get" => match (a.raw("id"), a.raw("ids")) {
+            (Some(_), Some(_)) => Err(McpError::bad_request("pass id or ids, not both")),
+            (_, Some(ids)) => get_many(backend, principal, Some(ids)).await,
+            (id, None) => backend.get(principal, id).await,
+        },
         "memory_forget" => {
             backend.forget(principal, a.raw("id")).await?;
             Ok(obj(vec![("forgotten", JsonValue::Bool(true))]))
         }
         "namespace_list" => namespace_list(backend, principal, a).await,
-        "memory_count" => {
-            let group_by = a.s("groupBy").unwrap_or_default();
-            if !COUNT_GROUPINGS.contains(&group_by.as_str()) {
-                return Err(McpError::bad_request(format!(
-                    "groupBy must be one of {}",
-                    COUNT_GROUPINGS.join(", ")
-                )));
+        "system_diagnostics" => {
+            let name = match a.s("section").as_deref() {
+                None | Some("diagnostics") => "system_diagnostics",
+                Some("health") => "system_health",
+                Some("overview") => "system_overview",
+                Some("ingest") => "ingest_health",
+                Some(_) => {
+                    return Err(McpError::bad_request(
+                        "section must be one of diagnostics, health, overview, ingest",
+                    ));
+                }
+            };
+            match ROUTE_TOOLS.iter().find(|t| t.name == name) {
+                Some(tool) => run_route(backend, principal, tool, a).await,
+                None => Err(McpError::bad_request(format!("unknown tool: {name}"))),
             }
-            backend
-                .count_memories(
-                    principal,
-                    &CountReq {
-                        group_by,
-                        namespace: a.s("namespace"),
-                        category: a.s("category"),
-                        entity_ref: a.s("entityRef"),
-                        since: a.s("since"),
-                        until: a.s("until"),
-                    },
-                )
-                .await
-        }
-        "memory_changes" => {
-            backend
-                .changes(
-                    principal,
-                    &ChangesReq {
-                        namespace: a.s("namespace"),
-                        since: a.s("since"),
-                        until: a.s("until"),
-                        cursor: a.s("cursor"),
-                        limit: a.n("limit"),
-                    },
-                )
-                .await
         }
         _ => match ROUTE_TOOLS.iter().find(|t| t.name == name) {
             Some(tool) => run_route(backend, principal, tool, a).await,
             None => Err(McpError::bad_request(format!("unknown tool: {name}"))),
         },
     }
+}
+
+async fn count<B: McpBackend>(
+    backend: &B,
+    principal: &AccessContext<'_>,
+    a: &Args<'_>,
+) -> McpResult {
+    let group_by = a.s("groupBy").unwrap_or_default();
+    if !COUNT_GROUPINGS.contains(&group_by.as_str()) {
+        return Err(McpError::bad_request(format!(
+            "groupBy must be one of {}",
+            COUNT_GROUPINGS.join(", ")
+        )));
+    }
+    backend
+        .count_memories(
+            principal,
+            &CountReq {
+                group_by,
+                namespace: a.s("namespace"),
+                category: a.s("category"),
+                entity_ref: a.s("entityRef"),
+                since: a.s("since"),
+                until: a.s("until"),
+            },
+        )
+        .await
 }
 
 async fn namespace_list<B: McpBackend>(

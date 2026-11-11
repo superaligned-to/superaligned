@@ -45,15 +45,14 @@
   },
   {
     "name": "recall_diagnose",
-    "description": "Explain why a recall returned what it did: which ceiling bound the result and how the candidate scores were distributed. Mode 'sweep' compares parameter sets against one prompt; mode 'probe' scores them across the configured prompt set and returns a jobId to poll with recall_probe_status. Both require the generic admin capability. Returns measurements, and identifiers only for what the winning parameters selected. Use it to debug a recall; retrieve with recall_run, and use memory_search for an explicit lookup.",
+    "description": "Explain why a recall returned what it did: which ceiling bound the result and how the candidate scores were distributed. Mode 'sweep' compares parameter sets against one prompt; mode 'probe' scores them across the configured prompt set and returns a jobId; call recall_diagnose again with only that jobId to poll its progress. Both require the generic admin capability. Returns measurements, and identifiers only for what the winning parameters selected. Use it to debug a recall; retrieve with recall_run, and use memory_search for an explicit lookup.",
     "inputSchema": {
       "type": "object",
-      "required": ["prompt"],
       "additionalProperties": false,
       "properties": {
         "prompt": {
           "type": "string",
-          "description": "the prompt to diagnose"
+          "description": "the prompt to diagnose; omit when polling with jobId"
         },
         "mode": {
           "type": "string",
@@ -69,31 +68,19 @@
           "items": {
             "type": "object"
           }
-        }
-      }
-    }
-  },
-  {
-    "name": "recall_probe_status",
-    "description": "Progress of a probe run started by recall_diagnose in probe mode.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["jobId"],
-      "additionalProperties": false,
-      "properties": {
+        },
         "jobId": {
           "type": "string",
-          "description": "returned by recall_diagnose in probe mode"
+          "description": "poll a probe run started in probe mode, instead of diagnosing a prompt"
         }
       }
     }
   },
   {
     "name": "document_import",
-    "description": "Import a document as memories. Chunking and extraction are server-side. Re-importing the same slug retires claims the new version no longer makes. Returns a jobId; poll document_import_status.",
+    "description": "Import a document as memories. Chunking and extraction are server-side. Re-importing the same slug retires claims the new version no longer makes. Returns a jobId; call document_import again with only that jobId to poll its progress.",
     "inputSchema": {
       "type": "object",
-      "required": ["slug", "text"],
       "additionalProperties": false,
       "properties": {
         "namespace": {
@@ -115,21 +102,10 @@
         "maxChunks": {
           "type": "number",
           "description": "refuse a document that splits into more"
-        }
-      }
-    }
-  },
-  {
-    "name": "document_import_status",
-    "description": "Progress of an import started by document_import.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["jobId"],
-      "additionalProperties": false,
-      "properties": {
+        },
         "jobId": {
           "type": "string",
-          "description": "returned by document_import"
+          "description": "poll an import started earlier, instead of starting one"
         }
       }
     }
@@ -326,7 +302,7 @@
   },
   {
     "name": "memory_list",
-    "description": "Enumerate memories in the caller's read context without a query, newest first: ids and titles from the caller's readable namespaces only. Use it to take stock of what is stored; use memory_search for ranked matches to a query, and memory_count for totals per field. The page is capped and a per-context window budget bounds how many rows may be enumerated.",
+    "description": "Enumerate memories in the caller's read context without a query, newest first: ids and titles from the caller's readable namespaces only. Use it to take stock of what is stored; use memory_search for ranked matches to a query. The page is capped and a per-context window budget bounds how many rows may be enumerated. Two other views share this tool: groupBy counts memories grouped by category, entityRef, source, tag, subject, threadId, UTC day or ISO week (total counts matches; groups come back largest first, capped at 100), and since or until without groupBy lists what changed over a window, newest first: new, superseded (with cause), retracted, removed by a later document revision, removed, contradicted, and correction events (defaults to the last 7 days; correction hints require the generic admin capability, so other callers see counts and ids).",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -337,26 +313,46 @@
         },
         "search": {
           "type": "string",
-          "description": "optional substring filter over id, content, category and agent"
+          "description": "optional substring filter over id, content, category and agent; listing only"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 50
+          "description": "page size; listing caps at 50 and change pages at 200"
         },
         "cursor": {
           "type": "string",
           "description": "nextCursor from the previous page"
+        },
+        "groupBy": {
+          "type": "string",
+          "enum": ["category", "entityRef", "source", "tag", "subject", "threadId", "day", "week"],
+          "description": "count memories per group instead of listing them"
+        },
+        "category": {
+          "type": "string",
+          "description": "with groupBy, narrow to one category before grouping"
+        },
+        "entityRef": {
+          "type": "string",
+          "description": "with groupBy, narrow to one entityRef before grouping"
+        },
+        "since": {
+          "type": "string",
+          "description": "ISO instant; with groupBy, memories observed at or after it; without it, the change window start, default 7 days before until"
+        },
+        "until": {
+          "type": "string",
+          "description": "ISO instant; with groupBy, memories observed at or before it; without it, the change window end, default now"
         }
       }
     }
   },
   {
     "name": "memory_get",
-    "description": "Fetch one memory by id.",
+    "description": "Fetch one memory by id, or up to 50 with ids. Pass exactly one of id and ids. With ids, any that are missing or outside the caller's scope are listed separately under missing.",
     "inputSchema": {
       "type": "object",
-      "required": ["id"],
       "additionalProperties": false,
       "properties": {
         "namespace": {
@@ -366,21 +362,6 @@
         "id": {
           "type": "string",
           "description": "memory id"
-        }
-      }
-    }
-  },
-  {
-    "name": "memory_get_many",
-    "description": "Fetch several memories by id in one call. Ids that are missing or outside the caller's scope are listed separately.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["ids"],
-      "additionalProperties": false,
-      "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional configured project namespace"
         },
         "ids": {
           "type": "array",
@@ -414,34 +395,24 @@
     }
   },
   {
-    "name": "system_health",
-    "description": "Liveness, plus the recent problems and provider settings for an admin caller.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {}
-    }
-  },
-  {
     "name": "system_diagnostics",
-    "description": "The data directory, the configured models and the namespace count.",
-    "adminOnly": true,
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {}
-    }
-  },
-  {
-    "name": "system_overview",
-    "description": "The corpus, ingest and recall overview for the namespace.",
+    "description": "System state by section. diagnostics (the default, admin only): the data directory, the configured models and the namespace count. health: liveness, plus the recent problems and provider settings for an admin caller. overview: the corpus, ingest and recall overview for the namespace. ingest: the ingest funnel for one namespace over windowHours (observations in, buffer verdicts, extractions, facts produced and written, rejections by reason, last-write timestamp, yield percentage, alarm counters), which says whether memory is being formed.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "section": {
+          "type": "string",
+          "enum": ["diagnostics", "health", "overview", "ingest"]
+        },
         "namespace": {
           "type": "string",
-          "description": "optional configured project namespace"
+          "description": "optional; must be allowed by the access context; overview and ingest"
+        },
+        "windowHours": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "ingest only: how far back to summarise; defaults to the configured alarm window"
         }
       }
     }
@@ -457,27 +428,8 @@
     }
   },
   {
-    "name": "ingest_health",
-    "description": "Ingest funnel summary for one namespace: observations in, buffer verdicts, extractions, facts produced, facts written, rejections by reason, last-write timestamp, yield percentage, and alarm counters. This is not the system_health tool, which reports only liveness and a namespace count and says nothing about whether memory is being formed.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional; must be allowed by the access context"
-        },
-        "windowHours": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "how far back to summarise; defaults to the configured alarm window"
-        }
-      }
-    }
-  },
-  {
     "name": "ingest_queue",
-    "description": "Page through the ingest queue, newest first. Without since it reads a bounded window at the end of the queue. It carries what the pipeline deliberately did not memorise — text refused by the judge, text under the importance floor, and turns dropped at the buffer gate — beside the verdict trail for everything else. Retained text is access-controlled: callers may read entries allowed by their access context, while the generic admin capability can read every entry. Text reads are budgeted and audited; a refused text read returns the entry redacted. See ingest_health for the aggregate the slices explain.",
+    "description": "Page through the ingest queue, newest first. Without since it reads a bounded window at the end of the queue. It carries what the pipeline deliberately did not memorise — text refused by the judge, text under the importance floor, and turns dropped at the buffer gate — beside the verdict trail for everything else. Retained text is access-controlled: callers may read entries allowed by their access context, while the generic admin capability can read every entry. Text reads are budgeted and audited; a refused text read returns the entry redacted. See system_diagnostics with section ingest for the aggregate the slices explain.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -529,73 +481,6 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 100
-        },
-        "cursor": {
-          "type": "string",
-          "description": "nextCursor from the previous page"
-        }
-      }
-    }
-  },
-  {
-    "name": "memory_count",
-    "description": "Count memories grouped by category, entityRef, source, tag, subject, threadId, UTC day or ISO week over the caller's read scope. total counts matching memories; groups come back largest first, capped at 100.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["groupBy"],
-      "additionalProperties": false,
-      "properties": {
-        "groupBy": {
-          "type": "string",
-          "enum": ["category", "entityRef", "source", "tag", "subject", "threadId", "day", "week"]
-        },
-        "namespace": {
-          "type": "string",
-          "description": "optional; must be allowed by the access context"
-        },
-        "category": {
-          "type": "string",
-          "description": "narrow to one category before grouping"
-        },
-        "entityRef": {
-          "type": "string",
-          "description": "narrow to one entityRef before grouping"
-        },
-        "since": {
-          "type": "string",
-          "description": "ISO instant; memories observed at or after it, falling back to created"
-        },
-        "until": {
-          "type": "string",
-          "description": "ISO instant; memories observed at or before it, falling back to created"
-        }
-      }
-    }
-  },
-  {
-    "name": "memory_changes",
-    "description": "What changed over a window in the caller's readable memories, newest first: new, superseded (with cause), retracted, removed by a later document revision, removed, contradicted, and correction events. Totals are per kind and non-exclusive: one record can appear as both new and superseded. Contradictions join both sides before paging. Defaults to the last 7 days; limit caps at 200. Correction hints require the generic admin capability, so other callers see counts and ids. Use it to answer what changed; use memory_search or recall_run for content.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional; must be allowed by the access context"
-        },
-        "since": {
-          "type": "string",
-          "description": "ISO instant; defaults to 7 days before until"
-        },
-        "until": {
-          "type": "string",
-          "description": "ISO instant; defaults to now"
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 200,
-          "description": "events per page; default 50"
         },
         "cursor": {
           "type": "string",

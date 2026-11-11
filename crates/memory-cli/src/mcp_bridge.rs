@@ -14,23 +14,22 @@ const PARSE_ERROR: i64 = -32700;
 const INTERNAL: i64 = -32603;
 const TIMEOUT_MS: u64 = 120_000;
 
-const LEGACY_TOOL_ALIASES: [(&str, &str); 17] = [
-    ("count", "memory_count"),
+const LEGACY_TOOL_ALIASES: [(&str, &str); 16] = [
+    ("count", "memory_list"),
     ("get", "memory_get"),
-    ("get_many", "memory_get_many"),
+    ("get_many", "memory_get"),
     ("list", "memory_list"),
     ("search", "memory_search"),
     ("write", "memory_write"),
     ("forget", "memory_forget"),
-    ("whats_changed", "memory_changes"),
+    ("whats_changed", "memory_list"),
     ("observe", "turn_observe"),
     ("import", "document_import"),
-    ("import_status", "document_import_status"),
+    ("import_status", "document_import"),
     ("recall", "recall_run"),
     ("diagnose_recall", "recall_diagnose"),
-    ("probe_status", "recall_probe_status"),
+    ("probe_status", "recall_diagnose"),
     ("list_namespaces", "namespace_list"),
-    ("health", "system_health"),
     ("diagnostics", "system_diagnostics"),
 ];
 
