@@ -1,4 +1,4 @@
-//! Five sections, fixed in code (ported from `apps/server/src/recall-sections.ts`).
+//! Four sections, fixed in code (ported from `apps/server/src/recall-sections.ts`).
 //!
 //! Upstream declares thirty-one and populates three or four on a stock request;
 //! the rest are dark code carrying config keys. The set is a frozen constant so
@@ -10,7 +10,6 @@ pub enum SectionId {
     Profile,
     Entities,
     Transcript,
-    Summaries,
     Memories,
 }
 
@@ -21,7 +20,6 @@ impl SectionId {
             SectionId::Profile => "profile",
             SectionId::Entities => "entities",
             SectionId::Transcript => "transcript",
-            SectionId::Summaries => "summaries",
             SectionId::Memories => "memories",
         }
     }
@@ -36,7 +34,7 @@ pub struct Section {
     pub max_chars: Option<usize>,
 }
 
-pub const SECTIONS: [Section; 5] = [
+pub const SECTIONS: [Section; 4] = [
     Section {
         id: SectionId::Profile,
         title: "User profile",
@@ -51,11 +49,6 @@ pub const SECTIONS: [Section; 5] = [
         id: SectionId::Transcript,
         title: "Source turns",
         max_chars: None,
-    },
-    Section {
-        id: SectionId::Summaries,
-        title: "Recent summaries",
-        max_chars: Some(1200),
     },
     // Uncapped per section: bounded only by the running global budget, and
     // always last so the anti-starvation reserve has somewhere to spend.
@@ -85,7 +78,7 @@ pub fn section_title(id: SectionId) -> &'static str {
 }
 
 #[must_use]
-pub fn section_order() -> [SectionId; 5] {
+pub fn section_order() -> [SectionId; 4] {
     SECTIONS.map(|s| s.id)
 }
 
@@ -127,21 +120,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_section_set_is_five_long_and_ordered() {
-        assert_eq!(SECTIONS.len(), 5);
+    fn the_section_set_is_four_long_and_ordered() {
+        assert_eq!(SECTIONS.len(), 4);
         assert_eq!(
             section_order(),
             [
                 SectionId::Profile,
                 SectionId::Entities,
                 SectionId::Transcript,
-                SectionId::Summaries,
                 SectionId::Memories,
             ]
         );
         assert_eq!(
             section_order().map(SectionId::as_str),
-            ["profile", "entities", "transcript", "summaries", "memories"]
+            ["profile", "entities", "transcript", "memories"]
         );
     }
 
@@ -155,13 +147,11 @@ mod tests {
         assert_eq!(section_max_chars(SectionId::Profile), Some(1200));
         assert_eq!(section_max_chars(SectionId::Entities), Some(2400));
         assert_eq!(section_max_chars(SectionId::Transcript), None);
-        assert_eq!(section_max_chars(SectionId::Summaries), Some(1200));
         assert_eq!(section_max_chars(SectionId::Memories), None);
         assert_eq!(section_title(SectionId::Memories), "Relevant memories");
         assert_eq!(section_title(SectionId::Profile), "User profile");
         assert_eq!(section_title(SectionId::Entities), "Related entities");
         assert_eq!(section_title(SectionId::Transcript), "Source turns");
-        assert_eq!(section_title(SectionId::Summaries), "Recent summaries");
     }
 
     #[test]
