@@ -1042,17 +1042,17 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_is_seventy_fields_and_keys() {
-        assert_eq!(config_fields().count(), 70);
-        assert_eq!(config_key_count(), 71);
-        assert_eq!(schema_shape().len(), 70);
+    fn the_schema_is_seventy_one_fields() {
+        assert_eq!(config_fields().count(), 71);
+        assert_eq!(config_key_count(), 72);
+        assert_eq!(schema_shape().len(), 71);
         let object_arrays: Vec<&str> = schema_shape()
             .iter()
             .filter(|field| field.object_array_properties.is_some())
             .map(|field| field.name)
             .collect();
         assert_eq!(object_arrays, ["namespaces"]);
-        assert_eq!(config_keys().len(), 70);
+        assert_eq!(config_keys().len(), 71);
     }
 
     #[test]
