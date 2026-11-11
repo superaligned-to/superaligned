@@ -78,7 +78,12 @@ The OSS repository is currently private.
   packs those turns, their neighbours and turns that match the prompt
   themselves, inside the same token budget; `includeSource` (HTTP, MCP
   `recall_run`) or the `recall_include_source` setting turns it off. `memory sources backfill`
-  rebuilds the records of an existing store from its ingest queue.
+  rebuilds the records of an existing store from its ingest queue. Forgetting
+  a memory, or purging one, removes every source turn that no remaining current
+  memory cites, with its vectors; turns no memory ever cited stay. On LoCoMo
+  the section lifted the score by 2.5 to 2.9 points overall (single-hop up,
+  multi-hop down about 6 points, because the section takes up to half the
+  budget).
 
 - `memory install <harness>` installs hooks the ACLP way for every harness
   except OpenClaw. It removes memory's earlier native hooks, loader
