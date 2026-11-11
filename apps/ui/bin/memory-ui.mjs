@@ -8,7 +8,7 @@ import { createUiServer } from "./serve.mjs";
 const USAGE = `usage: memory-ui [--url <memory-server>] [--port <port>]
 
   --url   memory server to read from (default: $MEMORY_URL or http://127.0.0.1:8787)
-  --port  local port for the dashboard (default: 8788)
+  --port  local port for the dashboard (default: 8790)
 
 memory-ui is read-only: writes and admin edits go through the memory CLI and MCP.`;
 
@@ -30,7 +30,7 @@ if (values.help) {
 
 const target = values.url ?? process.env.MEMORY_URL ?? "http://127.0.0.1:8787";
 
-const port = Number(values.port ?? "8788");
+const port = Number(values.port ?? "8790");
 
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   console.error(`memory-ui: --port must be an integer from 1 to 65535\n\n${USAGE}`);

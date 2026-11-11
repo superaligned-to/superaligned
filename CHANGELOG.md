@@ -10,6 +10,8 @@ The OSS repository is currently private.
 
 ### Changed
 
+- `memory-ui` listens on port 8790 by default. 8788 is the daemon's ACLP
+  endpoint (`listen_port` + 1), so the old default could not run next to it.
 - Settings and harness config are TOML. The runtime settings live in
   `<data_dir>/state/settings.toml` (same keys and values as the old
   `settings.json`, tables for nested values) and `memory install` writes
