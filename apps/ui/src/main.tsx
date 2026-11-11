@@ -3,8 +3,10 @@ import { RouterProvider } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { Component, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { applyTheme, resolveTheme } from "./design/theme.ts";
 import { createAppRouter } from "./router.ts";
 import "@fontsource-variable/geist";
+import "./design/tokens.css";
 import "./controls/styles.css";
 import "./charts/charts.css";
 import "./shell/layout.css";
@@ -12,7 +14,7 @@ import "./index.css";
 
 const queryClient = new QueryClient();
 
-document.documentElement.dataset.theme = "dark";
+applyTheme(resolveTheme());
 
 const router = createAppRouter();
 

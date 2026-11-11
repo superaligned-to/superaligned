@@ -76,6 +76,7 @@ export const overviewQueries = (request: Request, namespace: string | undefined)
   categories: readOptions(["count", "category", namespace], () =>
     request(CategoryCount, path("/v1/memories/counts", { groupBy: "category", namespace })),
   ),
+  health: readOptions(["health-ok"], () => request(Health, "/v1/health")),
   alerts: readOptions(["health"], () => request(Health, "/v1/health").pipe(Effect.map((h) => h.alerts))),
   diagnostics: readOptions(["diagnostics"], () => request(Diagnostics, "/v1/diagnostics")),
 });

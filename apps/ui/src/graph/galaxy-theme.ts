@@ -44,9 +44,18 @@ export const rgb01 = (hex: string): [number, number, number] => {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 };
 
-export const systemTheme = (): Theme =>
-  typeof window !== "undefined" &&
-  typeof window.matchMedia === "function" &&
-  window.matchMedia("(prefers-color-scheme: dark)").matches
+export const systemTheme = (): Theme => {
+  if (typeof document !== "undefined") {
+    const set = document.documentElement.dataset.theme;
+
+    if (set === "dark" || set === "light") {
+      return set;
+    }
+  }
+
+  return typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
     ? "dark"
     : "light";
+};

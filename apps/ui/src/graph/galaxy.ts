@@ -425,6 +425,7 @@ export const createGalaxy = (
   overlay.addEventListener("wheel", wheel, { passive: false });
   document.addEventListener("visibilitychange", visibility);
   colors.addEventListener("change", colorChange);
+  window.addEventListener("memory-theme", colorChange);
   motion.addEventListener("change", motionChange);
   gpuCanvas.hidden = true;
 
@@ -596,6 +597,7 @@ export const createGalaxy = (
       overlay.removeEventListener("wheel", wheel);
       document.removeEventListener("visibilitychange", visibility);
       colors.removeEventListener("change", colorChange);
+      window.removeEventListener("memory-theme", colorChange);
       motion.removeEventListener("change", motionChange);
       renderer?.destroy();
       renderer = null;
