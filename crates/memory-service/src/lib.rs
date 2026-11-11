@@ -55,6 +55,7 @@ pub mod sha1;
 pub mod signal;
 pub mod sources;
 pub mod sources_backfill;
+pub mod stream_sweep;
 pub mod sweep;
 pub mod tls;
 pub mod token_usage;

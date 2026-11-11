@@ -13,14 +13,14 @@ use memory_core::content_hash::compute_hash;
 use memory_core::js_json::JsonValue;
 use memory_core::js_text::js_trim;
 use memory_core::namespaces::encode_namespace;
-use memory_store::ledger::one_per_file;
 use memory_store::port::StoreError;
 use memory_store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
 
-use crate::ingest_queue::{appended_tail, record_dropped};
+use crate::ingest_queue::record_dropped;
 use crate::log_scrub::scrub_text;
 use crate::sanitize::{NeverStoreRule, screen_content};
+use crate::stream_sweep::{Plan, Verdict, sweep};
 
 /// The recall parameters a line records.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -439,33 +439,35 @@ async fn rewrite_namespace(
     drop_cutoff_ms: f64,
 ) -> Option<RecallSweepOutcome> {
     let target = recall_log_path_for(data_dir, namespace);
-    let namespace_owned = namespace.to_owned();
-    one_per_file(&target, || async {
-        let Ok(before) = memory_store::registry::read_state_file(&target).await else {
-            return Some(RecallSweepOutcome {
-                namespace: namespace_owned,
-                stripped: 0,
-                removed: 0,
-            });
-        };
-        let (body, stripped, removed) = sweep_body(&before, text_cutoff_ms, drop_cutoff_ms);
-        let Ok(after) = memory_store::registry::read_state_file(&target).await else {
-            return None;
-        };
-        let tail = appended_tail(&before, &after)?;
-        if memory_store::registry::write_state_file(&target, &format!("{body}{tail}"))
-            .await
-            .is_err()
-        {
-            return None;
+    let mark = data_dir
+        .join(encode_namespace(namespace))
+        .join("recall-log-swept.json");
+    let verdict = |raw: &str| {
+        let (body, stripped, removed) = sweep_body(raw, text_cutoff_ms, drop_cutoff_ms);
+        Verdict {
+            body,
+            stripped: i64::try_from(stripped).unwrap_or(i64::MAX),
+            removed: i64::try_from(removed).unwrap_or(i64::MAX),
         }
-        Some(RecallSweepOutcome {
-            namespace: namespace_owned,
-            stripped,
-            removed,
-        })
-    })
-    .await
+    };
+    let plan = Plan {
+        text_cutoff_ms,
+        drop_cutoff_ms,
+        max_rows: crate::ingest_queue::QUEUE_MAX_ROWS as u64,
+        verdict: &verdict,
+        archive: None,
+    };
+    match sweep(&target, &mark, &plan).await {
+        Ok(counts) => Some(RecallSweepOutcome {
+            namespace: namespace.to_owned(),
+            stripped: u64::try_from(counts.stripped).unwrap_or(0),
+            removed: u64::try_from(counts.removed).unwrap_or(0),
+        }),
+        Err(e) => {
+            eprintln!("memory: recall log sweep for {namespace} stopped: {e}");
+            None
+        }
+    }
 }
 
 /// The sweep policy.

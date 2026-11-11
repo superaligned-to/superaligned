@@ -23,6 +23,7 @@ use memory_store::port::StoreError;
 
 use crate::log_scrub::scrub_text;
 use crate::sanitize::{NeverStoreRule, screen_content};
+use crate::stream_sweep::{Archive, Plan, Verdict, sweep};
 
 /// The verdicts a buffer entry can carry, in the order the TypeScript array
 /// names them.
@@ -372,6 +373,13 @@ pub fn queue_path_for(data_dir: &Path, namespace: &str) -> PathBuf {
     data_dir
         .join(memory_core::namespaces::encode_namespace(namespace))
         .join("ingest-queue.jsonl")
+}
+
+#[must_use]
+pub fn swept_path_for(data_dir: &Path, namespace: &str) -> PathBuf {
+    data_dir
+        .join(memory_core::namespaces::encode_namespace(namespace))
+        .join("ingest-queue-swept.json")
 }
 
 #[must_use]
@@ -764,58 +772,38 @@ pub async fn sweep_namespace_into(
     now_ms: f64,
 ) -> Option<SweepOutcome> {
     let target = queue_path_for(data_dir, namespace);
-    let namespace_owned = namespace.to_owned();
-    let mut archived_lines: Option<std::collections::HashSet<String>> = None;
-    if let Some(sink) = sink {
-        let before = memory_store::registry::read_state_file(&target)
-            .await
-            .unwrap_or_default();
-        let (_, _, _, archived) = sweep_body_archived(&before, text_cutoff_ms, drop_cutoff_ms);
-        if !archived.is_empty() {
-            let key = archive_key(&namespace_owned, now_ms);
-            let lines = format!("{}\n", archived.join("\n"));
-            if let Err(e) = sink.put(&key, lines.as_bytes()).await {
-                eprintln!(
-                    "memory: queue archive to {} failed, nothing stripped: {e}",
-                    sink.describe()
-                );
-                return None;
-            }
-        }
-        archived_lines = Some(archived.into_iter().collect());
-    }
-    one_per_file_lock(&target, || async {
-        let Ok(before) = memory_store::registry::read_state_file(&target).await else {
-            return Some(SweepOutcome {
-                namespace: namespace_owned,
-                stripped: 0,
-                removed: 0,
-            });
-        };
-        let (body, stripped, removed, archived) =
-            sweep_body_archived(&before, text_cutoff_ms, drop_cutoff_ms);
-        if let Some(done) = &archived_lines
-            && archived.iter().any(|l| !done.contains(l))
-        {
-            return None;
-        }
-        let Ok(after) = memory_store::registry::read_state_file(&target).await else {
-            return None;
-        };
-        let tail = appended_tail(&before, &after)?;
-        if memory_store::registry::write_state_file(&target, &format!("{body}{tail}"))
-            .await
-            .is_err()
-        {
-            return None;
-        }
-        Some(SweepOutcome {
-            namespace: namespace_owned,
+    let mark = swept_path_for(data_dir, namespace);
+    let base = archive_key(namespace, now_ms);
+    let name = |part: u32| match part {
+        0 => base.clone(),
+        n => format!("{}-{n}.jsonl", base.trim_end_matches(".jsonl")),
+    };
+    let verdict = |raw: &str| {
+        let (body, stripped, removed, _) = sweep_body_archived(raw, text_cutoff_ms, drop_cutoff_ms);
+        Verdict {
+            body,
             stripped,
             removed,
-        })
-    })
-    .await
+        }
+    };
+    let plan = Plan {
+        text_cutoff_ms,
+        drop_cutoff_ms,
+        max_rows: QUEUE_MAX_ROWS as u64,
+        verdict: &verdict,
+        archive: sink.map(|sink| Archive { sink, key: &name }),
+    };
+    match sweep(&target, &mark, &plan).await {
+        Ok(counts) => Some(SweepOutcome {
+            namespace: namespace.to_owned(),
+            stripped: counts.stripped,
+            removed: counts.removed,
+        }),
+        Err(e) => {
+            eprintln!("memory: queue sweep for {namespace} stopped: {e}");
+            None
+        }
+    }
 }
 
 /// Retained text expires, whole lines expire later, and every configured
@@ -1027,8 +1015,8 @@ mod tests {
         let recent_at = memory_core::temporal::iso_instant(now_ms - day).unwrap_or_default();
         let ancient_at =
             memory_core::temporal::iso_instant(now_ms - 200.0 * day).unwrap_or_default();
-        let mut body = String::new();
-        for at in [&old_at, &recent_at, &ancient_at] {
+        let mut body = String::from("{not json\n");
+        for at in [&ancient_at, &old_at, &recent_at] {
             let entry = buffer_entry(&BufferInput {
                 at: Some(at.clone()),
                 namespace: "main".to_owned(),
@@ -1042,11 +1030,12 @@ mod tests {
             body.push_str(&serde_json::to_string(&entry).unwrap_or_default());
             body.push('\n');
         }
-        body.push_str("{not json\n");
         let file = queue_path_for(&dir, "main");
-        memory_store::registry::write_state_file(&file, &body)
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
+        for line in body.lines() {
+            memory_store::registry::append_state_file(&file, &format!("{line}\n"))
+                .await
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
         (dir, file, now_ms, day, recent_at, body)
     }
 
