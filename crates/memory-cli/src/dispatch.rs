@@ -9,7 +9,7 @@ use memory_service::env_compat::{Env, env_value};
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
     alias, container, doctor, embeddings, export, ingest_queue, init, install, login, memories,
-    migrate_store, postgres, purge, serve, service, sources, stats,
+    migrate_store, postgres, purge, replay, serve, service, sources, stats,
 };
 use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
@@ -49,6 +49,8 @@ pub fn usage() -> Vec<String> {
             "                            embed every memory in the configured embedding model's space",
             "  sources backfill [--namespace <ns>]... [--batch <n>] [--dry-run]",
             "                            rebuild source turns from the ingest queue and link memories to them",
+            "  replay-transcripts [--apply]",
+            "                            replay Claude Code and Codex transcripts into memory; dry-run unless --apply",
             "  ingest-queue              print ingest queue entries, newest first, as JSONL",
             "  export                    stream memories and ledgers as JSONL",
             "  backup now|list|verify <id>|restore <id> [--into <config>] [--dry-run]",
@@ -75,7 +77,7 @@ const STORE_BOUND: [&str; 7] = [
     "embeddings",
     "sources",
 ];
-const COMMANDS: [&str; 23] = [
+const COMMANDS: [&str; 24] = [
     "init",
     "container",
     "memories",
@@ -99,6 +101,7 @@ const COMMANDS: [&str; 23] = [
     "logout",
     "embeddings",
     "sources",
+    "replay-transcripts",
 ];
 
 fn usage_only(command: &str, rest: &[String]) -> bool {
@@ -194,6 +197,9 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     }
     if command == "memories" {
         return memories::run_memories(&rest, sys).await;
+    }
+    if command == "replay-transcripts" {
+        return replay::run_replay(&rest, sys).await;
     }
     let explicit = argv.iter().any(|a| a == "--config");
     let config_path = match read_config_path(argv, &sys.cwd, &sys.home) {
