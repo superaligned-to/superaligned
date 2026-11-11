@@ -52,8 +52,8 @@ memory-store = { path = "crates/memory-store", version = "0.1.0" }
 memory-service = { path = "crates/memory-service", version = "0.1.0" }
 memory-server = { path = "crates/memory-server", version = "0.1.0" }
 memory-cli = { path = "crates/memory-cli", version = "0.1.0" }
-# ACLP over loopback HTTP: the callback server `memory serve` hosts and the
-# client `memory hook` uses. Loopback HTTP only, so the `tls` feature is off.
+# ACLP over loopback HTTP: the callback server `memory serve` hosts.
+# Loopback HTTP only, so the `tls` feature is off.
 aclp = { version = "0.1", default-features = false }
 # Async runtime: net, time, signal, process (Codex CLI, daemon, graceful
 # shutdown). The feature list is deliberately trimmed, not `full`.

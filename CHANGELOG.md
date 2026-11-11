@@ -43,6 +43,15 @@ The OSS repository is currently private.
   holds `redis_url` loads and the key is dropped, and one that sets
   `cache_driver = "redis"` is refused. `pnpm check:all` needs only the two
   PostgreSQL services.
+- Upgrade shims for removed features. A stored `settings.json` is no longer
+  converted from camelCase names, so a file written by a release before the
+  snake_case rename must be loaded and saved by an intermediate release first;
+  `memory install <harness>` no longer strips memory's earlier native hooks,
+  loader plugins, `~/.memory/agents/native` modules or the stdio `memory` entry
+  in `~/.config/aclp/servers.json`, and `memory doctor` no longer flags them.
+  Remove any that remain by hand. The PostgreSQL store no longer drops the
+  janitor's tables and triggers on open. Removed-feature keys in a config or
+  settings file are still ignored, from one list.
 
 ### Fixed
 

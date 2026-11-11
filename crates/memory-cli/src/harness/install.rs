@@ -5,7 +5,6 @@ use std::path::Path;
 
 use memory_core::js_json::JsonValue;
 
-use super::hook_command::is_generated_plugin;
 use super::plan::{InstallError, InstallPlan, InstallTarget, Merge, path_dirname};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -310,31 +309,6 @@ pub fn run_command(argv: &[String], home: &str, path: &str) -> Result<String, St
     }
 }
 
-fn remove_target(t: &InstallTarget, notes: &mut Vec<String>) -> Result<bool, InstallError> {
-    let Ok(raw) = fs::read_to_string(&t.path) else {
-        return Ok(false);
-    };
-    if t.merge == Merge::RemoveLegacy && !is_generated_plugin(&raw) {
-        notes.push(format!(
-            "kept {}: it was not written by memory; remove it by hand if it still talks to memory",
-            t.path
-        ));
-        return Ok(false);
-    }
-    if t.merge == Merge::RemoveManaged
-        && !t.path.contains("/.memory/agents/native/")
-        && !super::native::is_managed_loader(&raw)
-    {
-        notes.push(format!(
-            "kept {}: it was not written by memory; remove it by hand if it still talks to memory",
-            t.path
-        ));
-        return Ok(false);
-    }
-    fs::remove_file(&t.path).map_err(|e| io_err(&t.path, e))?;
-    Ok(true)
-}
-
 struct Applied {
     wrote: bool,
     note: Option<String>,
@@ -345,50 +319,11 @@ fn applied(wrote: bool, note: Option<String>) -> Result<Applied, InstallError> {
 }
 
 fn apply_target(t: &InstallTarget) -> Result<Applied, InstallError> {
-    if t.merge == Merge::Replace && t.contents.starts_with("// Managed by memory.\n") {
-        match fs::read_to_string(&t.path) {
-            Ok(old) if !old.starts_with("// Managed by memory.\n") => {
-                return fail(format!(
-                    "{} is not a memory-managed loader; move it before installing",
-                    t.path
-                ));
-            }
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io_err(&t.path, e)),
-            _ => {}
-        }
-    }
     if t.merge == Merge::Replace {
         write_atomic(&t.path, &t.contents, t.mode)?;
         return applied(true, None);
     }
     let (existing, jsonc) = read_json_object(&t.path)?;
-    if t.merge == Merge::StripNativeHooks {
-        let Some(entries) = existing else {
-            return applied(false, None);
-        };
-        let base = serde_json::from_str(&JsonValue::Object(entries).to_json_string())
-            .map_err(|e| InstallError(e.to_string()))?;
-        let (next, changed) = super::native::strip_hooks(base)?;
-        if !changed {
-            return applied(false, None);
-        }
-        let out = format!(
-            "{}\n",
-            serde_json::to_string_pretty(&next).map_err(|e| InstallError(e.to_string()))?
-        );
-        let note = jsonc.then(|| {
-            format!(
-                "{} was rewritten as plain JSON, so its comments and trailing commas are gone",
-                t.path
-            )
-        });
-        write_atomic(
-            &t.path,
-            &out,
-            fs::metadata(&t.path).map_or(0o644, |m| m.permissions().mode() & 0o777),
-        )?;
-        return applied(true, note);
-    }
     let incoming = match JsonValue::from_json_str(&t.contents) {
         Ok(JsonValue::Object(o)) => o,
         _ => {
@@ -400,9 +335,7 @@ fn apply_target(t: &InstallTarget) -> Result<Applied, InstallError> {
     };
     let merged = match t.merge {
         Merge::JsonMergeMcp => merge_mcp_servers(existing.as_deref(), &incoming)?,
-        Merge::Replace | Merge::RemoveLegacy | Merge::RemoveManaged | Merge::StripNativeHooks => {
-            return fail(format!("invalid JSON merge for {}", t.path));
-        }
+        Merge::Replace => return fail(format!("invalid JSON merge for {}", t.path)),
     };
     let out = format!("{}\n", JsonValue::Object(merged).to_json_pretty_string());
     let note = if jsonc {
@@ -427,12 +360,6 @@ pub fn apply_with(plan: &InstallPlan, run: Run) -> Result<ApplyResult, InstallEr
     let mut written = Vec::new();
     let mut notes = Vec::new();
     for t in &plan.targets {
-        if matches!(t.merge, Merge::RemoveLegacy | Merge::RemoveManaged) {
-            if remove_target(t, &mut notes)? {
-                written.push(format!("removed {}", t.path));
-            }
-            continue;
-        }
         let res = apply_target(t)?;
         if let Some(n) = res.note {
             notes.push(n);
@@ -454,7 +381,6 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::harness::plan::{InstallOpts, plan_for};
 
     const BIN: &str = "/opt/memory/bin/memory";
     fn mcp_config(servers: Vec<(&str, JsonValue)>) -> Vec<(String, JsonValue)> {
@@ -527,254 +453,8 @@ mod tests {
         fn s(&self) -> String {
             self.0.to_string_lossy().into_owned()
         }
-        fn put(&self, rel: &str, body: &str) {
-            let p = self.0.join(rel);
-            let _ = fs::create_dir_all(p.parent().unwrap_or(&self.0));
-            let _ = fs::write(p, body);
-        }
-        fn read(&self, rel: &str) -> String {
-            fs::read_to_string(self.0.join(rel)).unwrap_or_default()
-        }
-        fn json(&self, rel: &str) -> JsonValue {
-            JsonValue::from_json_str(&self.read(rel)).unwrap_or(JsonValue::Null)
-        }
-        fn install(
-            &self,
-            harness: &str,
-            settings: Option<&str>,
-        ) -> Result<ApplyResult, InstallError> {
-            self.install_with(harness, settings, &|_| Ok("--event".to_owned()))
-        }
-        fn install_with(
-            &self,
-            harness: &str,
-            settings: Option<&str>,
-            run: Run,
-        ) -> Result<ApplyResult, InstallError> {
-            let plan = plan_for(&InstallOpts {
-                harness: harness.to_owned(),
-                bin: BIN.to_owned(),
-                url: "http://127.0.0.1:8787".to_owned(),
-                namespace: "team".to_owned(),
-                home: self.s(),
-                settings_file: settings.map(str::to_owned),
-                ..InstallOpts::default()
-            })?;
-            apply_with(&plan, run)
-        }
     }
 
-    #[test]
-    fn native_reinstall_preserves_user_hooks_and_settings() {
-        for (harness, relative, original) in [
-            (
-                "cursor",
-                ".cursor/hooks.json",
-                r#"{"version":1,"theme":"dark","hooks":{"beforeSubmitPrompt":[{"command":"user-hook"}]}}"#,
-            ),
-            (
-                "gemini-cli",
-                ".gemini/settings.json",
-                r#"{"theme":"dark","hooks":{"BeforeAgent":[{"hooks":[{"command":"user-hook"}]}]}}"#,
-            ),
-            (
-                "copilot-cli",
-                ".copilot/hooks/memory.json",
-                r#"{"version":1,"theme":"dark","hooks":{"postToolUse":[{"exec":"/user/tool","args":[]}]}}"#,
-            ),
-            (
-                "kiro-cli",
-                ".kiro/hooks/memory.json",
-                r#"{"version":"v1","theme":"dark","hooks":[{"name":"user-hook","trigger":"PostToolUse","action":{"type":"command","command":"user-hook"}}]}"#,
-            ),
-            (
-                "devin-cli",
-                ".config/devin/config.json",
-                r#"{"theme":"dark","hooks":{"PostToolUse":[{"hooks":[{"command":"user-hook"}]}]}}"#,
-            ),
-        ] {
-            let h = Home::new();
-            h.put(relative, original);
-            assert!(
-                h.install(harness, Some(&format!("{}/profiles/work.json", h.s())))
-                    .is_ok(),
-                "{harness}"
-            );
-            let first = h.read(relative);
-            assert!(
-                first.contains("user-hook") || first.contains("/user/tool"),
-                "{harness}"
-            );
-            assert_eq!(
-                h.json(relative).get("theme").and_then(JsonValue::as_str),
-                Some("dark")
-            );
-            assert!(
-                h.install(harness, Some(&format!("{}/profiles/work.json", h.s())))
-                    .is_ok()
-            );
-            assert_eq!(h.read(relative), first, "{harness}");
-        }
-    }
-
-    #[test]
-    fn a_loader_memory_did_not_write_is_kept_with_a_note() {
-        let h = Home::new();
-        h.put(
-            ".omp/agent/extensions/memory.ts",
-            "export default function userExtension() {}",
-        );
-        let r = h.install("omp", None);
-        assert!(
-            r.as_ref().is_ok_and(|r| r
-                .notes
-                .iter()
-                .any(|n| n.contains("was not written by memory"))),
-            "{r:?}"
-        );
-        assert_eq!(
-            h.read(".omp/agent/extensions/memory.ts"),
-            "export default function userExtension() {}"
-        );
-    }
-
-    #[test]
-    fn a_managed_loader_and_its_modules_are_removed() {
-        let h = Home::new();
-        h.put(
-            ".omp/agent/extensions/memory.ts",
-            "// Managed by memory.\nimport create from \"file:///x/omp.mjs\";\nexport default create({});\n",
-        );
-        h.put(".memory/agents/native/omp.mjs", "export default () => {};");
-        h.put(".memory/agents/native/process.mjs", "export {};");
-        let r = h.install("omp", None);
-        assert!(r.is_ok(), "{r:?}");
-        assert!(!h.0.join(".omp/agent/extensions/memory.ts").exists());
-        assert!(!h.0.join(".memory/agents/native/omp.mjs").exists());
-    }
-    fn handlers(cfg: &JsonValue, event: &str) -> Vec<String> {
-        cfg.get("hooks")
-            .and_then(|h| h.get(event))
-            .and_then(JsonValue::as_array)
-            .unwrap_or_default()
-            .iter()
-            .flat_map(|g| {
-                g.get("hooks")
-                    .and_then(JsonValue::as_array)
-                    .unwrap_or_default()
-                    .to_vec()
-            })
-            .map(|h| h.to_json_string())
-            .collect()
-    }
-
-    #[test]
-    fn cleanup_keeps_foreign_hooks_drops_memory_native_and_adapter_hooks_and_is_idempotent() {
-        let h = Home::new();
-        let home = h.s();
-        h.put(
-            ".claude/settings.json",
-            &format!(
-                r#"{{"theme":"dark","hooks":{{
-                  "SessionStart":[
-                    {{"matcher":"*","hooks":[{{"type":"command","command":"/usr/bin/greet"}}]}}],
-                  "SessionEnd":[{{"matcher":"*","hooks":[{{"type":"command","command":"'{BIN}' hook claude-code SessionEnd --timeout-ms 9850 --settings-file '{home}/.memory/harness.json' # memory-native:claude-code"}}]}}],
-                  "PostToolUse":[{{"matcher":"Bash","hooks":[{{"type":"command","command":"MEMORY_HARNESS_CONFIG='{home}/.memory/x.json' /usr/bin/audit"}}]}},
-                    {{"matcher":"Write","hooks":[{{"type":"command","command":"node","args":["{home}/.config/aclp/bin/aclp-hook.mjs","--harness","claude-code"]}}]}}]}}}}"#
-            ),
-        );
-        assert!(h.install("claude-code", None).is_ok());
-        let first = h.read(".claude/settings.json");
-        let cfg = h.json(".claude/settings.json");
-        assert_eq!(cfg.get("theme").and_then(JsonValue::as_str), Some("dark"));
-        assert_eq!(
-            handlers(&cfg, "SessionStart"),
-            vec![r#"{"type":"command","command":"/usr/bin/greet"}"#.to_owned()]
-        );
-        assert!(handlers(&cfg, "SessionEnd").is_empty());
-        let post = handlers(&cfg, "PostToolUse");
-        assert_eq!(post.len(), 1, "{post:?}");
-        assert!(post[0].contains("/usr/bin/audit"));
-        assert!(!first.contains("aclp-hook.mjs") && !first.contains("memory-native"));
-        assert!(h.install("claude-code", None).is_ok());
-        assert_eq!(h.read(".claude/settings.json"), first);
-    }
-    #[test]
-    fn a_symlinked_config_is_written_through_the_link() {
-        let h = Home::new();
-        let native = format!(
-            "'{BIN}' hook claude-code SessionEnd --timeout-ms 9850 --settings-file '/x.json' # memory-native:claude-code"
-        );
-        h.put(
-            "dotfiles/claude-settings.json",
-            &format!(
-                r#"{{"theme":"dark","hooks":{{"SessionEnd":[{{"matcher":"*","hooks":[{{"type":"command","command":"{native}"}}]}}]}}}}"#
-            ),
-        );
-        let _ = fs::create_dir_all(h.0.join(".claude"));
-        let link = h.0.join(".claude/settings.json");
-        let _ = std::os::unix::fs::symlink(h.0.join("dotfiles/claude-settings.json"), &link);
-        assert!(h.install("claude-code", None).is_ok());
-        assert!(
-            fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()),
-            "the link was replaced"
-        );
-        let cfg = h.json("dotfiles/claude-settings.json");
-        assert_eq!(cfg.get("theme").and_then(JsonValue::as_str), Some("dark"));
-        assert!(handlers(&cfg, "SessionEnd").is_empty());
-    }
-    #[test]
-    fn an_unreadable_config_is_refused_and_left_untouched() {
-        let h = Home::new();
-        h.put(".claude/settings.json", "");
-        let p = h.0.join(".claude/settings.json");
-        let raw = [b'{', 0xff, 0xfe, b'}'];
-        let _ = fs::write(&p, raw);
-        let r = h.install("claude-code", None);
-        assert!(
-            r.as_ref()
-                .is_err_and(|e| e.0.contains("exists but cannot be read")),
-            "{r:?}"
-        );
-        assert_eq!(fs::read(&p).unwrap_or_default(), raw);
-    }
-
-    #[test]
-    fn generated_aclp_plugins_are_removed_and_foreign_ones_kept() {
-        let h = Home::new();
-        let path = ".config/opencode/plugins/aclp.js";
-        h.put(
-            path,
-            "// generated by memory install (0.1.0); do not edit\nimport plugin from \"x\";\n",
-        );
-        let r = h.install("opencode", None);
-        assert!(r.is_ok(), "{r:?}");
-        assert!(!h.0.join(path).exists());
-        assert!(!h.0.join(".config/opencode/plugins/memory.js").exists());
-
-        let foreign = "export default { id: \"mine\" };";
-        h.put(path, foreign);
-        let again = h.install("opencode", None);
-        assert!(again.is_ok(), "{again:?}");
-        assert_eq!(h.read(path), foreign);
-    }
-    #[test]
-    fn codex_cleanup_removes_native_hooks_and_writes_no_aclp_files() {
-        let h = Home::new();
-        let native = format!(
-            "'{BIN}' hook codex UserPromptSubmit --timeout-ms 9850 --settings-file '/x.json' # memory-native:codex"
-        );
-        h.put(
-            ".codex/hooks.json",
-            &format!(
-                r#"{{"hooks":{{"UserPromptSubmit":[{{"matcher":"*","hooks":[{{"type":"command","command":"{native}"}}]}}]}}}}"#
-            ),
-        );
-        assert!(h.install("codex", None).is_ok());
-        let cfg = h.json(".codex/hooks.json");
-        assert!(handlers(&cfg, "UserPromptSubmit").is_empty());
-        assert!(!h.0.join(".config/aclp").exists());
-    }
     #[test]
     fn commands_run_with_the_install_home_and_path() {
         let h = Home::new();

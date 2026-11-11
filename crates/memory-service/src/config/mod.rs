@@ -107,8 +107,8 @@ pub(crate) mod schema;
 pub(crate) mod validate;
 
 pub use parse::{
-    BackupDriver, CacheDriver, Config, DecisionProvider, EmbeddingDriver, LlmProvider, LogLevel,
-    NamespacePolicy, StorageDriver, config_invariant, home_config_path, is_loopback_host,
+    BackupDriver, CacheDriver, Config, DecisionProvider, EmbeddingDriver, LEGACY_KEYS, LlmProvider,
+    LogLevel, NamespacePolicy, StorageDriver, config_invariant, home_config_path, is_loopback_host,
     is_private_host, load_config_file, parse_config, read_config_path,
 };
 pub use schema::{SchemaField, config_key_count, config_keys, schema_shape};

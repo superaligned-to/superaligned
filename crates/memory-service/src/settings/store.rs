@@ -112,33 +112,7 @@ pub fn upgraded_store(raw: &JsonValue) -> JsonValue {
     };
     let mut personal: Vec<(String, JsonValue)> = entries
         .iter()
-        .filter(|(key, _)| {
-            !matches!(
-                key.as_str(),
-                "privateTiers"
-                    | "identityAllowList"
-                    | "credentialIndex"
-                    | "tokenLabels"
-                    | "machineClients"
-                    | "janitorSchedule"
-                    | "janitorMode"
-                    | "janitorBudget"
-                    | "maintenance_proposal_only"
-                    | "retention_archive_days"
-                    | "retention_protected_categories"
-                    | "alarm_window_hours"
-                    | "alarm_baseline_days"
-                    | "alarm_cooldown_hours"
-                    | "alarm_duplicate_share"
-                    | "alarmWindowHours"
-                    | "alarmBaselineDays"
-                    | "alarmCooldownHours"
-                    | "alarmDuplicateShare"
-                    | "telegram_bot_token"
-                    | "telegram_chat_id"
-                    | "telegram_thread_id"
-            )
-        })
+        .filter(|(key, _)| !crate::config::LEGACY_KEYS.contains(&key.as_str()))
         .cloned()
         .collect();
     for (key, value) in &mut personal {
@@ -1196,18 +1170,14 @@ mod tests {
     }
 
     #[test]
-    fn a_settings_file_written_before_the_janitor_was_removed_still_loads() {
+    fn a_settings_file_holding_removed_keys_still_loads() {
         let legacy = patch(
             r#"{
             "model_fast": "preserved-fast-model",
-            "janitorSchedule": {"enabled": true, "timeOfDay": "03:00"},
-            "janitorMode": "apply",
-            "janitorBudget": {"maxJobs": 500},
             "maintenance_proposal_only": false,
             "retention_archive_days": 365,
             "retention_protected_categories": ["decision"],
             "alarm_window_hours": 24,
-            "alarmCooldownHours": 24,
             "telegram_chat_id": "1"
         }"#,
         );

@@ -43,8 +43,7 @@ import { fileURLToPath } from "node:url";
 // Lowered from 29 to 25 (2026-11-06): removing client and server
 // authentication orphaned `ring` (Google id_token verification) and `hmac`
 // (refresh-token rotation); `p256` and `subtle` had no remaining caller.
-// Lowered to 23 (2026-11-07): removing the janitor orphaned `cron` (its
-// schedule) and `chrono-tz` (its DST-correct local time).
+// Lowered to 23 (2026-11-07): `cron` and `chrono-tz` lost their last caller.
 // The ceiling sits at the measured count, so any new crate is a written raise.
 //
 // Two earlier raises still stand. The `aclp` crate (superaligned-to/aclp-rs)
@@ -82,7 +81,7 @@ export const MAX_RUNTIME_CRATES = 23;
 // see MAX_RUNTIME_CRATES). `pkg-config`/`vcpkg` are build edges.
 //
 // Raised to 298 (2026-11-06): `aclp`, the HTTP ACLP SDK the daemon's callback
-// server and `memory hook` use. Its 28 new packages are almost all
+// server uses. Its 28 new packages are almost all
 // `jsonschema` (Draft-07 validation of every event against the pinned protocol
 // schema, the same contract aclp-ts enforces with ajv): `fancy-regex`/`regex`
 // for `pattern`, the `num-*` family for exact `multipleOf`, `fluent-uri`,
@@ -91,8 +90,7 @@ export const MAX_RUNTIME_CRATES = 23;
 // validation (drifts from the pinned schema and the TypeScript SDK) and
 // staying on the retired stdio ACLP 0.1. Ratchet down when the vendored 0.1
 // crate is deleted.
-// Lowered to 286 (2026-11-07): the janitor's removal dropped `cron` and
-// `chrono-tz` and their closure.
+// Lowered to 286 (2026-11-07): `cron` and `chrono-tz` and their closure are gone.
 // Raised to 291 (2026-11-09): `toml_edit` and its closure.
 // Lowered to 283 (2026-11-11): the Redis client and its closure are gone.
 export const MAX_LOCK_CRATES = 283;
@@ -107,7 +105,7 @@ export const MAX_LOCK_CRATES = 283;
 // Raised to 50 (2026-11-06): `ahash`, `getrandom` 0.3, `jsonschema-value`,
 // `ref-cast`, `unicode-general-category` and `zerocopy`, all via `aclp`'s
 // `jsonschema` (see MAX_LOCK_CRATES).
-// Lowered to 49 (2026-11-07) with the janitor's removal.
+// Lowered to 49 (2026-11-07) when `cron` and `chrono-tz` went.
 export const MAX_BUILD_SCRIPT_CRATES = 49;
 
 // First measurement: 18 packages in the closure ship proc macros (`syn`,
@@ -116,7 +114,7 @@ export const MAX_BUILD_SCRIPT_CRATES = 49;
 // Raised to 24 (2026-11-06): `ref-cast-impl`, `strum_macros` and
 // `zerocopy-derive` via `jsonschema`, `futures-macro` via `tokio-util`'s task
 // tracking and `tracing-attributes` via `tracing`, all through `aclp`.
-// Lowered to 23 (2026-11-07) with the janitor's removal.
+// Lowered to 23 (2026-11-07) when `cron` and `chrono-tz` went.
 export const MAX_PROC_MACRO_CRATES = 23;
 
 export const SHIPPED_CRATES = ["memory-core", "memory-store", "memory-service", "memory-server", "memory-cli"];

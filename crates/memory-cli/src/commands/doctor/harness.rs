@@ -1,9 +1,6 @@
-use memory_core::js_json::JsonValue;
 use memory_service::env_compat::Env;
 
-use crate::harness::hook_command::{has_adapter_text, is_adapter_handler, is_generated_plugin};
-use crate::harness::install::strip_jsonc;
-use crate::harness::native::{IDS, config_path};
+use crate::harness::native::IDS;
 use crate::harness::plan::path_join;
 
 pub struct Install<'a> {
@@ -14,175 +11,10 @@ pub struct Install<'a> {
     pub executable: &'a dyn Fn(&str) -> bool,
 }
 
-fn json(raw: Option<String>) -> Option<JsonValue> {
-    let raw = raw?;
-    JsonValue::from_json_str(&raw)
-        .or_else(|_| JsonValue::from_json_str(&strip_jsonc(&raw)))
-        .ok()
-}
-
-fn arr(v: Option<&JsonValue>) -> Vec<JsonValue> {
-    v.and_then(JsonValue::as_array)
-        .map(<[_]>::to_vec)
-        .unwrap_or_default()
-}
-
-fn handlers(cfg: &JsonValue, event: &str) -> Vec<JsonValue> {
-    arr(cfg.get("hooks").and_then(|h| h.get(event)))
-        .iter()
-        .flat_map(|g| arr(g.get("hooks")))
-        .collect()
-}
-
-fn events(cfg: &JsonValue) -> Vec<String> {
-    match cfg.get("hooks") {
-        Some(JsonValue::Object(o)) => o.iter().map(|(k, _)| k.clone()).collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn has_token(raw: &str) -> bool {
-    raw.match_indices("mn_").any(|(i, _)| {
-        let pre = raw[..i].chars().next_back();
-        !pre.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-            && raw[i + 3..]
-                .chars()
-                .take_while(char::is_ascii_hexdigit)
-                .count()
-                >= 40
-    })
-}
-
-fn leaks(raw: &str) -> bool {
-    raw.contains("Bearer ") || raw.contains("\"token\"") || has_token(raw)
-}
-
 const OPENCLAW_FILES: [&str; 3] = ["index.mjs", "package.json", "openclaw.plugin.json"];
 
 fn openclaw_dir(home: &str) -> String {
     path_join(&[home, ".openclaw", "extensions", "memory"])
-}
-
-pub(super) fn managed_native_settings(harness: &str, home: &str, raw: &str) -> Option<Vec<String>> {
-    let parsed = JsonValue::from_json_str(raw).ok();
-    let mut settings = Vec::new();
-    let mut owned = false;
-    let mut pending = parsed.iter().collect::<Vec<_>>();
-    while let Some(item) = pending.pop() {
-        match item {
-            JsonValue::Object(entries) => {
-                if let Some(command) = item.get("command").and_then(JsonValue::as_str)
-                    && let Some(path) =
-                        crate::harness::native::managed_command_settings_file(command, harness)
-                {
-                    owned = true;
-                    if let Some(path) = path {
-                        settings.push(path);
-                    }
-                }
-                if let Some(executable) = item.get("exec").and_then(JsonValue::as_str) {
-                    let args: Option<Vec<String>> = item
-                        .get("args")
-                        .and_then(JsonValue::as_array)
-                        .and_then(|items| {
-                            items
-                                .iter()
-                                .map(JsonValue::as_str)
-                                .collect::<Option<Vec<_>>>()
-                                .map(|items| items.into_iter().map(str::to_owned).collect())
-                        });
-                    if let Some(args) = args
-                        && let Some(path) = crate::harness::native::managed_exec_settings_file(
-                            executable, &args, harness,
-                        )
-                    {
-                        owned = true;
-                        if let Some(path) = path {
-                            settings.push(path);
-                        }
-                    }
-                }
-                for (_key, child) in entries {
-                    pending.push(child);
-                }
-            }
-            JsonValue::Array(items) => pending.extend(items),
-            _ => {}
-        }
-    }
-    let dir = path_join(&[home, ".memory", "agents", "native"]);
-    let factory = path_join(&[&dir, &format!("{harness}.mjs")]);
-    let expected_url = url::Url::from_file_path(&factory)
-        .ok()
-        .and_then(|url| serde_json::to_string(url.as_str()).ok());
-    if let Some(expected_url) = expected_url {
-        let prefix = format!(
-            "// Managed by memory.\nimport create from {expected_url};\nexport default create("
-        );
-        if raw.starts_with(&prefix)
-            && raw.ends_with(");\n")
-            && let Some(config) = raw
-                .strip_prefix(&prefix)
-                .and_then(|s| s.strip_suffix(");\n"))
-            && let Ok(config) = serde_json::from_str::<serde_json::Value>(config)
-        {
-            owned = true;
-            if let Some(path) = config
-                .get("settingsFile")
-                .and_then(serde_json::Value::as_str)
-            {
-                settings.push(path.to_owned());
-            }
-        }
-    }
-    if owned {
-        settings.sort();
-        settings.dedup();
-        Some(settings)
-    } else {
-        None
-    }
-}
-
-fn opencode_plugins(i: &Install) -> Vec<String> {
-    config_path("opencode", i.home, i.env)
-        .ok()
-        .and_then(|p| {
-            std::path::Path::new(&p)
-                .parent()
-                .map(|d| d.to_string_lossy().into_owned())
-        })
-        .map(|dir| vec![path_join(&[&dir, "aclp.js"])])
-        .unwrap_or_default()
-}
-
-// Hooks and plugins written by earlier memory releases, before `memory hook`.
-fn stale(i: &Install, harness: &str) -> Vec<String> {
-    let Ok(path) = config_path(harness, i.home, i.env) else {
-        return Vec::new();
-    };
-    let mut found: Vec<String> = match harness {
-        "claude-code" | "codex" => json((i.read)(&path))
-            .map(|cfg| {
-                events(&cfg)
-                    .into_iter()
-                    .filter(|e| handlers(&cfg, e).iter().any(is_adapter_handler))
-                    .map(|e| format!("{path} ({e})"))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        "opencode" => opencode_plugins(i)
-            .into_iter()
-            .filter(|p| {
-                (i.read)(p).is_some_and(|raw| is_generated_plugin(&raw) || has_adapter_text(&raw))
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    if found.is_empty() && (i.read)(&path).is_some_and(|raw| has_adapter_text(&raw)) {
-        found.push(path);
-    }
-    found
 }
 
 pub fn installed(i: &Install) -> Vec<&'static str> {
@@ -196,17 +28,11 @@ pub fn installed(i: &Install) -> Vec<&'static str> {
             .hooks
             .as_ref()
             .is_ok_and(|hs| hs.iter().any(|h| h.harness == harness && h.installed));
-        if hooked || native_left(i, harness).is_some() || !stale(i, harness).is_empty() {
+        if hooked {
             out.push(harness);
         }
     }
     out
-}
-
-fn native_left(i: &Install, harness: &str) -> Option<String> {
-    let path = config_path(harness, i.home, i.env).ok()?;
-    let raw = (i.read)(&path)?;
-    managed_native_settings(harness, i.home, &raw).map(|_| path)
 }
 
 fn check_bundles(i: &Install, hs: &[&str], out: &mut Vec<String>, err: &mut Vec<String>) {
@@ -230,19 +56,6 @@ fn check_bundles(i: &Install, hs: &[&str], out: &mut Vec<String>, err: &mut Vec<
     }
 }
 
-fn check_plugins(i: &Install, out: &mut Vec<String>) {
-    for p in opencode_plugins(i) {
-        if let Some(raw) = (i.read)(&p)
-            && !is_generated_plugin(&raw)
-            && !raw.starts_with("// Managed by aclp")
-        {
-            out.push(format!(
-                "warning: {p} was not written by memory; remove it if it still talks to memory"
-            ));
-        }
-    }
-}
-
 pub fn check_install(i: &Install, out: &mut Vec<String>, err: &mut Vec<String>) -> Option<bool> {
     let hs = installed(i);
     if hs.is_empty() {
@@ -260,39 +73,12 @@ pub fn check_install(i: &Install, out: &mut Vec<String>, err: &mut Vec<String>) 
     if !ids.is_empty() {
         check_aclp(i, &ids, out, err);
     }
-    for h in &hs {
-        let leftovers = stale(i, h);
-        if !leftovers.is_empty() {
-            err.push(format!(
-                "harness hooks ({h}): {} still run an earlier memory integration. Run: memory install {h}",
-                leftovers.join(", ")
-            ));
-        }
-        if let Some(path) = native_left(i, h) {
-            err.push(format!(
-                "harness hooks ({h}): {path} still holds memory's native hooks, which the ACLP hook supersedes. Run: memory install {h}"
-            ));
-            if (i.read)(&path).is_some_and(|raw| leaks(&raw)) {
-                err.push(format!(
-                    "native hooks ({h}): {path} carries a credential. Run: memory install {h}"
-                ));
-            }
-        }
-    }
-    check_plugins(i, out);
     check_bundles(i, &hs, out, err);
     Some(err.len() > before)
 }
 
 fn check_aclp(i: &Install, hs: &[&&str], out: &mut Vec<String>, err: &mut Vec<String>) {
     use crate::harness::aclp_cli::{EVENTS, SERVER};
-    let hooks = match &i.aclp.hooks {
-        Ok(h) => h,
-        Err(e) => {
-            out.push(format!("warning: aclp: {e}; ACLP hook checks skipped"));
-            return;
-        }
-    };
     let rows = match &i.aclp.servers {
         Ok(r) => r,
         Err(e) => {
@@ -302,13 +88,7 @@ fn check_aclp(i: &Install, hs: &[&&str], out: &mut Vec<String>, err: &mut Vec<St
     };
     let row = rows.iter().find(|r| r.name == SERVER);
     for h in hs {
-        if hooks.iter().any(|x| x.harness == **h && x.installed) {
-            out.push(format!("aclp hook ({h}): installed"));
-        } else {
-            err.push(format!(
-                "aclp hook ({h}): not installed. Run: memory install {h}"
-            ));
-        }
+        out.push(format!("aclp hook ({h}): installed"));
         match row {
             None => err.push(format!(
                 "aclp server: {SERVER} is not registered, so {h} events do not reach memory. Run: memory install {h}"

@@ -51,79 +51,17 @@ pub fn migrate_observe_events(evs: &[JsonValue]) -> Vec<JsonValue> {
     out
 }
 
-const RENAMED_CONFIG_KEYS: [(&str, &str); 29] = [
-    ("llmProvider", "llm_provider"),
-    ("llmBaseUrl", "llm_base_url"),
-    ("llmApiKey", "llm_api_key"),
-    ("modelFast", "model_fast"),
-    ("modelDeep", "model_deep"),
-    ("bufferMaxTurns", "buffer_max_turns"),
-    ("bufferMaxMinutes", "buffer_max_minutes"),
-    ("extractionMinChars", "extraction_min_chars"),
-    ("recallTokenBudget", "recall_token_budget"),
-    ("recallMaxResults", "recall_max_results"),
-    ("mmrLambda", "mmr_lambda"),
-    ("graphEnabled", "graph_enabled"),
-    ("graphMaxHops", "graph_max_hops"),
-    ("graphBeamWidth", "graph_beam_width"),
-    ("graphMinScore", "graph_min_score"),
-    ("graphHopDecay", "graph_hop_decay"),
-    ("semanticDedupThreshold", "semantic_dedup_threshold"),
-    ("correctionConfidenceFloor", "correction_confidence_floor"),
-    ("journalRetentionDays", "journal_retention_days"),
-    ("journalMaxAgeDays", "journal_max_age_days"),
-    ("signalWords", "signal_words"),
-    ("extractionInstruction", "extraction_instruction"),
-    ("judgeEnabled", "judge_enabled"),
-    ("correctionsEnabled", "corrections_enabled"),
-    ("neverStorePatterns", "never_store_patterns"),
-    (
-        "recallJournalRetentionDays",
-        "recall_journal_retention_days",
-    ),
-    ("agentSilenceHours", "agent_silence_hours"),
-    ("auditRetentionDays", "audit_retention_days"),
-    ("agentOverrides", "agent_overrides"),
-];
-
-fn renamed_config_key(key: &str) -> Option<&'static str> {
-    RENAMED_CONFIG_KEYS
-        .iter()
-        .find(|(old, _)| *old == key)
-        .map(|(_, new)| *new)
-}
-
 /// The stored settings with every pre-ACLP `observeEvents` name mapped, or
 /// `None` when nothing needed mapping.
 #[must_use]
 pub fn migrate_stored_settings(raw: &JsonValue) -> Option<JsonValue> {
-    let first = migrate_stored_settings_once(raw)?;
-    Some(migrate_stored_settings_once(&first).unwrap_or(first))
-}
-
-fn migrate_stored_settings_once(raw: &JsonValue) -> Option<JsonValue> {
     let JsonValue::Object(entries) = raw else {
         return None;
     };
     let mut changed = false;
-    let kept: Vec<&(String, JsonValue)> = entries
-        .iter()
-        .filter(|(key, val)| {
-            let stale = key == "extractionInstruction"
-                && matches!(val, JsonValue::String(text) if text.contains("Return JSON only"));
-            changed |= stale;
-            !stale
-        })
-        .collect();
-    let next: Vec<(String, JsonValue)> = kept
+    let next: Vec<(String, JsonValue)> = entries
         .iter()
         .map(|(key, val)| {
-            if let Some(snake) = renamed_config_key(key)
-                && !kept.iter().any(|(k, _)| k == snake)
-            {
-                changed = true;
-                return (snake.to_owned(), val.clone());
-            }
             let (JsonValue::Object(overrides), "agent_overrides") = (val, key.as_str()) else {
                 return (key.clone(), val.clone());
             };
@@ -374,28 +312,6 @@ mod tests {
             issues_of(r#"{"google:abc":{"limit":10,"observeEvents":["session.ended"]}}"#)
                 .is_empty()
         );
-    }
-
-    #[test]
-    fn legacy_camel_case_config_keys_are_renamed_once() {
-        let migrate = |raw: &str| {
-            let parsed = JsonValue::from_json_str(raw).unwrap_or(JsonValue::Null);
-            migrate_stored_settings(&parsed).map(|v| v.to_json_string())
-        };
-        assert_eq!(
-            migrate(r#"{"modelFast":"a","mmrLambda":0.7}"#),
-            Some(r#"{"model_fast":"a","mmr_lambda":0.7}"#.to_owned())
-        );
-        assert_eq!(migrate(r#"{"model_fast":"a"}"#), None);
-        assert_eq!(
-            migrate(r#"{"extractionInstruction":"x Return JSON only y","modelFast":"a"}"#),
-            Some(r#"{"model_fast":"a"}"#.to_owned())
-        );
-        assert_eq!(
-            migrate(r#"{"agentOverrides":{"g":{"observeEvents":["user-prompt-recall"]}}}"#),
-            Some(r#"{"agent_overrides":{"g":{"observeEvents":["context.resolve","message.received"]}}}"#.to_owned())
-        );
-        assert_eq!(migrate(r#"{"modelFast":"old","model_fast":"new"}"#), None);
     }
 
     #[test]

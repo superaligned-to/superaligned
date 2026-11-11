@@ -1,6 +1,4 @@
 pub mod aclp_cli;
-pub mod aclp_registry;
-pub mod hook_command;
 pub mod install;
 pub mod native;
 pub mod openclaw;

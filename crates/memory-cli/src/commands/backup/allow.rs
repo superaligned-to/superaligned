@@ -167,10 +167,7 @@ mod tests {
             "state/text-read-audit.jsonl",
             "state/server.json",
             "state/rule-proposals.jsonl",
-            "state/janitor-ledger.jsonl",
-            "state/janitor-proposals/janitor-1.json",
             "state/governance/gov-1.json",
-            "janitor-entities:team/vectors.jsonl",
             "other/memories/x.md",
             "team/notes.txt",
         ] {

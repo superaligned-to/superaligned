@@ -548,11 +548,11 @@ fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
     }
 }
 
-// Every config `memory init` wrote before OSS dropped authentication and the
-// janitor carries some of these; refusing them as unrecognized would stop each
-// existing install from starting, so they are discarded on read and never
-// written.
-const RETIRED_KEYS: [&str; 16] = [
+// Keys of removed features. A config or stored settings file written by an
+// earlier release carries some of them; refusing them as unrecognized would
+// stop each existing install from starting, so they are discarded on read and
+// never written.
+pub const LEGACY_KEYS: [&str; 18] = [
     "token_store_path",
     "public_url",
     "retention_archive_days",
@@ -565,10 +565,12 @@ const RETIRED_KEYS: [&str; 16] = [
     "telegram_bot_token",
     "telegram_chat_id",
     "telegram_thread_id",
-    "janitor_schedule",
-    "janitor_mode",
-    "janitor_budget",
     "redis_url",
+    "privateTiers",
+    "identityAllowList",
+    "credentialIndex",
+    "tokenLabels",
+    "machineClients",
 ];
 
 fn has_key(object: &[(String, JsonValue)], key: &str) -> bool {
@@ -588,7 +590,7 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
         return Err(ConfigError::message("config must be a TOML table"));
     };
     let mut merged = input.clone();
-    merged.retain(|(key, _)| !RETIRED_KEYS.contains(&key.as_str()));
+    merged.retain(|(key, _)| !LEGACY_KEYS.contains(&key.as_str()));
     if !has_key(&merged, "data_dir") {
         set_key(
             &mut merged,
@@ -1040,7 +1042,7 @@ mod tests {
     }
 
     #[test]
-    fn a_config_written_before_the_janitor_was_removed_still_loads() {
+    fn a_config_holding_removed_keys_still_loads() {
         let config = parse(
             r#"{"retention_archive_days":365,"retention_protected_categories":["decision"],"maintenance_proposal_only":true,"telegram_chat_id":"1","alarm_window_hours":24}"#,
         )

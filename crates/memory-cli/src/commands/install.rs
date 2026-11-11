@@ -2,7 +2,6 @@ use memory_service::config::Config;
 
 use crate::args::read_flag;
 use crate::harness::aclp_cli;
-use crate::harness::aclp_registry::{has_stale_memory, registry_path};
 use crate::harness::install::{Run, apply, run_command};
 use crate::harness::openclaw::{activate, activation, run_quiet};
 use crate::harness::plan::shell_quote;
@@ -31,11 +30,6 @@ pub fn install_usage() -> Vec<String> {
             .to_owned(),
         "Settings paths must be absolute.".to_owned(),
     ]
-}
-
-fn stale_registry(harness: &str, home: &str) -> bool {
-    crate::harness::native::IDS.contains(&harness)
-        && std::fs::read_to_string(registry_path(home)).is_ok_and(|raw| has_stale_memory(&raw))
 }
 
 pub async fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandResult {
@@ -172,12 +166,6 @@ fn install_inner(
                 .iter()
                 .map(|c| format!("  run: {}", c.join(" "))),
         );
-        if stale_registry(harness, &sys.home) {
-            out.push(format!(
-                "  remove: the earlier memory entry in {}",
-                registry_path(&sys.home)
-            ));
-        }
         if via_aclp {
             match aclp_cli::base(&sys.env) {
                 Ok(base) => out.extend(aclp_cli::dry_lines(&base, harness, aclp.as_deref(), run)),
@@ -217,7 +205,7 @@ fn install_inner(
     let mut out = vec![format!("connected {} to memory:", plan.harness)];
     out.extend(res.written.iter().map(|p| format!("  {p}")));
     if let Some(base) = &base {
-        let done = aclp_cli::finish(run, base, &sys.home, harness, aclp.as_deref())?;
+        let done = aclp_cli::connect(run, base, harness, aclp.as_deref())?;
         out.extend(done.into_iter().map(|l| format!("  {l}")));
     }
     out.push(String::new());
@@ -241,16 +229,10 @@ fn install_inner(
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
 
     use memory_service::env_compat::Env;
 
     use super::*;
-
-    const OLD: &str = r#"{"version":1,"servers":[
-        {"id":"memory","manifest":{"transport":{"type":"stdio","command":"/b/memory","args":["aclp","serve"]}}},
-        {"id":"endurance","endpoint":"https://e.example/aclp"}
-    ]}"#;
 
     fn home(tag: &str) -> Sys {
         let dir = std::env::temp_dir().join(format!("memory-install-{tag}-{}", std::process::id()));
@@ -270,14 +252,6 @@ mod tests {
 
     const REGISTERED: &str = r#"[{"name":"memory","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":["session.started","session.ended","input.submitted","tool.finished"],"requests":[],"auth":{"type":"none"}}]"#;
 
-    fn seed(sys: &Sys) -> String {
-        let path = registry_path(&sys.home);
-        std::fs::write(&path, OLD).unwrap_or_else(|e| panic!("{e}"));
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-            .unwrap_or_else(|e| panic!("{e}"));
-        path
-    }
-
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
     }
@@ -285,9 +259,8 @@ mod tests {
     const ADD: &str = "aclp server add memory --url http://127.0.0.1:8788/aclp --harness claude-code --events session.started,session.ended,input.submitted,tool.finished";
 
     #[test]
-    fn install_removes_the_stale_registry_entry_then_runs_aclp_and_records_the_endpoint() {
+    fn install_runs_aclp_and_records_the_endpoint() {
         let sys = home("real");
-        let path = seed(&sys);
         let seen = std::cell::RefCell::new(Vec::new());
         let run = |a: &[String]| -> Result<String, String> {
             seen.borrow_mut()
@@ -313,15 +286,6 @@ mod tests {
                 ADD.to_owned()
             ]
         );
-        let raw = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            raw.contains("endurance") && !raw.contains("\"serve\""),
-            "{raw}"
-        );
-        let mode = std::fs::metadata(&path)
-            .map(|m| m.permissions().mode() & 0o777)
-            .unwrap_or(0);
-        assert_eq!(mode, 0o600);
         let settings = std::fs::read_to_string(format!("{}/.memory/harness.json", sys.home))
             .unwrap_or_default();
         assert!(
@@ -332,11 +296,6 @@ mod tests {
             r.out
                 .iter()
                 .any(|l| l == "aclp endpoint: http://127.0.0.1:8788/aclp")
-        );
-        assert!(
-            r.out
-                .iter()
-                .any(|l| l.contains("removed the earlier memory entry"))
         );
         let _ = std::fs::remove_dir_all(&sys.home);
     }
@@ -413,9 +372,8 @@ mod tests {
     }
 
     #[test]
-    fn dry_run_prints_the_commands_reports_the_registry_removal_and_changes_nothing() {
+    fn dry_run_prints_the_commands_and_changes_nothing() {
         let sys = home("dry");
-        let path = seed(&sys);
         let seen = std::cell::RefCell::new(Vec::new());
         let run = |a: &[String]| -> Result<String, String> {
             seen.borrow_mut().push(a.join(" "));
@@ -429,7 +387,6 @@ mod tests {
         );
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
         let text = r.out.join("\n");
-        assert!(text.contains("remove: the earlier memory entry"), "{text}");
         assert!(
             text.contains("server add memory --url http://127.0.0.1:8788/aclp --harness codex"),
             "{text}"
@@ -445,7 +402,6 @@ mod tests {
             "{:?}",
             seen.borrow()
         );
-        assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), OLD);
         assert!(!std::path::Path::new(&format!("{}/.memory/harness.json", sys.home)).exists());
         let _ = std::fs::remove_dir_all(&sys.home);
     }

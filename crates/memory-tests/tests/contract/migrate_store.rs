@@ -66,7 +66,7 @@ async fn fixture(data: &Path) {
         "ops/recall-journal.jsonl",
         "{\"at\":\"t\",\"seq\":1}\n",
     );
-    put(data, "state/settings.json", "{\"janitor\":\"propose\"}");
+    put(data, "state/settings.json", "{\"observe_events\":[]}");
     put(data, "team/vectors.jsonl", TEAM_SIDECAR);
     put(data, "ops/vectors.jsonl", OPS_SIDECAR);
     put(data, "logs/server.log", "not store content\n");

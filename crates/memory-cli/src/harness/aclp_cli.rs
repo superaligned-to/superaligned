@@ -3,9 +3,7 @@ use std::path::Path;
 use memory_core::js_json::JsonValue;
 use memory_service::env_compat::Env;
 
-use super::aclp_registry::{has_stale_memory, registry_path, remove_stale_memory};
 use super::install::Run;
-use super::plan::path_join;
 
 pub const PKG: &str = "@superaligned/aclp@0.1.0";
 pub const EVENTS: [&str; 4] = [
@@ -286,40 +284,6 @@ pub fn connect(
             ));
         }
     }
-    Ok(out)
-}
-
-pub fn prune_native_dir(home: &str) {
-    let dir = path_join(&[home, ".memory", "agents", "native"]);
-    let Ok(rd) = std::fs::read_dir(&dir) else {
-        return;
-    };
-    let names: Vec<String> = rd
-        .filter_map(Result::ok)
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    if names.iter().all(|n| n == "process.mjs") {
-        let _ = std::fs::remove_file(path_join(&[&dir, "process.mjs"]));
-        let _ = std::fs::remove_dir(&dir);
-    }
-}
-
-pub fn finish(
-    run: Run,
-    base: &[String],
-    home: &str,
-    harness: &str,
-    url: Option<&str>,
-) -> Result<Vec<String>, String> {
-    prune_native_dir(home);
-    let mut out = Vec::new();
-    let path = registry_path(home);
-    if std::fs::read_to_string(&path).is_ok_and(|raw| has_stale_memory(&raw))
-        && remove_stale_memory(home).map_err(|e| e.0)?
-    {
-        out.push(format!("removed the earlier memory entry from {path}"));
-    }
-    out.extend(connect(run, base, harness, url)?);
     Ok(out)
 }
 
