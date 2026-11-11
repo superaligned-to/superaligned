@@ -442,6 +442,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
         ServerCfg {
             policy: edition.guard_policy(&cfg),
             ui_origins: cfg.ui_origins.clone(),
+            ingest: crate::IngestLimits::of(&cfg),
         },
     ));
     let (stop, rx) = watch::channel(false);
@@ -497,6 +498,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
             .map_or(0.0, |d| d.as_millis() as f64);
         svc.import_pending(now_ms).await;
         svc.queue_tick(now_ms).await;
+        tasks.push(spawn_ingest_work(Arc::clone(&svc), rx.clone()));
         tasks.push(spawn_idle_flush(Arc::clone(&svc), rx));
     }
     {
@@ -562,6 +564,25 @@ fn spawn_observability<E: Edition>(
             tokio::select! {
                 () = stopped(&mut rx) => return,
                 _ = tick.tick() => boot_observe::pass(&cfg, &*edition, scheduled).await,
+            }
+        }
+    })
+}
+
+fn spawn_ingest_work<S: StorageLike + 'static>(
+    svc: Arc<MemoryService<S>>,
+    mut rx: watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0.0, |d| d.as_millis() as f64);
+            svc.drain_work(now_ms).await;
+            tokio::select! {
+                () = stopped(&mut rx) => return,
+                () = svc.wait_work() => {}
+                () = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
             }
         }
     })

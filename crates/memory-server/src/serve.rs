@@ -1,3 +1,4 @@
+use std::convert::Infallible;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -5,7 +6,8 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
-use http_body_util::Full;
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt as _, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::service::service_fn;
 use hyper::{Request, Response};
@@ -19,6 +21,7 @@ use crate::log;
 use crate::pipeline::{Head, Server, panic_reply};
 use crate::reply::Reply;
 use crate::seam::Gate;
+use crate::stream::{STREAM_PATH, StreamOpen};
 
 type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
@@ -56,7 +59,9 @@ fn head_of(req: &Request<Incoming>, peer: SocketAddr) -> Head {
     }
 }
 
-fn to_response(reply: Reply, head_only: bool) -> Response<Full<Bytes>> {
+type Body = BoxBody<Bytes, Infallible>;
+
+fn to_response(reply: Reply, head_only: bool) -> Response<Body> {
     let mut res = Response::builder().status(reply.status);
     for (k, v) in &reply.headers {
         res = res.header(k.as_str(), v.as_str());
@@ -66,8 +71,8 @@ fn to_response(reply: Reply, head_only: bool) -> Response<Full<Bytes>> {
     } else {
         Bytes::from(reply.body)
     };
-    res.body(Full::new(body)).unwrap_or_else(|_| {
-        let mut r = Response::new(Full::new(Bytes::new()));
+    res.body(Full::new(body).boxed()).unwrap_or_else(|_| {
+        let mut r = Response::new(Full::new(Bytes::new()).boxed());
         *r.status_mut() = hyper::StatusCode::INTERNAL_SERVER_ERROR;
         r
     })
@@ -77,11 +82,24 @@ async fn respond<G: Gate>(
     server: Arc<Server<G>>,
     req: Request<Incoming>,
     peer: SocketAddr,
-) -> Result<Response<Full<Bytes>>, BoxErr> {
+) -> Result<Response<Body>, BoxErr> {
     let head = head_of(&req, peer);
     let head_only = head.method == "HEAD";
     let key = format!("{} {}", head.method, head.target);
     let body = req.into_body();
+    if head.method == "POST" && head.target.split('?').next() == Some(STREAM_PATH) {
+        return Ok(match Arc::clone(&server).open_stream(head, body).await {
+            StreamOpen::Refused(reply) => to_response(reply, false),
+            StreamOpen::Open(acks) => {
+                let mut res = Response::new(acks.boxed());
+                res.headers_mut().insert(
+                    hyper::header::CONTENT_TYPE,
+                    hyper::header::HeaderValue::from_static("application/x-ndjson"),
+                );
+                res
+            }
+        });
+    }
     let handler = server.handle(head, body);
     tokio::pin!(handler);
     let result = std::future::poll_fn(|cx| {
@@ -250,6 +268,7 @@ mod tests {
             crate::ServerCfg {
                 policy: crate::transport::guard_policy_for(&cfg),
                 ui_origins: Vec::new(),
+                ingest: crate::IngestLimits::of(&cfg),
             },
         ));
         let (stop, stopped) = oneshot::channel();

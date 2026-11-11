@@ -196,6 +196,14 @@ name = "wire_boot_admin"
 path = "tests/wire/boot_admin.rs"
 
 [[test]]
+name = "wire_ingest_bench"
+path = "tests/wire/ingest_bench.rs"
+
+[[test]]
+name = "wire_ingest_front_door"
+path = "tests/wire/ingest_front_door.rs"
+
+[[test]]
 name = "wire_aclp_endpoint"
 path = "tests/wire/aclp_endpoint.rs"
 

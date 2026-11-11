@@ -484,6 +484,35 @@
     }
   },
   {
+    "name": "ingest",
+    "description": "Hands a batch of items to the ingest queue and returns at once, without waiting for extraction. Each item names its source (a free-text label for who sent it), its kind (turn, document, fact or event) and a payload for that kind. A turn takes session plus payload {role, content}; a document takes payload {text, title?, slug?}; a fact takes payload {content, category, subject?, entityRef?, structuredAttributes?}; an event only enters the ingest log. Send externalId to make a retry safe: the same namespace, source and externalId is accepted once and reported as a duplicate afterwards. The result lists accepted, duplicate or rejected per item, with a reason for each rejection, plus the queue depth and the credit left for the next batch.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source", "kind", "payload"],
+            "properties": {
+              "source": { "type": "string", "description": "Free-text label for the sender." },
+              "kind": { "type": "string", "enum": ["turn", "document", "fact", "event"] },
+              "externalId": { "type": "string", "description": "Idempotency key within the source." },
+              "at": { "type": "string", "description": "ISO 8601 time of the item; defaults to now." },
+              "session": { "type": "string", "description": "Required for a turn." },
+              "actor": { "type": "string" },
+              "payload": { "type": "object" }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "name": "namespace_list",
     "description": "A page of namespaces available in this access context.",
     "inputSchema": {

@@ -19,16 +19,38 @@ use crate::swr::{Swr, ttl_of};
 pub struct ServerCfg {
     pub policy: GuardPolicy,
     pub ui_origins: Vec<String>,
+    pub ingest: IngestLimits,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct IngestLimits {
+    pub max_body: usize,
+    pub max_batch: usize,
+    pub stream_idle: std::time::Duration,
+    pub stream_max_items: usize,
+}
+
+impl IngestLimits {
+    #[must_use]
+    pub fn of(cfg: &memory_service::config::Config) -> Self {
+        Self {
+            max_body: cfg.ingest_max_body_bytes as usize,
+            max_batch: cfg.ingest_max_batch as usize,
+            stream_idle: std::time::Duration::from_secs(u64::from(cfg.ingest_stream_idle_secs)),
+            stream_max_items: cfg.ingest_stream_max_items as usize,
+        }
+    }
 }
 
 /// The HTTP/MCP request pipeline; the gate supplies identity and access, the
 /// backend serves admitted calls.
 pub struct Server<G: Gate> {
-    gate: G,
-    backend: Arc<dyn Backend<G::Principal>>,
-    policy: GuardPolicy,
+    pub(crate) gate: G,
+    pub(crate) backend: Arc<dyn Backend<G::Principal>>,
+    pub(crate) policy: GuardPolicy,
     allowed: Vec<String>,
-    swr: Swr,
+    pub(crate) swr: Swr,
+    pub(crate) ingest: IngestLimits,
 }
 
 pub struct Head {
@@ -83,13 +105,18 @@ fn refuse(rpc: bool, body: &JsonValue, fail: &Fail) -> Reply {
     )
 }
 
-async fn read_body(body: Incoming, head: &Head, require_json: bool) -> Result<JsonValue, Fail> {
+async fn read_body(
+    body: Incoming,
+    head: &Head,
+    require_json: bool,
+    limit: usize,
+) -> Result<JsonValue, Fail> {
     if require_json && !is_json_content_type(head.header("content-type")) {
         return Err(Fail::range(
             "mutations require Content-Type: application/json",
         ));
     }
-    let bytes = match Limited::new(body, MAX_BODY).collect().await {
+    let bytes = match Limited::new(body, limit).collect().await {
         Ok(c) => c.to_bytes(),
         Err(err)
             if err
@@ -125,11 +152,11 @@ impl<G: Gate> Server<G> {
             policy: cfg.policy,
             allowed: cfg.ui_origins,
             swr: Swr::default(),
+            ingest: cfg.ingest,
         }
     }
 
-    pub async fn handle(&self, head: Head, body: Incoming) -> Reply {
-        let method = head.method.clone();
+    pub(crate) fn check_head(&self, head: &Head) -> Result<ParsedUrl, Reply> {
         let target = head.target.clone();
         let host = head.header("host").map(str::to_owned);
         let target_host = absolute_form_host(&target);
@@ -143,11 +170,18 @@ impl<G: Gate> Server<G> {
             _ => host_refusal(host.as_deref(), &self.policy),
         };
         if let Some(msg) = problem {
-            return err_reply(400, &msg);
+            return Err(err_reply(400, &msg));
         }
         let host = host.unwrap_or_default();
-        let Some(url) = parse_target(&target, &host) else {
-            return err_reply(400, "request target is not a valid URL");
+        parse_target(&target, &host)
+            .ok_or_else(|| err_reply(400, "request target is not a valid URL"))
+    }
+
+    pub async fn handle(&self, head: Head, body: Incoming) -> Reply {
+        let method = head.method.clone();
+        let url = match self.check_head(&head) {
+            Ok(url) => url,
+            Err(reply) => return reply,
         };
 
         if url.pathname == "/healthz" && (method == "GET" || method == "HEAD") {
@@ -244,7 +278,12 @@ impl<G: Gate> Server<G> {
         }
 
         let require_json = method != "GET" && method != "HEAD" && !admitted.bearer;
-        let body = read_body(body, head, require_json).await?;
+        let limit = if key == "POST /v1/ingest" {
+            self.ingest.max_body
+        } else {
+            MAX_BODY
+        };
+        let body = read_body(body, head, require_json, limit).await?;
         let rpc = key == "POST /mcp";
         let (key, id) = if rpc {
             (key, None)
@@ -319,6 +358,7 @@ impl<G: Gate> Server<G> {
             Ok::<Reply, Fail>(match self.backend.call(&call).await? {
                 Out::Json(v) => Reply::json(200, &v),
                 Out::Accepted(v) => Reply::json(202, &v),
+                Out::Coded(status, v) => Reply::json(status, &v),
             })
         };
         if method != "GET" {

@@ -67,6 +67,7 @@ impl Fail {
 pub enum Out {
     Json(JsonValue),
     Accepted(JsonValue),
+    Coded(u16, JsonValue),
 }
 
 pub struct Call<'a, P = ()> {

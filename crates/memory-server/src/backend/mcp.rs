@@ -113,7 +113,7 @@ impl<S: StorageLike + 'static> Adapter<'_, S> {
             Err(Fail::new(404, format!("no such route: {}", rc.key)))
         };
         match out.map_err(fail_err)? {
-            Out::Json(v) | Out::Accepted(v) => Ok(v),
+            Out::Json(v) | Out::Accepted(v) | Out::Coded(_, v) => Ok(v),
         }
     }
 }

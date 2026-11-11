@@ -10,6 +10,10 @@ use super::agent_conv::{bflag, bnum, braw, bstr, json_of, list_response, n, obj,
 use super::{ServiceBackend, fail_of};
 use crate::seam::{Call, Fail, Out};
 
+fn to_value(v: &JsonValue) -> serde_json::Value {
+    serde_json::from_str(&v.to_json_string()).unwrap_or(serde_json::Value::Null)
+}
+
 fn q_num(c: &Call<'_>, k: &str) -> Option<f64> {
     c.url
         .get(k)
@@ -112,6 +116,31 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 .await
                 .map(Out::Json)
                 .map_err(|f| fail_of(&f))
+        }
+        "POST /v1/ingest" => {
+            async {
+                let items: Vec<serde_json::Value> = match body.get("items") {
+                    Some(JsonValue::Array(list)) => list.iter().map(to_value).collect(),
+                    Some(_) => return Err(Fail::new(400, "items must be an array")),
+                    None => vec![to_value(body)],
+                };
+                let out = svc
+                    .ingest(p, c.agent, &items)
+                    .await
+                    .map_err(|f| fail_of(&f))?;
+                let rejected = out
+                    .results
+                    .iter()
+                    .filter(|r| r.status == "rejected")
+                    .count();
+                let status = match rejected {
+                    0 => 202,
+                    n if n == out.results.len() => 422,
+                    _ => 207,
+                };
+                Ok(Out::Coded(status, out.to_json()))
+            }
+            .await
         }
         "GET /v1/ingest-queue" => {
             let req = IngestQueueIn {
