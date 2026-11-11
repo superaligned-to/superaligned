@@ -1,0 +1,186 @@
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use url::{Host, Url};
+
+pub const DEFAULT_API: &str = "http://127.0.0.1:8787";
+pub const DEFAULT_SHORTCUT: &str = "CmdOrCtrl+Shift+M";
+pub const TEMPLATE: &str = "# memory desktop settings. Restart the app after editing.\n\
+\n\
+# The memory API the app talks to. Loopback only.\n\
+api = \"http://127.0.0.1:8787\"\n\
+\n\
+# Load this dashboard instead of the built-in one. Empty uses the built-in dashboard.\n\
+dashboard = \"\"\n\
+\n\
+# Optional namespace for quick recall. Empty uses the daemon default.\n\
+namespace = \"\"\n\
+\n\
+# Start the memory daemon on launch when it is not running.\n\
+start_daemon = false\n\
+\n\
+# Global shortcut for quick recall.\n\
+shortcut = \"CmdOrCtrl+Shift+M\"\n\
+\n\
+# Show the Dock icon. By default the app lives in the menu bar only.\n\
+show_dock = false\n\
+\n\
+# Seconds between health checks.\n\
+poll_secs = 5\n\
+\n\
+# Path to the memory binary. Empty searches ~/.local/bin and PATH.\n\
+memory_bin = \"\"\n";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub api: String,
+    pub dashboard: String,
+    pub namespace: String,
+    pub start_daemon: bool,
+    pub shortcut: String,
+    pub show_dock: bool,
+    pub poll_secs: u64,
+    pub memory_bin: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            api: DEFAULT_API.to_owned(),
+            dashboard: String::new(),
+            namespace: String::new(),
+            start_daemon: false,
+            shortcut: DEFAULT_SHORTCUT.to_owned(),
+            show_dock: false,
+            poll_secs: 5,
+            memory_bin: String::new(),
+        }
+    }
+}
+
+fn loopback(raw: &str, key: &str) -> Result<(), String> {
+    let url = Url::parse(raw).map_err(|e| format!("{key} is not a URL: {e}"))?;
+
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(format!("{key} must be http or https"));
+    }
+
+    let ok = match url.host() {
+        Some(Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(Host::Ipv4(a)) => a.is_loopback(),
+        Some(Host::Ipv6(a)) => a.is_loopback(),
+        None => false,
+    };
+
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "{key} must point at this machine (127.0.0.1, ::1 or localhost)"
+        ))
+    }
+}
+
+pub fn validate(cfg: &Config) -> Result<(), String> {
+    loopback(&cfg.api, "api")?;
+
+    if !cfg.dashboard.is_empty() {
+        loopback(&cfg.dashboard, "dashboard")?;
+    }
+
+    if cfg.shortcut.trim().is_empty() {
+        return Err("shortcut must not be empty".to_owned());
+    }
+
+    if !(2..=300).contains(&cfg.poll_secs) {
+        return Err("poll_secs must be between 2 and 300".to_owned());
+    }
+
+    Ok(())
+}
+
+pub fn parse(text: &str) -> Result<Config, String> {
+    let cfg: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+
+    validate(&cfg)?;
+
+    Ok(cfg)
+}
+
+pub fn load(path: &Path) -> Result<Config, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+pub fn api_base(cfg: &Config) -> String {
+    cfg.api.trim_end_matches('/').to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_file_is_the_defaults() {
+        assert_eq!(parse("").ok(), Some(Config::default()));
+    }
+
+    #[test]
+    fn the_template_parses_to_the_defaults() {
+        assert_eq!(parse(TEMPLATE).ok(), Some(Config::default()));
+    }
+
+    #[test]
+    fn a_missing_file_is_the_defaults() {
+        let path = std::env::temp_dir().join("memory-desktop-no-such-config.toml");
+
+        assert_eq!(load(&path).ok(), Some(Config::default()));
+    }
+
+    #[test]
+    fn a_remote_api_is_refused() {
+        let err = parse("api = \"https://memory.example.com\"")
+            .err()
+            .unwrap_or_default();
+
+        assert!(err.contains("this machine"), "{err}");
+    }
+
+    #[test]
+    fn loopback_spellings_pass() {
+        for url in [
+            "http://127.0.0.1:8787",
+            "http://localhost:9",
+            "http://[::1]:8787",
+        ] {
+            assert!(loopback(url, "api").is_ok(), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_non_http_scheme_is_refused() {
+        assert!(parse("api = \"file:///etc/passwd\"").is_err());
+    }
+
+    #[test]
+    fn unknown_keys_are_refused() {
+        assert!(parse("typo = 1").is_err());
+    }
+
+    #[test]
+    fn the_poll_interval_is_bounded() {
+        assert!(parse("poll_secs = 1").is_err());
+        assert!(parse("poll_secs = 301").is_err());
+        assert!(parse("poll_secs = 30").is_ok());
+    }
+
+    #[test]
+    fn a_custom_dashboard_must_be_loopback_too() {
+        assert!(parse("dashboard = \"http://example.com\"").is_err());
+        assert!(parse("dashboard = \"http://127.0.0.1:8790\"").is_ok());
+    }
+}
