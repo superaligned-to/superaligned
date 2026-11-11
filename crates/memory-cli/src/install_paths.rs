@@ -1,5 +1,3 @@
-use std::path::{Path, PathBuf};
-
 use memory_service::config::Config;
 use url::Url;
 
@@ -55,14 +53,6 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
     let origin = url.origin().ascii_serialization();
     let path = url.path().trim_end_matches('/');
     Ok(format!("{origin}{path}"))
-}
-
-pub fn v1_resource_for(server: &str) -> String {
-    format!("{server}/v1")
-}
-
-pub fn default_settings_file(home: &str) -> PathBuf {
-    Path::new(home).join(".memory").join("harness.toml")
 }
 
 #[cfg(test)]

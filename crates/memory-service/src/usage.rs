@@ -6,7 +6,6 @@ use serde::Serialize;
 
 use crate::parse_instant;
 
-const CACHE_MS: f64 = 60_000.0;
 const DAYS_KEPT: usize = 14;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -200,31 +199,6 @@ fn measure(root: &Path, measured_at: String) -> UsageReport {
     }
 }
 
-pub async fn measure_usage(data_dir: &Path, now: &(dyn Fn() -> String + Sync)) -> UsageReport {
-    let root = std::path::absolute(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
-    let key = root.to_string_lossy().into_owned();
-    let stamp = now();
-    let at_ms = parse_instant(&stamp).unwrap_or(f64::NAN);
-    {
-        let cache = CACHE.lock().unwrap_or_else(|err| err.into_inner());
-        if let Some((at, report)) = cache.get(&key)
-            && at_ms - *at < CACHE_MS
-        {
-            return report.clone();
-        }
-    }
-    let walked = root.clone();
-    let measured = stamp.clone();
-    let report = tokio::task::spawn_blocking(move || measure(&walked, measured))
-        .await
-        .unwrap_or_else(|_| measure(&root, stamp));
-    CACHE
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .insert(key, (at_ms, report.clone()));
-    report
-}
-
 pub fn cached_usage(data_dir: &Path) -> Option<UsageReport> {
     let root = std::path::absolute(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
     CACHE
@@ -257,8 +231,4 @@ pub async fn refresh_usage(data_dir: &Path, now: &(dyn Fn() -> String + Sync)) -
         (parse_instant(&stamp).unwrap_or(0.0), report.clone()),
     );
     report
-}
-
-pub fn clear_usage_cache() {
-    CACHE.lock().unwrap_or_else(|err| err.into_inner()).clear();
 }

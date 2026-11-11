@@ -121,12 +121,6 @@ pub struct RecallInput {
     pub rerank: Option<RecordedRerank>,
 }
 
-/// `recallParamsOf`.
-#[must_use]
-pub fn recall_params_of(params: &RecallParams) -> RecallParams {
-    params.clone()
-}
-
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// `recallEntry`: the next process sequence number, screening the text.
@@ -202,15 +196,6 @@ pub fn recall_dropped_path_for(data_dir: &Path, namespace: &str) -> PathBuf {
     data_dir
         .join(encode_namespace(namespace))
         .join("recall-journal-dropped.json")
-}
-
-/// `readRecallDropped`.
-pub async fn read_recall_dropped(data_dir: &Path, namespace: &str) -> Result<u64, StoreError> {
-    Ok(
-        memory_store::ledger::read_dropped_count(&recall_dropped_path_for(data_dir, namespace))
-            .await?
-            .count,
-    )
 }
 
 /// `appendRecallEntry`: never throws — losing the record of a recall must not

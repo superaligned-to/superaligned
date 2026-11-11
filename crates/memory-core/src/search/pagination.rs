@@ -27,14 +27,9 @@ use std::collections::BTreeMap;
 
 use crate::base64url::{base64_url_decode, base64_url_encode};
 use crate::js_json::JsonValue;
-use crate::js_text::{js_length, js_trim};
+use crate::js_text::js_length;
 use crate::types::MemoryFrontmatter;
 
-/// How many rows the ranked search returns before filters narrow them.
-pub const SEARCH_PAGE_WINDOW: i64 = 100;
-/// The most snapshots one service keeps, and how long one lives.
-pub const SNAPSHOT_LIMIT: usize = 100;
-pub const SNAPSHOT_TTL_MS: f64 = 600_000.0;
 pub const SEARCH_CURSOR_MAX_UNITS: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -354,13 +349,6 @@ pub fn page_snapshot(
         cursor += 1;
     }
     Ok((ids, cursor < snapshot.ids.len()))
-}
-
-/// The trimmed text a filter name carries, for a caller that has already
-/// validated it (the search route trims nothing else).
-#[must_use]
-pub fn filter_name_trimmed(value: &str) -> String {
-    js_trim(value).to_owned()
 }
 
 #[cfg(test)]

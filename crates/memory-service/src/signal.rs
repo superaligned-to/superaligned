@@ -128,16 +128,6 @@ impl SignalWords {
         words
     }
 
-    /// The level lists in evaluation order, with their names.
-    #[must_use]
-    pub fn by_level(&self) -> [(&'static str, &[String]); 3] {
-        [
-            ("high", &self.high),
-            ("medium", &self.medium),
-            ("low", &self.low),
-        ]
-    }
-
     /// Read the lists off a resolved settings value. Missing levels read as
     /// empty, mirroring a store written before the field existed.
     #[must_use]

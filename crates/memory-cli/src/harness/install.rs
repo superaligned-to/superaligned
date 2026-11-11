@@ -151,18 +151,6 @@ fn set(o: &mut Obj, k: &str, v: JsonValue) {
     }
 }
 
-fn read_path<'a>(root: &'a [(String, JsonValue)], path: &[&str]) -> Option<&'a JsonValue> {
-    let (head, rest) = path.split_first()?;
-    let v = field(root, head)?;
-    if rest.is_empty() {
-        return Some(v);
-    }
-    match v {
-        JsonValue::Object(o) => read_path(o, rest),
-        _ => None,
-    }
-}
-
 fn write_path(root: &[(String, JsonValue)], path: &[&str], val: JsonValue) -> Obj {
     let Some((head, rest)) = path.split_first() else {
         return root.to_vec();
@@ -182,28 +170,6 @@ fn write_path(root: &[(String, JsonValue)], path: &[&str], val: JsonValue) -> Ob
         JsonValue::Object(write_path(&base, rest, val)),
     );
     out
-}
-
-pub fn merge_section(
-    existing: Option<&[(String, JsonValue)]>,
-    incoming: &[(String, JsonValue)],
-    path: &[&str],
-) -> Result<Obj, InstallError> {
-    let base = existing.unwrap_or(&[]);
-    let Some(JsonValue::Object(inc)) = read_path(incoming, path) else {
-        return fail(format!(
-            "planned config has no {} object to merge",
-            path.join(".")
-        ));
-    };
-    let mut merged: Obj = match read_path(base, path) {
-        Some(JsonValue::Object(o)) => o.clone(),
-        _ => Vec::new(),
-    };
-    for (name, entry) in inc {
-        set(&mut merged, name, entry.clone());
-    }
-    Ok(write_path(base, path, JsonValue::Object(merged)))
 }
 
 fn is_current_mcp_client(entry: &JsonValue) -> bool {

@@ -109,12 +109,6 @@ fn excerpt_of(content: &str, start: usize, end: usize) -> String {
     format!("{excerpt}\u{2026}")
 }
 
-/// `containsCredential`.
-#[must_use]
-pub fn contains_credential(content: &str) -> bool {
-    !find_credentials(content).is_empty()
-}
-
 /// One operator rule: a compiled pattern and its source, which appears in
 /// refusals and journal details.
 #[derive(Clone, Debug)]

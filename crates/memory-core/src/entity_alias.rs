@@ -361,11 +361,6 @@ impl AliasBook {
         &self.staged
     }
 
-    #[must_use]
-    pub fn into_staged(self) -> Vec<AliasEntry> {
-        self.staged
-    }
-
     pub fn stage(&mut self, name: &str, entity: &str, stamp: &Stamp) -> Result<(), AliasError> {
         let from = normalize_alias_name(name);
         let wanted = normalize_alias_name(entity);

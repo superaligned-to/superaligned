@@ -135,11 +135,6 @@ impl LiveGraph {
         &self.view
     }
 
-    #[must_use]
-    pub fn into_view(self) -> GraphView {
-        self.view
-    }
-
     /// Applies a change set: `changed` ids whose live facts are now `fresh`
     /// (an id absent from `fresh` left the live set). `false` means the change
     /// breaks the one-owner-per-edge rule and the caller must build afresh.

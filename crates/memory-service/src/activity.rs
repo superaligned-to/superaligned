@@ -599,18 +599,6 @@ fn summarize_events(events: &[ActivityEvent], namespace: &str) -> Summary {
     }
 }
 
-pub fn build_activity(
-    ingest: &[JournalEntry],
-    recalls: &[RecallJournalEntry],
-    access: &AccessContext<'_>,
-    namespace: &str,
-    filters: &ActivityFilters,
-    now_ms: f64,
-) -> Result<ActivityResponse, ActivityError> {
-    let query = resolve_query(access, namespace, filters, now_ms)?;
-    build_activity_with_query(ingest, recalls, namespace, filters, query)
-}
-
 fn build_activity_with_query(
     ingest: &[JournalEntry],
     recalls: &[RecallJournalEntry],

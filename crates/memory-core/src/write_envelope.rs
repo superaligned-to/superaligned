@@ -18,13 +18,8 @@ use crate::content_hash::compute_hash;
 use crate::js_json::JsonValue;
 use crate::js_text::js_trim;
 use crate::types::{
-    ImportanceScore, MemoryFile, MemoryFrontmatter, MemoryLink, MemorySubject, MemoryWrite,
-    ProvenanceSource,
+    ImportanceScore, MemoryFrontmatter, MemoryLink, MemorySubject, MemoryWrite, ProvenanceSource,
 };
-
-/// `MEMORY_ID_SHAPE`: content-hash ids only. A traversal value never reaches a
-/// path builder.
-pub const MEMORY_ID_SHAPE_PREFIX: &str = "mem-";
 
 /// The write input, one field per Node property.
 #[derive(Clone, Debug, Default)]
@@ -422,16 +417,6 @@ pub fn compose_memory_envelope_in(
 #[must_use]
 pub fn sealed_to_memory_write(envelope: &SealedMemoryEnvelope) -> MemoryWrite {
     MemoryWrite {
-        frontmatter: envelope.frontmatter.clone(),
-        content: envelope.content.clone(),
-    }
-}
-
-/// The record view of a sealed envelope, as persist journals and indexes it.
-#[must_use]
-pub fn sealed_to_memory_file(envelope: &SealedMemoryEnvelope, locator: String) -> MemoryFile {
-    MemoryFile {
-        locator,
         frontmatter: envelope.frontmatter.clone(),
         content: envelope.content.clone(),
     }

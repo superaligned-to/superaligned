@@ -6,15 +6,6 @@ pub fn has(argv: &[String], name: &str) -> bool {
     index_of(argv, name).is_some()
 }
 
-pub fn flag_value(argv: &[String], flag: &str) -> Option<String> {
-    let i = index_of(argv, flag)?;
-    let val = argv.get(i + 1)?;
-    if val.starts_with("--") {
-        return None;
-    }
-    Some(val.clone())
-}
-
 pub fn read_flag(argv: &[String], name: &str) -> Result<Option<String>, String> {
     let flag = format!("--{name}");
     let Some(i) = index_of(argv, &flag) else {

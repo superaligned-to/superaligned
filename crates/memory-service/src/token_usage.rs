@@ -2,10 +2,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use memory_store::port::StoreError;
-use memory_store::registry::{read_state, with_state_lock, write_state_file};
+use memory_store::registry::read_state;
 use serde_json::Value;
 
-pub const FLUSH_INTERVAL_MS: u64 = 30_000;
 const FILE_VERSION: u64 = 1;
 
 pub type TokenUsageMap = BTreeMap<String, String>;
@@ -79,33 +78,6 @@ pub async fn read_token_usage(data_dir: &Path) -> Result<TokenUsageMap, StoreErr
 
 pub async fn open_token_usage(data_dir: &Path) -> Result<TokenUsage, StoreError> {
     Ok(TokenUsage::new(read_token_usage(data_dir).await?))
-}
-
-pub async fn flush_token_usage(data_dir: &Path, usage: &mut TokenUsage) -> bool {
-    if !usage.dirty() {
-        return false;
-    }
-    let target = token_usage_path(data_dir);
-    let snap = usage.snapshot();
-    let merge = snap.clone();
-    let path = target.clone();
-    let wrote = with_state_lock(&target, move || async move {
-        let raw = read_state(&path).await.ok().flatten();
-        let mut merged = raw.as_deref().map(parse_usage).unwrap_or_default();
-        for (id, at) in merge {
-            if merged.get(&id).is_none_or(|held| *held < at) {
-                merged.insert(id, at);
-            }
-        }
-        let body = serde_json::json!({ "version": FILE_VERSION, "lastUsed": merged });
-        let text = serde_json::to_string_pretty(&body).unwrap_or_default();
-        write_state_file(&path, &format!("{text}\n")).await.is_ok()
-    })
-    .await;
-    if wrote && usage.snapshot() == snap {
-        usage.mark_flushed();
-    }
-    wrote
 }
 
 #[cfg(test)]

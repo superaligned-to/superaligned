@@ -192,26 +192,6 @@ pub struct SpreadReport {
     pub spread: f64,
 }
 
-pub async fn measure_spread(
-    client: &LlmClient,
-    prompt: &str,
-    context: &str,
-    samples: usize,
-) -> Result<SpreadReport, LlmError> {
-    let mut scores = Vec::new();
-    for _ in 0..samples {
-        scores.push(judge_context(client, prompt, context).await?.relevance);
-    }
-    let min = scores.iter().copied().fold(f64::INFINITY, f64::min);
-    let max = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    Ok(SpreadReport {
-        samples: scores.len(),
-        min,
-        max,
-        spread: max - min,
-    })
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct RankedCandidate {
     pub id: String,

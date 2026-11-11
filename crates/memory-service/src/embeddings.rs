@@ -688,9 +688,6 @@ impl Embeddings for OpenAiEmbeddings {
     }
 }
 
-/// The driver names [`create_embeddings`] understands.
-pub const DRIVERS: [&str; 2] = ["none", "openai-compatible"];
-
 /// The config view the selector needs.
 pub struct EmbeddingConfig {
     pub driver: String,

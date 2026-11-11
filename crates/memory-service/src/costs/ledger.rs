@@ -9,7 +9,6 @@
 use std::path::{Path, PathBuf};
 
 use memory_core::js_json::JsonValue;
-use memory_store::atomic::atomic_write_file;
 use memory_store::ledger::append_line;
 use memory_store::port::StoreError;
 use memory_store::registry::{
@@ -258,19 +257,6 @@ fn parse_attempt(line: &str) -> Result<UsageAttempt, CostError> {
         return Err(invalid());
     }
     serde_json::from_str(line).map_err(|_| invalid())
-}
-
-/// The in-process writer used to seed a deterministic line in tests.
-pub async fn write_attempt_line(data_dir: &Path, attempt: &UsageAttempt) -> Result<(), CostError> {
-    let file = day_path(data_dir, &attempt.at);
-    let line = serde_json::to_string(attempt).map_err(|error| CostError {
-        message: error.to_string(),
-    })?;
-    atomic_write_file(&file, &format!("{line}\n"))
-        .await
-        .map_err(|error| CostError {
-            message: error.to_string(),
-        })
 }
 
 /// The `finishAttempt` payload `meteredFetch` builds from a response: usage,

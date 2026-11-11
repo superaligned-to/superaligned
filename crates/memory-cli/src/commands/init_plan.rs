@@ -283,13 +283,6 @@ pub fn decision_key_note(a: &InitAnswers, env: &Env) -> Option<(String, String)>
     ))
 }
 
-pub fn default_config_path(cwd: &str) -> String {
-    Path::new(cwd)
-        .join("memory.toml")
-        .to_string_lossy()
-        .into_owned()
-}
-
 pub fn validate_namespace(raw: &str) -> Option<String> {
     let name = raw.trim();
     if name.is_empty() {

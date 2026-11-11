@@ -17,7 +17,7 @@ use super::ledger::{
     AttemptFields, AttemptResult, attempt_result_from_response, begin_attempt, finish_attempt,
 };
 use super::pricing::normalize_usage;
-use super::{AttemptKind, AttemptProvider, AttemptStatus, TokenCounts, UsageAttempt};
+use super::{AttemptKind, AttemptProvider, AttemptStatus, UsageAttempt};
 
 /// `meteredFetch`'s provider rule: OpenAI itself only for the two API paths on
 /// the OpenAI origin; everything else is a custom endpoint.
@@ -230,13 +230,6 @@ impl crate::llm::codex::CodexMeter for LedgerCodexMeter {
             }
         });
     }
-}
-
-/// The token counts a response body carries, for callers that only need those.
-#[must_use]
-pub fn response_tokens(payload: &JsonValue, embedding: bool) -> TokenCounts {
-    let raw = usage_object(payload.get("usage").unwrap_or(&JsonValue::Null), 0);
-    normalize_usage(raw.as_ref(), embedding)
 }
 
 #[cfg(test)]

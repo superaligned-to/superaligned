@@ -27,7 +27,7 @@ use memory_core::write_envelope::{
 use memory_store::port::{MemoryPatch, StorageLike};
 
 use crate::costs::with_cost_stage;
-use crate::embeddings::{Embeddings, cosine};
+use crate::embeddings::Embeddings;
 use crate::extraction::ExtractedFact;
 use crate::judge::{JudgeOptions, judge_fact_durability};
 use crate::llm::LlmClient;
@@ -583,10 +583,4 @@ async fn index_vector<S: StorageLike>(deps: &PersistDeps<'_, S>, file: &MemoryFi
     let _ = vectors
         .upsert(&[(id.to_owned(), file.content.clone(), vector.clone())])
         .await;
-}
-
-/// Cosine similarity, exposed for parity with the Node `persist.ts` export.
-#[must_use]
-pub fn cosine_of(a: &[f64], b: &[f64]) -> f64 {
-    cosine(a, b)
 }

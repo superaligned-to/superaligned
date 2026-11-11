@@ -133,12 +133,6 @@ pub async fn capture_spend<T>(work: impl std::future::Future<Output = T>) -> (T,
     (out, totals)
 }
 
-pub fn current_spend() -> Spend {
-    CAPTURED_SPEND
-        .try_with(|capture| capture.lock().unwrap_or_else(|e| e.into_inner()).clone())
-        .unwrap_or_default()
-}
-
 pub(crate) fn capture_attempt(attempt: &UsageAttempt) {
     let _ = CAPTURED_SPEND.try_with(|capture| {
         let mut spend = capture.lock().unwrap_or_else(|e| e.into_inner());
@@ -262,16 +256,7 @@ pub struct UsageAttempt {
     pub equivalent_reason: Option<String>,
 }
 
-impl UsageAttempt {
-    /// The context fields, as the ledger writes them.
-    pub fn with_context(mut self, context: &CostContext) -> Self {
-        self.operation = context.operation.clone();
-        self.stage = context.stage.clone();
-        self.namespace = context.namespace.clone();
-        self.token_id = context.token_id.clone();
-        self
-    }
-}
+impl UsageAttempt {}
 
 /// An ISO-8601 timestamp with milliseconds and `Z`, like `toISOString`.
 #[must_use]

@@ -7,7 +7,7 @@ use url::Url;
 
 use super::init_plan::validate_server_url;
 use crate::harness::install::apply;
-use crate::harness::plan::{HARNESS_IDS, InstallOpts, plan_for_env};
+use crate::harness::plan::{InstallOpts, plan_for_env};
 use crate::http::{client, failure_text};
 use crate::install_paths::{hook_binary_path, normalize_server_url};
 use crate::prompt::{PromptCancelled, cancelled};
@@ -317,14 +317,11 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
     Ok(CommandResult::ok(Vec::new()))
 }
 
-pub fn known_harnesses() -> [&'static str; 12] {
-    HARNESS_IDS
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::harness::plan::HARNESS_IDS;
 
     #[test]
     fn interactive_choices_cover_every_installable_harness_once() {

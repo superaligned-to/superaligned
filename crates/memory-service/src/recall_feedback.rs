@@ -52,15 +52,6 @@ pub fn recall_feedback_dropped_path(data_dir: &Path) -> PathBuf {
     data_dir.join("state").join("recall-feedback-dropped.json")
 }
 
-/// `readRecallFeedbackDropped`, through the shared counter reader.
-pub async fn read_recall_feedback_dropped(data_dir: &Path) -> Result<u64, StoreError> {
-    Ok(
-        memory_store::ledger::read_dropped_count(&recall_feedback_dropped_path(data_dir))
-            .await?
-            .count,
-    )
-}
-
 fn text(value: Option<&JsonValue>) -> Option<String> {
     match value {
         Some(JsonValue::String(text)) if !text.is_empty() => Some(text.clone()),

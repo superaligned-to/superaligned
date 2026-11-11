@@ -19,11 +19,7 @@ use memory_store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::ingest_queue::record_dropped;
 use crate::random::hex_lower;
-
-pub const CORRECTION_KINDS: [&str; 4] = ["detected", "applied", "unresolved", "undone"];
-pub const CORRECTION_POLARITIES: [&str; 2] = ["update", "retract"];
 
 /// One sighting of a detection: a replay inside the window is not a repeat.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -691,19 +687,6 @@ pub async fn erase_corrections_for(data_dir: &Path, ids: &[String]) -> u64 {
         erased
     })
     .await
-}
-
-/// The dropped counter is read through the ingest queue's helper so the
-/// `dropped` document shape stays in one place.
-pub async fn dropped_count_via_journal(target: &Path) -> Result<u64, StoreError> {
-    Ok(memory_store::ledger::read_dropped_count(target)
-        .await?
-        .count)
-}
-
-/// Re-export of the counter writer for callers that only need the increment.
-pub async fn bump_dropped(target: &Path) -> Result<(), StoreError> {
-    record_dropped(target, "corrections", "state").await
 }
 
 #[cfg(test)]

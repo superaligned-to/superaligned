@@ -14,14 +14,6 @@ use crate::args::{last_of, parse_long};
 use crate::backend::{Backend, Storage};
 use crate::result::CommandResult;
 
-pub const EXPORT_STREAMS: [&str; 5] = [
-    "memories",
-    "ingest-queue",
-    "recalls",
-    "feedback",
-    "corrections",
-];
-
 pub const EXPORT_FORMAT_VERSION: u32 = 1;
 
 const STREAM_FLAGS: [(&str, &str); 5] = [
