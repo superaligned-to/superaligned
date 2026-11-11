@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { useRequest } from "../../api/context.tsx";
@@ -14,9 +14,10 @@ import { formatAge } from "../../format/age.ts";
 import { formatBytes } from "../../format/bytes.ts";
 import { formatCount } from "../../format/count.ts";
 import { useNamespace } from "../../shell/namespaces.ts";
-import { recallOptions } from "../activity/index.ts";
+import { recentRecallsOptions } from "../activity/index.ts";
 import type { CategoryCount, Overview } from "./api.ts";
 import { overviewQueries } from "./api.ts";
+import { keepRate, percent, recallStats, signedPercent, versusAverage } from "./derive.ts";
 import { Onboarding } from "./onboarding.tsx";
 import { SystemPanel } from "./system-panel.tsx";
 
@@ -106,14 +107,59 @@ function Attention({ data }: { data: Overview }): ReactElement {
   );
 }
 
-function RecentRecalls({ namespace }: { namespace: string | undefined }): ReactElement {
+function useRecent(namespace: string | undefined) {
   const req = useRequest();
 
   const ns = useNamespace(namespace) ?? "";
 
-  const q = useInfiniteQuery({ ...recallOptions(req, ns), enabled: ns !== "", refetchInterval: 10_000 });
+  return useQuery({ ...recentRecallsOptions(req, ns), enabled: ns !== "", refetchInterval: 15_000 });
+}
 
-  const items = (q.data?.pages[0]?.items ?? []).slice(0, 6);
+function Pulse({ data, namespace }: { data: Overview; namespace: string | undefined }): ReactElement {
+  const recent = useRecent(namespace);
+
+  const stats = recallStats(recent.data?.items ?? []);
+
+  const rate = keepRate(data.days);
+
+  const vs = versusAverage(data.today.arrived, data.weekAverage.arrived);
+
+  return (
+    <div className="stats">
+      <Stat
+        label="Kept, 7 days"
+        value={rate === null ? "–" : percent(rate)}
+        hint={`${formatCount(data.days.reduce((a, d) => a + d.kept, 0))} of ${formatCount(data.days.reduce((a, d) => a + d.arrived, 0))} observed`}
+      />
+      <Stat
+        label="Today vs average"
+        value={
+          vs === null ? (
+            "–"
+          ) : (
+            <span className={`ui-stat__delta ui-stat__delta--${vs >= 0 ? "up" : "down"}`}>{signedPercent(vs)}</span>
+          )
+        }
+        hint="observations"
+      />
+      <Stat
+        label="Recalls used"
+        value={stats.n === 0 ? "–" : percent(stats.hitRate)}
+        hint={`last ${formatCount(stats.n)} recalls`}
+      />
+      <Stat
+        label="Recall latency"
+        value={stats.medianMs === null ? "–" : `${formatCount(Math.round(stats.medianMs))} ms`}
+        hint={`median · ${formatCount(Math.round(stats.avgTokens))} tokens avg`}
+      />
+    </div>
+  );
+}
+
+function RecentRecalls({ namespace }: { namespace: string | undefined }): ReactElement {
+  const q = useRecent(namespace);
+
+  const items = (q.data?.items ?? []).slice(0, 6);
 
   if (items.length === 0) {
     return <p className="muted">No recalls yet. They appear here as your agents start sessions.</p>;
@@ -164,6 +210,7 @@ export function OverviewPage({ namespace }: OverviewPageProps): ReactElement {
             <Onboarding data={data} alerts={alerts.data} />
             <div className="grid">
               <Totals data={data} />
+              <Pulse data={data} namespace={namespace} />
               <Arrivals data={data} />
               <Panel title="Recent recalls" wide>
                 <RecentRecalls namespace={namespace} />
