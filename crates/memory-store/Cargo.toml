@@ -31,4 +31,3 @@ rustls-native-certs = { workspace = true }
 # scripts/check-crates.mjs.
 rusqlite = { workspace = true }
 uuid = { workspace = true }
-chrono = { workspace = true }
