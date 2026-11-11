@@ -14,6 +14,7 @@ use crate::routes::{EE_ROUTES, HEALTHZ_PRODUCT, MAX_BODY, match_route};
 use crate::seam::{
     AccessRequest, Backend, Call, Fail, Gate, McpCall, NOT_AVAILABLE_ON_EDITION, Out,
 };
+use crate::swr::{Swr, ttl_of};
 
 pub struct ServerCfg {
     pub policy: GuardPolicy,
@@ -27,6 +28,7 @@ pub struct Server<G: Gate> {
     backend: Arc<dyn Backend<G::Principal>>,
     policy: GuardPolicy,
     allowed: Vec<String>,
+    swr: Swr,
 }
 
 pub struct Head {
@@ -122,6 +124,7 @@ impl<G: Gate> Server<G> {
             backend,
             policy: cfg.policy,
             allowed: cfg.ui_origins,
+            swr: Swr::default(),
         }
     }
 
@@ -312,10 +315,31 @@ impl<G: Gate> Server<G> {
             body: &body,
             url,
         };
-        Ok(match self.backend.call(&call).await? {
-            Out::Json(v) => Reply::json(200, &v),
-            Out::Accepted(v) => Reply::json(202, &v),
-        })
+        let run = || async {
+            Ok::<Reply, Fail>(match self.backend.call(&call).await? {
+                Out::Json(v) => Reply::json(200, &v),
+                Out::Accepted(v) => Reply::json(202, &v),
+            })
+        };
+        if method != "GET" {
+            let reply = run().await;
+            self.swr.clear();
+            return reply;
+        }
+        let Some(ttl) = ttl_of(key, head.header("x-memory-stale-ok")) else {
+            return run().await;
+        };
+        let id = format!(
+            "{key}?{}|{}|{}",
+            url.search, access.token_id, access.write_namespace
+        );
+        let reply = self
+            .swr
+            .get_or(&id, ttl, || async {
+                run().await.unwrap_or_else(|f| fail_reply(&f))
+            })
+            .await;
+        Ok(reply)
     }
 }
 

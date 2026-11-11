@@ -16,6 +16,40 @@ fn q_num(c: &Call<'_>, k: &str) -> Option<f64> {
         .map(|v| JsonValue::String(v.to_owned()).to_number())
 }
 
+const HEAVY_RECALL_FIELDS: [&str; 4] = ["context", "seeds", "walk", "scores"];
+
+fn slim_recalls(v: JsonValue) -> JsonValue {
+    let JsonValue::Object(fields) = v else {
+        return v;
+    };
+    JsonValue::Object(
+        fields
+            .into_iter()
+            .map(|(k, val)| match (k.as_str(), val) {
+                ("items", JsonValue::Array(items)) => (
+                    k,
+                    JsonValue::Array(
+                        items
+                            .into_iter()
+                            .map(|item| match item {
+                                JsonValue::Object(f) => JsonValue::Object(
+                                    f.into_iter()
+                                        .filter(|(name, _)| {
+                                            !HEAVY_RECALL_FIELDS.contains(&name.as_str())
+                                        })
+                                        .collect(),
+                                ),
+                                other => other,
+                            })
+                            .collect(),
+                    ),
+                ),
+                (_, val) => (k, val),
+            })
+            .collect(),
+    )
+}
+
 fn undo_json(o: &memory_service::correction_apply::CorrectionUndoOutcome) -> JsonValue {
     let mut out = vec![
         ("undone", JsonValue::Bool(o.undone)),
@@ -87,9 +121,10 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 cursor: qstr(url, "cursor"),
                 limit: q_num(c, "limit"),
             };
+            let summary = c.url.get("view") == Some("summary");
             svc.recall_journal(p, &req)
                 .await
-                .map(Out::Json)
+                .map(|v| Out::Json(if summary { slim_recalls(v) } else { v }))
                 .map_err(|f| fail_of(&f))
         }
         "GET /v1/activity" => {
@@ -198,4 +233,22 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         _ => return None,
     };
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_summary_view_drops_the_heavy_recall_fields() {
+        let src = JsonValue::from_json_str(
+            r#"{"namespace":"a","items":[{"at":"t","prompt":"p","context":"c","seeds":[1],"walk":[],"scores":{},"selectedIds":["x"]}],"nextCursor":null}"#,
+        )
+        .unwrap();
+        let out = slim_recalls(src).to_json_string();
+        assert_eq!(
+            out,
+            r#"{"namespace":"a","items":[{"at":"t","prompt":"p","selectedIds":["x"]}],"nextCursor":null}"#
+        );
+    }
 }
