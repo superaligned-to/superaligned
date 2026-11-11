@@ -27,6 +27,11 @@ The OSS repository is currently private.
   a `rerank` record still read.
 - `graph_enabled` is removed: the graph is always on. Configs and stored
   settings that still carry it load, and the key is dropped on the next write.
+- The decision model (`decision_*` settings, `MEMORY_DECISION_API_KEY`, the
+  `memory doctor` decision check and the `memory init` decision prompts) and
+  the `log_level` setting are removed; nothing read them. Configs and stored
+  settings that still carry them load, and the keys are dropped on the next
+  write.
 - Settings and harness config are TOML. The runtime settings live in
   `<data_dir>/state/settings.toml` (same keys and values as the old
   `settings.json`, tables for nested values) and `memory install` writes

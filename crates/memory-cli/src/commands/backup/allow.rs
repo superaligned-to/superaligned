@@ -14,7 +14,7 @@ const LEGACY_SETTINGS: &str = "state/settings.json";
 
 /// Settings that point an install at somewhere else; a restore keeps the
 /// target's own unless asked not to.
-pub const ENDPOINT_KEYS: [&str; 2] = ["llm_base_url", "embedding_base_url"];
+pub const ENDPOINT_KEYS: [&str; 1] = ["llm_base_url"];
 
 const NAMESPACE_FILES: [&str; 8] = [
     "ingest-journal.jsonl",
