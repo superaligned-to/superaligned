@@ -321,9 +321,7 @@ mod tests {
     use crate::costs::pricing::usd;
 
     fn temp_dir(prefix: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("{prefix}{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).unwrap_or_else(|error| panic!("{error}"));
-        path
+        crate::test_support::bound_dir(prefix)
     }
 
     #[tokio::test]
@@ -385,8 +383,10 @@ mod tests {
         assert_eq!(read[0].status, AttemptStatus::Success);
         // The written line's shape: keys in the ledger's order, the pending
         // line first.
-        let body = std::fs::read_to_string(costs_root(&dir).join("2026-03-01.jsonl"))
-            .unwrap_or_else(|error| panic!("{error}"));
+        let body = memory_store::registry::read_state(&costs_root(&dir).join("2026-03-01.jsonl"))
+            .await
+            .unwrap_or_else(|error| panic!("{error}"))
+            .unwrap_or_default();
         let lines: Vec<&str> = body.split('\n').filter(|line| !line.is_empty()).collect();
         assert_eq!(lines.len(), 2);
         assert!(
@@ -401,11 +401,11 @@ mod tests {
     #[tokio::test]
     async fn an_invalid_record_is_named() {
         let dir = temp_dir("memory-costs-bad-");
-        std::fs::create_dir_all(costs_root(&dir)).unwrap_or_else(|error| panic!("{error}"));
-        std::fs::write(
-            costs_root(&dir).join("2026-03-01.jsonl"),
+        memory_store::registry::write_state_file(
+            &costs_root(&dir).join("2026-03-01.jsonl"),
             "{\"id\":\"a\"}\n",
         )
+        .await
         .unwrap_or_else(|error| panic!("{error}"));
         let error = read_attempts(&dir, "2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z")
             .await

@@ -4,8 +4,6 @@ use std::sync::Arc;
 use memory_service::config::{CacheDriver, Config, StorageDriver};
 use memory_service::vector_store::import_pg_sidecars;
 use memory_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
-use memory_store::filesystem::{FilesystemStateStore, FsStorage};
-use memory_store::port::StorageLike as _;
 use memory_store::postgres::{
     PostgresOptions, PostgresStorage, PostgresStore, open_postgres_storage,
 };
@@ -14,8 +12,9 @@ use memory_store::registry::{AnyStateStore, StateBinding, bind_state_store};
 use memory_store::sqlite::{SqliteStorage, open_sqlite, sqlite_file};
 use memory_store::vectors::AnyVectorStore;
 
+pub const NO_STORE: &str = "this command needs the store open";
+
 pub enum Storage {
-    Fs(FsStorage),
     Pg(PostgresStorage),
     Sqlite(SqliteStorage),
 }
@@ -41,23 +40,6 @@ pub async fn open_backend(cfg: &Config) -> Result<Backend, String> {
     match cfg.storage_driver {
         StorageDriver::PostgresEmbedded => {
             Err("postgres-embedded storage must be resolved to its socket DSN first".to_owned())
-        }
-        StorageDriver::Filesystem => {
-            let storage = FsStorage::new(&dir);
-            let binding = bind_state_store(
-                &dir,
-                AnyStateStore::Filesystem(FilesystemStateStore::new(&dir)),
-                None,
-            );
-            storage
-                .ensure_directories()
-                .await
-                .map_err(|e| e.to_string())?;
-            Ok(Backend {
-                storage: Storage::Fs(storage),
-                binding,
-                pg: None,
-            })
         }
         StorageDriver::Postgres => {
             let url = cfg
@@ -97,11 +79,7 @@ pub async fn open_backend(cfg: &Config) -> Result<Backend, String> {
         StorageDriver::Sqlite => {
             let file = sqlite_file(cfg.database_url.as_deref(), &dir).map_err(|e| e.to_string())?;
             let store = open_sqlite(&file).map_err(|e| e.to_string())?;
-            let binding = bind_state_store(
-                &dir,
-                AnyStateStore::Sqlite(store.state()),
-                Some(AnyVectorStore::Sqlite(store.vectors())),
-            );
+            let binding = store.bind(&dir);
             Ok(Backend {
                 storage: Storage::Sqlite(store.storage()),
                 binding,

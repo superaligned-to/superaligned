@@ -1,8 +1,6 @@
-//! The stored graph matches its oracle on every driver: the filesystem (which
-//! keeps no graph rows, so only its views are checked), SQLite, and PostgreSQL
+//! The stored graph matches its oracle on every driver: SQLite, and PostgreSQL
 //! when `MEMORY_TEST_DATABASE_URL` is set.
 
-use memory_store::filesystem::FsStorage;
 use memory_store::postgres::{PostgresOptions, open_postgres_storage};
 use memory_store::sqlite::{DEFAULT_FILE, open_sqlite};
 use memory_tests::stored_graph::run;
@@ -10,14 +8,6 @@ use memory_tests::temp_dir;
 
 const SEEDS: [u64; 4] = [1, 7, 42, 20_261_107];
 const STEPS: usize = 120;
-
-#[tokio::test]
-async fn the_filesystem_views_match_the_records() {
-    for seed in SEEDS {
-        let dir = temp_dir("memory-stored-graph-fs-");
-        run(&FsStorage::new(dir.path()), seed, STEPS).await;
-    }
-}
 
 #[tokio::test]
 async fn sqlite_keeps_its_graph_rows_in_step_with_the_records() {

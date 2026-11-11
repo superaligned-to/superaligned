@@ -66,7 +66,7 @@ pub fn target(h: &Host) -> Result<&'static str, String> {
             let v = h.macos.unwrap_or(0);
             if v < MIN_MACOS {
                 return Err(format!(
-                    "embedded PostgreSQL needs macOS {MIN_MACOS} or newer (this Mac reports {}); use storage_driver \"postgres\" with your own database_url, or \"filesystem\"",
+                    "embedded PostgreSQL needs macOS {MIN_MACOS} or newer (this Mac reports {}); use storage_driver \"postgres\" with your own database_url, or \"sqlite\"",
                     h.macos
                         .map_or_else(|| "an unknown version".to_owned(), |v| v.to_string())
                 ));

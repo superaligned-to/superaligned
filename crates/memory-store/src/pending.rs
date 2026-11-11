@@ -236,7 +236,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_successful_run_writes_the_screened_batch_to_disk() {
-        let dir = crate::tests_support::temp_dir("memory-pending-write-");
+        let dir = crate::tests_support::temp_store("memory-pending-write-");
         let buffer = TestBuffer::new();
         let key = "default\u{0}session-1";
         let outcome: Result<u32, PendingError> = with_pending_turns(
@@ -258,14 +258,16 @@ mod tests {
         )
         .await;
         assert_eq!(outcome.ok(), Some(5));
-        let body = std::fs::read_to_string(pending_file(dir.path(), key))
-            .unwrap_or_else(|e| panic!("{e}"));
+        let body = read_state(&pending_file(dir.path(), key))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_default();
         assert_eq!(body, r#"{"turns":["keep"],"opened":7}"#);
     }
 
     #[tokio::test]
     async fn a_run_restores_the_previous_batch_and_writes_the_merged_one() {
-        let dir = crate::tests_support::temp_dir("memory-pending-restore-");
+        let dir = crate::tests_support::temp_store("memory-pending-restore-");
         let key = "default\u{0}session-2";
         // Seed a previous batch through a real run.
         let first = TestBuffer::new();
@@ -321,14 +323,16 @@ mod tests {
             }),
             "the run must start from the durable batch"
         );
-        let body = std::fs::read_to_string(pending_file(dir.path(), key))
-            .unwrap_or_else(|e| panic!("{e}"));
+        let body = read_state(&pending_file(dir.path(), key))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_default();
         assert_eq!(body, r#"{"turns":["old","new"],"opened":1}"#);
     }
 
     #[tokio::test]
     async fn a_batch_that_screens_empty_removes_the_file() {
-        let dir = crate::tests_support::temp_dir("memory-pending-empty-");
+        let dir = crate::tests_support::temp_store("memory-pending-empty-");
         let key = "default\u{0}session-3";
         let buffer = TestBuffer::new();
         let seed: Result<(), PendingError> = with_pending_turns(
@@ -351,7 +355,7 @@ mod tests {
         .await;
         assert!(seed.is_ok());
         let path = pending_file(dir.path(), key);
-        assert!(path.exists());
+        assert!(read_state(&path).await.ok().flatten().is_some());
 
         let outcome: Result<(), PendingError> = with_pending_turns(
             dir.path(),
@@ -372,12 +376,15 @@ mod tests {
         )
         .await;
         assert!(outcome.is_ok());
-        assert!(!path.exists(), "an empty screened batch removes the file");
+        assert!(
+            read_state(&path).await.ok().flatten().is_none(),
+            "an empty screened batch removes the file"
+        );
     }
 
     #[tokio::test]
     async fn a_failed_run_restores_the_previous_batch_and_leaves_the_file() {
-        let dir = crate::tests_support::temp_dir("memory-pending-fail-");
+        let dir = crate::tests_support::temp_store("memory-pending-fail-");
         let key = "default\u{0}session-4";
         let buffer = TestBuffer::new();
         let seed: Result<(), PendingError> = with_pending_turns(
@@ -399,8 +406,10 @@ mod tests {
         )
         .await;
         assert!(seed.is_ok());
-        let body_before = std::fs::read_to_string(pending_file(dir.path(), key))
-            .unwrap_or_else(|e| panic!("{e}"));
+        let body_before = read_state(&pending_file(dir.path(), key))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_default();
 
         let outcome: Result<(), PendingError> = with_pending_turns(
             dir.path(),
@@ -433,15 +442,17 @@ mod tests {
             "the buffer must be restored to the durable batch"
         );
         assert_eq!(
-            std::fs::read_to_string(pending_file(dir.path(), key))
-                .unwrap_or_else(|e| panic!("{e}")),
+            read_state(&pending_file(dir.path(), key))
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .unwrap_or_default(),
             body_before
         );
     }
 
     #[tokio::test]
     async fn queued_journal_items_flush_even_when_the_work_fails() {
-        let dir = crate::tests_support::temp_dir("memory-pending-journal-");
+        let dir = crate::tests_support::temp_store("memory-pending-journal-");
         let key = "default\u{0}session-5";
         let buffer = TestBuffer::new();
         let received: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));

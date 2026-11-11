@@ -3,12 +3,10 @@
 //!
 //! Ported from `apps/server/src/persistence/registry.ts`. The
 //! Node registry keeps module-level maps: roots bound to a backend at boot,
-//! and auto-created filesystem stores for unbound paths. The port keeps the
-//! same shape and the same observable routing:
+//! The port keeps the same shape and the same observable routing:
 //!
 //! - the most specific bound root wins;
-//! - an unbound path gets (or reuses) a filesystem store rooted at its parent
-//!   directory.
+//! - an unbound path is refused: state always lives in a bound database.
 //!
 //! `AnyStateStore` is the closed-set dispatch: the pinned toolchain cannot
 //! build a `dyn StateStore` (its `with_lock<T>` is generic), so the backend
@@ -19,7 +17,6 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use crate::filesystem::FilesystemStateStore;
 use crate::locator::{path_to_locator, resolve_path};
 use crate::port::{LockFailed, StateStore, StateStoreKind, StoreError, TailRead};
 use crate::postgres::PostgresStateStore;
@@ -29,7 +26,6 @@ use crate::vectors::AnyVectorStore;
 
 /// The closed set of runtime state backends.
 pub enum AnyStateStore {
-    Filesystem(FilesystemStateStore),
     Postgres(PostgresStateStore),
     Sqlite(SqliteStateStore),
 }
@@ -38,7 +34,6 @@ impl AnyStateStore {
     #[must_use]
     pub fn kind(&self) -> StateStoreKind {
         match self {
-            AnyStateStore::Filesystem(store) => store.kind(),
             AnyStateStore::Postgres(store) => store.kind(),
             AnyStateStore::Sqlite(store) => store.kind(),
         }
@@ -46,7 +41,6 @@ impl AnyStateStore {
 
     pub async fn read(&self, key: &str) -> Result<Option<String>, StoreError> {
         match self {
-            AnyStateStore::Filesystem(store) => store.read(key).await,
             AnyStateStore::Postgres(store) => store.read(key).await,
             AnyStateStore::Sqlite(store) => store.read(key).await,
         }
@@ -54,7 +48,6 @@ impl AnyStateStore {
 
     pub async fn write(&self, key: &str, body: &str) -> Result<(), StoreError> {
         match self {
-            AnyStateStore::Filesystem(store) => store.write(key, body).await,
             AnyStateStore::Postgres(store) => store.write(key, body).await,
             AnyStateStore::Sqlite(store) => store.write(key, body).await,
         }
@@ -62,7 +55,6 @@ impl AnyStateStore {
 
     pub async fn append(&self, key: &str, body: &str) -> Result<(), StoreError> {
         match self {
-            AnyStateStore::Filesystem(store) => store.append(key, body).await,
             AnyStateStore::Postgres(store) => store.append(key, body).await,
             AnyStateStore::Sqlite(store) => store.append(key, body).await,
         }
@@ -70,7 +62,6 @@ impl AnyStateStore {
 
     pub async fn remove(&self, key: &str) -> Result<(), StoreError> {
         match self {
-            AnyStateStore::Filesystem(store) => store.remove(key).await,
             AnyStateStore::Postgres(store) => store.remove(key).await,
             AnyStateStore::Sqlite(store) => store.remove(key).await,
         }
@@ -78,7 +69,6 @@ impl AnyStateStore {
 
     pub async fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
         match self {
-            AnyStateStore::Filesystem(store) => store.list(prefix).await,
             AnyStateStore::Postgres(store) => store.list(prefix).await,
             AnyStateStore::Sqlite(store) => store.list(prefix).await,
         }
@@ -87,7 +77,6 @@ impl AnyStateStore {
     #[must_use]
     pub fn has_read_tail(&self) -> bool {
         match self {
-            AnyStateStore::Filesystem(store) => store.has_read_tail(),
             AnyStateStore::Postgres(store) => store.has_read_tail(),
             AnyStateStore::Sqlite(store) => store.has_read_tail(),
         }
@@ -95,7 +84,6 @@ impl AnyStateStore {
 
     pub async fn read_tail(&self, key: &str, bytes: usize) -> Result<Option<TailRead>, StoreError> {
         match self {
-            AnyStateStore::Filesystem(store) => store.read_tail(key, bytes).await,
             AnyStateStore::Postgres(store) => store.read_tail(key, bytes).await,
             AnyStateStore::Sqlite(store) => store.read_tail(key, bytes).await,
         }
@@ -103,7 +91,6 @@ impl AnyStateStore {
 
     pub async fn revision(&self) -> Result<String, StoreError> {
         match self {
-            AnyStateStore::Filesystem(store) => store.revision().await,
             AnyStateStore::Postgres(store) => store.revision().await,
             AnyStateStore::Sqlite(store) => store.revision().await,
         }
@@ -111,7 +98,6 @@ impl AnyStateStore {
 
     pub async fn projection_revision(&self) -> Result<Option<String>, StoreError> {
         match self {
-            AnyStateStore::Filesystem(store) => store.projection_revision().await,
             AnyStateStore::Postgres(store) => store.projection_revision().await,
             AnyStateStore::Sqlite(store) => store.projection_revision().await,
         }
@@ -124,7 +110,6 @@ impl AnyStateStore {
         Fut: Future<Output = T> + Send,
     {
         match self {
-            AnyStateStore::Filesystem(store) => store.with_lock(key, work).await,
             AnyStateStore::Postgres(store) => store.with_lock(key, work).await,
             AnyStateStore::Sqlite(store) => store.with_lock(key, work).await,
         }
@@ -144,36 +129,32 @@ impl AnyStateStore {
 
     pub async fn close(&self) -> Result<(), StoreError> {
         match self {
-            AnyStateStore::Filesystem(store) => store.close().await,
             AnyStateStore::Postgres(store) => store.close().await,
             AnyStateStore::Sqlite(store) => store.close().await,
         }
     }
 }
 
-/// Wraps a database-class failure the way `PersistenceError` does, and leaves
-/// filesystem errors as they are. The PostgreSQL arm is what needs this: an
-/// unreachable database must stay distinguishable from a missing file.
+/// Wraps a database-class failure the way `PersistenceError` does. An
+/// unreachable database must stay distinguishable from a missing record.
 #[must_use]
 pub fn access_error(kind: StateStoreKind, error: StoreError) -> StoreError {
     match kind {
         StateStoreKind::Postgres | StateStoreKind::Sqlite if !error.is_persistence() => {
             StoreError::Persistence(Box::new(error))
         }
-        StateStoreKind::Filesystem | StateStoreKind::Postgres | StateStoreKind::Sqlite => error,
+        _ => error,
     }
 }
 
 struct Registry {
     bindings: Vec<(PathBuf, Arc<AnyStateStore>)>,
-    filesystem: Vec<(PathBuf, Arc<AnyStateStore>)>,
     vectors: Vec<(PathBuf, Arc<AnyVectorStore>)>,
 }
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(|| {
     Mutex::new(Registry {
         bindings: Vec::new(),
-        filesystem: Vec::new(),
         vectors: Vec::new(),
     })
 });
@@ -244,7 +225,7 @@ pub fn bind_state_store(
 }
 
 /// The vector store bound at the most specific root holding `path`; `None`
-/// means vectors live in the filesystem sidecars.
+/// means the root has no vector store.
 #[must_use]
 pub fn vector_store_at(path: &Path) -> Option<Arc<AnyVectorStore>> {
     let resolved = resolve_path(path);
@@ -259,12 +240,13 @@ pub fn vector_store_at(path: &Path) -> Option<Arc<AnyVectorStore>> {
 
 /// Resolves a target path to the store that holds it and the resource key
 /// inside that store.
-#[must_use]
-pub fn state_resource(target: &Path) -> (Arc<AnyStateStore>, String) {
+///
+/// # Errors
+///
+/// Fails when no store is bound at a root holding `target`.
+pub fn state_resource(target: &Path) -> Result<(Arc<AnyStateStore>, String), StoreError> {
     let resolved = resolve_path(target);
-    let mut registry = registry();
-    // The most specific bound root wins, exactly as the Node lookup sorts
-    // roots by descending length.
+    let registry = registry();
     let mut best: Option<(PathBuf, Arc<AnyStateStore>)> = None;
     for (root, store) in &registry.bindings {
         if resolved == *root || !resolved.starts_with(root) {
@@ -277,30 +259,17 @@ pub fn state_resource(target: &Path) -> (Arc<AnyStateStore>, String) {
             best = Some((root.clone(), Arc::clone(store)));
         }
     }
-    if let Some((root, store)) = best {
-        return (store, path_to_locator(&root, &resolved));
+    match best {
+        Some((root, store)) => Ok((store, path_to_locator(&root, &resolved))),
+        None => Err(StoreError::message(format!(
+            "no state store is bound for {}",
+            target.display()
+        ))),
     }
-    let root = resolved
-        .parent()
-        .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
-    let store = registry
-        .filesystem
-        .iter()
-        .find(|(existing, _)| existing == &root)
-        .map(|(_, store)| Arc::clone(store))
-        .unwrap_or_else(|| {
-            let store = Arc::new(AnyStateStore::Filesystem(FilesystemStateStore::new(&root)));
-            registry.filesystem.push((root.clone(), Arc::clone(&store)));
-            store
-        });
-    let key = resolved
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    (store, key)
 }
 
 pub async fn read_state(target: &Path) -> Result<Option<String>, StoreError> {
-    let (store, key) = state_resource(target);
+    let (store, key) = state_resource(target)?;
     store
         .read(&key)
         .await
@@ -316,7 +285,7 @@ pub async fn read_state_file(target: &Path) -> Result<String, StoreError> {
 }
 
 pub async fn write_state_file(target: &Path, body: &str) -> Result<(), StoreError> {
-    let (store, key) = state_resource(target);
+    let (store, key) = state_resource(target)?;
     store
         .write(&key, body)
         .await
@@ -324,7 +293,7 @@ pub async fn write_state_file(target: &Path, body: &str) -> Result<(), StoreErro
 }
 
 pub async fn append_state_file(target: &Path, body: &str) -> Result<(), StoreError> {
-    let (store, key) = state_resource(target);
+    let (store, key) = state_resource(target)?;
     store
         .append(&key, body)
         .await
@@ -332,7 +301,7 @@ pub async fn append_state_file(target: &Path, body: &str) -> Result<(), StoreErr
 }
 
 pub async fn remove_state_file(target: &Path) -> Result<(), StoreError> {
-    let (store, key) = state_resource(target);
+    let (store, key) = state_resource(target)?;
     store
         .remove(&key)
         .await
@@ -346,8 +315,10 @@ where
     Fut: Future<Output = T> + Send,
     T: Send + LockFailed,
 {
-    let (store, key) = state_resource(target);
-    store.with_lock(&key, work).await
+    match state_resource(target) {
+        Ok((store, key)) => store.with_lock(&key, work).await,
+        Err(err) => T::lock_failed(err),
+    }
 }
 
 pub async fn with_state_lock_result<T, F, Fut>(target: &Path, work: F) -> Result<T, StoreError>
@@ -356,7 +327,7 @@ where
     F: FnOnce() -> Fut + Send,
     Fut: Future<Output = Result<T, StoreError>> + Send,
 {
-    let (store, key) = state_resource(target);
+    let (store, key) = state_resource(target)?;
     store
         .with_lock_result(&key, work)
         .await
@@ -365,7 +336,7 @@ where
 
 /// Direct children of a directory, as resource keys relative to it.
 pub async fn list_state_files(directory: &Path) -> Result<Vec<String>, StoreError> {
-    let (store, key) = state_resource(&directory.join("__listing__"));
+    let (store, key) = state_resource(&directory.join("__listing__"))?;
     let prefix = key
         .strip_suffix("__listing__")
         .map_or_else(String::new, str::to_owned);
@@ -384,91 +355,65 @@ pub async fn list_state_files(directory: &Path) -> Result<Vec<String>, StoreErro
 mod tests {
     use super::*;
 
+    fn bound(dir: &Path, file: &str) -> (crate::sqlite::SqliteStore, StateBinding) {
+        let store = crate::sqlite::open_sqlite(&dir.join(file)).unwrap_or_else(|e| panic!("{e}"));
+        let binding = store.bind(dir);
+        (store, binding)
+    }
+
     #[tokio::test]
-    async fn an_unbound_path_gets_a_filesystem_store_at_its_parent_directory() {
-        let dir = crate::tests_support::temp_dir("memory-registry-");
-        let target = dir.path().join("state").join("settings.json");
-        write_state_file(&target, "{}")
+    async fn an_unbound_path_is_refused() {
+        let dir = crate::tests_support::temp_dir("memory-registry-unbound-");
+        let target = dir.path().join("state").join("settings.toml");
+        let err = write_state_file(&target, "{}")
             .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            read_state(&target).await.unwrap_or_else(|e| panic!("{e}")),
-            Some("{}".to_owned())
-        );
-        assert_eq!(
-            std::fs::read_to_string(&target).unwrap_or_else(|e| panic!("{e}")),
-            "{}"
-        );
+            .err()
+            .unwrap_or_else(|| panic!("an unbound write must fail"));
+        assert!(err.to_string().contains("no state store is bound"), "{err}");
+        assert!(!target.exists());
     }
 
     #[tokio::test]
     async fn a_bound_root_routes_reads_and_writes_through_its_store() {
         let dir = crate::tests_support::temp_dir("memory-registry-bound-");
-        let store = FilesystemStateStore::new(dir.path());
-        let probe = store.clone();
-        let binding = bind_state_store(dir.path(), AnyStateStore::Filesystem(store), None);
-        let target = dir.path().join("state").join("sample.json");
+        let (store, binding) = bound(&dir.path().join("data"), "db.sqlite3");
+        let probe = store.state();
+        let target = dir.path().join("data").join("state").join("sample.json");
         write_state_file(&target, "bound")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        // The bound store's revision moved; the auto-store for the same disk
-        // path would have moved only its own counter.
         assert_eq!(
-            probe.revision().await.unwrap_or_else(|e| panic!("{e}")),
-            "1"
+            read_state(&target).await.unwrap_or_else(|e| panic!("{e}")),
+            Some("bound".to_owned())
         );
+        assert_eq!(
+            probe.read("state/sample.json").await.ok().flatten(),
+            Some("bound".to_owned())
+        );
+        assert!(!target.exists());
         drop(binding);
-        // After unbinding, a write falls back to the auto-created store while
-        // landing on the same path.
-        write_state_file(&target, "fallback")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            probe.revision().await.unwrap_or_else(|e| panic!("{e}")),
-            "1"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&target).unwrap_or_else(|e| panic!("{e}")),
-            "fallback"
-        );
+        assert!(write_state_file(&target, "after").await.is_err());
     }
 
     #[tokio::test]
     async fn the_most_specific_bound_root_wins() {
         let dir = crate::tests_support::temp_dir("memory-registry-specific-");
-        let outer = FilesystemStateStore::new(dir.path());
-        let inner = FilesystemStateStore::new(&dir.path().join("sub"));
-        let outer_probe = outer.clone();
-        let inner_probe = inner.clone();
-        let _outer_binding = bind_state_store(dir.path(), AnyStateStore::Filesystem(outer), None);
-        let _inner_binding = bind_state_store(
-            &dir.path().join("sub"),
-            AnyStateStore::Filesystem(inner),
-            None,
-        );
+        let (_outer, _ob) = bound(dir.path(), "outer.sqlite3");
+        let (inner, _ib) = bound(&dir.path().join("sub"), "inner.sqlite3");
         let target = dir.path().join("sub").join("state").join("x.json");
         write_state_file(&target, "{}")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
-            inner_probe
-                .revision()
-                .await
-                .unwrap_or_else(|e| panic!("{e}")),
-            "1"
-        );
-        assert_eq!(
-            outer_probe
-                .revision()
-                .await
-                .unwrap_or_else(|e| panic!("{e}")),
-            "0"
+            inner.state().read("state/x.json").await.ok().flatten(),
+            Some("{}".to_owned())
         );
     }
 
     #[tokio::test]
     async fn a_missing_resource_reads_as_none_and_reads_as_an_error_when_forced() {
         let dir = crate::tests_support::temp_dir("memory-registry-missing-");
+        let (_s, _b) = bound(dir.path(), "db.sqlite3");
         let target = dir.path().join("state").join("never.json");
         assert_eq!(read_state(&target).await.ok().flatten(), None);
         let error = match read_state_file(&target).await {
@@ -481,6 +426,7 @@ mod tests {
     #[tokio::test]
     async fn listing_reports_only_direct_children() {
         let dir = crate::tests_support::temp_dir("memory-registry-listing-");
+        let (_s, _b) = bound(dir.path(), "db.sqlite3");
         write_state_file(&dir.path().join("costs").join("a.json"), "{}")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
@@ -537,8 +483,5 @@ mod tests {
         );
         assert!(already.is_persistence());
         assert!(access_error(StateStoreKind::Sqlite, StoreError::message("boom")).is_persistence());
-        let untouched = access_error(StateStoreKind::Filesystem, StoreError::message("boom"));
-        assert_eq!(untouched.to_string(), "boom");
-        assert!(!untouched.is_persistence());
     }
 }

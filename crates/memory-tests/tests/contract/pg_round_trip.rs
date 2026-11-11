@@ -829,7 +829,7 @@ async fn a_bound_postgres_state_store_serves_registry_access() {
 
     // A closed database reaches a registry caller as the database-class
     // error, not as "not found" (the binding stays in place: dropping it would
-    // fall back to an auto-created filesystem store at the same path).
+    // leave the path unbound).
     ok(store.close().await, "close");
     let error = read_state(&target)
         .await

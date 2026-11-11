@@ -1,5 +1,5 @@
-//! `memory embeddings rebuild` over every driver: the same script on the
-//! filesystem sidecar, SQLite, and PostgreSQL when `MEMORY_TEST_DATABASE_URL`
+//! `memory embeddings rebuild` over every driver: the same script on
+//! SQLite and PostgreSQL when `MEMORY_TEST_DATABASE_URL`
 //! is set. A scripted embedder stands in for the provider.
 
 use std::path::Path;
@@ -14,7 +14,6 @@ use memory_service::embeddings::{
 use memory_service::embeddings_rebuild::{Outcome, RebuildDeps, RebuildOpts, rebuild};
 use memory_service::llm::TransportFuture;
 use memory_service::vector_store::vector_store_for;
-use memory_store::filesystem::FsStorage;
 use memory_store::port::StorageLike;
 use memory_store::postgres::{PostgresOptions, open_postgres_storage};
 use memory_store::postgres_vectors::ensure_vector_schema;
@@ -177,7 +176,7 @@ async fn put_old(dir: &Path, ns: &str, contents: &[&str]) {
         .unwrap_or_else(|e| panic!("{}", e.message));
 }
 
-async fn script<S: StorageLike>(storage: &S, dir: &Path, db: bool) {
+async fn script<S: StorageLike>(storage: &S, dir: &Path) {
     let five = [
         "alpha one",
         "beta two",
@@ -285,13 +284,11 @@ async fn script<S: StorageLike>(storage: &S, dir: &Path, db: bool) {
         (2, 0),
         "a second run finds nothing to do"
     );
-    if db {
-        assert_eq!(
-            old_rows(dir, "dup").await,
-            0,
-            "the complete space is pruned"
-        );
-    }
+    assert_eq!(
+        old_rows(dir, "dup").await,
+        0,
+        "the complete space is pruned"
+    );
 
     seed(storage, "prune", &five).await;
     put_old(dir, "prune", &five).await;
@@ -302,25 +299,13 @@ async fn script<S: StorageLike>(storage: &S, dir: &Path, db: bool) {
     let kept = Scripted::new(Plan::Healthy);
     let out = run(storage, dir, &kept, &preview).await;
     assert!(out.error.is_none(), "{:?}", out.error);
-    if db {
-        assert_eq!(out.reports[0].pruned, 5, "the preview counts the old rows");
-        assert_eq!(old_rows(dir, "prune").await, 5, "and removes none");
-    }
+    assert_eq!(out.reports[0].pruned, 5, "the preview counts the old rows");
+    assert_eq!(old_rows(dir, "prune").await, 5, "and removes none");
     let out = run(storage, dir, &kept, &prune).await;
     assert!(out.error.is_none(), "{:?}", out.error);
     assert_eq!(gap(storage, dir, "prune").await, 0);
-    if db {
-        assert_eq!(out.reports[0].pruned, 5);
-        assert_eq!(old_rows(dir, "prune").await, 0, "old space removed");
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_filesystem_sidecar() {
-    let dir = temp_dir("memory-rebuild-fs-");
-    let storage = FsStorage::new(dir.path());
-    ok(storage.ensure_directories().await, "dirs");
-    script(&storage, dir.path(), false).await;
+    assert_eq!(out.reports[0].pruned, 5);
+    assert_eq!(old_rows(dir, "prune").await, 0, "old space removed");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -332,7 +317,7 @@ async fn sqlite() {
         AnyStateStore::Sqlite(db.state()),
         Some(AnyVectorStore::Sqlite(db.vectors())),
     );
-    script(&db.storage(), dir.path(), true).await;
+    script(&db.storage(), dir.path()).await;
     drop(binding);
 }
 
@@ -366,7 +351,7 @@ async fn postgres() {
         AnyStateStore::Postgres(store.state()),
         Some(AnyVectorStore::Postgres(vectors)),
     );
-    script(&store.storage(), dir.path(), true).await;
+    script(&store.storage(), dir.path()).await;
     drop(binding);
     let _ = store.close().await;
     if let Ok((client, conn)) = tokio_postgres::connect(&url, NoTls).await {

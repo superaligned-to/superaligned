@@ -56,7 +56,7 @@ fn an_unobserved_harness_event_is_a_no_op() {
         let raw = JsonValue::from_json_str(
             &json!({
                 "data_dir": dir.path().to_string_lossy(),
-                "storage_driver": "filesystem",
+                "storage_driver": "sqlite",
                 "listen_address": "127.0.0.1",
             })
             .to_string(),
@@ -64,13 +64,12 @@ fn an_unobserved_harness_event_is_a_no_op() {
         .unwrap_or_else(|error| panic!("{error}"));
         let cfg = parse_config(&raw, &Env::new(), "/home/test")
             .unwrap_or_else(|error| panic!("{error:?}"));
-        let state = dir.path().join("state");
-        std::fs::create_dir_all(&state).unwrap_or_else(|error| panic!("{error}"));
-        std::fs::write(
-            state.join("settings.json"),
-            json!({"agent_overrides": {"local": {"observeEvents": ["message.received"]}}})
+        memory_store::registry::write_state_file(
+            &dir.path().join("state").join("settings.json"),
+            &json!({"agent_overrides": {"local": {"observeEvents": ["message.received"]}}})
                 .to_string(),
         )
+        .await
         .unwrap_or_else(|error| panic!("{error}"));
         let live = boot(
             cfg,
@@ -84,7 +83,11 @@ fn an_unobserved_harness_event_is_a_no_op() {
         .unwrap_or_else(|error| panic!("{error}"));
         let port = live.port();
         let pending = dir.path().join("state").join("pending");
-        let stored = || std::fs::read_dir(&pending).map_or(0, Iterator::count);
+        let stored = || async {
+            memory_store::registry::list_state_files(&pending)
+                .await
+                .map_or(0, |v| v.len())
+        };
         let turn =
             json!({"sessionKey": "s1", "role": "user", "content": "the release moves to Friday"});
         let mut gated = turn.clone();
@@ -93,9 +96,13 @@ fn an_unobserved_harness_event_is_a_no_op() {
             text_of(&tool(port, "turn_observe", gated).await),
             json!({"extracted": 0})
         );
-        assert_eq!(stored(), 0);
+        assert_eq!(stored().await, 0);
         tool(port, "turn_observe", turn).await;
-        assert_eq!(stored(), 1, "a call without harnessEvent is unaffected");
+        assert_eq!(
+            stored().await,
+            1,
+            "a call without harnessEvent is unaffected"
+        );
         let bad = tool(
             port,
             "turn_observe",
@@ -129,7 +136,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         let raw = JsonValue::from_json_str(
             &json!({
                 "data_dir": dir.path().to_string_lossy(),
-                "storage_driver": "filesystem",
+                "storage_driver": "sqlite",
                 "embedding_driver": "none",
                 "listen_address": "127.0.0.1",
                 "default_namespace": "alpha",
@@ -140,12 +147,11 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         .unwrap_or_else(|error| panic!("{error}"));
         let cfg = parse_config(&raw, &Env::new(), "/home/test")
             .unwrap_or_else(|error| panic!("{error:?}"));
-        let state = dir.path().join("state");
-        std::fs::create_dir_all(&state).unwrap_or_else(|error| panic!("{error}"));
-        std::fs::write(
-            state.join("settings.json"),
-            json!({"namespaces": [{"name": "alpha"}, {"name": "beta"}]}).to_string(),
+        memory_store::registry::write_state_file(
+            &dir.path().join("state").join("settings.json"),
+            &json!({"namespaces": [{"name": "alpha"}, {"name": "beta"}]}).to_string(),
         )
+        .await
         .unwrap_or_else(|error| panic!("{error}"));
         let live = boot(
             cfg,

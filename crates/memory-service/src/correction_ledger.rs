@@ -12,7 +12,6 @@
 use std::path::{Path, PathBuf};
 
 use memory_core::js_json::JsonValue;
-use memory_store::atomic::atomic_write_file;
 use memory_store::ledger::one_per_file;
 use memory_store::port::{LockFailed, StoreError, skipped_round};
 use memory_store::registry::{append_state_file, read_state};
@@ -460,7 +459,11 @@ pub async fn write_correction(data_dir: &Path, event: &CorrectionEvent) -> Corre
                     .into_iter()
                     .filter(|line| !line.trim().is_empty())
                     .collect();
-                atomic_write_file(&target, &format!("{}\n", body.join("\n"))).await?;
+                memory_store::registry::write_state_file(
+                    &target,
+                    &format!("{}\n", body.join("\n")),
+                )
+                .await?;
                 Ok(CorrectionWrite {
                     written: false,
                     reason: CorrectionWriteReason::Replay,
@@ -522,7 +525,7 @@ pub async fn record_correction_dropped(data_dir: &Path) -> Result<(), StoreError
     let target = corrections_dropped_path(data_dir);
     one_per_file(&target, || async {
         let next = read_dropped_correction_appends(data_dir).await + 1.0;
-        atomic_write_file(
+        memory_store::registry::write_state_file(
             &target,
             &format!(
                 "{}\n",
@@ -627,7 +630,10 @@ pub async fn sweep_corrections(
         if stripped == 0 && removed == 0 {
             return CorrectionSweep::default();
         }
-        if atomic_write_file(&target, &body).await.is_err() {
+        if memory_store::registry::write_state_file(&target, &body)
+            .await
+            .is_err()
+        {
             return CorrectionSweep::default();
         }
         CorrectionSweep { stripped, removed }
@@ -683,7 +689,7 @@ pub async fn erase_corrections_for(data_dir: &Path, ids: &[String]) -> u64 {
         } else {
             format!("{}\n", kept.join("\n"))
         };
-        let _ = atomic_write_file(&target, &body).await;
+        let _ = memory_store::registry::write_state_file(&target, &body).await;
         erased
     })
     .await

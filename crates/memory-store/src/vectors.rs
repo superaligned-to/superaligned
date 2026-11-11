@@ -1,6 +1,5 @@
 //! The vector port: embeddings kept in the database next to the memories,
-//! one row per (namespace, space, content hash). The filesystem backend has
-//! no arm here; it keeps its `vectors.jsonl` sidecars in the service.
+//! one row per (namespace, space, content hash).
 
 use crate::port::StoreError;
 use crate::postgres_vectors::PgVectors;

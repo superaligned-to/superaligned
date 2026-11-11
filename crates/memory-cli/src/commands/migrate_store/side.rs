@@ -1,11 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use memory_core::namespaces::{decode_namespace, encode_namespace};
 use memory_core::types::{MemoryFile, MemoryWrite};
 use memory_service::vector_store::{
     SIDECAR, SIDECAR_VERSION, SidecarHeader, SidecarRow, SpaceHeader as WireSpace, parse_sidecar,
 };
-use memory_store::filesystem::{FilesystemStateStore, FsStorage};
 use memory_store::port::{StorageLike as _, StoreError};
 use memory_store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
 use memory_store::postgres_vectors::ensure_vector_schema;
@@ -17,10 +16,20 @@ use crate::backend::Storage;
 
 const PAGE: usize = 1000;
 
+pub enum Kind {
+    Db {
+        storage: Storage,
+        state: AnyStateStore,
+    },
+    Tree {
+        dir: PathBuf,
+        legacy: bool,
+    },
+}
+
 pub struct Side {
     pub label: String,
-    pub storage: Storage,
-    pub state: AnyStateStore,
+    pub kind: Kind,
     pub vectors: Option<AnyVectorStore>,
     pg: Option<PostgresStore>,
 }
@@ -47,11 +56,22 @@ pub fn keep(key: &str) -> bool {
 
 impl Side {
     #[must_use]
-    pub fn filesystem(dir: &Path) -> Self {
+    pub fn tree(dir: &Path) -> Self {
+        Self::files(dir, false)
+    }
+
+    /// A data directory of the removed filesystem store: only store content is read.
+    pub fn legacy_tree(dir: &Path) -> Self {
+        Self::files(dir, true)
+    }
+
+    fn files(dir: &Path, legacy: bool) -> Self {
         Self {
-            label: format!("filesystem {}", dir.display()),
-            storage: Storage::Fs(FsStorage::new(dir)),
-            state: AnyStateStore::Filesystem(FilesystemStateStore::new(dir)),
+            label: format!("files {}", dir.display()),
+            kind: Kind::Tree {
+                dir: dir.to_path_buf(),
+                legacy,
+            },
             vectors: None,
             pg: None,
         }
@@ -61,8 +81,10 @@ impl Side {
         let s = open_sqlite(file).map_err(err)?;
         Ok(Self {
             label: format!("sqlite {}", file.display()),
-            storage: Storage::Sqlite(s.storage()),
-            state: AnyStateStore::Sqlite(s.state()),
+            kind: Kind::Db {
+                storage: Storage::Sqlite(s.storage()),
+                state: AnyStateStore::Sqlite(s.state()),
+            },
             vectors: Some(AnyVectorStore::Sqlite(s.vectors())),
             pg: None,
         })
@@ -79,8 +101,10 @@ impl Side {
         let vectors = ensure_vector_schema(&store).await.map_err(err)?;
         Ok(Self {
             label: label.to_owned(),
-            storage: Storage::Pg(store.storage()),
-            state: AnyStateStore::Postgres(store.state()),
+            kind: Kind::Db {
+                storage: Storage::Pg(store.storage()),
+                state: AnyStateStore::Postgres(store.state()),
+            },
             vectors: Some(AnyVectorStore::Postgres(vectors)),
             pg: Some(store),
         })
@@ -93,12 +117,17 @@ impl Side {
     }
 
     pub async fn memories(&self) -> Result<Vec<MemoryFile>, String> {
-        match &self.storage {
-            Storage::Fs(s) => s.read_all_memories(None).await,
-            Storage::Pg(s) => s.read_all_memories(None).await,
-            Storage::Sqlite(s) => s.read_all_memories(None).await,
+        match &self.kind {
+            Kind::Tree { dir, .. } => crate::tree::read_memories(dir),
+            Kind::Db {
+                storage: Storage::Pg(s),
+                ..
+            } => s.read_all_memories(None).await.map_err(err),
+            Kind::Db {
+                storage: Storage::Sqlite(s),
+                ..
+            } => s.read_all_memories(None).await.map_err(err),
         }
-        .map_err(err)
     }
 
     pub async fn put(&self, f: &MemoryFile) -> Result<(), String> {
@@ -106,23 +135,27 @@ impl Side {
             frontmatter: f.frontmatter.clone(),
             content: f.content.clone(),
         };
-        match &self.storage {
-            Storage::Fs(s) => s.write_memory(w).await,
-            Storage::Pg(s) => s.write_memory(w).await,
-            Storage::Sqlite(s) => s.write_memory(w).await,
+        match &self.kind {
+            Kind::Tree { dir, .. } => crate::tree::write_memory(dir, &w),
+            Kind::Db {
+                storage: Storage::Pg(s),
+                ..
+            } => s.write_memory(w).await.map(|_| ()).map_err(err),
+            Kind::Db {
+                storage: Storage::Sqlite(s),
+                ..
+            } => s.write_memory(w).await.map(|_| ()).map_err(err),
         }
-        .map(|_| ())
-        .map_err(err)
     }
 
     pub async fn keys(&self) -> Result<Vec<String>, String> {
-        let mut keys: Vec<String> = self
-            .state
-            .list("")
-            .await
-            .map_err(err)?
+        let (all, legacy) = match &self.kind {
+            Kind::Tree { dir, legacy } => (crate::tree::keys(dir)?, *legacy),
+            Kind::Db { state, .. } => (state.list("").await.map_err(err)?, false),
+        };
+        let mut keys: Vec<String> = all
             .into_iter()
-            .filter(|k| keep(k))
+            .filter(|k| keep(k) && (!legacy || crate::commands::backup::allow::tree_key(k)))
             .collect();
         keys.sort();
         keys.dedup();
@@ -130,15 +163,24 @@ impl Side {
     }
 
     pub async fn read(&self, key: &str) -> Result<Option<String>, String> {
-        self.state.read(key).await.map_err(err)
+        match &self.kind {
+            Kind::Tree { dir, .. } => crate::tree::read(dir, key),
+            Kind::Db { state, .. } => state.read(key).await.map_err(err),
+        }
     }
 
     pub async fn write(&self, key: &str, body: &str) -> Result<(), String> {
-        self.state.write(key, body).await.map_err(err)
+        match &self.kind {
+            Kind::Tree { dir, .. } => crate::tree::write(dir, key, body),
+            Kind::Db { state, .. } => state.write(key, body).await.map_err(err),
+        }
     }
 
     pub async fn append(&self, key: &str, body: &str) -> Result<(), String> {
-        self.state.append(key, body).await.map_err(err)
+        match &self.kind {
+            Kind::Tree { dir, .. } => crate::tree::append(dir, key, body),
+            Kind::Db { state, .. } => state.append(key, body).await.map_err(err),
+        }
     }
 
     /// Every (namespace, space) holding vectors: the database tables, and a
@@ -148,7 +190,10 @@ impl Side {
             Some(v) => v.layout().await.map_err(err)?,
             None => Vec::new(),
         };
-        let listed = self.state.list("").await.map_err(err)?;
+        let listed = match &self.kind {
+            Kind::Tree { dir, .. } => crate::tree::keys(dir)?,
+            Kind::Db { state, .. } => state.list("").await.map_err(err)?,
+        };
         for k in listed
             .iter()
             .filter(|k| k.ends_with(&format!("/{SIDECAR}")))
@@ -170,7 +215,7 @@ impl Side {
 
     async fn sidecar(&self, ns: &str) -> Result<Option<(SpaceHeader, Vec<VectorRow>)>, String> {
         let key = format!("{}/{SIDECAR}", encode_namespace(ns));
-        let Some(raw) = self.state.read(&key).await.map_err(err)? else {
+        let Some(raw) = self.read(&key).await? else {
             return Ok(None);
         };
         Ok(parse_sidecar(ns, &raw))

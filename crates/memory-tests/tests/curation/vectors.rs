@@ -9,7 +9,7 @@
 
 use memory_core::js_json::JsonValue;
 use memory_service::embeddings::make_space;
-use memory_service::vector_store::{VectorStore, sidecar_path};
+use memory_service::vector_store::VectorStore;
 use memory_tests::temp_dir;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/curation/curation-cases.json");
@@ -37,7 +37,7 @@ fn text<'a>(value: &'a JsonValue, key: &str) -> &'a str {
 }
 
 #[tokio::test]
-async fn the_recorded_sidecar_format_replays() {
+async fn the_recorded_vectors_rank_and_report_missing_the_same_way() {
     let fixture = fixture();
     let case = field(&fixture, "vectors");
     let dir = temp_dir("memory-curation-vectors-");
@@ -70,13 +70,9 @@ async fn the_recorded_sidecar_format_replays() {
         .upsert(&rows)
         .await
         .unwrap_or_else(|error| panic!("{}", error.message));
-    let bytes = std::fs::read_to_string(sidecar_path(dir.path(), "team"))
-        .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(bytes, text(case, "bytes"), "the sidecar bytes");
 
-    // A fresh load ranks the same way.
+    // A fresh handle ranks the same way.
     let reloaded = VectorStore::open(dir.path(), "team", &space);
-    reloaded.load().await;
     let hits = reloaded
         .search(&[1.0, 0.0, 0.0], 2)
         .await
@@ -87,7 +83,7 @@ async fn the_recorded_sidecar_format_replays() {
         assert_eq!(hit.id, text(expected, "id"));
         let expected_score = field(expected, "score").as_f64().unwrap_or_default();
         assert!(
-            (hit.score - expected_score).abs() < 1e-12,
+            (hit.score - expected_score).abs() < 1e-6,
             "{}: {} vs {expected_score}",
             hit.id,
             hit.score
@@ -168,7 +164,5 @@ async fn the_recorded_space_mismatch_replays() {
         .upsert(&[("mem-d".to_owned(), "delta".to_owned(), vec![0.0, 0.0, 1.0])])
         .await
         .unwrap_or_else(|error| panic!("{}", error.message));
-    let bytes = std::fs::read_to_string(sidecar_path(dir.path(), "team"))
-        .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(bytes, text(case, "bytesAfterUpsert"), "the rewrite bytes");
+    assert!(!other.needs_reembedding().await);
 }

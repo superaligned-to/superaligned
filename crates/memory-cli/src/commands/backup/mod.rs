@@ -192,7 +192,7 @@ async fn verify(sink: &SharedSink, id: &str) -> Result<Vec<String>, Vec<String>>
     let dumped = fetch_dump(sink, &m, &tmp.0.join(bundle::PG_DUMP))
         .await
         .map_err(one)?;
-    let d = digest(&Side::filesystem(&tree)).await.map_err(one)?;
+    let d = digest(&Side::tree(&tree)).await.map_err(one)?;
     match compare(&m.sums.digest(), &d) {
         None => Ok(vec![format!(
             "verified {}{}",

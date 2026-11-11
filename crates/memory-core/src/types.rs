@@ -425,9 +425,8 @@ impl MemoryFrontmatter {
 /// the body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoryFile {
-    /// Backend-defined handle, stable across reads. The filesystem backend
-    /// renders it as a path relative to the data directory; nothing outside
-    /// storage may parse it for structure.
+    /// Backend-defined handle, stable across reads; nothing outside storage
+    /// may parse it for structure.
     pub locator: String,
     pub frontmatter: MemoryFrontmatter,
     pub content: String,

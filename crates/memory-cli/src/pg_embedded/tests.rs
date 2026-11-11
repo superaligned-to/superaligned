@@ -134,11 +134,11 @@ async fn resolve_leaves_other_drivers_alone_and_refuses_without_a_dist() {
         ))
         .unwrap_or(memory_core::js_json::JsonValue::Null)
     };
-    let mut fs = memory_service::config::parse_config(&raw("filesystem"), &env, &hs)
+    let mut lite = memory_service::config::parse_config(&raw("sqlite"), &env, &hs)
         .unwrap_or_else(|e| panic!("{}", e.text()));
-    let before = fs.clone();
-    assert!(matches!(resolve(&mut fs, &hs).await, Ok(None)));
-    assert_eq!(fs, before);
+    let before = lite.clone();
+    assert!(matches!(resolve(&mut lite, &hs).await, Ok(None)));
+    assert_eq!(lite, before);
     let mut emb = memory_service::config::parse_config(&raw("postgres-embedded"), &env, &hs)
         .unwrap_or_else(|e| panic!("{}", e.text()));
     assert_eq!(emb.database_url, None);

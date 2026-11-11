@@ -370,7 +370,7 @@ impl memory_service::llm::Transport for NoFacts {
 const AT_MS: f64 = 1_772_323_200_000.0;
 const MAX_MS: f64 = 15.0 * 60_000.0;
 
-type Svc = memory_service::service::MemoryService<memory_store::filesystem::FsStorage>;
+type Svc = memory_service::service::MemoryService<memory_store::sqlite::SqliteStorage>;
 
 async fn idle_service(
     dir: &std::path::Path,
@@ -388,7 +388,7 @@ async fn service_with(
     Svc,
     Arc<Mutex<Vec<memory_service::ingest_queue::JournalEntry>>>,
 ) {
-    use memory_store::port::{StorageFactory as _, StorageLike as _};
+    use memory_store::port::StorageLike as _;
     let raw = JsonValue::from_json_str(&format!(
         r#"{{"data_dir":"{}","embedding_api_key":"sk-test","namespaces":[{{"name":"alpha"}}],"buffer_max_minutes":15}}"#,
         dir.display()
@@ -400,7 +400,7 @@ async fn service_with(
         "/nonexistent-home",
     )
     .unwrap_or_else(|e| panic!("{e:?}"));
-    let storage = Arc::new(memory_store::filesystem::FS_STORAGE_FACTORY.create(dir));
+    let storage = Arc::new(memory_store::testing::sqlite_at(dir));
     storage
         .ensure_directories()
         .await
@@ -558,7 +558,7 @@ impl memory_service::llm::Transport for OneDatedFact {
 #[test]
 fn a_backfilled_turn_keeps_the_instant_it_was_said() {
     on_worker(async {
-        use memory_store::port::{StorageFactory as _, StorageLike as _};
+        use memory_store::port::StorageLike as _;
         let dir = memory_tests::temp_dir("memory-observed-at-");
         let llm = Arc::new(OneDatedFact::default());
         let (svc, _) = service_with(dir.path(), llm.clone()).await;
@@ -589,8 +589,8 @@ fn a_backfilled_turn_keeps_the_instant_it_was_said() {
             "{}",
             prompts[0]
         );
-        let stored = memory_store::filesystem::FS_STORAGE_FACTORY
-            .create(dir.path())
+        let stored = dir
+            .storage()
             .read_all_memories(Some("alpha"))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
@@ -660,7 +660,7 @@ impl memory_service::llm::Transport for NoteAndAlias {
 #[test]
 fn a_tool_run_stores_its_note_and_commits_its_aliases() {
     on_worker(async {
-        use memory_store::port::{StorageFactory as _, StorageLike as _};
+        use memory_store::port::StorageLike as _;
         let dir = memory_tests::temp_dir("memory-tool-run-");
         let (svc, _) = service_with(dir.path(), Arc::new(NoteAndAlias)).await;
         let who = idle_agent();
@@ -677,8 +677,8 @@ fn a_tool_run_stores_its_note_and_commits_its_aliases() {
             1
         );
 
-        let stored = memory_store::filesystem::FS_STORAGE_FACTORY
-            .create(dir.path())
+        let stored = dir
+            .storage()
             .read_all_memories(Some("alpha"))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
@@ -761,7 +761,7 @@ async fn service_on_disk(
     dir: &std::path::Path,
     transport: Arc<dyn memory_service::llm::Transport>,
 ) -> Svc {
-    use memory_store::port::{StorageFactory as _, StorageLike as _};
+    use memory_store::port::StorageLike as _;
     let raw = JsonValue::from_json_str(&format!(
         r#"{{"data_dir":"{}","embedding_api_key":"sk-test","namespaces":[{{"name":"alpha"}}],"buffer_max_minutes":15}}"#,
         dir.display()
@@ -773,7 +773,7 @@ async fn service_on_disk(
         "/nonexistent-home",
     )
     .unwrap_or_else(|e| panic!("{e:?}"));
-    let storage = Arc::new(memory_store::filesystem::FS_STORAGE_FACTORY.create(dir));
+    let storage = Arc::new(memory_store::testing::sqlite_at(dir));
     storage
         .ensure_directories()
         .await

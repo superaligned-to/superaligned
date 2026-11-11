@@ -287,7 +287,7 @@ async fn replay(sc: &JsonValue) {
     seed_all(&storage, array(sc, "seeds")).await;
     let ledger_rel = text(sc, "ledgerRel");
     if let Some(bytes) = opt_text(sc, "ledgerSeedBytes") {
-        put_file(dir.path(), ledger_rel, bytes);
+        put_file(dir.path(), ledger_rel, bytes).await;
     }
     let mut search = TableSearch {
         table: field(sc, "search")
@@ -468,7 +468,7 @@ async fn replay(sc: &JsonValue) {
         "{name}: audits"
     );
     assert_eq!(
-        lines_json(&file_bytes(dir.path(), ledger_rel)),
+        lines_json(&file_bytes(dir.path(), ledger_rel).await),
         lines_json(field(sc, "ledger")),
         "{name}: ledger lines"
     );

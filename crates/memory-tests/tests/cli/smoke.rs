@@ -73,7 +73,7 @@ fn workspace() -> Ws {
     let dir = temp_dir("cli-smoke-");
     let home = temp_dir("cli-smoke-home-");
     let raw = format!(
-        "data_dir = \"{d}/data\"\nstorage_driver = \"filesystem\"\nembedding_api_key = \"sk-test\"\n\n[[namespaces]]\nname = \"team\"\n",
+        "data_dir = \"{d}/data\"\nstorage_driver = \"sqlite\"\nembedding_api_key = \"sk-test\"\n\n[[namespaces]]\nname = \"team\"\n",
         d = dir.path().display()
     );
     let file = dir.path().join("memory.toml");
@@ -291,7 +291,7 @@ async fn a_stopped_daemon_reports_itself_and_init_needs_a_terminal() {
 }
 
 #[tokio::test]
-async fn an_unpinned_install_with_data_keeps_its_files_and_a_fresh_one_needs_postgres() {
+async fn an_unpinned_fresh_install_needs_postgres() {
     let ws = workspace();
     let cfg = ws.cfg();
     let d = ws.dir.path().display().to_string();
@@ -307,11 +307,6 @@ async fn an_unpinned_install_with_data_keeps_its_files_and_a_fresh_one_needs_pos
         fresh.err
     );
     assert!(!ws.home.path().join(".memory/postgres/dist").exists());
-    let _ = std::fs::create_dir_all(ws.dir.path().join("data/team"));
-    let out = ws.run(&["export", "--config", &cfg]).await;
-    assert_eq!(out.exit_code, 0, "{:?}", out.err);
-    let body = std::fs::read_to_string(&cfg).unwrap_or_default();
-    assert!(body.contains("storage_driver = \"filesystem\""), "{body}");
 }
 
 #[tokio::test]

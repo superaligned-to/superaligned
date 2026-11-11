@@ -28,7 +28,6 @@ content, prompts, credentials or tokens.
 | `recall/source-turns.json` | `memory-tests/tests/parity/recall_sources.rs` |
 | `search/ranking-vectors.json` | `memory-tests/tests/wire/search_golden.rs` |
 | `store/frontmatter-shapes.json` | `memory-tests/tests/wire/frontmatter_golden.rs`, `memory-core/src/frontmatter.rs` |
-| `store/fs-small.json`, `store/fs-small/` | `memory-tests/tests/contract/fs_round_trip.rs` |
 | `wire/http-transport-cases.json` | `memory-tests/src/http_bridge.rs` |
 | `wire/pagination-vectors.json` | `memory-tests/tests/wire/pagination_golden.rs`, `memory-core` pagination |
 

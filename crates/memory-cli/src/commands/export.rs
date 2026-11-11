@@ -5,13 +5,12 @@ use memory_service::correction_ledger::read_corrections;
 use memory_service::ingest_queue::read_journal;
 use memory_service::recall_feedback::read_recall_feedback;
 use memory_service::recall_journal::read_recall_journal;
-use memory_store::filesystem::FsStorage;
 use memory_store::port::StorageLike;
 use std::path::Path;
 
 use super::store_write::{now_iso, obj, str_val};
 use crate::args::{last_of, parse_long};
-use crate::backend::{Backend, Storage};
+use crate::backend::{Backend, NO_STORE, Storage};
 use crate::result::CommandResult;
 
 pub const EXPORT_FORMAT_VERSION: u32 = 1;
@@ -249,8 +248,7 @@ pub async fn run_export_with<S: StorageLike>(
     }
 }
 
-/// Writes each memory through the filesystem driver, so the tree is the one
-/// that driver keeps: `<ns>/memories/<date>/<id>.md`.
+/// Writes each memory as `<ns>/memories/<date>/<id>.md`.
 async fn export_markdown<S: StorageLike>(
     storage: &S,
     ns: Option<&str>,
@@ -290,13 +288,12 @@ async fn export_markdown<S: StorageLike>(
         })
         .collect::<std::collections::HashSet<_>>()
         .len();
-    let fs = FsStorage::new(dir);
     for f in kept {
         let w = memory_core::types::MemoryWrite {
             frontmatter: f.frontmatter,
             content: f.content,
         };
-        if let Err(e) = fs.write_memory(w).await {
+        if let Err(e) = crate::tree::write_memory(dir, &w) {
             return CommandResult::fail(vec![format!("could not write into {out}: {e}")]);
         }
     }
@@ -309,9 +306,8 @@ async fn export_markdown<S: StorageLike>(
 pub async fn run_export(cfg: &Config, argv: &[String], backend: Option<&Backend>) -> CommandResult {
     match backend.map(|b| &b.storage) {
         Some(Storage::Pg(s)) => run_export_with(cfg, argv, s).await,
-        Some(Storage::Fs(s)) => run_export_with(cfg, argv, s).await,
         Some(Storage::Sqlite(s)) => run_export_with(cfg, argv, s).await,
-        None => run_export_with(cfg, argv, &FsStorage::new(Path::new(&cfg.data_dir))).await,
+        None => CommandResult::fail(vec![NO_STORE.to_owned()]),
     }
 }
 
@@ -320,32 +316,13 @@ mod tests {
     use super::*;
     use memory_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
 
-    fn tree(root: &Path, acc: &mut Vec<(String, Vec<u8>)>, dir: &Path) {
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                tree(root, acc, &p);
-            } else if let Ok(rel) = p.strip_prefix(root) {
-                acc.push((
-                    rel.to_string_lossy().into_owned(),
-                    std::fs::read(&p).unwrap_or_default(),
-                ));
-            }
-        }
-    }
-
-    fn files(root: &Path, sub: &str) -> Vec<(String, Vec<u8>)> {
-        let mut acc = Vec::new();
-        tree(root, &mut acc, &root.join(sub));
-        acc.sort();
-        acc
-    }
-
     #[tokio::test]
-    async fn export_markdown_reproduces_the_files_driver_tree() {
+    async fn export_markdown_writes_one_file_per_memory() {
         let root = std::env::temp_dir().join(format!("nm-export-md-{}", uuid::Uuid::new_v4()));
         let (data, out) = (root.join("data"), root.join("out"));
-        let s = FsStorage::new(&data);
+        let db = memory_store::sqlite::open_sqlite(&root.join("db.sqlite3"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let s = db.storage();
         for (id, ns, day) in [
             ("a1", "team", "01"),
             ("a2", "team", "02"),
@@ -372,11 +349,20 @@ mod tests {
             r.out,
             vec![format!("wrote 3 memories in 2 namespace(s) to {o}")]
         );
-        for ns in ["team", "ops"] {
-            let sub = format!("{ns}/memories");
-            assert_eq!(files(&data, &sub), files(&out, &sub));
-            assert!(!files(&out, &sub).is_empty());
-        }
+        let mut got: Vec<String> = crate::tree::read_memories(&out)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| f.locator)
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                "ops/memories/2026-03-03/b1.md",
+                "team/memories/2026-03-01/a1.md",
+                "team/memories/2026-03-02/a2.md",
+            ]
+        );
         let again = run_export_with(&cfg, &argv, &s).await;
         assert_eq!(again.exit_code, 1);
         let bad: Vec<String> = ["--format", "markdown", "--out", &o, "--recalls"]

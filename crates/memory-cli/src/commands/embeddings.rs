@@ -4,12 +4,11 @@ use std::time::{Duration, Instant};
 use memory_service::config::{Config, EmbeddingDriver};
 use memory_service::embeddings::create_embeddings;
 use memory_service::embeddings_rebuild::{Outcome, RebuildDeps, RebuildOpts, rebuild};
-use memory_store::filesystem::FsStorage;
 use memory_store::port::StorageLike;
 
 use super::doctor::embedding_config;
 use crate::args::parse_long;
-use crate::backend::{Backend, Storage};
+use crate::backend::{Backend, NO_STORE, Storage};
 use crate::result::CommandResult;
 use crate::server_guard::{locked, serve_lock_path};
 
@@ -90,16 +89,10 @@ async fn run_with<S: StorageLike>(
         Ok(None) => return CommandResult::fail(vec!["no embedding provider is configured".into()]),
         Err(e) => return CommandResult::fail(vec![e.to_string()]),
     };
-    let sidecars = cfg.storage_driver == memory_service::config::StorageDriver::Filesystem;
-    if (prune_old || sidecars) && !dry_run && locked(&serve_lock_path(home)) {
-        let why = if prune_old {
-            "--prune-old removes the vectors a running server searches"
-        } else {
-            "a filesystem store keeps one vector space per namespace, and rebuilding replaces the one a running server uses"
-        };
-        return CommandResult::fail(vec![format!(
-            "a memory server is running on this install, and {why}. Stop it first (`memory stop`)."
-        )]);
+    if prune_old && !dry_run && locked(&serve_lock_path(home)) {
+        return CommandResult::fail(vec![
+            "a memory server is running on this install, and --prune-old removes the vectors a running server searches. Stop it first (`memory stop`).".to_owned(),
+        ]);
     }
     let opts = RebuildOpts {
         namespaces: namespaces(cfg, given),
@@ -159,7 +152,6 @@ pub async fn run(
     match backend.map(|b| &b.storage) {
         Some(Storage::Pg(s)) => run_with(cfg, argv, s, home).await,
         Some(Storage::Sqlite(s)) => run_with(cfg, argv, s, home).await,
-        Some(Storage::Fs(s)) => run_with(cfg, argv, s, home).await,
-        None => run_with(cfg, argv, &FsStorage::new(Path::new(&cfg.data_dir)), home).await,
+        None => CommandResult::fail(vec![NO_STORE.to_owned()]),
     }
 }

@@ -181,9 +181,9 @@ pub fn path_to_locator(base: &Path, absolute: &Path) -> String {
 }
 
 /// Node's default `Array.prototype.sort` order: UTF-16 code units, which
-/// differs from Rust's byte order for characters above U+FFFF. The filesystem
-/// backend sorts file paths this way so a duplicate id resolves to the same
-/// file in both engines.
+/// differs from Rust's byte order for characters above U+FFFF. Plain-file trees
+/// sort paths this way so a duplicate id resolves to the same file in both
+/// engines.
 #[must_use]
 pub fn js_path_cmp(left: &Path, right: &Path) -> std::cmp::Ordering {
     let left = left.to_string_lossy();

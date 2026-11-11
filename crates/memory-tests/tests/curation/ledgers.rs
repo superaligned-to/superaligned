@@ -13,6 +13,8 @@
 //! - recall feedback: append/read, the erase that keeps survivors, and the
 //!   whole-line sweep.
 
+#![recursion_limit = "256"]
+
 use memory_core::js_json::JsonValue;
 use memory_service::correction_ledger::{
     CorrectionEvent, CorrectionRetention, correction_id, corrections_path, erase_corrections_for,
@@ -93,14 +95,17 @@ fn event_of(value: &JsonValue) -> CorrectionEvent {
     serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}"))
 }
 
-fn read(path: &std::path::Path) -> String {
-    std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{error}"))
+async fn read(path: &std::path::Path) -> String {
+    memory_store::registry::read_state(path)
+        .await
+        .unwrap_or_else(|error| panic!("{error}"))
+        .unwrap_or_else(|| panic!("{} is missing", path.display()))
 }
 
-fn write_state(path: &std::path::Path, body: &str) {
-    std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")))
+async fn write_state(path: &std::path::Path, body: &str) {
+    memory_store::registry::write_state_file(path, body)
+        .await
         .unwrap_or_else(|error| panic!("{error}"));
-    std::fs::write(path, body).unwrap_or_else(|error| panic!("{error}"));
 }
 
 #[tokio::test]
@@ -132,7 +137,7 @@ async fn the_recorded_correction_ledger_replays() {
     // differs per call site (and the fixture rules never assert object key
     // order); the records parse to the same values.
     assert_eq!(
-        lines_json(&read(&corrections_path(dir.path()))),
+        lines_json(&read(&corrections_path(dir.path())).await),
         lines_json(text(case, "bytes")),
         "the correction lines"
     );
@@ -165,7 +170,8 @@ async fn the_recorded_correction_ledger_replays() {
     write_state(
         &corrections_path(sweep_dir.path()),
         &format!("{old_line}\nnot json\n{fresh_line}\n"),
-    );
+    )
+    .await;
     let outcome = sweep_corrections(
         sweep_dir.path(),
         CorrectionRetention {
@@ -178,7 +184,7 @@ async fn the_recorded_correction_ledger_replays() {
     assert_eq!(outcome.stripped, 1);
     assert_eq!(outcome.removed, 1);
     assert_eq!(
-        lines_json(&read(&corrections_path(sweep_dir.path()))),
+        lines_json(&read(&corrections_path(sweep_dir.path())).await),
         lines_json(text(field(case, "sweep"), "bytes"))
     );
     let erased = erase_corrections_for(sweep_dir.path(), &["mem-1".to_owned()]).await;
@@ -189,7 +195,7 @@ async fn the_recorded_correction_ledger_replays() {
             .unwrap_or(0.0) as u64
     );
     assert_eq!(
-        lines_json(&read(&corrections_path(sweep_dir.path()))),
+        lines_json(&read(&corrections_path(sweep_dir.path())).await),
         lines_json(text(field(case, "sweep"), "eraseBytes"))
     );
 }
@@ -345,7 +351,7 @@ async fn the_recorded_recall_journal_replays() {
     assert_eq!(outcomes[0].stripped, 1);
     assert_eq!(outcomes[0].removed, 1);
     assert_eq!(
-        lines_json(&read(&recall_journal_path_for(dir.path(), "main"))),
+        lines_json(&read(&recall_journal_path_for(dir.path(), "main")).await),
         lines_json(text(field(case, "sweep"), "bytes"))
     );
     let stripped = without_prompt(&entry_b);
@@ -378,7 +384,7 @@ async fn the_recorded_recall_feedback_replays() {
     let erased = erase_recall_feedback_for(dir.path(), &["mem-1".to_owned()]).await;
     assert_eq!(erased, field(case, "erased").as_f64().unwrap_or(0.0) as u64);
     assert_eq!(
-        read(&recall_feedback_path(dir.path())),
+        read(&recall_feedback_path(dir.path())).await,
         text(case, "eraseBytes")
     );
 
@@ -397,7 +403,8 @@ async fn the_recorded_recall_feedback_replays() {
             serde_json::to_string(&old).unwrap_or_default(),
             serde_json::to_string(&entries[1]).unwrap_or_default()
         ),
-    );
+    )
+    .await;
     let sweep = sweep_recall_feedback(
         sweep_dir.path(),
         RecallFeedbackRetention {
@@ -414,7 +421,7 @@ async fn the_recorded_recall_feedback_replays() {
             .unwrap_or(0.0) as u64
     );
     assert_eq!(
-        read(&recall_feedback_path(sweep_dir.path())),
+        read(&recall_feedback_path(sweep_dir.path())).await,
         text(field(case, "sweep"), "bytes")
     );
 }

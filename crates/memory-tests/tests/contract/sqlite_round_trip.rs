@@ -127,7 +127,7 @@ async fn everything_lives_in_one_file_and_a_second_connection_sees_it() {
 }
 
 #[tokio::test]
-async fn sqlite_generated_stats_migrate_to_filesystem_byte_for_byte() {
+async fn sqlite_generated_stats_migrate_to_a_tree_byte_for_byte() {
     use memory_cli::commands::migrate_store::side::Side;
     use memory_cli::commands::migrate_store::units::{Opts, copy, preflight};
     use memory_cli::commands::migrate_store::verify::{compare, digest};
@@ -163,7 +163,7 @@ async fn sqlite_generated_stats_migrate_to_filesystem_byte_for_byte() {
         .await
         .unwrap_or_else(|err| panic!("source digest: {err}"));
     let target_dir = dir.path().join("migrated");
-    let target = Side::filesystem(&target_dir);
+    let target = Side::tree(&target_dir);
     preflight(&source, &target, false)
         .await
         .unwrap_or_else(|err| panic!("preflight: {err}"));

@@ -480,19 +480,13 @@ async fn setup_embedded(home: &str, data_dir: &str) -> Ask<Result<(), String>> {
         .map(|m| println!("managed PostgreSQL is ready (vectors {m}); `memory serve` starts it")))
 }
 
-// Existing memory files stay put until `migrate-store` moves them.
 async fn choose_storage(data_dir: &str, quick: bool, home: &str) -> Ask<StorageChoice> {
-    let existing = memory_files(Path::new(&expand_tilde(data_dir)));
     let mb = host_pin().ok().map(|p| p.size / 1_000_000);
-    let mut pick = (quick && existing == 0).then_some(0);
+    let mut pick = quick.then_some(0);
     loop {
         let idx = match pick.take() {
             Some(i) => i,
-            None => select_at(
-                "Where should memory keep memories?",
-                storage_labels(mb, existing),
-                if existing > 0 { 3 } else { 0 },
-            )?,
+            None => select_at("Where should memory keep memories?", storage_labels(mb), 0)?,
         };
         match idx {
             0 => match setup_embedded(home, &expand_tilde(data_dir)).await? {
@@ -514,8 +508,7 @@ async fn choose_storage(data_dir: &str, quick: bool, home: &str) -> Ask<StorageC
                     Err(e) => println!("could not use that database: {e}"),
                 }
             }
-            2 => return Ok(StorageChoice::Sqlite),
-            _ => return Ok(StorageChoice::Filesystem),
+            _ => return Ok(StorageChoice::Sqlite),
         }
     }
 }
@@ -523,7 +516,7 @@ async fn choose_storage(data_dir: &str, quick: bool, home: &str) -> Ask<StorageC
 async fn copy_existing_files(a: &InitAnswers, target: &str, sys: &Sys) -> Ask<()> {
     let dir = expand_tilde(&a.data_dir);
     let n = memory_files(Path::new(&dir));
-    if n == 0 || a.storage == StorageChoice::Filesystem {
+    if n == 0 {
         return Ok(());
     }
     let to = a.storage.driver();
@@ -532,24 +525,19 @@ async fn copy_existing_files(a: &InitAnswers, target: &str, sys: &Sys) -> Ask<()
         true,
     )? {
         note(
-            &format!(
-                "memory migrate-store --to {to}  (run it with storage_driver set back to filesystem)"
-            ),
+            &format!("memory migrate-store --from-tree {dir}  (with storage_driver set to {to})"),
             "The files were left out of the new store",
         );
         return Ok(());
     }
     let cfg = match load_config_file(target, &sys.env, &sys.home, true) {
-        Ok(mut c) => {
-            c.storage_driver = memory_service::config::StorageDriver::Filesystem;
-            c
-        }
+        Ok(c) => c,
         Err(e) => {
             println!("could not reload {target}: {}", e.text());
             return Ok(());
         }
     };
-    let mut argv = vec!["--to".to_owned(), to.to_owned(), "--no-switch".to_owned()];
+    let mut argv = vec!["--from-tree".to_owned(), dir.clone()];
     if let StorageChoice::Postgres(url) = &a.storage {
         argv.extend(["--database-url".to_owned(), url.clone()]);
     }

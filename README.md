@@ -81,9 +81,8 @@ Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `
 | `postgres-embedded` (default) | Managed PostgreSQL cluster under `<data_dir>/postgres`; binaries shared in `~/.memory/postgres` |
 | `postgres`                    | The database named by `database_url`                                                            |
 | `sqlite`                      | `<data_dir>/memory.sqlite3`                                                                     |
-| `filesystem`                  | Markdown memories and JSONL state under `data_dir`                                              |
 
-`memory migrate-store --to <driver>` copies and verifies the store before switching. Inference and embedding calls go to the providers you configure; embeddings are optional.
+`memory migrate-store --to <driver>` copies and verifies the store before switching. The filesystem store of earlier builds was removed: set `storage_driver` to a driver above, then run `memory migrate-store --from-tree <data_dir>` to copy its memories and state in. Inference and embedding calls go to the providers you configure; embeddings are optional.
 
 ## Backups
 

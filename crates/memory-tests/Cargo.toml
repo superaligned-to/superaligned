@@ -37,10 +37,6 @@ name = "wire_frontmatter_golden"
 path = "tests/wire/frontmatter_golden.rs"
 
 [[test]]
-name = "contract_round_trip"
-path = "tests/contract/fs_round_trip.rs"
-
-[[test]]
 name = "contract_sqlite_round_trip"
 path = "tests/contract/sqlite_round_trip.rs"
 

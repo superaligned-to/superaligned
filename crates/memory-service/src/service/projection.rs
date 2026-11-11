@@ -335,8 +335,8 @@ mod tests {
 
     use memory_core::entity_alias::{AliasEntry, Verdict};
     use memory_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
-    use memory_store::filesystem::FsStorage;
     use memory_store::port::{MemoryPatch, StorageLike, StoreError};
+    use memory_store::sqlite::SqliteStorage;
 
     use super::*;
     use crate::entity_alias::append_alias_entries;
@@ -354,7 +354,7 @@ mod tests {
         }
     }
 
-    async fn proj(p: &Projections, st: &FsStorage, dir: &Path) -> Arc<Projection> {
+    async fn proj(p: &Projections, st: &SqliteStorage, dir: &Path) -> Arc<Projection> {
         p.get(st, dir, &["team".to_owned()])
             .await
             .unwrap_or_else(|e| panic!("{e}"))
@@ -371,7 +371,7 @@ mod tests {
     #[tokio::test]
     async fn every_memory_change_rebuilds_and_use_counters_do_not() {
         let dir = temp_dir("memory-projection-");
-        let st = FsStorage::new(dir.path());
+        let st = dir.storage();
         ok(st
             .write_memory(mem("mem-0000000a", "team", "alpha", "svc"))
             .await);
@@ -410,19 +410,13 @@ mod tests {
         let removed = proj(&p, &st, dir.path()).await;
         assert!(!has(&removed, "mem-0000000b"));
 
-        ok(st.invalidate_memory("mem-0000000a").await);
-        let reread = proj(&p, &st, dir.path()).await;
-        assert!(!Arc::ptr_eq(&removed, &reread));
-        assert!(has(&reread, "mem-0000000a"));
-
-        st.invalidate_cache();
-        assert!(!Arc::ptr_eq(&reread, &proj(&p, &st, dir.path()).await));
+        assert!(has(&removed, "mem-0000000a"));
     }
 
     #[tokio::test]
     async fn an_alias_decision_rebuilds_the_graph() {
         let dir = temp_dir("memory-projection-");
-        let st = FsStorage::new(dir.path());
+        let st = dir.storage();
         for (id, entity) in [("mem-0000001a", "svc-a"), ("mem-0000001b", "svc-b")] {
             st.write_memory(mem(id, "team", "the service", entity))
                 .await
@@ -449,7 +443,7 @@ mod tests {
     #[tokio::test]
     async fn a_refresh_rebuilds_the_sets_holding_the_namespace() {
         let dir = temp_dir("memory-projection-");
-        let st = FsStorage::new(dir.path());
+        let st = dir.storage();
         let p = Projections::default();
         let empty = proj(&p, &st, dir.path()).await;
         st.write_memory(mem("mem-0000002a", "team", "delta", "svc"))

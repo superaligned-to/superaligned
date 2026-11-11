@@ -27,7 +27,6 @@ use memory_core::types::{MemoryFile, MemoryWrite};
 /// Which backend a store is, as `StateStore.kind` is in the Node port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StateStoreKind {
-    Filesystem,
     Postgres,
     Sqlite,
 }
@@ -36,7 +35,6 @@ impl StateStoreKind {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            StateStoreKind::Filesystem => "filesystem",
             StateStoreKind::Postgres => "postgres",
             StateStoreKind::Sqlite => "sqlite",
         }
@@ -203,9 +201,8 @@ pub(crate) fn tail_of(buf: &[u8], want: usize, total: i64) -> TailRead {
 }
 
 /// The storage surface the conformance suites exercise, mirroring
-/// `StorageLike`. `write_memory` answers the absolute path the record landed
-/// at, exactly as the Node filesystem backend does; `MemoryFile::locator` is
-/// the backend-issued relative handle.
+/// `StorageLike`. `write_memory` answers the path the record landed at;
+/// `MemoryFile::locator` is the backend-issued relative handle.
 pub trait StorageLike: Send + Sync {
     fn ensure_directories(&self) -> impl Future<Output = Result<(), StoreError>> + Send;
 
@@ -527,8 +524,8 @@ pub trait StateStore: Send + Sync {
     }
 
     /// Serializes read/modify/write operations for one key. Backend-specific:
-    /// the filesystem backend queues in-process work per resolved path, the
-    /// PostgreSQL backend takes an advisory lock inside a transaction.
+    /// the SQLite backend queues in-process work per key, the PostgreSQL
+    /// backend takes an advisory lock inside a transaction.
     fn with_lock<T, F, Fut>(&self, key: &str, work: F) -> impl Future<Output = T> + Send
     where
         T: Send + LockFailed,

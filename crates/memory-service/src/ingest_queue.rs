@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 
 use memory_core::content_hash::compute_hash;
 use memory_core::js_json::JsonValue;
-use memory_store::atomic::atomic_write_file;
 use memory_store::backup::BackupSink;
 use memory_store::ledger::{
     append_line, one_per_file as one_per_file_lock, read_dropped_count, read_jsonl,
@@ -402,7 +401,7 @@ pub async fn record_dropped(
     one_per_file_lock(&target, || async {
         let current = read_dropped_count(&target).await?.count as f64;
         let next = current + 1.0;
-        atomic_write_file(
+        memory_store::registry::write_state_file(
             &target,
             &format!(
                 "{}\n",
@@ -797,7 +796,7 @@ pub async fn sweep_namespace_into(
             return None;
         };
         let tail = appended_tail(&before, &after)?;
-        if atomic_write_file(&target, &format!("{body}{tail}"))
+        if memory_store::registry::write_state_file(&target, &format!("{body}{tail}"))
             .await
             .is_err()
         {
@@ -851,9 +850,7 @@ mod tests {
     use super::*;
 
     fn namespace_dir(prefix: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("{prefix}{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).unwrap_or_else(|error| panic!("{error}"));
-        path
+        crate::test_support::bound_dir(prefix)
     }
 
     #[test]
@@ -1005,7 +1002,7 @@ mod tests {
         assert!(select_journal_entries(&entries, &filter).is_empty());
     }
 
-    fn sweep_fixture(
+    async fn sweep_fixture(
         prefix: &str,
     ) -> (
         std::path::PathBuf,
@@ -1040,15 +1037,15 @@ mod tests {
         }
         body.push_str("{not json\n");
         let file = journal_path_for(&dir, "main");
-        std::fs::create_dir_all(file.parent().unwrap_or(&dir))
+        memory_store::registry::write_state_file(&file, &body)
+            .await
             .unwrap_or_else(|error| panic!("{error}"));
-        std::fs::write(&file, &body).unwrap_or_else(|error| panic!("{error}"));
         (dir, file, now_ms, day, recent_at, body)
     }
 
     #[tokio::test]
     async fn the_sweep_strips_text_then_lines() {
-        let (dir, file, now_ms, day, recent_at, _) = sweep_fixture("memory-sweep-");
+        let (dir, file, now_ms, day, recent_at, _) = sweep_fixture("memory-sweep-").await;
         let outcome = sweep_namespace(&dir, "main", now_ms - 14.0 * day, now_ms - 90.0 * day)
             .await
             .unwrap_or_else(|| panic!("the sweep ran"));
@@ -1057,7 +1054,10 @@ mod tests {
             "the 30-day line keeps its verdict, loses its text"
         );
         assert_eq!(outcome.removed, 2, "the 200-day line and the bad line go");
-        let after = std::fs::read_to_string(&file).unwrap_or_else(|error| panic!("{error}"));
+        let after = memory_store::registry::read_state(&file)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"))
+            .unwrap_or_default();
         assert!(after.contains(&recent_at));
         assert!(!after.contains("ancient"));
         assert!(!after.contains("{not json"));
@@ -1109,7 +1109,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failing_archive_strips_nothing() {
-        let (dir, file, now_ms, day, _, body) = sweep_fixture("memory-sweep-refused-");
+        let (dir, file, now_ms, day, _, body) = sweep_fixture("memory-sweep-refused-").await;
         let outcome = sweep_namespace_into(
             &dir,
             "main",
@@ -1120,12 +1120,19 @@ mod tests {
         )
         .await;
         assert!(outcome.is_none());
-        assert_eq!(std::fs::read_to_string(&file).ok(), Some(body));
+        assert_eq!(
+            memory_store::registry::read_state(&file)
+                .await
+                .ok()
+                .flatten(),
+            Some(body)
+        );
     }
 
     #[tokio::test]
     async fn the_archive_holds_what_the_sweep_strips_and_drops() {
-        let (dir, file, now_ms, day, recent_at, body) = sweep_fixture("memory-sweep-archived-");
+        let (dir, file, now_ms, day, recent_at, body) =
+            sweep_fixture("memory-sweep-archived-").await;
         let archive = namespace_dir("memory-sweep-archive-");
         let sink = memory_store::backup::FsSink::new(&archive);
         let outcome = sweep_namespace_into(
@@ -1146,7 +1153,11 @@ mod tests {
         let swept: Vec<&str> = body.lines().filter(|l| !l.contains(&recent_at)).collect();
         assert_eq!(got.lines().collect::<Vec<_>>(), swept);
         assert!(got.contains("ancient") && got.contains("\"text\":\"kept\""));
-        let after = std::fs::read_to_string(&file).unwrap_or_default();
+        let after = memory_store::registry::read_state(&file)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         assert_eq!(after.matches("\"text\"").count(), 1);
     }
 

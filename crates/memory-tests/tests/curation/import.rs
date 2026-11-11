@@ -10,7 +10,6 @@
 #![recursion_limit = "256"]
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,8 +38,8 @@ use memory_service::llm::{
     TransportFuture, TransportRequest, create_llm_client, system_message, user_message,
 };
 use memory_service::persist::PersistDeps;
-use memory_store::filesystem::{FS_STORAGE_FACTORY, FsStorage};
-use memory_store::port::{StorageFactory as _, StorageLike as _};
+use memory_store::port::StorageLike as _;
+use memory_store::sqlite::SqliteStorage;
 use memory_tests::temp_dir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
@@ -308,7 +307,7 @@ async fn extract_json(
 }
 
 struct Deps {
-    storage: Arc<FsStorage>,
+    storage: Arc<SqliteStorage>,
     client: Arc<LlmClient>,
     now: String,
     ns: String,
@@ -374,10 +373,9 @@ impl ImportDeps for Deps {
     }
 }
 
-async fn new_store(prefix: &str) -> (memory_tests::TempDir, Arc<FsStorage>) {
-    FS_STORAGE_FACTORY.clear_all_static_caches();
+async fn new_store(prefix: &str) -> (memory_tests::TempDir, Arc<SqliteStorage>) {
     let dir = temp_dir(prefix);
-    let storage = Arc::new(FS_STORAGE_FACTORY.create(dir.path()));
+    let storage = Arc::new(dir.storage());
     storage
         .ensure_directories()
         .await
@@ -386,7 +384,7 @@ async fn new_store(prefix: &str) -> (memory_tests::TempDir, Arc<FsStorage>) {
 }
 
 fn deps_for(
-    storage: &Arc<FsStorage>,
+    storage: &Arc<SqliteStorage>,
     client: &Arc<LlmClient>,
     now: &str,
     ns: &str,
@@ -401,27 +399,20 @@ fn deps_for(
     }
 }
 
-fn md_files(root: &Path) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    fn visit(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                visit(root, &path, out);
-            } else if path.extension().is_some_and(|e| e == "md") {
-                let rel = path
-                    .strip_prefix(root)
-                    .map(|p| p.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_default();
-                out.insert(rel, std::fs::read_to_string(&path).unwrap_or_default());
-            }
-        }
-    }
-    visit(root, root, &mut out);
-    out
+async fn md_files(storage: &SqliteStorage) -> BTreeMap<String, String> {
+    use memory_core::frontmatter::serialize_memory;
+    let files = storage
+        .read_all_memories(None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    files
+        .into_iter()
+        .map(|f| {
+            let rel = memory_store::locator::memory_locator_for(&f.frontmatter)
+                .unwrap_or_else(|e| panic!("{e}"));
+            (rel, serialize_memory(&f.frontmatter, &f.content))
+        })
+        .collect()
 }
 
 fn seen_json(stub: &ModelStub, from: usize) -> Vec<JsonValue> {
@@ -456,7 +447,7 @@ async fn the_recorded_imports_replay() {
         seen: Mutex::new(Vec::new()),
     });
     let client = Arc::new(stub_client(Arc::clone(&stub)));
-    let (dir, storage) = new_store("memory-import-lane-").await;
+    let (_dir, storage) = new_store("memory-import-lane-").await;
     for step in array(&fx, "imports") {
         let name = text(step, "name");
         let seen_before = stub.seen.lock().unwrap_or_else(|e| e.into_inner()).len();
@@ -493,7 +484,7 @@ async fn the_recorded_imports_replay() {
             .iter()
             .map(|f| (text(f, "path").to_owned(), text(f, "body").to_owned()))
             .collect();
-        assert_eq!(md_files(dir.path()), want, "{name}: memory files");
+        assert_eq!(md_files(&storage).await, want, "{name}: memory files");
     }
 }
 
@@ -604,11 +595,19 @@ async fn the_recorded_jobs_and_manifest_replay() {
         .unwrap_or_default();
     assert_eq!(rel, text(jobs_fx, "manifestPath"));
     assert_eq!(
-        std::fs::read_to_string(&manifest).unwrap_or_default(),
+        memory_store::registry::read_state(&manifest)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
         text(jobs_fx, "manifestBytes")
     );
     assert_eq!(
-        documents_path_for(dir.path(), "legacy").exists(),
+        memory_store::registry::read_state(&documents_path_for(dir.path(), "legacy"))
+            .await
+            .ok()
+            .flatten()
+            .is_some(),
         jobs_fx.get("legacyManifest").and_then(JsonValue::as_bool) == Some(true)
     );
     for (ns, key) in [

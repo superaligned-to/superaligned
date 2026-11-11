@@ -16,7 +16,6 @@ use memory_service::settings::{StoreEntries, open_settings};
 use memory_service::token_usage::open_token_usage;
 use memory_service::vector_store::import_pg_sidecars;
 use memory_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
-use memory_store::filesystem::{FilesystemStateStore, FsStorage};
 use memory_store::locator::assert_namespace_dirs_stable;
 use memory_store::port::StorageLike;
 use memory_store::postgres::{PostgresOptions, open_postgres_storage};
@@ -283,18 +282,6 @@ pub async fn boot_with<E: Edition>(
         StorageDriver::PostgresEmbedded => Err(BootError(
             "postgres-embedded storage must be resolved to its socket DSN before boot".into(),
         )),
-        StorageDriver::Filesystem => {
-            let storage = Arc::new(FsStorage::new(&dir));
-            let binding = bind_state_store(
-                &dir,
-                AnyStateStore::Filesystem(FilesystemStateStore::new(&dir)),
-                None,
-            );
-            storage.ensure_directories().await.map_err(fail)?;
-            let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> =
-                Box::new(move || tokio::spawn(async move { drop(binding) }));
-            assemble(cfg, opts, storage, closer, Arc::clone(&edition)).await
-        }
         StorageDriver::Postgres => {
             let url = cfg
                 .database_url
@@ -340,11 +327,7 @@ pub async fn boot_with<E: Edition>(
             let file = sqlite_file(cfg.database_url.as_deref(), &dir).map_err(fail)?;
             let store = open_sqlite(&file).map_err(fail)?;
             phase("store open", &mut at);
-            let binding = bind_state_store(
-                &dir,
-                AnyStateStore::Sqlite(store.state()),
-                Some(AnyVectorStore::Sqlite(store.vectors())),
-            );
+            let binding = store.bind(&dir);
             let storage = Arc::new(store.storage());
             let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> =
                 Box::new(move || tokio::spawn(async move { drop(binding) }));

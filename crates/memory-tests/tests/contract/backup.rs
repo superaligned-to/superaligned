@@ -12,18 +12,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use memory_cli::commands::backup::bundle::{RestoreOpts, create_from, manifest, restore_into};
 use memory_cli::commands::migrate_store::side::Side;
+use memory_cli::commands::migrate_store::units::{Opts, copy, preflight};
 use memory_cli::commands::migrate_store::verify::{Digest, compare, digest};
 use memory_cli::sys::Sys;
+use memory_cli::tree;
 use memory_core::js_json::JsonValue;
 use memory_service::config::{Config, parse_config};
 use memory_service::env_compat::Env;
 use memory_service::ingest_queue::sweep_journals;
 use memory_service::settings::SECRET_KEYS;
 use memory_store::backup::{BackupSink as _, FsSink, SharedSink};
-use memory_store::filesystem::FsStorage;
-use memory_store::port::StorageLike as _;
 use memory_store::sqlite::DEFAULT_FILE;
-use memory_tests::conformance::{ok, write_in};
+use memory_tests::conformance::write_in;
 use memory_tests::temp_dir;
 
 const SIDECAR: &str = concat!(
@@ -76,9 +76,8 @@ fn settings_with_secrets() -> String {
 }
 
 async fn fixture(data: &Path, secrets: bool) {
-    let s = FsStorage::new(data);
     for (id, ns) in [("a1", "team"), ("a2", "team"), ("b1", "ops")] {
-        ok(s.write_memory(write_in(id, ns)).await, "write");
+        tree::write_memory(data, &write_in(id, ns)).unwrap_or_else(|e| panic!("{e}"));
     }
     let journal: String = (0..20)
         .map(|i| format!("{{\"observationId\":\"o{i}\",\"text\":\"line {i}\"}}\n"))
@@ -103,6 +102,20 @@ async fn fixture(data: &Path, secrets: bool) {
         );
     } else {
         put(data, "state/settings.toml", "model_fast = \"m-fast\"\n");
+    }
+}
+
+async fn into_sqlite(data: &Path, extra: &[(&str, &str)]) {
+    let src = Side::tree(data);
+    let dst = Side::sqlite(&data.join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
+    preflight(&src, &dst, false)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    copy(&src, &dst, Opts::default())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    for (k, body) in extra {
+        dst.write(k, body).await.unwrap_or_else(|e| panic!("{e}"));
     }
 }
 
@@ -165,7 +178,7 @@ fn config(home: &Path, name: &str, data: &Path, driver: &str, backups: &Path) ->
 
 fn parsed(root: &Path, data: &Path, backups: &Path) -> Config {
     parse_config(
-        &raw_config(data, "filesystem", backups),
+        &raw_config(data, "sqlite", backups),
         &Env::new(),
         &root.to_string_lossy(),
     )
@@ -214,11 +227,12 @@ fn settings_at(data: &Path) -> JsonValue {
 }
 
 #[tokio::test]
-async fn a_filesystem_backup_restores_into_filesystem_and_sqlite() {
+async fn a_backup_restores_into_sqlite_with_the_digest_it_was_taken_with() {
     let home = temp_dir("memory-backup-home-");
     let (data, backups) = (home.path().join("data"), home.path().join("backups"));
     fixture(&data, true).await;
-    let c = config(home.path(), "memory.toml", &data, "filesystem", &backups);
+    into_sqlite(&data, &[]).await;
+    let c = config(home.path(), "memory.toml", &data, "sqlite", &backups);
 
     let (code, out, err) = cli(home.path(), &["backup", "now", "--config", &c]).await;
     assert_eq!(code, 0, "{err:?}");
@@ -242,11 +256,11 @@ async fn a_filesystem_backup_restores_into_filesystem_and_sqlite() {
     assert_eq!(code, 1, "{err:?}");
 
     let live = without_settings(
-        &digest(&Side::filesystem(&data))
+        &digest(&Side::tree(&data))
             .await
             .unwrap_or_else(|e| panic!("{e}")),
     );
-    for (name, driver) in [("fs.json", "filesystem"), ("db.json", "sqlite")] {
+    for (name, driver) in [("db.json", "sqlite")] {
         let dst = home.path().join(name.replace(".json", ""));
         let _ = std::fs::create_dir_all(&dst);
         let into = config(home.path(), name, &dst, driver, &backups);
@@ -260,10 +274,7 @@ async fn a_filesystem_backup_restores_into_filesystem_and_sqlite() {
             out.iter().any(|l| l.contains("and verified them")),
             "{out:?}"
         );
-        let side = match driver {
-            "sqlite" => Side::sqlite(&dst.join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}")),
-            _ => Side::filesystem(&dst),
-        };
+        let side = Side::sqlite(&dst.join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
         let got = without_settings(&digest(&side).await.unwrap_or_else(|e| panic!("{e}")));
         assert_eq!(compare(&live, &got), None, "{driver}");
         assert_eq!(
@@ -299,10 +310,7 @@ async fn backups_are_off_until_configured() {
                 "data_dir".into(),
                 JsonValue::String(data.to_string_lossy().into()),
             ),
-            (
-                "storage_driver".into(),
-                JsonValue::String("filesystem".into()),
-            ),
+            ("storage_driver".into(), JsonValue::String("sqlite".into())),
         ])),
     );
     use std::os::unix::fs::PermissionsExt as _;
@@ -324,11 +332,22 @@ async fn no_secret_reaches_a_backup_or_the_journal_archive() {
         .map(|i| format!("{{\"at\":\"{old}\",\"stage\":\"observed\",\"observationId\":\"s{i}\",\"text\":\"old {i}\"}}\n"))
         .collect();
     put(&data, "team/ingest-journal.jsonl", &swept);
+    into_sqlite(
+        &data,
+        &[(
+            "state/tokens.json",
+            &format!("{{\"tokens\":[{{\"secret\":\"{}\"}}]}}", secret("tokens")),
+        )],
+    )
+    .await;
+    let db = memory_store::sqlite::open_sqlite(&data.join(DEFAULT_FILE))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let _bound = db.bind(&data);
     let sink = FsSink::new(&backups);
     sweep_journals(&data, &["team".to_owned()], 14, 90, T0, None, Some(&sink)).await;
     assert!(!sink.list("journal/").await.unwrap_or_default().is_empty());
 
-    let c = config(home.path(), "memory.toml", &data, "filesystem", &backups);
+    let c = config(home.path(), "memory.toml", &data, "sqlite", &backups);
     let (code, out, err) = cli(home.path(), &["backup", "now", "--config", &c]).await;
     assert_eq!(code, 0, "{err:?}");
     assert!(
@@ -400,15 +419,10 @@ async fn only_allow_listed_files_are_bundled() {
     for k in allowed.iter().chain(denied.iter()) {
         put(&data, k, "{}\n");
     }
-    ok(
-        FsStorage::new(&data)
-            .write_memory(write_in("c1", "elsewhere"))
-            .await,
-        "write",
-    );
+    tree::write_memory(&data, &write_in("c1", "elsewhere")).unwrap_or_else(|e| panic!("{e}"));
     let sink: SharedSink = Arc::new(FsSink::new(&backups));
     let cfg = parsed(root.path(), &data, &backups);
-    let m = create_from(&cfg, &Side::filesystem(&data), None, &sink, T0)
+    let m = create_from(&cfg, &Side::tree(&data), None, &sink, T0)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let pre = format!("{}/store/", m.id);
@@ -453,7 +467,7 @@ async fn a_restore_keeps_the_targets_endpoints_unless_asked() {
     fixture(&data, true).await;
     let sink: SharedSink = Arc::new(FsSink::new(&backups));
     let cfg = parsed(root.path(), &data, &backups);
-    let m = create_from(&cfg, &Side::filesystem(&data), None, &sink, T0)
+    let m = create_from(&cfg, &Side::tree(&data), None, &sink, T0)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     for (keep, dir) in [(false, "a"), (true, "b")] {
@@ -462,7 +476,7 @@ async fn a_restore_keeps_the_targets_endpoints_unless_asked() {
         restore_into(
             &sink,
             &m,
-            &Side::filesystem(&dst),
+            &Side::tree(&dst),
             &RestoreOpts {
                 keep_endpoints: keep,
             },
@@ -501,7 +515,7 @@ fn schema() -> String {
 }
 
 #[tokio::test]
-async fn a_filesystem_backup_restores_into_postgres_and_back() {
+async fn a_tree_backup_restores_into_postgres_and_back() {
     let Some(url) = database_url() else {
         eprintln!("note: PostgreSQL backup lane skipped (set MEMORY_TEST_DATABASE_URL)");
         return;
@@ -512,7 +526,7 @@ async fn a_filesystem_backup_restores_into_postgres_and_back() {
     fixture(&data, false).await;
     let sink: SharedSink = Arc::new(FsSink::new(&backups));
     let cfg = parsed(root.path(), &data, &backups);
-    let src = Side::filesystem(&data);
+    let src = Side::tree(&data);
     let keep = RestoreOpts {
         keep_endpoints: true,
     };
@@ -532,7 +546,7 @@ async fn a_filesystem_backup_restores_into_postgres_and_back() {
     assert_eq!(compare(&first.sums.digest(), &second.sums.digest()), None);
 
     let _ = std::fs::create_dir_all(&back);
-    let fs_back = Side::filesystem(&back);
+    let fs_back = Side::tree(&back);
     let m = manifest(&sink, &second.id)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -554,7 +568,7 @@ async fn a_tampered_manifest_cannot_write_outside_the_restore() {
     fixture(&data, false).await;
     let sink: SharedSink = Arc::new(FsSink::new(&backups));
     let cfg = parsed(root.path(), &data, &backups);
-    let mut m = create_from(&cfg, &Side::filesystem(&data), None, &sink, T0)
+    let mut m = create_from(&cfg, &Side::tree(&data), None, &sink, T0)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     if let Some(p) = m.parts.first_mut() {
@@ -565,7 +579,7 @@ async fn a_tampered_manifest_cannot_write_outside_the_restore() {
     let opts = RestoreOpts {
         keep_endpoints: false,
     };
-    let e = restore_into(&sink, &m, &Side::filesystem(&dst), &opts)
+    let e = restore_into(&sink, &m, &Side::tree(&dst), &opts)
         .await
         .err()
         .unwrap_or_default();
@@ -578,7 +592,7 @@ async fn a_tampered_manifest_cannot_write_outside_the_restore() {
     if let Some(p) = m.parts.first_mut() {
         p.size += 1;
     }
-    let e = restore_into(&sink, &m, &Side::filesystem(&dst), &opts)
+    let e = restore_into(&sink, &m, &Side::tree(&dst), &opts)
         .await
         .err()
         .unwrap_or_default();

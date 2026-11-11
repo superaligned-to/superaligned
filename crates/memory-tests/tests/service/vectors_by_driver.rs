@@ -1,8 +1,7 @@
 //! The service vector store over every driver: one script of upserts,
 //! lookups, searches, forgets, a namespace move and a space switch, run against
-//! the filesystem sidecar (the oracle), SQLite, and PostgreSQL when
-//! `MEMORY_TEST_DATABASE_URL` is set. Each driver's transcript must equal the
-//! sidecar's.
+//! SQLite (the oracle) and PostgreSQL when `MEMORY_TEST_DATABASE_URL` is set.
+//! Each driver's transcript must equal SQLite's.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use memory_service::embeddings::{EmbeddingSpace, make_space};
 use memory_service::vector_store::{
-    ScoredId, VectorStore, import_pg_sidecars, search_sidecars, sidecar_path, vector_store_for,
+    ScoredId, VectorStore, import_pg_sidecars, search_sidecars, vector_store_for,
 };
 use memory_store::port::StateStore as _;
 use memory_store::postgres::{PostgresOptions, open_postgres_storage};
@@ -141,11 +140,7 @@ async fn script(dir: &Path) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn every_driver_answers_like_the_sidecar() {
-    let fs = temp_dir("memory-vec-fs-");
-    let want = script(fs.path()).await;
-    assert!(sidecar_path(fs.path(), "team").exists());
-
+async fn every_driver_answers_like_sqlite() {
     let lite = temp_dir("memory-vec-sqlite-");
     let db = open_sqlite(&lite.path().join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
     let binding = bind_state_store(
@@ -153,8 +148,7 @@ async fn every_driver_answers_like_the_sidecar() {
         AnyStateStore::Sqlite(db.state()),
         Some(AnyVectorStore::Sqlite(db.vectors())),
     );
-    assert_eq!(script(lite.path()).await, want, "sqlite");
-    assert!(!sidecar_path(lite.path(), "team").exists());
+    let want = script(lite.path()).await;
     drop(binding);
 
     let Some(url) = std::env::var("MEMORY_TEST_DATABASE_URL")

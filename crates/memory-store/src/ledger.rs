@@ -73,7 +73,7 @@ pub async fn read_jsonl_window<E: DeserializeOwned>(
     target: &Path,
     limit: usize,
 ) -> Result<Option<Vec<E>>, StoreError> {
-    let (store, key) = state_resource(target);
+    let (store, key) = state_resource(target)?;
     if !store.has_read_tail() {
         return Ok(None);
     }
@@ -99,7 +99,7 @@ pub async fn read_jsonl_tail<E: DeserializeOwned>(
     target: &Path,
     enough: impl Fn(&[E]) -> bool,
 ) -> Result<Option<Vec<E>>, StoreError> {
-    let (store, key) = state_resource(target);
+    let (store, key) = state_resource(target)?;
     if !store.has_read_tail() {
         return Ok(None);
     }
@@ -126,7 +126,7 @@ mod bounded_tests {
 
     #[tokio::test]
     async fn a_time_window_avoids_a_large_journals_head() {
-        let dir = crate::tests_support::temp_dir("memory-bounded-journal-");
+        let dir = crate::tests_support::temp_store("memory-bounded-journal-");
         let target = dir.path().join("journal.jsonl");
         let mut body = String::new();
         for n in 0..100_000u64 {
@@ -135,7 +135,9 @@ mod bounded_tests {
                 "x".repeat(80)
             ));
         }
-        std::fs::write(&target, body).unwrap_or_else(|err| panic!("{err}"));
+        write_state_file(&target, &body)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
         #[derive(serde::Deserialize)]
         struct Entry {
             at: u64,
@@ -229,7 +231,7 @@ mod tests {
 
     #[tokio::test]
     async fn append_and_read_round_trip_skips_blank_and_unparseable_lines() {
-        let dir = crate::tests_support::temp_dir("memory-ledger-");
+        let dir = crate::tests_support::temp_store("memory-ledger-");
         let target = dir.path().join("state").join("events.jsonl");
         append_line(&target, "{\"n\":1}\n")
             .await
@@ -246,14 +248,17 @@ mod tests {
         let lines: Vec<Line> = read_jsonl(&target).await.unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(lines, [Line { n: 1 }, Line { n: 2 }]);
         assert_eq!(
-            std::fs::read_to_string(&target).unwrap_or_else(|e| panic!("{e}")),
+            read_state(&target)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .unwrap_or_default(),
             "{\"n\":1}\n\nnot json\n{\"n\":2}\n"
         );
     }
 
     #[tokio::test]
     async fn reading_an_absent_journal_answers_an_empty_page() {
-        let dir = crate::tests_support::temp_dir("memory-ledger-absent-");
+        let dir = crate::tests_support::temp_store("memory-ledger-absent-");
         let lines: Vec<Line> = read_jsonl(&dir.path().join("missing.jsonl"))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
@@ -262,7 +267,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_small_journal_comes_back_whole_from_the_tail_window() {
-        let dir = crate::tests_support::temp_dir("memory-ledger-tail-");
+        let dir = crate::tests_support::temp_store("memory-ledger-tail-");
         let target = dir.path().join("events.jsonl");
         append_line(&target, "{\"n\":1}\n")
             .await
@@ -278,7 +283,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_tail_window_grows_until_it_holds_the_limit_or_reaches_the_start() {
-        let dir = crate::tests_support::temp_dir("memory-ledger-grow-");
+        let dir = crate::tests_support::temp_store("memory-ledger-grow-");
         let target = dir.path().join("events.jsonl");
         // Larger than one window (256 KiB) but far smaller than the cap.
         let mut body = String::new();
@@ -288,7 +293,9 @@ mod tests {
                 "x".repeat(16)
             ));
         }
-        std::fs::write(&target, &body).unwrap_or_else(|e| panic!("{e}"));
+        write_state_file(&target, &body)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
         // A limit the first window cannot satisfy forces the growth loop; the
         // second window reaches the start of the file.
         let lines: Option<Vec<Line>> = read_jsonl_window(&target, 10_000)
@@ -299,13 +306,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_journal_past_the_window_cap_asks_the_caller_to_read_it_whole() {
-        let dir = crate::tests_support::temp_dir("memory-ledger-cap-");
+        let dir = crate::tests_support::temp_store("memory-ledger-cap-");
         let target = dir.path().join("events.jsonl");
         // Past 16 MiB: the window reaches 16 MiB only after passing the 8 MiB
         // cap, so a file larger than that is the case that answers "read it
         // whole" instead of a short page.
         let body = "not json\n".repeat(2_000_000);
-        std::fs::write(&target, &body).unwrap_or_else(|e| panic!("{e}"));
+        write_state_file(&target, &body)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
         let lines: Option<Vec<Line>> = read_jsonl_window(&target, 1)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
@@ -317,7 +326,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_dropped_counter_increments_under_the_lock() {
-        let dir = crate::tests_support::temp_dir("memory-ledger-dropped-");
+        let dir = crate::tests_support::temp_store("memory-ledger-dropped-");
         let target = dir.path().join("ingest-journal-dropped.json");
         assert_eq!(
             read_dropped_count(&target)
@@ -348,16 +357,21 @@ mod tests {
             }
         );
         assert_eq!(
-            std::fs::read_to_string(&target).unwrap_or_else(|e| panic!("{e}")),
+            read_state(&target)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .unwrap_or_default(),
             "{\"dropped\":10}\n"
         );
     }
 
     #[tokio::test]
     async fn an_unparseable_counter_is_unknown_not_zero() {
-        let dir = crate::tests_support::temp_dir("memory-ledger-unknown-");
+        let dir = crate::tests_support::temp_store("memory-ledger-unknown-");
         let target = dir.path().join("dropped.json");
-        std::fs::write(&target, "{oops").unwrap_or_else(|e| panic!("{e}"));
+        write_state_file(&target, "{oops")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             read_dropped_count(&target)
                 .await
@@ -373,7 +387,10 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
-            std::fs::read_to_string(&target).unwrap_or_else(|e| panic!("{e}")),
+            read_state(&target)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .unwrap_or_default(),
             "{\"dropped\":1}\n"
         );
     }

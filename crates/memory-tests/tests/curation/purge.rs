@@ -57,7 +57,9 @@ async fn replay(fx: &JsonValue, run: &JsonValue) {
     seed_all(&storage, array(fx, "seeds")).await;
     let files = field(fx, "files").as_object().unwrap_or(&[]);
     for (rel, body) in files {
-        put_file(dir.path(), rel, body.as_str().unwrap_or_default());
+        if !rel.ends_with("vectors.jsonl") {
+            put_file(dir.path(), rel, body.as_str().unwrap_or_default()).await;
+        }
     }
     let with_embeddings = flag(run, "withEmbeddings");
     if with_embeddings {
@@ -91,10 +93,11 @@ async fn replay(fx: &JsonValue, run: &JsonValue) {
             let path = locator.to_string_lossy();
             fail_ids
                 .iter()
-                .any(|id| path.ends_with(&format!("{id}.md")))
+                .any(|id| path.ends_with(&format!(":{id}")))
                 .then(|| "disk on fire".to_owned())
         }),
     };
+    let space_id = space.id.clone();
     let stub = Stub { space };
     let deps = PurgeDeps {
         storage: &faulty,
@@ -120,7 +123,32 @@ async fn replay(fx: &JsonValue, run: &JsonValue) {
         "{name}: memories"
     );
     for (rel, expected) in field(run, "files").as_object().unwrap_or(&[]) {
-        assert_bytes(name, rel, &file_bytes(dir.path(), rel), expected);
+        if rel.ends_with("vectors.jsonl") {
+            if with_embeddings {
+                let mut want: Vec<String> = expected
+                    .as_str()
+                    .unwrap_or_default()
+                    .lines()
+                    .skip(1)
+                    .filter_map(|line| JsonValue::from_json_str(line).ok())
+                    .filter_map(|row| row.get("id").and_then(JsonValue::as_str).map(str::to_owned))
+                    .collect();
+                want.sort();
+                let db = memory_store::registry::vector_store_at(dir.path())
+                    .unwrap_or_else(|| panic!("{name}: no vector store"));
+                let mut got: Vec<String> = db
+                    .iter(namespace, &space_id, None, 1000)
+                    .await
+                    .unwrap_or_else(|err| panic!("{err}"))
+                    .into_iter()
+                    .map(|row| row.memory_id)
+                    .collect();
+                got.sort();
+                assert_eq!(got, want, "{name}: vector rows");
+            }
+            continue;
+        }
+        assert_bytes(name, rel, &file_bytes(dir.path(), rel).await, expected);
     }
 }
 
@@ -131,38 +159,6 @@ async fn the_recorded_purge_runs_replay() {
     for run in array(fx, "runs") {
         replay(fx, run).await;
     }
-}
-
-#[tokio::test]
-async fn the_seeded_sidecar_bytes_match_the_recorded_upsert() {
-    let fx = fixture();
-    let fx = field(&fx, "purge");
-    let namespace = text(fx, "namespace");
-    let space = make_space(text(fx, "model"), num(fx, "dimensions"), None)
-        .unwrap_or_else(|err| panic!("{err}"));
-    let dir = memory_tests::temp_dir("memory-purge-sidecar-");
-    let rows: Vec<(String, String, Vec<f64>)> = array(fx, "vectorRows")
-        .iter()
-        .map(|row| {
-            let vector = array(row, "vector")
-                .iter()
-                .map(|val| val.as_f64().unwrap_or(0.0))
-                .collect();
-            (
-                text(row, "id").to_owned(),
-                text(row, "content").to_owned(),
-                vector,
-            )
-        })
-        .collect();
-    vector_store_for(dir.path(), namespace, &space)
-        .upsert(&rows)
-        .await
-        .unwrap_or_else(|err| panic!("{}", err.message));
-    assert_eq!(
-        file_bytes(dir.path(), text(fx, "sidecarRel")),
-        JsonValue::String(text(fx, "sidecarSeed").to_owned())
-    );
 }
 
 #[test]

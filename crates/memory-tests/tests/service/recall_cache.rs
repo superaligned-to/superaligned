@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 use std::path::Path;
 
 use memory_core::access::{AccessContext, Capabilities};
@@ -184,7 +185,7 @@ async fn every_write_path_is_seen_by_the_next_recall() {
     assert!(!ids(&bench, "quokka replica").await.contains(&id));
 
     let other = mem(0x101, "the quokka invoice schema was migrated", "svc-api");
-    let path = bench
+    bench
         .storage
         .write_memory(other)
         .await
@@ -210,13 +211,15 @@ async fn every_write_path_is_seen_by_the_next_recall() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(ids(&bench, "quokka invoice").await.contains(&id));
-    let locator = path
-        .strip_prefix(dir.path())
+    let stored = bench
+        .storage
+        .get_memory_by_id(&id, None)
+        .await
         .unwrap_or_else(|e| panic!("{e}"))
-        .to_path_buf();
+        .unwrap_or_else(|| panic!("{id} is stored"));
     bench
         .storage
-        .remove_memory_file(&locator)
+        .remove_memory_file(Path::new(&stored.locator))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!ids(&bench, "quokka invoice").await.contains(&id));
@@ -239,18 +242,20 @@ async fn every_write_path_is_seen_by_the_next_recall() {
         "the merge must reach the entity section"
     );
 
-    let edited = std::fs::read_dir(dir.path().join(NS).join("memories"))
+    let held = bench
+        .storage
+        .get_memory_by_id("mem-00000002", None)
+        .await
         .unwrap_or_else(|e| panic!("{e}"))
-        .filter_map(Result::ok)
-        .flat_map(|day| std::fs::read_dir(day.path()).into_iter().flatten())
-        .filter_map(Result::ok)
-        .map(|f| f.path())
-        .find(|p| p.ends_with("mem-00000002.md"))
-        .unwrap_or_else(|| panic!("mem-00000002 on disk"));
-    let raw = std::fs::read_to_string(&edited).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::write(&edited, format!("{} with a wombat", raw.trim_end()))
+        .unwrap_or_else(|| panic!("mem-00000002 is stored"));
+    bench
+        .storage
+        .write_memory(MemoryWrite {
+            frontmatter: held.frontmatter,
+            content: format!("{} with a wombat", held.content.trim_end()),
+        })
+        .await
         .unwrap_or_else(|e| panic!("{e}"));
-    bench.storage.invalidate_cache();
     assert!(
         ids(&bench, "wombat")
             .await
@@ -448,11 +453,11 @@ async fn transfer_enforces_read_scope_and_moves_memory_vectors_and_projection() 
     assert_eq!(current.locator, moved.locator);
 }
 #[tokio::test]
-async fn concurrent_filesystem_transfers_leave_one_record_in_one_destination() {
+async fn concurrent_transfers_leave_one_record_in_one_destination() {
     let dir = temp_dir("memory-transfer-race-");
     let bench = open(dir.path()).await;
     let id = "mem-0000a002";
-    let content = "one transfer wins the filesystem move";
+    let content = "one transfer wins the move";
     bench
         .storage
         .write_memory(MemoryWrite {

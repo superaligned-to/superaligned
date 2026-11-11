@@ -81,7 +81,7 @@ fn recall_semantic_budget_validation_over_http_and_mcp() {
             let config = JsonValue::from_json_str(
                 &json!({
                     "data_dir": dir.path(),
-                    "storage_driver": "filesystem",
+                    "storage_driver": "sqlite",
                     "embedding_driver": "none",
                     "default_namespace": "alpha",
                     "namespaces": [{"name": "alpha"}],
@@ -233,7 +233,7 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
         let config = JsonValue::from_json_str(
             &json!({
                 "data_dir": dir.path(),
-                "storage_driver": "filesystem",
+                "storage_driver": "sqlite",
                 "embedding_driver": "openai-compatible",
                 "embedding_base_url": format!("http://127.0.0.1:{provider_port}/v1"),
                 "embedding_api_key": "test-only",

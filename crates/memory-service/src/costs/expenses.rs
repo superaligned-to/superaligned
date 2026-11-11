@@ -234,9 +234,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(prefix: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("{prefix}{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).unwrap_or_else(|error| panic!("{error}"));
-        path
+        crate::test_support::bound_dir(prefix)
     }
 
     fn body(id: &str, date: &str, label: &str, category: &str, amount: &str) -> JsonValue {

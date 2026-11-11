@@ -8,7 +8,6 @@
 use std::path::{Path, PathBuf};
 
 use memory_core::js_json::JsonValue;
-use memory_store::atomic::atomic_write_file;
 use memory_store::ledger::one_per_file;
 use memory_store::port::{LockFailed, StoreError, skipped_round};
 use memory_store::registry::{append_state_file, read_state};
@@ -210,7 +209,7 @@ pub async fn sweep_recall_feedback(
         } else {
             format!("{}\n", kept.join("\n"))
         };
-        if atomic_write_file(&target, &format!("{body}{tail}"))
+        if memory_store::registry::write_state_file(&target, &format!("{body}{tail}"))
             .await
             .is_err()
         {
@@ -271,7 +270,10 @@ pub async fn erase_recall_feedback_for(data_dir: &Path, ids: &[String]) -> u64 {
         } else {
             format!("{}\n", kept.join("\n"))
         };
-        if atomic_write_file(&target, &body).await.is_ok() {
+        if memory_store::registry::write_state_file(&target, &body)
+            .await
+            .is_ok()
+        {
             let _ = crate::overview_stats::refresh_feedback(data_dir).await;
         }
         erased

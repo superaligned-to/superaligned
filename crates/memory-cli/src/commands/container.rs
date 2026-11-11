@@ -25,7 +25,7 @@ pub fn container_config(env: &Env, data_dir: &str) -> JsonValue {
         .unwrap_or_else(|| LlmProvider::OpenAi.as_str().to_owned());
     let mut m: Vec<(String, JsonValue)> = vec![
         ("data_dir".to_owned(), str_val(data_dir)),
-        ("storage_driver".to_owned(), str_val("filesystem")),
+        ("storage_driver".to_owned(), str_val("sqlite")),
         ("default_namespace".to_owned(), str_val(&namespace)),
         (
             "namespaces".to_owned(),
@@ -108,7 +108,7 @@ async fn container(env: &Env, home: &str) -> Result<CommandResult, String> {
         let file = match ensure_container_config(&data_dir) {
             Ok((found, _)) => {
                 if let Some(line) =
-                    crate::dispatch::pin_driver(std::path::Path::new(&found), env, home)
+                    crate::dispatch::legacy_tree_notice(std::path::Path::new(&found), env, home)
                 {
                     eprintln!("{line}");
                 }

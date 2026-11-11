@@ -139,10 +139,7 @@ pub async fn copy(src: &Side, dst: &Side, opts: Opts) -> Result<Copied, String> 
             None => {
                 steps.tick()?;
                 let key = format!("{}/{SIDECAR}", encode_namespace(&ns));
-                dst.state
-                    .write(&key, &render_sidecar(&space, &rows))
-                    .await
-                    .map_err(|e| e.to_string())?;
+                dst.write(&key, &render_sidecar(&space, &rows)).await?;
             }
         }
     }

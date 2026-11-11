@@ -13,7 +13,6 @@ use memory_core::content_hash::compute_hash;
 use memory_core::js_json::JsonValue;
 use memory_core::js_text::js_trim;
 use memory_core::namespaces::encode_namespace;
-use memory_store::atomic::atomic_write_file;
 use memory_store::ledger::one_per_file;
 use memory_store::port::StoreError;
 use memory_store::registry::{append_state_file, read_state};
@@ -443,7 +442,7 @@ async fn rewrite_namespace(
             return None;
         };
         let tail = appended_tail(&before, &after)?;
-        if atomic_write_file(&target, &format!("{body}{tail}"))
+        if memory_store::registry::write_state_file(&target, &format!("{body}{tail}"))
             .await
             .is_err()
         {

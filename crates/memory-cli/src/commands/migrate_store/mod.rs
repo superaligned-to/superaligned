@@ -21,7 +21,7 @@ use side::Side;
 use units::{Opts, copy, preflight};
 use verify::{compare, digest};
 
-pub const USAGE: &str = "usage: memory migrate-store --to <filesystem|sqlite|postgres|postgres-embedded> [--database-url <url>] [--data-dir <dir>] [--resume] [--verify-only] [--dry-run] [--no-switch]";
+pub const USAGE: &str = "usage: memory migrate-store (--to <sqlite|postgres|postgres-embedded> | --from-tree <dir> [--to <driver>]) [--database-url <url>] [--data-dir <dir>] [--resume] [--verify-only] [--dry-run] [--no-switch]";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -42,9 +42,14 @@ pub fn redact(url: &str) -> String {
 }
 
 pub fn target_of(cfg: &Config, parsed: &[(String, String)]) -> Result<Target, String> {
-    let to = last_of(parsed, "--to").ok_or_else(|| "--to is required".to_owned())?;
+    let from_tree = last_of(parsed, "--from-tree").is_some();
+    let to = match last_of(parsed, "--to") {
+        Some(to) => to,
+        None if from_tree => cfg.storage_driver.as_str(),
+        None => return Err("--to is required".to_owned()),
+    };
     let driver = StorageDriver::parse(to).ok_or_else(|| format!("unknown driver: {to}"))?;
-    if driver == cfg.storage_driver {
+    if driver == cfg.storage_driver && !from_tree {
         return Err(format!(
             "this install already stores in {to}; nothing to migrate"
         ));
@@ -62,7 +67,7 @@ pub fn target_of(cfg: &Config, parsed: &[(String, String)]) -> Result<Target, St
         (StorageDriver::Sqlite, Some(u)) if !u.starts_with("sqlite:") => {
             return Err("--database-url must be a sqlite: URL for sqlite".to_owned());
         }
-        (StorageDriver::Filesystem | StorageDriver::PostgresEmbedded, Some(_)) => {
+        (StorageDriver::PostgresEmbedded, Some(_)) => {
             return Err(format!("--database-url does not apply to {to}"));
         }
         _ => {}
@@ -76,7 +81,6 @@ pub fn target_of(cfg: &Config, parsed: &[(String, String)]) -> Result<Target, St
 
 pub async fn open_side(t: &Target, home: &str) -> Result<(Side, Option<Running>), String> {
     match t.driver {
-        StorageDriver::Filesystem => Ok((Side::filesystem(Path::new(&t.data_dir)), None)),
         StorageDriver::Sqlite => {
             let file =
                 sqlite_file(t.url.as_deref(), Path::new(&t.data_dir)).map_err(|e| e.to_string())?;
@@ -157,18 +161,25 @@ pub async fn run_migrate_store(
 ) -> CommandResult {
     let parsed = match parse_long(
         argv,
-        &["--to", "--database-url", "--data-dir", "--config"],
+        &[
+            "--to",
+            "--from-tree",
+            "--database-url",
+            "--data-dir",
+            "--config",
+        ],
         &["--resume", "--verify-only", "--dry-run", "--no-switch"],
     ) {
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e, USAGE.to_owned()]),
     };
     let on = |f: &str| parsed.iter().any(|(k, _)| k == f);
+    let from_tree = last_of(&parsed, "--from-tree").map(expand_tilde);
     let flags = Flags {
         resume: on("--resume"),
         verify_only: on("--verify-only"),
         dry_run: on("--dry-run"),
-        no_switch: on("--no-switch"),
+        no_switch: on("--no-switch") || from_tree.is_some(),
     };
     let dst = match target_of(cfg, &parsed) {
         Ok(t) => t,
@@ -177,9 +188,12 @@ pub async fn run_migrate_store(
     if let Err(e) = refuse_if_serving(cfg, &sys.home, "migrate-store") {
         return CommandResult::fail(vec![e]);
     }
-    let (src, src_pg) = match open_side(&source_of(cfg), &sys.home).await {
-        Ok(s) => s,
-        Err(e) => return CommandResult::fail(vec![format!("source: {e}")]),
+    let (src, src_pg) = match &from_tree {
+        Some(dir) => (Side::legacy_tree(Path::new(dir)), None),
+        None => match open_side(&source_of(cfg), &sys.home).await {
+            Ok(s) => s,
+            Err(e) => return CommandResult::fail(vec![format!("source: {e}")]),
+        },
     };
     let res = if flags.dry_run {
         dry_run(&src, &dst).await
@@ -245,7 +259,11 @@ async fn run_with(
             Some(d) => Err(vec![format!("verify failed: {d}")]),
         };
     }
-    let from = cfg.storage_driver.as_str();
+    let from = if matches!(src.kind, side::Kind::Tree { .. }) {
+        "files"
+    } else {
+        cfg.storage_driver.as_str()
+    };
     let open = open_run(&sys.home, from, t.driver.as_str(), &dst.label);
     if flags.resume && open.is_none() {
         return Err(vec![format!(

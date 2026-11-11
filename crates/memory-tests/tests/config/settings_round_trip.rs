@@ -3,6 +3,8 @@
 //! Historical fixture data supplies representative generic patches; it is not
 //! used as a byte-for-byte settings schema or wording oracle.
 
+#![recursion_limit = "256"]
+
 use std::path::Path;
 
 use memory_core::js_json::JsonValue;
@@ -49,7 +51,7 @@ fn config_for(data_dir: &str) -> Config {
         ),
         (
             "storage_driver".to_owned(),
-            JsonValue::String("filesystem".to_owned()),
+            JsonValue::String("sqlite".to_owned()),
         ),
     ]);
     match parse_config(&raw, &Env::new(), FIXTURE_HOME) {
@@ -58,8 +60,12 @@ fn config_for(data_dir: &str) -> Config {
     }
 }
 
-fn file_bytes(path: &Path) -> String {
-    std::fs::read_to_string(path).unwrap_or_default()
+async fn file_bytes(path: &Path) -> String {
+    memory_store::registry::read_state(path)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
 }
 
 #[tokio::test]
@@ -101,7 +107,7 @@ async fn invalid_patches_leave_the_store_untouched() {
         seed_store(&config)
             .await
             .unwrap_or_else(|error| panic!("{name}: seed: {error}"));
-        let before = file_bytes(&settings_path(&dir_string));
+        let before = file_bytes(&settings_path(&dir_string)).await;
         let error = write_store(
             &config,
             field(case, "patch"),
@@ -112,7 +118,11 @@ async fn invalid_patches_leave_the_store_untouched() {
         .err()
         .unwrap_or_else(|| panic!("{name}: expected a refusal"));
         assert!(!error.to_string().is_empty(), "{name}: refusal is reported");
-        assert_eq!(file_bytes(&settings_path(&dir_string)), before, "{name}");
+        assert_eq!(
+            file_bytes(&settings_path(&dir_string)).await,
+            before,
+            "{name}"
+        );
         assert!(
             !audit_path(&dir_string).exists(),
             "{name}: a refusal audits nothing"
@@ -129,7 +139,7 @@ async fn settings_description_masks_secrets() {
         ("data_dir".to_owned(), JsonValue::String(data_dir)),
         (
             "storage_driver".to_owned(),
-            JsonValue::String("filesystem".to_owned()),
+            JsonValue::String("postgres".to_owned()),
         ),
         (
             "database_url".to_owned(),

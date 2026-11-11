@@ -148,7 +148,7 @@ pub const NEVER_STORE_PATTERN_MAX: usize = 256;
 
 pub(crate) const NAMESPACE_PROPERTIES: [&str; 2] = ["name", "profiles"];
 
-const STORAGE_DRIVERS: [&str; 4] = ["filesystem", "sqlite", "postgres", "postgres-embedded"];
+const STORAGE_DRIVERS: [&str; 3] = ["sqlite", "postgres", "postgres-embedded"];
 const NONE_MEMORY: [&str; 2] = ["none", "memory"];
 const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const LLM_PROVIDERS: [&str; 5] = ["codex", "openai", "claude", "opencode", "chatgpt"];

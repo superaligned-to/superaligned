@@ -185,7 +185,7 @@ async fn upload_all(
     Ok(parts)
 }
 
-/// One snapshot of the live store: a portable filesystem tree any driver
+/// One snapshot of the live store: a portable tree of plain files any driver
 /// restores from, an opt-in `pg_dump` beside it, and the manifest last, so a
 /// snapshot without one never counts.
 pub async fn create(
@@ -252,13 +252,13 @@ async fn snapshot(
     tree: &Path,
     tmp: &Path,
 ) -> Result<(Digest, Vec<String>, bool), String> {
-    let dst = Side::filesystem(tree);
+    let dst = Side::tree(tree);
     preflight(src, &dst, false).await?;
     copy(src, &dst, Opts::default()).await?;
     dst.close().await;
     let mut excluded = prune(tree, &namespace_dirs(store_namespaces(cfg)))?;
     excluded.extend(rebuild_settings(tree, &[])?);
-    let d = digest(&Side::filesystem(tree)).await?;
+    let d = digest(&Side::tree(tree)).await?;
     let dumped = pg_dump(cfg, run, &tmp.join(PG_DUMP)).await?;
     Ok((d, excluded, dumped))
 }
@@ -284,7 +284,7 @@ pub async fn restore_into(
     }
     let tmp = TmpDir::new("restore")?;
     fetch(sink, m, &tmp.0).await?;
-    let src = Side::filesystem(&tmp.0);
+    let src = Side::tree(&tmp.0);
     if let Some(why) = compare(&m.sums.digest(), &digest(&src).await?) {
         return Err(format!("the backup does not match its manifest: {why}"));
     }

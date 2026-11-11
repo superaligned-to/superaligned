@@ -12,10 +12,10 @@ use memory_cli::commands::migrate_store::side::Side;
 use memory_cli::commands::migrate_store::units::{Opts, copy, preflight};
 use memory_cli::commands::migrate_store::verify::{compare, digest};
 use memory_cli::sys::Sys;
+use memory_cli::tree;
 use memory_core::js_json::JsonValue;
 use memory_service::env_compat::Env;
-use memory_store::filesystem::FsStorage;
-use memory_store::port::{StorageLike as _, StoreError};
+use memory_store::port::StoreError;
 use memory_store::sqlite::DEFAULT_FILE;
 use memory_tests::conformance::{ok, write_in};
 use memory_tests::temp_dir;
@@ -47,9 +47,8 @@ fn put(root: &Path, rel: &str, body: &str) {
 }
 
 async fn fixture(data: &Path) {
-    let s = FsStorage::new(data);
     for (id, ns) in [("a1", "team"), ("a2", "team"), ("b1", "ops")] {
-        ok(s.write_memory(write_in(id, ns)).await, "write");
+        tree::write_memory(data, &write_in(id, ns)).unwrap_or_else(|e| panic!("{e}"));
     }
     let journal: String = (0..50)
         .map(|i| format!("{{\"observationId\":\"o{i}\",\"text\":\"line {i}\"}}\n"))
@@ -135,7 +134,7 @@ fn assert_same_tree(a: &Path, b: &Path) {
 }
 
 #[tokio::test]
-async fn filesystem_to_sqlite_and_back_is_byte_identical() {
+async fn a_tree_to_sqlite_and_back_is_byte_identical() {
     let root = temp_dir("memory-migrate-");
     let (a, s, b) = (
         root.path().join("a"),
@@ -144,10 +143,10 @@ async fn filesystem_to_sqlite_and_back_is_byte_identical() {
     );
     fixture(&a).await;
     let _ = std::fs::create_dir_all(&s);
-    let fs_a = Side::filesystem(&a);
+    let fs_a = Side::tree(&a);
     let db = sqlite(&s);
     migrate(&fs_a, &db).await;
-    let fs_b = Side::filesystem(&b);
+    let fs_b = Side::tree(&b);
     migrate(&db, &fs_b).await;
     assert_same_tree(&a, &b);
     assert_eq!(
@@ -166,7 +165,7 @@ async fn a_destination_that_holds_data_is_refused_without_resume() {
     let (a, s) = (root.path().join("a"), root.path().join("s"));
     fixture(&a).await;
     let _ = std::fs::create_dir_all(&s);
-    let (src, dst) = (Side::filesystem(&a), sqlite(&s));
+    let (src, dst) = (Side::tree(&a), sqlite(&s));
     migrate(&src, &dst).await;
     let e = preflight(&src, &dst, false).await.err().unwrap_or_default();
     assert!(e.contains("already holds data"), "{e}");
@@ -184,7 +183,7 @@ async fn several_spaces_in_one_namespace_cannot_become_a_sidecar() {
     fixture(&a).await;
     let _ = std::fs::create_dir_all(&s);
     let db = sqlite(&s);
-    migrate(&Side::filesystem(&a), &db).await;
+    migrate(&Side::tree(&a), &db).await;
     let other = memory_store::vectors::SpaceHeader {
         id: "m1@1".into(),
         model: "m1".into(),
@@ -201,7 +200,7 @@ async fn several_spaces_in_one_namespace_cannot_become_a_sidecar() {
     if let Some(v) = &db.vectors {
         ok(v.upsert(&other, vec![row]).await, "upsert");
     }
-    let e = preflight(&db, &Side::filesystem(&b), false)
+    let e = preflight(&db, &Side::tree(&b), false)
         .await
         .err()
         .unwrap_or_default();
@@ -222,8 +221,8 @@ async fn an_interrupted_copy_resumes_to_the_same_digest() {
         );
         fixture(&a).await;
         let _ = std::fs::create_dir_all(&s);
-        let src = Side::filesystem(&a);
-        for dst in [sqlite(&s), Side::filesystem(&b)] {
+        let src = Side::tree(&a);
+        for dst in [sqlite(&s), Side::tree(&b)] {
             let cut = copy(
                 &src,
                 &dst,
@@ -262,10 +261,7 @@ fn config(home: &Path, data: &Path) -> PathBuf {
             "data_dir".into(),
             JsonValue::String(data.to_string_lossy().into()),
         ),
-        (
-            "storage_driver".into(),
-            JsonValue::String("filesystem".into()),
-        ),
+        ("storage_driver".into(), JsonValue::String("sqlite".into())),
         ("embedding_driver".into(), JsonValue::String("none".into())),
         (
             "listen_address".into(),
@@ -298,12 +294,13 @@ async fn cli(home: &Path, args: &[&str]) -> (u32, Vec<String>, Vec<String>) {
 }
 
 #[tokio::test]
-async fn the_cli_switches_after_verifying_and_verify_only_catches_a_planted_change() {
+async fn the_cli_copies_a_tree_and_verify_only_catches_a_planted_change() {
     let home = temp_dir("memory-migrate-home-");
     let data = home.path().join("data");
     fixture(&data).await;
     let cfg = config(home.path(), &data);
     let c = cfg.to_string_lossy().into_owned();
+    let d = data.to_string_lossy().into_owned();
     let before = std::fs::read_to_string(&cfg).unwrap_or_default();
 
     let (code, out, err) = cli(
@@ -312,8 +309,8 @@ async fn the_cli_switches_after_verifying_and_verify_only_catches_a_planted_chan
             "migrate-store",
             "--config",
             &c,
-            "--to",
-            "sqlite",
+            "--from-tree",
+            &d,
             "--dry-run",
         ],
     )
@@ -331,53 +328,30 @@ async fn the_cli_switches_after_verifying_and_verify_only_catches_a_planted_chan
 
     let (code, out, err) = cli(
         home.path(),
-        &["migrate-store", "--config", &c, "--to", "sqlite"],
+        &["migrate-store", "--config", &c, "--from-tree", &d],
     )
     .await;
     assert_eq!(code, 0, "{err:?}");
-    assert!(out.iter().any(|l| l.starts_with("switched")), "{out:?}");
-    let after = memory_core::toml_json::parse(&std::fs::read_to_string(&cfg).unwrap_or_default())
-        .unwrap_or(JsonValue::Null);
-    assert_eq!(
-        after.get("storage_driver").and_then(JsonValue::as_str),
-        Some("sqlite")
+    assert!(
+        out.iter()
+            .any(|l| l.contains("left") && l.contains("unchanged")),
+        "{out:?}"
     );
-    let runs: Vec<PathBuf> = std::fs::read_dir(home.path().join(".memory/migrations"))
-        .map(|rd| rd.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default();
-    assert_eq!(runs.len(), 1);
-    assert_eq!(
-        std::fs::read_to_string(runs[0].join("config.before.toml")).ok(),
-        Some(before)
-    );
+    assert_eq!(std::fs::read_to_string(&cfg).unwrap_or_default(), before);
     assert!(data.join("team/memories").is_dir(), "the source stays");
 
-    let (code, _, err) = cli(
-        home.path(),
-        &[
-            "migrate-store",
-            "--config",
-            &c,
-            "--to",
-            "filesystem",
-            "--verify-only",
-        ],
-    )
-    .await;
+    let verify = [
+        "migrate-store",
+        "--config",
+        &c,
+        "--from-tree",
+        &d,
+        "--verify-only",
+    ];
+    let (code, _, err) = cli(home.path(), &verify).await;
     assert_eq!(code, 0, "{err:?}");
     put(&data, "team/documents.json", "{\"docs\":[\"planted\"]}\n");
-    let (code, _, err) = cli(
-        home.path(),
-        &[
-            "migrate-store",
-            "--config",
-            &c,
-            "--to",
-            "filesystem",
-            "--verify-only",
-        ],
-    )
-    .await;
+    let (code, _, err) = cli(home.path(), &verify).await;
     assert_eq!(code, 1);
     assert!(
         err.iter().any(|l| l.contains("state: team/documents.json")),
@@ -410,7 +384,7 @@ fn schema() -> String {
 }
 
 #[tokio::test]
-async fn filesystem_through_postgres_and_sqlite_back_to_filesystem() {
+async fn a_tree_through_postgres_and_sqlite_back_to_a_tree() {
     let Some(url) = database_url() else {
         eprintln!("note: PostgreSQL migrate-store lane skipped (set MEMORY_TEST_DATABASE_URL)");
         return;
@@ -427,11 +401,11 @@ async fn filesystem_through_postgres_and_sqlite_back_to_filesystem() {
     let pg = Side::postgres("postgres test", &url, Some(&sch))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let fs_a = Side::filesystem(&a);
+    let fs_a = Side::tree(&a);
     migrate(&fs_a, &pg).await;
     let db = sqlite(&s);
     migrate(&pg, &db).await;
-    let fs_b = Side::filesystem(&b);
+    let fs_b = Side::tree(&b);
     migrate(&db, &fs_b).await;
     assert_same_tree(&a, &b);
     pg.close().await;

@@ -201,7 +201,6 @@ pub async fn backfill<S: StorageLike>(
 #[cfg(test)]
 mod tests {
     use memory_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
-    use memory_store::filesystem::FsStorage;
 
     use super::*;
     use crate::ingest_queue::{
@@ -229,7 +228,7 @@ mod tests {
     #[tokio::test]
     async fn turns_come_back_dated_and_ordered_and_each_fact_links_to_its_own_turn() {
         let dir = temp_dir("memory-backfill-");
-        let st = FsStorage::new(dir.path());
+        let st = dir.storage();
         let mut fm = MemoryFrontmatter::new(
             "mem-0000000a",
             MemoryCategory::Fact,

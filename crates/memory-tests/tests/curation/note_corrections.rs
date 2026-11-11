@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 use std::sync::Arc;
 
 use memory_core::category_vocab::{CategoryDef, CategoryVocab};
@@ -18,8 +19,7 @@ use memory_service::llm::{
     TransportRequest, create_llm_client,
 };
 use memory_service::persist::{PersistDeps, PersistRequest, persist_facts};
-use memory_store::filesystem::FS_STORAGE_FACTORY;
-use memory_store::port::{StorageFactory, StorageLike, StoreError};
+use memory_store::port::{StorageLike, StoreError};
 use memory_tests::temp_dir;
 
 const AT: &str = "2026-03-01T10:00:00.000Z";
@@ -91,9 +91,8 @@ fn fact(content: &str) -> ExtractedFact {
 }
 
 async fn store() -> (memory_tests::TempDir, impl StorageLike) {
-    FS_STORAGE_FACTORY.clear_all_static_caches();
     let dir = temp_dir("memory-note-corrections-");
-    let storage = FS_STORAGE_FACTORY.create(dir.path());
+    let storage = dir.storage();
     storage
         .ensure_directories()
         .await

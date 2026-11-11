@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use memory_core::js_json::JsonValue;
 use memory_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
-use memory_store::filesystem::{FS_STORAGE_FACTORY, FsStorage};
-use memory_store::port::{MemoryPatch, StorageFactory as _, StorageLike, StoreError};
+use memory_store::port::{MemoryPatch, StorageLike, StoreError};
+use memory_store::sqlite::SqliteStorage;
 use memory_tests::{TempDir, memory_frontmatter_entries, temp_dir};
 
 pub const FIXTURE: &str = include_str!("../../../../fixtures/curation/memory-ops-cases.json");
@@ -51,6 +51,7 @@ pub fn canonical(val: &JsonValue) -> JsonValue {
         JsonValue::Object(entries) => {
             let mut sorted: Vec<(String, JsonValue)> = entries
                 .iter()
+                .filter(|(key, _)| key != "locator")
                 .map(|(key, val)| (key.clone(), canonical(val)))
                 .collect();
             sorted.sort_by(|a, b| a.0.cmp(&b.0));
@@ -85,10 +86,9 @@ pub fn write_of(seed: &JsonValue) -> MemoryWrite {
     }
 }
 
-pub async fn open_store(prefix: &str) -> (TempDir, FsStorage) {
+pub async fn open_store(prefix: &str) -> (TempDir, SqliteStorage) {
     let dir = temp_dir(prefix);
-    FS_STORAGE_FACTORY.clear_all_static_caches();
-    let storage = FS_STORAGE_FACTORY.create(dir.path());
+    let storage = dir.storage();
     ok(storage.ensure_directories().await, "ensure_directories");
     storage.invalidate_cache();
     (dir, storage)
@@ -100,18 +100,16 @@ pub async fn seed_all<S: StorageLike>(storage: &S, seeds: &[JsonValue]) {
     }
 }
 
-pub fn put_file(dir: &Path, rel: &str, body: &str) {
-    let path = dir.join(rel);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).unwrap_or_else(|err| panic!("{err}"));
-    }
-    std::fs::write(path, body).unwrap_or_else(|err| panic!("{err}"));
+pub async fn put_file(dir: &Path, rel: &str, body: &str) {
+    memory_store::registry::write_state_file(&dir.join(rel), body)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
 }
 
-pub fn file_bytes(dir: &Path, rel: &str) -> JsonValue {
-    match std::fs::read_to_string(dir.join(rel)) {
-        Ok(body) => JsonValue::String(body),
-        Err(_) => JsonValue::Null,
+pub async fn file_bytes(dir: &Path, rel: &str) -> JsonValue {
+    match memory_store::registry::read_state(&dir.join(rel)).await {
+        Ok(Some(body)) => JsonValue::String(body),
+        _ => JsonValue::Null,
     }
 }
 

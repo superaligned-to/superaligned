@@ -4,13 +4,12 @@ use memory_core::js_json::JsonValue;
 use memory_service::config::Config;
 use memory_service::embeddings::create_embeddings;
 use memory_service::purge::{PurgeDeps, PurgeOptions, run_purge as purge_run};
-use memory_store::filesystem::FsStorage;
 use memory_store::port::StorageLike;
 
 use super::doctor::embedding_config;
 use super::store_write::now_iso;
 use crate::args::{last_of, parse_long};
-use crate::backend::{Backend, Storage};
+use crate::backend::{Backend, NO_STORE, Storage};
 use crate::result::CommandResult;
 
 const FLAGS: [&str; 3] = ["--namespace", "--older-than", "--config"];
@@ -110,8 +109,7 @@ async fn run_with<S: StorageLike>(cfg: &Config, argv: &[String], storage: &S) ->
 pub async fn run_purge(cfg: &Config, argv: &[String], backend: Option<&Backend>) -> CommandResult {
     match backend.map(|b| &b.storage) {
         Some(Storage::Pg(s)) => run_with(cfg, argv, s).await,
-        Some(Storage::Fs(s)) => run_with(cfg, argv, s).await,
         Some(Storage::Sqlite(s)) => run_with(cfg, argv, s).await,
-        None => run_with(cfg, argv, &FsStorage::new(Path::new(&cfg.data_dir))).await,
+        None => CommandResult::fail(vec![NO_STORE.to_owned()]),
     }
 }

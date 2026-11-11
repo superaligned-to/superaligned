@@ -4,7 +4,7 @@ use std::sync::Arc;
 use rusqlite::{OptionalExtension as _, Row, types::ValueRef};
 
 use super::{Bump, Db};
-use crate::filesystem::with_key_lock;
+use crate::lock::with_key_lock;
 use crate::port::{StateStore, StateStoreKind, StoreError, TailRead, resource_key, tail_of};
 
 // Rows whose bytes reach into the last `?2` bytes of the resource (the

@@ -26,7 +26,7 @@ pub fn now_ms() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::port::{StateStore, StorageFactory, StorageLike};
+    use crate::port::{StateStore, StorageLike};
     use memory_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
 
     async fn check<S: StorageLike>(store: S) {
@@ -136,9 +136,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn filesystem_and_sqlite_deltas_match_rebuilds() {
+    async fn sqlite_deltas_match_rebuilds() {
         let dir = crate::tests_support::temp_dir("memory-stats-");
-        check(crate::filesystem::FS_STORAGE_FACTORY.create(&dir.path().join("fs"))).await;
         let db = crate::sqlite::open_sqlite(&dir.path().join("sqlite.db"))
             .unwrap_or_else(|err| panic!("{err}"));
         check(db.storage()).await;

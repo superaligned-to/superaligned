@@ -88,7 +88,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nm-switch-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::create_dir_all(&dir);
         let cfg = dir.join("memory.toml");
-        let before = "data_dir = \"/d\"\nstorage_driver = \"filesystem\"\ndatabase_url = \"sqlite:///x\"\nlisten_port = 9\n";
+        let before = "data_dir = \"/d\"\nstorage_driver = \"sqlite\"\ndatabase_url = \"sqlite:///x\"\nlisten_port = 9\n";
         let _ = std::fs::write(&cfg, before);
         let path = cfg.to_string_lossy().into_owned();
         let backup = switch_config(

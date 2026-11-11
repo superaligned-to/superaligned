@@ -1,3 +1,5 @@
+#![allow(unused_attributes)]
+#![recursion_limit = "256"]
 #![allow(clippy::expect_used)]
 
 use std::convert::Infallible;
@@ -27,8 +29,8 @@ use memory_service::llm::{
 };
 use memory_service::service::{MemoryService, RecallIn, RecallOut, ServiceDeps};
 use memory_service::vector_store::vector_store_for;
-use memory_store::filesystem::FsStorage;
 use memory_store::port::{MemoryPatch, StorageLike, StoreError};
+use memory_store::sqlite::SqliteStorage;
 use memory_tests::temp_dir;
 use tokio::net::TcpListener;
 use tokio::task::{JoinHandle, JoinSet};
@@ -225,7 +227,7 @@ async fn service<S: StorageLike + 'static>(
         .await
         .expect("initialize memory storage");
     let raw = JsonValue::from_json_str(&serde_json::json!({
-        "data_dir": dir.to_string_lossy(), "storage_driver": "filesystem", "listen_address": "127.0.0.1",
+        "data_dir": dir.to_string_lossy(), "storage_driver": "sqlite", "listen_address": "127.0.0.1",
         "namespaces": [{"name": "team"}, {"name": "archive"}]
     }).to_string()).expect("service config JSON");
     let cfg = parse_config(&raw, &Env::new(), "/nonexistent-home").expect("service config");
@@ -296,7 +298,7 @@ fn assert_lexical_graph(out: &RecallOut) {
 async fn slow_http_embeddings_degrade_to_current_scoped_lexical_graph_without_retry() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-budget-slow-");
-    let storage = Arc::new(FsStorage::new(dir.path()));
+    let storage = Arc::new(dir.storage());
     let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
     seed(storage.as_ref(), dir.path()).await;
     svc.recall(&access(), &request("quartz gateway", Some(2_000.0)))
@@ -360,7 +362,7 @@ async fn slow_http_embeddings_degrade_to_current_scoped_lexical_graph_without_re
 async fn healthy_budgeted_http_embedding_retains_real_semantic_candidates() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-budget-healthy-");
-    let storage = Arc::new(FsStorage::new(dir.path()));
+    let storage = Arc::new(dir.storage());
     let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
     seed(storage.as_ref(), dir.path()).await;
     let out = svc
@@ -387,7 +389,7 @@ async fn healthy_budgeted_http_embedding_retains_real_semantic_candidates() {
 async fn explicit_budget_disables_retries_but_absence_keeps_configured_retries() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-budget-retries-");
-    let storage = Arc::new(FsStorage::new(dir.path()));
+    let storage = Arc::new(dir.storage());
     let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
     seed(storage.as_ref(), dir.path()).await;
     provider.failures_left.store(1, Ordering::SeqCst);
@@ -419,7 +421,7 @@ async fn explicit_budget_disables_retries_but_absence_keeps_configured_retries()
 async fn budget_never_extends_the_configured_timeout_and_absence_keeps_timeout_retries() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-budget-timeout-");
-    let storage = Arc::new(FsStorage::new(dir.path()));
+    let storage = Arc::new(dir.storage());
     let svc = service(
         dir.path(),
         storage.clone(),
@@ -453,7 +455,7 @@ async fn budget_never_extends_the_configured_timeout_and_absence_keeps_timeout_r
 async fn invalid_raw_budgets_are_refused_at_entry_before_scope_resolution_or_embedding() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-budget-validation-");
-    let storage = Arc::new(FsStorage::new(dir.path()));
+    let storage = Arc::new(dir.storage());
     let svc = service(dir.path(), storage, provider.embeddings()).await;
     for value in [
         JsonValue::Null,
@@ -490,10 +492,10 @@ async fn invalid_raw_budgets_are_refused_at_entry_before_scope_resolution_or_emb
     }
 }
 
-// A real filesystem backend with latency only on projection reads. All memory
+// A real SQLite backend with latency only on projection reads. All memory
 // data and mutations still pass through the shipped storage implementation.
 struct SlowProjection {
-    inner: FsStorage,
+    inner: SqliteStorage,
     delay_ms: u64,
 }
 
@@ -554,7 +556,7 @@ async fn projection_setup_past_the_budget_degrades_even_when_the_overlapped_embe
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-budget-projection-");
     let storage = Arc::new(SlowProjection {
-        inner: FsStorage::new(dir.path()),
+        inner: dir.storage(),
         delay_ms: 120,
     });
     let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
@@ -597,7 +599,7 @@ impl Embeddings for SlowCustom {
 #[tokio::test]
 async fn outer_semantic_deadline_bounds_custom_providers_that_ignore_timeout_options() {
     let dir = temp_dir("memory-semantic-budget-custom-");
-    let storage = Arc::new(FsStorage::new(dir.path()));
+    let storage = Arc::new(dir.storage());
     let embeddings = Arc::new(SlowCustom {
         calls: AtomicUsize::new(0),
     });
@@ -617,7 +619,7 @@ async fn outer_semantic_deadline_bounds_custom_providers_that_ignore_timeout_opt
 async fn a_cold_service_answers_lexical_graph_until_warmed_then_semantic() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-warm-");
-    let storage = Arc::new(FsStorage::new(dir.path()));
+    let storage = Arc::new(dir.storage());
     let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
     seed(storage.as_ref(), dir.path()).await;
     svc.begin_warm();
@@ -669,7 +671,7 @@ fn on(surface: Option<Surface>) -> RecallIn {
 async fn a_prompt_with_no_close_memory_injects_nothing_on_the_prompt_surfaces() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-prompt-floor-far-");
-    let storage = Arc::new(FsStorage::new(dir.path()));
+    let storage = Arc::new(dir.storage());
     let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
     seed(storage.as_ref(), dir.path()).await;
     restore_semantic_vector(dir.path(), vec![0.3, 0.9539]).await;
@@ -702,7 +704,7 @@ async fn a_prompt_with_no_close_memory_injects_nothing_on_the_prompt_surfaces() 
 async fn a_prompt_with_a_close_memory_still_gets_context() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-prompt-floor-near-");
-    let storage = Arc::new(FsStorage::new(dir.path()));
+    let storage = Arc::new(dir.storage());
     let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
     seed(storage.as_ref(), dir.path()).await;
     svc.begin_warm();
@@ -724,7 +726,7 @@ async fn a_prompt_with_a_close_memory_still_gets_context() {
 async fn a_recall_without_vector_evidence_never_abstains() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-prompt-floor-cold-");
-    let storage = Arc::new(FsStorage::new(dir.path()));
+    let storage = Arc::new(dir.storage());
     let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
     seed(storage.as_ref(), dir.path()).await;
     restore_semantic_vector(dir.path(), vec![0.3, 0.9539]).await;

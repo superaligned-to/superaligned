@@ -19,8 +19,9 @@ use memory_service::service::{
     ArmedSearch, Clock, MemoryService, RecallIn, RecallOverrides, ServiceDeps, arm_one,
     graph_options_of, resolve_agent_settings, snapshot,
 };
-use memory_store::filesystem::FsStorage;
 use memory_store::port::StorageLike;
+use memory_store::registry::StateBinding;
+use memory_store::sqlite::{DEFAULT_FILE, SqliteStorage, SqliteStore, open_sqlite};
 
 pub struct HashEmbeddings {
     space: EmbeddingSpace,
@@ -84,13 +85,14 @@ pub struct Prompt {
 }
 
 pub struct Bench {
-    pub svc: MemoryService<FsStorage>,
-    pub storage: Arc<FsStorage>,
+    pub svc: MemoryService<SqliteStorage>,
+    pub storage: Arc<SqliteStorage>,
     pub embeddings: Arc<HashEmbeddings>,
     pub token_id: String,
     pub read_namespaces: Vec<String>,
     pub write_namespace: String,
     pub data_dir: PathBuf,
+    _bound: (SqliteStore, StateBinding),
 }
 
 pub async fn open_bench(
@@ -100,7 +102,9 @@ pub async fn open_bench(
     dims: u32,
     clock: Clock,
 ) -> Result<Bench, String> {
-    let storage = Arc::new(FsStorage::new(work));
+    let store = open_sqlite(&work.join(DEFAULT_FILE)).map_err(|e| e.to_string())?;
+    let binding = store.bind(work);
+    let storage = Arc::new(store.storage());
     let embeddings = Arc::new(HashEmbeddings::new(model, dims)?);
     let svc = open_service(work, storage.clone(), ns, embeddings.clone(), clock).await?;
     Ok(Bench {
@@ -111,6 +115,7 @@ pub async fn open_bench(
         read_namespaces: vec![ns.to_owned()],
         write_namespace: ns.to_owned(),
         data_dir: work.to_path_buf(),
+        _bound: (store, binding),
     })
 }
 

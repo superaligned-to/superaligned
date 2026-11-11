@@ -1,6 +1,6 @@
 [package]
 name = "memory-store"
-description = "Persistence for Memory: the StorageLike/StateStore/Cache ports, filesystem, PostgreSQL v3 backends; formats frozen."
+description = "Persistence for Memory: the StorageLike/StateStore/Cache ports, PostgreSQL and SQLite backends."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

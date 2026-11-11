@@ -48,7 +48,6 @@ macro_rules! enum_field {
 
 enum_field!(
     StorageDriver,
-    Filesystem => "filesystem",
     Sqlite => "sqlite",
     Postgres => "postgres",
     PostgresEmbedded => "postgres-embedded",
@@ -591,6 +590,14 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
     if let Some(value) = env_value(env, "MEMORY_CACHE_DRIVER") {
         set_key(&mut merged, "cache_driver", JsonValue::String(value));
     }
+    if merged
+        .iter()
+        .any(|(k, v)| k == "storage_driver" && v.as_str() == Some("filesystem"))
+    {
+        return Err(ConfigError::message(
+            "storage_driver \"filesystem\" was removed: set sqlite, postgres or postgres-embedded, then run memory migrate-store --from-tree <data_dir>",
+        ));
+    }
 
     let mut issues: Vec<String> = Vec::new();
     let mut validated: Vec<(String, JsonValue)> = Vec::with_capacity(FIELDS.len());
@@ -1083,7 +1090,11 @@ mod tests {
             ),
             (
                 r#"{"storage_driver":"mysql"}"#,
-                "invalid config - storage_driver: Invalid enum value. Expected 'filesystem' | 'sqlite' | 'postgres' | 'postgres-embedded', received 'mysql'",
+                "invalid config - storage_driver: Invalid enum value. Expected 'sqlite' | 'postgres' | 'postgres-embedded', received 'mysql'",
+            ),
+            (
+                r#"{"storage_driver":"filesystem"}"#,
+                "storage_driver \"filesystem\" was removed: set sqlite, postgres or postgres-embedded, then run memory migrate-store --from-tree <data_dir>",
             ),
             (
                 r#"{"storage_driver":"sqlite","database_url":"postgres://user@host/db"}"#,

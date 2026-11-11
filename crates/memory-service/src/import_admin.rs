@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use memory_core::js_json::JsonValue;
 use memory_core::namespaces::encode_namespace;
 use memory_core::temporal::is_current;
-use memory_store::atomic::atomic_write_file;
 use memory_store::ledger::one_per_file;
 use memory_store::port::StorageLike;
 use memory_store::registry::read_state;
@@ -122,7 +121,7 @@ async fn write_records(
     }
     let body = serde_json::to_string_pretty(&Manifest { documents: records })
         .map_err(|err| err.to_string())?;
-    atomic_write_file(
+    memory_store::registry::write_state_file(
         &documents_path_for(data_dir, namespace),
         &format!("{body}\n"),
     )

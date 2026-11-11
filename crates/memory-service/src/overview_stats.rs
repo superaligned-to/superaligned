@@ -388,20 +388,9 @@ pub async fn memory_summary<S: StorageLike>(
 mod tests {
     use super::*;
     use memory_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
-    use memory_store::port::StorageFactory;
 
-    struct Dir(PathBuf);
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn dir() -> Dir {
-        let path =
-            std::env::temp_dir().join(format!("memory-overview-stats-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).unwrap_or_else(|err| panic!("{err}"));
-        Dir(path)
+    fn dir() -> crate::test_support::TempDir {
+        crate::test_support::temp_dir("memory-overview-stats-")
     }
 
     fn entry(at: &str, stage: &str, verdict: Option<&str>) -> JournalEntry {
@@ -424,14 +413,14 @@ mod tests {
             entry("2026-01-02T01:01:00.000Z", "persist", Some("judge")),
         ];
         for entry in &entries {
-            crate::ingest_queue::append_journal_entry(&dir.0, entry).await;
+            crate::ingest_queue::append_journal_entry(dir.path(), entry).await;
         }
-        let row = ingest(&dir.0, "main")
+        let row = ingest(dir.path(), "main")
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let from = crate::parse_instant("2026-01-02T00:12:01.000Z").unwrap_or_default();
         let to = crate::parse_instant("2026-01-02T01:01:00.000Z").unwrap_or_default();
-        let counts = ingest_window(&dir.0, "main", &row, from, to)
+        let counts = ingest_window(dir.path(), "main", &row, from, to)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(counts.arrived, 1);
@@ -445,7 +434,7 @@ mod tests {
     #[tokio::test]
     async fn age_and_access_windows_keep_exact_instants_within_a_day() {
         let dir = dir();
-        let storage = memory_store::filesystem::FS_STORAGE_FACTORY.create(&dir.0);
+        let storage = dir.storage();
         let mut fm = MemoryFrontmatter::new(
             "a",
             MemoryCategory::Fact,
@@ -464,7 +453,7 @@ mod tests {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let now = crate::parse_instant("2026-01-08T12:00:00.000Z").unwrap_or_default();
-        let (summary, _) = memory_summary(&storage, &dir.0, "main", now)
+        let (summary, _) = memory_summary(&storage, dir.path(), "main", now)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(summary.age_buckets[0].count, 1);
@@ -475,7 +464,7 @@ mod tests {
     #[tokio::test]
     async fn feedback_refresh_and_appends_preserve_every_verdict() {
         let dir = dir();
-        let root = dir.0.clone();
+        let root = dir.path().to_path_buf();
         let append = tokio::spawn(async move {
             for _ in 0..50 {
                 crate::recall_feedback::append_recall_feedback(
@@ -493,12 +482,14 @@ mod tests {
             }
         });
         for _ in 0..10 {
-            refresh_feedback(&dir.0)
+            refresh_feedback(dir.path())
                 .await
                 .unwrap_or_else(|err| panic!("{err}"));
         }
         append.await.unwrap_or_else(|err| panic!("{err}"));
-        let row = feedback(&dir.0).await.unwrap_or_else(|err| panic!("{err}"));
+        let row = feedback(dir.path())
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(
             row.namespaces
                 .get("main")
@@ -509,10 +500,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn overview_uses_rows_after_journals_and_memory_files_are_unavailable() {
+    async fn overview_uses_rows_after_the_journal_is_unreadable() {
         let dir = dir();
-        let storage = memory_store::filesystem::FS_STORAGE_FACTORY.create(&dir.0);
-        let path = storage
+        let storage = dir.storage();
+        storage
             .write_memory(MemoryWrite {
                 frontmatter: MemoryFrontmatter::new(
                     "a",
@@ -527,28 +518,27 @@ mod tests {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         crate::ingest_queue::append_journal_entry(
-            &dir.0,
+            dir.path(),
             &entry("2026-01-02T00:00:00.000Z", "persist", Some("written")),
         )
         .await;
         let now = || "2026-01-02T12:00:00.000Z".to_owned();
         rebuild(
             &storage,
-            &dir.0,
+            dir.path(),
             "main",
             crate::parse_instant(&now()).unwrap_or_default(),
         )
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-        std::fs::remove_file(path).unwrap_or_else(|err| panic!("{err}"));
-        storage.invalidate_cache();
-        std::fs::write(
-            crate::ingest_queue::journal_path_for(&dir.0, "main"),
+        memory_store::registry::write_state_file(
+            &crate::ingest_queue::journal_path_for(dir.path(), "main"),
             "not a journal",
         )
+        .await
         .unwrap_or_else(|err| panic!("{err}"));
         let deps = crate::overview::OverviewDeps {
-            data_dir: &dir.0,
+            data_dir: dir.path(),
             storage: &storage,
             agents: Vec::new(),
             usage: Default::default(),

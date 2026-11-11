@@ -144,13 +144,6 @@ async fn embedded(home: &str, data_dir: &str, r: &mut Report) {
 pub async fn report(cfg: &Config, home: &str) -> Report {
     let mut r = Report::default();
     match cfg.storage_driver {
-        StorageDriver::Filesystem => {
-            r.memories = memory_files(Path::new(&cfg.data_dir));
-            r.out.push(format!(
-                "storage: filesystem at {} ({} memory files), vectors in vectors.jsonl sidecars",
-                cfg.data_dir, r.memories
-            ));
-        }
         StorageDriver::Sqlite => {
             match sqlite_file(cfg.database_url.as_deref(), Path::new(&cfg.data_dir)) {
                 Ok(f) if !f.exists() => r.out.push(format!(
@@ -188,6 +181,13 @@ pub async fn report(cfg: &Config, home: &str) -> Report {
         }
         StorageDriver::PostgresEmbedded => embedded(home, &cfg.data_dir, &mut r).await,
     }
+    let left = memory_files(Path::new(&cfg.data_dir));
+    if left > 0 {
+        r.out.push(format!(
+            "storage: {left} memory files from the old filesystem store are in {dir} and are not read; `memory migrate-store --from-tree {dir}` copies them in, after which they can be deleted",
+            dir = cfg.data_dir
+        ));
+    }
     r
 }
 
@@ -199,7 +199,7 @@ pub fn offer(
     prompt: bool,
     ask: &dyn Fn(&str) -> bool,
 ) -> (Option<String>, bool) {
-    if memories == 0 || !matches!(driver, StorageDriver::Filesystem | StorageDriver::Sqlite) {
+    if memories == 0 || driver != StorageDriver::Sqlite {
         return (None, false);
     }
     let hint = format!(
@@ -252,15 +252,15 @@ mod tests {
             asked.set(asked.get() + 1);
             false
         };
-        let (hint, go) = offer(StorageDriver::Filesystem, 3, false, &no);
+        let (hint, go) = offer(StorageDriver::Sqlite, 3, false, &no);
         assert!(!go && asked.get() == 0);
         assert!(hint.is_some_and(|h| h.contains("migrate-store --to postgres-embedded")));
         let (_, go) = offer(StorageDriver::Sqlite, 3, true, &no);
         assert!(!go && asked.get() == 1);
-        let (_, go) = offer(StorageDriver::Filesystem, 3, true, &|_| true);
+        let (_, go) = offer(StorageDriver::Sqlite, 3, true, &|_| true);
         assert!(go);
         for (d, n) in [
-            (StorageDriver::Filesystem, 0),
+            (StorageDriver::Sqlite, 0),
             (StorageDriver::Postgres, 5),
             (StorageDriver::PostgresEmbedded, 5),
         ] {

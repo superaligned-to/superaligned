@@ -40,7 +40,7 @@ async fn start(dir: &Path, settings: Option<Value>) -> Booted {
     let raw = JsonValue::from_json_str(
         &json!({
             "data_dir": dir.to_string_lossy(),
-            "storage_driver": "filesystem",
+            "storage_driver": "sqlite",
             "embedding_driver": "none",
             "listen_address": "127.0.0.1",
             "default_namespace": "alpha",
@@ -52,10 +52,12 @@ async fn start(dir: &Path, settings: Option<Value>) -> Booted {
     let cfg =
         parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|error| panic!("{error:?}"));
     if let Some(settings) = settings {
-        let state = dir.join("state");
-        std::fs::create_dir_all(&state).unwrap_or_else(|error| panic!("{error}"));
-        std::fs::write(state.join("settings.json"), settings.to_string())
-            .unwrap_or_else(|error| panic!("{error}"));
+        memory_store::registry::write_state_file(
+            &dir.join("state").join("settings.json"),
+            &settings.to_string(),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
     }
     boot(
         cfg,

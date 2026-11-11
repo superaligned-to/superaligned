@@ -14,6 +14,8 @@
 //!   the settled attempt back out of the directory;
 //! - the expense accept/refuse/idempotency/void cases.
 
+#![recursion_limit = "256"]
+
 use memory_core::js_json::JsonValue;
 use memory_service::costs::catalog::rate_cards;
 use memory_service::costs::expenses::{add_expense, read_expenses, void_expense};

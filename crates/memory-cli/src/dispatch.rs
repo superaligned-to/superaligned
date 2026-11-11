@@ -13,7 +13,6 @@ use crate::commands::{
 };
 use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
-use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::server_guard::{locked, serve_lock_path};
 use crate::sys::Sys;
@@ -57,7 +56,7 @@ pub fn usage() -> Vec<String> {
             "                            snapshot the store, list or check snapshots, or restore one",
             "  postgres install|status|upgrade",
             "                            manage the pinned embedded PostgreSQL",
-            "  migrate-store --to <filesystem|sqlite|postgres|postgres-embedded> [--resume] [--verify-only] [--dry-run] [--no-switch]",
+            "  migrate-store --to <sqlite|postgres|postgres-embedded> | --from-tree <dir> [--resume] [--verify-only] [--dry-run] [--no-switch]",
             "                            move the store to another driver",
             "",
             "  --config <path>           config file (default ./memory.toml, then ~/.memory/memory.toml)",
@@ -145,11 +144,11 @@ fn resolved(cwd: &str, target: &str) -> std::path::PathBuf {
     }
 }
 
-fn has_data(dir: &str) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|mut it| it.any(|e| e.is_ok_and(|e| e.file_name() != "logs")))
+fn has_tree(dir: &str) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.path().join("memories").is_dir()))
 }
 
-pub fn pin_driver(config_path: &Path, env: &Env, home: &str) -> Option<String> {
+pub fn legacy_tree_notice(config_path: &Path, env: &Env, home: &str) -> Option<String> {
     if env
         .get("MEMORY_STORAGE_DRIVER")
         .is_some_and(|v| !v.is_empty())
@@ -157,19 +156,17 @@ pub fn pin_driver(config_path: &Path, env: &Env, home: &str) -> Option<String> {
         return None;
     }
     let path = std::fs::canonicalize(config_path).ok()?;
-    let mut v = memory_core::toml_json::parse(&std::fs::read_to_string(&path).ok()?).ok()?;
+    let v = memory_core::toml_json::parse(&std::fs::read_to_string(&path).ok()?).ok()?;
     if !matches!(v, JsonValue::Object(_)) || v.get("storage_driver").is_some() {
         return None;
     }
     let cfg = parse_config(&v, env, home).ok()?;
-    if !has_data(&cfg.data_dir) {
+    if !has_tree(&cfg.data_dir) {
         return None;
     }
-    v.object_insert("storage_driver", JsonValue::String("filesystem".to_owned()));
-    let body = memory_core::toml_json::to_string(&v);
-    write_private(&path.to_string_lossy(), &body).ok()?;
     Some(format!(
-        "memory: pinned storage_driver = \"filesystem\" in {} so this install keeps reading {}",
+        "memory: {} holds a filesystem store, which is no longer supported: set storage_driver in {} to sqlite or postgres-embedded, then run memory migrate-store --from-tree {}",
+        cfg.data_dir,
         path.display(),
         cfg.data_dir
     ))
@@ -224,7 +221,9 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
             };
         }
     }
-    if !usage && let Some(line) = pin_driver(&resolved(&sys.cwd, &config_path), &sys.env, &sys.home)
+    if !usage
+        && let Some(line) =
+            legacy_tree_notice(&resolved(&sys.cwd, &config_path), &sys.env, &sys.home)
     {
         eprintln!("{line}");
     }
@@ -368,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_filesystem_install_is_pinned_and_others_are_left_alone() {
+    fn a_leftover_filesystem_store_is_named_and_others_are_left_alone() {
         let h = Home(std::env::temp_dir().join(format!("nm-home-{}", uuid::Uuid::new_v4())));
         assert!(std::fs::create_dir_all(&h.0).is_ok());
         let env = Env::new();
@@ -386,30 +385,21 @@ embedding_api_key = "sk-test"
         };
         let data = h.p("data").to_string_lossy().into_owned();
         let cfg = write(&data, "");
-        assert_eq!(pin_driver(&cfg, &env, &h.s()), None);
+        assert_eq!(legacy_tree_notice(&cfg, &env, &h.s()), None);
         h.put("data/logs/server.log", "", 0o600);
-        assert_eq!(pin_driver(&cfg, &env, &h.s()), None);
+        h.put("data/postgres/PG_VERSION", "18", 0o600);
+        assert_eq!(legacy_tree_notice(&cfg, &env, &h.s()), None);
         h.put("data/team/memories/a.md", "x", 0o600);
         let mut drv = Env::new();
-        drv.insert("MEMORY_STORAGE_DRIVER".to_owned(), "filesystem".to_owned());
-        assert_eq!(pin_driver(&cfg, &drv, &h.s()), None);
-        assert!(pin_driver(&cfg, &env, &h.s()).is_some_and(|l| l.contains("pinned")));
-        let raw = std::fs::read_to_string(&cfg).unwrap_or_default();
-        let v = memory_core::toml_json::parse(&raw).unwrap_or(JsonValue::Null);
-        assert_eq!(
-            v.get("storage_driver").and_then(JsonValue::as_str),
-            Some("filesystem")
-        );
-        let mode = cfg
-            .symlink_metadata()
-            .map_or(0, |m| m.permissions().mode() & 0o777);
-        assert_eq!(mode, 0o600);
-        assert_eq!(pin_driver(&cfg, &env, &h.s()), None);
+        drv.insert("MEMORY_STORAGE_DRIVER".to_owned(), "sqlite".to_owned());
+        assert_eq!(legacy_tree_notice(&cfg, &drv, &h.s()), None);
+        let note = legacy_tree_notice(&cfg, &env, &h.s()).unwrap_or_default();
+        assert!(note.contains("migrate-store --from-tree"), "{note}");
         let cfg = write(
             &data,
             r#"storage_driver = "postgres"
 database_url = "postgres://x@y/z""#,
         );
-        assert_eq!(pin_driver(&cfg, &env, &h.s()), None);
+        assert_eq!(legacy_tree_notice(&cfg, &env, &h.s()), None);
     }
 }

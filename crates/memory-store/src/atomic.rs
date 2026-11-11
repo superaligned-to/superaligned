@@ -1,7 +1,6 @@
-//! The temp-then-rename write every filesystem mutation shares.
+//! The temp-then-rename write the backup sink shares.
 //!
-//! Ported from `#atomicWrite` in `apps/server/src/storage.ts` and the write
-//! path in `apps/server/src/persistence/filesystem.ts`: write a
+//! Ported from `#atomicWrite` in `apps/server/src/storage.ts`: write a
 //! UUID-suffixed sibling, rename it over the target, and remove the temp file
 //! when either step fails — the target is never observed half-written and a
 //! failed write leaves any previous version intact. No `fsync`: the Node

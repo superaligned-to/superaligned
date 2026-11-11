@@ -1,23 +1,12 @@
-//! The concrete vector store: one JSONL sidecar per namespace, keyed by
-//! content hash (ported from `apps/server/src/vector-store.ts`).
+//! The concrete vector store: a thin handle over the database vector tables,
+//! one row per (namespace, space, content hash).
 //!
 //! Re-embedding the corpus on boot cannot meet a five-second cold start, makes
 //! the embedding API a hard startup dependency, and re-bills every restart, so
-//! vectors persist beside the memories. The header records the embedding
-//! space; a sidecar from another space is not merged in and not compared
-//! against (cosine between two models' vectors is a number that means
-//! nothing). Writes append the rows that changed rather than rewriting the
-//! file; a load deduplicates by hash with the last row winning, and the file
-//! is rewritten whole only when the append log outgrows the live rows it
-//! repeats.
-//!
-//! A root bound with a database vector store (PostgreSQL, SQLite) keeps its
-//! vectors there instead, one row per (namespace, space, hash), and the
-//! sidecar is never read or written; the filesystem keeps the sidecar byte for
-//! byte. Instances are cached per (file, space) for the life of the process
-//! and re-check the file's stamp before answering, so a sidecar another
-//! process appended to is visible without paying the parse when nothing
-//! changed.
+//! vectors persist beside the memories. A space other than the configured one
+//! is not merged in and not compared against (cosine between two models'
+//! vectors is a number that means nothing); searching it is refused until the
+//! corpus is embedded again.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,24 +17,15 @@ use memory_core::namespaces::{decode_namespace, encode_namespace};
 use memory_store::port::{StateStore as _, StoreError};
 use memory_store::postgres::PostgresStateStore;
 use memory_store::postgres_vectors::PgVectors;
-use memory_store::registry::{
-    append_state_file, read_state, state_resource, vector_store_at, with_state_lock,
-    write_state_file,
-};
+use memory_store::registry::vector_store_at;
 use memory_store::vectors::{AnyVectorStore, SpaceHeader as DbSpace, VectorRow};
 use serde::{Deserialize, Serialize};
 
-use crate::embeddings::{EmbeddingSpace, EmbeddingSpaceError, cosine};
+use crate::embeddings::{EmbeddingSpace, EmbeddingSpaceError};
 use crate::persist::VectorIndex;
 
 pub const SIDECAR: &str = "vectors.jsonl";
 pub const SIDECAR_VERSION: i64 = 2;
-
-/// Below this many rows on disk, a rewrite is cheap enough to skip the ratio
-/// test.
-const COMPACT_MIN_ROWS: usize = 512;
-/// Rewrite once the append log is half again the size of the live corpus.
-const COMPACT_GROWTH: f64 = 0.5;
 
 /// The header's `space` member: the wire shape of an embedding space, with the
 /// optional revision omitted when absent.
@@ -194,14 +174,6 @@ pub fn sidecar_path(data_dir: &Path, namespace: &str) -> PathBuf {
     data_dir.join(encode_namespace(namespace)).join(SIDECAR)
 }
 
-fn by_score_then_id(left: &ScoredId, right: &ScoredId) -> std::cmp::Ordering {
-    right
-        .score
-        .partial_cmp(&left.score)
-        .unwrap_or(std::cmp::Ordering::Equal)
-        .then_with(|| left.id.cmp(&right.id))
-}
-
 fn to_f32(v: &[f64]) -> Vec<f32> {
     v.iter().map(|x| *x as f32).collect()
 }
@@ -235,9 +207,9 @@ async fn db_search(
         .collect())
 }
 
-/// One ranked list over several namespaces' sidecars. Cosine shares a space
-/// across sidecars, so merging by score is sound where merging BM25 is not.
-/// A database store answers it in one query.
+/// One ranked list over several namespaces, in one query. Cosine shares a
+/// space across namespaces, so merging by score is sound where merging BM25
+/// is not.
 pub async fn search_sidecars(
     data_dir: &Path,
     namespaces: &[String],
@@ -245,31 +217,25 @@ pub async fn search_sidecars(
     query: &[f64],
     limit: usize,
 ) -> Result<Vec<ScoredId>, String> {
-    if let Some(db) = vector_store_at(data_dir) {
-        if limit == 0 || query.is_empty() {
-            return Ok(Vec::new());
-        }
-        for ns in namespaces {
-            vector_store_for(data_dir, ns, space)
-                .guard(&db, query)
-                .await?;
-        }
-        return db_search(&db, namespaces, &space.id, query, limit).await;
+    let Some(db) = vector_store_at(data_dir) else {
+        return Err(no_store(data_dir));
+    };
+    if limit == 0 || query.is_empty() {
+        return Ok(Vec::new());
     }
-    let mut scored: Vec<ScoredId> = Vec::new();
-    for namespace in namespaces {
-        scored.extend(
-            vector_store_for(data_dir, namespace, space)
-                .search(query, usize::MAX)
-                .await?,
-        );
+    for ns in namespaces {
+        vector_store_for(data_dir, ns, space)
+            .guard(&db, query)
+            .await?;
     }
-    scored.sort_by(by_score_then_id);
-    scored.truncate(limit);
-    Ok(scored)
+    db_search(&db, namespaces, &space.id, query, limit).await
 }
 
-/// The store for one sidecar, shared for the life of the process.
+fn no_store(at: &Path) -> String {
+    format!("no vector store is bound for {}", at.display())
+}
+
+/// The store for one namespace and space, shared for the life of the process.
 #[must_use]
 pub fn vector_store_for(
     data_dir: &Path,
@@ -277,8 +243,8 @@ pub fn vector_store_for(
     space: &EmbeddingSpace,
 ) -> Arc<VectorStore> {
     static STORES: OnceLock<Mutex<HashMap<String, Arc<VectorStore>>>> = OnceLock::new();
-    let file = sidecar_path(data_dir, namespace);
-    let key = format!("{}\u{0}{}", file.display(), space.id);
+    let at = sidecar_path(data_dir, namespace);
+    let key = format!("{}\u{0}{}", at.display(), space.id);
     let stores = STORES.get_or_init(|| Mutex::new(HashMap::new()));
     let mut held = match stores.lock() {
         Ok(held) => held,
@@ -286,41 +252,31 @@ pub fn vector_store_for(
     };
     Arc::clone(held.entry(key).or_insert_with(|| {
         Arc::new(VectorStore {
-            file,
+            at,
             ns: namespace.to_owned(),
             space: space.clone(),
-            state: Mutex::new(State::default()),
+            stale: Mutex::new(None),
         })
     }))
 }
 
-#[derive(Debug, Default)]
-struct State {
-    by_hash: HashMap<String, SidecarRow>,
-    loaded: bool,
-    stale_space: Option<EmbeddingSpace>,
-    disk_rows: usize,
-    stamp: String,
-}
-
 #[derive(Debug)]
 pub struct VectorStore {
-    file: PathBuf,
+    at: PathBuf,
     ns: String,
     space: EmbeddingSpace,
-    state: Mutex<State>,
+    stale: Mutex<Option<EmbeddingSpace>>,
 }
 
 impl VectorStore {
-    /// A fresh instance over a sidecar, not the process-shared one: the lane
-    /// (and a caller that wants to observe a foreign append) loads from disk.
+    /// A fresh instance, not the process-shared one.
     #[must_use]
     pub fn open(data_dir: &Path, namespace: &str, space: &EmbeddingSpace) -> Self {
         Self {
-            file: sidecar_path(data_dir, namespace),
+            at: sidecar_path(data_dir, namespace),
             ns: namespace.to_owned(),
             space: space.clone(),
-            state: Mutex::new(State::default()),
+            stale: Mutex::new(None),
         }
     }
 
@@ -334,27 +290,26 @@ impl VectorStore {
         self.space.dimensions
     }
 
-    /// The space a sidecar on disk was written in, when it differs from the
+    /// The space the stored vectors were written in, when it differs from the
     /// configured one: every stored vector is unusable until the corpus is
     /// embedded again.
     pub fn superseded_space(&self) -> Option<EmbeddingSpace> {
-        self.state
-            .lock()
-            .ok()
-            .and_then(|state| state.stale_space.clone())
+        self.stale.lock().ok().and_then(|stale| stale.clone())
     }
 
     pub async fn needs_reembedding(&self) -> bool {
-        self.ensure_loaded().await;
+        if let Some(db) = self.db() {
+            let _ = self.db_status(&db).await;
+        }
         self.superseded_space().is_some()
     }
 
     fn db(&self) -> Option<Arc<AnyVectorStore>> {
-        vector_store_at(&self.file)
+        vector_store_at(&self.at)
     }
 
-    /// The database twin of a stale header: the configured space has no rows
-    /// in this namespace and another space does.
+    /// The configured space has no rows in this namespace and another space
+    /// does.
     async fn db_status(&self, db: &AnyVectorStore) -> Result<(), String> {
         let st = db
             .space_status(&self.ns, &self.space.id)
@@ -370,8 +325,8 @@ impl VectorStore {
                 revision: s.revision.clone(),
             })
         };
-        if let Ok(mut state) = self.state.lock() {
-            state.stale_space = stale;
+        if let Ok(mut slot) = self.stale.lock() {
+            *slot = stale;
         }
         Ok(())
     }
@@ -415,158 +370,41 @@ impl VectorStore {
             .collect()
     }
 
-    /// A cheap identity for the file's current contents: size and modification
-    /// time on the filesystem, the store's revision counter on PostgreSQL.
-    async fn stamp_of(&self) -> String {
-        let (store, _key) = state_resource(&self.file);
-        if store.kind() == memory_store::port::StateStoreKind::Postgres {
-            return store.revision().await.unwrap_or_default();
-        }
-        match tokio::fs::metadata(&self.file).await {
-            Ok(metadata) => format!(
-                "{}:{}",
-                metadata.len(),
-                metadata
-                    .modified()
-                    .ok()
-                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|elapsed| elapsed.as_millis())
-                    .unwrap_or(0)
-            ),
-            Err(_) => "missing".to_owned(),
-        }
-    }
-
-    /// `load`: replace the in-memory map from the file. The stamp is taken
-    /// before the read, so a write that lands mid-read leaves a newer stamp
-    /// behind and the next read reloads.
-    pub async fn load(&self) {
-        if let Some(db) = self.db() {
-            let _ = self.db_status(&db).await;
-            return;
-        }
-        let stamp = self.stamp_of().await;
-        let raw = read_state(&self.file).await.ok().flatten();
-        let mut rows: HashMap<String, SidecarRow> = HashMap::new();
-        let mut stale_space = None;
-        let mut disk_rows = 0usize;
-        if let Some(raw) = raw {
-            let mut lines = raw.split('\n').filter(|line| !line.trim().is_empty());
-            if let Some(first) = lines.next()
-                && let Ok(header) = serde_json::from_str::<SidecarHeader>(first)
-                && header.version == SIDECAR_VERSION
-                && !header.space.id.is_empty()
-            {
-                if header.space.id != self.space.id {
-                    stale_space = Some(header.space.to_space());
-                } else {
-                    for line in lines {
-                        disk_rows += 1;
-                        if let Ok(row) = serde_json::from_str::<SidecarRow>(line)
-                            && row.v.len() == self.space.dimensions as usize
-                        {
-                            // A later row for a hash is the newer vector.
-                            rows.insert(row.hash.clone(), row);
-                        }
-                    }
-                }
-            }
-        }
-        if let Ok(mut state) = self.state.lock() {
-            state.by_hash = rows;
-            state.loaded = true;
-            state.stale_space = stale_space;
-            state.disk_rows = disk_rows;
-            state.stamp = stamp;
-        }
-    }
-
-    async fn ensure_loaded(&self) {
-        if let Some(db) = self.db() {
-            let _ = self.db_status(&db).await;
-            return;
-        }
-        let loaded = self.state.lock().map(|state| state.loaded).unwrap_or(false);
-        if !loaded {
-            self.load().await;
-            return;
-        }
-        if self.stamp_of().await != self.stamp() {
-            self.load().await;
-        }
-    }
-
-    fn stamp(&self) -> String {
-        self.state
-            .lock()
-            .map(|state| state.stamp.clone())
-            .unwrap_or_default()
-    }
-
     /// Content whose vector is absent or stale, so a caller embeds only what
     /// it must.
     pub async fn missing(&self, items: &[(String, String)]) -> Vec<(String, String, String)> {
-        if let Some(db) = self.db() {
-            let known = self.db_rows(&db, items).await;
-            return items
-                .iter()
-                .filter_map(|(id, content)| {
-                    let hash = compute_hash(content);
-                    match known.get(&hash) {
-                        Some(r) if r.memory_id == *id => None,
-                        _ => Some((id.clone(), content.clone(), hash)),
-                    }
-                })
-                .collect();
-        }
-        self.ensure_loaded().await;
-        let mut out = Vec::new();
-        for (id, content) in items {
-            let hash = compute_hash(content);
-            let known = self
-                .state
-                .lock()
-                .ok()
-                .and_then(|state| state.by_hash.get(&hash).cloned());
-            match known {
-                Some(row) if row.id == *id => {}
-                _ => out.push((id.clone(), content.clone(), hash)),
-            }
-        }
-        out
+        let known = match self.db() {
+            Some(db) => self.db_rows(&db, items).await,
+            None => HashMap::new(),
+        };
+        items
+            .iter()
+            .filter_map(|(id, content)| {
+                let hash = compute_hash(content);
+                match known.get(&hash) {
+                    Some(r) if r.memory_id == *id => None,
+                    _ => Some((id.clone(), content.clone(), hash)),
+                }
+            })
+            .collect()
     }
 
     /// Vectors for content the caller holds, keyed by id; a miss means it was
     /// never embedded.
     pub async fn vectors_for(&self, items: &[(String, String)]) -> HashMap<String, Vec<f64>> {
-        if let Some(db) = self.db() {
-            let known = self.db_rows(&db, items).await;
-            return items
-                .iter()
-                .filter_map(|(id, content)| {
-                    let r = known.get(&compute_hash(content))?;
-                    Some((id.clone(), r.v.iter().map(|x| f64::from(*x)).collect()))
-                })
-                .collect();
-        }
-        self.ensure_loaded().await;
-        let mut out = HashMap::new();
-        for (id, content) in items {
-            let hash = compute_hash(content);
-            if let Some(row) = self
-                .state
-                .lock()
-                .ok()
-                .and_then(|state| state.by_hash.get(&hash).cloned())
-            {
-                out.insert(id.clone(), row.v);
-            }
-        }
-        out
+        let Some(db) = self.db() else {
+            return HashMap::new();
+        };
+        let known = self.db_rows(&db, items).await;
+        items
+            .iter()
+            .filter_map(|(id, content)| {
+                let r = known.get(&compute_hash(content))?;
+                Some((id.clone(), r.v.iter().map(|x| f64::from(*x)).collect()))
+            })
+            .collect()
     }
 
-    /// `upsert`: append the changed rows, compact when the log outgrows the
-    /// live corpus.
     pub async fn upsert(
         &self,
         entries: &[(String, String, Vec<f64>)],
@@ -583,178 +421,56 @@ impl VectorStore {
                 });
             }
         }
-        if let Some(db) = self.db() {
-            let rows = entries
-                .iter()
-                .map(|(id, content, v)| VectorRow {
-                    namespace: self.ns.clone(),
-                    space_id: self.space.id.clone(),
-                    hash: compute_hash(content),
-                    memory_id: id.clone(),
-                    v: to_f32(v),
-                })
-                .collect();
-            db.upsert(&db_space(&self.space), rows)
-                .await
-                .map_err(|e| EmbeddingSpaceError {
-                    message: e.to_string(),
-                })?;
-            if let Ok(mut state) = self.state.lock() {
-                state.stale_space = None;
-            }
-            return Ok(());
-        }
-        let target = self.file.clone();
-        let store = self;
-        with_state_lock(&target, || async {
-            // Load before merging: the first upsert of a process must not be
-            // wiped by the load that follows it, and a sidecar another process
-            // wrote must be seen before this one appends to it.
-            store.ensure_loaded().await;
-            let mut appended: Vec<SidecarRow> = Vec::new();
-            for (id, content, vector) in entries {
-                let row = SidecarRow {
-                    hash: compute_hash(content),
-                    id: id.clone(),
-                    v: vector.clone(),
-                };
-                if let Ok(mut state) = store.state.lock() {
-                    state.by_hash.insert(row.hash.clone(), row.clone());
-                }
-                appended.push(row);
-            }
-            if appended.is_empty() {
-                return;
-            }
-            if store.superseded_space().is_some() {
-                // The space on disk is not ours: rewrite the header before any
-                // of our rows belong in it.
-                store.flush().await;
-                return;
-            }
-            let missing = read_state(&store.file).await.ok().flatten().is_none();
-            let header = if missing {
-                let header = SidecarHeader {
-                    version: SIDECAR_VERSION,
-                    space: SpaceHeader::of(&store.space),
-                };
-                format!("{}\n", serde_json::to_string(&header).unwrap_or_default())
-            } else {
-                String::new()
-            };
-            let body: String = appended
-                .iter()
-                .map(|row| format!("{}\n", serde_json::to_string(row).unwrap_or_default()))
-                .collect();
-            let _ = append_state_file(&store.file, &format!("{header}{body}")).await;
-            let stamp = store.stamp_of().await;
-            if let Ok(mut state) = store.state.lock() {
-                state.disk_rows += appended.len();
-                state.stamp = stamp;
-            }
-            let (disk_rows, live) = store
-                .state
-                .lock()
-                .map(|state| (state.disk_rows, state.by_hash.len()))
-                .unwrap_or((0, 0));
-            if disk_rows > COMPACT_MIN_ROWS
-                && f64::from(u32::try_from(disk_rows).unwrap_or(u32::MAX))
-                    > live as f64 * (1.0 + COMPACT_GROWTH)
-            {
-                store.flush().await;
-            }
-        })
-        .await;
-        Ok(())
-    }
-
-    /// Rewrites the sidecar whole: the header plus one row per live hash.
-    pub async fn flush(&self) {
-        if self.db().is_some() {
-            return;
-        }
-        let rows: Vec<SidecarRow> = self
-            .state
-            .lock()
-            .map(|state| state.by_hash.values().cloned().collect())
-            .unwrap_or_default();
-        let header = SidecarHeader {
-            version: SIDECAR_VERSION,
-            space: SpaceHeader::of(&self.space),
+        let Some(db) = self.db() else {
+            return Err(EmbeddingSpaceError {
+                message: no_store(&self.at),
+            });
         };
-        let mut body = Vec::with_capacity(rows.len() + 1);
-        body.push(serde_json::to_string(&header).unwrap_or_default());
-        for row in &rows {
-            body.push(serde_json::to_string(row).unwrap_or_default());
+        let rows = entries
+            .iter()
+            .map(|(id, content, v)| VectorRow {
+                namespace: self.ns.clone(),
+                space_id: self.space.id.clone(),
+                hash: compute_hash(content),
+                memory_id: id.clone(),
+                v: to_f32(v),
+            })
+            .collect();
+        db.upsert(&db_space(&self.space), rows)
+            .await
+            .map_err(|e| EmbeddingSpaceError {
+                message: e.to_string(),
+            })?;
+        if let Ok(mut stale) = self.stale.lock() {
+            *stale = None;
         }
-        let _ = write_state_file(&self.file, &format!("{}\n", body.join("\n"))).await;
-        let stamp = self.stamp_of().await;
-        if let Ok(mut state) = self.state.lock() {
-            state.stale_space = None;
-            state.disk_rows = state.by_hash.len();
-            state.stamp = stamp;
-        }
+        Ok(())
     }
 
     /// The ranked search, refusing a stale or mismatched space rather than
     /// answering with scores that rank by nothing.
     pub async fn search(&self, query: &[f64], limit: usize) -> Result<Vec<ScoredId>, String> {
-        if let Some(db) = self.db() {
-            if limit == 0 || query.is_empty() {
-                return Ok(Vec::new());
-            }
-            self.guard(&db, query).await?;
-            return db_search(
-                &db,
-                std::slice::from_ref(&self.ns),
-                &self.space.id,
-                query,
-                limit,
-            )
-            .await;
-        }
-        self.ensure_loaded().await;
+        let Some(db) = self.db() else {
+            return Err(no_store(&self.at));
+        };
         if limit == 0 || query.is_empty() {
             return Ok(Vec::new());
         }
-        self.refuse(query)?;
-        let mut scored: Vec<ScoredId> = self
-            .state
-            .lock()
-            .map(|state| {
-                state
-                    .by_hash
-                    .values()
-                    .map(|row| ScoredId {
-                        id: row.id.clone(),
-                        score: cosine(query, &row.v),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        // Ties break on id so repeated identical queries return identical
-        // order.
-        scored.sort_by(by_score_then_id);
-        scored.truncate(limit);
-        Ok(scored)
+        self.guard(&db, query).await?;
+        db_search(
+            &db,
+            std::slice::from_ref(&self.ns),
+            &self.space.id,
+            query,
+            limit,
+        )
+        .await
     }
 
-    /// `forget`: drop every row of one id and rewrite the sidecar.
     pub async fn forget(&self, id: &str) {
         if let Some(db) = self.db() {
             let _ = db.forget(&self.ns, id).await;
-            return;
         }
-        let target = self.file.clone();
-        let store = self;
-        with_state_lock(&target, || async {
-            store.ensure_loaded().await;
-            if let Ok(mut state) = store.state.lock() {
-                state.by_hash.retain(|_hash, row| row.id != id);
-            }
-            store.flush().await;
-        })
-        .await;
     }
 }
 
@@ -802,31 +518,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_upsert_appends_and_a_reload_reads_the_same_vectors() {
-        let dir = temp_dir("memory-vectors-");
-        let store = vector_store_for(dir.path(), "team", &space());
-        store
-            .upsert(&[row("m1", "a memory", vec![1.0, 0.0, 0.0])])
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        let fresh = VectorStore::open(dir.path(), "team", &space());
-        fresh.load().await;
-        let hits = fresh.search(&[1.0, 0.0, 0.0], 1).await;
-        match hits {
-            Ok(hits) => assert_eq!(hits.len(), 1),
-            Err(error) => panic!("{error}"),
-        }
-        // A ranked search always answers; the orthogonal query scores near
-        // zero but still names the only row.
-        let hits = fresh.search(&[0.0, 1.0, 0.0], 1).await.unwrap_or_default();
-        match hits.first() {
-            Some(hit) => assert!(hit.score.abs() < 1e-9, "orthogonal cosine: {}", hit.score),
-            None => panic!("a ranked search answers with the stored rows"),
-        }
+    async fn an_unbound_root_has_no_vector_store() {
+        let dir =
+            std::env::temp_dir().join(format!("memory-vectors-unbound-{}", uuid::Uuid::new_v4()));
+        let store = vector_store_for(&dir, "team", &space());
+        assert!(
+            store
+                .upsert(&[row("m1", "a memory", vec![1.0, 0.0, 0.0])])
+                .await
+                .is_err()
+        );
+        assert!(store.search(&[1.0, 0.0, 0.0], 1).await.is_err());
     }
 
     #[tokio::test]
-    async fn a_sidecar_from_another_space_refuses_to_search_and_reembeds() {
+    async fn a_space_other_than_the_stored_one_refuses_to_search_and_reembeds() {
         let dir = temp_dir("memory-vectors-space-");
         let store = vector_store_for(dir.path(), "team", &space());
         store
@@ -838,7 +544,6 @@ mod tests {
         let other_store = vector_store_for(dir.path(), "team", &other);
         assert!(other_store.needs_reembedding().await);
         assert!(other_store.search(&[1.0, 0.0, 0.0], 1).await.is_err());
-        // The first upsert in the new space rewrites the header.
         other_store
             .upsert(&[row("m2", "another", vec![0.0, 1.0, 0.0])])
             .await
@@ -847,35 +552,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn forget_drops_every_row_of_one_id() {
-        let dir = temp_dir("memory-vectors-forget-");
-        let store = vector_store_for(dir.path(), "team", &space());
-        store
-            .upsert(&[
-                row("m1", "a memory", vec![1.0, 0.0, 0.0]),
-                row("m2", "another", vec![0.0, 1.0, 0.0]),
-            ])
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        store.forget("m1").await;
-        let raw = std::fs::read_to_string(sidecar_path(dir.path(), "team"))
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert!(raw.contains("\"m2\""));
-        assert!(!raw.contains("\"m1\""));
-    }
-
-    #[tokio::test]
-    async fn a_database_root_keeps_vectors_out_of_the_sidecar() {
-        use memory_store::registry::{AnyStateStore, bind_state_store};
-        use memory_store::sqlite::{DEFAULT_FILE, open_sqlite};
-
+    async fn vectors_live_in_the_bound_database_and_forget_drops_an_id() {
         let dir = temp_dir("memory-vectors-db-");
-        let db = open_sqlite(&dir.path().join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
-        let binding = bind_state_store(
-            dir.path(),
-            AnyStateStore::Sqlite(db.state()),
-            Some(AnyVectorStore::Sqlite(db.vectors())),
-        );
         let store = vector_store_for(dir.path(), "team", &space());
         store
             .upsert(&[
@@ -888,7 +566,6 @@ mod tests {
             .upsert(&[row("m3", "elsewhere", vec![0.9, 0.1, 0.0])])
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        assert!(!sidecar_path(dir.path(), "team").exists());
 
         let items = [
             ("m1".to_owned(), "a memory".to_owned()),
@@ -922,22 +599,11 @@ mod tests {
         );
         assert!(store.search(&[1.0, 0.0], 5).await.is_err());
 
-        let other = make_space("fixture-model", 3.0, Some("r2")).unwrap_or_else(|e| panic!("{e}"));
-        let moved = VectorStore::open(dir.path(), "team", &other);
-        assert!(moved.needs_reembedding().await);
-        assert!(moved.search(&[1.0, 0.0, 0.0], 1).await.is_err());
-        assert!(
-            search_sidecars(dir.path(), &set, &other, &[1.0, 0.0, 0.0], 2)
-                .await
-                .is_err()
-        );
-
         store.forget("m1").await;
         let hits = store.search(&[1.0, 0.0, 0.0], 5).await.unwrap_or_default();
         assert_eq!(
             hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
             ["m2"]
         );
-        drop(binding);
     }
 }

@@ -116,7 +116,7 @@ mod tests {
     }
 
     fn tmp() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("memory-alias-cli-{}", uuid::Uuid::new_v4()))
+        memory_store::testing::bound_dir("memory-alias-cli-")
     }
 
     fn args(items: &[&str]) -> Vec<String> {

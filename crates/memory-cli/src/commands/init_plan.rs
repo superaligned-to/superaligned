@@ -13,7 +13,6 @@ pub enum StorageChoice {
     Embedded,
     Postgres(String),
     Sqlite,
-    Filesystem,
 }
 
 impl StorageChoice {
@@ -23,26 +22,19 @@ impl StorageChoice {
             Self::Embedded => "postgres-embedded",
             Self::Postgres(_) => "postgres",
             Self::Sqlite => "sqlite",
-            Self::Filesystem => "filesystem",
         }
     }
 }
 
 #[must_use]
-pub fn storage_labels(download_mb: Option<u64>, existing: usize) -> Vec<String> {
+pub fn storage_labels(download_mb: Option<u64>) -> Vec<String> {
     let size = download_mb.map_or_else(String::new, |mb| format!("~{mb} MB, "));
-    let files = if existing > 0 {
-        format!("Plain files  (keeps the {existing} memories already in the data directory)")
-    } else {
-        "Plain files  (markdown + JSONL in the data directory, no database)".to_owned()
-    };
     vec![
         format!(
             "Managed PostgreSQL (recommended)  (memory downloads PostgreSQL 18, {size}into ~/.memory/postgres and runs it with `serve`)"
         ),
         "Existing PostgreSQL  (paste a postgres:// URL; pgvector used when available)".to_owned(),
         "SQLite file  (one file, no server: <data directory>/memory.sqlite3)".to_owned(),
-        files,
     ]
 }
 
@@ -492,7 +484,6 @@ mod tests {
                 Some("postgres://u@db:5432/nm"),
             ),
             (StorageChoice::Sqlite, "sqlite", None),
-            (StorageChoice::Filesystem, "filesystem", None),
         ] {
             let mut a = answers();
             a.storage = choice;
@@ -501,10 +492,9 @@ mod tests {
             assert_eq!(cfg.get("storage_driver"), Some(&str_val(driver)));
             assert_eq!(cfg.get("database_url").and_then(JsonValue::as_str), url);
         }
-        let labels = storage_labels(Some(88), 0);
+        let labels = storage_labels(Some(88));
         assert!(labels[0].starts_with("Managed PostgreSQL (recommended)"));
         assert!(labels[0].contains("~88 MB"));
-        assert!(storage_labels(None, 12)[3].contains("keeps the 12 memories"));
         assert_eq!(validate_postgres_url("postgresql://x/y"), None);
         assert!(validate_postgres_url("sqlite:///x").is_some());
     }

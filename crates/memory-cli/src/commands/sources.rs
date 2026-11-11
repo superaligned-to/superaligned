@@ -4,12 +4,11 @@ use memory_service::config::{Config, EmbeddingDriver};
 use memory_service::embeddings::create_embeddings;
 use memory_service::sanitize::{NeverStoreRule, parse_never_store};
 use memory_service::sources_backfill::backfill;
-use memory_store::filesystem::FsStorage;
 use memory_store::port::StorageLike;
 
 use super::doctor::embedding_config;
 use crate::args::parse_long;
-use crate::backend::{Backend, Storage};
+use crate::backend::{Backend, NO_STORE, Storage};
 use crate::result::CommandResult;
 
 const USAGE: &str =
@@ -111,7 +110,6 @@ pub async fn run(cfg: &Config, argv: &[String], backend: Option<&Backend>) -> Co
     match backend.map(|b| &b.storage) {
         Some(Storage::Pg(s)) => run_with(cfg, argv, s).await,
         Some(Storage::Sqlite(s)) => run_with(cfg, argv, s).await,
-        Some(Storage::Fs(s)) => run_with(cfg, argv, s).await,
-        None => run_with(cfg, argv, &FsStorage::new(Path::new(&cfg.data_dir))).await,
+        None => CommandResult::fail(vec![NO_STORE.to_owned()]),
     }
 }

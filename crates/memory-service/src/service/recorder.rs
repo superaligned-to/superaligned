@@ -86,11 +86,11 @@ mod tests {
 
     use memory_core::js_json::JsonValue;
     use memory_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
-    use memory_store::filesystem::FsStorage;
+    use memory_store::sqlite::SqliteStorage;
 
     use super::*;
     use crate::recall_journal::{RecallParams, read_recall_journal};
-    use crate::test_support::temp_dir;
+    use crate::test_support::{TempDir, temp_dir};
 
     const AT: &str = "2026-06-01T00:00:00.000Z";
 
@@ -124,8 +124,8 @@ mod tests {
         }
     }
 
-    async fn seeded(dir: &Path, ids: &[&str]) -> Arc<FsStorage> {
-        let st = Arc::new(FsStorage::new(dir));
+    async fn seeded(dir: &TempDir, ids: &[&str]) -> Arc<SqliteStorage> {
+        let st = Arc::new(dir.storage());
         for id in ids {
             let fm = MemoryFrontmatter::new(*id, MemoryCategory::Fact, AT, AT, "test", "team");
             st.write_memory(MemoryWrite {
@@ -152,7 +152,7 @@ mod tests {
     #[tokio::test]
     async fn served_recalls_land_in_arrival_order_after_a_drain() {
         let dir = temp_dir("memory-recorder-");
-        let st = seeded(dir.path(), &["mem-0000000a", "mem-0000000b"]).await;
+        let st = seeded(&dir, &["mem-0000000a", "mem-0000000b"]).await;
         let rec = Recorder::spawn(Arc::clone(&st), dir.path().to_path_buf());
         for i in 0..20 {
             rec.record(Served {
@@ -175,37 +175,5 @@ mod tests {
         );
         let want: Vec<String> = (0..20).map(|i| format!("p{i}")).collect();
         assert_eq!(prompts(dir.path()).await, want);
-    }
-
-    #[tokio::test]
-    async fn a_failed_access_write_still_journals_and_later_jobs_run() {
-        let dir = temp_dir("memory-recorder-");
-        let st = seeded(dir.path(), &["mem-0000000a"]).await;
-        let file = st
-            .get_memory_by_id("mem-0000000a", None)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"))
-            .unwrap_or_else(|| panic!("missing"));
-        let parent = Path::new(&file.locator)
-            .parent()
-            .map(|p| dir.path().join(p))
-            .unwrap_or_else(|| panic!("no parent"));
-        let lock = |mode| {
-            std::fs::set_permissions(&parent, std::os::unix::fs::PermissionsExt::from_mode(mode))
-                .unwrap_or_else(|e| panic!("{e}"));
-        };
-        lock(0o555);
-        assert!(st.record_access("mem-0000000a", AT).await.is_err());
-        let rec = Recorder::spawn(Arc::clone(&st), dir.path().to_path_buf());
-        for i in 0..2 {
-            rec.record(Served {
-                ids: vec!["mem-0000000a".to_owned()],
-                at: AT.to_owned(),
-                entry: entry(i, &format!("p{i}")),
-            });
-        }
-        assert!(rec.drain(Duration::from_secs(10)).await);
-        lock(0o755);
-        assert_eq!(prompts(dir.path()).await, ["p0", "p1"]);
     }
 }

@@ -885,35 +885,7 @@ mod tests {
     use super::*;
     use crate::env_compat::Env;
 
-    struct TempDir {
-        path: PathBuf,
-    }
-
-    impl TempDir {
-        fn path(&self) -> &Path {
-            &self.path
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.path);
-        }
-    }
-
-    fn temp_dir(prefix: &str) -> TempDir {
-        let path = std::env::temp_dir().join(format!("{prefix}{}", uuid::Uuid::new_v4()));
-        match std::fs::create_dir_all(&path) {
-            // Canonical on purpose: on macOS `temp_dir()` spells `/var/...`
-            // while the store resolves `/private/var/...`, and a read through
-            // the other spelling can see a stale size immediately after a
-            // write (`memory-store` writes under the resolved root).
-            Ok(()) => TempDir {
-                path: std::fs::canonicalize(&path).unwrap_or(path),
-            },
-            Err(error) => panic!("could not create {}: {error}", path.display()),
-        }
-    }
+    use crate::test_support::temp_dir;
 
     fn config_at(data_dir: &str) -> Config {
         let raw = JsonValue::from_json_str(&format!(r#"{{"data_dir":"{data_dir}"}}"#))
@@ -938,8 +910,7 @@ mod tests {
         seed_store(&config)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
-        let raw = std::fs::read_to_string(settings_path(&config.data_dir))
-            .unwrap_or_else(|error| panic!("{error}"));
+        let raw = read_file(&settings_path(&config.data_dir)).await;
         assert!(raw.ends_with('\n'), "the file ends with a newline");
         let parsed = match toml_json::parse(&raw) {
             Ok(parsed) => parsed,
@@ -974,14 +945,12 @@ mod tests {
             }
         }
         assert_eq!(keys[0], "namespaces");
-        std::fs::write(settings_path(&config.data_dir), "{}\n")
-            .unwrap_or_else(|error| panic!("{error}"));
+        write_file(&settings_path(&config.data_dir), "{}\n").await;
         seed_store(&config)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            std::fs::read_to_string(settings_path(&config.data_dir))
-                .unwrap_or_else(|error| panic!("{error}")),
+            read_file(&settings_path(&config.data_dir)).await,
             "{}\n",
             "a present file is never rewritten by the seed"
         );
@@ -1002,8 +971,7 @@ mod tests {
         // The audit order follows the *parsed* patch, which is schema-ordered
         // (`llm_api_key` sits before `judge_enabled` in the schema).
         assert_eq!(outcome.changed, ["llm_api_key", "judge_enabled"]);
-        let audit = std::fs::read_to_string(audit_path(&config.data_dir))
-            .unwrap_or_else(|error| panic!("{error}"));
+        let audit = read_file(&audit_path(&config.data_dir)).await;
         let lines: Vec<&str> = audit.lines().collect();
         assert_eq!(lines.len(), 2, "the audit lines: {audit:?}");
         assert!(
@@ -1028,19 +996,22 @@ mod tests {
         .unwrap_or_else(|error| panic!("{error}"));
         assert!(!again.work, "an unchanged value is not work");
         assert_eq!(
-            std::fs::read_to_string(audit_path(&config.data_dir))
-                .unwrap_or_else(|error| panic!("{error}"))
+            read_file(&audit_path(&config.data_dir))
+                .await
                 .lines()
                 .count(),
             2
         );
     }
 
-    fn write_file(path: &Path, body: &str) {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).unwrap_or_else(|error| panic!("{error}"));
-        }
-        std::fs::write(path, body).unwrap_or_else(|error| panic!("{error}"));
+    async fn write_file(path: &Path, body: &str) {
+        write_state_file(path, body)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+    }
+
+    async fn read_file(path: &Path) -> String {
+        read_state(path).await.ok().flatten().unwrap_or_default()
     }
 
     const LEGACY: &str = r#"{
@@ -1058,7 +1029,7 @@ mod tests {
         let dir = temp_dir("memory-settings-migrate-");
         let config = config_at(&dir.path().to_string_lossy());
         let legacy = legacy_settings_path(&config.data_dir);
-        write_file(&legacy, LEGACY);
+        write_file(&legacy, LEGACY).await;
         let handle = open_settings(&config)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
@@ -1076,11 +1047,11 @@ mod tests {
             effective_get(handle.read(), "judge_enabled"),
             Some(&JsonValue::Bool(false))
         );
-        assert!(!legacy.exists());
+        assert!(read_file(&legacy).await.is_empty());
         let kept = legacy.with_file_name("settings.json.migrated");
-        assert_eq!(std::fs::read_to_string(kept).unwrap_or_default(), LEGACY);
+        assert_eq!(read_file(&kept).await, LEGACY);
         let path = settings_path(&config.data_dir);
-        let body = std::fs::read_to_string(&path).unwrap_or_default();
+        let body = read_file(&path).await;
         assert!(!body.contains("alarm_window_hours"), "{body}");
         let stored = toml_json::parse(&body).unwrap_or(JsonValue::Null);
         assert_eq!(
@@ -1095,7 +1066,7 @@ mod tests {
         open_settings(&config)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), body);
+        assert_eq!(read_file(&path).await, body);
     }
 
     #[tokio::test]
@@ -1105,11 +1076,13 @@ mod tests {
         write_file(
             &legacy_settings_path(&config.data_dir),
             r#"{"model_fast":"from-json"}"#,
-        );
+        )
+        .await;
         write_file(
             &settings_path(&config.data_dir),
             "model_fast = \"from-toml\"\n",
-        );
+        )
+        .await;
         let handle = open_settings(&config)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
@@ -1117,7 +1090,11 @@ mod tests {
             effective_get(handle.read(), "model_fast"),
             Some(&JsonValue::String("from-toml".to_owned()))
         );
-        assert!(legacy_settings_path(&config.data_dir).exists());
+        assert!(
+            !read_file(&legacy_settings_path(&config.data_dir))
+                .await
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -1144,7 +1121,7 @@ mod tests {
     async fn a_broken_settings_toml_names_the_file() {
         let dir = temp_dir("memory-settings-broken-");
         let config = config_at(&dir.path().to_string_lossy());
-        write_file(&settings_path(&config.data_dir), "model_fast = [\n");
+        write_file(&settings_path(&config.data_dir), "model_fast = [\n").await;
         let err = read_store_async(&config.data_dir).await.err();
         assert!(
             err.is_some_and(|e| e.to_string().starts_with("settings.toml is invalid")),
@@ -1206,8 +1183,7 @@ mod tests {
         seed_store(&config)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
-        let before = std::fs::read_to_string(settings_path(&config.data_dir))
-            .unwrap_or_else(|error| panic!("{error}"));
+        let before = read_file(&settings_path(&config.data_dir)).await;
         for raw in [
             r#"{"listen_port":9}"#,
             r#"{"nope":1}"#,
@@ -1218,8 +1194,7 @@ mod tests {
             assert!(result.is_err(), "{raw} should have been refused");
         }
         assert_eq!(
-            std::fs::read_to_string(settings_path(&config.data_dir))
-                .unwrap_or_else(|error| panic!("{error}")),
+            read_file(&settings_path(&config.data_dir)).await,
             before,
             "a refused write never touches the file"
         );

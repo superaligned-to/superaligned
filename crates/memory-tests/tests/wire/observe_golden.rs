@@ -4,7 +4,7 @@
 //! `persistFacts` by `apps/server/scripts/generate-persist-fixture.mjs` (needs
 //! `pnpm install`: the write path imports the cost ledger and the settings
 //! registry). Each case runs the real Node write path against a throwaway
-//! filesystem store with a seeded corpus and a stub client; the lane replays
+//! store with a seeded corpus and a stub client; the lane replays
 //! it through the Rust path:
 //!
 //! - the journal records the sink received, in order (verdict, content,
@@ -17,7 +17,6 @@
 #![recursion_limit = "256"]
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Arc;
 
 use memory_core::js_json::JsonValue;
@@ -32,8 +31,8 @@ use memory_service::llm::{
 };
 use memory_service::persist::{PersistDeps, PersistJournalRecord, PersistRequest, persist_facts};
 use memory_service::sanitize::parse_never_store;
-use memory_store::filesystem::FS_STORAGE_FACTORY;
-use memory_store::port::{StorageFactory, StorageLike};
+use memory_store::port::StorageLike;
+use memory_store::sqlite::SqliteStorage;
 use memory_tests::temp_dir;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/ingest/persist-cases.json");
@@ -237,27 +236,22 @@ async fn seed_storage<S: StorageLike>(storage: &S, seeds: &[JsonValue]) {
     }
 }
 
-fn recorded_files(root: &Path) -> BTreeMap<String, String> {
-    let mut files = BTreeMap::new();
-    fn visit(root: &Path, dir: &Path, files: &mut BTreeMap<String, String>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                visit(root, &path, files);
-            } else if path.extension().is_some_and(|extension| extension == "md") {
-                let relative = path
-                    .strip_prefix(root)
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                files.insert(relative, std::fs::read_to_string(&path).unwrap_or_default());
-            }
-        }
-    }
-    visit(root, root, &mut files);
+async fn recorded_files(storage: &SqliteStorage) -> BTreeMap<String, String> {
+    let files = storage
+        .read_all_memories(None)
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
     files
+        .into_iter()
+        .map(|file| {
+            let path = memory_store::locator::memory_locator_for(&file.frontmatter)
+                .unwrap_or_else(|error| panic!("{error}"));
+            (
+                path,
+                memory_core::frontmatter::serialize_memory(&file.frontmatter, &file.content),
+            )
+        })
+        .collect()
 }
 
 #[tokio::test]
@@ -265,9 +259,8 @@ async fn the_recorded_persist_cases_replay() {
     let fixture = fixture();
     for case in array(&fixture, "cases") {
         let name = text(case, "name");
-        FS_STORAGE_FACTORY.clear_all_static_caches();
         let dir = temp_dir("memory-persist-lane-");
-        let storage = FS_STORAGE_FACTORY.create(dir.path());
+        let storage = dir.storage();
         storage
             .ensure_directories()
             .await
@@ -416,7 +409,7 @@ async fn the_recorded_persist_cases_replay() {
             .iter()
             .map(|file| (text(file, "path").to_owned(), text(file, "body").to_owned()))
             .collect();
-        let actual = recorded_files(dir.path());
+        let actual = recorded_files(&storage).await;
         assert_eq!(
             actual.keys().collect::<Vec<_>>(),
             expected_files.keys().collect::<Vec<_>>(),

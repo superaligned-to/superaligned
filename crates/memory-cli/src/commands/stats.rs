@@ -1,7 +1,6 @@
-use crate::backend::{Backend, Storage};
+use crate::backend::{Backend, NO_STORE, Storage};
 use crate::result::CommandResult;
 use memory_service::config::Config;
-use memory_store::filesystem::FsStorage;
 use memory_store::port::StorageLike;
 use std::path::Path;
 
@@ -32,7 +31,6 @@ pub async fn run(cfg: &Config, args: &[String], backend: Option<&Backend>) -> Co
     match backend.map(|b| &b.storage) {
         Some(Storage::Pg(s)) => rebuild(cfg, args, s).await,
         Some(Storage::Sqlite(s)) => rebuild(cfg, args, s).await,
-        Some(Storage::Fs(s)) => rebuild(cfg, args, s).await,
-        None => rebuild(cfg, args, &FsStorage::new(Path::new(&cfg.data_dir))).await,
+        None => CommandResult::fail(vec![NO_STORE.to_owned()]),
     }
 }

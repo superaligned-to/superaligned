@@ -3,10 +3,9 @@
 //!
 //! One `rusqlite::Connection` per open store behind a mutex, every call on the
 //! blocking pool. Each mutation is one `BEGIN IMMEDIATE` transaction that also
-//! bumps the revision row. `with_lock` is the filesystem backend's in-process
-//! per-key lock: across processes SQLite's own file locking is all there is,
-//! which is as strong as the filesystem backend and weaker than PostgreSQL's
-//! advisory locks.
+//! bumps the revision row. `with_lock` is an in-process per-key lock: across
+//! processes SQLite's own file locking is all there is, which is weaker than
+//! PostgreSQL's advisory locks.
 //!
 //! State bodies may be SQLite BLOBs (state writes) or TEXT (stats writes and
 //! existing rows). Reads join their raw bytes before UTF-8 decoding; tail
@@ -86,7 +85,7 @@ impl Db {
         F: FnOnce() -> Fut + Send,
         Fut: std::future::Future<Output = T> + Send,
     {
-        crate::filesystem::with_key_lock(&format!("sqlite:memories:{}", self.identity), work).await
+        crate::lock::with_key_lock(&format!("sqlite:memories:{}", self.identity), work).await
     }
 
     /// Runs `f` in one immediate transaction; `f` answers the revision bump
@@ -160,6 +159,16 @@ impl SqliteStore {
     #[must_use]
     pub fn vectors(&self) -> SqliteVectors {
         SqliteVectors::new(Arc::clone(&self.db))
+    }
+
+    /// Binds the store's state and vectors to the resource paths under `root`.
+    #[must_use]
+    pub fn bind(&self, root: &Path) -> crate::registry::StateBinding {
+        crate::registry::bind_state_store(
+            root,
+            crate::registry::AnyStateStore::Sqlite(self.state()),
+            Some(crate::vectors::AnyVectorStore::Sqlite(self.vectors())),
+        )
     }
 
     #[must_use]
