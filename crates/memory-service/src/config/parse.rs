@@ -992,17 +992,20 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_is_sixty_three_fields() {
-        assert_eq!(config_fields().count(), 63);
-        assert_eq!(config_key_count(), 64);
-        assert_eq!(schema_shape().len(), 63);
+    fn the_schema_views_agree_with_the_table() {
+        let fields = config_fields().count();
+        assert_eq!(schema_shape().len(), fields);
+        assert_eq!(config_keys().len(), fields);
+        assert_eq!(
+            config_key_count(),
+            fields - 1 + crate::config::schema::NAMESPACE_PROPERTIES.len()
+        );
         let object_arrays: Vec<&str> = schema_shape()
             .iter()
             .filter(|field| field.object_array_properties.is_some())
             .map(|field| field.name)
             .collect();
         assert_eq!(object_arrays, ["namespaces"]);
-        assert_eq!(config_keys().len(), 63);
     }
 
     #[test]
@@ -1026,6 +1029,14 @@ mod tests {
             }
         }
         assert!(keys.contains(&"log_level"), "the last field is written");
+    }
+
+    #[test]
+    fn the_defaults_survive_a_write_and_reparse() {
+        let first = parse("{}").unwrap_or_else(|error| panic!("{error}"));
+        let written = first.to_json_value().to_json_string();
+        let second = parse(&written).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(second.to_json_value().to_json_string(), written);
     }
 
     #[test]

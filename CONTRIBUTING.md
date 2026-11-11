@@ -37,6 +37,17 @@ suites against those services and embedded PostgreSQL. Run it as a normal user;
 the embedded PostgreSQL tests need outbound HTTPS for the pinned downloads.
 `pnpm format` applies the formatters; `pnpm check:format` never writes.
 
+## Adding a setting
+
+`crates/memory-service/src/config/schema.rs` owns every key. Add one `Field`
+entry there with its default, validator, scope and mutability order, and the
+config file, the settings API, the secret and read-only registries and the
+editable list all follow. A typed key also needs its struct field, its
+`from_object` line and its `to_json_value` line in `config/parse.rs`. The
+invariant tests in `schema.rs`, `settings/schema.rs` and `parse.rs` catch a
+missed registry, a default its own validator refuses, a key listed twice, a key
+that is both live and legacy, and a writer that drops a field.
+
 ## Ceilings
 
 | Ceiling                                  | Guard                            |

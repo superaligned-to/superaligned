@@ -207,18 +207,17 @@ mod tests {
     }
 
     #[test]
-    fn the_key_space_contains_only_generic_settings() {
-        assert_eq!(editable_keys().len(), 37);
-        assert_eq!(SECRET_KEYS.len(), 4);
-        assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
-        assert_eq!(READ_ONLY_KEYS.len(), 35);
-        assert_eq!(editable_keys()[0], "namespaces");
-        assert_eq!(editable_keys()[24], "embedding_api_key");
-        assert_eq!(editable_keys()[25], "decision_api_key");
-        assert_eq!(editable_keys()[26], "signal_words");
-        assert_eq!(editable_keys()[34], "agent_overrides");
-        assert_eq!(editable_keys()[35], "recall_include_source");
-        assert_eq!(editable_keys()[36], "recall_prompt_min_similarity");
+    fn the_editable_list_follows_the_table_and_holds_every_writable_secret() {
+        let editable = editable_keys();
+        for key in WRITABLE_SECRET_KEYS {
+            assert!(editable.contains(&key), "{key} is not editable");
+            assert!(SECRET_KEYS.contains(&key), "{key} is not a secret");
+        }
+        for key in READ_ONLY_KEYS {
+            assert!(!editable.contains(&key), "{key} is editable");
+        }
+        assert_eq!(editable, editable_keys());
+        assert_eq!(editable.first(), Some(&"namespaces"));
     }
 
     #[test]

@@ -996,10 +996,70 @@ mod tests {
                 }
             }
         }
-        assert_eq!(READ_ONLY_KEYS.len(), 35);
-        assert_eq!(SECRET_KEYS.len(), 4);
-        assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
-        assert_eq!(editable_keys().len(), 37);
-        assert_eq!(config_keys().len(), 63);
+    }
+    #[test]
+    fn the_registries_are_dense_unique_and_partition_the_table() {
+        for list in [
+            READ_ONLY_KEYS.as_slice(),
+            SECRET_KEYS.as_slice(),
+            WRITABLE_SECRET_KEYS.as_slice(),
+        ] {
+            assert!(list.iter().all(|key| !key.is_empty()), "{list:?}");
+        }
+        let editable = editable_keys();
+        let mut seen = std::collections::HashSet::new();
+        for key in editable
+            .iter()
+            .chain(READ_ONLY_KEYS.iter())
+            .chain(SECRET_KEYS.iter().filter(|key| !editable.contains(key)))
+        {
+            assert!(seen.insert(*key), "{key} is listed twice");
+        }
+        assert_eq!(
+            FIELDS
+                .iter()
+                .filter(|field| field.mutability.settings_order().is_some())
+                .count(),
+            editable.len()
+        );
+        assert_eq!(
+            FIELDS
+                .iter()
+                .filter(|field| field.mutability.registry_order().is_some())
+                .count(),
+            READ_ONLY_KEYS.len() + SECRET_KEYS.len()
+        );
+    }
+
+    #[test]
+    fn table_keys_are_unique_and_every_default_passes_its_own_validator() {
+        let mut keys = std::collections::HashSet::new();
+        for field in &FIELDS {
+            assert!(keys.insert(field.key), "{} is defined twice", field.key);
+            if let Some(value) = crate::config::validate::default_value(field) {
+                let mut issues = Vec::new();
+                let out = crate::config::validate::validate(
+                    &mut vec![field.key.to_owned()],
+                    field.validator,
+                    &value,
+                    &mut issues,
+                );
+                assert!(
+                    out.is_some() && issues.is_empty(),
+                    "{}: {issues:?}",
+                    field.key
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn no_legacy_key_is_also_a_table_key() {
+        for legacy in crate::config::LEGACY_KEYS {
+            assert!(
+                field_of(legacy).is_none(),
+                "{legacy} is both legacy and live"
+            );
+        }
     }
 }

@@ -8,6 +8,13 @@ The OSS repository is currently private.
 
 ## Unreleased
 
+### Changed
+
+- Internal: the settings tests assert invariants of the field table (dense and
+  unique registries, defaults that pass their own validators, no key both live
+  and legacy, defaults surviving a write and reparse) instead of hand-counted
+  key totals, so adding a setting no longer breaks a count.
+
 ### Added
 
 - Session-aware prompt recall over ACLP. The endpoint accepts `workspace.changed`
