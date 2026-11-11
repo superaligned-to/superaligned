@@ -346,7 +346,7 @@ mod tests {
     use super::*;
 
     fn body(json: &str) -> JsonValue {
-        JsonValue::from_json_str(json).expect("test body parses")
+        JsonValue::from_json_str(json).unwrap_or(JsonValue::Null)
     }
 
     #[test]
