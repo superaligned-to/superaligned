@@ -10,6 +10,17 @@ The OSS repository is currently private.
 
 ### Removed
 
+- The pending buffers. A session's unextracted turns were kept as one
+  `state/pending/<hash>.json` document each, written around every observe and
+  matched back to a session after a restart by searching the ingest log. The
+  ingest queue holds them now, so the `state/pending` documents, the boot
+  recovery sweep and the idle-flush backoff table are gone. On the first start
+  after the upgrade each remaining document is read once, its turns are queued
+  (matched to their session through the ingest log), and the document is
+  deleted. A document older than seven days, or one that matches no
+  session, is stored as a failed item with the reason `expired` or
+  `unmatched` instead of being queued, and the start logs how many of each.
+
 - The filesystem store. `storage_driver` is `postgres-embedded`, `postgres` or
   `sqlite`; a config that names `filesystem` is refused with the migration to
   run. `memory migrate-store --from-tree <data_dir>` copies the memories and
@@ -20,6 +31,29 @@ The OSS repository is currently private.
   counters, the correction and recall-log rewrites and the import manifest to
   files under `data_dir` now writes them to the store, so a database install
   no longer keeps a second, disk copy of them.
+
+### Added
+
+- The ingest queue: a table in the store (PostgreSQL schema version 6, SQLite
+  version 4) that every turn from a harness hook, the MCP `turn_observe` tool
+  and the ACLP endpoint goes through before extraction. An item carries its
+  namespace, source, kind, an optional `external_id` that makes a re-send a
+  no-op, the session and the turn. A worker claims it under a lease
+  (`FOR UPDATE SKIP LOCKED` on PostgreSQL), and the extractor completes it. A
+  crash returns the item when the lease runs out, a failing batch is retried
+  after 60 s, 120 s and so on up to 30 minutes, and an item that fails
+  `ingest_queue_max_attempts` times stays failed until it is retried. A new
+  turn is refused with a 429 once the queue holds `ingest_queue_max_depth`
+  items. `ingest_queue_workers` bounds the extractions that run at once,
+  `ingest_queue_lease_secs` sets the claim lease and
+  `ingest_queue_done_retention_days` how long finished items stay; a finished
+  item keeps no turn text, and the refusal carries `Retry-After: 30`.
+  `memory migrate-store` does not carry queue items to the new driver.
+  `memory ingest-queue [list|stats|retry|purge]`, `GET /v1/ingest-queue`,
+  `GET /v1/ingest-queue/stats`, `POST /v1/ingest-queue/retry` and the MCP tool
+  `ingest_queue_stats` show and manage it, and ingest health carries the queue
+  depth, the age of the oldest waiting item and the failed count, which the
+  dashboard's ingestion page shows.
 
 ### Changed
 

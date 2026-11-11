@@ -475,6 +475,15 @@
     }
   },
   {
+    "name": "ingest_queue_stats",
+    "description": "How much work the ingest queue holds: items waiting, claimed by a worker, failed for good and done, the age of the oldest waiting item, and the configured depth limit, worker count, retry budget and lease. Items enter the queue when a harness hook or the ACLP endpoint reports a turn; an extraction worker claims them, and an item that keeps failing parks as failed until it is retried. Use ingest_log for what became of each observation.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  },
+  {
     "name": "namespace_list",
     "description": "A page of namespaces available in this access context.",
     "inputSchema": {

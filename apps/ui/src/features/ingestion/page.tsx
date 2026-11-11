@@ -10,6 +10,7 @@ import { Select } from "../../controls/select.tsx";
 import { Stat } from "../../controls/stat.tsx";
 import { formatAge } from "../../format/age.ts";
 import { formatCount, formatPercent } from "../../format/count.ts";
+import { formatDuration } from "../../format/duration.ts";
 import type { HealthWindow, IngestHealth } from "./api.ts";
 import { HEALTH_WINDOWS, ingestionQueries } from "./api.ts";
 import { RecentChanges } from "./changes.tsx";
@@ -37,6 +38,20 @@ function Health({ data }: { data: IngestHealth }): ReactElement {
         <Stat label="Duplicates" value={formatPercent(data.duplicateShare * 100)} hint="of refusals" />
         <Stat label="Stage errors" value={formatCount(data.stageErrors)} />
         <Stat label="Last write" value={data.lastWriteAt ? formatAge(data.lastWriteAt) : "never"} />
+        {data.queue ? (
+          <>
+            <Stat
+              label="Queued"
+              value={formatCount(data.queue.queued + data.queue.claimed)}
+              hint={
+                data.queue.oldestQueuedAgeMs === null
+                  ? "nothing waiting"
+                  : `oldest ${formatDuration(data.queue.oldestQueuedAgeMs)}`
+              }
+            />
+            <Stat label="Failed" value={formatCount(data.queue.failed)} hint="in the ingest queue" />
+          </>
+        ) : null}
       </div>
       <Panel title="Observed">
         <TrendChart

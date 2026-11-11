@@ -57,8 +57,14 @@ pub fn err_reply(status: u16, msg: &str) -> Reply {
 
 #[must_use]
 pub fn fail_reply(fail: &Fail) -> Reply {
-    Reply::json(fail.status, &err_body(fail.code, &fail.message))
+    let reply = Reply::json(fail.status, &err_body(fail.code, &fail.message));
+    if fail.status == 429 {
+        return reply.with_header("retry-after", RETRY_AFTER_SECS);
+    }
+    reply
 }
+
+const RETRY_AFTER_SECS: &str = "30";
 
 const HARDENING: [(&str, &str); 3] = [
     ("content-security-policy", "frame-ancestors 'none'"),

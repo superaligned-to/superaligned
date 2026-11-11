@@ -6,6 +6,7 @@ pub mod embedding_catalog;
 pub mod embeddings;
 pub mod export;
 pub mod ingest_log;
+pub mod ingest_queue;
 pub mod init;
 pub mod init_agent;
 pub mod init_plan;

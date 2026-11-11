@@ -1,7 +1,7 @@
 use memory_core::js_json::JsonValue;
 use memory_service::activity::{ActivityRequest, UnlinkedInput};
 use memory_service::service::{
-    ConfirmRequest, Diagnosis, IngestLogIn, PurgeRequest, RecallLogIn, StartImport,
+    ConfirmRequest, Diagnosis, IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn, StartImport,
 };
 use memory_store::port::StorageLike;
 
@@ -113,6 +113,27 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 .map(Out::Json)
                 .map_err(|f| fail_of(&f))
         }
+        "GET /v1/ingest-queue" => {
+            let req = IngestQueueIn {
+                status: qstr(url, "status"),
+                after: qstr(url, "cursor"),
+                limit: q_num(c, "limit"),
+            };
+            svc.ingest_queue_items(p, &req)
+                .await
+                .map(Out::Json)
+                .map_err(|f| fail_of(&f))
+        }
+        "GET /v1/ingest-queue/stats" => svc
+            .ingest_queue_stats(p)
+            .await
+            .map(Out::Json)
+            .map_err(|f| fail_of(&f)),
+        "POST /v1/ingest-queue/retry" => svc
+            .ingest_queue_retry(p)
+            .await
+            .map(Out::Json)
+            .map_err(|f| fail_of(&f)),
         "GET /v1/recalls" => {
             let req = RecallLogIn {
                 token_id: None,

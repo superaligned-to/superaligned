@@ -207,6 +207,20 @@ Every config file of a local install is TOML: `memory.toml` (the install), `<dat
 
 `memory migrate-store --to <driver>` copies and verifies the store before switching. The filesystem store of earlier builds was removed: set `storage_driver` to a driver above, then run `memory migrate-store --from-tree <data_dir>` to copy its memories and state in. Inference and embedding calls go to the providers you configure; embeddings are optional.
 
+## Ingest queue
+
+Turns from harness hooks and the ACLP endpoint are queued in the store before extraction. Each turn becomes an item in the `ingest_queue` table. An item is claimed under a lease, extracted with its session's other turns, and marked done. A crash returns it to the queue when the lease expires, and a failing batch waits out a growing delay before it is tried again. After `ingest_queue_max_attempts` attempts the item stays failed until you retry it. The ingest log records what became of each observation; the queue holds the work that has not finished yet.
+
+| Key                                | Default | Meaning                                                          |
+| ---------------------------------- | ------- | ---------------------------------------------------------------- |
+| `ingest_queue_max_depth`           | `10000` | Items waiting or claimed before a new turn is refused with a 429 |
+| `ingest_queue_workers`             | `4`     | Extraction batches that run at once                              |
+| `ingest_queue_max_attempts`        | `8`     | Attempts before an item is parked as failed                      |
+| `ingest_queue_lease_secs`          | `300`   | Seconds a claim lasts before another worker may take the item    |
+| `ingest_queue_done_retention_days` | `7`     | Days finished items are kept                                     |
+
+`memory ingest-queue stats` shows the depth, `memory ingest-queue --status failed` lists parked items, and `memory ingest-queue retry` puts them back.
+
 ## Backups
 
 Backups are off until `backup_driver` is set.

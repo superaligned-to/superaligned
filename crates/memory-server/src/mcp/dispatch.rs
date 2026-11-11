@@ -76,7 +76,7 @@ struct RouteTool {
     body: &'static [&'static str],
 }
 
-const ROUTE_TOOLS: [RouteTool; 10] = [
+const ROUTE_TOOLS: [RouteTool; 11] = [
     RouteTool {
         name: "system_health",
         key: "GET /v1/health",
@@ -119,6 +119,13 @@ const ROUTE_TOOLS: [RouteTool; 10] = [
         query: &[
             "cursor", "stage", "reason", "session", "limit", "since", "until",
         ],
+        body: &[],
+    },
+    RouteTool {
+        name: "ingest_queue_stats",
+        key: "GET /v1/ingest-queue/stats",
+        id: None,
+        query: &[],
         body: &[],
     },
     RouteTool {

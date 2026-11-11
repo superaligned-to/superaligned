@@ -11,6 +11,14 @@ const Opt = <A, I>(schema: Schema.Schema<A, I>) => Schema.optionalWith(schema, {
 
 const Tally = Schema.Record({ key: Schema.String, value: Num });
 
+const QueueState = Schema.Struct({
+  queued: Num,
+  claimed: Num,
+  failed: Num,
+  done: Num,
+  oldestQueuedAgeMs: Schema.NullOr(Num),
+});
+
 export const IngestHealth = Schema.Struct({
   observations: Num,
   bufferVerdicts: Tally,
@@ -25,6 +33,7 @@ export const IngestHealth = Schema.Struct({
   droppedAppends: Num,
   writtenPerDay: Schema.Array(Schema.Struct({ day: Schema.String, written: Num })),
   observedPerDay: Schema.Array(Schema.Struct({ day: Schema.String, observed: Num })),
+  queue: Opt(QueueState),
 });
 
 export type IngestHealth = typeof IngestHealth.Type;
