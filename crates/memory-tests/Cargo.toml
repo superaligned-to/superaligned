@@ -211,4 +211,6 @@ path = "tests/wire/recall_budget.rs"
 name = "cli_smoke"
 path = "tests/cli/smoke.rs"
 
-
+[[test]]
+name = "service_observe_overlap"
+path = "tests/service/observe_overlap.rs"

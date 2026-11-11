@@ -19,6 +19,13 @@ The OSS repository is currently private.
   `turn_observe` is an optional idempotency key per session: it replaces the
   derived identity, and a repeated `turnId` is a no-op. A repeat with
   `flush` set still flushes. Duplicates stored before this change stay.
+- Extraction no longer holds the state lock or a pooled Postgres connection
+  while the model runs. A turn is buffered and a batch is read under the
+  lock, the extraction runs unlocked behind a per-session in-process mutex,
+  and the lock is taken again to drop the consumed turns. Extractions in
+  flight are no longer capped by the 10-connection pool. A turn that arrives
+  during an extraction stays buffered for the next batch, and a failed batch
+  leaves the turns buffered before the failing request.
 - `memory-ui` listens on port 8790 by default. 8788 is the daemon's ACLP
   endpoint (`listen_port` + 1), so the old default could not run next to it.
 - The optional LLM rerank of recalled memories is removed: recall never calls a

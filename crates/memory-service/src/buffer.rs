@@ -300,6 +300,48 @@ impl TurnBuffer {
         }
     }
 
+    /// Drops the first `n` turns, the batch an extraction consumed, and records
+    /// their fingerprint. Turns appended since stay buffered in order.
+    pub fn consume(&mut self, key: &str, n: usize) {
+        let Some(entry) = self.entries.get_mut(key) else {
+            return;
+        };
+        let n = n.min(entry.turns.len());
+        if n == 0 {
+            return;
+        }
+        self.seen.insert(fingerprint(key, &entry.turns[..n]));
+        entry.turns.drain(..n);
+        entry
+            .observation_ids
+            .drain(..n.min(entry.observation_ids.len()));
+        if entry.turns.is_empty() {
+            self.entries.remove(key);
+        }
+    }
+
+    /// Drops the turn one observation added, so a client retry after a failed
+    /// extraction does not buffer it twice.
+    pub fn discard(&mut self, key: &str, observation_id: &str) {
+        let Some(entry) = self.entries.get_mut(key) else {
+            return;
+        };
+        let Some(i) = entry
+            .observation_ids
+            .iter()
+            .position(|id| id == observation_id)
+        else {
+            return;
+        };
+        entry.observation_ids.remove(i);
+        if i < entry.turns.len() {
+            entry.turns.remove(i);
+        }
+        if entry.turns.is_empty() {
+            self.entries.remove(key);
+        }
+    }
+
     /// Returns turns without draining, so a failed extraction can be retried.
     #[must_use]
     pub fn borrow(&self, key: &str) -> Vec<Turn> {
