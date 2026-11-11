@@ -107,7 +107,7 @@ mod tests {
     use super::super::fixtures::*;
     use super::super::*;
     use crate::search::local::LocalSearchBackend;
-    use crate::source_turn::{SourceTurn, SourceTurns, linked_turn_ids};
+    use crate::source_turn::{SourceTurn, SourceTurns};
 
     fn turn(id: &str, session: &str, pos: u32, day: &str, text: &str) -> SourceTurn {
         SourceTurn {
