@@ -108,9 +108,9 @@
     {
       "name": "an-invalid-boolean-string",
       "patch": {
-        "graph_enabled": "maybe"
+        "backup_pg_dump": "maybe"
       },
-      "message": "graph_enabled: not a boolean: \"maybe\"",
+      "message": "backup_pg_dump: not a boolean: \"maybe\"",
       "storeUntouched": true,
       "audited": false
     },

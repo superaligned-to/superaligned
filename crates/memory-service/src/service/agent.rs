@@ -76,20 +76,11 @@ fn range_of(key: &str) -> (f64, f64) {
 }
 
 fn global_settings(eff: &Eff) -> ResolvedSettings {
-    let graph = eff.flag("graph_enabled");
     ResolvedSettings {
         budget_tokens: eff.num("recall_token_budget"),
         limit: eff.num("recall_max_results"),
-        max_hops: if graph {
-            eff.num("graph_max_hops")
-        } else {
-            0.0
-        },
-        beam_width: if graph {
-            eff.num("graph_beam_width")
-        } else {
-            0.0
-        },
+        max_hops: eff.num("graph_max_hops"),
+        beam_width: eff.num("graph_beam_width"),
         min_score: eff.num("graph_min_score"),
         hop_decay: eff.num("graph_hop_decay"),
         mmr_lambda: eff.num("mmr_lambda"),
@@ -175,7 +166,6 @@ mod tests {
         let mut entries = vec![
             ("recall_token_budget".to_owned(), JsonValue::Number(1000.0)),
             ("recall_max_results".to_owned(), JsonValue::Number(10.0)),
-            ("graph_enabled".to_owned(), JsonValue::Bool(true)),
             ("graph_max_hops".to_owned(), JsonValue::Number(2.0)),
             ("graph_beam_width".to_owned(), JsonValue::Number(8.0)),
             ("graph_min_score".to_owned(), JsonValue::Number(0.1)),
@@ -216,13 +206,6 @@ mod tests {
         assert_eq!((got.limit, got.max_hops), (200.0, 3.0));
         let other = resolve_agent_settings(&e, "tok-b", &RecallOverrides::default());
         assert_eq!(other.limit, 10.0);
-    }
-
-    #[test]
-    fn a_disabled_graph_zeroes_the_walk() {
-        let e = eff(&[("graph_enabled", JsonValue::Bool(false))]);
-        let r = resolve_agent_settings(&e, "tok-a", &RecallOverrides::default());
-        assert_eq!((r.max_hops, r.beam_width), (0.0, 0.0));
     }
 
     #[test]

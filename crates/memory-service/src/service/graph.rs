@@ -28,9 +28,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         context: &AccessContext<'_>,
         as_of: Option<&str>,
     ) -> Result<JsonValue, Fault> {
-        if !self.graph {
-            return Err(Fault::bad_request("the graph is not wired"));
-        }
         let read = context.read_namespaces;
         let namespace = context.write_namespace;
 
@@ -42,13 +39,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         };
         let proj = self
             .projections
-            .get(&*self.storage, &self.data_dir, read, true)
+            .get(&*self.storage, &self.data_dir, read)
             .await?;
         let past;
         let view = match as_of_ms {
-            None => proj
-                .graph()
-                .ok_or_else(|| Fault::internal("the projection has no graph"))?,
+            None => proj.graph(),
             Some(ms) => {
                 past = facts_view(&facts_as_of(&proj.facts, read, ms), Some(&proj.aliases));
                 &past

@@ -412,7 +412,6 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     deps.embeddings = embeddings.clone();
     deps.never_store = never_store;
     deps.settings = Some(store);
-    deps.graph = cfg.graph_enabled;
     deps.clock = clock.clone();
     deps.decision = Some(decision);
     deps.rerank = RerankCfg::from_env(&env).map_err(fail)?;

@@ -124,7 +124,6 @@ pub struct ServiceDeps<S: StorageLike + 'static> {
     pub storage: Arc<S>,
     pub client: Arc<LlmClient>,
     pub embeddings: Option<Arc<dyn Embeddings>>,
-    pub graph: bool,
     pub never_store: Vec<NeverStoreRule>,
     pub journal: Option<JournalSink>,
     pub settings: Option<SettingsStore>,
@@ -142,7 +141,6 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
             storage,
             client,
             embeddings: None,
-            graph: true,
             never_store: Vec::new(),
             journal: None,
             settings: None,
@@ -160,7 +158,6 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) storage: Arc<S>,
     pub(crate) client: Arc<LlmClient>,
     pub(crate) embeddings: Option<Arc<dyn Embeddings>>,
-    pub(crate) graph: bool,
     pub(crate) sink: JournalSink,
     pub(crate) settings: Arc<SharedSettings>,
     pub(crate) policy: PolicyReader,
@@ -239,7 +236,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             storage: deps.storage,
             client: deps.client,
             embeddings: deps.embeddings,
-            graph: deps.graph,
             sink,
             settings: Arc::new(SharedSettings::new(store)),
             policy: PolicyReader::new(deps.never_store),
@@ -289,7 +285,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             self.storage.clone(),
             self.data_dir.clone(),
             namespace.to_owned(),
-            self.graph,
         );
     }
 }

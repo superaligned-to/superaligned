@@ -332,12 +332,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let at = (self.clock.mono_ms)();
         let proj = self
             .projections
-            .get(
-                &*self.storage,
-                &self.data_dir,
-                context.read_namespaces,
-                self.graph,
-            )
+            .get(&*self.storage, &self.data_dir, context.read_namespaces)
             .await?;
         let late = semantic_deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
         let lexical = proj.bm25.search(&prompt, width);
@@ -371,7 +366,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 search: &mut search,
                 mmr_lambda: settings.mmr_lambda,
                 now_ms,
-                graph: proj.graph(),
+                graph: Some(proj.graph()),
                 graph_options: Some(graph_options_of(&settings, req.overrides.max_nodes)),
                 profile: None,
                 aliases: Some(&proj.aliases),
@@ -409,7 +404,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     search: &mut search,
                     mmr_lambda: settings.mmr_lambda,
                     now_ms,
-                    graph: proj.graph(),
+                    graph: Some(proj.graph()),
                     graph_options: Some(graph_options_of(&settings, req.overrides.max_nodes)),
                     profile: None,
                     aliases: Some(&proj.aliases),

@@ -12,6 +12,8 @@ The OSS repository is currently private.
 
 - `memory-ui` listens on port 8790 by default. 8788 is the daemon's ACLP
   endpoint (`listen_port` + 1), so the old default could not run next to it.
+- `graph_enabled` is removed: the graph is always on. Configs and stored
+  settings that still carry it load, and the key is dropped on the next write.
 - Settings and harness config are TOML. The runtime settings live in
   `<data_dir>/state/settings.toml` (same keys and values as the old
   `settings.json`, tables for nested values) and `memory install` writes

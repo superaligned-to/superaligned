@@ -185,8 +185,8 @@ async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, dir: 
     let set: Vec<String> = NAMESPACES.iter().map(|ns| (*ns).to_owned()).collect();
     let fresh = Projections::default();
     let (got, want) = (
-        held.get(storage, dir, &set, true).await,
-        fresh.get(storage, dir, &set, true).await,
+        held.get(storage, dir, &set).await,
+        fresh.get(storage, dir, &set).await,
     );
     let (got, want) = (
         got.unwrap_or_else(|e| panic!("{step}: {e}")),
