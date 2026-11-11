@@ -201,16 +201,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             let rows: Vec<NewItem> = prepared.iter().map(|(_, p)| p.item.clone()).collect();
             let out = self.enqueue_items(&rows).await?;
             let mut wake = false;
+            let mut effects = Vec::new();
             for ((index, p), outcome) in prepared.into_iter().zip(out) {
                 match outcome {
                     Enqueued::Accepted(id) => {
                         wake |= p.wake;
-                        if let Some(observed) = &p.observed {
-                            self.log_entry(observed_entry(observed)).await;
-                        }
-                        if let Some(turn) = p.turn {
-                            self.record_turn(turn, &policy.never_store).await;
-                        }
+                        effects.push((p.observed, p.turn));
                         results[index] = Some(IngestResult {
                             index,
                             id: Some(id),
@@ -226,6 +222,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             reason: None,
                         });
                     }
+                }
+            }
+            for (observed, turn) in effects {
+                if let Some(observed) = &observed {
+                    self.log_entry(observed_entry(observed)).await;
+                }
+                if let Some(turn) = turn {
+                    self.record_turn(turn, &policy.never_store).await;
                 }
             }
             if wake {
