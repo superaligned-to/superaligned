@@ -70,6 +70,10 @@ impl PostgresStateStore {
         Self { backend }
     }
 
+    pub(super) fn backend(&self) -> &Arc<Backend> {
+        &self.backend
+    }
+
     /// The installation identity a revision is prefixed with.
     #[must_use]
     pub fn identity(&self) -> &str {

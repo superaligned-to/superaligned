@@ -21,7 +21,7 @@ pub const DEFAULT_SCHEMA: &str = "memory";
 
 /// The versions this engine recognizes, and the one a fresh database gets.
 pub const OLDEST_RECOGNIZED_VERSION: i32 = 1;
-pub const CURRENT_VERSION: i32 = 5;
+pub const CURRENT_VERSION: i32 = 6;
 
 /// `PostgreSQL storage metadata is missing` — `revision()` with no row.
 pub const METADATA_MISSING: &str = "PostgreSQL storage metadata is missing";
@@ -125,6 +125,16 @@ pub const VERSION_5_STATEMENTS: [&str; 2] = [
     "update schema_version set version = 5 where singleton",
 ];
 
+/// The version-6 steps: the ingest queue, one row per item waiting for a
+/// worker, claimed under a lease, done or failed.
+pub const VERSION_6_STATEMENTS: [&str; 5] = [
+    "create table ingest_queue (id bigint generated always as identity primary key, namespace text not null, source text not null, kind text not null, external_id text, at text not null, session text, actor text, payload text not null, status text not null default 'queued', attempts bigint not null default 0, claimed_by text, lease_until_ms bigint, not_before_ms bigint not null default 0, last_error text, created_ms bigint not null, updated_ms bigint not null)",
+    "create unique index ingest_queue_external on ingest_queue(namespace, source, external_id) where external_id is not null",
+    "create index ingest_queue_claim on ingest_queue(status, namespace, id)",
+    "create index ingest_queue_session on ingest_queue(namespace, session, status)",
+    "update schema_version set version = 6 where singleton",
+];
+
 /// The migration ladder, run inside the caller's transaction: the advisory
 /// lock, `create schema if not exists`, the idempotent steps, and the
 /// installation identity (an existing one is kept, a fresh database gets a new
@@ -200,6 +210,14 @@ pub async fn migrate(client: &Client, schema: &str) -> Result<String, StoreError
     }
     if existing.is_none() || version < 5 {
         for statement in VERSION_5_STATEMENTS {
+            client
+                .execute(statement, &[])
+                .await
+                .map_err(|error| StoreError::message(error.to_string()))?;
+        }
+    }
+    if existing.is_none() || version < 6 {
+        for statement in VERSION_6_STATEMENTS {
             client
                 .execute(statement, &[])
                 .await
@@ -330,9 +348,10 @@ mod tests {
         assert!(version_is_recognized(3));
         assert!(version_is_recognized(4));
         assert!(version_is_recognized(5));
+        assert!(version_is_recognized(6));
         assert!(!version_is_recognized(0));
-        assert!(!version_is_recognized(6));
-        assert_eq!(CURRENT_VERSION, 5);
+        assert!(!version_is_recognized(7));
+        assert_eq!(CURRENT_VERSION, 6);
         assert_eq!(
             unsupported_version_message(999),
             "Unsupported PostgreSQL storage schema version: 999"
@@ -346,6 +365,7 @@ mod tests {
         assert_eq!(VERSION_3_STATEMENTS.len(), 3);
         assert_eq!(VERSION_4_STATEMENTS.len(), 4);
         assert_eq!(VERSION_5_STATEMENTS.len(), 2);
+        assert_eq!(VERSION_6_STATEMENTS.len(), 5);
         assert!(!CREATE_SCHEMA_VERSION_TABLE.contains("projection_revision"));
     }
 }

@@ -34,6 +34,9 @@ mod graph;
 mod listing;
 mod locking;
 mod memory_stats;
+mod queue;
+#[cfg(test)]
+mod queue_tests;
 mod state;
 pub use encoding::{decode_uri_component, encode_uri_component};
 pub use state::PostgresStateStore;

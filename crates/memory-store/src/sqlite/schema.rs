@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
 
 use crate::port::StoreError;
 
-pub(crate) const VERSION: i64 = 3;
+pub(crate) const VERSION: i64 = 4;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -58,6 +58,7 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<String, StoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch(DDL)?;
     tx.execute_batch(super::graph::DDL)?;
+    tx.execute_batch(super::queue::DDL)?;
     let existing: Option<(i64, String)> = tx
         .query_row(
             "select version, identity from schema_version where singleton = 1",

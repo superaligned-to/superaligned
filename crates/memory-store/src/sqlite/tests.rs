@@ -40,7 +40,7 @@ async fn a_reopened_file_keeps_its_identity_and_refuses_a_newer_schema() {
     }
     let conn =
         Connection::open(dir.path().join(DEFAULT_FILE)).unwrap_or_else(|err| panic!("{err}"));
-    conn.execute("update schema_version set version = 4", [])
+    conn.execute("update schema_version set version = 5", [])
         .unwrap_or_else(|err| panic!("{err}"));
     drop(conn);
     let err = open_sqlite(&dir.path().join(DEFAULT_FILE))
@@ -48,7 +48,7 @@ async fn a_reopened_file_keeps_its_identity_and_refuses_a_newer_schema() {
         .unwrap_or_else(|| panic!("a newer schema must be refused"));
     assert_eq!(
         err.to_string(),
-        "Unsupported SQLite storage schema version: 4"
+        "Unsupported SQLite storage schema version: 5"
     );
 }
 

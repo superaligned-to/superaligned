@@ -31,6 +31,10 @@ impl SqliteStateStore {
         Self { db }
     }
 
+    pub(super) fn db(&self) -> &Arc<Db> {
+        &self.db
+    }
+
     #[must_use]
     pub fn identity(&self) -> &str {
         &self.db.identity

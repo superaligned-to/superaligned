@@ -16,6 +16,9 @@ mod chunk;
 #[cfg(test)]
 mod chunk_tests;
 mod graph;
+mod queue;
+#[cfg(test)]
+mod queue_tests;
 mod schema;
 mod state;
 mod storage;

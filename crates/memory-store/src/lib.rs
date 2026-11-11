@@ -11,6 +11,9 @@ pub mod cache;
 pub(crate) mod changes;
 pub mod chunking;
 pub mod idempotency;
+pub mod ingest_queue;
+#[cfg(test)]
+mod ingest_queue_tests;
 pub mod ledger;
 pub mod locator;
 mod lock;
@@ -18,6 +21,7 @@ pub mod pending;
 pub mod port;
 pub mod postgres;
 pub mod postgres_vectors;
+pub mod queue_any;
 pub mod registry;
 pub mod renames;
 pub mod schema;

@@ -345,7 +345,13 @@ async fn no_secret_reaches_a_backup_or_the_queue_archive() {
     let _bound = db.bind(&data);
     let sink = FsSink::new(&backups);
     sweep_logs(&data, &["team".to_owned()], 14, 90, T0, None, Some(&sink)).await;
-    assert!(!sink.list("ingest-log/").await.unwrap_or_default().is_empty());
+    assert!(
+        !sink
+            .list("ingest-log/")
+            .await
+            .unwrap_or_default()
+            .is_empty()
+    );
 
     let c = config(home.path(), "memory.toml", &data, "sqlite", &backups);
     let (code, out, err) = cli(home.path(), &["backup", "now", "--config", &c]).await;
