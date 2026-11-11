@@ -81,7 +81,7 @@ function Summary({ data }: { data: Activity }): ReactElement {
 export function ActivityPage({ namespace }: ActivityPageProps): ReactElement {
   const request = useRequest();
 
-  const [days, setDays] = useState<ActivityWindow>("7");
+  const [days, setDays] = useState<ActivityWindow>("1");
 
   const activity = useQuery(activityOptions(request, namespace, days));
 

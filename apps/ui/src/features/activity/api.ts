@@ -61,16 +61,25 @@ export type ActivityWindow = (typeof WINDOWS)[number]["value"];
 
 const DAY_MS = 86_400_000;
 
+const SINCE_STEP_MS = 300_000;
+
 export const activityOptions = (request: Request, namespace: string | undefined, days: ActivityWindow) =>
   readOptions(["activity", namespace, days], () =>
     request(
       Activity,
       path("/v1/activity", {
         namespace,
-        since: new Date(Date.now() - Number(days) * DAY_MS).toISOString(),
+        since: new Date(Math.floor((Date.now() - Number(days) * DAY_MS) / SINCE_STEP_MS) * SINCE_STEP_MS).toISOString(),
         limit: 20,
       }),
     ),
+  );
+
+export const recentRecallsOptions = (request: Request, namespace: string) =>
+  readOptions(["recalls-recent", namespace], () =>
+    request(RecallSlice, path("/v1/recalls", { namespace, limit: 25, view: "summary" }), {
+      headers: { "x-memory-stale-ok": "5" },
+    }),
   );
 
 export const recallOptions = (request: Request, namespace: string) =>

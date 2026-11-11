@@ -54,5 +54,5 @@ test("choosing a wider window reads activity again from further back", async () 
 
   const days = (since(reads[0]) - since(reads[1])) / 86_400_000;
 
-  expect(Math.round(days)).toBe(23);
+  expect(Math.round(days)).toBe(29);
 });
