@@ -1,5 +1,6 @@
 use std::any::Any;
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 
 use memory_core::access::AccessContext;
@@ -75,6 +76,8 @@ fn observation_id_of(namespace: &str, req: &ObserveRequest, now: &str) -> String
         .unwrap_or(hex)
 }
 
+type Stamp<'a> = dyn Fn(&str, Option<&str>, Option<i64>) -> BufferInput + Sync + 'a;
+
 struct Pending {
     detected: memory_core::correction::DetectedCorrection,
     emitted: Option<ExtractedCorrection>,
@@ -105,13 +108,114 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ));
         }
         self.refresh().await?;
-        let key = format!("{}\u{0}{}", context.write_namespace, req.session_key);
+        let namespace = context.write_namespace.to_owned();
+        let key = format!("{namespace}\u{0}{}", req.session_key);
         self.remember_writer(&key, context, req);
         let policy = self.ingest_policy().await?;
+        let at = self.now();
+        let observation_id = observation_id_of(&namespace, req, &at);
+        let has_text = !js_trim(&req.content).is_empty();
+        let dup = has_text && {
+            if let Err(e) = self.sources.load(&self.data_dir, &namespace).await {
+                eprintln!("memory: source turns not loaded namespace={namespace} reason={e}");
+            }
+            self.sources
+                .has(&namespace, &sources::turn_id(&observation_id))
+        };
+        if dup && !req.flush {
+            return Ok(0);
+        }
+        let stamp = |verdict: &str, content: Option<&str>, buffered: Option<i64>| BufferInput {
+            at: Some(at.clone()),
+            namespace: namespace.clone(),
+            session_key: req.session_key.clone(),
+            observation_id: observation_id.clone(),
+            verdict: verdict.to_owned(),
+            content: content.map(str::to_owned),
+            buffered,
+            never_store: policy.never_store.clone(),
+        };
+
+        if !dup {
+            self.journal(observed_entry(&ObservedInput {
+                at: Some(at.clone()),
+                namespace: namespace.clone(),
+                session_key: req.session_key.clone(),
+                observation_id: observation_id.clone(),
+                role: Some(req.role.as_str().to_owned()),
+                content: Some(req.content.clone()),
+                never_store: policy.never_store.clone(),
+                token_id: Some(context.token_id.to_owned()),
+            }))
+            .await;
+            self.record_turn(
+                SourceTurn {
+                    id: sources::turn_id(&observation_id),
+                    namespace: namespace.clone(),
+                    session_key: req.session_key.clone(),
+                    pos: 0,
+                    role: req.role.as_str().to_owned(),
+                    at: req.observed_at.clone().unwrap_or_else(|| self.now()),
+                    text: req.content.clone(),
+                },
+                &policy.never_store,
+            )
+            .await;
+        }
+
+        let wanted = dup
+            || self
+                .pending(
+                    &key,
+                    &policy,
+                    self.buffer_turn(context, req, &key, &policy, &observation_id, &stamp),
+                )
+                .await?;
+        if !wanted {
+            return Ok(0);
+        }
+
+        let _gate = self.buffer.gate(&key).await;
+        let Some((turns, observation_ids)) = self
+            .pending(&key, &policy, self.begin_batch(req, &key, &stamp))
+            .await?
+        else {
+            return Ok(0);
+        };
+        let n = turns.len();
+        let done = Box::pin(self.extract_batch(
+            context,
+            req,
+            observation_id.clone(),
+            at.clone(),
+            turns,
+            observation_ids,
+        ))
+        .await;
+        let failed = done.is_err();
+        self.pending(&key, &policy, async {
+            let mut buf = self.buffer.lock();
+            if failed {
+                buf.discard(&key, &observation_id);
+            } else {
+                buf.consume(&key, n);
+            }
+            Ok::<(), Fault>(())
+        })
+        .await?;
+        done
+    }
+
+    async fn pending<T: Send>(
+        &self,
+        key: &str,
+        policy: &IngestPolicy,
+        work: impl Future<Output = Result<T, Fault>> + Send,
+    ) -> Result<T, Fault> {
         let rules = policy.never_store.clone();
-        let outcome = with_pending_turns(
+        let outcome = Box::pin(with_pending_turns(
             &self.data_dir,
-            &key,
+            key,
             self.buffer.as_ref(),
             move |entry: &mut PendingEntry| {
                 entry
@@ -119,19 +223,94 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     .retain(|t| screen_content(&t.content, &rules).store);
                 !entry.turns.is_empty()
             },
-            // Keep extraction's large state machine out of shared HTTP/MCP dispatch futures.
-            Box::pin(self.observe_inner(context, req)),
+            work,
             |item: Box<dyn Any + Send>| async move {
                 if let Ok(entry) = item.downcast::<JournalEntry>() {
                     self.send_journal(*entry).await;
                 }
             },
-        )
+        ))
         .await;
         outcome.map_err(|err| match err.downcast::<Fault>() {
             Ok(fault) => *fault,
             Err(other) => describe(other),
         })
+    }
+
+    async fn buffer_turn(
+        &self,
+        context: &AccessContext<'_>,
+        req: &ObserveRequest,
+        key: &str,
+        policy: &IngestPolicy,
+        observation_id: &str,
+        stamp: &Stamp<'_>,
+    ) -> Result<bool, Fault> {
+        let has_text = !js_trim(&req.content).is_empty();
+        if has_text {
+            let added = self
+                .buffer
+                .lock()
+                .add(
+                    key,
+                    Turn {
+                        role: req.role,
+                        content: req.content.clone(),
+                        at: req.observed_at.clone().unwrap_or_else(|| self.now()),
+                        token_id: Some(context.token_id.to_owned()),
+                    },
+                    &policy.buffer,
+                    Some(observation_id),
+                )
+                .map_err(|e| Fault::internal(e.message().to_owned()))?;
+            if added.decision != TriggerDecision::ExtractNow && !req.flush {
+                let verdict = if added.reason == AddReason::BelowMinChars {
+                    "below_min_chars"
+                } else {
+                    "held"
+                };
+                self.journal(buffer_entry(&stamp(
+                    verdict,
+                    Some(&req.content),
+                    Some(added.buffered as i64),
+                )))
+                .await;
+                return Ok(false);
+            }
+        } else if !has_text && !req.flush {
+            self.journal(buffer_entry(&stamp("empty", None, None)))
+                .await;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    async fn begin_batch(
+        &self,
+        req: &ObserveRequest,
+        key: &str,
+        stamp: &Stamp<'_>,
+    ) -> Result<Option<(Vec<Turn>, Vec<String>)>, Fault> {
+        let size = self.buffer.lock().size(key);
+        if size == 0 {
+            self.journal(buffer_entry(&stamp("empty", None, None)))
+                .await;
+            return Ok(None);
+        }
+        if !self.buffer.lock().should_queue(key, req.flush) {
+            self.journal(buffer_entry(&stamp(
+                "deduped",
+                Some(&req.content),
+                Some(size as i64),
+            )))
+            .await;
+            return Ok(None);
+        }
+        let observation_ids = self.buffer.lock().observation_ids(key).to_vec();
+        self.journal(buffer_entry(&stamp("queued", None, Some(size as i64))))
+            .await;
+        let turns = self.buffer.lock().borrow(key);
+        Ok(Some((turns, observation_ids)))
     }
 
     pub(crate) async fn journal(&self, entry: JournalEntry) {
@@ -164,10 +343,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok((table, entries, files))
     }
 
-    async fn observe_inner(
+    async fn extract_batch(
         &self,
         context: &AccessContext<'_>,
         req: &ObserveRequest,
+        observation_id: String,
+        at: String,
+        turns: Vec<Turn>,
+        observation_ids: Vec<String>,
     ) -> Result<usize, Fault> {
         let now = || self.now();
         let namespace = context.write_namespace.to_owned();
@@ -179,118 +362,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             judge_fragment: vocabulary.instructions.judge.clone(),
             ..self.ingest_policy().await?
         };
-        let key = format!("{namespace}\u{0}{}", req.session_key);
-        let explicit = req.flush;
-        let at = self.now();
-        let observation_id = observation_id_of(&namespace, req, &at);
-        let has_text = !js_trim(&req.content).is_empty();
-        let dup = has_text && {
-            if let Err(e) = self.sources.load(&self.data_dir, &namespace).await {
-                eprintln!("memory: source turns not loaded namespace={namespace} reason={e}");
-            }
-            self.sources
-                .has(&namespace, &sources::turn_id(&observation_id))
-        };
-        if dup && !explicit {
-            return Ok(0);
-        }
-
-        if !dup {
-            self.journal(observed_entry(&ObservedInput {
-                at: Some(at.clone()),
-                namespace: namespace.clone(),
-                session_key: req.session_key.clone(),
-                observation_id: observation_id.clone(),
-                role: Some(req.role.as_str().to_owned()),
-                content: Some(req.content.clone()),
-                never_store: policy.never_store.clone(),
-                token_id: Some(context.token_id.to_owned()),
-            }))
-            .await;
-            self.record_turn(
-                SourceTurn {
-                    id: sources::turn_id(&observation_id),
-                    namespace: namespace.clone(),
-                    session_key: req.session_key.clone(),
-                    pos: 0,
-                    role: req.role.as_str().to_owned(),
-                    at: req.observed_at.clone().unwrap_or_else(|| self.now()),
-                    text: req.content.clone(),
-                },
-                &policy.never_store,
-            )
-            .await;
-        }
-
-        let stamp = |verdict: &str, content: Option<&str>, buffered: Option<i64>| BufferInput {
-            at: Some(at.clone()),
-            namespace: namespace.clone(),
-            session_key: req.session_key.clone(),
-            observation_id: observation_id.clone(),
-            verdict: verdict.to_owned(),
-            content: content.map(str::to_owned),
-            buffered,
-            never_store: policy.never_store.clone(),
-        };
-
-        if !dup && has_text {
-            let added = self
-                .buffer
-                .lock()
-                .add(
-                    &key,
-                    Turn {
-                        role: req.role,
-                        content: req.content.clone(),
-                        at: req.observed_at.clone().unwrap_or_else(|| self.now()),
-                        token_id: Some(context.token_id.to_owned()),
-                    },
-                    &policy.buffer,
-                    Some(&observation_id),
-                )
-                .map_err(|e| Fault::internal(e.message().to_owned()))?;
-            if added.decision != TriggerDecision::ExtractNow && !explicit {
-                let verdict = if added.reason == AddReason::BelowMinChars {
-                    "below_min_chars"
-                } else {
-                    "held"
-                };
-                self.journal(buffer_entry(&stamp(
-                    verdict,
-                    Some(&req.content),
-                    Some(added.buffered as i64),
-                )))
-                .await;
-                return Ok(0);
-            }
-        } else if !has_text && !explicit {
-            self.journal(buffer_entry(&stamp("empty", None, None)))
-                .await;
-            return Ok(0);
-        }
-
-        let size = self.buffer.lock().size(&key);
-        if size == 0 {
-            self.journal(buffer_entry(&stamp("empty", None, None)))
-                .await;
-            return Ok(0);
-        }
-        if !self.buffer.lock().should_queue(&key, explicit) {
-            self.journal(buffer_entry(&stamp(
-                "deduped",
-                Some(&req.content),
-                Some(size as i64),
-            )))
-            .await;
-            return Ok(0);
-        }
-
         let batch_id = uuid::Uuid::new_v4().to_string();
-        let observation_ids = self.buffer.lock().observation_ids(&key).to_vec();
-        self.journal(buffer_entry(&stamp("queued", None, Some(size as i64))))
-            .await;
-
-        let turns = self.buffer.lock().borrow(&key);
         let batch = ExtractionInput {
             at: Some(at.clone()),
             namespace: namespace.clone(),
@@ -468,7 +540,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         if applied || !outcome.written.is_empty() {
             self.reindex(&namespace).await;
         }
-        self.buffer.lock().take(&key);
         Ok(outcome.written.len())
     }
 

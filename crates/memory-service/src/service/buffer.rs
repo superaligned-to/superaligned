@@ -1,4 +1,5 @@
-use std::sync::{Mutex, MutexGuard};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use memory_core::js_json::JsonValue;
 use memory_store::pending::PendingBuffer;
@@ -64,13 +65,24 @@ impl PendingEntry {
 
 pub struct SharedBuffer {
     inner: Mutex<TurnBuffer>,
+    gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl SharedBuffer {
     pub fn new(now: impl Fn() -> f64 + Send + Sync + 'static) -> Self {
         Self {
             inner: Mutex::new(TurnBuffer::new(now)),
+            gates: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub async fn gate(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let gate = {
+            let mut gates = self.gates.lock().unwrap_or_else(|e| e.into_inner());
+            gates.retain(|_, g| Arc::strong_count(g) > 1);
+            Arc::clone(gates.entry(key.to_owned()).or_default())
+        };
+        gate.lock_owned().await
     }
 
     pub fn lock(&self) -> MutexGuard<'_, TurnBuffer> {
