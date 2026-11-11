@@ -53,7 +53,7 @@ async fn fixture(data: &Path) {
     let queue: String = (0..50)
         .map(|i| format!("{{\"observationId\":\"o{i}\",\"text\":\"line {i}\"}}\n"))
         .collect();
-    put(data, "team/ingest-queue.jsonl", &queue);
+    put(data, "team/ingest-log.jsonl", &queue);
     put(
         data,
         "team/aliases.jsonl",

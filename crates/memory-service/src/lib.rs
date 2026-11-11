@@ -7,7 +7,7 @@
 
 /// `Date.prototype.toISOString`; the formatter the rest of the port uses.
 pub use memory_core::iso_instant;
-/// `Date.parse` for the bounded timestamps queues and ledgers write and read.
+/// `Date.parse` for the bounded timestamps logs and ledgers write and read.
 pub use memory_core::temporal::parse_instant;
 
 pub mod activity;
@@ -32,7 +32,7 @@ pub mod fault;
 pub mod import;
 pub mod import_admin;
 pub mod import_sources;
-pub mod ingest_queue;
+pub mod ingest_log;
 pub mod judge;
 pub mod llm;
 pub mod log_scrub;

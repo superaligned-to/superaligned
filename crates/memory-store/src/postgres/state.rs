@@ -58,7 +58,7 @@ impl Backend {
     }
 }
 
-/// The `StateStore` half. `read_tail` scans the stream backwards so a queue
+/// The `StateStore` half. `read_tail` scans the stream backwards so a log
 /// reader fetches only the rows its window needs; Node reads whole.
 #[derive(Clone)]
 pub struct PostgresStateStore {
@@ -164,7 +164,7 @@ impl StateStore for PostgresStateStore {
         Ok(rows
             .iter()
             .map(|row| row.get::<_, String>(0))
-            .filter(|k| k != crate::renames::MARKER)
+            .filter(|k| !crate::renames::is_marker(k))
             .collect())
     }
 

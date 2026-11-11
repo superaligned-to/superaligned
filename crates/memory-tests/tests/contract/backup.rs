@@ -19,7 +19,7 @@ use memory_cli::tree;
 use memory_core::js_json::JsonValue;
 use memory_service::config::{Config, parse_config};
 use memory_service::env_compat::Env;
-use memory_service::ingest_queue::sweep_queues;
+use memory_service::ingest_log::sweep_logs;
 use memory_service::settings::SECRET_KEYS;
 use memory_store::backup::{BackupSink as _, FsSink, SharedSink};
 use memory_store::sqlite::DEFAULT_FILE;
@@ -82,7 +82,7 @@ async fn fixture(data: &Path, secrets: bool) {
     let queue: String = (0..20)
         .map(|i| format!("{{\"observationId\":\"o{i}\",\"text\":\"line {i}\"}}\n"))
         .collect();
-    put(data, "team/ingest-queue.jsonl", &queue);
+    put(data, "team/ingest-log.jsonl", &queue);
     put(
         data,
         "team/aliases.jsonl",
@@ -331,7 +331,7 @@ async fn no_secret_reaches_a_backup_or_the_queue_archive() {
     let swept: String = (0..3)
         .map(|i| format!("{{\"at\":\"{old}\",\"stage\":\"observed\",\"observationId\":\"s{i}\",\"text\":\"old {i}\"}}\n"))
         .collect();
-    put(&data, "team/ingest-queue.jsonl", &swept);
+    put(&data, "team/ingest-log.jsonl", &swept);
     into_sqlite(
         &data,
         &[(
@@ -344,8 +344,8 @@ async fn no_secret_reaches_a_backup_or_the_queue_archive() {
         .unwrap_or_else(|e| panic!("{e}"));
     let _bound = db.bind(&data);
     let sink = FsSink::new(&backups);
-    sweep_queues(&data, &["team".to_owned()], 14, 90, T0, None, Some(&sink)).await;
-    assert!(!sink.list("queue/").await.unwrap_or_default().is_empty());
+    sweep_logs(&data, &["team".to_owned()], 14, 90, T0, None, Some(&sink)).await;
+    assert!(!sink.list("ingest-log/").await.unwrap_or_default().is_empty());
 
     let c = config(home.path(), "memory.toml", &data, "sqlite", &backups);
     let (code, out, err) = cli(home.path(), &["backup", "now", "--config", &c]).await;
@@ -388,7 +388,7 @@ async fn only_allow_listed_files_are_bundled() {
         "stats/team/ingest-hours/1.json",
         "team/recall-log.jsonl",
         "team/recall-log-dropped.json",
-        "team/ingest-queue-dropped.json",
+        "team/ingest-log-dropped.json",
         "team/documents.json",
     ];
     let denied = [
@@ -443,7 +443,7 @@ async fn only_allow_listed_files_are_bundled() {
     let mut want: BTreeSet<&str> = allowed.iter().copied().collect();
     want.extend([
         "state/settings.toml",
-        "team/ingest-queue.jsonl",
+        "team/ingest-log.jsonl",
         "team/aliases.jsonl",
         "team/vectors.jsonl",
     ]);

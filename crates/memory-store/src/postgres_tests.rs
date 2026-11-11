@@ -247,7 +247,8 @@ async fn earlier_state_names_are_renamed_once_and_a_clash_is_left_alone() {
         ("team/ingest-journal.jsonl", "{\"a\":1}\n"),
         ("team/ingest-journal.jsonl", "{\"a\":2}\n"),
         ("ops/ingest-journal.jsonl", "old\n"),
-        ("ops/ingest-queue.jsonl", "new\n"),
+        ("ops/ingest-log.jsonl", "new\n"),
+        ("kit/ingest-queue.jsonl", "{\"q\":1}\n"),
     ] {
         state
             .append(k, body)
@@ -280,10 +281,15 @@ async fn earlier_state_names_are_renamed_once_and_a_clash_is_left_alone() {
         async move { state.read(k).await.ok().flatten() }
     };
     assert_eq!(
-        read("team/ingest-queue.jsonl").await.as_deref(),
+        read("team/ingest-log.jsonl").await.as_deref(),
         Some("{\"a\":1}\n{\"a\":2}\n")
     );
     assert_eq!(read("team/ingest-journal.jsonl").await, None);
+    assert_eq!(
+        read("kit/ingest-log.jsonl").await.as_deref(),
+        Some("{\"q\":1}\n")
+    );
+    assert_eq!(read("kit/ingest-queue.jsonl").await, None);
     assert_eq!(
         read("team/recall-log-dropped.json").await.as_deref(),
         Some("{\"dropped\":1}\n")
@@ -292,18 +298,15 @@ async fn earlier_state_names_are_renamed_once_and_a_clash_is_left_alone() {
         read("ops/ingest-journal.jsonl").await.as_deref(),
         Some("old\n")
     );
-    assert_eq!(
-        read("ops/ingest-queue.jsonl").await.as_deref(),
-        Some("new\n")
-    );
+    assert_eq!(read("ops/ingest-log.jsonl").await.as_deref(), Some("new\n"));
     assert!(read(crate::renames::MARKER).await.is_some());
     let listed = state.list("").await.unwrap_or_else(|e| panic!("{e}"));
-    assert!(!listed.iter().any(|k| k == crate::renames::MARKER));
+    assert!(!listed.iter().any(|k| crate::renames::is_marker(k)));
 
     let again = pg_test_store(&url, &schema).await.state();
     assert_eq!(
         again
-            .read("team/ingest-queue.jsonl")
+            .read("team/ingest-log.jsonl")
             .await
             .ok()
             .flatten()

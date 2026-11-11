@@ -9,10 +9,10 @@ import { Button } from "../../controls/button.tsx";
 import { Select } from "../../controls/select.tsx";
 import { formatAge } from "../../format/age.ts";
 import { formatCount } from "../../format/count.ts";
-import type { QueueEntry, Stage } from "./api.ts";
+import type { LogEntry, Stage } from "./api.ts";
 import { ingestionQueries, STAGES, VERDICTS } from "./api.ts";
 
-const toneOf = (entry: QueueEntry): BadgeTone => {
+const toneOf = (entry: LogEntry): BadgeTone => {
   if (entry.error) {
     return "danger";
   }
@@ -24,7 +24,7 @@ const toneOf = (entry: QueueEntry): BadgeTone => {
   return entry.verdict ? "warn" : "neutral";
 };
 
-const summary = (entry: QueueEntry): string => {
+const summary = (entry: LogEntry): string => {
   if (entry.error) {
     return entry.error;
   }
@@ -38,36 +38,36 @@ const summary = (entry: QueueEntry): string => {
   return entry.facts !== undefined ? `${entry.facts} facts extracted` : entry.role ? `${entry.role} turn` : "";
 };
 
-export function IngestQueue({ namespace }: { namespace: string | undefined }): ReactElement {
+export function IngestLog({ namespace }: { namespace: string | undefined }): ReactElement {
   const request = useRequest();
 
   const [stage, setStage] = useState<Stage>("all");
 
   const [verdict, setVerdict] = useState<string>("all");
 
-  const queue = useInfiniteQuery(ingestionQueries(request, namespace).queue(stage, verdict));
+  const log = useInfiniteQuery(ingestionQueries(request, namespace).log(stage, verdict));
 
-  const entries = queue.data?.pages.flatMap((p) => p.items) ?? [];
+  const entries = log.data?.pages.flatMap((p) => p.items) ?? [];
 
   return (
     <>
       <div className="filters">
         <Select label="Stage" hideLabel value={stage} options={STAGES} onChange={setStage} />
         <Select label="Outcome" hideLabel value={verdict} options={VERDICTS} onChange={setVerdict} />
-        {queue.data ? <span className="muted">{formatCount(entries.length)} entries loaded</span> : null}
+        {log.data ? <span className="muted">{formatCount(entries.length)} entries loaded</span> : null}
       </div>
-      {queue.error ? (
+      {log.error ? (
         <div className="ui-state ui-state--error" role="alert">
-          <p>{apiErrorMessage(queue.error)}</p>
+          <p>{apiErrorMessage(log.error)}</p>
         </div>
       ) : null}
-      {queue.isPending ? (
+      {log.isPending ? (
         <div className="ui-state" role="status">
           <span className="ui-state__pulse" aria-hidden="true" />
-          <p>Reading the ingest queue.</p>
+          <p>Reading the ingest log.</p>
         </div>
       ) : null}
-      <ul className="rows rows--queue">
+      <ul className="rows rows--log">
         {entries.map((entry) => (
           <li key={`${entry.at}:${entry.observationId}:${entry.stage}:${entry.verdict ?? ""}`}>
             <Badge tone={toneOf(entry)}>
@@ -78,14 +78,9 @@ export function IngestQueue({ namespace }: { namespace: string | undefined }): R
           </li>
         ))}
       </ul>
-      {queue.hasNextPage ? (
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={queue.isFetchingNextPage}
-          onClick={() => void queue.fetchNextPage()}
-        >
-          {queue.isFetchingNextPage ? "Loading…" : "Older entries"}
+      {log.hasNextPage ? (
+        <Button size="sm" variant="ghost" disabled={log.isFetchingNextPage} onClick={() => void log.fetchNextPage()}>
+          {log.isFetchingNextPage ? "Loading…" : "Older entries"}
         </Button>
       ) : null}
     </>

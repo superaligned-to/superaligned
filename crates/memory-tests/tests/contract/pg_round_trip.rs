@@ -168,7 +168,7 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
     let projection = ok(a.state().projection_revision().await, "projection")
         .unwrap_or_else(|| panic!("the postgres state store answers a projection revision"));
     ok(
-        a.state().append("alpha/ingest-queue.jsonl", "{}\n").await,
+        a.state().append("alpha/ingest-log.jsonl", "{}\n").await,
         "append queue",
     );
     ok(
@@ -833,7 +833,7 @@ async fn a_bound_postgres_state_store_serves_registry_access() {
         error.is_persistence(),
         "the registry must wrap (or pass) the database class: {error}"
     );
-    let queue = root.join("state").join("ingest-queue.jsonl");
+    let queue = root.join("state").join("ingest-log.jsonl");
     assert!(
         memory_store::ledger::read_jsonl_window::<JsonValue>(&queue, 10)
             .await

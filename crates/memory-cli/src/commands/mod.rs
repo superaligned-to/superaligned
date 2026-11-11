@@ -5,7 +5,7 @@ pub mod doctor;
 pub mod embedding_catalog;
 pub mod embeddings;
 pub mod export;
-pub mod ingest_queue;
+pub mod ingest_log;
 pub mod init;
 pub mod init_agent;
 pub mod init_plan;

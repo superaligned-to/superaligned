@@ -9,7 +9,7 @@ use memory_store::port::StorageLike;
 use memory_store::registry::{list_state_files, read_state};
 
 use crate::buffer::Role;
-use crate::ingest_queue::read_queue_since;
+use crate::ingest_log::read_log_since;
 
 use super::MemoryService;
 use super::buffer::PendingEntry;
@@ -197,7 +197,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
     /// Registers the idle flush for pending batches that survived a restart:
     /// the pending file is named by a hash of `namespace NUL sessionKey`, so
-    /// the plain key comes back from the ingest queue's `observed` entries
+    /// the plain key comes back from the ingest log's `observed` entries
     /// and is accepted only when it hashes to the file's name. Batches older
     /// than `RECOVER_MAX_AGE_MS` are left alone and counted.
     pub async fn recover_pending(&self, now_ms: f64) -> Recovered {
@@ -235,7 +235,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
         for ns in &self.cfg.namespaces {
             let since = now_ms - RECOVER_MAX_AGE_MS;
-            let Ok(rows) = read_queue_since(&self.data_dir, &ns.name, since).await else {
+            let Ok(rows) = read_log_since(&self.data_dir, &ns.name, since).await else {
                 continue;
             };
 

@@ -553,14 +553,14 @@ pub(crate) const FIELDS: [Field; 65] = [
         },
     },
     Field {
-        key: "queue_retention_days",
+        key: "ingest_log_retention_days",
         mutability: Mutability::Mutable { settings: 20 },
         scope: Scope::Config,
         default: Default::Int(14),
         validator: Validator::Intish { min: 0, max: 3650 },
     },
     Field {
-        key: "queue_max_age_days",
+        key: "ingest_log_max_age_days",
         mutability: Mutability::Mutable { settings: 21 },
         scope: Scope::Config,
         default: Default::Int(90),
@@ -622,7 +622,7 @@ pub(crate) const FIELDS: [Field; 65] = [
         validator: Validator::Boolish,
     },
     Field {
-        key: "backup_queue_archive_days",
+        key: "backup_ingest_log_archive_days",
         mutability: Mutability::ReadOnly { registry: 31 },
         scope: Scope::Config,
         default: Default::Int(365),

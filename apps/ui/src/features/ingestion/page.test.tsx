@@ -7,7 +7,7 @@ let view: Rendered | undefined;
 
 afterEach(() => view?.unmount());
 
-test("ingestion shows pipeline health, refusals and the ingest queue", async () => {
+test("ingestion shows pipeline health, refusals and the ingest log", async () => {
   view = await renderRoute("/ingestion", dashboard);
 
   const { host } = view;
@@ -18,10 +18,10 @@ test("ingestion shows pipeline health, refusals and the ingest queue", async () 
   expect(host.textContent).toContain("62%");
   expect(byText(host, ".bars li", "duplicate")?.textContent).toContain("90");
   expect(host.textContent).toContain("persist · judge");
-  expect(view.calls).toContain("/v1/ingest-queue/health?windowHours=24");
+  expect(view.calls).toContain("/v1/ingest-log/health?windowHours=24");
 });
 
-test("filtering the ingest queue by stage reads only that stage", async () => {
+test("filtering the ingest log by stage reads only that stage", async () => {
   view = await renderRoute("/ingestion", dashboard);
 
   const { host } = view;
@@ -31,5 +31,5 @@ test("filtering the ingest queue by stage reads only that stage", async () => {
   await click(byText(host, ".filters .ui-select__button", "All stages"));
   await click(byText(host, '[role="option"]', "Persist"));
 
-  await until(() => view?.calls.includes("/v1/ingest-queue?stage=persist&limit=30") === true);
+  await until(() => view?.calls.includes("/v1/ingest-log?stage=persist&limit=30") === true);
 });

@@ -6,7 +6,7 @@ use memory_store::port::{StorageLike, StoreError};
 use memory_store::registry::{read_state, with_state_lock, write_state_file};
 use serde::{Deserialize, Serialize};
 
-use crate::ingest_queue::{QueueEntry, read_queue};
+use crate::ingest_log::{LogEntry, read_log};
 use crate::memory_summary::{AgeBucket, MemorySummary, MemorySummaryFeedback, MemorySummaryItem};
 use crate::recall_feedback::{RecallFeedbackEntry, read_recall_feedback};
 
@@ -21,7 +21,7 @@ pub struct IngestCounts {
 }
 
 impl IngestCounts {
-    fn of(entry: &QueueEntry) -> Self {
+    fn of(entry: &LogEntry) -> Self {
         if entry.is_stage_error() {
             return Self {
                 errors: 1,
@@ -73,7 +73,7 @@ fn hour_path(data_dir: &Path, namespace: &str, hour: i64) -> PathBuf {
         .join(format!("{hour}.json"))
 }
 
-fn apply_ingest(row: &mut IngestStats, entry: &QueueEntry) -> Option<(i64, i64, IngestCounts)> {
+fn apply_ingest(row: &mut IngestStats, entry: &LogEntry) -> Option<(i64, i64, IngestCounts)> {
     let at = crate::parse_instant(&entry.at)? as i64;
     let hour = at.div_euclid(HOUR);
     let counts = IngestCounts::of(entry);
@@ -144,21 +144,21 @@ pub async fn ingest(data_dir: &Path, namespace: &str) -> Result<IngestStats, Sto
 }
 
 pub async fn rebuild_ingest(data_dir: &Path, namespace: &str) -> Result<IngestStats, StoreError> {
-    let target = crate::ingest_queue::queue_path_for(data_dir, namespace);
+    let target = crate::ingest_log::log_path_for(data_dir, namespace);
     with_state_lock(&target, || async {
         let mut row = IngestStats::default();
         let mut hours: std::collections::BTreeMap<
             i64,
             std::collections::BTreeMap<i64, IngestCounts>,
         > = Default::default();
-        let newest = read_queue(data_dir, namespace, 1)
+        let newest = read_log(data_dir, namespace, 1)
             .await?
             .first()
             .and_then(|e| crate::parse_instant(&e.at));
         let mut bound = newest.map_or(f64::INFINITY, |ms| ms - 16.0 * 86_400_000.0);
         loop {
             let mut any_kept = false;
-            memory_store::ledger::each_since::<QueueEntry>(
+            memory_store::ledger::each_since::<LogEntry>(
                 &target,
                 bound,
                 |e| crate::parse_instant(&e.at),
@@ -197,7 +197,7 @@ pub async fn rebuild_ingest(data_dir: &Path, namespace: &str) -> Result<IngestSt
     .await
 }
 
-pub async fn queue_appended(data_dir: &Path, entry: &QueueEntry) -> Result<(), StoreError> {
+pub async fn log_appended(data_dir: &Path, entry: &LogEntry) -> Result<(), StoreError> {
     let path = ingest_path(data_dir, &entry.namespace);
     with_state_lock(&path, || async {
         let Some(mut row) = load::<IngestStats>(&path).await? else {
@@ -410,13 +410,13 @@ mod tests {
         crate::test_support::temp_dir("memory-overview-stats-")
     }
 
-    fn entry(at: &str, stage: &str, verdict: Option<&str>) -> QueueEntry {
-        QueueEntry {
+    fn entry(at: &str, stage: &str, verdict: Option<&str>) -> LogEntry {
+        LogEntry {
             at: at.to_owned(),
             namespace: "main".to_owned(),
             stage: stage.to_owned(),
             verdict: verdict.map(str::to_owned),
-            ..QueueEntry::default()
+            ..LogEntry::default()
         }
     }
 
@@ -430,7 +430,7 @@ mod tests {
             entry("2026-01-02T01:01:00.000Z", "persist", Some("judge")),
         ];
         for entry in &entries {
-            crate::ingest_queue::append_queue_entry(dir.path(), entry).await;
+            crate::ingest_log::append_log_entry(dir.path(), entry).await;
         }
         let row = ingest(dir.path(), "main")
             .await
@@ -517,7 +517,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn overview_uses_rows_after_the_queue_is_unreadable() {
+    async fn overview_uses_rows_after_the_log_is_unreadable() {
         let dir = dir();
         let storage = dir.storage();
         storage
@@ -534,7 +534,7 @@ mod tests {
             })
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        crate::ingest_queue::append_queue_entry(
+        crate::ingest_log::append_log_entry(
             dir.path(),
             &entry("2026-01-02T00:00:00.000Z", "persist", Some("written")),
         )
@@ -549,8 +549,8 @@ mod tests {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
         memory_store::registry::write_state_file(
-            &crate::ingest_queue::queue_path_for(dir.path(), "main"),
-            "not a queue",
+            &crate::ingest_log::log_path_for(dir.path(), "main"),
+            "not a log",
         )
         .await
         .unwrap_or_else(|err| panic!("{err}"));

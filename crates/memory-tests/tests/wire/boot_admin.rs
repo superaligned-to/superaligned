@@ -175,12 +175,12 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         assert_eq!(caps["edition"], "oss");
         let listed =
             |k: &str, v: &str| caps[k].as_array().is_some_and(|a| a.iter().any(|x| x == v));
-        assert!(listed("routes", "GET /v1/ingest-queue"), "{caps}");
-        assert!(listed("mcpTools", "ingest_queue"), "{caps}");
+        assert!(listed("routes", "GET /v1/ingest-log"), "{caps}");
+        assert!(listed("mcpTools", "ingest_log"), "{caps}");
         for name in [
             "system_diagnostics",
             "settings_get",
-            "ingest_queue",
+            "ingest_log",
             "recall_history",
             "activity",
             "document_list",
@@ -283,14 +283,14 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
             .await,
         );
         assert_eq!(observed, json!({"extracted": 0}));
-        let beta = memory_service::ingest_queue::read_queue(dir.path(), "beta", usize::MAX)
+        let beta = memory_service::ingest_log::read_log(dir.path(), "beta", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(
             beta.iter()
                 .any(|entry| entry.stage == "observed" && entry.text.as_deref() == Some(marker))
         );
-        let alpha = memory_service::ingest_queue::read_queue(dir.path(), "alpha", usize::MAX)
+        let alpha = memory_service::ingest_log::read_log(dir.path(), "alpha", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(
@@ -310,12 +310,12 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
             )
             .await;
         }
-        let queued = memory_service::ingest_queue::read_queue(dir.path(), "beta", usize::MAX)
+        let queued = memory_service::ingest_log::read_log(dir.path(), "beta", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"))
             .len();
         let mut seen = 0;
-        let mut target = "/v1/ingest-queue?namespace=beta&limit=2".to_owned();
+        let mut target = "/v1/ingest-log?namespace=beta&limit=2".to_owned();
         loop {
             let (status, page) = call(port, "GET", &target, None).await;
             assert_eq!(status, 200, "{page}");
@@ -324,7 +324,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
             seen += items;
             match page["nextCursor"].as_str() {
                 Some(next) => {
-                    target = format!("/v1/ingest-queue?namespace=beta&limit=2&cursor={next}");
+                    target = format!("/v1/ingest-log?namespace=beta&limit=2&cursor={next}");
                 }
                 None => break,
             }
@@ -333,7 +333,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         let (status, bad) = call(
             port,
             "GET",
-            "/v1/ingest-queue?namespace=beta&cursor=bm9wZQ",
+            "/v1/ingest-log?namespace=beta&cursor=bm9wZQ",
             None,
         )
         .await;

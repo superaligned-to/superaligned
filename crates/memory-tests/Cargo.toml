@@ -212,5 +212,5 @@ name = "service_observe_overlap"
 path = "tests/service/observe_overlap.rs"
 
 [[test]]
-name = "service_queue_scale"
-path = "tests/service/queue_scale.rs"
+name = "service_log_scale"
+path = "tests/service/log_scale.rs"

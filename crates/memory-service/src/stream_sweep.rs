@@ -213,7 +213,7 @@ mod tests {
 
     fn strip(raw: &str, text_cutoff: f64, drop_cutoff: f64) -> Verdict {
         let (body, stripped, removed, _) =
-            crate::ingest_queue::sweep_body_archived(raw, text_cutoff, drop_cutoff);
+            crate::ingest_log::sweep_body_archived(raw, text_cutoff, drop_cutoff);
         Verdict {
             body,
             stripped,
@@ -244,8 +244,8 @@ mod tests {
     #[tokio::test]
     async fn a_pass_reads_only_what_crossed_a_cutoff_and_never_collapses_the_rows() {
         let dir = crate::test_support::bound_dir("memory-stream-sweep-");
-        let target = dir.join("team").join("ingest-queue.jsonl");
-        let mark = dir.join("team").join("ingest-queue-swept.json");
+        let target = dir.join("team").join("ingest-log.jsonl");
+        let mark = dir.join("team").join("ingest-log-swept.json");
         let ages = [200.0, 150.0, 40.0, 30.0, 10.0, 5.0, 1.0];
         for (n, age) in ages.iter().enumerate() {
             append_state_file(&target, &line(*age, n, true))

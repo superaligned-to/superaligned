@@ -34,7 +34,7 @@ use crate::llm::LlmClient;
 use crate::sanitize::{NeverStoreRule, screen_content};
 use memory_core::importance::score_importance_in;
 
-/// The verdict vocabulary the write path emits (the queue's, composed from
+/// The verdict vocabulary the write path emits (the ingest log's, composed from
 /// one place).
 pub const REJECT_REASONS: [&str; 6] = [
     "credential",
@@ -47,7 +47,7 @@ pub const REJECT_REASONS: [&str; 6] = [
 
 /// What became of one candidate.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PersistQueueRecord {
+pub struct PersistLogRecord {
     pub verdict: String,
     pub content: String,
     pub detail: Option<String>,
@@ -134,7 +134,7 @@ pub struct PersistDeps<'a, S: StorageLike> {
 pub async fn persist_facts<S: StorageLike>(
     deps: &PersistDeps<'_, S>,
     request: &PersistRequest,
-    queue: &mut (dyn FnMut(PersistQueueRecord) + Send),
+    log: &mut (dyn FnMut(PersistLogRecord) + Send),
 ) -> Result<PersistOutcome, String> {
     let vocab = deps.categories.cloned().unwrap_or_default();
     let mut outcome = PersistOutcome::default();
@@ -187,7 +187,7 @@ pub async fn persist_facts<S: StorageLike>(
             };
             reject(
                 deps,
-                queue,
+                log,
                 &mut outcome,
                 &fact.content,
                 reason,
@@ -203,7 +203,7 @@ pub async fn persist_facts<S: StorageLike>(
             let kept_id = kept_id.clone();
             reject(
                 deps,
-                queue,
+                log,
                 &mut outcome,
                 &fact.content,
                 "duplicate",
@@ -231,7 +231,7 @@ pub async fn persist_facts<S: StorageLike>(
         if !verdict.keep {
             reject(
                 deps,
-                queue,
+                log,
                 &mut outcome,
                 &fact.content,
                 "judge",
@@ -257,7 +257,7 @@ pub async fn persist_facts<S: StorageLike>(
             );
             reject(
                 deps,
-                queue,
+                log,
                 &mut outcome,
                 &fact.content,
                 "importance",
@@ -271,7 +271,7 @@ pub async fn persist_facts<S: StorageLike>(
         if let Some((kept_id, detail)) = semantic_duplicate(deps, &fact.content).await {
             reject(
                 deps,
-                queue,
+                log,
                 &mut outcome,
                 &fact.content,
                 "semantic_duplicate",
@@ -383,7 +383,7 @@ pub async fn persist_facts<S: StorageLike>(
             content: envelope.content.clone(),
         };
         outcome.written.push(file.clone());
-        queue(PersistQueueRecord {
+        log(PersistLogRecord {
             verdict: "written".to_owned(),
             content: fact.content.clone(),
             detail: None,
@@ -480,7 +480,7 @@ fn supersession_patch(successor_id: &str, invalid_at: &str) -> MemoryPatch {
 
 async fn reject<S: StorageLike>(
     deps: &PersistDeps<'_, S>,
-    queue: &mut (dyn FnMut(PersistQueueRecord) + Send),
+    log: &mut (dyn FnMut(PersistLogRecord) + Send),
     outcome: &mut PersistOutcome,
     content: &str,
     reason: &str,
@@ -494,7 +494,7 @@ async fn reject<S: StorageLike>(
         detail: detail.to_owned(),
         kept_id: kept_id.map(str::to_owned),
     });
-    queue(PersistQueueRecord {
+    log(PersistLogRecord {
         verdict: reason.to_owned(),
         content: content.to_owned(),
         detail: Some(detail.to_owned()),

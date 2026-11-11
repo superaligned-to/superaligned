@@ -82,7 +82,7 @@ fn queue_reads_on_a_large_store() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(900_000);
-    let key = std::env::var("QUEUE_KEY").unwrap_or_else(|_| format!("{NS}/ingest-queue.jsonl"));
+    let key = std::env::var("QUEUE_KEY").unwrap_or_else(|_| format!("{NS}/ingest-log.jsonl"));
     let phase = std::env::var("PHASE").unwrap_or_default();
     let dir: PathBuf = std::env::var("DIR").map_or_else(
         |_| std::env::temp_dir().join(format!("memory-queue-scale-{}", std::process::id())),
@@ -114,7 +114,7 @@ fn queue_reads_on_a_large_store() {
             if phase == "sweep" {
                 for pass in 1..=2 {
                     let t = Instant::now();
-                    let out = memory_service::ingest_queue::sweep_queues(
+                    let out = memory_service::ingest_log::sweep_logs(
                         &dir,
                         &[NS.to_owned()],
                         7,
@@ -213,9 +213,9 @@ fn queue_reads_on_a_large_store() {
         for (name, target) in [
             ("activity 24h", "/v1/activity".to_owned()),
             ("activity 7d", format!("/v1/activity?since={week}")),
-            ("ingest-queue/health", "/v1/ingest-queue/health".to_owned()),
+            ("ingest-log/health", "/v1/ingest-log/health".to_owned()),
             ("overview", "/v1/overview".to_owned()),
-            ("ingest-queue page", "/v1/ingest-queue?limit=50".to_owned()),
+            ("ingest-log page", "/v1/ingest-log?limit=50".to_owned()),
         ] {
             let (cold, bytes) = get(port, &target).await;
             let (warm, _) = get(port, &target).await;

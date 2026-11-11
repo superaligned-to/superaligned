@@ -8,7 +8,7 @@ use memory_service::env_compat::{Env, env_value};
 
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
-    alias, container, doctor, embeddings, export, ingest_queue, init, install, login, memories,
+    alias, container, doctor, embeddings, export, ingest_log, init, install, login, memories,
     migrate_store, postgres, purge, replay, serve, service, sources, stats,
 };
 use crate::harness::plan::is_harness_id;
@@ -47,10 +47,10 @@ pub fn usage() -> Vec<String> {
             "  embeddings rebuild [--namespace <ns>]... [--batch <n>] [--dry-run] [--prune-old]",
             "                            embed every memory in the configured embedding model's space",
             "  sources backfill [--namespace <ns>]... [--batch <n>] [--dry-run]",
-            "                            rebuild source turns from the ingest queue and link memories to them",
+            "                            rebuild source turns from the ingest log and link memories to them",
             "  replay-transcripts [--apply]",
             "                            replay Claude Code and Codex transcripts into memory; dry-run unless --apply",
-            "  ingest-queue              print ingest queue entries, newest first, as JSONL",
+            "  ingest-log              print ingest log entries, newest first, as JSONL",
             "  export                    stream memories and ledgers as JSONL",
             "  backup now|list|verify <id>|restore <id> [--into <config>] [--dry-run]",
             "                            snapshot the store, list or check snapshots, or restore one",
@@ -69,7 +69,7 @@ pub fn usage() -> Vec<String> {
 
 const STORE_BOUND: [&str; 7] = [
     "purge",
-    "ingest-queue",
+    "ingest-log",
     "export",
     "stats",
     "alias",
@@ -89,7 +89,7 @@ const COMMANDS: [&str; 24] = [
     "status",
     "service",
     "purge",
-    "ingest-queue",
+    "ingest-log",
     "export",
     "migrate-store",
     "backup",
@@ -308,7 +308,7 @@ async fn run_bound(
         }
         "service" => service::run_service(cfg, rest, config_path, sys).await,
         "purge" => purge::run_purge(cfg, rest, backend).await,
-        "ingest-queue" => ingest_queue::run_ingest_queue(cfg, rest).await,
+        "ingest-log" => ingest_log::run_ingest_log(cfg, rest).await,
         "export" => export::run_export(cfg, rest, backend).await,
         "migrate-store" => migrate_store::run_migrate_store(cfg, rest, config_path, sys).await,
         "backup" => crate::commands::backup::run_backup(cfg, rest, sys).await,

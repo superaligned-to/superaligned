@@ -326,15 +326,19 @@ pub async fn read_state(target: &Path) -> Result<Option<String>, StoreError> {
         .read(&key)
         .await
         .map_err(|error| access_error(store.kind(), error))?;
-    if read.is_none()
-        && let Some(earlier) = crate::renames::earlier_key(&key)
-    {
-        return store
+    if read.is_some() {
+        return Ok(read);
+    }
+    for earlier in crate::renames::earlier_keys(&key) {
+        let found = store
             .read(&earlier)
             .await
-            .map_err(|error| access_error(store.kind(), error));
+            .map_err(|error| access_error(store.kind(), error))?;
+        if found.is_some() {
+            return Ok(found);
+        }
     }
-    Ok(read)
+    Ok(None)
 }
 
 /// `readStateFile`: a missing resource is an error here, unlike `read_state`.

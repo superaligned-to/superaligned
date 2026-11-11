@@ -34,7 +34,7 @@ const GUARD_MS: i64 = 3_600_000;
 struct Opts {
     apply: bool,
     json: bool,
-    skip_queue: bool,
+    skip_ingest_log: bool,
     claude: bool,
     codex: bool,
     since: Option<i64>,
@@ -63,7 +63,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         apply: false,
         json: false,
-        skip_queue: false,
+        skip_ingest_log: false,
         claude: true,
         codex: true,
         since: None,
@@ -83,7 +83,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
         match flag {
             "--apply" => o.apply = true,
             "--json" => o.json = true,
-            "--skip-queue" => o.skip_queue = true,
+            "--skip-ingest-log" => o.skip_ingest_log = true,
             "--include-tools" => o.want.tools = true,
             "--include-replies" => o.want.replies = true,
             "--source" | "--since" | "--until" | "--claude-dir" | "--codex-dir" | "--rate"
@@ -238,7 +238,7 @@ async fn queued(fetch: &ReqwestProbeFetch, base: &Url, o: &Opts) -> Result<Seen,
     let until = o.until.and_then(|u| millis_iso(u + GUARD_MS));
     let mut cursor: Option<String> = None;
     loop {
-        let mut u = base.join("/v1/ingest-queue").map_err(|e| e.to_string())?;
+        let mut u = base.join("/v1/ingest-log").map_err(|e| e.to_string())?;
         {
             let mut q = u.query_pairs_mut();
             q.append_pair("stage", "observed");
@@ -255,7 +255,7 @@ async fn queued(fetch: &ReqwestProbeFetch, base: &Url, o: &Opts) -> Result<Seen,
         }
         let page = get(fetch, u.as_str())
             .await
-            .map_err(|e| format!("ingest queue read failed: {e}"))?;
+            .map_err(|e| format!("ingest log read failed: {e}"))?;
         let field =
             |m: &JsonValue, k: &str| m.get(k).and_then(JsonValue::as_str).map(str::to_owned);
         if let Some(JsonValue::Array(a)) = page.get("items") {
@@ -445,7 +445,7 @@ async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
         Err(e) => return fail(vec![e.message]),
     };
     let (items, skipped) = collect(&o, home);
-    let seen = if o.skip_queue {
+    let seen = if o.skip_ingest_log {
         Seen::new()
     } else {
         match queued(&fetch, &base, &o).await {

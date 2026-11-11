@@ -29,7 +29,7 @@ use memory_service::llm::{
     CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
     TransportRequest, create_llm_client,
 };
-use memory_service::persist::{PersistDeps, PersistQueueRecord, PersistRequest, persist_facts};
+use memory_service::persist::{PersistDeps, PersistLogRecord, PersistRequest, persist_facts};
 use memory_service::sanitize::parse_never_store;
 use memory_store::port::StorageLike;
 use memory_store::sqlite::SqliteStorage;
@@ -275,7 +275,7 @@ async fn the_recorded_persist_cases_replay() {
         let facts: Vec<ExtractedFact> = array(case, "facts").iter().map(fact_of).collect();
         let at = text(&fixture, "at").to_owned();
         let now = move || at.clone();
-        let mut records: Vec<PersistQueueRecord> = Vec::new();
+        let mut records: Vec<PersistLogRecord> = Vec::new();
         let outcome = persist_facts(
             &PersistDeps {
                 categories: None,

@@ -107,14 +107,14 @@ const ROUTE_TOOLS: [RouteTool; 10] = [
     },
     RouteTool {
         name: "ingest_health",
-        key: "GET /v1/ingest-queue/health",
+        key: "GET /v1/ingest-log/health",
         id: None,
         query: &["windowHours"],
         body: &[],
     },
     RouteTool {
-        name: "ingest_queue",
-        key: "GET /v1/ingest-queue",
+        name: "ingest_log",
+        key: "GET /v1/ingest-log",
         id: None,
         query: &[
             "cursor", "stage", "reason", "session", "limit", "since", "until",

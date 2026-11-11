@@ -1,4 +1,4 @@
-//! One line per recall, beside the ingest queue: what was asked, under which
+//! One line per recall, beside the ingest log: what was asked, under which
 //! parameters, what came back and how long it took (ported from
 //! `apps/server/src/recall-log.ts`).
 //!
@@ -17,7 +17,7 @@ use memory_store::port::StoreError;
 use memory_store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
 
-use crate::ingest_queue::record_dropped;
+use crate::ingest_log::record_dropped;
 use crate::log_scrub::scrub_text;
 use crate::sanitize::{NeverStoreRule, screen_content};
 use crate::stream_sweep::{Plan, Verdict, sweep};
@@ -46,7 +46,7 @@ pub struct RecordedWalk {
     pub from: Option<String>,
 }
 
-/// One queue line.
+/// One recall-log line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecallLogEntry {
@@ -323,7 +323,7 @@ pub fn decode_cursor(raw: &str) -> Option<Cursor> {
     serde_json::from_str(&json).ok()
 }
 
-/// One page of the queue.
+/// One page of the recall log.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecallPage {
     pub entries: Vec<RecallLogEntry>,
@@ -412,9 +412,7 @@ pub fn sweep_body(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) -> (Strin
         }
         kept.push((trimmed.to_owned(), at < text_cutoff_ms));
     }
-    let mut over = kept
-        .len()
-        .saturating_sub(crate::ingest_queue::QUEUE_MAX_ROWS);
+    let mut over = kept.len().saturating_sub(crate::ingest_log::LOG_MAX_ROWS);
     kept.retain(|(_, old)| {
         if over == 0 || !*old {
             return true;
@@ -453,7 +451,7 @@ async fn rewrite_namespace(
     let plan = Plan {
         text_cutoff_ms,
         drop_cutoff_ms,
-        max_rows: crate::ingest_queue::QUEUE_MAX_ROWS as u64,
+        max_rows: crate::ingest_log::LOG_MAX_ROWS as u64,
         full_scan_rows: crate::stream_sweep::FULL_SCAN_ROWS,
         verdict: &verdict,
         archive: None,
@@ -474,8 +472,8 @@ async fn rewrite_namespace(
 /// The sweep policy.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecallSweepPolicy {
-    /// Prompt text expires with the ingest queue's retained text.
-    pub queue_retention_days: f64,
+    /// Prompt text expires with the ingest log's retained text.
+    pub ingest_log_retention_days: f64,
     /// Whole entries expire sooner; absent skips the sweep.
     pub recall_log_retention_days: Option<f64>,
     pub namespaces: Vec<String>,
@@ -490,7 +488,7 @@ pub async fn sweep_recall_logs(
     let Some(entry_days) = policy.recall_log_retention_days else {
         return Vec::new();
     };
-    let text_cutoff_ms = now_ms - policy.queue_retention_days * DAY_MS;
+    let text_cutoff_ms = now_ms - policy.ingest_log_retention_days * DAY_MS;
     let drop_cutoff_ms = now_ms - entry_days * DAY_MS;
     let mut swept = Vec::new();
     for namespace in &policy.namespaces {

@@ -8,9 +8,9 @@ use memory_store::port::StorageLike;
 
 use crate::activity::{ActivityError, ActivityRequest, activity_filters, read_activity};
 use crate::admin::eff::{n, obj, s};
-use crate::ingest_queue::{
-    BUFFER_VERDICTS, QUEUE_STAGES, QUEUE_VERDICTS, QueueEntry, QueueMatch, REJECT_REASONS,
-    queue_matches, read_dropped_appends, read_queue_since, read_queue_tail,
+use crate::ingest_log::{
+    BUFFER_VERDICTS, LOG_STAGES, LOG_VERDICTS, LogEntry, LogMatch, REJECT_REASONS, log_matches,
+    read_dropped_appends, read_log_since, read_log_tail,
 };
 use crate::recall_log::{
     RecallLogEntry, RecallMatch, decode_cursor, matches_recall_entry, page_recall_log,
@@ -19,35 +19,35 @@ use crate::recall_log::{
 
 use crate::fault::Fault;
 
-pub const QUEUE_SLICE_MAX: f64 = 1000.0;
+pub const LOG_SLICE_MAX: f64 = 1000.0;
 
 use super::MemoryService;
 use super::settings::Eff;
-const QUEUE_SLICE_DEFAULT: f64 = 200.0;
+const LOG_SLICE_DEFAULT: f64 = 200.0;
 const HOUR_MS: f64 = 3_600_000.0;
 const DAY_MS: f64 = 86_400_000.0;
 const DEFAULT_WINDOW_HOURS: f64 = 24.0;
 const BASELINE_DAYS: f64 = 7.0;
 
-const QUEUE_SCAN_ROWS: usize = 20_000;
+const LOG_SCAN_ROWS: usize = 20_000;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct QueueCursor {
+struct LogCursor {
     at: String,
     skip: usize,
     scope: String,
 }
 
-fn encode_queue_cursor(c: &QueueCursor) -> String {
+fn encode_log_cursor(c: &LogCursor) -> String {
     base64_url_encode(serde_json::to_string(c).unwrap_or_default().as_bytes())
 }
 
-fn decode_queue_cursor(raw: &str) -> Option<QueueCursor> {
+fn decode_log_cursor(raw: &str) -> Option<LogCursor> {
     serde_json::from_str(&base64_url_decode(raw).ok()?).ok()
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct IngestQueueIn {
+pub struct IngestLogIn {
     pub cursor: Option<String>,
     pub stage: Option<String>,
     pub reason: Option<String>,
@@ -103,15 +103,15 @@ fn instant(field: &str, val: &str) -> Result<f64, Fault> {
 
 fn slice_limit(req: Option<f64>) -> Result<(f64, bool), Fault> {
     let Some(req) = req else {
-        return Ok((QUEUE_SLICE_DEFAULT, false));
+        return Ok((LOG_SLICE_DEFAULT, false));
     };
     if !req.is_finite() || req.fract() != 0.0 || req < 1.0 {
         return Err(Fault::bad_request(
             "limit takes a whole number of entries, at least 1",
         ));
     }
-    if req > QUEUE_SLICE_MAX {
-        return Ok((QUEUE_SLICE_MAX, true));
+    if req > LOG_SLICE_MAX {
+        return Ok((LOG_SLICE_MAX, true));
     }
     Ok((req, false))
 }
@@ -126,7 +126,7 @@ fn identity_filter(field: &str, raw: &str) -> Result<(), Fault> {
 }
 
 fn window_hours(eff: &Eff, requested: Option<f64>) -> Result<f64, Fault> {
-    let ceiling = eff.num("queue_max_age_days") * 24.0;
+    let ceiling = eff.num("ingest_log_max_age_days") * 24.0;
     let Some(req) = requested else {
         return Ok(DEFAULT_WINDOW_HOURS.min(ceiling));
     };
@@ -153,7 +153,7 @@ fn days_of(from: f64, to: f64) -> Vec<String> {
     days
 }
 
-fn at_ms(entry: &QueueEntry) -> f64 {
+fn at_ms(entry: &LogEntry) -> f64 {
     parse_instant(&entry.at).unwrap_or(f64::NAN)
 }
 
@@ -166,7 +166,7 @@ fn counts_json(keys: &[&str], counts: &BTreeMap<String, f64>) -> JsonValue {
 }
 
 fn summarize_ingest(
-    entries: &[QueueEntry],
+    entries: &[LogEntry],
     window: (f64, f64),
     dropped: f64,
     base_arrived: f64,
@@ -306,7 +306,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let to = now_ms;
         let from = now_ms - hours * HOUR_MS;
         let base_from = from - BASELINE_DAYS * DAY_MS;
-        let entries = read_queue_since(&self.data_dir, &ns, from).await?;
+        let entries = read_log_since(&self.data_dir, &ns, from).await?;
         let rollup = crate::overview_stats::ingest(&self.data_dir, &ns).await?;
         let base_arrived =
             crate::overview_stats::ingest_window(&self.data_dir, &ns, &rollup, base_from, from)
@@ -336,10 +336,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(JsonValue::Object(out))
     }
 
-    pub async fn ingest_queue(
+    pub async fn ingest_log(
         &self,
         access: &AccessContext<'_>,
-        req: &IngestQueueIn,
+        req: &IngestLogIn,
     ) -> Result<JsonValue, Fault> {
         let ns = self.writable(access);
         let (limit, clamped) = slice_limit(req.limit)?;
@@ -360,10 +360,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             return Err(Fault::bad_request("until is before since"));
         }
         if let Some(v) = &req.stage {
-            one_of("stage", v, &QUEUE_STAGES)?;
+            one_of("stage", v, &LOG_STAGES)?;
         }
         if let Some(v) = &req.reason {
-            one_of("reason", v, &QUEUE_VERDICTS)?;
+            one_of("reason", v, &LOG_VERDICTS)?;
         }
         if let Some(v) = &req.token_id {
             identity_filter("tokenId", v)?;
@@ -374,7 +374,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 ));
             }
         }
-        let filter = QueueMatch {
+        let filter = LogMatch {
             stage: req.stage.clone(),
             verdict: req.reason.clone(),
             session: req.session.clone(),
@@ -408,28 +408,26 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .cursor
             .as_deref()
             .map(|raw| {
-                decode_queue_cursor(raw)
+                decode_log_cursor(raw)
                     .filter(|c| c.scope == scope)
                     .ok_or_else(|| {
-                        Fault::cursor_invalid(
-                            "cursor is not one this queue issued for these filters",
-                        )
+                        Fault::cursor_invalid("cursor is not one this log issued for these filters")
                     })
             })
             .transpose()?;
-        let at_or_before = |e: &QueueEntry| cursor.as_ref().is_none_or(|c| e.at <= c.at);
+        let at_or_before = |e: &LogEntry| cursor.as_ref().is_none_or(|c| e.at <= c.at);
         let skip = cursor.as_ref().map_or(0, |c| c.skip);
-        let truncated = |rows: &[QueueEntry]| {
-            rows.iter().filter(|e| at_or_before(e)).count() >= skip + QUEUE_SCAN_ROWS
+        let truncated = |rows: &[LogEntry]| {
+            rows.iter().filter(|e| at_or_before(e)).count() >= skip + LOG_SCAN_ROWS
         };
         let mut rows = match since {
-            Some(ms) => read_queue_since(&self.data_dir, &ns, ms).await?,
+            Some(ms) => read_log_since(&self.data_dir, &ns, ms).await?,
             None => {
-                let mut rows = read_queue_tail(&self.data_dir, &ns, |rows| {
+                let mut rows = read_log_tail(&self.data_dir, &ns, |rows| {
                     truncated(rows)
                         || rows
                             .iter()
-                            .zip(queue_matches(rows, &filter))
+                            .zip(log_matches(rows, &filter))
                             .filter(|(e, keep)| *keep && at_or_before(e))
                             .count()
                             > skip + limit
@@ -441,7 +439,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         };
         let more_on_disk = since.is_none() && truncated(&rows);
         rows.sort_by(|a, b| b.at.cmp(&a.at));
-        let keep = queue_matches(&rows, &filter);
+        let keep = log_matches(&rows, &filter);
         let start = cursor.as_ref().map_or(0, |c| {
             let newer = rows.iter().take_while(|e| e.at > c.at).count();
             newer
@@ -465,7 +463,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .map(|i| {
                 let at = rows[i].at.clone();
                 let skip = rows[..=i].iter().filter(|e| e.at == at).count();
-                encode_queue_cursor(&QueueCursor { at, skip, scope })
+                encode_log_cursor(&LogCursor { at, skip, scope })
             });
         Ok(obj(vec![
             ("namespace", s(ns)),

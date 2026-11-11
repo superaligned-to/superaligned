@@ -120,20 +120,20 @@ The best match scored 0.13 against a floor of 0.6. The agent gets no memory inst
 
 LoCoMo accuracy on the 1,540 non-adversarial questions, for memory systems whose recall uses no generative model, scored with `gpt-4.1-mini` answers and a `gpt-4o-mini` judge. Context is the mean number of tokens sent to the answer model.
 
-| System | LoCoMo | Context tokens |
-| --- | --- | --- |
-| **memory, 16k budget** | **84.4** | 15,997 |
-| [Cognee](https://github.com/topoteretes/cognee) | 83.5 | 32,532 |
-| [Hindsight](https://github.com/vectorize-io/hindsight) | 82.0 | 24,683 |
-| **memory, 4k budget (default)** | **81.2** | 3,997 |
-| [LCM-X](https://github.com/electricsheephq/lcm-x) | 78.8 | 1,659 |
-| **memory, 2k budget** | **77.7** | 1,996 |
-| [Mem0](https://github.com/mem0ai/mem0) | 77.7 | 17,395 |
-| [mem9](https://github.com/mem9-ai/mem9) | 73.6 | 1,597 |
-| [supermemory](https://github.com/supermemoryai/supermemory) | 73.5 | 15,238 |
-| **memory, 1k budget** | **71.9** | 994 |
-| [Zep / Graphiti](https://github.com/getzep/graphiti) | 63.8 | 1,862 |
-| [Memori](https://github.com/MemoriLabs/Memori) | 41.3 | 8,139 |
+| System                                                      | LoCoMo   | Context tokens |
+| ----------------------------------------------------------- | -------- | -------------- |
+| **memory, 16k budget**                                      | **84.4** | 15,997         |
+| [Cognee](https://github.com/topoteretes/cognee)             | 83.5     | 32,532         |
+| [Hindsight](https://github.com/vectorize-io/hindsight)      | 82.0     | 24,683         |
+| **memory, 4k budget (default)**                             | **81.2** | 3,997          |
+| [LCM-X](https://github.com/electricsheephq/lcm-x)           | 78.8     | 1,659          |
+| **memory, 2k budget**                                       | **77.7** | 1,996          |
+| [Mem0](https://github.com/mem0ai/mem0)                      | 77.7     | 17,395         |
+| [mem9](https://github.com/mem9-ai/mem9)                     | 73.6     | 1,597          |
+| [supermemory](https://github.com/supermemoryai/supermemory) | 73.5     | 15,238         |
+| **memory, 1k budget**                                       | **71.9** | 994            |
+| [Zep / Graphiti](https://github.com/getzep/graphiti)        | 63.8     | 1,862          |
+| [Memori](https://github.com/MemoriLabs/Memori)              | 41.3     | 8,139          |
 
 Competitor scores come from the [OmniMemEval](https://github.com/MemTensor/OmniMemEval) tables. Its author also makes MemOS, which is left out because its recall path is closed. Our rows use the same two models and a judge prompt of the same kind, but our own answer prompt, so they are close and not identical. Each cell is one run, so gaps under about 3 points are noise, and 99 of the gold answers are wrong, which caps any system at 93.6. With `gpt-5.6-luna` as answer model and judge, the default 4k budget scores 78.9. The runner and full results are in the `membench` repository.
 
@@ -195,7 +195,7 @@ Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `
 
 Every config file of a local install is TOML: `memory.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI, API or dashboard), `~/.memory/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.memory/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.
 
-`memory doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to memory. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest queue, which the idle flush sends to extraction.
+`memory doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to memory. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest log, which the idle flush sends to extraction.
 
 ## Storage
 
@@ -211,15 +211,15 @@ Every config file of a local install is TOML: `memory.toml` (the install), `<dat
 
 Backups are off until `backup_driver` is set.
 
-| Key                           | Default                     | Meaning                                                                    |
-| ----------------------------- | --------------------------- | -------------------------------------------------------------------------- |
-| `backup_driver`               | `none`                      | `none`, `filesystem`, or `s3` (EE builds only)                             |
-| `backup_dir`                  | `backups` beside `data_dir` | Filesystem sink root; must be outside `data_dir`; required in a container  |
-| `backup_time_of_day`          | `03:30`                     | Local time of the daily snapshot taken by `memory serve`                   |
-| `backup_keep_daily`           | `7`                         | Newest snapshot per local day kept, for this many days                     |
-| `backup_keep_weekly`          | `4`                         | Newest snapshot per ISO week kept, older than the daily ones               |
-| `backup_pg_dump`              | `false`                     | Also store a `pg_dump`; it holds secrets in plain text                     |
-| `backup_queue_archive_days` | `365`                       | Days the archived queue text, saved before each retention sweep, is kept |
+| Key                              | Default                     | Meaning                                                                       |
+| -------------------------------- | --------------------------- | ----------------------------------------------------------------------------- |
+| `backup_driver`                  | `none`                      | `none`, `filesystem`, or `s3` (EE builds only)                                |
+| `backup_dir`                     | `backups` beside `data_dir` | Filesystem sink root; must be outside `data_dir`; required in a container     |
+| `backup_time_of_day`             | `03:30`                     | Local time of the daily snapshot taken by `memory serve`                      |
+| `backup_keep_daily`              | `7`                         | Newest snapshot per local day kept, for this many days                        |
+| `backup_keep_weekly`             | `4`                         | Newest snapshot per ISO week kept, older than the daily ones                  |
+| `backup_pg_dump`                 | `false`                     | Also store a `pg_dump`; it holds secrets in plain text                        |
+| `backup_ingest_log_archive_days` | `365`                       | Days the archived ingest log text, saved before each retention sweep, is kept |
 
 A snapshot holds the store's namespaces, state and non-secret settings, never credentials, harness homes, logs or audit trails. `memory backup now`, `list`, `verify <id>` and `restore <id> [--into <config>]` work on any driver; a restore keeps the target's endpoints and secrets unless `--keep-endpoints` is passed. A container runs no scheduler, so run `memory backup now` from your own.
 

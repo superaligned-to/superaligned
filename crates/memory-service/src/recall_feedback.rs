@@ -13,7 +13,7 @@ use memory_store::port::{LockFailed, StoreError, skipped_round};
 use memory_store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
 
-use crate::ingest_queue::{appended_tail, record_dropped};
+use crate::ingest_log::{appended_tail, record_dropped};
 
 pub const RECALL_FEEDBACK_VERDICTS: [&str; 3] = ["used", "irrelevant", "wrong"];
 /// One recall's worth of verdicts; more ids than this is a client mistake.

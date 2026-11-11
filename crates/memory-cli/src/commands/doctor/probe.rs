@@ -602,7 +602,7 @@ pub fn run(p: &Probe) -> Report {
     );
     if p.prompt {
         rep.out.push(
-            "warning: hook probe --with-prompt records one synthetic user turn per harness in the ingest queue and a recall log entry; the idle flush sends the turn to extraction (one model call, expected to yield no memory)"
+            "warning: hook probe --with-prompt records one synthetic user turn per harness in the ingest log and a recall log entry; the idle flush sends the turn to extraction (one model call, expected to yield no memory)"
                 .to_owned(),
         );
     }

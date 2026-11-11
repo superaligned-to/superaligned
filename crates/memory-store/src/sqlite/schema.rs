@@ -96,7 +96,7 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<String, StoreError> {
 
 /// Renames the state keys the journals were stored under, once.
 fn rename_keys(tx: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
-    use crate::renames::{MARKER, RENAMED, conflict, pairs_of};
+    use crate::renames::{MARKER, conflict, earlier_suffixes, pairs_of};
     let done: Option<i64> = tx
         .query_row("select 1 from documents where key = ?1", [MARKER], |r| {
             r.get(0)
@@ -106,7 +106,7 @@ fn rename_keys(tx: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
         return Ok(());
     }
     let mut keys = Vec::new();
-    for (old, _) in RENAMED {
+    for old in earlier_suffixes() {
         let like = format!("%{old}");
         for table in ["documents", "stream_entries"] {
             let mut st = tx.prepare(&format!(

@@ -109,7 +109,7 @@ fn tool_call(name: &str, outcome: ToolCompletion) -> ToolFinishedParams {
 
 async fn observed(dir: &Path, want: impl Fn(&str) -> bool) -> bool {
     for _ in 0..100 {
-        let queue = memory_service::ingest_queue::read_queue(dir, "alpha", usize::MAX)
+        let queue = memory_service::ingest_log::read_log(dir, "alpha", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         if queue
@@ -192,7 +192,7 @@ fn prompts_recall_context_and_events_are_captured_over_aclp() {
                 })
                 .await
             );
-            let queue = memory_service::ingest_queue::read_queue(dir.path(), "alpha", usize::MAX)
+            let queue = memory_service::ingest_log::read_log(dir.path(), "alpha", usize::MAX)
                 .await
                 .unwrap_or_else(|error| panic!("{error}"));
             assert!(

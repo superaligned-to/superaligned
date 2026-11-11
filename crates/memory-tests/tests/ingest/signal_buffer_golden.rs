@@ -374,20 +374,14 @@ type Svc = memory_service::service::MemoryService<memory_store::sqlite::SqliteSt
 
 async fn idle_service(
     dir: &std::path::Path,
-) -> (
-    Svc,
-    Arc<Mutex<Vec<memory_service::ingest_queue::QueueEntry>>>,
-) {
+) -> (Svc, Arc<Mutex<Vec<memory_service::ingest_log::LogEntry>>>) {
     service_with(dir, Arc::new(NoFacts)).await
 }
 
 async fn service_with(
     dir: &std::path::Path,
     transport: Arc<dyn memory_service::llm::Transport>,
-) -> (
-    Svc,
-    Arc<Mutex<Vec<memory_service::ingest_queue::QueueEntry>>>,
-) {
+) -> (Svc, Arc<Mutex<Vec<memory_service::ingest_log::LogEntry>>>) {
     use memory_store::port::StorageLike as _;
     let raw = JsonValue::from_json_str(&format!(
         r#"{{"data_dir":"{}","embedding_api_key":"sk-test","namespaces":[{{"name":"alpha"}}],"buffer_max_minutes":15}}"#,
@@ -415,7 +409,7 @@ async fn service_with(
     let held = queue.clone();
     let mut deps = memory_service::service::ServiceDeps::new(cfg, storage, Arc::new(client));
     deps.clock = memory_service::service::Clock::fixed("2026-03-01T00:00:00.000Z", AT_MS);
-    deps.queue = Some(Arc::new(move |entry| {
+    deps.log = Some(Arc::new(move |entry| {
         let held = held.clone();
         Box::pin(async move {
             held.lock().unwrap_or_else(|e| e.into_inner()).push(entry);
@@ -441,7 +435,7 @@ fn idle_turn(content: &str, role: Role, flush: bool) -> memory_service::service:
     }
 }
 
-fn extractions(queue: &Mutex<Vec<memory_service::ingest_queue::QueueEntry>>) -> usize {
+fn extractions(queue: &Mutex<Vec<memory_service::ingest_log::LogEntry>>) -> usize {
     queue
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -950,7 +944,7 @@ async fn stored(dir: &std::path::Path) -> usize {
         .len()
 }
 
-fn observed(queue: &Mutex<Vec<memory_service::ingest_queue::QueueEntry>>) -> usize {
+fn observed(queue: &Mutex<Vec<memory_service::ingest_log::LogEntry>>) -> usize {
     queue
         .lock()
         .unwrap_or_else(|e| e.into_inner())

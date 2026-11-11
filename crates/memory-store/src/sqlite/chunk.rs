@@ -47,7 +47,7 @@ fn split(tx: &Transaction<'_>, key: &str, rowid: i64) -> Result<(), StoreError> 
     Ok(())
 }
 
-/// Splits every queue and recall-log body held whole into one row per line,
+/// Splits every ingest-log and recall-log body held whole into one row per line,
 /// in the transaction that opens the store.
 pub(crate) fn chunk_documents(tx: &Transaction<'_>) -> Result<(), StoreError> {
     let mut found: Vec<(String, i64)> = Vec::new();

@@ -175,8 +175,8 @@ async fn the_recorded_correction_ledger_replays() {
     let outcome = sweep_corrections(
         sweep_dir.path(),
         CorrectionRetention {
-            queue_retention_days: 30.0,
-            queue_max_age_days: 365.0,
+            ingest_log_retention_days: 30.0,
+            ingest_log_max_age_days: 365.0,
         },
         now_ms,
     )
@@ -340,7 +340,7 @@ async fn the_recorded_recall_log_replays() {
     let outcomes = sweep_recall_logs(
         dir.path(),
         &RecallSweepPolicy {
-            queue_retention_days: 30.0,
+            ingest_log_retention_days: 30.0,
             recall_log_retention_days: Some(365.0),
             namespaces: vec!["main".to_owned()],
         },

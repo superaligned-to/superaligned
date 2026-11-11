@@ -21,8 +21,8 @@ const NAMESPACE_FILES: [&str; 12] = [
     "ingest-journal-dropped.json",
     "recall-journal.jsonl",
     "recall-journal-dropped.json",
-    "ingest-queue.jsonl",
-    "ingest-queue-dropped.json",
+    "ingest-log.jsonl",
+    "ingest-log-dropped.json",
     "recall-log.jsonl",
     "recall-log-dropped.json",
     "aliases.jsonl",
@@ -179,7 +179,7 @@ mod tests {
     fn only_store_content_is_allowed() {
         let ns = namespace_dirs(["team"]);
         for k in [
-            "team/ingest-queue.jsonl",
+            "team/ingest-log.jsonl",
             "team/memories/a/b.md",
             "team/vectors.jsonl",
             "state/settings.toml",

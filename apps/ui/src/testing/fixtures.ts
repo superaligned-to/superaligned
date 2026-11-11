@@ -37,7 +37,7 @@ export const overview = {
     dataDir: "/tmp/memory",
     totalBytes: 1257429375,
     files: 28459,
-    streams: [{ name: "ingest queue", where: "*/ingest-queue.jsonl", bytes: 551465871, files: 1 }],
+    streams: [{ name: "ingest log", where: "*/ingest-log.jsonl", bytes: 551465871, files: 1 }],
     connections: 0,
   },
 };
@@ -171,7 +171,7 @@ export const ingestHealth = {
   observedPerDay: [{ day: "2026-11-06", observed: 3025 }],
 };
 
-export const ingestQueue = {
+export const ingestLog = {
   namespace: "team",
   nextCursor: null,
   limit: 30,
@@ -220,7 +220,7 @@ export const dashboard = {
   "/v1/memories/mem-5a41725e5b4169b3ab966abd": memoryFile,
   "/v1/activity": activity,
   "/v1/recalls": recalls,
-  "/v1/ingest-queue/health": ingestHealth,
-  "/v1/ingest-queue": ingestQueue,
+  "/v1/ingest-log/health": ingestHealth,
+  "/v1/ingest-log": ingestLog,
   "/v1/memories/changes": changes,
 };

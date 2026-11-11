@@ -211,7 +211,7 @@ async fn the_store_commands_refuse_bad_arguments_with_their_usage() {
     let ws = workspace();
     let cfg = ws.cfg();
     for (cmd, bad, usage) in [
-        ("ingest-queue", "--limit", "usage: memory ingest-queue"),
+        ("ingest-log", "--limit", "usage: memory ingest-log"),
         ("export", "--bogus", "usage: memory export"),
         ("purge", "--bogus", "usage: memory purge"),
     ] {
@@ -225,7 +225,7 @@ async fn the_store_commands_refuse_bad_arguments_with_their_usage() {
     assert!(joined(&short.err).contains("at least 30"));
     let inverted = ws
         .run(&[
-            "ingest-queue",
+            "ingest-log",
             "--since",
             "2026-02-01",
             "--until",
@@ -257,7 +257,7 @@ async fn export_writes_a_header_and_a_private_file() {
         .map(|m| m.permissions().mode() & 0o777)
         .unwrap_or(0);
     assert_eq!(mode, 0o600);
-    let empty = ws.run(&["ingest-queue", "--config", &cfg]).await;
+    let empty = ws.run(&["ingest-log", "--config", &cfg]).await;
     assert_eq!((empty.exit_code, empty.out.len()), (0, 0));
 }
 

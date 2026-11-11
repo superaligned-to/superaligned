@@ -1,7 +1,7 @@
 use super::*;
 use crate::port::StateStore;
 
-fn queue_line(n: usize) -> String {
+fn log_line(n: usize) -> String {
     format!(
         "{{\"at\":\"2026-11-01T00:00:00.000Z\",\"n\":{n},\"pad\":\"{}\"}}\n",
         "x".repeat(250)
@@ -19,15 +19,15 @@ async fn open_at(url: &str, schema: &str) -> PostgresStore {
 }
 
 #[tokio::test]
-async fn a_queue_body_written_whole_is_split_into_rows_in_order_and_survives_a_rollback() {
+async fn a_log_body_written_whole_is_split_into_rows_in_order_and_survives_a_rollback() {
     let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
         eprintln!("PostgreSQL chunk test skipped: MEMORY_TEST_DATABASE_URL is unset");
         return;
     };
     let schema = format!("test_chunk_{}", uuid::Uuid::new_v4().simple());
-    let key = "team/ingest-queue.jsonl";
+    let key = "team/ingest-log.jsonl";
     let lines = 30_000;
-    let head: String = (0..lines).map(queue_line).collect();
+    let head: String = (0..lines).map(log_line).collect();
     assert!(head.len() > crate::chunking::SLICE);
     let store = open_at(&url, &schema).await;
     let state = store.state();
@@ -37,7 +37,7 @@ async fn a_queue_body_written_whole_is_split_into_rows_in_order_and_survives_a_r
         .unwrap_or_else(|e| panic!("{e}"));
     for n in lines..lines + 3 {
         state
-            .append(key, &queue_line(n))
+            .append(key, &log_line(n))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
     }
@@ -85,7 +85,7 @@ async fn a_queue_body_written_whole_is_split_into_rows_in_order_and_survives_a_r
 
     let state = open_at(&url, &schema).await.state();
     let all = state.read(key).await.ok().flatten().unwrap_or_default();
-    let want: String = (0..lines + 3).map(queue_line).collect();
+    let want: String = (0..lines + 3).map(log_line).collect();
     assert_eq!(all, want);
     let (lo, hi) = state
         .stream_bounds(key)
@@ -96,13 +96,10 @@ async fn a_queue_body_written_whole_is_split_into_rows_in_order_and_survives_a_r
     assert!(lo > 0 && hi >= lo, "no whole body is left: {lo}..{hi}");
     assert_eq!(state.stream_count(key).await.ok(), Some(lines as u64 + 3));
     let first = state.stream_seek(key, lo, 2).await.unwrap_or_default();
-    assert_eq!(first[0].1, queue_line(0));
-    assert_eq!(first[1].1, queue_line(1));
+    assert_eq!(first[0].1, log_line(0));
+    assert_eq!(first[1].1, log_line(1));
     let tail = state.stream_seek(key, hi, 5).await.unwrap_or_default();
-    assert_eq!(
-        tail.last().map(|t| t.1.clone()),
-        Some(queue_line(lines + 2))
-    );
+    assert_eq!(tail.last().map(|t| t.1.clone()), Some(log_line(lines + 2)));
     let nth = state.stream_nth(key, 10).await.ok().flatten();
     assert!(nth.is_some_and(|s| s > lo));
 
@@ -140,12 +137,12 @@ fn rss_mb() -> u64 {
 
 #[tokio::test]
 #[ignore = "writes and splits a 350 MB body; run with --ignored --nocapture"]
-async fn a_large_queue_is_split_and_read_back_by_window() {
+async fn a_large_log_is_split_and_read_back_by_window() {
     let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
         return;
     };
     let schema = format!("test_chunk_big_{}", uuid::Uuid::new_v4().simple());
-    let key = "team/ingest-queue.jsonl";
+    let key = "team/ingest-log.jsonl";
     let lines = 1_300_000usize;
     let line = |n: usize| {
         let pad = if n.is_multiple_of(4) { 540 } else { 20 };

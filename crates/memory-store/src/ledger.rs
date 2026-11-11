@@ -1,12 +1,12 @@
-//! The append store every queue and ledger file shares.
+//! The append store every log and ledger file shares.
 //!
-//! Ported from the shared mechanics of `apps/server/src/ingest-queue.ts`,
+//! Ported from the shared mechanics of `apps/server/src/ingest-log.ts`,
 //! and `src/recall-log.ts`: the
 //! `onePerFile` serialization, the never-throwing append (the caller decides
 //! what a dropped append means), the JSONL reader that skips blank and
 //! unparseable lines, the tail-window reader with its growth and cap, and the
 //! dropped-append counter. The typed entry shapes and the log messages stay in
-//! `memory-service`, where the queue modules live.
+//! `memory-service`, where the log modules live.
 
 use std::future::Future;
 use std::path::Path;
@@ -65,7 +65,7 @@ fn parse_jsonl<E: DeserializeOwned>(raw: &str) -> Vec<E> {
         .collect()
 }
 
-/// A page of a queue read from the end of the stream. `None` means "read it
+/// A page of a log read from the end of the stream. `None` means "read it
 /// whole": either the backend cannot seek, or the window grew past the cap
 /// without holding enough entries. `Some` with `from_start` semantics is the
 /// ready page — newest entries last, as the file is append-ordered.
@@ -267,9 +267,9 @@ mod bounded_tests {
     }
 
     #[tokio::test]
-    async fn a_time_window_avoids_a_large_queues_head() {
-        let dir = crate::tests_support::temp_store("memory-bounded-queue-");
-        let target = dir.path().join("queue.jsonl");
+    async fn a_time_window_avoids_a_large_logs_head() {
+        let dir = crate::tests_support::temp_store("memory-bounded-log-");
+        let target = dir.path().join("log.jsonl");
         let mut body = String::new();
         for n in 0..100_000u64 {
             body.push_str(&format!(
@@ -399,7 +399,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reading_an_absent_queue_answers_an_empty_page() {
+    async fn reading_an_absent_log_answers_an_empty_page() {
         let dir = crate::tests_support::temp_store("memory-ledger-absent-");
         let lines: Vec<Line> = read_jsonl(&dir.path().join("missing.jsonl"))
             .await
@@ -408,7 +408,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_small_queue_comes_back_whole_from_the_tail_window() {
+    async fn a_small_log_comes_back_whole_from_the_tail_window() {
         let dir = crate::tests_support::temp_store("memory-ledger-tail-");
         let target = dir.path().join("events.jsonl");
         append_line(&target, "{\"n\":1}\n")
@@ -447,7 +447,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_queue_past_the_window_cap_asks_the_caller_to_read_it_whole() {
+    async fn a_log_past_the_window_cap_asks_the_caller_to_read_it_whole() {
         let dir = crate::tests_support::temp_store("memory-ledger-cap-");
         let target = dir.path().join("events.jsonl");
         // Past 16 MiB: the window reaches 16 MiB only after passing the 8 MiB
@@ -460,13 +460,13 @@ mod tests {
         let lines: Option<Vec<Line>> = read_jsonl_window(&target, 1)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(lines, None, "an oversized queue falls back to a whole read");
+        assert_eq!(lines, None, "an oversized log falls back to a whole read");
     }
 
     #[tokio::test]
     async fn the_dropped_counter_increments_under_the_lock() {
         let dir = crate::tests_support::temp_store("memory-ledger-dropped-");
-        let target = dir.path().join("ingest-queue-dropped.json");
+        let target = dir.path().join("ingest-log-dropped.json");
         assert_eq!(
             read_dropped_count(&target)
                 .await

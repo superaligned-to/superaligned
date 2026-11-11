@@ -16,14 +16,14 @@ The OSS repository is currently private.
   state of an old filesystem install into the configured driver and verifies
   the copy, `memory init` and `memory doctor` point at it, and container
   installs now default to SQLite. Vectors live only in the database tables.
-  Code that wrote the ingest queue's retention rewrites, the dropped-append
+  Code that wrote the ingest log's retention rewrites, the dropped-append
   counters, the correction and recall-log rewrites and the import manifest to
   files under `data_dir` now writes them to the store, so a database install
   no longer keeps a second, disk copy of them.
 
 ### Changed
 
-- The ingest queue and the recall log are stored as one row per line and stay
+- The ingest log and the recall log are stored as one row per line and stay
   that way. The retention sweep used to read the whole log and write it back
   as a single body, which collapsed every row into one document of hundreds of
   megabytes that each windowed read then had to fetch and parse. A sweep now
@@ -37,7 +37,7 @@ The OSS repository is currently private.
 
 ### Fixed
 
-- Activity and ingest health no longer read the whole queue tail. A read that
+- Activity and ingest health no longer read the whole ingest log tail. A read that
   starts at a time finds the first entry of the window by halving the stream's
   sequence range, then reads forward only the window, and ingest health takes
   its baseline observation count from the hourly rollup instead of re-counting
@@ -45,17 +45,21 @@ The OSS repository is currently private.
 
 ### Changed
 
-- The ingest journal is the ingest queue and the recall journal is the recall
-  log, in the code, the settings (`queue_retention_days`, `queue_max_age_days`,
-  `recall_log_retention_days`, `backup_queue_archive_days`; the earlier names
-  still load) and the stored keys. The first open of a store renames
-  `<ns>/ingest-journal.jsonl`, `<ns>/ingest-journal-dropped.json`,
-  `<ns>/recall-journal.jsonl` and `<ns>/recall-journal-dropped.json` to
-  `ingest-queue`, `ingest-queue-dropped`, `recall-log` and `recall-log-dropped`
-  in one transaction, once, and leaves a key alone, with a warning, when the new
-  name already exists. A restore or `migrate-store` writes the new names, and
-  the archive of swept queue text is kept under `queue/` (the earlier
-  `journal/` archive still expires).
+- The ingest journal is the ingest log and the recall journal is the recall
+  log, in the code, the routes (`GET /v1/ingest-log`, `/v1/ingest-log/health`),
+  `memory ingest-log`, the MCP tool `ingest_log`, the settings
+  (`ingest_log_retention_days`, `ingest_log_max_age_days`,
+  `recall_log_retention_days`, `backup_ingest_log_archive_days`; the journal
+  and queue spellings still load) and the stored keys. The first open of a
+  store renames `<ns>/ingest-journal.jsonl` and `<ns>/ingest-queue.jsonl`,
+  their `-dropped` and `-swept` companions and `<ns>/recall-journal.jsonl` and
+  its `-dropped` companion to `ingest-log`, `ingest-log-dropped`,
+  `ingest-log-swept`, `recall-log` and `recall-log-dropped` in one
+  transaction, once, and leaves a key alone, with a warning, when the new name
+  already exists. A restore or `migrate-store` writes the new names, and the
+  archive of swept log text is kept under `ingest-log/` (the earlier `queue/`
+  and `journal/` archives still expire). The name "ingest queue" is now the
+  work queue that feeds extraction.
 
 - The dashboard navigates from a collapsible sidebar with a hand-built icon
   set, a new mark and favicon (sources in `apps/ui/public/brand`), the

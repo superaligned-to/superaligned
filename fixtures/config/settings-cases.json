@@ -199,10 +199,10 @@
     {
       "name": "an-invariant-violation",
       "patch": {
-        "queue_max_age_days": 3,
-        "queue_retention_days": 3
+        "ingest_log_max_age_days": 3,
+        "ingest_log_retention_days": 3
       },
-      "message": "queue_max_age_days (3) must exceed queue_retention_days (3)",
+      "message": "ingest_log_max_age_days (3) must exceed ingest_log_retention_days (3)",
       "storeUntouched": true,
       "audited": false
     },

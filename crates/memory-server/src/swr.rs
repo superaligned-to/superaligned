@@ -10,7 +10,7 @@ const MAX_ENTRIES: usize = 256;
 const HEAVY: [&str; 6] = [
     "GET /v1/memories/counts",
     "GET /v1/activity",
-    "GET /v1/ingest-queue/health",
+    "GET /v1/ingest-log/health",
     "GET /v1/overview",
     "GET /v1/recalls",
     "GET /v1/graph",

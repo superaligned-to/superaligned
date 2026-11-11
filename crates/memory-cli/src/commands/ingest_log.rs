@@ -1,8 +1,8 @@
 use memory_core::js_json::JsonValue;
 use memory_core::temporal::parse_instant;
 use memory_service::config::Config;
-use memory_service::ingest_queue::{
-    QUEUE_STAGES, QUEUE_VERDICTS, QueueMatch, queue_matches, read_queue_tail, select_queue_entries,
+use memory_service::ingest_log::{
+    LOG_STAGES, LOG_VERDICTS, LogMatch, log_matches, read_log_tail, select_log_entries,
 };
 
 use crate::args::{last_of, parse_long};
@@ -22,26 +22,26 @@ const FLAGS: [&str; 9] = [
 
 const DEFAULT_LIMIT: usize = 1000;
 
-pub const INGEST_QUEUE_USAGE: &str = "usage: memory ingest-queue [--namespace <ns>] [--stage <stage>] [--reason <reason>] [--session <key>] [--token <id>] [--limit <n>] [--since <iso>] [--until <iso>]";
+pub const INGEST_LOG_USAGE: &str = "usage: memory ingest-log [--namespace <ns>] [--stage <stage>] [--reason <reason>] [--session <key>] [--token <id>] [--limit <n>] [--since <iso>] [--until <iso>]";
 
 fn bad(msg: String) -> CommandResult {
-    CommandResult::fail(vec![msg, INGEST_QUEUE_USAGE.to_owned()])
+    CommandResult::fail(vec![msg, INGEST_LOG_USAGE.to_owned()])
 }
 
-fn filters(parsed: &[(String, String)]) -> Result<QueueMatch, String> {
+fn filters(parsed: &[(String, String)]) -> Result<LogMatch, String> {
     let stage = last_of(parsed, "--stage");
     if let Some(s) = stage
-        && !QUEUE_STAGES.contains(&s)
+        && !LOG_STAGES.contains(&s)
     {
-        return Err(format!("--stage takes one of: {}", QUEUE_STAGES.join(", ")));
+        return Err(format!("--stage takes one of: {}", LOG_STAGES.join(", ")));
     }
     let reason = last_of(parsed, "--reason");
     if let Some(r) = reason
-        && !QUEUE_VERDICTS.contains(&r)
+        && !LOG_VERDICTS.contains(&r)
     {
         return Err(format!(
             "--reason takes one of: {}",
-            QUEUE_VERDICTS.join(", ")
+            LOG_VERDICTS.join(", ")
         ));
     }
     let mut limit = DEFAULT_LIMIT;
@@ -67,7 +67,7 @@ fn filters(parsed: &[(String, String)]) -> Result<QueueMatch, String> {
     {
         return Err("--until is before --since".to_owned());
     }
-    Ok(QueueMatch {
+    Ok(LogMatch {
         stage: stage.map(str::to_owned),
         verdict: reason.map(str::to_owned),
         session: last_of(parsed, "--session").map(str::to_owned),
@@ -78,7 +78,7 @@ fn filters(parsed: &[(String, String)]) -> Result<QueueMatch, String> {
     })
 }
 
-pub async fn run_ingest_queue(cfg: &Config, argv: &[String]) -> CommandResult {
+pub async fn run_ingest_log(cfg: &Config, argv: &[String]) -> CommandResult {
     let parsed = match parse_long(argv, &FLAGS, &[]) {
         Ok(p) => p,
         Err(e) => return bad(e),
@@ -88,13 +88,13 @@ pub async fn run_ingest_queue(cfg: &Config, argv: &[String]) -> CommandResult {
         Err(e) => return bad(e),
     };
     let ns = last_of(&parsed, "--namespace").unwrap_or(&cfg.default_namespace);
-    let enough = |rows: &[_]| queue_matches(rows, &sel).iter().filter(|k| **k).count() >= sel.limit;
-    let mut entries = match read_queue_tail(std::path::Path::new(&cfg.data_dir), ns, enough).await {
+    let enough = |rows: &[_]| log_matches(rows, &sel).iter().filter(|k| **k).count() >= sel.limit;
+    let mut entries = match read_log_tail(std::path::Path::new(&cfg.data_dir), ns, enough).await {
         Ok(e) => e,
         Err(e) => return CommandResult::fail(vec![e.to_string()]),
     };
     entries.reverse();
-    let out = select_queue_entries(&entries, &sel)
+    let out = select_log_entries(&entries, &sel)
         .iter()
         .filter_map(|e| serde_json::to_string(e).ok())
         .collect();

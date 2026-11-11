@@ -80,7 +80,7 @@ pub(super) async fn split(client: &Client, key: &str) -> Result<(), StoreError> 
     Ok(())
 }
 
-/// Splits every queue and recall-log body held whole into one row per line.
+/// Splits every ingest-log and recall-log body held whole into one row per line.
 /// Each key moves in its own transaction: a crash leaves the body in place and
 /// the next open starts that key again.
 pub async fn chunk_documents(client: &Client, schema: &str) -> Result<(), StoreError> {

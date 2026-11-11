@@ -5,7 +5,7 @@
 //! default schema is `memory`.
 //!
 //! The ladder recognizes versions 1–3 and is idempotent: version 1 creates the
-//! tables, version 2 moves queue bodies to `bytea` (queue text can carry
+//! tables, version 2 moves log bodies to `bytea` (log text can carry
 //! NUL separators, which PostgreSQL `text` cannot), version 3 adds the
 //! `projection_revision` counter and the per-memory `version` uuid. A newer
 //! version is refused with the Node message shape; the DDL text is the Node
@@ -93,7 +93,7 @@ pub const VERSION_1_STATEMENTS: [&str; 6] = [
     "create index stream_entries_key_sequence on stream_entries(key, sequence)",
 ];
 
-/// The version-2 steps: queue bodies become `bytea`.
+/// The version-2 steps: log bodies become `bytea`.
 pub const VERSION_2_STATEMENTS: [&str; 3] = [
     "alter table documents alter column body type bytea using convert_to(body, 'UTF8')",
     "alter table stream_entries alter column body type bytea using convert_to(body, 'UTF8')",
@@ -211,8 +211,8 @@ pub async fn migrate(client: &Client, schema: &str) -> Result<String, StoreError
 
 /// Renames the state keys the journals were stored under, once, in its own
 /// transaction on the migration connection.
-pub async fn rename_queue_keys(client: &Client, schema: &str) -> Result<(), StoreError> {
-    use crate::renames::{MARKER, RENAMED, conflict, pairs_of};
+pub async fn rename_log_keys(client: &Client, schema: &str) -> Result<(), StoreError> {
+    use crate::renames::{MARKER, conflict, earlier_suffixes, pairs_of};
     let fail = |error: tokio_postgres::Error| StoreError::message(error.to_string());
     client.execute("begin", &[]).await.map_err(fail)?;
     let run = async {
@@ -228,7 +228,7 @@ pub async fn rename_queue_keys(client: &Client, schema: &str) -> Result<(), Stor
             return Ok(());
         }
         let mut keys = Vec::new();
-        for (old, _) in RENAMED {
+        for old in earlier_suffixes() {
             let like = format!("%{old}");
             let rows = client
                 .query(

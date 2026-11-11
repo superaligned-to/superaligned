@@ -543,8 +543,8 @@ const DAY_MS: f64 = 86_400_000.0;
 /// The retention policy the sweep reads.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CorrectionRetention {
-    pub queue_retention_days: f64,
-    pub queue_max_age_days: f64,
+    pub ingest_log_retention_days: f64,
+    pub ingest_log_max_age_days: f64,
 }
 
 /// The sweep's counts.
@@ -624,8 +624,8 @@ pub async fn sweep_corrections(
         };
         let (body, stripped, removed) = sweep_body(
             &raw,
-            now_ms - retention.queue_retention_days * DAY_MS,
-            now_ms - retention.queue_max_age_days * DAY_MS,
+            now_ms - retention.ingest_log_retention_days * DAY_MS,
+            now_ms - retention.ingest_log_max_age_days * DAY_MS,
         );
         if stripped == 0 && removed == 0 {
             return CorrectionSweep::default();

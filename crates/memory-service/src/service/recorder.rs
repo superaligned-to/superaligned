@@ -59,8 +59,7 @@ impl Recorder {
             let target = recall_dropped_path_for(&self.data_dir, &s.entry.namespace);
             let namespace = s.entry.namespace.clone();
             tokio::spawn(async move {
-                let _ =
-                    crate::ingest_queue::record_dropped(&target, "recall log", &namespace).await;
+                let _ = crate::ingest_log::record_dropped(&target, "recall log", &namespace).await;
             });
         }
     }

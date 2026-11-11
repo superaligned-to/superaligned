@@ -4,7 +4,7 @@ use memory_core::js_json::JsonValue;
 use memory_service::admin::eff::Eff;
 use memory_service::config::Config;
 use memory_service::correction_ledger::{CorrectionRetention, sweep_corrections};
-use memory_service::ingest_queue::sweep_queues;
+use memory_service::ingest_log::sweep_logs;
 use memory_service::recall_feedback::{RecallFeedbackRetention, sweep_recall_feedback};
 use memory_service::recall_log::{RecallSweepPolicy, sweep_recall_logs};
 use memory_service::settings::{StoreEntries, read_store_async};
@@ -27,8 +27,8 @@ pub async fn sweep_all(
 ) {
     let e = Eff(entries);
     let dir = Path::new(e.str("data_dir").unwrap_or_default());
-    let retention = e.num("queue_retention_days");
-    let max_age = e.num("queue_max_age_days");
+    let retention = e.num("ingest_log_retention_days");
+    let max_age = e.num("ingest_log_max_age_days");
     let recall = e
         .get("recall_log_retention_days")
         .and_then(JsonValue::as_f64);
@@ -36,7 +36,7 @@ pub async fn sweep_all(
         .get("audit_retention_days")
         .and_then(JsonValue::as_f64)
         .map(|d| d.max(0.0) as u32);
-    let _ = sweep_queues(
+    let _ = sweep_logs(
         dir,
         &namespaces,
         retention.max(0.0) as u32,
@@ -49,7 +49,7 @@ pub async fn sweep_all(
     let _ = sweep_recall_logs(
         dir,
         &RecallSweepPolicy {
-            queue_retention_days: retention,
+            ingest_log_retention_days: retention,
             recall_log_retention_days: recall,
             namespaces,
         },
@@ -67,8 +67,8 @@ pub async fn sweep_all(
     let _ = sweep_corrections(
         dir,
         CorrectionRetention {
-            queue_retention_days: retention,
-            queue_max_age_days: max_age,
+            ingest_log_retention_days: retention,
+            ingest_log_max_age_days: max_age,
         },
         at,
     )

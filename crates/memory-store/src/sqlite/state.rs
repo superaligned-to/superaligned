@@ -226,7 +226,7 @@ impl StateStore for SqliteStateStore {
                 let mut keys = stmt
                     .query_map([&prefix], |r| r.get::<_, String>(0))?
                     .collect::<Result<Vec<_>, _>>()?;
-                keys.retain(|k| k != crate::renames::MARKER);
+                keys.retain(|k| !crate::renames::is_marker(k));
                 Ok(keys)
             })
             .await

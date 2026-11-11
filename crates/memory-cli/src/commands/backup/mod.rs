@@ -126,8 +126,8 @@ pub async fn now(cfg: &Config, home: &str, sink: &SharedSink) -> Result<Vec<Stri
     Ok(out)
 }
 
-/// Expired snapshots, snapshots that never got a manifest, and queue
-/// archive older than `backup_queue_archive_days`.
+/// Expired snapshots, snapshots that never got a manifest, and ingest log
+/// archive older than `backup_ingest_log_archive_days`.
 pub async fn prune(
     cfg: &Config,
     sink: &SharedSink,
@@ -149,8 +149,9 @@ pub async fn prune(
     }
     let mut archive = Vec::new();
     for prefix in [
-        memory_service::backup::QUEUE,
-        memory_service::backup::EARLIER_QUEUE,
+        memory_service::backup::INGEST_LOG,
+        memory_service::backup::EARLIER_ARCHIVE[0],
+        memory_service::backup::EARLIER_ARCHIVE[1],
     ] {
         archive.extend(
             sink.list(&format!("{prefix}/"))
@@ -158,7 +159,7 @@ pub async fn prune(
                 .map_err(|e| e.to_string())?,
         );
     }
-    let old = expired_archive(&archive, cfg.backup_queue_archive_days, now);
+    let old = expired_archive(&archive, cfg.backup_ingest_log_archive_days, now);
     for k in &old {
         sink.delete(k).await.map_err(|e| format!("{k}: {e}"))?;
     }

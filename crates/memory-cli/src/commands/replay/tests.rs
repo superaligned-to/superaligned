@@ -51,7 +51,7 @@ fn queue_reply(hash: &str) -> String {
 async fn dry_run_counts_and_never_posts() {
     let hash = compute_hash("first prompt");
     let stub = serve(move |req| {
-        if req.starts_with("GET /v1/ingest-queue") {
+        if req.starts_with("GET /v1/ingest-log") {
             (200, queue_reply(&hash))
         } else {
             (500, "{}".to_owned())
@@ -76,7 +76,7 @@ async fn dry_run_counts_and_never_posts() {
 async fn apply_posts_the_unqueued_turns_with_observed_at_and_a_final_flush() {
     let hash = compute_hash("first prompt");
     let stub = serve(move |req| {
-        if req.starts_with("GET /v1/ingest-queue") {
+        if req.starts_with("GET /v1/ingest-log") {
             (200, queue_reply(&hash))
         } else {
             (200, r#"{"extracted":2}"#.to_owned())

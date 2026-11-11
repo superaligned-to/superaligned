@@ -416,8 +416,8 @@ fn invariant_of(effective: &StoreEntries) -> Option<String> {
             _ => Vec::new(),
         };
     crate::config::config_invariant(
-        number("queue_max_age_days"),
-        number("queue_retention_days"),
+        number("ingest_log_max_age_days"),
+        number("ingest_log_retention_days"),
         &default_namespace,
         &namespaces,
     )
@@ -744,9 +744,9 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
         render_number(effective_get(effective, "semantic_dedup_threshold"))
     );
     let queue = format!(
-        "The ingest queue keeps refused text for {} and its entries for {}.",
-        plural(number("queue_retention_days"), "day"),
-        plural(number("queue_max_age_days"), "day")
+        "The ingest log keeps refused text for {} and its entries for {}.",
+        plural(number("ingest_log_retention_days"), "day"),
+        plural(number("ingest_log_max_age_days"), "day")
     );
     let corrections = if flag("corrections_enabled") {
         "Detected corrections are applied to the memories they name, and the ledger records each application."
@@ -1188,7 +1188,7 @@ mod tests {
         for raw in [
             r#"{"listen_port":9}"#,
             r#"{"nope":1}"#,
-            r#"{"queue_max_age_days":1}"#,
+            r#"{"ingest_log_max_age_days":1}"#,
             r#"{"storage_driver":"postgres"}"#,
         ] {
             let result = write_store(&config, &patch(raw), "actor", "at").await;

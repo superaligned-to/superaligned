@@ -44,7 +44,7 @@ pub fn keep(key: &str) -> bool {
     let parts: Vec<&str> = key.split('/').collect();
     if matches!(parts.first(), Some(&"logs"))
         || key == "state/server.json"
-        || key == memory_store::renames::MARKER
+        || memory_store::renames::is_marker(key)
     {
         return false;
     }

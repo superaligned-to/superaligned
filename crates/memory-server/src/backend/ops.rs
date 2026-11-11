@@ -1,7 +1,7 @@
 use memory_core::js_json::JsonValue;
 use memory_service::activity::{ActivityRequest, UnlinkedInput};
 use memory_service::service::{
-    ConfirmRequest, Diagnosis, IngestQueueIn, PurgeRequest, RecallLogIn, StartImport,
+    ConfirmRequest, Diagnosis, IngestLogIn, PurgeRequest, RecallLogIn, StartImport,
 };
 use memory_store::port::StorageLike;
 
@@ -87,7 +87,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     let null = JsonValue::Null;
     let id = || c.id.map_or(JsonValue::Null, s);
     let out: Result<Out, Fail> = match c.key {
-        "GET /v1/ingest-queue/health" => svc
+        "GET /v1/ingest-log/health" => svc
             .ingest_health(p, q_num(c, "windowHours"))
             .await
             .map(Out::Json)
@@ -97,8 +97,8 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .await
             .map(Out::Json)
             .map_err(|f| fail_of(&f)),
-        "GET /v1/ingest-queue" => {
-            let req = IngestQueueIn {
+        "GET /v1/ingest-log" => {
+            let req = IngestLogIn {
                 cursor: qstr(url, "cursor"),
                 stage: qstr(url, "stage"),
                 reason: qstr(url, "reason"),
@@ -108,7 +108,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 until: qstr(url, "until"),
                 limit: q_num(c, "limit"),
             };
-            svc.ingest_queue(p, &req)
+            svc.ingest_log(p, &req)
                 .await
                 .map(Out::Json)
                 .map_err(|f| fail_of(&f))

@@ -13,9 +13,9 @@ use memory_store::backup::{FsSink, SharedSink};
 use crate::config::{BackupDriver, Config};
 
 pub const MANIFEST: &str = "manifest.json";
-pub const QUEUE: &str = "queue";
-/// The prefix the archive had while it was called the journal archive.
-pub const EARLIER_QUEUE: &str = "journal";
+pub const INGEST_LOG: &str = "ingest-log";
+/// The prefixes the archive had under its earlier names.
+pub const EARLIER_ARCHIVE: [&str; 2] = ["queue", "journal"];
 pub const STALE_MS: f64 = 36.0 * 3_600_000.0;
 pub const ORPHAN_MS: f64 = 6.0 * 3_600_000.0;
 const DAY_MS: f64 = 86_400_000.0;
@@ -297,13 +297,15 @@ pub fn expired<Z: TimeZone>(
         .collect()
 }
 
-/// Archived queue objects older than `days`, by the stamp in their name.
+/// Archived ingest log objects older than `days`, by the stamp in their name.
 #[must_use]
 pub fn expired_archive(keys: &[String], days: u32, now: f64) -> Vec<String> {
     let cutoff = now - f64::from(days) * DAY_MS;
     keys.iter()
         .filter(|k| {
-            k.starts_with(&format!("{QUEUE}/")) || k.starts_with(&format!("{EARLIER_QUEUE}/"))
+            [INGEST_LOG, EARLIER_ARCHIVE[0], EARLIER_ARCHIVE[1]]
+                .iter()
+                .any(|p| k.starts_with(&format!("{p}/")))
         })
         .filter(|k| {
             k.rsplit('/')
@@ -448,15 +450,19 @@ mod tests {
     }
 
     #[test]
-    fn the_queue_archive_expires_by_its_stamp() {
+    fn the_ingest_log_archive_expires_by_its_stamp() {
         let keys = vec![
+            "ingest-log/team/20250101T000000Z-cc.jsonl".to_owned(),
             "queue/team/ingest/20250101T000000Z-aa.jsonl".to_owned(),
             "queue/team/ingest/20260601T000000Z-bb.jsonl".to_owned(),
             "20250101T000000Z/manifest.json".to_owned(),
         ];
         assert_eq!(
             expired_archive(&keys, 365, ms(2, 0)),
-            vec!["queue/team/ingest/20250101T000000Z-aa.jsonl".to_owned()]
+            vec![
+                "ingest-log/team/20250101T000000Z-cc.jsonl".to_owned(),
+                "queue/team/ingest/20250101T000000Z-aa.jsonl".to_owned()
+            ]
         );
     }
 

@@ -2,7 +2,7 @@ use memory_core::js_json::JsonValue;
 use memory_core::temporal::{is_indexable, iso_instant, parse_instant};
 use memory_service::config::Config;
 use memory_service::correction_ledger::read_corrections;
-use memory_service::ingest_queue::read_queue;
+use memory_service::ingest_log::read_log;
 use memory_service::recall_feedback::read_recall_feedback;
 use memory_service::recall_log::read_recall_log;
 use memory_store::port::StorageLike;
@@ -17,13 +17,13 @@ pub const EXPORT_FORMAT_VERSION: u32 = 1;
 
 const STREAM_FLAGS: [(&str, &str); 5] = [
     ("--memories", "memories"),
-    ("--ingest-queue", "ingest-queue"),
+    ("--ingest-log", "ingest-log"),
     ("--recalls", "recalls"),
     ("--feedback", "feedback"),
     ("--corrections", "corrections"),
 ];
 
-pub const EXPORT_USAGE: &str = "usage: memory export [--namespace <ns>] [--since <iso>] [--until <iso>] [--memories] [--ingest-queue] [--recalls] [--feedback] [--corrections] [--out <file>]\n       memory export --format markdown --out <dir> [--namespace <ns>] [--since <iso>] [--until <iso>]";
+pub const EXPORT_USAGE: &str = "usage: memory export [--namespace <ns>] [--since <iso>] [--until <iso>] [--memories] [--ingest-log] [--recalls] [--feedback] [--corrections] [--out <file>]\n       memory export --format markdown --out <dir> [--namespace <ns>] [--since <iso>] [--until <iso>]";
 
 fn bad(msg: String) -> CommandResult {
     CommandResult::fail(vec![msg, EXPORT_USAGE.to_owned()])
@@ -88,8 +88,8 @@ async fn read_stream<S: StorageLike>(
                 JsonValue::Object(m).to_json_string()
             })
             .collect(),
-        "ingest-queue" => {
-            let mut entries = read_queue(dir, ns, usize::MAX).await.map_err(e)?;
+        "ingest-log" => {
+            let mut entries = read_log(dir, ns, usize::MAX).await.map_err(e)?;
             entries.reverse();
             entries
                 .into_iter()

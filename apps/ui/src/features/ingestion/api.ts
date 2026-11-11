@@ -29,7 +29,7 @@ export const IngestHealth = Schema.Struct({
 
 export type IngestHealth = typeof IngestHealth.Type;
 
-export const QueueEntry = Schema.Struct({
+export const LogEntry = Schema.Struct({
   at: Schema.String,
   sessionKey: Schema.String,
   observationId: Schema.String,
@@ -44,10 +44,10 @@ export const QueueEntry = Schema.Struct({
   memoryId: Opt(Schema.String),
 });
 
-export type QueueEntry = typeof QueueEntry.Type;
+export type LogEntry = typeof LogEntry.Type;
 
-export const QueuePage = Schema.Struct({
-  items: Schema.Array(QueueEntry),
+export const LogPage = Schema.Struct({
+  items: Schema.Array(LogEntry),
   nextCursor: Schema.NullOr(Schema.String),
 });
 
@@ -102,20 +102,20 @@ const chosen = (value: string): string | undefined => (value === "all" ? undefin
 export const ingestionQueries = (request: Request, namespace: string | undefined) => ({
   health: (hours: HealthWindow) =>
     readOptions(["ingest-health", namespace, hours], () =>
-      request(IngestHealth, path("/v1/ingest-queue/health", { namespace, windowHours: hours })),
+      request(IngestHealth, path("/v1/ingest-log/health", { namespace, windowHours: hours })),
     ),
   changes: readOptions(["changes", namespace], () =>
     request(Changes, path("/v1/memories/changes", { namespace, limit: 12 })),
   ),
-  queue: (stage: string, verdict: string) =>
+  log: (stage: string, verdict: string) =>
     infiniteQueryOptions({
-      queryKey: ["ingest-queue", namespace, stage, verdict],
+      queryKey: ["ingest-log", namespace, stage, verdict],
       initialPageParam: "",
       queryFn: ({ pageParam, signal }) =>
         runQuery(
           request(
-            QueuePage,
-            path("/v1/ingest-queue", {
+            LogPage,
+            path("/v1/ingest-log", {
               namespace,
               stage: chosen(stage),
               reason: chosen(verdict),
