@@ -11,7 +11,7 @@ pub struct SecretEnv {
     pub name: &'static str,
 }
 
-pub const SECRET_ENV: [SecretEnv; 6] = [
+pub const SECRET_ENV: [SecretEnv; 5] = [
     SecretEnv {
         key: "embedding_api_key",
         name: "MEMORY_EMBEDDING_API_KEY",
@@ -23,10 +23,6 @@ pub const SECRET_ENV: [SecretEnv; 6] = [
     SecretEnv {
         key: "decision_api_key",
         name: "MEMORY_DECISION_API_KEY",
-    },
-    SecretEnv {
-        key: "telegram_bot_token",
-        name: "MEMORY_TELEGRAM_BOT_TOKEN",
     },
     SecretEnv {
         key: "database_url",

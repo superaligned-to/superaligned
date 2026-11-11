@@ -20,7 +20,6 @@ content, prompts, credentials or tokens.
 | `ingest/costs-cases.json` | `memory-tests/tests/ingest/costs_golden.rs` |
 | `ingest/embeddings-cases.json` | `memory-tests/tests/ingest/embeddings_golden.rs` |
 | `ingest/extraction-cases.json` | `memory-tests/tests/ingest/extraction_golden.rs` |
-| `ingest/journal-alarm-cases.json` | `memory-tests/tests/ingest/journal_alarm_golden.rs` |
 | `ingest/llm-cases.json` | `memory-tests/tests/ingest/llm_golden.rs` |
 | `ingest/persist-cases.json` | `memory-tests/tests/wire/observe_golden.rs` |
 | `ingest/signal-buffer.json` | `memory-tests/tests/ingest/signal_buffer_golden.rs` |

@@ -126,6 +126,17 @@ pub fn upgraded_store(raw: &JsonValue) -> JsonValue {
                     | "maintenance_proposal_only"
                     | "retention_archive_days"
                     | "retention_protected_categories"
+                    | "alarm_window_hours"
+                    | "alarm_baseline_days"
+                    | "alarm_cooldown_hours"
+                    | "alarm_duplicate_share"
+                    | "alarmWindowHours"
+                    | "alarmBaselineDays"
+                    | "alarmCooldownHours"
+                    | "alarmDuplicateShare"
+                    | "telegram_bot_token"
+                    | "telegram_chat_id"
+                    | "telegram_thread_id"
             )
         })
         .cloned()
@@ -401,8 +412,6 @@ fn invariant_of(effective: &StoreEntries) -> Option<String> {
     crate::config::config_invariant(
         number("journal_max_age_days"),
         number("journal_retention_days"),
-        number("alarm_window_hours"),
-        number("alarm_baseline_days"),
         &default_namespace,
         &namespaces,
     )
@@ -1196,7 +1205,10 @@ mod tests {
             "janitorBudget": {"maxJobs": 500},
             "maintenance_proposal_only": false,
             "retention_archive_days": 365,
-            "retention_protected_categories": ["decision"]
+            "retention_protected_categories": ["decision"],
+            "alarm_window_hours": 24,
+            "alarmCooldownHours": 24,
+            "telegram_chat_id": "1"
         }"#,
         );
         let store = parse_store(&legacy).unwrap_or_else(|error| panic!("{error}"));

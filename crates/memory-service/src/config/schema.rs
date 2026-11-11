@@ -157,7 +157,7 @@ const DECISION_PROVIDERS: [&str; 4] = ["none", "jev", "openai", "chat"];
 const LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 const BACKUP_DRIVERS: [&str; 3] = ["none", "filesystem", "s3"];
 
-pub(crate) const FIELDS: [Field; 81] = [
+pub(crate) const FIELDS: [Field; 74] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -237,7 +237,7 @@ pub(crate) const FIELDS: [Field; 81] = [
     },
     Field {
         key: "database_url",
-        mutability: Mutability::Secret { registry: 4 },
+        mutability: Mutability::Secret { registry: 3 },
         scope: Scope::Config,
         default: Default::None,
         validator: Validator::UrlProtocol {
@@ -254,7 +254,7 @@ pub(crate) const FIELDS: [Field; 81] = [
     },
     Field {
         key: "redis_url",
-        mutability: Mutability::Secret { registry: 5 },
+        mutability: Mutability::Secret { registry: 4 },
         scope: Scope::Config,
         default: Default::None,
         validator: Validator::UrlProtocol {
@@ -281,7 +281,7 @@ pub(crate) const FIELDS: [Field; 81] = [
     Field {
         key: "embedding_api_key",
         mutability: Mutability::WritableSecret {
-            settings: 33,
+            settings: 24,
             registry: 0,
         },
         scope: Scope::Config,
@@ -344,7 +344,7 @@ pub(crate) const FIELDS: [Field; 81] = [
     Field {
         key: "llm_api_key",
         mutability: Mutability::WritableSecret {
-            settings: 32,
+            settings: 23,
             registry: 1,
         },
         scope: Scope::Config,
@@ -480,7 +480,7 @@ pub(crate) const FIELDS: [Field; 81] = [
     Field {
         key: "decision_api_key",
         mutability: Mutability::WritableSecret {
-            settings: 34,
+            settings: 25,
             registry: 2,
         },
         scope: Scope::Config,
@@ -543,7 +543,7 @@ pub(crate) const FIELDS: [Field; 81] = [
     },
     Field {
         key: "recall_include_source",
-        mutability: Mutability::Mutable { settings: 47 },
+        mutability: Mutability::Mutable { settings: 35 },
         scope: Scope::Config,
         default: Default::Bool(true),
         validator: Validator::Boolish,
@@ -592,7 +592,7 @@ pub(crate) const FIELDS: [Field; 81] = [
     },
     Field {
         key: "recall_prompt_min_similarity",
-        mutability: Mutability::Mutable { settings: 47 },
+        mutability: Mutability::Mutable { settings: 35 },
         scope: Scope::Config,
         default: Default::Ratio(0.6),
         validator: Validator::Ratio,
@@ -623,14 +623,14 @@ pub(crate) const FIELDS: [Field; 81] = [
     },
     Field {
         key: "journal_retention_days",
-        mutability: Mutability::Mutable { settings: 24 },
+        mutability: Mutability::Mutable { settings: 21 },
         scope: Scope::Config,
         default: Default::Int(14),
         validator: Validator::Intish { min: 0, max: 3650 },
     },
     Field {
         key: "journal_max_age_days",
-        mutability: Mutability::Mutable { settings: 25 },
+        mutability: Mutability::Mutable { settings: 22 },
         scope: Scope::Config,
         default: Default::Int(90),
         validator: Validator::Intish { min: 1, max: 3650 },
@@ -641,64 +641,6 @@ pub(crate) const FIELDS: [Field; 81] = [
         scope: Scope::Config,
         default: Default::Int(60),
         validator: Validator::Intish { min: 1, max: 1440 },
-    },
-    Field {
-        key: "alarm_window_hours",
-        mutability: Mutability::Mutable { settings: 26 },
-        scope: Scope::Config,
-        default: Default::Int(24),
-        validator: Validator::Intish { min: 1, max: 168 },
-    },
-    Field {
-        key: "alarm_baseline_days",
-        mutability: Mutability::Mutable { settings: 27 },
-        scope: Scope::Config,
-        default: Default::Int(7),
-        validator: Validator::Intish { min: 1, max: 365 },
-    },
-    Field {
-        key: "alarm_cooldown_hours",
-        mutability: Mutability::Mutable { settings: 28 },
-        scope: Scope::Config,
-        default: Default::Int(24),
-        validator: Validator::Intish { min: 0, max: 168 },
-    },
-    Field {
-        key: "alarm_duplicate_share",
-        mutability: Mutability::Mutable { settings: 29 },
-        scope: Scope::Config,
-        default: Default::Ratio(0.8),
-        validator: Validator::Ratio,
-    },
-    Field {
-        key: "telegram_bot_token",
-        mutability: Mutability::Secret { registry: 3 },
-        scope: Scope::Config,
-        default: Default::None,
-        validator: Validator::Str {
-            min1: true,
-            transform: Transform::Keep,
-        },
-    },
-    Field {
-        key: "telegram_chat_id",
-        mutability: Mutability::Mutable { settings: 30 },
-        scope: Scope::Config,
-        default: Default::None,
-        validator: Validator::Str {
-            min1: true,
-            transform: Transform::Keep,
-        },
-    },
-    Field {
-        key: "telegram_thread_id",
-        mutability: Mutability::Mutable { settings: 31 },
-        scope: Scope::Config,
-        default: Default::None,
-        validator: Validator::Intish {
-            min: 1,
-            max: 2147483647,
-        },
     },
     Field {
         key: "log_level",
@@ -775,7 +717,7 @@ pub(crate) const FIELDS: [Field; 81] = [
         key: "signal_words",
         default: Default::None,
         validator: Validator::SignalWords,
-        mutability: Mutability::Mutable { settings: 35 },
+        mutability: Mutability::Mutable { settings: 26 },
         scope: Scope::Settings,
     },
     Field {
@@ -785,21 +727,21 @@ pub(crate) const FIELDS: [Field; 81] = [
             min: 1,
             max: EXTRACTION_INSTRUCTION_MAX,
         },
-        mutability: Mutability::Mutable { settings: 36 },
+        mutability: Mutability::Mutable { settings: 27 },
         scope: Scope::Settings,
     },
     Field {
         key: "judge_enabled",
         default: Default::None,
         validator: Validator::StrictBool,
-        mutability: Mutability::Mutable { settings: 37 },
+        mutability: Mutability::Mutable { settings: 28 },
         scope: Scope::Settings,
     },
     Field {
         key: "corrections_enabled",
         default: Default::None,
         validator: Validator::StrictBool,
-        mutability: Mutability::Mutable { settings: 38 },
+        mutability: Mutability::Mutable { settings: 29 },
         scope: Scope::Settings,
     },
     Field {
@@ -811,7 +753,7 @@ pub(crate) const FIELDS: [Field; 81] = [
             list_max: NEVER_STORE_MAX,
             trim: false,
         },
-        mutability: Mutability::Mutable { settings: 39 },
+        mutability: Mutability::Mutable { settings: 30 },
         scope: Scope::Settings,
     },
     Field {
@@ -821,7 +763,7 @@ pub(crate) const FIELDS: [Field; 81] = [
             min: 0.0,
             max: 3650.0,
         },
-        mutability: Mutability::Mutable { settings: 43 },
+        mutability: Mutability::Mutable { settings: 31 },
         scope: Scope::Settings,
     },
     Field {
@@ -831,7 +773,7 @@ pub(crate) const FIELDS: [Field; 81] = [
             min: 1.0,
             max: 8760.0,
         },
-        mutability: Mutability::Mutable { settings: 44 },
+        mutability: Mutability::Mutable { settings: 32 },
         scope: Scope::Settings,
     },
     Field {
@@ -841,14 +783,14 @@ pub(crate) const FIELDS: [Field; 81] = [
             min: 1.0,
             max: 3650.0,
         },
-        mutability: Mutability::Mutable { settings: 45 },
+        mutability: Mutability::Mutable { settings: 33 },
         scope: Scope::Settings,
     },
     Field {
         key: "agent_overrides",
         default: Default::None,
         validator: Validator::AgentOverrides,
-        mutability: Mutability::Mutable { settings: 46 },
+        mutability: Mutability::Mutable { settings: 34 },
         scope: Scope::Settings,
     },
 ];
@@ -1065,9 +1007,9 @@ mod tests {
             }
         }
         assert_eq!(READ_ONLY_KEYS.len(), 35);
-        assert_eq!(SECRET_KEYS.len(), 6);
+        assert_eq!(SECRET_KEYS.len(), 5);
         assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
-        assert_eq!(editable_keys().len(), 43);
-        assert_eq!(config_keys().len(), 71);
+        assert_eq!(editable_keys().len(), 37);
+        assert_eq!(config_keys().len(), 64);
     }
 }

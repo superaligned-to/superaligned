@@ -12,13 +12,7 @@ pub const SETTINGS: &str = "state/settings.json";
 
 /// Settings that point an install at somewhere else; a restore keeps the
 /// target's own unless asked not to.
-pub const ENDPOINT_KEYS: [&str; 5] = [
-    "llm_base_url",
-    "decision_base_url",
-    "embedding_base_url",
-    "telegram_chat_id",
-    "telegram_thread_id",
-];
+pub const ENDPOINT_KEYS: [&str; 3] = ["llm_base_url", "decision_base_url", "embedding_base_url"];
 
 const NAMESPACE_FILES: [&str; 8] = [
     "ingest-journal.jsonl",
@@ -172,7 +166,6 @@ mod tests {
             "state/token-usage.json",
             "state/text-read-audit.jsonl",
             "state/server.json",
-            "state/ingest-alarm.json",
             "state/rule-proposals.jsonl",
             "state/janitor-ledger.jsonl",
             "state/janitor-proposals/janitor-1.json",

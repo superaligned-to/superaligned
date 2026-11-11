@@ -73,7 +73,7 @@ tokio = { version = "1.53", features = [
 hyper = { version = "1.12", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
-# Outbound HTTP (LLM, embeddings, Telegram, Google OIDC): rustls, no OpenSSL.
+# Outbound HTTP (LLM and embeddings): rustls, no OpenSSL.
 # `rustls-no-provider` keeps aws-lc-rs (cmake + C build system) out of the
 # graph; the `ring` provider this workspace pins is installed once at boot.
 reqwest = { version = "0.13", default-features = false, features = [

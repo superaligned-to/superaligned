@@ -113,7 +113,7 @@ pub struct TransportRequest {
 }
 
 /// The failure shape shared by the client and its transports. Callers either
-/// act on the message (observe journals it and alarms) or retry by policy
+/// act on the message (observe journals it) or retry by policy
 /// (embeddings); the message is what they surface, so the variants stay coarse.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LlmError {

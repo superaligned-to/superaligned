@@ -11,7 +11,6 @@ use memory_store::port::{StorageLike, StoreError};
 use serde::Serialize;
 
 use crate::agent_identity::AgentIdentity;
-use crate::alarm::{cooldowns_for, read_namespace_alarm_state};
 use crate::ingest_queue::JournalEntry;
 use crate::memory_summary::MemorySummary;
 use crate::token_usage::TokenUsageMap;
@@ -101,8 +100,6 @@ pub struct OverviewInput {
     pub agents: Vec<AgentIdentity>,
     pub usage: TokenUsageMap,
     pub silence_hours: f64,
-    pub alarms_fired_at: Vec<String>,
-    pub alarm_errors: Vec<(String, String)>,
 }
 
 fn plural(n: f64, word: &str) -> String {
@@ -224,11 +221,6 @@ pub fn summarize_overview(input: &OverviewInput) -> Overview {
                 && e.verdict.as_deref() != Some("kept_by_operator")
         })
         .count() as f64;
-    let alarms = input
-        .alarms_fired_at
-        .iter()
-        .filter(|at| in_window(at))
-        .count() as f64;
 
     let mut needs_you: Vec<NeedsYouItem> = Vec::new();
     let query = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
@@ -275,24 +267,6 @@ pub fn summarize_overview(input: &OverviewInput) -> Overview {
             text: format!("{} today", plural(day.stage_errors, "stage error")),
             view: "pipeline",
             query: query(&[("section", "journal"), ("stage", "error")]),
-        });
-    }
-    if alarms > 0.0 {
-        needs_you.push(NeedsYouItem {
-            kind: "alarm_fired",
-            count: alarms,
-            text: format!("{} fired today", plural(alarms, "alarm")),
-            view: "pipeline",
-            query: query(&[("section", "funnel")]),
-        });
-    }
-    for (kind, err) in &input.alarm_errors {
-        needs_you.push(NeedsYouItem {
-            kind: "alarm_failed",
-            count: 1.0,
-            text: format!("alarm delivery failed for {kind}: {err}"),
-            view: "pipeline",
-            query: query(&[("section", "funnel")]),
         });
     }
 
@@ -368,9 +342,7 @@ pub async fn build_overview<S: StorageLike>(
     let (memories, memory_write_at) =
         crate::overview_stats::memory_summary(deps.storage, deps.data_dir, namespace, now_ms)
             .await?;
-    let alarm_state = read_namespace_alarm_state(deps.data_dir).await;
     let usage = cached_usage(deps.data_dir);
-    let alarms = cooldowns_for(&alarm_state, namespace);
     let mut res = summarize_overview(&OverviewInput {
         namespace: namespace.to_owned(),
         now_ms,
@@ -379,12 +351,6 @@ pub async fn build_overview<S: StorageLike>(
         agents: deps.agents.clone(),
         usage: deps.usage.clone(),
         silence_hours: deps.silence_hours,
-        alarms_fired_at: alarms
-            .last_fired_at
-            .iter()
-            .map(|(_, at)| at.clone())
-            .collect(),
-        alarm_errors: alarms.last_error.clone(),
     });
     let day = crate::overview_stats::ingest_window(
         deps.data_dir,
@@ -450,11 +416,7 @@ pub async fn build_overview<S: StorageLike>(
         ),
     ] {
         if count > 0 {
-            let at = res
-                .needs_you
-                .iter()
-                .position(|item| item.kind == "alarm_fired" || item.kind == "alarm_failed")
-                .unwrap_or(res.needs_you.len());
+            let at = res.needs_you.len();
             res.needs_you.insert(
                 at,
                 NeedsYouItem {
@@ -497,8 +459,6 @@ mod tests {
             }],
             usage: BTreeMap::from([("worker-1".to_owned(), "2026-01-01T00:00:00.000Z".to_owned())]),
             silence_hours: 12.0,
-            alarms_fired_at: Vec::new(),
-            alarm_errors: Vec::new(),
         };
 
         let overview = summarize_overview(&input);

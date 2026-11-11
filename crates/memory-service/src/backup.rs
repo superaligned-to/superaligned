@@ -71,18 +71,6 @@ pub fn stale(last: Option<f64>, now: f64) -> bool {
     }
 }
 
-#[must_use]
-pub fn stale_alarm(at: &str, last: Option<f64>, now: f64) -> crate::telegram::Alarm {
-    let mut alarm = crate::telegram::Alarm::new("backup_stale", at);
-    alarm.metrics = last.map(|l| {
-        vec![(
-            "hoursSinceBackup".to_owned(),
-            ((now - l) / 3_600_000.0).floor(),
-        )]
-    });
-    alarm
-}
-
 /// The `backup` block of `ingest_health`.
 pub async fn health(sink: Result<Option<SharedSink>, String>, now: f64) -> JsonValue {
     let sink = match sink {

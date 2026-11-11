@@ -51,7 +51,7 @@ pub fn migrate_observe_events(evs: &[JsonValue]) -> Vec<JsonValue> {
     out
 }
 
-const RENAMED_CONFIG_KEYS: [(&str, &str); 33] = [
+const RENAMED_CONFIG_KEYS: [(&str, &str); 29] = [
     ("llmProvider", "llm_provider"),
     ("llmBaseUrl", "llm_base_url"),
     ("llmApiKey", "llm_api_key"),
@@ -72,10 +72,6 @@ const RENAMED_CONFIG_KEYS: [(&str, &str); 33] = [
     ("correctionConfidenceFloor", "correction_confidence_floor"),
     ("journalRetentionDays", "journal_retention_days"),
     ("journalMaxAgeDays", "journal_max_age_days"),
-    ("alarmWindowHours", "alarm_window_hours"),
-    ("alarmBaselineDays", "alarm_baseline_days"),
-    ("alarmCooldownHours", "alarm_cooldown_hours"),
-    ("alarmDuplicateShare", "alarm_duplicate_share"),
     ("signalWords", "signal_words"),
     ("extractionInstruction", "extraction_instruction"),
     ("judgeEnabled", "judge_enabled"),

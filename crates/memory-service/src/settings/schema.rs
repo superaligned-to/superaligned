@@ -208,17 +208,17 @@ mod tests {
 
     #[test]
     fn the_key_space_contains_only_generic_settings() {
-        assert_eq!(editable_keys().len(), 43);
-        assert_eq!(SECRET_KEYS.len(), 6);
+        assert_eq!(editable_keys().len(), 37);
+        assert_eq!(SECRET_KEYS.len(), 5);
         assert_eq!(WRITABLE_SECRET_KEYS.len(), 3);
         assert_eq!(READ_ONLY_KEYS.len(), 35);
         assert_eq!(editable_keys()[0], "namespaces");
-        assert_eq!(editable_keys()[30], "embedding_api_key");
-        assert_eq!(editable_keys()[31], "decision_api_key");
-        assert_eq!(editable_keys()[32], "signal_words");
-        assert_eq!(editable_keys()[40], "agent_overrides");
-        assert_eq!(editable_keys()[41], "recall_include_source");
-        assert_eq!(editable_keys()[42], "recall_prompt_min_similarity");
+        assert_eq!(editable_keys()[24], "embedding_api_key");
+        assert_eq!(editable_keys()[25], "decision_api_key");
+        assert_eq!(editable_keys()[26], "signal_words");
+        assert_eq!(editable_keys()[34], "agent_overrides");
+        assert_eq!(editable_keys()[35], "recall_include_source");
+        assert_eq!(editable_keys()[36], "recall_prompt_min_similarity");
     }
 
     #[test]

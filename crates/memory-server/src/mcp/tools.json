@@ -470,7 +470,7 @@
         "windowHours": {
           "type": "integer",
           "minimum": 1,
-          "description": "how far back to summarise; defaults to the configured alarm window"
+          "description": "how far back to summarise; defaults to 24 hours"
         }
       }
     }

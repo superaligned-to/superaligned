@@ -16,7 +16,6 @@ use crate::agent::extract::lookup::Snapshot;
 use crate::agent::extract::run::{Extracted, ToolOptions, extract_via_tools};
 use crate::agent::extract::vocab::Vocab;
 use crate::agent_identity::AgentIdentity;
-use crate::alarm::deliver_alarm;
 use crate::buffer::{AddReason, Role, TriggerDecision, Turn};
 use crate::correction_apply::{
     CorrectionApplyDeps, CorrectionApplyOutcome, CorrectionSuccessorFact, DetectedBatchCorrection,
@@ -35,7 +34,6 @@ use crate::llm::TransportFuture;
 use crate::persist::{PersistDeps, PersistJournalRecord, PersistRequest, persist_facts};
 use crate::sanitize::screen_content;
 use crate::sources;
-use crate::telegram::{Alarm, TelegramConfig, is_telegram_configured, stage_error_alarm};
 use memory_core::source_turn::SourceTurn;
 
 use super::MemoryService;
@@ -130,31 +128,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         if let Err(reason) = (self.sink)(entry).await {
             eprintln!("memory: ingest queue entry dropped stage={stage} reason={reason}");
         }
-    }
-
-    async fn deliver(&self, alarm: &Alarm) {
-        let eff = self.settings.read().await;
-        let cfg = TelegramConfig {
-            data_dir: self.data_dir.clone(),
-            telegram_bot_token: eff.str("telegram_bot_token").map(str::to_owned),
-            telegram_chat_id: eff.str("telegram_chat_id").map(str::to_owned),
-            telegram_thread_id: eff.get("telegram_thread_id").and_then(|v| v.as_f64()),
-        };
-        if !is_telegram_configured(&cfg) {
-            return;
-        }
-        deliver_alarm(
-            &reqwest::Client::new(),
-            &cfg,
-            alarm,
-            eff.num("alarm_cooldown_hours"),
-        )
-        .await;
-    }
-
-    async fn alarm_stage_error(&self, stage: &str, namespace: &str) {
-        let alarm = stage_error_alarm(stage, "Error", Some(namespace), Some(&self.now()));
-        self.deliver(&alarm).await;
     }
 
     async fn extraction_inputs(
@@ -306,7 +279,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             Ok(inputs) => inputs,
             Err(fault) => {
                 return self
-                    .fail_stage("extraction", &batch, elapsed(started), fault, &namespace)
+                    .fail_stage("extraction", &batch, elapsed(started), fault)
                     .await;
             }
         };
@@ -347,7 +320,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         &batch,
                         elapsed(started),
                         Fault::internal(err.message),
-                        &namespace,
                     )
                     .await;
             }
@@ -435,7 +407,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         &batch,
                         elapsed(persist_started),
                         Fault::internal(msg),
-                        &namespace,
                     )
                     .await;
             }
@@ -476,7 +447,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         batch: &ExtractionInput,
         latency_ms: i64,
         fault: Fault,
-        namespace: &str,
     ) -> Result<usize, Fault> {
         let failed = ExtractionInput {
             latency_ms,
@@ -484,7 +454,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         };
         self.journal(stage_error_entry(&failed, stage, fault.message()))
             .await;
-        self.alarm_stage_error(stage, namespace).await;
         Err(fault)
     }
 
@@ -648,9 +617,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 Ok(outcome.written.into_iter().next())
             })
         };
-        let alarm = |a: Alarm| -> TransportFuture<'_, ()> {
-            Box::pin(async move { self.deliver(&a).await })
-        };
         let mut deps = CorrectionApplyDeps {
             data_dir: &self.data_dir,
             storage: &*self.storage,
@@ -658,7 +624,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             now: &now,
             confidence_floor: floor,
             persist_successor: &successor,
-            alarm: Some(&alarm),
         };
         let mut mutated = false;
         for item in pending {

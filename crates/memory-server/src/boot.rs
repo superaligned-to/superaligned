@@ -152,8 +152,7 @@ pub trait Edition: Send + Sync + 'static {
         memory_service::settings::resolve(cfg, store)
     }
 
-    /// The namespaces requests may read, checked for stable directories at boot
-    /// and evaluated for alarms.
+    /// The namespaces requests may read, checked for stable directories at boot.
     fn namespaces(&self, entries: &StoreEntries) -> Vec<String> {
         configured_namespaces(&Eff(entries))
     }

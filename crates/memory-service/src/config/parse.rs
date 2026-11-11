@@ -133,13 +133,6 @@ pub struct Config {
     pub journal_retention_days: u32,
     pub journal_max_age_days: u32,
     pub observability_interval_minutes: u32,
-    pub alarm_window_hours: u32,
-    pub alarm_baseline_days: u32,
-    pub alarm_cooldown_hours: u32,
-    pub alarm_duplicate_share: f64,
-    pub telegram_bot_token: Option<String>,
-    pub telegram_chat_id: Option<String>,
-    pub telegram_thread_id: Option<u32>,
     pub log_level: LogLevel,
     pub backup_driver: BackupDriver,
     pub backup_dir: Option<String>,
@@ -295,13 +288,6 @@ impl Config {
             journal_retention_days: number_of(object, "journal_retention_days"),
             journal_max_age_days: number_of(object, "journal_max_age_days"),
             observability_interval_minutes: number_of(object, "observability_interval_minutes"),
-            alarm_window_hours: number_of(object, "alarm_window_hours"),
-            alarm_baseline_days: number_of(object, "alarm_baseline_days"),
-            alarm_cooldown_hours: number_of(object, "alarm_cooldown_hours"),
-            alarm_duplicate_share: ratio_of(object, "alarm_duplicate_share"),
-            telegram_bot_token: optional_string_of(object, "telegram_bot_token"),
-            telegram_chat_id: optional_string_of(object, "telegram_chat_id"),
-            telegram_thread_id: optional_number_of(object, "telegram_thread_id"),
             log_level: LogLevel::parse(enum_of("log_level")).unwrap_or(LogLevel::Info),
             backup_driver: BackupDriver::parse(enum_of("backup_driver"))
                 .unwrap_or(BackupDriver::None),
@@ -425,22 +411,12 @@ fn is_ipv6_private(host: &str) -> bool {
 pub fn config_invariant(
     journal_max_age_days: u32,
     journal_retention_days: u32,
-    alarm_window_hours: u32,
-    alarm_baseline_days: u32,
     default_namespace: &str,
     namespaces: &[NamespacePolicy],
 ) -> Option<String> {
     if journal_max_age_days <= journal_retention_days {
         return Some(format!(
             "journal_max_age_days ({journal_max_age_days}) must exceed journal_retention_days ({journal_retention_days})"
-        ));
-    }
-    let need_hours = alarm_window_hours + alarm_baseline_days * 24;
-    if journal_max_age_days * 24 < need_hours {
-        return Some(format!(
-            "journal_max_age_days ({journal_max_age_days}) drops journal entries before the alarm can see them: \
-             alarm_window_hours ({alarm_window_hours}) over alarm_baseline_days ({alarm_baseline_days}) needs at least {} days",
-            need_hours.div_ceil(24)
         ));
     }
     let mut declared: HashSet<&str> = HashSet::with_capacity(namespaces.len() + 1);
@@ -482,8 +458,6 @@ impl Config {
         config_invariant(
             self.journal_max_age_days,
             self.journal_retention_days,
-            self.alarm_window_hours,
-            self.alarm_baseline_days,
             &self.default_namespace,
             &self.namespaces,
         )
@@ -580,12 +554,22 @@ fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
 // janitor carries some of these; refusing them as unrecognized would stop each
 // existing install from starting, so they are discarded on read and never
 // written.
-const RETIRED_KEYS: [&str; 5] = [
+const RETIRED_KEYS: [&str; 15] = [
     "token_store_path",
     "public_url",
     "retention_archive_days",
     "retention_protected_categories",
     "maintenance_proposal_only",
+    "alarm_window_hours",
+    "alarm_baseline_days",
+    "alarm_cooldown_hours",
+    "alarm_duplicate_share",
+    "telegram_bot_token",
+    "telegram_chat_id",
+    "telegram_thread_id",
+    "janitor_schedule",
+    "janitor_mode",
+    "janitor_budget",
 ];
 
 fn has_key(object: &[(String, JsonValue)], key: &str) -> bool {
@@ -916,35 +900,6 @@ impl Config {
             JsonValue::Number(f64::from(self.observability_interval_minutes)),
         );
         put(
-            "alarm_window_hours",
-            JsonValue::Number(f64::from(self.alarm_window_hours)),
-        );
-        put(
-            "alarm_baseline_days",
-            JsonValue::Number(f64::from(self.alarm_baseline_days)),
-        );
-        put(
-            "alarm_cooldown_hours",
-            JsonValue::Number(f64::from(self.alarm_cooldown_hours)),
-        );
-        put(
-            "alarm_duplicate_share",
-            JsonValue::Number(self.alarm_duplicate_share),
-        );
-        put_optional(
-            &mut put,
-            "telegram_bot_token",
-            self.telegram_bot_token.as_deref(),
-        );
-        put_optional(
-            &mut put,
-            "telegram_chat_id",
-            self.telegram_chat_id.as_deref(),
-        );
-        if let Some(value) = self.telegram_thread_id {
-            put("telegram_thread_id", JsonValue::Number(f64::from(value)));
-        }
-        put(
             "log_level",
             JsonValue::String(self.log_level.as_str().to_owned()),
         );
@@ -1042,17 +997,17 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_is_seventy_one_fields() {
-        assert_eq!(config_fields().count(), 71);
-        assert_eq!(config_key_count(), 72);
-        assert_eq!(schema_shape().len(), 71);
+    fn the_schema_is_sixty_four_fields() {
+        assert_eq!(config_fields().count(), 64);
+        assert_eq!(config_key_count(), 65);
+        assert_eq!(schema_shape().len(), 64);
         let object_arrays: Vec<&str> = schema_shape()
             .iter()
             .filter(|field| field.object_array_properties.is_some())
             .map(|field| field.name)
             .collect();
         assert_eq!(object_arrays, ["namespaces"]);
-        assert_eq!(config_keys().len(), 71);
+        assert_eq!(config_keys().len(), 64);
     }
 
     #[test]
@@ -1094,7 +1049,7 @@ mod tests {
     #[test]
     fn a_config_written_before_the_janitor_was_removed_still_loads() {
         let config = parse(
-            r#"{"retention_archive_days":365,"retention_protected_categories":["decision"],"maintenance_proposal_only":true}"#,
+            r#"{"retention_archive_days":365,"retention_protected_categories":["decision"],"maintenance_proposal_only":true,"telegram_chat_id":"1","alarm_window_hours":24}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
 
@@ -1102,6 +1057,8 @@ mod tests {
 
         assert!(!written.contains("retention_archive_days"), "{written}");
         assert!(!written.contains("maintenance_proposal_only"), "{written}");
+        assert!(!written.contains("telegram_chat_id"), "{written}");
+        assert!(!written.contains("alarm_window_hours"), "{written}");
     }
 
     #[test]
@@ -1185,7 +1142,7 @@ mod tests {
                 "invalid config - database_url: must use postgres protocol",
             ),
             (
-                r#"{"journal_max_age_days":2,"alarm_window_hours":24,"alarm_baseline_days":7}"#,
+                r#"{"journal_max_age_days":2}"#,
                 "journal_max_age_days (2) must exceed journal_retention_days (14)",
             ),
             (
@@ -1259,16 +1216,10 @@ mod tests {
 
     #[test]
     fn an_invariant_that_only_shows_up_on_a_later_edit_is_reported() {
-        // journal_max_age_days 30 with retention 20 is fine; the alarm window
-        // needs 24 + 7*24 = 192 hours = 8 days, so 30 is still fine.
         assert!(parse(r#"{"journal_max_age_days":30,"journal_retention_days":20}"#).is_ok());
         assert_eq!(
             error_of(r#"{"journal_max_age_days":7,"journal_retention_days":7}"#),
             "journal_max_age_days (7) must exceed journal_retention_days (7)"
-        );
-        assert_eq!(
-            error_of(r#"{"journal_max_age_days":7,"journal_retention_days":6}"#),
-            "journal_max_age_days (7) drops journal entries before the alarm can see them: alarm_window_hours (24) over alarm_baseline_days (7) needs at least 8 days"
         );
     }
 

@@ -2,10 +2,9 @@
 //!
 //! Ported from `apps/server/src/log.ts`. log.ts's full sink and ring buffer
 //! are not ported; they land with `health`/`doctor` if a caller needs them.
-//! The ingest queue, the alarm state and the Telegram sender need `scrub_text`
-//! and the two key rules. A value that names credential material, or a value
-//! that *looks* like one, is masked before it reaches a log line, an alarm or a
-//! stamped error.
+//! The ingest queue needs `scrub_text` and the two key rules. A value that
+//! names credential material, or a value that *looks* like one, is masked
+//! before it reaches a log line or a stamped error.
 
 use std::sync::OnceLock;
 

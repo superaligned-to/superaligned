@@ -19,7 +19,6 @@ use crate::correction_ledger::{
 };
 use crate::extraction::ExtractedCorrection;
 use crate::llm::TransportFuture;
-use crate::telegram::{Alarm, correction_burst_alarm};
 
 pub const CORRECTION_BURST_LIMIT: usize = 10;
 pub const CORRECTION_BURST_WINDOW_MS: f64 = 3_600_000.0;
@@ -40,7 +39,6 @@ pub type PersistSuccessor<'a, 'f> = &'a (
             + Sync
             + 'f
     );
-pub type AlarmFn<'a, 'f> = &'a (dyn Fn(Alarm) -> TransportFuture<'f, ()> + Send + Sync + 'f);
 
 pub struct CorrectionApplyDeps<'a, 'f, S: StorageLike> {
     pub data_dir: &'a Path,
@@ -49,7 +47,6 @@ pub struct CorrectionApplyDeps<'a, 'f, S: StorageLike> {
     pub now: NowFn<'a>,
     pub confidence_floor: f64,
     pub persist_successor: PersistSuccessor<'a, 'f>,
-    pub alarm: Option<AlarmFn<'a, 'f>>,
 }
 
 #[derive(Clone, Debug)]
@@ -117,7 +114,7 @@ struct DirectRelabel {
 enum Relabel {
     Relabelled,
     Replay,
-    Burst(usize),
+    Burst,
 }
 
 fn count_applied_in(records: &[CorrectionRecord], namespace: &str, at: &str) -> usize {
@@ -128,23 +125,6 @@ fn count_applied_in(records: &[CorrectionRecord], namespace: &str, at: &str) -> 
         .filter(|rec| rec.namespace == namespace && rec.kind == "applied")
         .filter(|rec| parse_instant(&rec.at).is_some_and(|seen| seen >= since && seen <= now_ms))
         .count()
-}
-
-async fn raise_burst_alarm(
-    alarm: Option<AlarmFn<'_, '_>>,
-    now: NowFn<'_>,
-    namespace: &str,
-    applied: usize,
-) {
-    if let Some(alarm) = alarm {
-        alarm(correction_burst_alarm(
-            &now(),
-            Some(namespace),
-            applied as f64,
-            CORRECTION_BURST_WINDOW_MS / 3_600_000.0,
-        ))
-        .await;
-    }
 }
 
 const STOPWORDS: [&str; 19] = [
@@ -326,7 +306,7 @@ async fn relabel_direct<S: StorageLike>(
         }
         let applied = count_applied_in(&held, namespace, at);
         if applied >= CORRECTION_BURST_LIMIT {
-            return Ok(Relabel::Burst(applied));
+            return Ok(Relabel::Burst);
         }
         storage.update_memory(target_id, patch, &[]).await?;
         write_correction(data_dir, event).await;
@@ -354,13 +334,11 @@ pub async fn apply_detected_correction<S: StorageLike>(
     let data_dir = deps.data_dir;
     let storage = deps.storage;
     let now = deps.now;
-    let alarm = deps.alarm;
     let at = now();
     let now_ms = parse_instant(&at).unwrap_or(f64::NAN);
 
     let in_window = count_applied_in(&read_corrections(data_dir).await?, &input.namespace, &at);
     if in_window >= CORRECTION_BURST_LIMIT {
-        raise_burst_alarm(alarm, now, &input.namespace, in_window).await;
         return Ok(result_of(CorrectionApplyOutcome::Burst));
     }
 
@@ -377,10 +355,7 @@ pub async fn apply_detected_correction<S: StorageLike>(
 
     if let Some(direct) = find_direct_relabel(storage, input, now_ms).await? {
         return match relabel_direct(storage, data_dir, now, input, &direct).await? {
-            Relabel::Burst(applied) => {
-                raise_burst_alarm(alarm, now, &input.namespace, applied).await;
-                Ok(result_of(CorrectionApplyOutcome::Burst))
-            }
+            Relabel::Burst => Ok(result_of(CorrectionApplyOutcome::Burst)),
             Relabel::Relabelled => Ok(CorrectionApplyResult {
                 outcome: CorrectionApplyOutcome::Relabelled,
                 successor: None,
@@ -443,10 +418,7 @@ pub async fn apply_detected_correction<S: StorageLike>(
     let target_id = fm.id().unwrap_or_default().to_owned();
     if let Some(closed) = direct_closure(storage, &target_id, &successor).await? {
         let outcome = match relabel_direct(storage, data_dir, now, input, &closed).await? {
-            Relabel::Burst(applied) => {
-                raise_burst_alarm(alarm, now, &input.namespace, applied).await;
-                CorrectionApplyOutcome::Burst
-            }
+            Relabel::Burst => CorrectionApplyOutcome::Burst,
             Relabel::Relabelled => CorrectionApplyOutcome::Relabelled,
             Relabel::Replay => CorrectionApplyOutcome::Unresolved,
         };
@@ -465,16 +437,13 @@ pub async fn apply_detected_correction<S: StorageLike>(
     let guarded = with_corrections_lock(data_dir, |held| async move {
         let applied = count_applied_in(&held, namespace, &now());
         if applied >= CORRECTION_BURST_LIMIT {
-            return Ok::<_, StoreError>(Err(applied));
+            return Ok::<_, StoreError>(Err(()));
         }
         apply_correction(cdeps, req).await.map(Ok)
     })
     .await?;
     let outcome = match guarded {
-        Err(applied) => {
-            raise_burst_alarm(alarm, now, &input.namespace, applied).await;
-            CorrectionApplyOutcome::Burst
-        }
+        Err(()) => CorrectionApplyOutcome::Burst,
         Ok(memory_core::correction::CorrectionOutcome::Applied { .. }) => {
             CorrectionApplyOutcome::Applied
         }
@@ -549,7 +518,7 @@ async fn close_by_id<S: StorageLike>(
         let applied = count_applied_in(&held, namespace, at);
 
         if applied >= CORRECTION_BURST_LIMIT {
-            return Ok(Relabel::Burst(applied));
+            return Ok(Relabel::Burst);
         }
 
         storage.update_memory(id, patch, &[]).await?;
@@ -567,7 +536,6 @@ pub async fn apply_note_correction<S: StorageLike>(
     let data_dir = deps.data_dir;
     let storage = deps.storage;
     let now = deps.now;
-    let alarm = deps.alarm;
     let at = now();
     let now_ms = parse_instant(&at).unwrap_or(f64::NAN);
     let text = input
@@ -593,7 +561,6 @@ pub async fn apply_note_correction<S: StorageLike>(
     let in_window = count_applied_in(&read_corrections(data_dir).await?, &input.namespace, &at);
 
     if in_window >= CORRECTION_BURST_LIMIT {
-        raise_burst_alarm(alarm, now, &input.namespace, in_window).await;
         return Ok(result_of(CorrectionApplyOutcome::Burst));
     }
 
@@ -638,10 +605,7 @@ pub async fn apply_note_correction<S: StorageLike>(
                 written: Vec::new(),
             };
             let outcome = match relabel_direct(storage, data_dir, now, &batch, &closed).await? {
-                Relabel::Burst(applied) => {
-                    raise_burst_alarm(alarm, now, &input.namespace, applied).await;
-                    CorrectionApplyOutcome::Burst
-                }
+                Relabel::Burst => CorrectionApplyOutcome::Burst,
                 Relabel::Relabelled => CorrectionApplyOutcome::Relabelled,
                 Relabel::Replay => CorrectionApplyOutcome::Unresolved,
             };
@@ -664,10 +628,7 @@ pub async fn apply_note_correction<S: StorageLike>(
     }
 
     let outcome = match close_by_id(storage, data_dir, &event, &patch, &input.id).await? {
-        Relabel::Burst(applied) => {
-            raise_burst_alarm(alarm, now, &input.namespace, applied).await;
-            CorrectionApplyOutcome::Burst
-        }
+        Relabel::Burst => CorrectionApplyOutcome::Burst,
         Relabel::Relabelled => CorrectionApplyOutcome::Applied,
         Relabel::Replay => CorrectionApplyOutcome::Unresolved,
     };

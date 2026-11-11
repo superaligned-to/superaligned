@@ -32,6 +32,13 @@ The OSS repository is currently private.
   `x-memory-scope` header, and the MCP tools no longer special-case `private`.
   Stored settings that still hold `privateTiers` or an agent override `scope`
   load as before; the keys are dropped.
+- Telegram and alarm delivery. The `telegram_bot_token`, `telegram_chat_id`,
+  `telegram_thread_id`, `alarm_window_hours`, `alarm_baseline_days`,
+  `alarm_cooldown_hours` and `alarm_duplicate_share` settings are gone, along
+  with the alarm cooldown state, the `alarms` block of `ingest_health` and the
+  alarm items of the overview. A stale backup now logs a warning, which shows in
+  the health alerts; extraction errors are still journaled. `ingest_health`
+  defaults to a 24 hour window with a 7 day baseline.
 
 ### Fixed
 
