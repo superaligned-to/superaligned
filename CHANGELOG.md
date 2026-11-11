@@ -21,6 +21,20 @@ The OSS repository is currently private.
   files under `data_dir` now writes them to the store, so a database install
   no longer keeps a second, disk copy of them.
 
+### Changed
+
+- The ingest queue and the recall log are stored as one row per line and stay
+  that way. The retention sweep used to read the whole log and write it back
+  as a single body, which collapsed every row into one document of hundreds of
+  megabytes that each windowed read then had to fetch and parse. A sweep now
+  finds the rows that crossed a retention cutoff by sequence, rewrites or
+  removes them in place, and keeps a watermark so the next pass reads only
+  rows that crossed since. The ingest-rollup rebuild folds the window page by
+  page instead of holding it. A store that holds either log whole is split
+  into rows when it opens, one slice at a time, in one transaction per key, so
+  an interrupted split leaves the body in place. The SQLite blob read needs
+  the `blob` feature of `rusqlite`.
+
 ### Fixed
 
 - Activity and ingest health no longer read the whole queue tail. A read that

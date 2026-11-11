@@ -83,15 +83,23 @@ fn queue_reads_on_a_large_store() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(900_000);
     let key = std::env::var("QUEUE_KEY").unwrap_or_else(|_| format!("{NS}/ingest-queue.jsonl"));
-    let dir: PathBuf =
-        std::env::temp_dir().join(format!("memory-queue-scale-{}", std::process::id()));
+    let phase = std::env::var("PHASE").unwrap_or_default();
+    let dir: PathBuf = std::env::var("DIR").map_or_else(
+        |_| std::env::temp_dir().join(format!("memory-queue-scale-{}", std::process::id())),
+        PathBuf::from,
+    );
     let _ = std::fs::create_dir_all(&dir);
     runtime().unwrap_or_else(|e| panic!("{e}")).block_on(async {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis()) as f64;
+        let now = std::env::var("NOW_MS")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis()) as f64
+            });
         let span = 14.0 * 86_400_000.0;
-        {
+        if phase != "read" {
             let store = open_sqlite(&dir.join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
             let state = store.state();
             let _bound = bind_state_store(
@@ -99,21 +107,79 @@ fn queue_reads_on_a_large_store() {
                 AnyStateStore::Sqlite(state.clone()),
                 Some(AnyVectorStore::Sqlite(store.vectors())),
             );
+            if phase == "open" {
+                println!("opened, rss {} MB", rss_mb());
+                return;
+            }
+            if phase == "sweep" {
+                for pass in 1..=2 {
+                    let t = Instant::now();
+                    let out = memory_service::ingest_queue::sweep_queues(
+                        &dir,
+                        &[NS.to_owned()],
+                        7,
+                        30,
+                        now,
+                        None,
+                        None,
+                    )
+                    .await;
+                    println!(
+                        "sweep pass {pass}: {:?} in {:.2}s",
+                        out.iter()
+                            .map(|o| (o.stripped, o.removed))
+                            .collect::<Vec<_>>(),
+                        t.elapsed().as_secs_f64()
+                    );
+                }
+                return;
+            }
             let t = Instant::now();
-            for i in 0..n {
-                let ms = now - span + span * (i as f64) / (n as f64);
-                let at = memory_core::temporal::iso_instant(ms).unwrap_or_default();
+            if phase == "stats" {
+            } else if phase == "whole" {
+                let mut body = String::new();
+                for i in 0..n {
+                    let ms = now - span + span * (i as f64) / (n as f64);
+                    let at = memory_core::temporal::iso_instant(ms).unwrap_or_default();
+                    body.push_str(&line(i, &at));
+                }
                 state
-                    .append(&key, &line(i, &at))
+                    .write(&key, &body)
                     .await
                     .unwrap_or_else(|e| panic!("{e}"));
+                drop(body);
+                for i in n..n + 47 {
+                    let at = memory_core::temporal::iso_instant(now - 1000.0 + (i - n) as f64)
+                        .unwrap_or_default();
+                    state
+                        .append(&key, &line(i, &at))
+                        .await
+                        .unwrap_or_else(|e| panic!("{e}"));
+                }
+            } else {
+                for i in 0..n {
+                    let ms = now - span + span * (i as f64) / (n as f64);
+                    let at = memory_core::temporal::iso_instant(ms).unwrap_or_default();
+                    state
+                        .append(&key, &line(i, &at))
+                        .await
+                        .unwrap_or_else(|e| panic!("{e}"));
+                }
             }
-            println!("generated {n} entries in {:.1}s", t.elapsed().as_secs_f64());
+            if phase != "stats" {
+                println!("generated {n} entries in {:.1}s", t.elapsed().as_secs_f64());
+            }
+            if phase == "whole" {
+                return;
+            }
             let t = Instant::now();
             memory_service::overview_stats::rebuild_ingest(&dir, NS)
                 .await
                 .unwrap_or_else(|e| panic!("{e}"));
             println!("rollup rebuilt in {:.1}s", t.elapsed().as_secs_f64());
+            if phase == "stats" {
+                return;
+            }
         }
         let raw = JsonValue::from_json_str(
             &json!({
@@ -160,5 +226,7 @@ fn queue_reads_on_a_large_store() {
         }
         live.stop().await;
     });
-    let _ = std::fs::remove_dir_all(&dir);
+    if std::env::var("DIR").is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
