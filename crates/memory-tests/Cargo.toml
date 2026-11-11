@@ -180,9 +180,6 @@ path = "tests/wire/gate_seam.rs"
 
 
 [[test]]
-name = "service_rerank"
-path = "tests/service/rerank.rs"
-[[test]]
 name = "service_semantic_budget"
 path = "tests/service/semantic_budget.rs"
 

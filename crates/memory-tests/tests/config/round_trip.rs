@@ -87,7 +87,7 @@ fn a_rust_written_config_reads_back_identically() {
             "default_namespace": "team",
             "namespaces": [{"name": "team", "profiles": ["coding", "product"]}, {"name": "home"}],
             "listen_port": "9090",
-            "graph_enabled": "off",
+            "backup_pg_dump": "off",
             "storage_driver": "postgres",
             "database_url": "postgres://user@host/db",
             "mmr_lambda": 0.5,

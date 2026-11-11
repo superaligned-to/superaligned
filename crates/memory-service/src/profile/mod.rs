@@ -26,7 +26,6 @@ pub const PRESETS: &[Preset] = &[
 
 pub const EXTRACT_MAX: usize = 2000;
 pub const JUDGE_MAX: usize = 600;
-pub const RERANK_MAX: usize = 400;
 pub const DESC_MAX: usize = 300;
 pub const FILE_MAX_BYTES: u64 = 65_536;
 
@@ -181,16 +180,10 @@ mod preset_tests {
                     .as_deref()
                     .is_some_and(|t| t.chars().count() <= JUDGE_MAX)
             );
-            assert!(
-                i.rerank
-                    .as_deref()
-                    .is_some_and(|t| t.chars().count() <= RERANK_MAX)
-            );
         }
 
         let org = vocab(&["org"]);
         assert!(org.instructions.extract.is_some());
         assert!(org.instructions.judge.is_none());
-        assert!(org.instructions.rerank.is_some());
     }
 }

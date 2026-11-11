@@ -2,7 +2,6 @@
 pub struct Instructions {
     pub extract: Option<String>,
     pub judge: Option<String>,
-    pub rerank: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

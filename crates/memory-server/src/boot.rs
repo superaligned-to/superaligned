@@ -7,7 +7,6 @@ use memory_core::access::{AccessContext, Capabilities};
 use memory_core::js_json::JsonValue;
 use memory_service::admin::eff::Eff;
 use memory_service::config::{CacheDriver, Config, StorageDriver};
-use memory_service::decide::rerank::RerankCfg;
 use memory_service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
 use memory_service::env_compat::{Env, env_value, process_env};
 use memory_service::llm::select::keyless_public_endpoint;
@@ -29,7 +28,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::backend::ServiceBackend;
-use crate::boot_llm::{build_client, build_decision, models_cell, sync_models};
+use crate::boot_llm::{build_client, models_cell, sync_models};
 use crate::boot_observe;
 use crate::local::LocalGate;
 use crate::log;
@@ -397,13 +396,6 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     let cell = models_cell(&cfg);
     sync_models(&cell, &entries);
     let client = build_client(&cfg, &cell);
-    let (decision, problem) = build_decision(&cfg, &entries, &client, &cell);
-    if let Some(e) = problem {
-        log::warn(
-            &format!("decision model unavailable until its settings change: {e}"),
-            &[],
-        );
-    }
     let embeddings = embeddings_of(&cfg)?;
     let never_store = never_store_of(&cfg)?;
     let clock = opts.clock.clone().unwrap_or_else(Clock::system);
@@ -412,10 +404,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     deps.embeddings = embeddings.clone();
     deps.never_store = never_store;
     deps.settings = Some(store);
-    deps.graph = cfg.graph_enabled;
     deps.clock = clock.clone();
-    deps.decision = Some(decision);
-    deps.rerank = RerankCfg::from_env(&env).map_err(fail)?;
     let svc = Arc::new(MemoryService::open(deps).await.map_err(fail)?);
     svc.begin_warm();
     phase("service", &mut at);

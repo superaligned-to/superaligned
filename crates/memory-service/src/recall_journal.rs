@@ -47,26 +47,6 @@ pub struct RecordedWalk {
     pub from: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecordedRerank {
-    pub provider: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    pub latency_ms: f64,
-    pub outcome: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    pub probs: Vec<RerankProb>,
-    pub kept: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RerankProb {
-    pub id: String,
-    pub p: Option<f64>,
-}
-
 /// One journal line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,8 +76,6 @@ pub struct RecallJournalEntry {
     pub packed_tokens: f64,
     pub truncated: bool,
     pub latency_ms: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rerank: Option<RecordedRerank>,
 }
 
 /// The input the writer builds one entry from.
@@ -118,7 +96,6 @@ pub struct RecallInput {
     pub truncated: bool,
     pub latency_ms: f64,
     pub never_store: Vec<NeverStoreRule>,
-    pub rerank: Option<RecordedRerank>,
 }
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -159,7 +136,6 @@ pub fn recall_entry(input: &RecallInput) -> RecallJournalEntry {
         packed_tokens: input.packed_tokens,
         truncated: input.truncated,
         latency_ms: input.latency_ms,
-        rerank: input.rerank.clone(),
     }
 }
 
@@ -556,7 +532,6 @@ mod tests {
             packed_tokens: 10.0,
             truncated: false,
             latency_ms: 5.0,
-            rerank: None,
         }
     }
 
@@ -578,7 +553,6 @@ mod tests {
             truncated: false,
             latency_ms: 0.0,
             never_store: Vec::new(),
-            rerank: None,
         };
         let entry = recall_entry(&input);
         assert!(entry.prompt.is_none(), "the credential is not retained");

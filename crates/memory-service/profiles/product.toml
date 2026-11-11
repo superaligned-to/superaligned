@@ -3,7 +3,6 @@ id = "product"
 [instructions]
 extract = "Record goals, targets and deadlines with their owner. When a fact says which signal or source it came from, keep the id (for example sig-225) as a reference and do not copy the content. Use structured attributes such as owner, status and target so a later fact can replace this one."
 judge = "Keep decisions with the evidence behind them, and keep any stated goal, metric target or deadline."
-rerank = "A goal, metric, decision, customer finding or competitor move about the product area in the request is relevant."
 
 [[entity_types]]
 prefix = "goal"

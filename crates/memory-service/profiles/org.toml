@@ -2,7 +2,6 @@ id = "org"
 
 [instructions]
 extract = "Record who owns what, who decided, and when ownership or a policy changes. Put owner, role and status in structured attributes so a later fact replaces the earlier one."
-rerank = "Ownership, role, policy and decision facts about the people or teams named in the request are relevant."
 
 [[entity_types]]
 prefix = "team"

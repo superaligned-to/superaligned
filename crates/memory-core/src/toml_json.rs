@@ -116,7 +116,6 @@ mod tests {
             ("data_dir".into(), "~/d".into()),
             ("listen_port".into(), 8080_i64.into()),
             ("mmr_lambda".into(), 0.7_f64.into()),
-            ("graph_enabled".into(), true.into()),
             (
                 "signal_words".into(),
                 JsonValue::Array(vec!["a".into(), "b".into()]),

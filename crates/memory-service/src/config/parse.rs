@@ -120,7 +120,6 @@ pub struct Config {
     pub recall_max_results: u32,
     pub recall_include_source: bool,
     pub mmr_lambda: f64,
-    pub graph_enabled: bool,
     pub graph_max_hops: u32,
     pub graph_beam_width: u32,
     pub graph_min_score: f64,
@@ -274,7 +273,6 @@ impl Config {
             recall_max_results: number_of(object, "recall_max_results"),
             recall_include_source: bool_of(object, "recall_include_source"),
             mmr_lambda: ratio_of(object, "mmr_lambda"),
-            graph_enabled: bool_of(object, "graph_enabled"),
             graph_max_hops: number_of(object, "graph_max_hops"),
             graph_beam_width: number_of(object, "graph_beam_width"),
             graph_min_score: ratio_of(object, "graph_min_score"),
@@ -552,7 +550,7 @@ fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
 // earlier release carries some of them; refusing them as unrecognized would
 // stop each existing install from starting, so they are discarded on read and
 // never written.
-pub const LEGACY_KEYS: [&str; 18] = [
+pub const LEGACY_KEYS: [&str; 19] = [
     "token_store_path",
     "public_url",
     "retention_archive_days",
@@ -571,6 +569,7 @@ pub const LEGACY_KEYS: [&str; 18] = [
     "credentialIndex",
     "tokenLabels",
     "machineClients",
+    "graph_enabled",
 ];
 
 fn has_key(object: &[(String, JsonValue)], key: &str) -> bool {
@@ -854,7 +853,6 @@ impl Config {
             JsonValue::Bool(self.recall_include_source),
         );
         put("mmr_lambda", JsonValue::Number(self.mmr_lambda));
-        put("graph_enabled", JsonValue::Bool(self.graph_enabled));
         put(
             "graph_max_hops",
             JsonValue::Number(f64::from(self.graph_max_hops)),
@@ -1076,7 +1074,6 @@ mod tests {
         assert_eq!(config.cache_driver, CacheDriver::None);
         assert_eq!(config.llm_provider, LlmProvider::OpenAi);
         assert_eq!(config.log_level, LogLevel::Info);
-        assert!(config.graph_enabled);
         assert_eq!(config.mmr_lambda, 0.7);
         assert_eq!(
             config.codex_home,
@@ -1095,11 +1092,10 @@ mod tests {
     #[test]
     fn string_numbers_and_booleans_are_coerced() {
         let config = parse(
-            r#"{"listen_port":"8788","graph_enabled":"YES","mmr_lambda":"0.25","buffer_max_turns":"3"}"#,
+            r#"{"listen_port":"8788","backup_pg_dump":"YES","mmr_lambda":"0.25","buffer_max_turns":"3"}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(config.listen_port, 8788);
-        assert!(config.graph_enabled);
         assert_eq!(config.mmr_lambda, 0.25);
         assert_eq!(config.buffer_max_turns, 3);
     }
@@ -1108,8 +1104,8 @@ mod tests {
     fn refusal_text_matches_the_recorded_node_text() {
         for (raw, expected) in [
             (
-                r#"{"listen_port":3.5,"mmr_lambda":2,"graph_enabled":"maybe","nope":1,"ui_origins":[1]}"#,
-                "invalid config - ui_origins.0: Expected string, received number; listen_port: must be an integer in [1, 65535], got 3.5; mmr_lambda: must be a number in [0, 1]; graph_enabled: not a boolean: \"maybe\"; <root>: Unrecognized key(s) in object: 'nope'",
+                r#"{"listen_port":3.5,"mmr_lambda":2,"backup_pg_dump":"maybe","nope":1,"ui_origins":[1]}"#,
+                "invalid config - ui_origins.0: Expected string, received number; listen_port: must be an integer in [1, 65535], got 3.5; mmr_lambda: must be a number in [0, 1]; backup_pg_dump: not a boolean: \"maybe\"; <root>: Unrecognized key(s) in object: 'nope'",
             ),
             (
                 r#"{"data_dir":""}"#,
@@ -1140,8 +1136,8 @@ mod tests {
                 "database_url must use postgres protocol for postgres storage",
             ),
             (
-                r#"{"graph_enabled":1}"#,
-                "invalid config - graph_enabled: Invalid input",
+                r#"{"backup_pg_dump":1}"#,
+                "invalid config - backup_pg_dump: Invalid input",
             ),
             (
                 r#"{"database_url":"mysql://user@host/db","storage_driver":"postgres"}"#,

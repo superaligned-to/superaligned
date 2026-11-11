@@ -29,7 +29,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let mut at = mono();
         if let Err(err) = self
             .projections
-            .get(&*self.storage, &self.data_dir, read, self.graph)
+            .get(&*self.storage, &self.data_dir, read)
             .await
         {
             eprintln!("memory: warm-up projection failed error={err}");

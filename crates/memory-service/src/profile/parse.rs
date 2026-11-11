@@ -5,7 +5,7 @@ use memory_core::toml_json;
 
 use super::{
     Category, DESC_MAX, EXTRACT_MAX, EdgeType, EntityType, Instructions, JUDGE_MAX, Profile,
-    ProfileError, RERANK_MAX, valid_id, valid_name,
+    ProfileError, valid_id, valid_name,
 };
 
 type Entries = [(String, JsonValue)];
@@ -67,7 +67,6 @@ fn instructions(top: &Entries) -> Result<Instructions, ProfileError> {
     Ok(Instructions {
         extract: opt_text(ent, "extract", "instructions.extract", EXTRACT_MAX)?,
         judge: opt_text(ent, "judge", "instructions.judge", JUDGE_MAX)?,
-        rerank: opt_text(ent, "rerank", "instructions.rerank", RERANK_MAX)?,
     })
 }
 
@@ -299,7 +298,6 @@ id = "coding"
 [instructions]
 extract = "Record the reason."
 judge = "Keep decisions."
-rerank = "Conventions matter."
 
 [[entity_types]]
 prefix = "module"
@@ -338,10 +336,6 @@ timeless = true
             Some("Record the reason.")
         );
         assert_eq!(p.instructions.judge.as_deref(), Some("Keep decisions."));
-        assert_eq!(
-            p.instructions.rerank.as_deref(),
-            Some("Conventions matter.")
-        );
         assert_eq!(p.entity_types.len(), 1);
         assert_eq!(p.entity_types[0].color.as_deref(), Some("#aabbcc"));
         assert!(!p.entity_types[0].actor);
@@ -425,7 +419,6 @@ timeless = true
             )
         );
         assert!(over("judge", JUDGE_MAX + 1).contains("the limit is 600"));
-        assert!(over("rerank", RERANK_MAX + 1).contains("the limit is 400"));
         assert_eq!(
             err_of("id = \"a\"\n[instructions]\nextract = \"  \""),
             "instructions.extract: must not be empty"

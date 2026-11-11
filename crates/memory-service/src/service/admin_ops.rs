@@ -49,7 +49,6 @@ pub(crate) struct SweepEnv<S: StorageLike + 'static> {
     pub storage: Arc<S>,
     pub data_dir: std::path::PathBuf,
     pub embeddings: Option<Arc<dyn Embeddings>>,
-    pub graph: bool,
     pub settings: Arc<SharedSettings>,
     pub wall_ms: super::MsFn,
 }
@@ -116,17 +115,13 @@ async fn sweep_json<S: StorageLike + 'static>(
     let outcome = {
         let mut search = ArmedSearch::new(&snap, vectors);
         let mut store = GraphStore::new(&snap, Some(aliases.clone()));
-        let view = if env.graph {
-            Some(store.view(&read))
-        } else {
-            None
-        };
+        let view = store.view(&read);
         let mut deps = RecallDeps {
             source: &snap,
             search: &mut search,
             mmr_lambda: base.mmr_lambda,
             now_ms: (env.wall_ms)(),
-            graph: view.as_ref(),
+            graph: Some(&view),
             graph_options: Some(graph_options_of(&base, None)),
             profile: None,
             aliases: Some(&aliases),
@@ -139,17 +134,13 @@ async fn sweep_json<S: StorageLike + 'static>(
         let one = {
             let mut search = ArmedSearch::new(&fresh, std::collections::HashMap::new());
             let mut store = GraphStore::new(&fresh, Some(aliases.clone()));
-            let view = if env.graph {
-                Some(store.view(&read))
-            } else {
-                None
-            };
+            let view = store.view(&read);
             let mut deps = RecallDeps {
                 source: &fresh,
                 search: &mut search,
                 mmr_lambda: base.mmr_lambda,
                 now_ms: (env.wall_ms)(),
-                graph: view.as_ref(),
+                graph: Some(&view),
                 graph_options: Some(graph_options_of(&base, None)),
                 profile: None,
                 aliases: Some(&aliases),
@@ -289,7 +280,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             storage: self.storage.clone(),
             data_dir: self.data_dir.clone(),
             embeddings: self.embeddings.clone(),
-            graph: self.graph,
             settings: self.settings.clone(),
             wall_ms: self.clock.wall_ms.clone(),
         }
@@ -405,31 +395,29 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }) {
                 crate::overview_stats::rebuild(&*self.storage, &self.data_dir, ns, now_ms).await?;
             }
-            if self.graph {
-                let read = std::slice::from_ref(ns);
-                let facts = match self.storage.graph_facts(read).await? {
-                    Some(facts) => facts,
-                    None => self
-                        .storage
-                        .read_all_memories(Some(ns))
-                        .await?
-                        .iter()
-                        .filter_map(memory_core::graph::build::graph_facts)
-                        .collect(),
-                };
-                let aliases = read_alias_table_for_namespaces(&self.data_dir, read).await?;
-                let view = memory_core::graph::store::facts_view(
-                    &memory_core::graph::store::live_facts(&facts, read),
-                    Some(&aliases),
-                );
-                let count = view
-                    .adjacency
-                    .values()
-                    .flat_map(|bucket| bucket.iter().map(memory_core::graph::types::edge_id))
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .len();
-                crate::overview::cache_connections(&self.data_dir, ns, count);
-            }
+            let read = std::slice::from_ref(ns);
+            let facts = match self.storage.graph_facts(read).await? {
+                Some(facts) => facts,
+                None => self
+                    .storage
+                    .read_all_memories(Some(ns))
+                    .await?
+                    .iter()
+                    .filter_map(memory_core::graph::build::graph_facts)
+                    .collect(),
+            };
+            let aliases = read_alias_table_for_namespaces(&self.data_dir, read).await?;
+            let view = memory_core::graph::store::facts_view(
+                &memory_core::graph::store::live_facts(&facts, read),
+                Some(&aliases),
+            );
+            let count = view
+                .adjacency
+                .values()
+                .flat_map(|bucket| bucket.iter().map(memory_core::graph::types::edge_id))
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+            crate::overview::cache_connections(&self.data_dir, ns, count);
         }
         crate::usage::refresh_usage(&self.data_dir, &now).await;
         Ok(())

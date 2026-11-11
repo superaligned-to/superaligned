@@ -157,7 +157,7 @@ const DECISION_PROVIDERS: [&str; 4] = ["none", "jev", "openai", "chat"];
 const LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 const BACKUP_DRIVERS: [&str; 3] = ["none", "filesystem", "s3"];
 
-pub(crate) const FIELDS: [Field; 73] = [
+pub(crate) const FIELDS: [Field; 72] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -271,7 +271,7 @@ pub(crate) const FIELDS: [Field; 73] = [
     Field {
         key: "embedding_api_key",
         mutability: Mutability::WritableSecret {
-            settings: 24,
+            settings: 23,
             registry: 0,
         },
         scope: Scope::Config,
@@ -334,7 +334,7 @@ pub(crate) const FIELDS: [Field; 73] = [
     Field {
         key: "llm_api_key",
         mutability: Mutability::WritableSecret {
-            settings: 23,
+            settings: 22,
             registry: 1,
         },
         scope: Scope::Config,
@@ -470,7 +470,7 @@ pub(crate) const FIELDS: [Field; 73] = [
     Field {
         key: "decision_api_key",
         mutability: Mutability::WritableSecret {
-            settings: 25,
+            settings: 24,
             registry: 2,
         },
         scope: Scope::Config,
@@ -533,7 +533,7 @@ pub(crate) const FIELDS: [Field; 73] = [
     },
     Field {
         key: "recall_include_source",
-        mutability: Mutability::Mutable { settings: 35 },
+        mutability: Mutability::Mutable { settings: 25 },
         scope: Scope::Config,
         default: Default::Bool(true),
         validator: Validator::Boolish,
@@ -546,57 +546,50 @@ pub(crate) const FIELDS: [Field; 73] = [
         validator: Validator::Ratio,
     },
     Field {
-        key: "graph_enabled",
-        mutability: Mutability::Mutable { settings: 14 },
-        scope: Scope::Config,
-        default: Default::Bool(true),
-        validator: Validator::Boolish,
-    },
-    Field {
         key: "graph_max_hops",
-        mutability: Mutability::Mutable { settings: 15 },
+        mutability: Mutability::Mutable { settings: 14 },
         scope: Scope::Config,
         default: Default::Int(3),
         validator: Validator::Intish { min: 0, max: 16 },
     },
     Field {
         key: "graph_beam_width",
-        mutability: Mutability::Mutable { settings: 16 },
+        mutability: Mutability::Mutable { settings: 15 },
         scope: Scope::Config,
         default: Default::Int(16),
         validator: Validator::Intish { min: 0, max: 256 },
     },
     Field {
         key: "graph_min_score",
-        mutability: Mutability::Mutable { settings: 17 },
+        mutability: Mutability::Mutable { settings: 16 },
         scope: Scope::Config,
         default: Default::Ratio(0.08),
         validator: Validator::Ratio,
     },
     Field {
         key: "graph_hop_decay",
-        mutability: Mutability::Mutable { settings: 18 },
+        mutability: Mutability::Mutable { settings: 17 },
         scope: Scope::Config,
         default: Default::Ratio(0.75),
         validator: Validator::Ratio,
     },
     Field {
         key: "recall_prompt_min_similarity",
-        mutability: Mutability::Mutable { settings: 35 },
+        mutability: Mutability::Mutable { settings: 26 },
         scope: Scope::Config,
         default: Default::Ratio(0.6),
         validator: Validator::Ratio,
     },
     Field {
         key: "semantic_dedup_threshold",
-        mutability: Mutability::Mutable { settings: 19 },
+        mutability: Mutability::Mutable { settings: 18 },
         scope: Scope::Config,
         default: Default::Ratio(0.92),
         validator: Validator::Ratio,
     },
     Field {
         key: "correction_confidence_floor",
-        mutability: Mutability::Mutable { settings: 20 },
+        mutability: Mutability::Mutable { settings: 19 },
         scope: Scope::Config,
         default: Default::Ratio(0.75),
         validator: Validator::Ratio,
@@ -613,14 +606,14 @@ pub(crate) const FIELDS: [Field; 73] = [
     },
     Field {
         key: "journal_retention_days",
-        mutability: Mutability::Mutable { settings: 21 },
+        mutability: Mutability::Mutable { settings: 20 },
         scope: Scope::Config,
         default: Default::Int(14),
         validator: Validator::Intish { min: 0, max: 3650 },
     },
     Field {
         key: "journal_max_age_days",
-        mutability: Mutability::Mutable { settings: 22 },
+        mutability: Mutability::Mutable { settings: 21 },
         scope: Scope::Config,
         default: Default::Int(90),
         validator: Validator::Intish { min: 1, max: 3650 },

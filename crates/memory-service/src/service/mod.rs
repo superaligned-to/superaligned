@@ -31,8 +31,6 @@ use memory_core::temporal::iso_instant;
 use memory_store::port::StorageLike;
 
 use crate::config::Config;
-use crate::decide::DecisionModel;
-use crate::decide::rerank::{Recent, RerankCfg};
 use crate::embeddings::Embeddings;
 use crate::import_admin::ImportJobs;
 use crate::import_sources::UrlFetchOptions;
@@ -124,14 +122,11 @@ pub struct ServiceDeps<S: StorageLike + 'static> {
     pub storage: Arc<S>,
     pub client: Arc<LlmClient>,
     pub embeddings: Option<Arc<dyn Embeddings>>,
-    pub graph: bool,
     pub never_store: Vec<NeverStoreRule>,
     pub journal: Option<JournalSink>,
     pub settings: Option<SettingsStore>,
     pub import_fetch: Option<UrlFetchOptions>,
     pub clock: Clock,
-    pub decision: Option<Arc<dyn DecisionModel>>,
-    pub rerank: Option<RerankCfg>,
 }
 
 impl<S: StorageLike + 'static> ServiceDeps<S> {
@@ -142,14 +137,11 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
             storage,
             client,
             embeddings: None,
-            graph: true,
             never_store: Vec::new(),
             journal: None,
             settings: None,
             import_fetch: None,
             clock: Clock::system(),
-            decision: None,
-            rerank: None,
         }
     }
 }
@@ -160,7 +152,6 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) storage: Arc<S>,
     pub(crate) client: Arc<LlmClient>,
     pub(crate) embeddings: Option<Arc<dyn Embeddings>>,
-    pub(crate) graph: bool,
     pub(crate) sink: JournalSink,
     pub(crate) settings: Arc<SharedSettings>,
     pub(crate) policy: PolicyReader,
@@ -172,8 +163,6 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) import_fetch: Option<UrlFetchOptions>,
     pub(crate) feedback: FeedbackWindows,
     pub(crate) probes: crate::admin::probe_jobs::ProbeJobs,
-    pub(crate) decision: Option<Arc<dyn DecisionModel>>,
-    pub(crate) rerank: Option<(RerankCfg, Recent)>,
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) sources: sources::SourceStore,
     pub(crate) recorder: recorder::Recorder,
@@ -239,7 +228,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             storage: deps.storage,
             client: deps.client,
             embeddings: deps.embeddings,
-            graph: deps.graph,
             sink,
             settings: Arc::new(SharedSettings::new(store)),
             policy: PolicyReader::new(deps.never_store),
@@ -247,8 +235,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             import_fetch: deps.import_fetch,
             feedback: FeedbackWindows::new(),
             probes: crate::admin::probe_jobs::ProbeJobs::new(conc.max(1), probe_now),
-            decision: deps.decision,
-            rerank: deps.rerank.map(|c| (c, Recent::default())),
             projections: Arc::default(),
             sources: sources::SourceStore::default(),
             recorder,
@@ -264,11 +250,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     #[must_use]
     pub fn settings(&self) -> &Arc<SharedSettings> {
         &self.settings
-    }
-
-    #[must_use]
-    pub fn decision(&self) -> Option<&Arc<dyn DecisionModel>> {
-        self.decision.as_ref()
     }
 
     pub async fn refresh(&self) -> Result<(), Fault> {
@@ -289,7 +270,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             self.storage.clone(),
             self.data_dir.clone(),
             namespace.to_owned(),
-            self.graph,
         );
     }
 }
