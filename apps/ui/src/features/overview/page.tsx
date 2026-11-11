@@ -1,9 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { useRequest } from "../../api/context.tsx";
 import { BarList } from "../../charts/bar-list.tsx";
 import { Donut } from "../../charts/donut.tsx";
+import { Sparkline } from "../../charts/sparkline.tsx";
 import { TrendChart } from "../../charts/trend-chart.tsx";
 import { Badge } from "../../controls/badge.tsx";
 import { Panel } from "../../controls/panel.tsx";
@@ -11,9 +12,12 @@ import { QueryState } from "../../controls/query-state.tsx";
 import { Stat } from "../../controls/stat.tsx";
 import { formatAge } from "../../format/age.ts";
 import { formatBytes } from "../../format/bytes.ts";
-import { formatCount, formatPercent } from "../../format/count.ts";
+import { formatCount } from "../../format/count.ts";
+import { useNamespace } from "../../shell/namespaces.ts";
+import { recallOptions } from "../activity/index.ts";
 import type { CategoryCount, Overview } from "./api.ts";
 import { overviewQueries } from "./api.ts";
+import { Onboarding } from "./onboarding.tsx";
 import { SystemPanel } from "./system-panel.tsx";
 
 export type OverviewPageProps = { namespace: string | undefined };
@@ -21,25 +25,25 @@ export type OverviewPageProps = { namespace: string | undefined };
 function Totals({ data }: { data: Overview }): ReactElement {
   const memories = data.memories;
 
+  const arrived = data.days.map((d) => d.arrived);
+
+  const kept = data.days.map((d) => d.kept);
+
   return (
     <div className="stats">
       <Stat
         label="Memories"
         value={formatCount(memories?.current ?? 0)}
         hint={memories ? `${formatCount(memories.inactive)} inactive` : undefined}
+        spark={<Sparkline values={kept} label="Memories kept per day" />}
       />
       <Stat
         label="Arrived today"
         value={formatCount(data.today.arrived)}
-        hint={`${formatCount(data.today.kept)} kept`}
-      />
-      <Stat
-        label="Daily average, 7 days"
-        value={formatCount(data.weekAverage.arrived)}
-        hint={`${formatCount(data.weekAverage.kept)} kept`}
+        hint={`${formatCount(data.today.kept)} kept · ${formatCount(data.weekAverage.arrived)}/day avg`}
+        spark={<Sparkline values={arrived} label="Observations per day" />}
       />
       <Stat label="Recalled, 7 days" value={formatCount(memories?.accessedLast7Days ?? 0)} hint="distinct memories" />
-      <Stat label="Subject attributed" value={formatPercent(memories?.subjectFillPct ?? 0)} />
       <Stat
         label="Storage"
         value={formatBytes(data.storage?.totalBytes ?? 0)}
@@ -102,6 +106,34 @@ function Attention({ data }: { data: Overview }): ReactElement {
   );
 }
 
+function RecentRecalls({ namespace }: { namespace: string | undefined }): ReactElement {
+  const req = useRequest();
+
+  const ns = useNamespace(namespace) ?? "";
+
+  const q = useInfiniteQuery({ ...recallOptions(req, ns), enabled: ns !== "", refetchInterval: 10_000 });
+
+  const items = (q.data?.pages[0]?.items ?? []).slice(0, 6);
+
+  if (items.length === 0) {
+    return <p className="muted">No recalls yet. They appear here as your agents start sessions.</p>;
+  }
+
+  return (
+    <ul className="rows">
+      {items.map((r) => (
+        <li key={`${r.at}-${r.seq}`}>
+          <Link to="/activity" search={(prev) => prev} className="rows__link">
+            <span className="rows__text">{r.prompt ?? "(no prompt recorded)"}</span>
+            <Badge tone={r.selectedIds.length > 0 ? "ok" : "neutral"}>{r.selectedIds.length} used</Badge>
+            <span className="muted">{formatAge(r.at)}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function OverviewPage({ namespace }: OverviewPageProps): ReactElement {
   const request = useRequest();
 
@@ -111,63 +143,77 @@ export function OverviewPage({ namespace }: OverviewPageProps): ReactElement {
 
   const categories = useQuery(q.categories);
 
+  const alerts = useQuery(q.alerts);
+
   return (
     <div className="page">
-      <header className="page__head">
-        <h1>Overview</h1>
-        {overview.data ? (
-          <p className="muted">
-            {overview.data.namespace} · last write{" "}
-            {overview.data.lastWriteAt ? formatAge(overview.data.lastWriteAt) : "never"}
-          </p>
-        ) : null}
+      <header className="page__head page__hero">
+        <div>
+          <h1>Overview</h1>
+          {overview.data ? (
+            <p className="muted">
+              {overview.data.namespace} · last write{" "}
+              {overview.data.lastWriteAt ? formatAge(overview.data.lastWriteAt) : "never"}
+            </p>
+          ) : null}
+        </div>
       </header>
       <QueryState query={overview}>
         {(data) => (
-          <div className="grid">
-            <Totals data={data} />
-            <Arrivals data={data} />
-            <Panel title="Categories" wide>
-              <QueryState query={categories}>{(counts) => <Categories data={counts} />}</QueryState>
-            </Panel>
-            {data.needsYou.length > 0 ? (
-              <Panel title="Needs a look">
-                <Attention data={data} />
+          <>
+            <Onboarding data={data} alerts={alerts.data} />
+            <div className="grid">
+              <Totals data={data} />
+              <Arrivals data={data} />
+              <Panel title="Recent recalls" wide>
+                <RecentRecalls namespace={namespace} />
               </Panel>
-            ) : null}
-            <Panel title="Memory age">
-              <BarList
-                label="Memories by age"
-                bars={(data.memories?.ageBuckets ?? []).map((b) => ({ key: b.label, label: b.label, value: b.count }))}
-              />
-            </Panel>
-            <Panel title="Storage">
-              <BarList
-                label="Storage by stream"
-                bars={(data.storage?.streams ?? []).map((s) => ({
-                  key: s.name,
-                  label: s.name,
-                  value: s.bytes,
-                  display: formatBytes(s.bytes),
-                }))}
-              />
-            </Panel>
-            <SystemPanel />
-            {data.memories && data.memories.oldest.length > 0 ? (
-              <Panel title="Least recalled, oldest first" wide>
-                <ul className="rows">
-                  {data.memories.oldest.map((m) => (
-                    <li key={m.id}>
-                      <Link to="/memories" search={(prev) => ({ ...prev, id: m.id })} className="rows__link">
-                        <span className="rows__text">{m.preview}</span>
-                        <span className="muted">{formatAge(m.created)}</span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
+              {data.needsYou.length > 0 ? (
+                <Panel title="Needs a look">
+                  <Attention data={data} />
+                </Panel>
+              ) : null}
+              <Panel title="Categories" wide>
+                <QueryState query={categories}>{(counts) => <Categories data={counts} />}</QueryState>
               </Panel>
-            ) : null}
-          </div>
+              <SystemPanel />
+              <Panel title="Memory age">
+                <BarList
+                  label="Memories by age"
+                  bars={(data.memories?.ageBuckets ?? []).map((b) => ({
+                    key: b.label,
+                    label: b.label,
+                    value: b.count,
+                  }))}
+                />
+              </Panel>
+              <Panel title="Storage">
+                <BarList
+                  label="Storage by stream"
+                  bars={(data.storage?.streams ?? []).map((s) => ({
+                    key: s.name,
+                    label: s.name,
+                    value: s.bytes,
+                    display: formatBytes(s.bytes),
+                  }))}
+                />
+              </Panel>
+              {data.memories && data.memories.oldest.length > 0 ? (
+                <Panel title="Least recalled, oldest first" wide>
+                  <ul className="rows">
+                    {data.memories.oldest.map((m) => (
+                      <li key={m.id}>
+                        <Link to="/memories" search={(prev) => ({ ...prev, id: m.id })} className="rows__link">
+                          <span className="rows__text">{m.preview}</span>
+                          <span className="muted">{formatAge(m.created)}</span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </Panel>
+              ) : null}
+            </div>
+          </>
         )}
       </QueryState>
     </div>
