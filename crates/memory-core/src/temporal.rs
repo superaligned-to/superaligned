@@ -93,22 +93,6 @@ pub fn is_valid_as_of(frontmatter: &MemoryFrontmatter, as_of_ms: f64) -> bool {
     )
 }
 
-pub fn is_validity_expired_now(frontmatter: &MemoryFrontmatter, now_ms: f64) -> bool {
-    if !now_ms.is_finite() {
-        return false;
-    }
-    let Some(invalid_at) = frontmatter.invalid_at().map(js_trim) else {
-        return false;
-    };
-    if invalid_at.is_empty() {
-        return false;
-    }
-    let Some(invalid_at_ms) = parse_instant(invalid_at) else {
-        return false;
-    };
-    invalid_at_ms <= now_ms
-}
-
 /// The one way to ask whether a memory is current truth. Consults status and
 /// interval together: `archived` and `forgotten` are administrative removals
 /// that no instant restores, while `superseded` is a temporal fact — a
@@ -434,18 +418,6 @@ mod tests {
         let mut fm = frontmatter();
         fm.set("valid_at", "March 1 2026");
         assert!(!is_valid_as_of(&fm, apr()));
-    }
-
-    #[test]
-    fn expiry_now_is_status_orthogonal() {
-        let mut fm = frontmatter();
-        fm.set("invalid_at", JUN);
-        assert!(is_validity_expired_now(&fm, jul()));
-        assert!(!is_validity_expired_now(&fm, apr()));
-        assert!(!is_validity_expired_now(&frontmatter(), jul()));
-        let mut fm = frontmatter();
-        fm.set("invalid_at", JUN);
-        assert!(!is_validity_expired_now(&fm, f64::NAN));
     }
 
     #[test]

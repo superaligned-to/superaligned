@@ -206,14 +206,6 @@ fn text_fields_for(
     (Some(scrub_text(content)), None)
 }
 
-/// A judge reason is the model's prose about the content the entry has just
-/// refused, so it can quote it; every other detail names a shape, a score or a
-/// record id. Only the first is treated as content.
-#[must_use]
-pub fn detail_is_content(entry: &JournalEntry) -> bool {
-    entry.stage == "persist" && !entry.is_stage_error() && entry.verdict() == Some("judge")
-}
-
 fn detail_fields_for(
     verdict: &str,
     detail: Option<&str>,
@@ -227,22 +219,6 @@ fn detail_fields_for(
         return None;
     }
     Some(scrub_text(detail))
-}
-
-/// The refusal minus its content; the verdict and hash still say what was
-/// overridden.
-#[must_use]
-pub fn without_refused_text(refused: &RefusedFields) -> RefusedFields {
-    RefusedFields {
-        verdict: refused.verdict.clone(),
-        detail: if refused.verdict == "judge" {
-            None
-        } else {
-            refused.detail.clone()
-        },
-        text: None,
-        hash: refused.hash.clone(),
-    }
 }
 
 /// The input to a persist entry, shared by the constructor and the sink.
