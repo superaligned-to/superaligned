@@ -29,7 +29,7 @@ use memory_service::llm::{
 use memory_service::llm::{claude, opencode};
 use url::Url;
 
-use crate::harness::settings::{parse_settings, settings_path};
+use crate::harness::settings::{parse_settings, read_text_or_legacy, settings_path};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 use crate::sys::now_ms;
@@ -176,7 +176,10 @@ async fn check_bridge<F: ProbeFetch>(
         env
     });
     let env = isolated_env.as_ref().unwrap_or(&deps.env);
-    let settings = parse_settings(env, (deps.read_text)(configured).as_deref());
+    let settings = parse_settings(
+        env,
+        read_text_or_legacy(configured, &|p| (deps.read_text)(p)).as_deref(),
+    );
     let Some(base) = settings.url.clone() else {
         err.push(format!(
             "bridge reachability: {configured} carries no url, so the bridge has nothing to call"

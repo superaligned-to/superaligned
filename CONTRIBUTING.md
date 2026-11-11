@@ -41,7 +41,7 @@ the embedded PostgreSQL tests need outbound HTTPS for the pinned downloads.
 
 `crates/memory-service/src/config/schema.rs` owns every key. Add one `Field`
 entry there with its default, validator, scope and mutability order, and the
-config file, the settings API, the secret and read-only registries and the
+config file, the settings API (stored as TOML in `state/settings.toml`), the secret and read-only registries and the
 editable list all follow. A typed key also needs its struct field, its
 `from_object` line and its `to_json_value` line in `config/parse.rs`. The
 invariant tests in `schema.rs`, `settings/schema.rs` and `parse.rs` catch a

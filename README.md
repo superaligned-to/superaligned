@@ -24,7 +24,7 @@ memory doctor
 memory serve
 ```
 
-`init` writes `~/.memory/memory.toml` and chooses storage, inference and agent connections. The service is HTTP/MCP only at <http://127.0.0.1:8787>. Local access needs no login, so keep the service on loopback.
+`init` writes `~/.memory/memory.toml` and chooses storage, inference and agent connections. Every config file of a local install is TOML: `memory.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI, API or dashboard), `~/.memory/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.memory/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`. The service is HTTP/MCP only at <http://127.0.0.1:8787>. Local access needs no login, so keep the service on loopback.
 
 `memory doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to memory. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest journal, which the idle flush sends to extraction.
 

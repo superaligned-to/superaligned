@@ -159,10 +159,10 @@ async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
         .await;
         assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);
     }
-    let harness = ws.home.path().join(".memory").join("harness.json");
+    let harness = ws.home.path().join(".memory").join("harness.toml");
     let body = std::fs::read_to_string(&harness).unwrap_or_default();
     assert!(
-        body.contains("\"version\": 2")
+        body.contains("version = 2")
             && body.contains(&url)
             && body.contains("team")
             && !body.contains("token")

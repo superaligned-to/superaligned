@@ -3,7 +3,7 @@ use memory_service::doctor::{ProbeOutcome, ProbeRequest, ReqwestProbeFetch, erro
 use memory_service::env_compat::Env;
 use url::Url;
 
-use crate::harness::settings::{parse_settings, settings_path};
+use crate::harness::settings::{parse_settings, read_text_or_legacy, settings_path};
 use crate::result::{CommandResult, fail, ok};
 use crate::sys::Sys;
 
@@ -49,7 +49,7 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
         Err(e) => return fail(vec![e]),
     };
     let configured = settings_path(env, home);
-    let raw = std::fs::read_to_string(&configured).ok();
+    let raw = read_text_or_legacy(&configured, &|p| std::fs::read_to_string(p).ok());
     let settings = parse_settings(env, raw.as_deref());
     let Some(base) = settings.url.clone() else {
         return fail(vec![format!(

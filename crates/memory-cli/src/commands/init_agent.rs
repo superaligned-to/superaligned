@@ -386,7 +386,7 @@ mod tests {
             &memory_service::env_compat::Env::default(),
         )
         .expect("default native profile remains compatible with legacy targets");
-        assert_eq!(selected.as_deref(), Some("/home/test/.memory/harness.json"));
+        assert_eq!(selected.as_deref(), Some("/home/test/.memory/harness.toml"));
         assert_eq!(
             target_settings_file("cursor", selected.as_deref(), "/home/test"),
             selected

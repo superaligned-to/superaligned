@@ -213,14 +213,14 @@ pub fn secret_target(opts: &InstallOpts) -> InstallTarget {
         ("namespace", s(&opts.namespace)),
     ];
     if let Some(aclp) = &opts.aclp_url {
-        entries.push(("aclpUrl", s(aclp)));
+        entries.push(("aclp_url", s(aclp)));
     }
     InstallTarget {
         path: opts
             .settings_file
             .clone()
-            .unwrap_or_else(|| path_join(&[&opts.home, ".memory", "harness.json"])),
-        contents: pretty(&obj(entries)),
+            .unwrap_or_else(|| path_join(&[&opts.home, ".memory", "harness.toml"])),
+        contents: memory_core::toml_json::to_string(&obj(entries)),
         mode: 0o600,
         merge: Merge::Replace,
     }
@@ -345,11 +345,11 @@ mod tests {
             ..InstallOpts::default()
         };
 
-        let body = JsonValue::from_json_str(&secret_target(&opts).contents)
+        let body = memory_core::toml_json::parse(&secret_target(&opts).contents)
             .unwrap_or_else(|e| panic!("{e}"));
 
         assert_eq!(
-            body.get("aclpUrl").and_then(JsonValue::as_str),
+            body.get("aclp_url").and_then(JsonValue::as_str),
             Some("http://127.0.0.1:8788/aclp")
         );
 
@@ -358,9 +358,9 @@ mod tests {
             ..opts
         };
 
-        let body = JsonValue::from_json_str(&secret_target(&remote).contents)
+        let body = memory_core::toml_json::parse(&secret_target(&remote).contents)
             .unwrap_or_else(|e| panic!("{e}"));
 
-        assert!(body.get("aclpUrl").is_none());
+        assert!(body.get("aclp_url").is_none());
     }
 }

@@ -62,7 +62,7 @@ pub fn v1_resource_for(server: &str) -> String {
 }
 
 pub fn default_settings_file(home: &str) -> PathBuf {
-    Path::new(home).join(".memory").join("harness.json")
+    Path::new(home).join(".memory").join("harness.toml")
 }
 
 #[cfg(test)]

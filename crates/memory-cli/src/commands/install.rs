@@ -286,10 +286,10 @@ mod tests {
                 ADD.to_owned()
             ]
         );
-        let settings = std::fs::read_to_string(format!("{}/.memory/harness.json", sys.home))
+        let settings = std::fs::read_to_string(format!("{}/.memory/harness.toml", sys.home))
             .unwrap_or_default();
         assert!(
-            settings.contains("\"aclpUrl\": \"http://127.0.0.1:8788/aclp\""),
+            settings.contains("aclp_url = \"http://127.0.0.1:8788/aclp\""),
             "{settings}"
         );
         assert!(
@@ -297,6 +297,38 @@ mod tests {
                 .iter()
                 .any(|l| l == "aclp endpoint: http://127.0.0.1:8788/aclp")
         );
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn install_converts_a_legacy_harness_json_and_keeps_it_as_migrated() {
+        let sys = home("legacy");
+        let memdir = format!("{}/.memory", sys.home);
+        std::fs::create_dir_all(&memdir).unwrap_or_else(|e| panic!("{e}"));
+        let old = format!("{memdir}/harness.json");
+        std::fs::write(
+            &old,
+            r#"{"url":"http://127.0.0.1:8787","namespace":"team"}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let run = |a: &[String]| -> Result<String, String> {
+            Ok(if a.iter().any(|x| x == "list") {
+                "[]".to_owned()
+            } else {
+                String::new()
+            })
+        };
+        let r = run_install_with(
+            None,
+            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+            &run,
+        );
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        assert!(!std::path::Path::new(&old).exists());
+        assert!(std::path::Path::new(&format!("{old}.migrated")).exists());
+        let toml = std::fs::read_to_string(format!("{memdir}/harness.toml")).unwrap_or_default();
+        assert!(toml.contains("url = \"http://127.0.0.1:8787\""), "{toml}");
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 

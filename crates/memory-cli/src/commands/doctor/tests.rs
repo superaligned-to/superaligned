@@ -170,8 +170,8 @@ fn installed_files() -> BTreeMap<String, String> {
     let mut m = BTreeMap::new();
     install_into(&mut m, "claude-code");
     m.insert(
-        format!("{HOME}/.memory/harness.json"),
-        r#"{"version":2,"url":"http://127.0.0.1:8081","namespace":"default"}"#.to_owned(),
+        format!("{HOME}/.memory/harness.toml"),
+        "version = 2\nurl = \"http://127.0.0.1:8081\"\nnamespace = \"default\"\n".to_owned(),
     );
     m
 }
@@ -328,8 +328,8 @@ async fn an_openclaw_only_install_reaches_the_bridge_checks() {
         let mut files = BTreeMap::new();
         install_into(&mut files, harness);
         files.insert(
-            format!("{HOME}/.memory/harness.json"),
-            r#"{"version":2,"url":"http://127.0.0.1:8081","namespace":"default"}"#.to_owned(),
+            format!("{HOME}/.memory/harness.toml"),
+            "version = 2\nurl = \"http://127.0.0.1:8081\"\nnamespace = \"default\"\n".to_owned(),
         );
         let r = run_harness_doctor_with(&probe(files.clone(), ok_answer())).await;
         assert_eq!(r.exit_code, 0, "{harness}: {:?}", r.err);
@@ -804,8 +804,8 @@ async fn the_cli_check_only_runs_for_the_cli_backends() {
 async fn a_configured_aclp_endpoint_must_admit_a_notification() {
     let mut files = installed_files();
     files.insert(
-        format!("{HOME}/.memory/harness.json"),
-        r#"{"version":2,"url":"http://127.0.0.1:8081","namespace":"default","aclpUrl":"http://127.0.0.1:8082/aclp"}"#.to_owned(),
+        format!("{HOME}/.memory/harness.toml"),
+        "version = 2\nurl = \"http://127.0.0.1:8081\"\nnamespace = \"default\"\naclp_url = \"http://127.0.0.1:8082/aclp\"\n".to_owned(),
     );
     let answer = |aclp: u16| -> Answer {
         Arc::new(move |url| {
@@ -984,4 +984,16 @@ async fn missing_aclp_tooling_is_a_warning() {
         "{:?}",
         r.out
     );
+}
+
+#[tokio::test]
+async fn a_legacy_harness_json_is_still_read_until_install_converts_it() {
+    let mut files = installed_files();
+    files.remove(&format!("{HOME}/.memory/harness.toml"));
+    files.insert(
+        format!("{HOME}/.memory/harness.json"),
+        r#"{"version":2,"url":"http://127.0.0.1:8081","namespace":"default"}"#.to_owned(),
+    );
+    let r = run_harness_doctor_with(&probe(files, ok_answer())).await;
+    assert!(!r.err.join("\n").contains("carries no url"), "{:?}", r.err);
 }

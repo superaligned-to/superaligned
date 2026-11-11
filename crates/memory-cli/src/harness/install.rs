@@ -318,10 +318,25 @@ fn applied(wrote: bool, note: Option<String>) -> Result<Applied, InstallError> {
     Ok(Applied { wrote, note })
 }
 
+fn retire_legacy_settings(path: &str) -> Result<Option<String>, InstallError> {
+    let Some(old) = super::settings::legacy_of(path) else {
+        return Ok(None);
+    };
+    if !Path::new(&old).exists() {
+        return Ok(None);
+    }
+    let kept = format!("{old}.migrated");
+    fs::rename(&old, &kept).map_err(|e| io_err(&old, e))?;
+    Ok(Some(format!(
+        "converted {old} to {path}; the old file is kept as {kept}"
+    )))
+}
+
 fn apply_target(t: &InstallTarget) -> Result<Applied, InstallError> {
     if t.merge == Merge::Replace {
         write_atomic(&t.path, &t.contents, t.mode)?;
-        return applied(true, None);
+        let note = retire_legacy_settings(&t.path)?;
+        return applied(true, note);
     }
     let (existing, jsonc) = read_json_object(&t.path)?;
     let incoming = match JsonValue::from_json_str(&t.contents) {

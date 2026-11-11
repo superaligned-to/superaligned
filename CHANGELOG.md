@@ -10,6 +10,17 @@ The OSS repository is currently private.
 
 ### Changed
 
+- Settings and harness config are TOML. The runtime settings live in
+  `<data_dir>/state/settings.toml` (same keys and values as the old
+  `settings.json`, tables for nested values) and `memory install` writes
+  `~/.memory/harness.toml` with `url`, `namespace` and `aclp_url`. The first
+  start (settings) or install (harness) converts an existing `settings.json` or
+  `harness.json` and keeps it as `settings.json.migrated` or
+  `harness.json.migrated`; if both a TOML and a JSON file exist the TOML file
+  wins. A legacy `harness.json` is still read until it is converted. Backups
+  carry `settings.toml`, and a snapshot taken before this change is converted on
+  restore. Errors now say `settings.toml is invalid`. Data and credential files
+  (journals, ledgers, usage counters, token stores, the probe set) stay as they are.
 - Internal: the settings tests assert invariants of the field table (dense and
   unique registries, defaults that pass their own validators, no key both live
   and legacy, defaults surviving a write and reparse) instead of hand-counted
