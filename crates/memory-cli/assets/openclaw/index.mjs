@@ -9165,7 +9165,8 @@ function createRuntime(deps) {
 				live();
 				const hits = (body && typeof body === "object" && "items" in body && Array.isArray(body.items) ? body.items : []).flatMap((it) => {
 					if (!it || typeof it !== "object") return [];
-					const { id: hid, content } = it;
+					const hid = "id" in it ? it.id : void 0;
+					const content = "content" in it ? it.content : void 0;
 					if (typeof hid !== "string" || typeof content !== "string") return [];
 					return [{
 						reference: ref(hid),

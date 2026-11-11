@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { afterEach, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createServer, defineResult } from "@superaligned/aclp";
@@ -84,7 +83,8 @@ async function listen(fake: Fake, calls: Call[]): Promise<string> {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}/aclp`;
+  const addr = server.address();
+  return `http://127.0.0.1:${addr && typeof addr === "object" ? addr.port : 0}/aclp`;
 }
 
 function plugin(cfg: Record<string, unknown>): Omit<Plugin, "calls"> & { start: () => Promise<void> } {

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { afterEach, test } from "node:test";
 import { type Authority, apiUrlFor, type Caller, createRuntime, denial, type Provider, slice } from "./memory.ts";
 
@@ -31,7 +30,8 @@ async function daemon(routes: Record<string, Route>): Promise<{ url: string; see
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   cleanups.push(() => new Promise<void>((r) => server.close(() => r())));
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen };
+  const addr = server.address();
+  return { url: `http://127.0.0.1:${addr && typeof addr === "object" ? addr.port : 0}`, seen };
 }
 
 const owner: Authority = { kind: "session", audience: { kind: "owner-private", agentId: "main" } };

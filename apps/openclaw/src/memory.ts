@@ -188,7 +188,8 @@ export function createRuntime(deps: Deps): ProviderRuntime {
             body && typeof body === "object" && "items" in body && Array.isArray(body.items) ? body.items : [];
           const hits = items.flatMap((it: unknown): Hit[] => {
             if (!it || typeof it !== "object") return [];
-            const { id: hid, content } = it as { id?: unknown; content?: unknown };
+            const hid = "id" in it ? it.id : undefined;
+            const content = "content" in it ? it.content : undefined;
             if (typeof hid !== "string" || typeof content !== "string") return [];
             return [{ reference: ref(hid), excerpt: cut(content), source: "memory", citations: [cite(hid)] }];
           });
