@@ -128,3 +128,87 @@ async fn a_queue_body_written_whole_is_split_into_rows_in_order_and_survives_a_r
     let _ = driver.await;
     crate::tests_support::drop_schema(&url, &schema).await;
 }
+
+fn rss_mb() -> u64 {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default();
+    out.parse::<u64>().unwrap_or(0) / 1024
+}
+
+#[tokio::test]
+#[ignore = "writes and splits a 350 MB body; run with --ignored --nocapture"]
+async fn a_large_queue_is_split_and_read_back_by_window() {
+    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
+        return;
+    };
+    let schema = format!("test_chunk_big_{}", uuid::Uuid::new_v4().simple());
+    let key = "team/ingest-queue.jsonl";
+    let lines = 1_300_000usize;
+    let line = |n: usize| {
+        let pad = if n.is_multiple_of(4) { 540 } else { 20 };
+        format!(
+            "{{\"at\":\"2026-11-11T00:00:00.000Z\",\"n\":{n},\"pad\":\"{}\"}}\n",
+            "x".repeat(pad)
+        )
+    };
+    let store = open_at(&url, &schema).await;
+    let state = store.state();
+    let mut body = String::new();
+    for n in 0..lines {
+        body.push_str(&line(n));
+    }
+    state
+        .write(key, &body)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(body);
+    println!("whole body written, rss {} MB", rss_mb());
+    let t = std::time::Instant::now();
+    let whole = state.read(key).await.ok().flatten().unwrap_or_default();
+    println!(
+        "whole read {:.2}s ({} MB), rss {} MB",
+        t.elapsed().as_secs_f64(),
+        whole.len() / 1_048_576,
+        rss_mb()
+    );
+    drop(whole);
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    let t = std::time::Instant::now();
+    let store = open_at(&url, &schema).await;
+    println!(
+        "split on open {:.2}s, rss {} MB",
+        t.elapsed().as_secs_f64(),
+        rss_mb()
+    );
+    let state = store.state();
+    let (_, hi) = state
+        .stream_bounds(key)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or((0, 0));
+    let t = std::time::Instant::now();
+    let mut from = hi - 186_000;
+    let mut got = 0usize;
+    loop {
+        let page = state.stream_seek(key, from, 2000).await.unwrap_or_default();
+        let Some(last) = page.last().map(|p| p.0) else {
+            break;
+        };
+        got += page.len();
+        if page.len() < 2000 {
+            break;
+        }
+        from = last + 1;
+    }
+    println!(
+        "seek read of {got} rows {:.2}s, rss {} MB",
+        t.elapsed().as_secs_f64(),
+        rss_mb()
+    );
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    crate::tests_support::drop_schema(&url, &schema).await;
+}

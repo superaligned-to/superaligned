@@ -156,28 +156,41 @@ pub async fn first_since(
 /// by halving the sequence range with one-row probes. `at_of` reads an
 /// entry's instant in milliseconds; a line it cannot read counts as older.
 /// `Ok(None)` means the backend cannot seek.
-pub async fn read_jsonl_since<E: DeserializeOwned>(
+pub async fn read_jsonl_since<E: DeserializeOwned + Send>(
     target: &Path,
     bound_ms: f64,
     at_of: impl Fn(&E) -> Option<f64> + Sync,
 ) -> Result<Option<Vec<E>>, StoreError> {
+    let mut out: Vec<E> = Vec::new();
+    let seeks = each_since(target, bound_ms, at_of, |e| out.push(e)).await?;
+    Ok(seeks.then_some(out))
+}
+
+/// [`read_jsonl_since`] that hands each entry to `f` as its page arrives, so a
+/// caller that folds the window never holds it. `Ok(false)` means the backend
+/// cannot seek.
+pub async fn each_since<E: DeserializeOwned + Send>(
+    target: &Path,
+    bound_ms: f64,
+    at_of: impl Fn(&E) -> Option<f64> + Sync,
+    mut f: impl FnMut(E) + Send,
+) -> Result<bool, StoreError> {
     let (store, key) = state_resource(target)?;
     if !store.has_stream_seek() {
-        return Ok(None);
+        return Ok(false);
     }
     let Some((lo, hi)) = store.stream_bounds(&key).await? else {
-        return Ok(Some(Vec::new()));
+        return Ok(true);
     };
-    let mut out: Vec<E> = Vec::new();
-    let keep = |e: E, out: &mut Vec<E>| {
+    let mut keep = |e: E| {
         if at_of(&e).is_some_and(|at| at >= bound_ms) {
-            out.push(e);
+            f(e);
         }
     };
     let first = if lo == 0 {
         for (_, body) in store.stream_seek(&key, 0, 1).await?.into_iter().take(1) {
             for e in parse_jsonl::<E>(&body) {
-                keep(e, &mut out);
+                keep(e);
             }
         }
         1
@@ -197,7 +210,7 @@ pub async fn read_jsonl_since<E: DeserializeOwned>(
                 continue;
             }
             for e in parse_jsonl::<E>(&body) {
-                keep(e, &mut out);
+                keep(e);
             }
         }
         if n < SEEK_PAGE {
@@ -205,7 +218,7 @@ pub async fn read_jsonl_since<E: DeserializeOwned>(
         }
         from = last + 1;
     }
-    Ok(Some(out))
+    Ok(true)
 }
 
 #[cfg(test)]
