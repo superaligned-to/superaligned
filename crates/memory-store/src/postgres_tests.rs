@@ -223,3 +223,189 @@ async fn an_exhausted_pool_fails_locked_work_without_running_it() {
     store.close().await.unwrap_or_else(|err| panic!("{err}"));
     crate::tests_support::drop_schema(&url, &schema).await;
 }
+
+async fn pg_test_store(url: &str, schema: &str) -> PostgresStore {
+    open_postgres_storage(PostgresOptions {
+        url: url.to_owned(),
+        schema: Some(schema.to_owned()),
+        cache: None,
+    })
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[tokio::test]
+async fn earlier_state_names_are_renamed_once_and_a_clash_is_left_alone() {
+    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL rename test skipped: MEMORY_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_rename_{}", uuid::Uuid::new_v4().simple());
+    let store = pg_test_store(&url, &schema).await;
+    let state = store.state();
+    for (k, body) in [
+        ("team/ingest-journal.jsonl", "{\"a\":1}\n"),
+        ("team/ingest-journal.jsonl", "{\"a\":2}\n"),
+        ("ops/ingest-journal.jsonl", "old\n"),
+        ("ops/ingest-queue.jsonl", "new\n"),
+    ] {
+        state
+            .append(k, body)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    state
+        .write("team/recall-journal-dropped.json", "{\"dropped\":1}\n")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+
+    let config: tokio_postgres::Config = url.parse().unwrap_or_else(|e| panic!("{e}"));
+    let (client, connection) = config
+        .connect(tokio_postgres::NoTls)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let driver = tokio::spawn(connection);
+    client
+        .execute(
+            &format!("delete from {schema}.documents where key = $1"),
+            &[&crate::renames::MARKER],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let state = pg_test_store(&url, &schema).await.state();
+    let read = |k: &'static str| {
+        let state = state.clone();
+        async move { state.read(k).await.ok().flatten() }
+    };
+    assert_eq!(
+        read("team/ingest-queue.jsonl").await.as_deref(),
+        Some("{\"a\":1}\n{\"a\":2}\n")
+    );
+    assert_eq!(read("team/ingest-journal.jsonl").await, None);
+    assert_eq!(
+        read("team/recall-log-dropped.json").await.as_deref(),
+        Some("{\"dropped\":1}\n")
+    );
+    assert_eq!(
+        read("ops/ingest-journal.jsonl").await.as_deref(),
+        Some("old\n")
+    );
+    assert_eq!(
+        read("ops/ingest-queue.jsonl").await.as_deref(),
+        Some("new\n")
+    );
+    assert!(read(crate::renames::MARKER).await.is_some());
+    let listed = state.list("").await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(!listed.iter().any(|k| k == crate::renames::MARKER));
+
+    let again = pg_test_store(&url, &schema).await.state();
+    assert_eq!(
+        again
+            .read("team/ingest-queue.jsonl")
+            .await
+            .ok()
+            .flatten()
+            .as_deref(),
+        Some("{\"a\":1}\n{\"a\":2}\n")
+    );
+    drop(client);
+    let _ = driver.await;
+    crate::tests_support::drop_schema(&url, &schema).await;
+}
+
+#[tokio::test]
+async fn seek_and_tail_reads_match_a_full_scan() {
+    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL seek test skipped: MEMORY_TEST_DATABASE_URL is unset");
+        return;
+    };
+    #[derive(serde::Deserialize)]
+    struct Stamped {
+        at: f64,
+    }
+    let schema = format!("test_seek_{}", uuid::Uuid::new_v4().simple());
+    let store = pg_test_store(&url, &schema).await;
+    let state = store.state();
+    let key = "team/stamped.jsonl";
+    let head: String = (0..10).map(|n| format!("{{\"at\":{n}}}\n")).collect();
+    state
+        .write(key, &head)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    for n in 10..3000 {
+        state
+            .append(
+                key,
+                &format!("{{\"at\":{n},\"pad\":\"{}\"}}\n", "x".repeat(40)),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let full = state
+        .read(key)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_default();
+
+    let (lo, hi) = state
+        .stream_bounds(key)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("bounds"));
+    assert_eq!(lo, 0);
+    assert_eq!(hi, 2990);
+    let page = state
+        .stream_seek(key, 0, 5)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(page.first().map(|p| p.0), Some(0));
+    assert!(page[0].1.starts_with("{\"at\":0}"));
+    assert_eq!(page.len(), 5);
+    assert!(
+        state
+            .stream_bounds("team/missing.jsonl")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_none()
+    );
+
+    for want in [1usize, 100, 4_000, 60_000, 10_000_000] {
+        let tail = state
+            .read_tail(key, want)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("tail"));
+        assert!(full.ends_with(&tail.text), "tail {want} is a suffix");
+        assert_eq!(tail.from_start, tail.text == full, "tail {want}");
+        assert_eq!(tail.text.len(), want.min(full.len()), "tail {want} length");
+    }
+
+    let dir = crate::tests_support::temp_dir("memory-pg-since-");
+    let binding = crate::registry::bind_state_store(
+        dir.path(),
+        crate::registry::AnyStateStore::Postgres(state.clone()),
+        None,
+    );
+    let target = dir.path().join(key);
+    for bound in [0.0, 5.0, 10.0, 1234.0, 2999.0, 3000.0, 9999.0] {
+        let got = crate::ledger::read_jsonl_since::<Stamped>(&target, bound, |e| Some(e.at))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("seek"))
+            .into_iter()
+            .map(|e| e.at as u64)
+            .collect::<Vec<_>>();
+        let want = full
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Stamped>(l).ok())
+            .filter(|e| e.at >= bound)
+            .map(|e| e.at as u64)
+            .collect::<Vec<_>>();
+        assert_eq!(got, want, "since {bound}");
+    }
+    drop(binding);
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    crate::tests_support::drop_schema(&url, &schema).await;
+}

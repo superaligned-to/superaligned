@@ -144,11 +144,12 @@ impl StateStore for SqliteStateStore {
                         out.push((0, String::from_utf8_lossy(&bytes).into_owned()));
                     }
                 }
+                let room = limit.saturating_sub(i64::try_from(out.len()).unwrap_or(0));
                 let mut stmt = conn.prepare(
                     "select sequence, body from stream_entries where key = ?1 and sequence >= ?2 \
                      order by sequence limit ?3",
                 )?;
-                let mut rows = stmt.query((&key, from, limit))?;
+                let mut rows = stmt.query((&key, from, room))?;
                 while let Some(row) = rows.next()? {
                     let seq: i64 = row.get(0)?;
                     let bytes = match row.get_ref(1)? {

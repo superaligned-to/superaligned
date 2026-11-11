@@ -217,11 +217,12 @@ impl StateStore for PostgresStateStore {
                 out.push((0, String::from_utf8_lossy(&bytes).into_owned()));
             }
         }
+        let room = limit.saturating_sub(i64::try_from(out.len()).unwrap_or(0));
         let rows = client
             .client()
             .query(
                 "select sequence, body from stream_entries where key = $1 and sequence >= $2 order by sequence limit $3",
-                &[&key, &from, &limit],
+                &[&key, &from, &room],
             )
             .await
             .map_err(store_error)?;
