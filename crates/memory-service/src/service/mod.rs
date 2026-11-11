@@ -10,6 +10,8 @@ mod observe;
 mod ops;
 mod policy;
 pub mod projection;
+mod queue;
+mod queue_admin;
 mod read;
 mod recall;
 mod recall_json;
@@ -46,14 +48,13 @@ pub use agent::{
 };
 pub use buffer::SharedBuffer;
 pub use diagnose::Diagnosis;
-pub use idle_flush::{
-    BACKOFF_BASE_MS, BACKOFF_CAP_MS, IDLE_FLUSH_INTERVAL, MAX_ATTEMPTS, RECOVER_MAX_AGE_MS,
-    Recovered, backoff_delay_ms,
-};
+pub use idle_flush::IDLE_FLUSH_INTERVAL;
 pub use imports::StartImport;
 pub use observe::ObserveRequest;
 pub use ops::{ConfirmRequest, FeedbackWindows, MIN_PURGE_WINDOW_DAYS, PurgeRequest};
 pub use policy::{IngestPolicy, PolicyReader, never_store_rules};
+pub use queue::PendingImport;
+pub use queue_admin::IngestQueueIn;
 pub use read::{CountRequest, ListRequest, SearchRequest};
 pub use recall::{RecallIn, RecallOut};
 pub use scoped::{COUNT_GROUPS_MAX, ChangesScope, TITLE_MAX, title_of};
@@ -158,7 +159,8 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) clock: Clock,
     pub(crate) buffer: Arc<SharedBuffer>,
     pub(crate) writers: std::sync::Mutex<idle_flush::Writers>,
-    pub(crate) backoff: std::sync::Mutex<idle_flush::Backoffs>,
+    pub(crate) held: std::sync::Mutex<queue::Held>,
+    pub(crate) worker: String,
     pub(crate) imports: ImportJobs,
     pub(crate) import_fetch: Option<UrlFetchOptions>,
     pub(crate) feedback: FeedbackWindows,
@@ -222,7 +224,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             imports: ImportJobs::new(&data_dir, move || now()),
             buffer: Arc::new(SharedBuffer::new(move || wall())),
             writers: std::sync::Mutex::default(),
-            backoff: std::sync::Mutex::default(),
+            held: std::sync::Mutex::default(),
+            worker: format!("memory-{}", uuid::Uuid::new_v4().simple()),
             data_dir,
             cfg: deps.cfg,
             storage: deps.storage,

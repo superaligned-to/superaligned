@@ -64,8 +64,8 @@ impl IngestQueueStore for PostgresStateStore {
             let status = item.status.as_str();
             let inserted = client
                 .query_opt(
-                    "insert into ingest_queue(namespace, source, kind, external_id, at, session, actor, payload, status, last_error, created_ms, updated_ms) \
-                     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11) \
+                    "insert into ingest_queue(namespace, source, kind, external_id, at, session, actor, payload, status, last_error, claimed_by, lease_until_ms, created_ms, updated_ms) \
+                     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13) \
                      on conflict do nothing returning id",
                     &[
                         &item.namespace,
@@ -78,6 +78,8 @@ impl IngestQueueStore for PostgresStateStore {
                         &item.payload,
                         &status,
                         &item.last_error,
+                        &item.claimed_by,
+                        &item.lease_until_ms,
                         &now_ms,
                     ],
                 )
@@ -146,6 +148,27 @@ impl IngestQueueStore for PostgresStateStore {
         Ok(items)
     }
 
+    async fn claim_ids(
+        &self,
+        ids: &[i64],
+        worker: &str,
+        lease_ms: i64,
+        now_ms: i64,
+    ) -> Result<u64, StoreError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let work = self.backend().work_client().await?;
+        let until = now_ms + lease_ms;
+        work.client()
+            .execute(
+                "update ingest_queue set status = 'claimed', claimed_by = $2, lease_until_ms = $3, updated_ms = $4 where id = any($1) and status = 'queued'",
+                &[&ids, &worker, &until, &now_ms],
+            )
+            .await
+            .map_err(store_error)
+    }
+
     async fn groups(
         &self,
         kind: &str,
@@ -184,7 +207,7 @@ impl IngestQueueStore for PostgresStateStore {
         let n = work
             .client()
             .execute(
-                "update ingest_queue set status = 'done', claimed_by = null, lease_until_ms = null, last_error = null, updated_ms = $2 where id = any($1)",
+                "update ingest_queue set status = 'done', payload = '{}', claimed_by = null, lease_until_ms = null, last_error = null, updated_ms = $2 where id = any($1)",
                 &[&ids, &now_ms],
             )
             .await
@@ -221,10 +244,7 @@ impl IngestQueueStore for PostgresStateStore {
             )
             .await
             .map_err(store_error)?;
-        Ok(Failure {
-            retried: retried,
-            failed: failed,
-        })
+        Ok(Failure { retried, failed })
     }
 
     async fn release(&self, ids: &[i64], now_ms: i64) -> Result<u64, StoreError> {

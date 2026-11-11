@@ -47,6 +47,8 @@ pub struct NewItem {
     pub payload: String,
     pub status: Status,
     pub last_error: Option<String>,
+    pub claimed_by: Option<String>,
+    pub lease_until_ms: Option<i64>,
 }
 
 impl NewItem {
@@ -63,6 +65,8 @@ impl NewItem {
             payload,
             status: Status::Queued,
             last_error: None,
+            claimed_by: None,
+            lease_until_ms: None,
         }
     }
 }
@@ -175,6 +179,14 @@ pub trait IngestQueueStore: Send + Sync {
         lease_ms: i64,
         now_ms: i64,
     ) -> impl Future<Output = Result<Vec<Item>, StoreError>> + Send;
+
+    fn claim_ids(
+        &self,
+        ids: &[i64],
+        worker: &str,
+        lease_ms: i64,
+        now_ms: i64,
+    ) -> impl Future<Output = Result<u64, StoreError>> + Send;
 
     fn groups(
         &self,

@@ -93,8 +93,8 @@ impl IngestQueueStore for SqliteStateStore {
                 for item in &items {
                     let inserted: Option<i64> = tx
                         .query_row(
-                            "insert into ingest_queue(namespace, source, kind, external_id, at, session, actor, payload, status, last_error, created_ms, updated_ms) \
-                             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11) \
+                            "insert into ingest_queue(namespace, source, kind, external_id, at, session, actor, payload, status, last_error, claimed_by, lease_until_ms, created_ms, updated_ms) \
+                             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13) \
                              on conflict do nothing returning id",
                             rusqlite::params![
                                 item.namespace,
@@ -107,6 +107,8 @@ impl IngestQueueStore for SqliteStateStore {
                                 item.payload,
                                 item.status.as_str(),
                                 item.last_error,
+                                item.claimed_by,
+                                item.lease_until_ms,
                                 now_ms
                             ],
                             |r| r.get(0),
@@ -193,6 +195,31 @@ impl IngestQueueStore for SqliteStateStore {
             .await
     }
 
+    async fn claim_ids(
+        &self,
+        ids: &[i64],
+        worker: &str,
+        lease_ms: i64,
+        now_ms: i64,
+    ) -> Result<u64, StoreError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let list = in_list(ids);
+        let worker = worker.to_owned();
+        self.db()
+            .call(move |conn| {
+                let n = conn.execute(
+                    &format!(
+                        "update ingest_queue set status = 'claimed', claimed_by = ?1, lease_until_ms = ?2, updated_ms = ?3 where id in ({list}) and status = 'queued'"
+                    ),
+                    rusqlite::params![worker, now_ms + lease_ms, now_ms],
+                )?;
+                Ok(count(n))
+            })
+            .await
+    }
+
     async fn groups(
         &self,
         kind: &str,
@@ -233,7 +260,7 @@ impl IngestQueueStore for SqliteStateStore {
             .call(move |conn| {
                 let n = conn.execute(
                     &format!(
-                        "update ingest_queue set status = 'done', claimed_by = null, lease_until_ms = null, last_error = null, updated_ms = ?1 where id in ({list})"
+                        "update ingest_queue set status = 'done', payload = '{{}}', claimed_by = null, lease_until_ms = null, last_error = null, updated_ms = ?1 where id in ({list})"
                     ),
                     [now_ms],
                 )?;

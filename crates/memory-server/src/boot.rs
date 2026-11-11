@@ -495,7 +495,8 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |d| d.as_millis() as f64);
-        svc.recover_pending(now_ms).await;
+        svc.import_pending(now_ms).await;
+        svc.queue_tick(now_ms).await;
         tasks.push(spawn_idle_flush(Arc::clone(&svc), rx));
     }
     {
@@ -581,6 +582,7 @@ fn spawn_idle_flush<S: StorageLike + 'static>(
                     let now_ms = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0.0, |d| d.as_millis() as f64);
+                    svc.queue_tick(now_ms).await;
                     svc.flush_idle(now_ms).await;
                 }
             }

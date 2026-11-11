@@ -40,3 +40,9 @@ async fn the_ingest_queue_refuses_a_full_queue() {
 async fn concurrent_workers_never_claim_an_item_twice() {
     queue_case("concurrent", concurrent_claims).await;
 }
+
+#[tokio::test]
+#[ignore = "prints throughput numbers"]
+async fn the_ingest_queue_throughput() {
+    queue_case("bench", |q| crate::ingest_queue_bench::run("postgres", q)).await;
+}

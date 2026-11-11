@@ -46,6 +46,16 @@ impl IngestQueueStore for AnyStateStore {
         both!(self, s => s.claim(filter, limit, worker, lease_ms, now_ms).await)
     }
 
+    async fn claim_ids(
+        &self,
+        ids: &[i64],
+        worker: &str,
+        lease_ms: i64,
+        now_ms: i64,
+    ) -> Result<u64, StoreError> {
+        both!(self, s => s.claim_ids(ids, worker, lease_ms, now_ms).await)
+    }
+
     async fn groups(
         &self,
         kind: &str,

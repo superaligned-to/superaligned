@@ -1,6 +1,4 @@
-use std::any::Any;
 use std::collections::HashMap;
-use std::future::Future;
 use std::sync::Arc;
 
 use memory_core::access::AccessContext;
@@ -9,7 +7,6 @@ use memory_core::entity_alias::{AliasEntry, AliasTable};
 use memory_core::js_text::js_trim;
 use memory_core::temporal::parse_instant;
 use memory_core::types::MemoryFile;
-use memory_store::pending::{PendingError, queue_pending_entries, with_pending_turns};
 use memory_store::port::{StorageLike, StoreError};
 
 use crate::agent::extract::draft::NoteCorrection;
@@ -39,7 +36,6 @@ use memory_core::source_turn::SourceTurn;
 
 use super::MemoryService;
 use super::agent::{RecallOverrides, resolve_agent_settings};
-use super::buffer::PendingEntry;
 use super::policy::{IngestPolicy, categories_of, vocabulary_for};
 
 use super::vectors::{ArmedSearch, VectorHalf, arm_one, read_set_vectors, snapshot};
@@ -165,21 +161,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
         let wanted = dup
             || self
-                .pending(
-                    &key,
-                    &policy,
-                    self.buffer_turn(context, req, &key, &policy, &observation_id, &stamp),
-                )
+                .buffer_turn(context, req, &key, &policy, &observation_id, &stamp)
                 .await?;
         if !wanted {
             return Ok(0);
         }
 
         let _gate = self.buffer.gate(&key).await;
-        let Some((turns, observation_ids)) = self
-            .pending(&key, &policy, self.begin_batch(req, &key, &stamp))
-            .await?
-        else {
+        let Some((turns, observation_ids)) = self.begin_batch(req, &key, &stamp).await? else {
             return Ok(0);
         };
         let n = turns.len();
@@ -189,52 +178,31 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             observation_id.clone(),
             at.clone(),
             turns,
-            observation_ids,
+            observation_ids.clone(),
         ))
         .await;
-        let failed = done.is_err();
-        self.pending(&key, &policy, async {
-            let mut buf = self.buffer.lock();
-            if failed {
-                buf.discard(&key, &observation_id);
-            } else {
-                buf.consume(&key, n);
+        let batch = &observation_ids[..n.min(observation_ids.len())];
+        match &done {
+            Ok(_) => {
+                self.buffer.lock().consume(&key, n);
+                self.finish_turns(&key, batch).await;
             }
-            Ok::<(), Fault>(())
-        })
-        .await?;
-        done
-    }
-
-    async fn pending<T: Send>(
-        &self,
-        key: &str,
-        policy: &IngestPolicy,
-        work: impl Future<Output = Result<T, Fault>> + Send,
-    ) -> Result<T, Fault> {
-        let rules = policy.never_store.clone();
-        let outcome = Box::pin(with_pending_turns(
-            &self.data_dir,
-            key,
-            self.buffer.as_ref(),
-            move |entry: &mut PendingEntry| {
-                entry
-                    .turns
-                    .retain(|t| screen_content(&t.content, &rules).store);
-                !entry.turns.is_empty()
-            },
-            work,
-            |item: Box<dyn Any + Send>| async move {
-                if let Ok(entry) = item.downcast::<LogEntry>() {
-                    self.send_log(*entry).await;
+            Err(_) if has_text => {
+                self.buffer.lock().discard(&key, &observation_id);
+                self.release_turns(&key, std::slice::from_ref(&observation_id))
+                    .await;
+            }
+            Err(fault) => {
+                {
+                    let mut buf = self.buffer.lock();
+                    for id in batch {
+                        buf.discard(&key, id);
+                    }
                 }
-            },
-        ))
-        .await;
-        outcome.map_err(|err| match err.downcast::<Fault>() {
-            Ok(fault) => *fault,
-            Err(other) => describe(other),
-        })
+                self.fail_turns(&key, batch, fault.message()).await;
+            }
+        }
+        done
     }
 
     async fn buffer_turn(
@@ -248,6 +216,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     ) -> Result<bool, Fault> {
         let has_text = !js_trim(&req.content).is_empty();
         if has_text {
+            let turn_at = req.observed_at.clone().unwrap_or_else(|| self.now());
+            if screen_content(&req.content, &policy.never_store).store
+                && self
+                    .hold_turn(key, context, req, observation_id, &turn_at)
+                    .await?
+                    .is_none()
+            {
+                return Ok(false);
+            }
             let added = self
                 .buffer
                 .lock()
@@ -314,13 +291,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 
     pub(crate) async fn log_entry(&self, entry: LogEntry) {
-        if queue_pending_entries(entry.clone()) {
-            return;
-        }
-        self.send_log(entry).await;
-    }
-
-    async fn send_log(&self, entry: LogEntry) {
         let stage = entry.stage.clone();
         if let Err(reason) = (self.sink)(entry).await {
             eprintln!("memory: ingest log entry dropped stage={stage} reason={reason}");
@@ -768,12 +738,5 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         }
         Ok(mutated)
-    }
-}
-
-fn describe(err: PendingError) -> Fault {
-    match err.downcast::<StoreError>() {
-        Ok(store) => Fault::from(*store),
-        Err(other) => Fault::internal(other.to_string()),
     }
 }

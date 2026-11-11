@@ -314,7 +314,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 .arrived as f64;
         let dropped = read_dropped_appends(&self.data_dir, &ns).await?;
         let mut out = vec![
-            ("namespace".to_owned(), s(ns)),
+            ("namespace".to_owned(), s(ns.clone())),
             ("window".to_owned(), window_json(from, to)),
             ("baseline".to_owned(), window_json(base_from, from)),
         ];
@@ -333,6 +333,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             "backup".to_owned(),
             crate::backup::health(sink, now_ms).await,
         ));
+        out.push(("queue".to_owned(), self.queue_health(&ns).await));
         Ok(JsonValue::Object(out))
     }
 

@@ -43,3 +43,10 @@ async fn a_store_from_before_the_ingest_queue_gains_the_table_on_open() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(st, Stats::default());
 }
+
+#[tokio::test]
+#[ignore = "prints throughput numbers"]
+async fn the_ingest_queue_throughput() {
+    let dir = crate::tests_support::temp_dir("memory-sqlite-queue-bench-");
+    crate::ingest_queue_bench::run("sqlite", Arc::new(open(dir.path()).state())).await;
+}

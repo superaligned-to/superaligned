@@ -82,11 +82,14 @@ fn an_unobserved_harness_event_is_a_no_op() {
         .await
         .unwrap_or_else(|error| panic!("{error}"));
         let port = live.port();
-        let pending = dir.path().join("state").join("pending");
         let stored = || async {
-            memory_store::registry::list_state_files(&pending)
+            use memory_store::ingest_queue::IngestQueueStore as _;
+            let st = memory_store::queue_any::queue_store(dir.path())
+                .unwrap_or_else(|e| panic!("{e}"))
+                .stats(None)
                 .await
-                .map_or(0, |v| v.len())
+                .unwrap_or_else(|e| panic!("{e}"));
+            usize::try_from(st.queued + st.claimed).unwrap_or(0)
         };
         let turn =
             json!({"sessionKey": "s1", "role": "user", "content": "the release moves to Friday"});
@@ -181,6 +184,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
             "system_diagnostics",
             "settings_get",
             "ingest_log",
+            "ingest_queue_stats",
             "recall_history",
             "activity",
             "document_list",
