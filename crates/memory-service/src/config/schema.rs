@@ -154,7 +154,7 @@ const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const LLM_PROVIDERS: [&str; 5] = ["codex", "openai", "claude", "opencode", "chatgpt"];
 const BACKUP_DRIVERS: [&str; 3] = ["none", "filesystem", "s3"];
 
-pub(crate) const FIELDS: [Field; 70] = [
+pub(crate) const FIELDS: [Field; 74] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -606,6 +606,43 @@ pub(crate) const FIELDS: [Field; 70] = [
         scope: Scope::Config,
         default: Default::Int(7),
         validator: Validator::Intish { min: 0, max: 3650 },
+    },
+    Field {
+        key: "ingest_max_batch",
+        mutability: Mutability::ReadOnly { registry: 37 },
+        scope: Scope::Config,
+        default: Default::Int(500),
+        validator: Validator::Intish {
+            min: 1,
+            max: 10_000,
+        },
+    },
+    Field {
+        key: "ingest_max_body_bytes",
+        mutability: Mutability::ReadOnly { registry: 38 },
+        scope: Scope::Config,
+        default: Default::Int(8_388_608),
+        validator: Validator::Intish {
+            min: 1_024,
+            max: 268_435_456,
+        },
+    },
+    Field {
+        key: "ingest_stream_idle_secs",
+        mutability: Mutability::ReadOnly { registry: 39 },
+        scope: Scope::Config,
+        default: Default::Int(60),
+        validator: Validator::Intish { min: 1, max: 3_600 },
+    },
+    Field {
+        key: "ingest_stream_max_items",
+        mutability: Mutability::ReadOnly { registry: 40 },
+        scope: Scope::Config,
+        default: Default::Int(1_000_000),
+        validator: Validator::Intish {
+            min: 1,
+            max: 100_000_000,
+        },
     },
     Field {
         key: "observability_interval_minutes",

@@ -119,6 +119,10 @@ pub struct Config {
     pub ingest_queue_max_attempts: u32,
     pub ingest_queue_lease_secs: u32,
     pub ingest_queue_done_retention_days: u32,
+    pub ingest_max_batch: u32,
+    pub ingest_max_body_bytes: u32,
+    pub ingest_stream_idle_secs: u32,
+    pub ingest_stream_max_items: u32,
     pub observability_interval_minutes: u32,
     pub backup_driver: BackupDriver,
     pub backup_dir: Option<String>,
@@ -270,6 +274,10 @@ impl Config {
             ingest_queue_max_attempts: number_of(object, "ingest_queue_max_attempts"),
             ingest_queue_lease_secs: number_of(object, "ingest_queue_lease_secs"),
             ingest_queue_done_retention_days: number_of(object, "ingest_queue_done_retention_days"),
+            ingest_max_batch: number_of(object, "ingest_max_batch"),
+            ingest_max_body_bytes: number_of(object, "ingest_max_body_bytes"),
+            ingest_stream_idle_secs: number_of(object, "ingest_stream_idle_secs"),
+            ingest_stream_max_items: number_of(object, "ingest_stream_max_items"),
             observability_interval_minutes: number_of(object, "observability_interval_minutes"),
             backup_driver: BackupDriver::parse(enum_of("backup_driver"))
                 .unwrap_or(BackupDriver::None),
@@ -909,6 +917,10 @@ impl Config {
                 "ingest_queue_done_retention_days",
                 self.ingest_queue_done_retention_days,
             ),
+            ("ingest_max_batch", self.ingest_max_batch),
+            ("ingest_max_body_bytes", self.ingest_max_body_bytes),
+            ("ingest_stream_idle_secs", self.ingest_stream_idle_secs),
+            ("ingest_stream_max_items", self.ingest_stream_max_items),
         ] {
             put(key, JsonValue::Number(f64::from(val)));
         }

@@ -6,6 +6,7 @@ mod diagnose;
 mod graph;
 mod idle_flush;
 mod imports;
+mod ingest;
 mod observe;
 mod ops;
 mod policy;
@@ -50,6 +51,7 @@ pub use buffer::SharedBuffer;
 pub use diagnose::Diagnosis;
 pub use idle_flush::IDLE_FLUSH_INTERVAL;
 pub use imports::StartImport;
+pub use ingest::{IngestOut, IngestResult};
 pub use observe::ObserveRequest;
 pub use ops::{ConfirmRequest, FeedbackWindows, MIN_PURGE_WINDOW_DAYS, PurgeRequest};
 pub use policy::{IngestPolicy, PolicyReader, never_store_rules};
@@ -161,6 +163,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) writers: std::sync::Mutex<idle_flush::Writers>,
     pub(crate) held: std::sync::Mutex<queue::Held>,
     pub(crate) worker: String,
+    pub(crate) wake: tokio::sync::Notify,
     pub(crate) imports: ImportJobs,
     pub(crate) import_fetch: Option<UrlFetchOptions>,
     pub(crate) feedback: FeedbackWindows,
@@ -226,6 +229,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             writers: std::sync::Mutex::default(),
             held: std::sync::Mutex::default(),
             worker: format!("memory-{}", uuid::Uuid::new_v4().simple()),
+            wake: tokio::sync::Notify::new(),
             data_dir,
             cfg: deps.cfg,
             storage: deps.storage,
