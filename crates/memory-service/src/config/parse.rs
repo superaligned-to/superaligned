@@ -114,6 +114,11 @@ pub struct Config {
     pub never_store_patterns_path: Option<String>,
     pub ingest_log_retention_days: u32,
     pub ingest_log_max_age_days: u32,
+    pub ingest_queue_max_depth: u32,
+    pub ingest_queue_workers: u32,
+    pub ingest_queue_max_attempts: u32,
+    pub ingest_queue_lease_secs: u32,
+    pub ingest_queue_done_retention_days: u32,
     pub observability_interval_minutes: u32,
     pub backup_driver: BackupDriver,
     pub backup_dir: Option<String>,
@@ -260,6 +265,11 @@ impl Config {
             never_store_patterns_path: optional_string_of(object, "never_store_patterns_path"),
             ingest_log_retention_days: number_of(object, "ingest_log_retention_days"),
             ingest_log_max_age_days: number_of(object, "ingest_log_max_age_days"),
+            ingest_queue_max_depth: number_of(object, "ingest_queue_max_depth"),
+            ingest_queue_workers: number_of(object, "ingest_queue_workers"),
+            ingest_queue_max_attempts: number_of(object, "ingest_queue_max_attempts"),
+            ingest_queue_lease_secs: number_of(object, "ingest_queue_lease_secs"),
+            ingest_queue_done_retention_days: number_of(object, "ingest_queue_done_retention_days"),
             observability_interval_minutes: number_of(object, "observability_interval_minutes"),
             backup_driver: BackupDriver::parse(enum_of("backup_driver"))
                 .unwrap_or(BackupDriver::None),
@@ -890,6 +900,18 @@ impl Config {
             "ingest_log_max_age_days",
             JsonValue::Number(f64::from(self.ingest_log_max_age_days)),
         );
+        for (key, val) in [
+            ("ingest_queue_max_depth", self.ingest_queue_max_depth),
+            ("ingest_queue_workers", self.ingest_queue_workers),
+            ("ingest_queue_max_attempts", self.ingest_queue_max_attempts),
+            ("ingest_queue_lease_secs", self.ingest_queue_lease_secs),
+            (
+                "ingest_queue_done_retention_days",
+                self.ingest_queue_done_retention_days,
+            ),
+        ] {
+            put(key, JsonValue::Number(f64::from(val)));
+        }
         put(
             "observability_interval_minutes",
             JsonValue::Number(f64::from(self.observability_interval_minutes)),
