@@ -1,7 +1,6 @@
 //! `memory-service` — generic engine configuration and pipelines.
 //!
-//! Config, extraction/recall/observe pipelines, LLM and embedding clients,
-//! alarms and Telegram delivery.
+//! Config, extraction/recall/observe pipelines, LLM and embedding clients.
 
 #![forbid(unsafe_code)]
 #![recursion_limit = "512"]
@@ -15,7 +14,6 @@ pub mod activity;
 pub mod admin;
 pub mod agent;
 pub mod agent_settings;
-pub mod alarm;
 pub mod backup;
 pub mod buffer;
 pub mod chunk;
@@ -59,7 +57,6 @@ pub mod signal;
 pub mod sources;
 pub mod sources_backfill;
 pub mod sweep;
-pub mod telegram;
 pub mod tls;
 pub mod token_usage;
 pub mod usage;

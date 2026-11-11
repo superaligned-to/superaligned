@@ -1,7 +1,7 @@
 //! The append store every journal and ledger file shares.
 //!
 //! Ported from the shared mechanics of `apps/server/src/ingest-journal.ts`,
-//! `src/recall-journal.ts` and `src/janitor-ledger.ts`: the
+//! and `src/recall-journal.ts`: the
 //! `onePerFile` serialization, the never-throwing append (the caller decides
 //! what a dropped append means), the JSONL reader that skips blank and
 //! unparseable lines, the tail-window reader with its growth and cap, and the

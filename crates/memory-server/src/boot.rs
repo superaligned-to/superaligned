@@ -16,9 +16,7 @@ use memory_service::service::{Clock, IDLE_FLUSH_INTERVAL, MemoryService, Service
 use memory_service::settings::{StoreEntries, open_settings};
 use memory_service::token_usage::open_token_usage;
 use memory_service::vector_store::import_pg_sidecars;
-use memory_store::cache::{
-    AnyCache, MemoryCache, MemoryCacheOptions, NoopCache, RedisCacheOptions, open_redis_cache,
-};
+use memory_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use memory_store::filesystem::{FilesystemStateStore, FsStorage};
 use memory_store::locator::assert_namespace_dirs_stable;
 use memory_store::port::StorageLike;
@@ -152,8 +150,7 @@ pub trait Edition: Send + Sync + 'static {
         memory_service::settings::resolve(cfg, store)
     }
 
-    /// The namespaces requests may read, checked for stable directories at boot
-    /// and evaluated for alarms.
+    /// The namespaces requests may read, checked for stable directories at boot.
     fn namespaces(&self, entries: &StoreEntries) -> Vec<String> {
         configured_namespaces(&Eff(entries))
     }
@@ -307,14 +304,6 @@ pub async fn boot_with<E: Edition>(
             let cache: AnyCache = match cfg.cache_driver {
                 CacheDriver::Memory => {
                     AnyCache::Memory(MemoryCache::new(MemoryCacheOptions::default()))
-                }
-                CacheDriver::Redis => {
-                    open_redis_cache(RedisCacheOptions {
-                        url: cfg.redis_url.clone(),
-                        prefix: "memory:".to_owned(),
-                        ..RedisCacheOptions::default()
-                    })
-                    .await
                 }
                 CacheDriver::None => AnyCache::Noop(NoopCache),
             };

@@ -128,10 +128,6 @@ name = "ingest_costs_golden"
 path = "tests/ingest/costs_golden.rs"
 
 [[test]]
-name = "ingest_journal_alarm_golden"
-path = "tests/ingest/journal_alarm_golden.rs"
-
-[[test]]
 name = "wire_observe_golden"
 path = "tests/wire/observe_golden.rs"
 

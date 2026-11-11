@@ -1,6 +1,6 @@
 [package]
 name = "memory-store"
-description = "Persistence for Memory: the StorageLike/StateStore/Cache ports, filesystem, PostgreSQL v3 and Redis backends; formats frozen."
+description = "Persistence for Memory: the StorageLike/StateStore/Cache ports, filesystem, PostgreSQL v3 backends; formats frozen."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -30,7 +30,5 @@ rustls-native-certs = { workspace = true }
 # SQLite: a single-file store; the reasons and the ceiling raise live in
 # scripts/check-crates.mjs.
 rusqlite = { workspace = true }
-# The Redis cache backend.
-redis = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }

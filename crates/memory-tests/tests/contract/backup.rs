@@ -58,8 +58,8 @@ fn settings_with_secrets() -> String {
         JsonValue::String("https://llm.source.example/v1".to_owned()),
     ));
     top.push((
-        "telegram_chat_id".to_owned(),
-        JsonValue::String("-100source".to_owned()),
+        "decision_base_url".to_owned(),
+        JsonValue::String("https://decision.source.example/v1".to_owned()),
     ));
     top.push((
         "model_fast".to_owned(),
@@ -385,12 +385,8 @@ async fn only_allow_listed_files_are_bundled() {
         "state/text-read-budget.json",
         "state/credential-index.json",
         "state/machine-clients.json",
-        "state/ingest-alarm.json",
         "state/rule-proposals.jsonl",
         "state/rule-proposals-dropped.json",
-        "state/janitor-ledger.jsonl",
-        "state/janitor-proposals/janitor-1.json",
-        "state/janitor/revision-1",
         "state/governance/gov-1.json",
         "team/notes.txt",
         "elsewhere/documents.json",
@@ -474,10 +470,10 @@ async fn a_restore_keeps_the_targets_endpoints_unless_asked() {
             Some("m-fast")
         );
         let url = s.get("llm_base_url").and_then(JsonValue::as_str);
-        let chat = s.get("telegram_chat_id").and_then(JsonValue::as_str);
+        let chat = s.get("decision_base_url").and_then(JsonValue::as_str);
         if keep {
             assert_eq!(url, Some("https://llm.source.example/v1"));
-            assert_eq!(chat, Some("-100source"));
+            assert_eq!(chat, Some("https://decision.source.example/v1"));
         } else {
             assert_eq!((url, chat), (None, None), "{s:?}");
         }

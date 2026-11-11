@@ -42,6 +42,26 @@ The OSS repository is currently private.
   `x-memory-scope` header, and the MCP tools no longer special-case `private`.
   Stored settings that still hold `privateTiers` or an agent override `scope`
   load as before; the keys are dropped.
+- Telegram and alarm delivery. The `telegram_bot_token`, `telegram_chat_id`,
+  `telegram_thread_id`, `alarm_window_hours`, `alarm_baseline_days`,
+  `alarm_cooldown_hours` and `alarm_duplicate_share` settings are gone, along
+  with the alarm cooldown state, the `alarms` block of `ingest_health` and the
+  alarm items of the overview. A stale backup now logs a warning, which shows in
+  the health alerts; extraction errors are still journaled. `ingest_health`
+  defaults to a 24 hour window with a 7 day baseline.
+- The Redis cache. `cache_driver` takes `none` or `memory`; a config that still
+  holds `redis_url` loads and the key is dropped, and one that sets
+  `cache_driver = "redis"` is refused. `pnpm check:all` needs only the two
+  PostgreSQL services.
+- Upgrade shims for removed features. A stored `settings.json` is no longer
+  converted from camelCase names, so a file written by a release before the
+  snake_case rename must be loaded and saved by an intermediate release first;
+  `memory install <harness>` no longer strips memory's earlier native hooks,
+  loader plugins, `~/.memory/agents/native` modules or the stdio `memory` entry
+  in `~/.config/aclp/servers.json`, and `memory doctor` no longer flags them.
+  Remove any that remain by hand. The PostgreSQL store no longer drops the
+  janitor's tables and triggers on open. Removed-feature keys in a config or
+  settings file are still ignored, from one list.
 
 ### Fixed
 

@@ -5,8 +5,7 @@
 //! `apps/server/scripts/generate-memory-ops-fixture.mjs`. Every scenario is a
 //! seeded store, a table-driven search stub and an ordered list of steps
 //! (`apply`, `detected`, `undo`, `patch`, `remove`). The lane replays each
-//! step and compares its outcome or refusal text, then the alarms raised, the
-//! audit lines, the bytes of the corrections ledger and the memories after.
+//! step and compares its outcome or refusal text, then the audit lines, the bytes of the corrections ledger and the memories after.
 
 #![recursion_limit = "256"]
 
@@ -33,7 +32,6 @@ use memory_service::correction_apply::{
 use memory_service::correction_ledger::{CorrectionSnapshot, read_corrections};
 use memory_service::extraction::ExtractedCorrection;
 use memory_service::llm::TransportFuture;
-use memory_service::telegram::Alarm;
 use memory_store::port::{MemoryPatch, StorageLike, StoreError};
 
 const T0: &str = "2026-01-01T00:00:00.000Z";
@@ -263,20 +261,6 @@ fn lines_json(body: &JsonValue) -> JsonValue {
     )
 }
 
-fn alarm_fn<'a>(
-    sink: Arc<Mutex<Vec<Alarm>>>,
-) -> impl Fn(Alarm) -> TransportFuture<'a, ()> + Send + Sync + 'a {
-    move |alarm: Alarm| {
-        let sink = Arc::clone(&sink);
-        let fut: TransportFuture<'a, ()> = Box::pin(async move {
-            if let Ok(mut held) = sink.lock() {
-                held.push(alarm);
-            }
-        });
-        fut
-    }
-}
-
 fn audit_fn<'a>(
     sink: Arc<Mutex<Vec<UndoAudit>>>,
     fails: bool,
@@ -318,8 +302,6 @@ async fn replay(sc: &JsonValue) {
         let now = now.clone();
         move || now.clone()
     };
-    let alarms: Arc<Mutex<Vec<Alarm>>> = Arc::new(Mutex::new(Vec::new()));
-    let alarm_sink = alarm_fn(Arc::clone(&alarms));
     let audits: Arc<Mutex<Vec<UndoAudit>>> = Arc::new(Mutex::new(Vec::new()));
 
     for step in array(sc, "steps") {
@@ -373,7 +355,6 @@ async fn replay(sc: &JsonValue) {
                     now: &clock,
                     confidence_floor: floor,
                     persist_successor: &persist,
-                    alarm: Some(&alarm_sink),
                 };
                 let input = DetectedBatchCorrection {
                     namespace: opt_text(step, "namespace").unwrap_or("main").to_owned(),
@@ -465,14 +446,6 @@ async fn replay(sc: &JsonValue) {
         }
     }
 
-    let alarms_json = alarms.lock().map_or(Vec::new(), |held| {
-        held.iter().map(to_json).collect::<Vec<JsonValue>>()
-    });
-    assert_eq!(
-        canonical(&JsonValue::Array(alarms_json)),
-        canonical(field(sc, "alarms")),
-        "{name}: alarms"
-    );
     let audits_json: Vec<JsonValue> = audits.lock().map_or(Vec::new(), |held| {
         held.iter()
             .map(|entry| {

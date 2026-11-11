@@ -8,7 +8,6 @@ use memory_store::port::StorageLike;
 
 use crate::activity::{ActivityError, ActivityRequest, activity_filters, read_activity};
 use crate::admin::eff::{n, obj, s};
-use crate::alarm::read_alarm_cooldowns;
 use crate::ingest_queue::{
     BUFFER_VERDICTS, JOURNAL_STAGES, JOURNAL_VERDICTS, JournalEntry, JournalMatch, REJECT_REASONS,
     journal_matches, read_dropped_appends, read_journal_since, read_queue_tail,
@@ -27,6 +26,8 @@ use super::settings::Eff;
 const JOURNAL_SLICE_DEFAULT: f64 = 200.0;
 const HOUR_MS: f64 = 3_600_000.0;
 const DAY_MS: f64 = 86_400_000.0;
+const DEFAULT_WINDOW_HOURS: f64 = 24.0;
+const BASELINE_DAYS: f64 = 7.0;
 
 const QUEUE_SCAN_ROWS: usize = 20_000;
 
@@ -127,7 +128,7 @@ fn identity_filter(field: &str, raw: &str) -> Result<(), Fault> {
 fn window_hours(eff: &Eff, requested: Option<f64>) -> Result<f64, Fault> {
     let ceiling = eff.num("journal_max_age_days") * 24.0;
     let Some(req) = requested else {
-        return Ok(eff.num("alarm_window_hours").min(ceiling));
+        return Ok(DEFAULT_WINDOW_HOURS.min(ceiling));
     };
     if !req.is_finite() || req.fract() != 0.0 || req < 1.0 || req > ceiling {
         return Err(Fault::bad_request(format!(
@@ -307,10 +308,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let now_ms = parse_instant(&self.now()).unwrap_or(0.0);
         let to = now_ms;
         let from = now_ms - hours * HOUR_MS;
-        let base_from = from - eff.num("alarm_baseline_days") * DAY_MS;
+        let base_from = from - BASELINE_DAYS * DAY_MS;
         let entries = read_journal_since(&self.data_dir, &ns, base_from).await?;
         let dropped = read_dropped_appends(&self.data_dir, &ns).await?;
-        let alarms = read_alarm_cooldowns(&self.data_dir).await;
         let mut out = vec![
             ("namespace".to_owned(), s(ns)),
             ("window".to_owned(), window_json(from, to)),
@@ -322,7 +322,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             (base_from, from),
             dropped,
         ));
-        out.push(("alarms".to_owned(), alarms.to_json()));
         let sink = crate::backup::sink_of_settings(
             eff.str("backup_driver"),
             eff.str("backup_dir"),

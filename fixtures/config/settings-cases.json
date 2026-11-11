@@ -167,11 +167,11 @@
     {
       "name": "an-invalid-policy-missing-member",
       "patch": {
-        "janitorPolicy": {
+        "unknownPolicy": {
           "deduplicate": true
         }
       },
-      "message": "<root>: Unrecognized key(s) in object: 'janitorPolicy'",
+      "message": "<root>: Unrecognized key(s) in object: 'unknownPolicy'",
       "storeUntouched": true,
       "audited": false
     },

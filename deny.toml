@@ -40,11 +40,6 @@ unused-allowed-license = "allow"
 # is allowed per crate, not globally, so the exception cannot silently cover a
 # future dependency.
 [[licenses.exceptions]]
-allow = ["BSL-1.0"]
-crate = "xxhash-rust"
-# Reason: redis's hashing helper; BSL-1.0 is OSI-approved and permissive, and
-# the crate is not replaceable from outside the redis client.
-[[licenses.exceptions]]
 allow = ["MIT-0"]
 crate = "borrow-or-share"
 # Reason: `jsonschema`'s reference resolver (via aclp); MIT-0 is MIT without

@@ -211,7 +211,6 @@ async fn correct<S: StorageLike>(
         now: &now,
         confidence_floor: 0.5,
         persist_successor: &successor,
-        alarm: None,
     };
     let res = apply_note_correction(
         &mut deps,

@@ -2255,7 +2255,6 @@
             "requireSuccessor": true
           }
         ],
-        "alarms": [],
         "audits": [],
         "ledgerRel": "state/corrections.jsonl",
         "ledger": "{\"id\":\"cor_045c93b75ca80ac9c5dc4368\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.4,\"targetHint\":\"low\",\"reason\":\"below the confidence floor (0.4 < 0.7)\",\"candidates\":0}\n{\"id\":\"cor_ea829cbe3af643565c8b8a8b\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"unavailable hint\",\"reason\":\"search unavailable: index offline\",\"candidates\":0,\"tokenId\":\"google:abc\",\"sessionKey\":\"s1\"}\n{\"id\":\"cor_1d21e6793936975e0a34da59\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"nothing indexed\",\"reason\":\"no memory matched the correction target\",\"candidates\":0}\n{\"id\":\"cor_1eeb375ea35c08fe65d9ced6\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"ghost hint\",\"reason\":\"no memory matched the correction target\",\"candidates\":0}\n{\"id\":\"cor_25c9d1a6df654020c4c985d3\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"tie hint\",\"reason\":\"the correction target was ambiguous\",\"candidates\":2}\n{\"id\":\"cor_65664bb29860d7ad0b4f00ba\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"clear hint\",\"supersededId\":\"mem-t1\",\"previousStatus\":\"active\",\"targetKey\":\"main\\u0000svc\\u0000field=port\",\"tokenId\":\"google:abc\",\"sessionKey\":\"s1\",\"proposal\":\"the port is 5000\"}\n{\"id\":\"cor_13c73800c2fb92f85139a435\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"was-wrong\",\"polarity\":\"retract\",\"confidence\":0.75,\"targetHint\":\"second hint\",\"supersededId\":\"mem-t3\",\"previousStatus\":\"active\",\"targetKey\":\"main\\u0000svc\\u0000field=region\"}\n{\"id\":\"cor_5b156eefe9814ae1087009e1\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"clear hint\",\"reason\":\"the correction has no keyed replacement to resolve against\",\"candidates\":1}\n",
@@ -2437,7 +2436,6 @@
             "requireSuccessor": true
           }
         ],
-        "alarms": [],
         "audits": [],
         "ledgerRel": "state/corrections.jsonl",
         "ledger": "{\"id\":\"cor_647aae296cae15b4c2f646d6\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"clear hint\",\"supersededId\":\"mem-t1\",\"successorId\":\"mem-new\",\"targetKey\":\"main\\u0000svc\\u0000field=port\",\"previousStatus\":\"active\"}\n",
@@ -2844,7 +2842,6 @@
             "resolvedId": "cor_236321d343812bfa231def49"
           }
         ],
-        "alarms": [],
         "audits": [
           {
             "id": "cor_647aae296cae15b4c2f646d6",
@@ -3113,7 +3110,6 @@
             "resolvedId": "cor_647aae296cae15b4c2f646d6"
           }
         ],
-        "alarms": [],
         "audits": [
           {
             "id": "cor_647aae296cae15b4c2f646d6",
@@ -3469,7 +3465,6 @@
             "successorId": null
           }
         ],
-        "alarms": [],
         "audits": [],
         "ledgerRel": "state/corrections.jsonl",
         "ledger": "{\"id\":\"cor_1d21e6793936975e0a34da59\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"nothing indexed\",\"reason\":\"no memory matched the correction target\",\"candidates\":0,\"tokenId\":\"google:abc\",\"sessionKey\":\"sess-1\"}\n{\"id\":\"cor_0a50545a359ffd1a6d3a4aac\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"ambiguous hint\",\"reason\":\"the correction target was ambiguous\",\"candidates\":2,\"tokenId\":\"google:abc\",\"sessionKey\":\"sess-1\"}\n{\"id\":\"cor_debc3c7c2e152664c6d3549a\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"bare hint\",\"reason\":\"the correction target has no supersession key\",\"candidates\":1,\"tokenId\":\"google:abc\",\"sessionKey\":\"sess-1\"}\n{\"id\":\"cor_83867ebb12a7d300c4577a7c\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"foreign hint\",\"reason\":\"no memory matched the correction target\",\"candidates\":0,\"tokenId\":\"google:abc\",\"sessionKey\":\"sess-1\"}\n{\"id\":\"cor_45a7a572fabddfb2ebf1f716\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"down hint\",\"reason\":\"search unavailable: index offline\",\"candidates\":0,\"tokenId\":\"google:abc\",\"sessionKey\":\"sess-1\"}\n{\"id\":\"cor_b22fb6f4d10fedfea1303d92\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"single hint\",\"reason\":\"no replacement was written for the correction\",\"candidates\":1,\"tokenId\":\"google:abc\",\"sessionKey\":\"sess-1\"}\n",
@@ -3648,7 +3643,6 @@
             "successorId": "mem-s1"
           }
         ],
-        "alarms": [],
         "audits": [],
         "ledgerRel": "state/corrections.jsonl",
         "ledger": "{\"id\":\"cor_47f054f4f395eb6c0c9874cf\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"single hint\",\"supersededId\":\"mem-t1\",\"previousStatus\":\"active\",\"successorId\":\"mem-s1\",\"targetKey\":\"main\\u0000svc\\u0000field=port\",\"tokenId\":\"google:abc\",\"sessionKey\":\"sess-1\",\"proposal\":\"the port is 9\"}\n",
@@ -3810,7 +3804,6 @@
             "resolvedId": "cor_47f054f4f395eb6c0c9874cf"
           }
         ],
-        "alarms": [],
         "audits": [
           {
             "id": "cor_47f054f4f395eb6c0c9874cf",
@@ -4059,7 +4052,6 @@
             ]
           }
         ],
-        "alarms": [],
         "audits": [],
         "ledgerRel": "state/corrections.jsonl",
         "ledger": "{\"id\":\"cor_4eefb4d83ea98713f15e3c74\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"staging port wrong\",\"supersededId\":\"mem-t1\",\"successorId\":\"mem-w1\",\"targetKey\":\"main\\u0000svc\\u0000field=port\",\"previousStatus\":\"superseded\",\"previous\":{\"status\":\"superseded\",\"supersededBy\":\"mem-w1\",\"supersededAt\":\"2026-06-15T12:00:00.000Z\",\"invalid_at\":\"2026-06-15T12:00:00.000Z\",\"supersessionCause\":\"direct\"},\"tokenId\":\"google:abc\",\"sessionKey\":\"sess-1\",\"proposal\":\"the staging port is 5000\"}\n{\"id\":\"cor_539022916c0dbacd555e14f1\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"unrelated words\",\"reason\":\"no memory matched the correction target\",\"candidates\":0,\"tokenId\":\"google:abc\",\"sessionKey\":\"sess-1\"}\n{\"id\":\"cor_1cf0f7fa77c2cc25bbc43259\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"unresolved\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"staging port wrong\",\"reason\":\"no memory matched the correction target\",\"candidates\":0,\"tokenId\":\"google:abc\",\"sessionKey\":\"sess-1\"}\n",
@@ -4230,17 +4222,6 @@
             "successorId": null
           }
         ],
-        "alarms": [
-          {
-            "at": "2026-06-15T12:00:00.000Z",
-            "kind": "correction_burst",
-            "metrics": {
-              "corrections": 10
-            },
-            "namespace": "main",
-            "windowHours": 1
-          }
-        ],
         "audits": [],
         "ledgerRel": "state/corrections.jsonl",
         "ledger": "{\"id\":\"cor_7a6af2428a83aae0bd8e349d\",\"at\":\"2026-06-15T11:10:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 0\",\"supersededId\":\"mem-gone-0\",\"successorId\":\"mem-succ-0\"}\n{\"id\":\"cor_da58f84093d40146dc825e90\",\"at\":\"2026-06-15T11:11:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 1\",\"supersededId\":\"mem-gone-1\",\"successorId\":\"mem-succ-1\"}\n{\"id\":\"cor_c3c100623f06b7cbf442d5f7\",\"at\":\"2026-06-15T11:12:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 2\",\"supersededId\":\"mem-gone-2\",\"successorId\":\"mem-succ-2\"}\n{\"id\":\"cor_1a33884fc7363784b316f82e\",\"at\":\"2026-06-15T11:13:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 3\",\"supersededId\":\"mem-gone-3\",\"successorId\":\"mem-succ-3\"}\n{\"id\":\"cor_5be06a6dff905ca61b2df29d\",\"at\":\"2026-06-15T11:14:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 4\",\"supersededId\":\"mem-gone-4\",\"successorId\":\"mem-succ-4\"}\n{\"id\":\"cor_22e74ef50aa84314246b8297\",\"at\":\"2026-06-15T11:15:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 5\",\"supersededId\":\"mem-gone-5\",\"successorId\":\"mem-succ-5\"}\n{\"id\":\"cor_a5f0d99a69bfcfb1da8f086c\",\"at\":\"2026-06-15T11:16:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 6\",\"supersededId\":\"mem-gone-6\",\"successorId\":\"mem-succ-6\"}\n{\"id\":\"cor_568ec7efff2737b7a869604b\",\"at\":\"2026-06-15T11:17:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 7\",\"supersededId\":\"mem-gone-7\",\"successorId\":\"mem-succ-7\"}\n{\"id\":\"cor_b5199a0a867def3199dfdd63\",\"at\":\"2026-06-15T11:18:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 8\",\"supersededId\":\"mem-gone-8\",\"successorId\":\"mem-succ-8\"}\n{\"id\":\"cor_004f60cbc06e6d01fee2c28a\",\"at\":\"2026-06-15T11:19:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 9\",\"supersededId\":\"mem-gone-9\",\"successorId\":\"mem-succ-9\"}\n",
@@ -4329,7 +4310,6 @@
             "successorId": "mem-s1"
           }
         ],
-        "alarms": [],
         "audits": [],
         "ledgerRel": "state/corrections.jsonl",
         "ledger": "{\"id\":\"cor_5370d2ebc6d40685db529e1e\",\"at\":\"2026-06-15T09:10:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 0\",\"supersededId\":\"mem-stale-0\",\"successorId\":\"mem-stale-succ-0\"}\n{\"id\":\"cor_1b16b63e381d539cb119bfde\",\"at\":\"2026-06-15T09:11:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 1\",\"supersededId\":\"mem-stale-1\",\"successorId\":\"mem-stale-succ-1\"}\n{\"id\":\"cor_e6f0930799f50a936a1ea401\",\"at\":\"2026-06-15T09:12:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 2\",\"supersededId\":\"mem-stale-2\",\"successorId\":\"mem-stale-succ-2\"}\n{\"id\":\"cor_0f0a4cfb74dd01f3ffada3ec\",\"at\":\"2026-06-15T09:13:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 3\",\"supersededId\":\"mem-stale-3\",\"successorId\":\"mem-stale-succ-3\"}\n{\"id\":\"cor_d6a4b67b460c4b5c54dbe8a9\",\"at\":\"2026-06-15T09:14:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 4\",\"supersededId\":\"mem-stale-4\",\"successorId\":\"mem-stale-succ-4\"}\n{\"id\":\"cor_cdf90215414582050853fe2e\",\"at\":\"2026-06-15T09:15:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 5\",\"supersededId\":\"mem-stale-5\",\"successorId\":\"mem-stale-succ-5\"}\n{\"id\":\"cor_5e29d77adbd547abe271a60c\",\"at\":\"2026-06-15T09:16:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 6\",\"supersededId\":\"mem-stale-6\",\"successorId\":\"mem-stale-succ-6\"}\n{\"id\":\"cor_5db6f34506c809fc4d4e93d8\",\"at\":\"2026-06-15T09:17:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 7\",\"supersededId\":\"mem-stale-7\",\"successorId\":\"mem-stale-succ-7\"}\n{\"id\":\"cor_9749eb5ced3dd706ac4f6ae2\",\"at\":\"2026-06-15T09:18:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 8\",\"supersededId\":\"mem-stale-8\",\"successorId\":\"mem-stale-succ-8\"}\n{\"id\":\"cor_89070f7e638d5ecb51b87995\",\"at\":\"2026-06-15T09:19:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"hint 9\",\"supersededId\":\"mem-stale-9\",\"successorId\":\"mem-stale-succ-9\"}\n{\"id\":\"cor_47f054f4f395eb6c0c9874cf\",\"at\":\"2026-06-15T12:00:00.000Z\",\"namespace\":\"main\",\"kind\":\"applied\",\"trigger\":\"explicit-correction\",\"polarity\":\"update\",\"confidence\":0.9,\"targetHint\":\"single hint\",\"supersededId\":\"mem-t1\",\"previousStatus\":\"active\",\"successorId\":\"mem-s1\",\"targetKey\":\"main\\u0000svc\\u0000field=port\",\"tokenId\":\"google:abc\",\"sessionKey\":\"sess-1\",\"proposal\":\"the port is 9\"}\n",

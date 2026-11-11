@@ -11,7 +11,7 @@ pub struct SecretEnv {
     pub name: &'static str,
 }
 
-pub const SECRET_ENV: [SecretEnv; 6] = [
+pub const SECRET_ENV: [SecretEnv; 4] = [
     SecretEnv {
         key: "embedding_api_key",
         name: "MEMORY_EMBEDDING_API_KEY",
@@ -25,16 +25,8 @@ pub const SECRET_ENV: [SecretEnv; 6] = [
         name: "MEMORY_DECISION_API_KEY",
     },
     SecretEnv {
-        key: "telegram_bot_token",
-        name: "MEMORY_TELEGRAM_BOT_TOKEN",
-    },
-    SecretEnv {
         key: "database_url",
         name: "MEMORY_DATABASE_URL",
-    },
-    SecretEnv {
-        key: "redis_url",
-        name: "MEMORY_REDIS_URL",
     },
 ];
 
@@ -115,8 +107,8 @@ pub(crate) mod schema;
 pub(crate) mod validate;
 
 pub use parse::{
-    BackupDriver, CacheDriver, Config, DecisionProvider, EmbeddingDriver, LlmProvider, LogLevel,
-    NamespacePolicy, StorageDriver, config_invariant, home_config_path, is_loopback_host,
+    BackupDriver, CacheDriver, Config, DecisionProvider, EmbeddingDriver, LEGACY_KEYS, LlmProvider,
+    LogLevel, NamespacePolicy, StorageDriver, config_invariant, home_config_path, is_loopback_host,
     is_private_host, load_config_file, parse_config, read_config_path,
 };
 pub use schema::{SchemaField, config_key_count, config_keys, schema_shape};

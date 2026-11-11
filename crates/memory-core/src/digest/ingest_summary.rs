@@ -2,12 +2,11 @@
 //! (ported from `apps/server/src/ingest-summary.ts`).
 //!
 //! The journal entries are the only source of truth, so this reads them and
-//! nothing else: no clock, no disk, no model. The window boundaries, the
-//! dropped-append count, and the alarm counters all arrive from the caller,
-//! which is what lets an alarm decision be tested from a fixture rather than a
-//! live corpus.
+//! nothing else: no clock, no disk, no model. The window boundaries and the
+//! dropped-append count arrive from the caller, which is what lets the
+//! summary be tested from a fixture rather than a live corpus.
 //!
-//! The baseline count is deliberately independent of the alarm window: an empty
+//! The baseline count is deliberately independent of the window: an empty
 //! window with a busy baseline is a hook that stopped, and an empty window with
 //! an empty baseline is a hook that was never installed. A single count cannot
 //! tell those apart.
@@ -532,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn the_alarm_window_pair_abuts_its_baseline() {
+    fn the_window_pair_abuts_its_baseline() {
         let now = crate::temporal::parse_instant("2026-06-10T00:00:00.000Z").unwrap_or(0.0);
         let bounds = window_bounds(now, 6.0, 7.0);
         assert_eq!(bounds.window.to, "2026-06-10T00:00:00.000Z");

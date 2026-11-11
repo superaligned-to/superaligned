@@ -10,7 +10,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // required because PG_VECTOR_MODE asserts the server's mode; it cannot set it.
 export function checkGateEnvironment(environment, host) {
   const errors = [];
-  for (const variable of ["MEMORY_TEST_DATABASE_URL", "MEMORY_TEST_PORTABLE_DATABASE_URL", "MEMORY_TEST_REDIS_URL"]) {
+  for (const variable of ["MEMORY_TEST_DATABASE_URL", "MEMORY_TEST_PORTABLE_DATABASE_URL"]) {
     if (!environment[variable]?.trim())
       errors.push(`${variable} is required; use disposable test infrastructure (CONTRIBUTING.md)`);
   }

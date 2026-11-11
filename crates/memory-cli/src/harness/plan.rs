@@ -29,9 +29,6 @@ pub fn is_harness_id(raw: &str) -> bool {
 pub enum Merge {
     Replace,
     JsonMergeMcp,
-    StripNativeHooks,
-    RemoveLegacy,
-    RemoveManaged,
 }
 
 impl Merge {
@@ -39,9 +36,6 @@ impl Merge {
         match self {
             Merge::Replace => "replace",
             Merge::JsonMergeMcp => "json-merge-mcp",
-            Merge::StripNativeHooks => "strip-native-hooks",
-            Merge::RemoveLegacy => "remove-legacy",
-            Merge::RemoveManaged => "remove-managed",
         }
     }
 }
@@ -275,7 +269,6 @@ pub fn plan_for_env(
         validate(&resolved)?;
         let secret = secret_target(&resolved);
         let mut targets = vec![secret];
-        targets.extend(super::native::cleanup(&resolved, env)?);
         let mut notes = vec![format!(
             "{} hooks come from aclp (`aclp install {}`), and memory is registered as an ACLP server; restart the host after installation.",
             opts.harness, opts.harness

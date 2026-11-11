@@ -299,13 +299,8 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
                 if let Some(base) = &base
                     && crate::harness::native::IDS.contains(&p.harness.as_str())
                 {
-                    match crate::harness::aclp_cli::finish(
-                        &run,
-                        base,
-                        home,
-                        &p.harness,
-                        aclp.as_deref(),
-                    ) {
+                    match crate::harness::aclp_cli::connect(&run, base, &p.harness, aclp.as_deref())
+                    {
                         Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
                         Err(e) => return Ok(fail1(e)),
                     }

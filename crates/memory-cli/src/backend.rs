@@ -3,9 +3,7 @@ use std::sync::Arc;
 
 use memory_service::config::{CacheDriver, Config, StorageDriver};
 use memory_service::vector_store::import_pg_sidecars;
-use memory_store::cache::{
-    AnyCache, MemoryCache, MemoryCacheOptions, NoopCache, RedisCacheOptions, open_redis_cache,
-};
+use memory_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use memory_store::filesystem::{FilesystemStateStore, FsStorage};
 use memory_store::port::StorageLike as _;
 use memory_store::postgres::{
@@ -69,14 +67,6 @@ pub async fn open_backend(cfg: &Config) -> Result<Backend, String> {
             let cache = Arc::new(match cfg.cache_driver {
                 CacheDriver::Memory => {
                     AnyCache::Memory(MemoryCache::new(MemoryCacheOptions::default()))
-                }
-                CacheDriver::Redis => {
-                    open_redis_cache(RedisCacheOptions {
-                        url: cfg.redis_url.clone(),
-                        prefix: "memory:".to_owned(),
-                        ..RedisCacheOptions::default()
-                    })
-                    .await
                 }
                 CacheDriver::None => AnyCache::Noop(NoopCache),
             });

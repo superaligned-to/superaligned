@@ -11,8 +11,8 @@
 <!-- Commands and results, not a claim. -->
 
 - [ ] `pnpm check:all`
-- [ ] Zero-skip database run with PostgreSQL 18 and Redis 8
-  (`MEMORY_TEST_DATABASE_URL`, `MEMORY_TEST_REDIS_URL`)
+- [ ] Zero-skip database run with PostgreSQL 18
+  (`MEMORY_TEST_DATABASE_URL`)
 - [ ] Tests added or updated: <!-- file names -->
 - [ ] Recorded fixtures regenerated, not hand-edited (if any changed)
 

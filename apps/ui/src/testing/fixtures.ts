@@ -169,7 +169,6 @@ export const ingestHealth = {
   baselineObservations: 12000,
   writtenPerDay: [{ day: "2026-11-06", written: 286 }],
   observedPerDay: [{ day: "2026-11-06", observed: 3025 }],
-  alarms: {},
 };
 
 export const ingestQueue = {

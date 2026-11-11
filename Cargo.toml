@@ -52,8 +52,8 @@ memory-store = { path = "crates/memory-store", version = "0.1.0" }
 memory-service = { path = "crates/memory-service", version = "0.1.0" }
 memory-server = { path = "crates/memory-server", version = "0.1.0" }
 memory-cli = { path = "crates/memory-cli", version = "0.1.0" }
-# ACLP over loopback HTTP: the callback server `memory serve` hosts and the
-# client `memory hook` uses. Loopback HTTP only, so the `tls` feature is off.
+# ACLP over loopback HTTP: the callback server `memory serve` hosts.
+# Loopback HTTP only, so the `tls` feature is off.
 aclp = { version = "0.1", default-features = false }
 # Async runtime: net, time, signal, process (Codex CLI, daemon, graceful
 # shutdown). The feature list is deliberately trimmed, not `full`.
@@ -73,7 +73,7 @@ tokio = { version = "1.53", features = [
 hyper = { version = "1.12", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
-# Outbound HTTP (LLM, embeddings, Telegram, Google OIDC): rustls, no OpenSSL.
+# Outbound HTTP (LLM and embeddings): rustls, no OpenSSL.
 # `rustls-no-provider` keeps aws-lc-rs (cmake + C build system) out of the
 # graph; the `ring` provider this workspace pins is installed once at boot.
 reqwest = { version = "0.13", default-features = false, features = [
@@ -101,17 +101,6 @@ rustls = { version = "0.23", default-features = false, features = [
   "ring",
 ] }
 rustls-native-certs = "0.8"
-# Features are pinned here with the version: `aio` +
-# `tokio-comp` are the async connection this store needs, and
-# `tokio-rustls-comp` lets a `rediss://` URL work — the Node client accepts one,
-# and the TLS stack is already in this graph for PostgreSQL. The crate's
-# default features (`acl`, `streams`, `geospatial`, `script`, `num-bigint`) are
-# off: the cache uses five commands and nothing else.
-redis = { version = "1.7", default-features = false, features = [
-  "aio",
-  "tokio-comp",
-  "tokio-rustls-comp",
-] }
 # SHA-256 content hashes.
 sha2 = "0.11"
 # OS randomness (`OsRng`) for keys, ids and lock names; the full `rand`

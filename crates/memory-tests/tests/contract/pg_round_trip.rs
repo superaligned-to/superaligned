@@ -1,4 +1,4 @@
-//! The PostgreSQL and Redis contract lane. No mocks for the store.
+//! The PostgreSQL contract lane. No mocks for the store.
 //!
 //! The scenarios are `apps/server/src/persistence/postgres.test.ts` and the
 //! real-service half of `apps/server/src/persistence/cache.test.ts`,
@@ -11,11 +11,10 @@
 //!
 //! ```text
 //! MEMORY_TEST_DATABASE_URL   postgres://user:password@host:port/db
-//! MEMORY_TEST_REDIS_URL      redis://host:port
 //! ```
 //!
-//! CI sets both (`ci.yml`, PostgreSQL 18 + Redis 8);
-//! without them each test prints exactly what did not run and returns.
+//! CI sets it (`ci.yml`, PostgreSQL 18); without it each test prints exactly
+//! what did not run and returns.
 //!
 //! Scaffolding connections (creating and dropping test schemas, recreating a
 //! version-1 payload) are plaintext, as the Node tests' `postgres(url)` admin
@@ -30,9 +29,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use memory_core::graph::build::{GraphFacts, graph_facts};
 use memory_core::js_json::JsonValue;
 use memory_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
-use memory_store::cache::{
-    AnyCache, CacheKind, MemoryCache, MemoryCacheOptions, RedisCacheOptions, open_redis_cache,
-};
+use memory_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions};
 use memory_store::port::{MemoryPatch, StateStore, StorageLike, StoreError};
 use memory_store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
 use memory_store::registry::{
@@ -43,12 +40,6 @@ use tokio_postgres::{Client, Config, NoTls};
 
 fn database_url() -> Option<String> {
     std::env::var("MEMORY_TEST_DATABASE_URL")
-        .ok()
-        .filter(|url| !url.is_empty())
-}
-
-fn redis_url() -> Option<String> {
-    std::env::var("MEMORY_TEST_REDIS_URL")
         .ok()
         .filter(|url| !url.is_empty())
 }
@@ -994,130 +985,6 @@ async fn sslmode_modes_are_the_node_ones() {
     drop_schema(&admin, &schema).await;
 }
 
-/// The Redis arm against a real server: prefix isolation, TTL, oversize reads
-/// and writes, and deletion.
-#[tokio::test]
-async fn the_redis_cache_round_trips_with_ttl_and_bounds() {
-    let Some(url) = redis_url() else {
-        eprintln!("note: Redis lane skipped (set MEMORY_TEST_REDIS_URL)");
-        return;
-    };
-    let prefix = format!("memory-test:{}:", unique_suffix());
-    let cache = open_redis_cache(RedisCacheOptions {
-        url: Some(url.clone()),
-        prefix: prefix.clone(),
-        timeout_ms: Some(1000),
-        ..Default::default()
-    })
-    .await;
-    assert_eq!(
-        cache.kind(),
-        CacheKind::Redis,
-        "a reachable Redis must be used, not silently skipped"
-    );
-
-    cache.set("plain", "value").await;
-    assert_eq!(cache.get("plain").await, Some("value".to_owned()));
-    cache.delete("plain").await;
-    assert_eq!(cache.get("plain").await, None);
-
-    // A short TTL expires without a read extending it.
-    let expiring = open_redis_cache(RedisCacheOptions {
-        url: Some(url.clone()),
-        prefix: prefix.clone(),
-        ttl_ms: Some(50),
-        timeout_ms: Some(1000),
-        ..Default::default()
-    })
-    .await;
-    expiring.set("ttl", "short").await;
-    assert_eq!(expiring.get("ttl").await, Some("short".to_owned()));
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(expiring.get("ttl").await, None, "the TTL must expire");
-
-    // Oversize values: a write over the budget deletes instead of storing, and
-    // a read over the budget is rejected without downloading it.
-    let bounded = open_redis_cache(RedisCacheOptions {
-        url: Some(url.clone()),
-        prefix: prefix.clone(),
-        max_value_bytes: Some(8),
-        timeout_ms: Some(1000),
-        ..Default::default()
-    })
-    .await;
-    bounded.set("bounded", "12345678").await;
-    assert_eq!(bounded.get("bounded").await, Some("12345678".to_owned()));
-    bounded.set("bounded", "123456789").await;
-    assert_eq!(
-        bounded.get("bounded").await,
-        None,
-        "an oversize replacement must not leave the old value standing"
-    );
-
-    // A different prefix never sees the other's keys.
-    let other_prefix = open_redis_cache(RedisCacheOptions {
-        url: Some(url.clone()),
-        prefix: format!("memory-test:other:{}:", unique_suffix()),
-        timeout_ms: Some(1000),
-        ..Default::default()
-    })
-    .await;
-    cache.set("shared", "mine").await;
-    assert_eq!(other_prefix.get("shared").await, None);
-    cache.set("isolated", "mine").await;
-    assert_eq!(other_prefix.get("isolated").await, None);
-
-    cache.close().await;
-    expiring.close().await;
-    bounded.close().await;
-    other_prefix.close().await;
-    assert_eq!(
-        cache.get("isolated").await,
-        None,
-        "closed caches answer none"
-    );
-}
-
-/// A Redis that stops answering degrades: the first timed-out command closes
-/// the connection, every later operation answers "no value", and the caller
-/// never sees an error. The socket is a real listener that never speaks RESP —
-/// no mock client.
-#[tokio::test]
-async fn a_redis_that_never_answers_degrades_to_uncached_reads() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-    let address = listener
-        .local_addr()
-        .unwrap_or_else(|error| panic!("{error}"));
-    tokio::spawn(async move {
-        // Accept and hold: an open connection that never answers a command.
-        let mut held = Vec::new();
-        while let Ok((stream, _)) = listener.accept().await {
-            held.push(stream);
-        }
-    });
-
-    let started = std::time::Instant::now();
-    let cache = open_redis_cache(RedisCacheOptions {
-        url: Some(format!("redis://{address}/")),
-        prefix: "memory-test:".to_owned(),
-        timeout_ms: Some(100),
-        ..Default::default()
-    })
-    .await;
-    cache.set("a", "value").await;
-    assert_eq!(cache.get("a").await, None, "a timeout answers no value");
-    assert_eq!(cache.get("a").await, None, "and stays closed afterwards");
-    cache.delete("a").await;
-    cache.close().await;
-    assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "the operations must be deadline-bounded, took {:?}",
-        started.elapsed()
-    );
-}
-
 #[tokio::test]
 async fn detached_state_writes_commit_before_the_outer_transaction_ends() {
     let Some(url) = database_url() else {
@@ -1154,81 +1021,5 @@ async fn detached_state_writes_commit_before_the_outer_transaction_ends() {
     assert!(ok(b.state().read("outer").await, "read rolled back").is_none());
     ok(a.close().await, "close a");
     ok(b.close().await, "close b");
-    drop_schema(&admin, &schema).await;
-}
-
-/// A schema the removed janitor ran against carries its dirty trigger (under
-/// both names), the queue tables and the entity indexes; the next open drops
-/// all of them and writes still land.
-#[tokio::test]
-async fn a_schema_left_by_the_janitor_is_cleaned_on_open() {
-    let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
-        return;
-    };
-    let schema = format!("test_{}", unique_suffix());
-    let admin = admin_client(&url).await;
-    ok(open(&url, &schema, None).await.close().await, "close seed");
-
-    let mut seed = String::new();
-    for name in ["memory", "nevermem"] {
-        seed.push_str(&format!(
-            "create function {schema}.{name}_enqueue_dirty() returns trigger language plpgsql
-                as $$ begin insert into {schema}.janitor_jobs values (NEW.id); return NEW; end $$;
-             create trigger {name}_dirty after insert or update on {schema}.memories
-                for each row execute function {schema}.{name}_enqueue_dirty();"
-        ));
-    }
-    admin
-        .batch_execute(&format!(
-            "create table {schema}.janitor_jobs (id text);
-             create table {schema}.janitor_watermarks (namespace text primary key);
-             create index memories_entity_normalized on {schema}.memories (namespace, id);
-             create index memories_supersession_bucket on {schema}.memories (id);
-             {seed}"
-        ))
-        .await
-        .unwrap_or_else(|error| panic!("seed the janitor schema: {error}"));
-
-    let store = open(&url, &schema, None).await;
-    let leftovers: Vec<String> = admin
-        .query(
-            "select t.tgname::text from pg_trigger t join pg_class c on c.oid = t.tgrelid
-             join pg_namespace n on n.oid = c.relnamespace
-             where n.nspname = $1 and c.relname = 'memories' and not t.tgisinternal
-             union all
-             select p.proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-             where n.nspname = $1 and p.proname like '%enqueue_dirty'
-             union all
-             select c.relname::text from pg_class c join pg_namespace n on n.oid = c.relnamespace
-             where n.nspname = $1 and (c.relname like 'janitor_%'
-                or c.relname in ('memories_entity_normalized', 'memories_supersession_bucket'))
-             order by 1",
-            &[&schema],
-        )
-        .await
-        .unwrap_or_else(|error| panic!("list leftovers: {error}"))
-        .iter()
-        .map(|row| row.get(0))
-        .collect();
-    assert!(leftovers.is_empty(), "left behind: {leftovers:?}");
-
-    ok(
-        store
-            .storage()
-            .write_memory(write("one", "alpha", "x"))
-            .await,
-        "write",
-    );
-    assert!(
-        ok(
-            store.storage().get_memory_by_id("one", Some("alpha")).await,
-            "read"
-        )
-        .is_some(),
-        "the write must land"
-    );
-
-    ok(store.close().await, "close");
     drop_schema(&admin, &schema).await;
 }
