@@ -543,6 +543,34 @@ pub trait StateStore: Send + Sync {
         std::future::ready(Ok(Vec::new()))
     }
 
+    /// How many entries a resource holds in its stream.
+    fn stream_count(&self, key: &str) -> impl Future<Output = Result<u64, StoreError>> + Send {
+        let _ = key;
+        std::future::ready(Ok(0))
+    }
+
+    /// The sequence of the `n`th entry, counting from zero in sequence order.
+    fn stream_nth(
+        &self,
+        key: &str,
+        n: u64,
+    ) -> impl Future<Output = Result<Option<i64>, StoreError>> + Send {
+        let _ = (key, n);
+        std::future::ready(Ok(None))
+    }
+
+    /// Replaces the body of each listed entry in place, in one transaction. An
+    /// empty body removes the entry. Entries keep their sequence, so a reader
+    /// that seeks by sequence is unaffected.
+    fn stream_replace_many(
+        &self,
+        key: &str,
+        entries: &[(i64, String)],
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        let _ = (key, entries);
+        std::future::ready(Err(StoreError::message("stream rewrite is not supported")))
+    }
+
     /// Changes after every committed mutation; used to invalidate derived
     /// indexes across replicas.
     fn revision(&self) -> impl Future<Output = Result<String, StoreError>> + Send;

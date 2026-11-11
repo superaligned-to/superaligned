@@ -26,6 +26,9 @@
 //! Memory operations and shared transaction management live here; the private
 //! state adapter is exposed only as [`PostgresStateStore`].
 
+mod chunk;
+#[cfg(test)]
+mod chunk_tests;
 mod encoding;
 mod graph;
 mod listing;
@@ -1231,6 +1234,7 @@ pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresS
         .await
         .map_err(store_error)?;
     schema::rename_queue_keys(migration.client(), &schema).await?;
+    chunk::chunk_documents(migration.client(), &schema).await?;
     graph::backfill(migration.client()).await?;
     migration.keep();
     drop(migration);

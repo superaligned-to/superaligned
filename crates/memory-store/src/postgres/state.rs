@@ -233,6 +233,68 @@ impl StateStore for PostgresStateStore {
         Ok(out)
     }
 
+    async fn stream_count(&self, key: &str) -> Result<u64, StoreError> {
+        resource_key(key)?;
+        let client = self.backend.work_client().await?;
+        let row = client
+            .client()
+            .query_one(
+                "select count(*) from stream_entries where key = $1",
+                &[&key],
+            )
+            .await
+            .map_err(store_error)?;
+        Ok(u64::try_from(row.get::<_, i64>(0)).unwrap_or(0))
+    }
+
+    async fn stream_nth(&self, key: &str, n: u64) -> Result<Option<i64>, StoreError> {
+        resource_key(key)?;
+        let n = i64::try_from(n).unwrap_or(i64::MAX);
+        let client = self.backend.work_client().await?;
+        let row = client
+            .client()
+            .query_opt(
+                "select sequence from stream_entries where key = $1 order by sequence offset $2 limit 1",
+                &[&key, &n],
+            )
+            .await
+            .map_err(store_error)?;
+        Ok(row.map(|r| r.get(0)))
+    }
+
+    async fn stream_replace_many(
+        &self,
+        key: &str,
+        entries: &[(i64, String)],
+    ) -> Result<(), StoreError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let seqs: Vec<i64> = entries.iter().map(|(s, _)| *s).collect();
+        let bodies: Vec<Vec<u8>> = entries.iter().map(|(_, b)| b.as_bytes().to_vec()).collect();
+        self.backend
+            .mutate_state(key, |client| async move {
+                client
+                    .execute(
+                        "update stream_entries s set body = v.body from unnest($2::bigint[], $3::bytea[]) as v(sequence, body) \
+                         where s.key = $1 and s.sequence = v.sequence and octet_length(v.body) > 0",
+                        &[&key, &seqs, &bodies],
+                    )
+                    .await
+                    .map_err(store_error)?;
+                client
+                    .execute(
+                        "delete from stream_entries s using unnest($2::bigint[], $3::bytea[]) as v(sequence, body) \
+                         where s.key = $1 and s.sequence = v.sequence and octet_length(v.body) = 0",
+                        &[&key, &seqs, &bodies],
+                    )
+                    .await
+                    .map_err(store_error)?;
+                Ok(())
+            })
+            .await
+    }
+
     fn has_read_tail(&self) -> bool {
         true
     }

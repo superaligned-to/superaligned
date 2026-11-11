@@ -89,6 +89,7 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<String, StoreError> {
         }
     };
     rename_keys(&tx)?;
+    super::chunk::chunk_documents(&tx)?;
     tx.commit()?;
     Ok(identity)
 }

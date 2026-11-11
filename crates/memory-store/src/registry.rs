@@ -116,6 +116,31 @@ impl AnyStateStore {
         }
     }
 
+    pub async fn stream_count(&self, key: &str) -> Result<u64, StoreError> {
+        match self {
+            AnyStateStore::Postgres(store) => store.stream_count(key).await,
+            AnyStateStore::Sqlite(store) => store.stream_count(key).await,
+        }
+    }
+
+    pub async fn stream_nth(&self, key: &str, n: u64) -> Result<Option<i64>, StoreError> {
+        match self {
+            AnyStateStore::Postgres(store) => store.stream_nth(key, n).await,
+            AnyStateStore::Sqlite(store) => store.stream_nth(key, n).await,
+        }
+    }
+
+    pub async fn stream_replace_many(
+        &self,
+        key: &str,
+        entries: &[(i64, String)],
+    ) -> Result<(), StoreError> {
+        match self {
+            AnyStateStore::Postgres(store) => store.stream_replace_many(key, entries).await,
+            AnyStateStore::Sqlite(store) => store.stream_replace_many(key, entries).await,
+        }
+    }
+
     pub async fn revision(&self) -> Result<String, StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.revision().await,

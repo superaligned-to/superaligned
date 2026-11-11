@@ -122,6 +122,34 @@ pub async fn read_jsonl_tail<E: DeserializeOwned>(
 
 const SEEK_PAGE: usize = 2_000;
 
+/// The first sequence in `first..=hi` whose entry is stamped at or after
+/// `bound_ms`, or `hi + 1` when none is. Entries are appended in time order, so
+/// halving the range with one-row probes finds it. `first_at` reads the
+/// instant of the first line of a row; a row it cannot read counts as older.
+pub async fn first_since(
+    store: &crate::registry::AnyStateStore,
+    key: &str,
+    first: i64,
+    hi: i64,
+    bound_ms: f64,
+    first_at: &(dyn Fn(&str) -> Option<f64> + Sync),
+) -> Result<i64, StoreError> {
+    let (mut a, mut b) = (first, hi + 1);
+    while a < b {
+        let mid = a + (b - a) / 2;
+        let older = match store.stream_seek(key, mid, 1).await?.into_iter().next() {
+            Some((_, body)) => first_at(&body).is_none_or(|at| at < bound_ms),
+            None => false,
+        };
+        if older {
+            a = mid + 1;
+        } else {
+            b = mid;
+        }
+    }
+    Ok(a)
+}
+
 /// The entries stamped at or after `bound_ms`, oldest first, found by seeking
 /// the stream to the first such entry instead of reading its tail. Entries are
 /// appended in time order, so the first entry at or after the bound is found
@@ -131,7 +159,7 @@ const SEEK_PAGE: usize = 2_000;
 pub async fn read_jsonl_since<E: DeserializeOwned>(
     target: &Path,
     bound_ms: f64,
-    at_of: impl Fn(&E) -> Option<f64>,
+    at_of: impl Fn(&E) -> Option<f64> + Sync,
 ) -> Result<Option<Vec<E>>, StoreError> {
     let (store, key) = state_resource(target)?;
     if !store.has_stream_seek() {
@@ -156,28 +184,8 @@ pub async fn read_jsonl_since<E: DeserializeOwned>(
     } else {
         lo
     };
-    let probe = |p: i64| {
-        let store = std::sync::Arc::clone(&store);
-        let key = key.clone();
-        async move { Ok::<_, StoreError>(store.stream_seek(&key, p, 1).await?.into_iter().next()) }
-    };
-    let (mut a, mut b) = (first, hi + 1);
-    while a < b {
-        let mid = a + (b - a) / 2;
-        let older = match probe(mid).await? {
-            Some((_, body)) => parse_jsonl::<E>(&body)
-                .first()
-                .and_then(&at_of)
-                .is_none_or(|at| at < bound_ms),
-            None => false,
-        };
-        if older {
-            a = mid + 1;
-        } else {
-            b = mid;
-        }
-    }
-    let mut from = a;
+    let first_at = |body: &str| parse_jsonl::<E>(body).first().and_then(&at_of);
+    let mut from = first_since(&store, &key, first, hi, bound_ms, &first_at).await?;
     loop {
         let page = store.stream_seek(&key, from, SEEK_PAGE).await?;
         let Some(last) = page.last().map(|(seq, _)| *seq) else {

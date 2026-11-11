@@ -12,6 +12,9 @@
 //! windows count bytes for both representations. Numeric and NULL bodies are
 //! not serialized state and remain type errors.
 
+mod chunk;
+#[cfg(test)]
+mod chunk_tests;
 mod graph;
 mod schema;
 mod state;

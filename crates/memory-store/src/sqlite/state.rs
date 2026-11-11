@@ -232,6 +232,64 @@ impl StateStore for SqliteStateStore {
             .await
     }
 
+    async fn stream_count(&self, key: &str) -> Result<u64, StoreError> {
+        resource_key(key)?;
+        let key = key.to_owned();
+        self.db
+            .call(move |conn| {
+                let n: i64 = conn.query_row(
+                    "select count(*) from stream_entries where key = ?1",
+                    [&key],
+                    |r| r.get(0),
+                )?;
+                Ok(u64::try_from(n).unwrap_or(0))
+            })
+            .await
+    }
+
+    async fn stream_nth(&self, key: &str, n: u64) -> Result<Option<i64>, StoreError> {
+        resource_key(key)?;
+        let key = key.to_owned();
+        let n = i64::try_from(n).unwrap_or(i64::MAX);
+        self.db
+            .call(move |conn| {
+                Ok(conn
+                    .query_row(
+                        "select sequence from stream_entries where key = ?1 order by sequence limit 1 offset ?2",
+                        (&key, n),
+                        |r| r.get(0),
+                    )
+                    .optional()?)
+            })
+            .await
+    }
+
+    async fn stream_replace_many(
+        &self,
+        key: &str,
+        entries: &[(i64, String)],
+    ) -> Result<(), StoreError> {
+        let entries: Vec<(i64, Vec<u8>)> = entries
+            .iter()
+            .map(|(s, b)| (*s, b.as_bytes().to_vec()))
+            .collect();
+        self.mutate(key, move |tx, key| {
+            let mut upd =
+                tx.prepare("update stream_entries set body = ?3 where key = ?1 and sequence = ?2")?;
+            let mut del =
+                tx.prepare("delete from stream_entries where key = ?1 and sequence = ?2")?;
+            for (seq, body) in &entries {
+                if body.is_empty() {
+                    del.execute((key, seq))?;
+                } else {
+                    upd.execute((key, seq, body))?;
+                }
+            }
+            Ok(())
+        })
+        .await
+    }
+
     fn has_read_tail(&self) -> bool {
         true
     }
