@@ -45,7 +45,7 @@ impl WriteRequest {
     }
 }
 
-pub(crate) fn tag_of(_namespace: &str, agent: Option<&AgentIdentity>) -> Option<String> {
+pub(crate) fn tag_of(agent: Option<&AgentIdentity>) -> Option<String> {
     agent.map(|a| {
         memory_core::js_json::JsonValue::Object(vec![
             (
@@ -136,7 +136,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 }],
                 namespace: namespace.to_owned(),
                 namespaces: namespaces.to_vec(),
-                agent: tag_of(namespace, req.agent.as_ref()),
+                agent: tag_of(req.agent.as_ref()),
                 session_key: req
                     .session_key
                     .clone()

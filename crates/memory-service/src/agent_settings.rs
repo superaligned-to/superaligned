@@ -229,7 +229,6 @@ pub fn validate_agent_override(
     path: &mut Vec<String>,
     value: &JsonValue,
     issues: &mut Vec<String>,
-    _allow_scope: bool,
 ) {
     let JsonValue::Object(entries) = value else {
         issue(
@@ -353,7 +352,7 @@ pub fn validate_agent_overrides(
     };
     for (key, override_value) in entries {
         path.push(key.clone());
-        validate_agent_override(path, override_value, issues, false);
+        validate_agent_override(path, override_value, issues);
         path.pop();
     }
 }

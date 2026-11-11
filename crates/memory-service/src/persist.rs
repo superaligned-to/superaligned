@@ -95,11 +95,10 @@ pub trait VectorIndex: Send + Sync {
 pub struct PersistRequest {
     pub facts: Vec<ExtractedFact>,
     pub namespace: String,
-    /// The tier's read set: the namespace written plus, under private scope,
-    /// the shared one. Dedupe and contradiction detection run over all of it;
-    /// supersession only ever closes a record in `namespace`.
+    /// Every namespace the write reads. Dedupe and contradiction detection run
+    /// over all of them; supersession only ever closes a record in `namespace`.
     pub namespaces: Vec<String>,
-    /// `<machine>/<harness>` of the writing agent; set on private writes only.
+    /// `<machine>/<harness>` of the writing agent.
     pub agent: Option<String>,
     pub session_key: String,
     pub source: String,
@@ -285,9 +284,6 @@ pub async fn persist_facts<S: StorageLike>(
         }
 
         let at = (deps.now)();
-        // A claim another tier already holds is linked, never closed: closing
-        // writes `supersededBy` on that record, and a private write leaves
-        // shared untouched.
         let mut candidate_frontmatter = frontmatter_for(fact, request, &vocab, &at);
         let _ = &mut candidate_frontmatter;
         let mut links: Vec<MemoryLink> = plan_contradictions(
@@ -509,9 +505,8 @@ async fn reject<S: StorageLike>(
 
 /// A duplicate verdict is repetition of a claim the store already holds, so it
 /// counts against the keeper. Only observed writes count: an import re-run and
-/// an operator restatement are not recurrence, and a private write never bumps
-/// a shared record it lost to. A failed counter write is noise, not a lost
-/// fact.
+/// an operator restatement are not recurrence, and a write never bumps a record
+/// of another namespace. A failed counter write is noise, not a lost fact.
 async fn bump_recurrence<S: StorageLike>(
     deps: &PersistDeps<'_, S>,
     request: &PersistRequest,

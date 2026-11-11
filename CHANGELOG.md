@@ -27,6 +27,11 @@ The OSS repository is currently private.
 
 - The Hermes provider (`apps/hermes`) and `memory install hermes`, with its
   doctor checks, CI workflow and Python test step.
+- Tiers, to be reimplemented in memory-ee: the local gate no longer refuses the
+  `scope`, `owner`, `forceOwner` and `tier` request fields or the
+  `x-memory-scope` header, and the MCP tools no longer special-case `private`.
+  Stored settings that still hold `privateTiers` or an agent override `scope`
+  load as before; the keys are dropped.
 
 ### Fixed
 

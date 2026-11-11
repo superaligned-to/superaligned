@@ -28,7 +28,7 @@ const ENTITIES: [&str; 6] = [
     "svc",
     "person:ann ",
 ];
-const NAMESPACES: [&str; 3] = ["team", "private:me", "other"];
+const NAMESPACES: [&str; 3] = ["team", "scratch:me", "other"];
 const RELATIONS: [&str; 3] = ["depends_on", "owned_by", "unmapped"];
 
 fn fact(r: &mut Rng, id: &str) -> GraphFacts {
@@ -106,7 +106,7 @@ fn make(r: &mut Rng, id: &str, rel: bool) -> GraphFacts {
 fn check(rel: bool, defs: &RelationDefs) {
     for seed in [1u64, 7, 42, 1234] {
         let mut r = Rng(seed);
-        let key = vec!["private:me".to_owned(), "team".to_owned()];
+        let key = vec!["scratch:me".to_owned(), "team".to_owned()];
         let mut all: BTreeMap<String, GraphFacts> = BTreeMap::new();
         for i in 0..30 {
             let id = format!("mem-{i:03}");

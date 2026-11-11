@@ -295,10 +295,10 @@ mod tests {
         );
         assert_eq!(
             ok(
-                memory_locator_for(&frontmatter("mem-1", "private:bob")),
+                memory_locator_for(&frontmatter("mem-1", "scratch:bob")),
                 "locator"
             ),
-            "private~003abob/memories/2026-03-01/mem-1.md"
+            "scratch~003abob/memories/2026-03-01/mem-1.md"
         );
         let error = refused(
             memory_locator_for(&frontmatter("../escape", "default")),

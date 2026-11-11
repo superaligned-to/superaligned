@@ -78,7 +78,7 @@ async fn sql_pages_and_tallies_match_the_rust_current_rule() {
     .await
     .unwrap_or_else(|err| panic!("{err}"));
     let storage = store.storage();
-    let both = vec!["team".to_owned(), "private:me".to_owned()];
+    let both = vec!["team".to_owned(), "scratch:me".to_owned()];
     {
         let conn = store
             .backend()

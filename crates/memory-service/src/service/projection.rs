@@ -546,7 +546,7 @@ mod tests {
         let st = store.storage();
         let dir = temp_dir("memory-projection-pg-");
         for i in 0..40u32 {
-            let ns = if i % 5 == 0 { "private:me" } else { "team" };
+            let ns = if i % 5 == 0 { "scratch:me" } else { "team" };
             ok(st
                 .write_memory(mem(
                     &format!("mem-{i:08x}"),
@@ -556,7 +556,7 @@ mod tests {
                 ))
                 .await);
         }
-        let read = vec!["private:me".to_owned(), "team".to_owned()];
+        let read = vec!["scratch:me".to_owned(), "team".to_owned()];
         let p = Projections::default();
         let first = p
             .get(&st, dir.path(), &read, true)

@@ -339,18 +339,7 @@ pub async fn dispatch_mcp<B: McpBackend>(
         let known = known_args(tool);
         args.keys()
             .into_iter()
-            .filter(|k| {
-                !known.contains(&k.as_str())
-                    || [
-                        "scope",
-                        "forceOwner",
-                        "force_owner",
-                        "owner",
-                        "tier",
-                        "private",
-                    ]
-                    .contains(&k.as_str())
-            })
+            .filter(|k| !known.contains(&k.as_str()))
             .collect()
     };
     if !unknown.is_empty() {

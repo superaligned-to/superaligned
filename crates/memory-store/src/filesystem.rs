@@ -1260,7 +1260,7 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         store
-            .write_memory(write("mine", "private:alice@example.com"))
+            .write_memory(write("mine", "scratch:alice@example.com"))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         store
@@ -1268,14 +1268,14 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let scoped = store
-            .read_all_memories(Some("private:alice@example.com"))
+            .read_all_memories(Some("scratch:alice@example.com"))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(scoped.len(), 1);
         assert_eq!(scoped[0].frontmatter.id(), Some("mine"));
         assert!(
             store
-                .get_memory_by_id("theirs", Some("private:alice@example.com"))
+                .get_memory_by_id("theirs", Some("scratch:alice@example.com"))
                 .await
                 .unwrap_or_else(|e| panic!("{e}"))
                 .is_none(),

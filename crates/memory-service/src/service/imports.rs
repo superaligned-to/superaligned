@@ -277,7 +277,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             clock: self.clock.clone(),
             namespace: context.write_namespace.to_owned(),
             namespaces: context.read_namespaces.to_vec(),
-            agent: tag_of(context.write_namespace, req.agent.as_ref()),
+            agent: tag_of(req.agent.as_ref()),
             slug: slug.to_owned(),
             never_store: policy.never_store.clone(),
             threshold: policy.semantic_dedup_threshold,
