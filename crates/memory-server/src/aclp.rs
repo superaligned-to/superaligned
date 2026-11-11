@@ -51,6 +51,11 @@ const MUTATING: [&str; 10] = [
     "shell",
 ];
 
+#[must_use]
+pub fn is_mutating(name: &str) -> bool {
+    MUTATING.contains(&name)
+}
+
 const SUMMARY_KEYS: [&str; 6] = [
     "file_path",
     "filePath",
@@ -163,7 +168,7 @@ pub fn summary(name: &str, args: Option<&Value>, status: Option<&str>) -> String
 pub fn tool_job(params: &ToolFinishedParams) -> Option<Job> {
     let name = params.call.name.as_str();
 
-    if !MUTATING.contains(&name) {
+    if !is_mutating(name) {
         return None;
     }
 

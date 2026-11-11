@@ -15,6 +15,7 @@ pub mod memories;
 pub mod migrate_store;
 pub mod postgres;
 pub mod purge;
+pub mod replay;
 pub mod serve;
 pub mod service;
 pub mod sources;
