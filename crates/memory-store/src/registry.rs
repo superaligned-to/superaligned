@@ -89,6 +89,33 @@ impl AnyStateStore {
         }
     }
 
+    #[must_use]
+    pub fn has_stream_seek(&self) -> bool {
+        match self {
+            AnyStateStore::Postgres(store) => store.has_stream_seek(),
+            AnyStateStore::Sqlite(store) => store.has_stream_seek(),
+        }
+    }
+
+    pub async fn stream_bounds(&self, key: &str) -> Result<Option<(i64, i64)>, StoreError> {
+        match self {
+            AnyStateStore::Postgres(store) => store.stream_bounds(key).await,
+            AnyStateStore::Sqlite(store) => store.stream_bounds(key).await,
+        }
+    }
+
+    pub async fn stream_seek(
+        &self,
+        key: &str,
+        from: i64,
+        limit: usize,
+    ) -> Result<Vec<(i64, String)>, StoreError> {
+        match self {
+            AnyStateStore::Postgres(store) => store.stream_seek(key, from, limit).await,
+            AnyStateStore::Sqlite(store) => store.stream_seek(key, from, limit).await,
+        }
+    }
+
     pub async fn revision(&self) -> Result<String, StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.revision().await,

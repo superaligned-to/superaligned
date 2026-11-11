@@ -168,8 +168,8 @@ fn counts_json(keys: &[&str], counts: &BTreeMap<String, f64>) -> JsonValue {
 fn summarize_ingest(
     entries: &[QueueEntry],
     window: (f64, f64),
-    baseline: (f64, f64),
     dropped: f64,
+    base_arrived: f64,
 ) -> Vec<(String, JsonValue)> {
     let (from, to) = window;
     let mut verdicts: BTreeMap<String, f64> = BTreeMap::new();
@@ -178,14 +178,11 @@ fn summarize_ingest(
     let mut per_day: BTreeMap<String, f64> = days.iter().map(|d| (d.clone(), 0.0)).collect();
     let mut observed: BTreeMap<String, f64> = days.iter().map(|d| (d.clone(), 0.0)).collect();
     let (mut observations, mut extractions, mut facts, mut stage_errors) = (0.0, 0.0, 0.0, 0.0);
-    let (mut written, mut base_obs) = (0.0, 0.0);
+    let mut written = 0.0;
     let mut last_at: Option<String> = None;
     let mut last_ms = f64::NEG_INFINITY;
     for e in entries {
         let t = at_ms(e);
-        if e.stage == "observed" && t >= baseline.0 && t < baseline.1 {
-            base_obs += 1.0;
-        }
         if !(t >= from && t < to) {
             continue;
         }
@@ -272,7 +269,7 @@ fn summarize_ingest(
             }),
         ),
         ("droppedAppends".to_owned(), n(dropped)),
-        ("baselineObservations".to_owned(), n(base_obs)),
+        ("baselineObservations".to_owned(), n(base_arrived)),
     ];
     out.push(("writtenPerDay".to_owned(), series(&per_day, "written")));
     out.push(("observedPerDay".to_owned(), series(&observed, "observed")));
@@ -309,7 +306,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let to = now_ms;
         let from = now_ms - hours * HOUR_MS;
         let base_from = from - BASELINE_DAYS * DAY_MS;
-        let entries = read_queue_since(&self.data_dir, &ns, base_from).await?;
+        let entries = read_queue_since(&self.data_dir, &ns, from).await?;
+        let rollup = crate::overview_stats::ingest(&self.data_dir, &ns).await?;
+        let base_arrived =
+            crate::overview_stats::ingest_window(&self.data_dir, &ns, &rollup, base_from, from)
+                .await?
+                .arrived as f64;
         let dropped = read_dropped_appends(&self.data_dir, &ns).await?;
         let mut out = vec![
             ("namespace".to_owned(), s(ns)),
@@ -319,8 +321,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         out.extend(summarize_ingest(
             &entries,
             (from, to),
-            (base_from, from),
             dropped,
+            base_arrived,
         ));
         let sink = crate::backup::sink_of_settings(
             eff.str("backup_driver"),

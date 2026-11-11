@@ -190,13 +190,18 @@ pub struct ListPage {
     pub matched: usize,
 }
 
-/// The last `want` bytes of `buf` (the rows covering them), flagged as the
-/// whole resource when its `total` fits in the window.
-pub(crate) fn tail_of(buf: &[u8], want: usize, total: i64) -> TailRead {
+/// The last `want` bytes of a resource, from its parts newest first (the rows
+/// covering them), flagged as the whole resource when nothing older was left
+/// unread and it fits in the window.
+pub(crate) fn tail_of_parts(parts_newest_first: &[Vec<u8>], want: usize, older: bool) -> TailRead {
+    let mut buf: Vec<u8> = Vec::with_capacity(parts_newest_first.iter().map(Vec::len).sum());
+    for part in parts_newest_first.iter().rev() {
+        buf.extend_from_slice(part);
+    }
     let start = buf.len().saturating_sub(want);
     TailRead {
         text: String::from_utf8_lossy(&buf[start..]).into_owned(),
-        from_start: u64::try_from(total).unwrap_or(0) <= want as u64,
+        from_start: !older && buf.len() <= want,
     }
 }
 
@@ -508,6 +513,34 @@ pub trait StateStore: Send + Sync {
     ) -> impl Future<Output = Result<Option<TailRead>, StoreError>> + Send {
         let _ = (key, bytes);
         std::future::ready(Ok(None))
+    }
+
+    /// Whether this backend answers [`stream_bounds`](Self::stream_bounds) and
+    /// [`stream_seek`](Self::stream_seek).
+    fn has_stream_seek(&self) -> bool {
+        false
+    }
+
+    /// The lowest and highest sequence a resource holds. A resource written
+    /// whole counts as sequence 0, ahead of the entries appended after it.
+    fn stream_bounds(
+        &self,
+        key: &str,
+    ) -> impl Future<Output = Result<Option<(i64, i64)>, StoreError>> + Send {
+        let _ = key;
+        std::future::ready(Ok(None))
+    }
+
+    /// Up to `limit` parts of a resource with a sequence of at least `from`,
+    /// in sequence order.
+    fn stream_seek(
+        &self,
+        key: &str,
+        from: i64,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<(i64, String)>, StoreError>> + Send {
+        let _ = (key, from, limit);
+        std::future::ready(Ok(Vec::new()))
     }
 
     /// Changes after every committed mutation; used to invalidate derived

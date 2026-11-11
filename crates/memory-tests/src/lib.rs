@@ -5,6 +5,7 @@
 //! colocated in `crates/*/src`.
 
 #![forbid(unsafe_code)]
+#![recursion_limit = "256"]
 pub mod conformance;
 pub mod http_bridge;
 pub mod lifecycle;

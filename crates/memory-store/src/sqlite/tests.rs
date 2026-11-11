@@ -204,7 +204,7 @@ async fn state_reads_mixed_text_and_blob_as_one_byte_stream() {
             .unwrap_or_else(|| panic!("resource must exist"));
         assert_eq!(
             tail,
-            crate::port::tail_of(expected.as_bytes(), want, expected.len() as i64)
+            crate::port::tail_of_parts(&[expected.as_bytes().to_vec()], want, false)
         );
     }
 }

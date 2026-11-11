@@ -482,6 +482,17 @@ pub async fn read_queue_since(
     namespace: &str,
     since_ms: f64,
 ) -> Result<Vec<QueueEntry>, StoreError> {
+    let target = queue_path_for(data_dir, namespace);
+    if let Some(mut rows) = memory_store::ledger::read_jsonl_since::<QueueEntry>(
+        &target,
+        since_ms - 86_400_000.0,
+        |e| crate::parse_instant(&e.at),
+    )
+    .await?
+    {
+        rows.reverse();
+        return Ok(rows);
+    }
     let entries = read_queue_tail(data_dir, namespace, |rows| {
         rows.iter()
             .any(|e| crate::parse_instant(&e.at).is_some_and(|at| at < since_ms - 86_400_000.0))

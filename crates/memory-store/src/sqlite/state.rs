@@ -5,19 +5,7 @@ use rusqlite::{OptionalExtension as _, Row, types::ValueRef};
 
 use super::{Bump, Db};
 use crate::lock::with_key_lock;
-use crate::port::{StateStore, StateStoreKind, StoreError, TailRead, resource_key, tail_of};
-
-// Rows whose bytes reach into the last `?2` bytes of the resource (the
-// document first, then the stream by sequence), plus the resource's total.
-// TEXT bodies occur in existing stats rows; SQLite's TEXT length counts
-// characters and stops at NUL, so only the length calculation uses BLOB.
-const READ_TAIL: &str = "select body, total from (
-  select seq, body, size,
-    sum(size) over (order by seq desc rows unbounded preceding) as acc,
-    sum(size) over () as total
-  from (select 0 as seq, body, length(cast(body as blob)) as size from documents where key = ?1
-        union all select sequence, body, length(cast(body as blob)) from stream_entries where key = ?1)
-) where acc - size < ?2 order by seq";
+use crate::port::{StateStore, StateStoreKind, StoreError, TailRead, resource_key};
 
 // Stats writers bind TEXT; StateStore writers bind BLOB. Both hold the same
 // serialized bytes. Borrow them without decoding each row or coercing invalid
@@ -106,6 +94,81 @@ impl StateStore for SqliteStateStore {
             .await
     }
 
+    fn has_stream_seek(&self) -> bool {
+        true
+    }
+
+    async fn stream_bounds(&self, key: &str) -> Result<Option<(i64, i64)>, StoreError> {
+        resource_key(key)?;
+        let key = key.to_owned();
+        self.db
+            .call(move |conn| {
+                let doc: Option<i64> = conn
+                    .query_row("select 1 from documents where key = ?1", [&key], |r| {
+                        r.get(0)
+                    })
+                    .optional()?;
+                let (lo, hi): (Option<i64>, Option<i64>) = conn.query_row(
+                    "select min(sequence), max(sequence) from stream_entries where key = ?1",
+                    [&key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                Ok(match (doc, lo, hi) {
+                    (Some(_), _, hi) => Some((0, hi.unwrap_or(0))),
+                    (None, Some(lo), Some(hi)) => Some((lo, hi)),
+                    _ => None,
+                })
+            })
+            .await
+    }
+
+    async fn stream_seek(
+        &self,
+        key: &str,
+        from: i64,
+        limit: usize,
+    ) -> Result<Vec<(i64, String)>, StoreError> {
+        resource_key(key)?;
+        let key = key.to_owned();
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        self.db
+            .call(move |conn| {
+                let mut out = Vec::new();
+                if from <= 0 {
+                    let doc: Option<Vec<u8>> = conn
+                        .query_row("select body from documents where key = ?1", [&key], |r| {
+                            Ok(body_bytes(r)?.to_vec())
+                        })
+                        .optional()?;
+                    if let Some(bytes) = doc {
+                        out.push((0, String::from_utf8_lossy(&bytes).into_owned()));
+                    }
+                }
+                let mut stmt = conn.prepare(
+                    "select sequence, body from stream_entries where key = ?1 and sequence >= ?2 \
+                     order by sequence limit ?3",
+                )?;
+                let mut rows = stmt.query((&key, from, limit))?;
+                while let Some(row) = rows.next()? {
+                    let seq: i64 = row.get(0)?;
+                    let bytes = match row.get_ref(1)? {
+                        ValueRef::Text(b) | ValueRef::Blob(b) => b,
+                        other => {
+                            return Err(rusqlite::Error::InvalidColumnType(
+                                1,
+                                "body".to_owned(),
+                                other.data_type(),
+                            )
+                            .into());
+                        }
+                    };
+                    out.push((seq, String::from_utf8_lossy(bytes).into_owned()));
+                }
+                Ok(out)
+            })
+            .await
+    }
+
     async fn write(&self, key: &str, body: &str) -> Result<(), StoreError> {
         let body = body.as_bytes().to_vec();
         self.mutate(key, move |tx, key| {
@@ -178,18 +241,63 @@ impl StateStore for SqliteStateStore {
         }
         let key = key.to_owned();
         let want = bytes.max(1);
-        let n = i64::try_from(want).unwrap_or(i64::MAX);
         self.db
             .call(move |conn| {
-                let mut stmt = conn.prepare(READ_TAIL)?;
-                let mut rows = stmt.query((&key, n))?;
-                let mut buf = Vec::new();
-                let mut total: Option<i64> = None;
-                while let Some(row) = rows.next()? {
-                    buf.extend_from_slice(body_bytes(row)?);
-                    total = Some(row.get(1)?);
+                let mut parts: Vec<Vec<u8>> = Vec::new();
+                let mut acc = 0usize;
+                let mut last = i64::MAX;
+                {
+                    let mut stmt = conn.prepare(
+                        "select sequence, body from stream_entries where key = ?1 \
+                         order by sequence desc",
+                    )?;
+                    let mut rows = stmt.query([&key])?;
+                    while let Some(row) = rows.next()? {
+                        last = row.get(0)?;
+                        let bytes = match row.get_ref(1)? {
+                            ValueRef::Text(b) | ValueRef::Blob(b) => b.to_vec(),
+                            other => {
+                                return Err(rusqlite::Error::InvalidColumnType(
+                                    1,
+                                    "body".to_owned(),
+                                    other.data_type(),
+                                )
+                                .into());
+                            }
+                        };
+                        acc += bytes.len();
+                        parts.push(bytes);
+                        if acc >= want {
+                            break;
+                        }
+                    }
                 }
-                Ok(total.map(|t| tail_of(&buf, want, t)))
+                let more_stream: bool = last != i64::MAX
+                    && conn
+                        .query_row(
+                            "select 1 from stream_entries where key = ?1 and sequence < ?2 limit 1",
+                            (&key, last),
+                            |_| Ok(()),
+                        )
+                        .optional()?
+                        .is_some();
+                let doc: Option<Vec<u8>> = conn
+                    .query_row("select body from documents where key = ?1", [&key], |r| {
+                        Ok(body_bytes(r)?.to_vec())
+                    })
+                    .optional()?;
+                if parts.is_empty() && doc.is_none() {
+                    return Ok(None);
+                }
+                let mut older = more_stream;
+                if let Some(doc) = doc {
+                    if !more_stream && acc < want {
+                        parts.push(doc);
+                    } else {
+                        older = true;
+                    }
+                }
+                Ok(Some(crate::port::tail_of_parts(&parts, want, older)))
             })
             .await
     }

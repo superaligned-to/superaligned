@@ -151,11 +151,22 @@ pub async fn rebuild_ingest(data_dir: &Path, namespace: &str) -> Result<IngestSt
             i64,
             std::collections::BTreeMap<i64, IngestCounts>,
         > = Default::default();
-        for entry in read_queue(data_dir, namespace, usize::MAX)
+        let newest = read_queue(data_dir, namespace, 1)
             .await?
-            .iter()
-            .rev()
-        {
+            .first()
+            .and_then(|e| crate::parse_instant(&e.at));
+        let mut entries = match newest {
+            Some(ms) => {
+                crate::ingest_queue::read_queue_since(data_dir, namespace, ms - 15.0 * 86_400_000.0)
+                    .await?
+            }
+            None => Vec::new(),
+        };
+        let kept = |e: &QueueEntry| IngestCounts::of(e).kept > 0;
+        if !entries.iter().any(kept) {
+            entries = read_queue(data_dir, namespace, usize::MAX).await?;
+        }
+        for entry in entries.iter().rev() {
             if let Some((hour, at, counts)) = apply_ingest(&mut row, entry) {
                 hours
                     .entry(hour)

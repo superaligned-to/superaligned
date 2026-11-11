@@ -10,13 +10,6 @@ const READ_BODIES: &str = "select string_agg(body, ''::bytea order by sequence) 
   select 0::bigint as sequence, body from documents where key = $1
   union all select sequence, body from stream_entries where key = $1
 ) bodies";
-const READ_TAIL: &str = "select body, total from (
-  select sequence, body,
-    sum(octet_length(body)) over (order by sequence desc rows unbounded preceding) as acc,
-    sum(octet_length(body)) over () as total
-  from (select 0::bigint as sequence, body from documents where key = $1
-        union all select sequence, body from stream_entries where key = $1) bodies
-) tail where acc - octet_length(body) < $2 order by sequence";
 // Streams hold millions of rows over a few hundred keys: walk the distinct keys
 // down the (key, sequence) index instead of deduplicating every row.
 const LIST_KEYS: &str = "with recursive streams(key) as (
@@ -175,6 +168,70 @@ impl StateStore for PostgresStateStore {
             .collect())
     }
 
+    fn has_stream_seek(&self) -> bool {
+        true
+    }
+
+    async fn stream_bounds(&self, key: &str) -> Result<Option<(i64, i64)>, StoreError> {
+        resource_key(key)?;
+        let client = self.backend.work_client().await?;
+        let doc = client
+            .client()
+            .query_opt("select 1 from documents where key = $1", &[&key])
+            .await
+            .map_err(store_error)?;
+        let row = client
+            .client()
+            .query_one(
+                "select min(sequence), max(sequence) from stream_entries where key = $1",
+                &[&key],
+            )
+            .await
+            .map_err(store_error)?;
+        let (lo, hi): (Option<i64>, Option<i64>) = (row.get(0), row.get(1));
+        Ok(match (doc, lo, hi) {
+            (Some(_), _, hi) => Some((0, hi.unwrap_or(0))),
+            (None, Some(lo), Some(hi)) => Some((lo, hi)),
+            _ => None,
+        })
+    }
+
+    async fn stream_seek(
+        &self,
+        key: &str,
+        from: i64,
+        limit: usize,
+    ) -> Result<Vec<(i64, String)>, StoreError> {
+        resource_key(key)?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let client = self.backend.work_client().await?;
+        let mut out = Vec::new();
+        if from <= 0 {
+            let doc = client
+                .client()
+                .query_opt("select body from documents where key = $1", &[&key])
+                .await
+                .map_err(store_error)?;
+            if let Some(row) = doc {
+                let bytes: Vec<u8> = row.get(0);
+                out.push((0, String::from_utf8_lossy(&bytes).into_owned()));
+            }
+        }
+        let rows = client
+            .client()
+            .query(
+                "select sequence, body from stream_entries where key = $1 and sequence >= $2 order by sequence limit $3",
+                &[&key, &from, &limit],
+            )
+            .await
+            .map_err(store_error)?;
+        for row in rows {
+            let bytes: Vec<u8> = row.get(1);
+            out.push((row.get(0), String::from_utf8_lossy(&bytes).into_owned()));
+        }
+        Ok(out)
+    }
+
     fn has_read_tail(&self) -> bool {
         true
     }
@@ -184,22 +241,60 @@ impl StateStore for PostgresStateStore {
             return Ok(None);
         }
         let want = bytes.max(1);
-        let n = i64::try_from(want).unwrap_or(i64::MAX);
         let client = self.backend.work_client().await?;
-        let rows = client
+        let mut parts: Vec<Vec<u8>> = Vec::new();
+        let mut acc = 0usize;
+        let mut last = i64::MAX;
+        let mut more_stream = false;
+        'pages: loop {
+            let rows = client
+                .client()
+                .query(
+                    "select sequence, body from stream_entries where key = $1 and sequence < $2 order by sequence desc limit 256",
+                    &[&key, &last],
+                )
+                .await
+                .map_err(store_error)?;
+            let full = rows.len() == 256;
+            for row in &rows {
+                last = row.get(0);
+                let part: Vec<u8> = row.get(1);
+                acc += part.len();
+                parts.push(part);
+                if acc >= want {
+                    more_stream = client
+                        .client()
+                        .query_opt(
+                            "select 1 from stream_entries where key = $1 and sequence < $2 limit 1",
+                            &[&key, &last],
+                        )
+                        .await
+                        .map_err(store_error)?
+                        .is_some();
+                    break 'pages;
+                }
+            }
+            if !full {
+                break;
+            }
+        }
+        let doc = client
             .client()
-            .query(READ_TAIL, &[&key, &n])
+            .query_opt("select body from documents where key = $1", &[&key])
             .await
             .map_err(store_error)?;
-        let Some(last) = rows.last() else {
+        if parts.is_empty() && doc.is_none() {
             return Ok(None);
-        };
-        let total: i64 = last.get(1);
-        let buf: Vec<u8> = rows
-            .iter()
-            .flat_map(|row| row.get::<_, Vec<u8>>(0))
-            .collect();
-        Ok(Some(crate::port::tail_of(&buf, want, total)))
+        }
+        let mut older = more_stream;
+        if let Some(row) = doc {
+            if !more_stream && acc < want {
+                parts.push(row.get::<_, Vec<u8>>(0));
+            } else {
+                older = true;
+            }
+        }
+        Ok(Some(crate::port::tail_of_parts(&parts, want, older)))
     }
 
     async fn revision(&self) -> Result<String, StoreError> {

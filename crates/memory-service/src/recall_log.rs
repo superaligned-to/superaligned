@@ -237,6 +237,17 @@ pub async fn read_recall_log_since(
     namespace: &str,
     since_ms: f64,
 ) -> Result<Vec<RecallLogEntry>, StoreError> {
+    let target = recall_log_path_for(data_dir, namespace);
+    if let Some(mut rows) = memory_store::ledger::read_jsonl_since::<RecallLogEntry>(
+        &target,
+        since_ms - 86_400_000.0,
+        |e| crate::parse_instant(&e.at),
+    )
+    .await?
+    {
+        rows.sort_by(newer);
+        return Ok(rows);
+    }
     read_recall_log_tail(data_dir, namespace, |rows| {
         rows.iter()
             .any(|e| crate::parse_instant(&e.at).is_some_and(|at| at < since_ms - 86_400_000.0))

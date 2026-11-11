@@ -120,9 +120,130 @@ pub async fn read_jsonl_tail<E: DeserializeOwned>(
     }
 }
 
+const SEEK_PAGE: usize = 2_000;
+
+/// The entries stamped at or after `bound_ms`, oldest first, found by seeking
+/// the stream to the first such entry instead of reading its tail. Entries are
+/// appended in time order, so the first entry at or after the bound is found
+/// by halving the sequence range with one-row probes. `at_of` reads an
+/// entry's instant in milliseconds; a line it cannot read counts as older.
+/// `Ok(None)` means the backend cannot seek.
+pub async fn read_jsonl_since<E: DeserializeOwned>(
+    target: &Path,
+    bound_ms: f64,
+    at_of: impl Fn(&E) -> Option<f64>,
+) -> Result<Option<Vec<E>>, StoreError> {
+    let (store, key) = state_resource(target)?;
+    if !store.has_stream_seek() {
+        return Ok(None);
+    }
+    let Some((lo, hi)) = store.stream_bounds(&key).await? else {
+        return Ok(Some(Vec::new()));
+    };
+    let mut out: Vec<E> = Vec::new();
+    let keep = |e: E, out: &mut Vec<E>| {
+        if at_of(&e).is_some_and(|at| at >= bound_ms) {
+            out.push(e);
+        }
+    };
+    let first = if lo == 0 {
+        for (_, body) in store.stream_seek(&key, 0, 1).await?.into_iter().take(1) {
+            for e in parse_jsonl::<E>(&body) {
+                keep(e, &mut out);
+            }
+        }
+        1
+    } else {
+        lo
+    };
+    let probe = |p: i64| {
+        let store = std::sync::Arc::clone(&store);
+        let key = key.clone();
+        async move { Ok::<_, StoreError>(store.stream_seek(&key, p, 1).await?.into_iter().next()) }
+    };
+    let (mut a, mut b) = (first, hi + 1);
+    while a < b {
+        let mid = a + (b - a) / 2;
+        let older = match probe(mid).await? {
+            Some((_, body)) => parse_jsonl::<E>(&body)
+                .first()
+                .and_then(&at_of)
+                .is_none_or(|at| at < bound_ms),
+            None => false,
+        };
+        if older {
+            a = mid + 1;
+        } else {
+            b = mid;
+        }
+    }
+    let mut from = a;
+    loop {
+        let page = store.stream_seek(&key, from, SEEK_PAGE).await?;
+        let Some(last) = page.last().map(|(seq, _)| *seq) else {
+            break;
+        };
+        let n = page.len();
+        for (seq, body) in page {
+            if seq < from {
+                continue;
+            }
+            for e in parse_jsonl::<E>(&body) {
+                keep(e, &mut out);
+            }
+        }
+        if n < SEEK_PAGE {
+            break;
+        }
+        from = last + 1;
+    }
+    Ok(Some(out))
+}
+
 #[cfg(test)]
 mod bounded_tests {
     use super::*;
+
+    #[derive(serde::Deserialize)]
+    struct Stamped {
+        at: f64,
+    }
+
+    #[tokio::test]
+    async fn a_since_read_seeks_to_the_window_and_keeps_a_rewritten_head() {
+        let dir = crate::tests_support::temp_store("memory-since-");
+        let target = dir.path().join("team").join("stamped.jsonl");
+        let head: String = (0..10).map(|n| format!("{{\"at\":{n}}}\n")).collect();
+        write_state_file(&target, &head)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        for n in 10..500 {
+            append_line(&target, &format!("{{\"at\":{n}}}\n"))
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let read = |bound: f64| {
+            let target = target.clone();
+            async move {
+                read_jsonl_since::<Stamped>(&target, bound, |e| Some(e.at))
+                    .await
+                    .unwrap_or_else(|e| panic!("{e}"))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|e| e.at as u64)
+                    .collect::<Vec<_>>()
+            }
+        };
+        assert_eq!(read(250.0).await, (250..500).collect::<Vec<_>>());
+        assert_eq!(read(5.0).await, (5..500).collect::<Vec<_>>());
+        assert_eq!(read(0.0).await.len(), 500);
+        assert!(read(500.0).await.is_empty());
+        let missing = dir.path().join("none.jsonl");
+        let none = read_jsonl_since::<Stamped>(&missing, 0.0, |e| Some(e.at))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(none.map(|v| v.len()), Some(0));
+    }
 
     #[tokio::test]
     async fn a_time_window_avoids_a_large_queues_head() {

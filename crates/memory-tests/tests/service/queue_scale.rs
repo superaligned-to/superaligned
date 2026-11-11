@@ -1,0 +1,164 @@
+#![recursion_limit = "256"]
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use memory_core::js_json::JsonValue;
+use memory_server::boot::{BootOpts, boot, runtime};
+use memory_service::config::parse_config;
+use memory_service::env_compat::Env;
+use memory_store::port::StateStore as _;
+use memory_store::registry::{AnyStateStore, bind_state_store};
+use memory_store::sqlite::{DEFAULT_FILE, open_sqlite};
+use memory_store::vectors::AnyVectorStore;
+use memory_tests::http_bridge::{exchange, parse, wire};
+use serde_json::json;
+
+const NS: &str = "team";
+
+fn rss_mb() -> u64 {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default();
+    out.parse::<u64>().unwrap_or(0) / 1024
+}
+
+fn line(i: u64, at: &str) -> String {
+    let group = i / 4;
+    let (stage, verdict, text) = match i % 4 {
+        0 => (
+            "observed",
+            None,
+            Some("lorem ipsum dolor sit amet ".repeat(20)),
+        ),
+        1 => ("buffer", Some("flushed"), None),
+        2 => ("extraction", None, None),
+        _ => (
+            "persist",
+            Some(if group % 3 == 0 {
+                "written"
+            } else {
+                "duplicate"
+            }),
+            None,
+        ),
+    };
+    let mut v = json!({
+        "at": at,
+        "namespace": NS,
+        "sessionKey": format!("s{}", group % 400),
+        "observationId": format!("obs-{group}"),
+        "stage": stage,
+    });
+    if let Some(verdict) = verdict {
+        v["verdict"] = json!(verdict);
+    }
+    if stage == "extraction" {
+        v["facts"] = json!(2);
+        v["model"] = json!("m");
+        v["latencyMs"] = json!(900);
+    }
+    if let Some(text) = text {
+        v["text"] = json!(text);
+        v["role"] = json!("user");
+    }
+    format!("{v}\n")
+}
+
+async fn get(port: u16, target: &str) -> (f64, usize) {
+    let host = format!("127.0.0.1:{port}");
+    let spec = json!({"method": "GET", "target": target, "headers": [["Host", "{host}"]]});
+    let t = Instant::now();
+    let res = parse(&exchange(port, wire(&spec, &host)).await, &host);
+    (t.elapsed().as_secs_f64(), res.body.len())
+}
+
+#[test]
+#[ignore = "builds a 900k-entry store; run with --ignored --nocapture"]
+fn queue_reads_on_a_large_store() {
+    let n: u64 = std::env::var("ENTRIES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(900_000);
+    let key = std::env::var("QUEUE_KEY").unwrap_or_else(|_| format!("{NS}/ingest-queue.jsonl"));
+    let dir: PathBuf =
+        std::env::temp_dir().join(format!("memory-queue-scale-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    runtime().unwrap_or_else(|e| panic!("{e}")).block_on(async {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis()) as f64;
+        let span = 14.0 * 86_400_000.0;
+        {
+            let store = open_sqlite(&dir.join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
+            let state = store.state();
+            let _bound = bind_state_store(
+                &dir,
+                AnyStateStore::Sqlite(state.clone()),
+                Some(AnyVectorStore::Sqlite(store.vectors())),
+            );
+            let t = Instant::now();
+            for i in 0..n {
+                let ms = now - span + span * (i as f64) / (n as f64);
+                let at = memory_core::temporal::iso_instant(ms).unwrap_or_default();
+                state
+                    .append(&key, &line(i, &at))
+                    .await
+                    .unwrap_or_else(|e| panic!("{e}"));
+            }
+            println!("generated {n} entries in {:.1}s", t.elapsed().as_secs_f64());
+            let t = Instant::now();
+            memory_service::overview_stats::rebuild_ingest(&dir, NS)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            println!("rollup rebuilt in {:.1}s", t.elapsed().as_secs_f64());
+        }
+        let raw = JsonValue::from_json_str(
+            &json!({
+                "data_dir": dir.to_string_lossy(),
+                "storage_driver": "sqlite",
+                "embedding_driver": "none",
+                "listen_address": "127.0.0.1",
+                "default_namespace": NS,
+                "namespaces": [{"name": NS}],
+            })
+            .to_string(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let cfg =
+            parse_config(&raw, &Env::new(), "/home/bench").unwrap_or_else(|e| panic!("{e:?}"));
+        let t = Instant::now();
+        let live = boot(
+            cfg,
+            BootOpts {
+                port: Some(0),
+                env: Some(Env::new()),
+                quiet: true,
+                ..BootOpts::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        println!("boot {:.1}s rss {} MB", t.elapsed().as_secs_f64(), rss_mb());
+        let port = live.port();
+        let week = memory_core::temporal::iso_instant(now - 7.0 * 86_400_000.0).unwrap_or_default();
+        for (name, target) in [
+            ("activity 24h", "/v1/activity".to_owned()),
+            ("activity 7d", format!("/v1/activity?since={week}")),
+            ("ingest-queue/health", "/v1/ingest-queue/health".to_owned()),
+            ("overview", "/v1/overview".to_owned()),
+            ("ingest-queue page", "/v1/ingest-queue?limit=50".to_owned()),
+        ] {
+            let (cold, bytes) = get(port, &target).await;
+            let (warm, _) = get(port, &target).await;
+            println!(
+                "{name:<22} cold {cold:>7.3}s warm {warm:>7.3}s ({bytes} B) rss {} MB",
+                rss_mb()
+            );
+        }
+        live.stop().await;
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
