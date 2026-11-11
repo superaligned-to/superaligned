@@ -412,7 +412,6 @@ pub(crate) fn validate(
             crate::agent_settings::validate_agent_overrides(path, value, issues);
             store_validated(issues, before, value)
         }
-        Validator::Any => Some(value.clone()),
     }
 }
 

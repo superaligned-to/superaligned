@@ -4,7 +4,6 @@ use inquire::validator::Validation;
 use inquire::{Confirm, MultiSelect, Password, Select, Text};
 use memory_core::js_json::JsonValue;
 use memory_service::config::{expand_tilde, home_config_path, load_config_file};
-use memory_service::env_compat::Env;
 use memory_service::llm::cli::{ContainedRunner, contained_env, discover};
 use memory_service::llm::codex::{LoginStatus, ProbeLoginOptions, ProcessSpawner, probe_login};
 use memory_service::llm::{claude, opencode};
@@ -15,10 +14,9 @@ use super::embedding_catalog::{
 };
 use super::init_agent::{harness_menu, harness_of, run_agent_init};
 use super::init_plan::{
-    CliBackend, DECISION_CHOICES, InitAnswers, LOCAL_RUNTIMES, QUICK_SETUP_EMBEDDING_ID,
-    QUICK_SETUP_NAMESPACES, QuickSetupEnv, StorageChoice, build_config, collected_secrets,
-    decision_key_note, defaults, directories_to_create, has_decision_env_key, parse_namespaces,
-    quick_setup_decision, quick_setup_models, quick_setup_provider, read_quick_setup_env,
+    CliBackend, InitAnswers, LOCAL_RUNTIMES, QUICK_SETUP_EMBEDDING_ID, QUICK_SETUP_NAMESPACES,
+    QuickSetupEnv, StorageChoice, build_config, collected_secrets, defaults, directories_to_create,
+    parse_namespaces, quick_setup_models, quick_setup_provider, read_quick_setup_env,
     schema_defaults, should_auto_start, storage_labels, terms_note, validate_built_config,
     validate_data_dir, validate_port, validate_postgres_url, validate_url,
 };
@@ -198,29 +196,6 @@ fn ask_provider(ready: &[CliBackend]) -> Ask<ProviderAnswers> {
     Ok(("openai".to_owned(), Some(base), key, fast, deep))
 }
 
-fn ask_decision(a: &mut InitAnswers, key_in_env: bool) -> Ask<()> {
-    let idx = select(
-        "Which decision model should answer yes/no and pick-one questions?",
-        DECISION_CHOICES
-            .iter()
-            .map(|(l, _)| (*l).to_owned())
-            .collect(),
-    )?;
-    let p = DECISION_CHOICES[idx].1;
-    a.decision_provider = p;
-    let Some((base, model)) = p.defaults() else {
-        return Ok(());
-    };
-    a.decision_base_url = Some(text("Decision endpoint", Some(base), validate_url)?);
-    a.decision_model = Some(text("Decision model", Some(model), plain)?);
-    a.decision_api_key = if key_in_env {
-        None
-    } else {
-        Some(secret("Decision API key")?)
-    };
-    Ok(())
-}
-
 fn tool_exists(name: &str) -> bool {
     std::process::Command::new(name)
         .arg("--version")
@@ -329,7 +304,7 @@ fn ask_embeddings(a: &mut InitAnswers) -> Ask<()> {
     embedding_answers(entry, None, a)
 }
 
-fn collect(env: &Env, ready: &[CliBackend]) -> Ask<InitAnswers> {
+fn collect(ready: &[CliBackend]) -> Ask<InitAnswers> {
     let d = defaults();
     let mut a = InitAnswers {
         data_dir: text(
@@ -345,7 +320,6 @@ fn collect(env: &Env, ready: &[CliBackend]) -> Ask<InitAnswers> {
     a.llm_api_key = key;
     a.model_fast = fast;
     a.model_deep = deep;
-    ask_decision(&mut a, has_decision_env_key(env))?;
     ask_embeddings(&mut a)?;
     let ns = text("Namespaces, comma separated", Some("team"), |v| {
         parse_namespaces(v).err()
@@ -447,10 +421,6 @@ async fn collect_quick(sys: &Sys) -> Ask<Quick> {
         model_deep: deep,
         ..InitAnswers::default()
     };
-    let decision = quick_setup_decision(&sys.env);
-    a.decision_provider = decision.provider;
-    a.decision_base_url = decision.base();
-    a.decision_model = decision.model_name();
     if env.has_embedding_key {
         a.embedding_base_url = entry.base_url.to_owned();
         a.embedding_model = entry.model.to_owned();
@@ -747,7 +717,7 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
         Some(q) => q.answers.clone(),
         None => {
             let det = detect_backends().await;
-            collect(&sys.env, &det.ready)?
+            collect(&det.ready)?
         }
     };
     answers.storage = choose_storage(&answers.data_dir, quick_setup, &sys.home).await?;
@@ -794,9 +764,6 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
             ),
             "Keys",
         );
-    }
-    if let Some((body, title)) = decision_key_note(&answers, &sys.env) {
-        note(&body, &title);
     }
     copy_existing_files(&answers, target, sys).await?;
     offer_local_hooks(target)?;

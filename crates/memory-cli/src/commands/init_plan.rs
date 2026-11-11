@@ -2,7 +2,6 @@ use std::path::Path;
 
 use memory_core::js_json::JsonValue;
 use memory_service::config::{Config, expand_tilde, parse_config, secret_env_value};
-use memory_service::decide::select::{API_KEY_ENV, DecisionConfig, DecisionProvider};
 use memory_service::env_compat::{Env, env_value};
 use url::Url;
 
@@ -71,10 +70,6 @@ pub struct InitAnswers {
     pub namespaces: Vec<String>,
     pub listen_address: String,
     pub listen_port: u16,
-    pub decision_provider: DecisionProvider,
-    pub decision_base_url: Option<String>,
-    pub decision_model: Option<String>,
-    pub decision_api_key: Option<String>,
 }
 
 pub struct LocalRuntime {
@@ -241,48 +236,6 @@ pub fn quick_setup_models(base_url: &str, env: &QuickSetupEnv) -> Option<(String
     None
 }
 
-pub const DECISION_CHOICES: [(&str, DecisionProvider); 4] = [
-    (
-        "Jev  (typesafe.ai; a probability per option)",
-        DecisionProvider::Jev,
-    ),
-    (
-        "OpenAI Decisions  (gpt-6-luna; a probability per option)",
-        DecisionProvider::OpenAi,
-    ),
-    (
-        "Use my chat model  (labels only, no probabilities, no extra key)",
-        DecisionProvider::Chat,
-    ),
-    ("None  (keep today's behaviour)", DecisionProvider::None),
-];
-
-pub fn quick_setup_decision(env: &Env) -> DecisionConfig {
-    DecisionConfig::from_env(env)
-        .ok()
-        .filter(|d| d.provider != DecisionProvider::None && d.api_key.is_some())
-        .unwrap_or_default()
-}
-
-pub fn has_decision_env_key(env: &Env) -> bool {
-    secret_env_value(env, "decision_api_key").is_some_and(|v| !v.trim().is_empty())
-}
-
-pub fn decision_key_note(a: &InitAnswers, env: &Env) -> Option<(String, String)> {
-    if !a.decision_provider.needs_key()
-        || present(&a.decision_api_key).is_some()
-        || !has_decision_env_key(env)
-    {
-        return None;
-    }
-    Some((
-        format!(
-            "{API_KEY_ENV} stayed in the environment and the file does not carry it.\nExport it wherever memory runs, such as the service's environment file."
-        ),
-        "Decision key".to_owned(),
-    ))
-}
-
 pub fn validate_namespace(raw: &str) -> Option<String> {
     let name = raw.trim();
     if name.is_empty() {
@@ -412,20 +365,6 @@ pub fn build_config(a: &InitAnswers) -> JsonValue {
     {
         c.push(("llm_api_key", str_val(&k)));
     }
-    if a.decision_provider != DecisionProvider::None {
-        c.push(("decision_provider", str_val(a.decision_provider.as_str())));
-        if let Some(u) = present(&a.decision_base_url) {
-            c.push(("decision_base_url", str_val(&u)));
-        }
-        if let Some(m) = present(&a.decision_model) {
-            c.push(("decision_model", str_val(&m)));
-        }
-        if let Some(k) = present(&a.decision_api_key)
-            && a.decision_provider.needs_key()
-        {
-            c.push(("decision_api_key", str_val(&k)));
-        }
-    }
     obj(c)
 }
 
@@ -438,11 +377,6 @@ pub fn collected_secrets(a: &InitAnswers) -> Vec<(&'static str, String)> {
         && a.llm_provider == "openai"
     {
         out.push(("MEMORY_LLM_API_KEY", k));
-    }
-    if let Some(k) = present(&a.decision_api_key)
-        && a.decision_provider.needs_key()
-    {
-        out.push((API_KEY_ENV, k));
     }
     out
 }
@@ -482,10 +416,6 @@ mod tests {
             namespaces: vec!["team".to_owned()],
             listen_address: "127.0.0.1".to_owned(),
             listen_port: 8787,
-            decision_provider: DecisionProvider::None,
-            decision_base_url: None,
-            decision_model: None,
-            decision_api_key: None,
         }
     }
 
@@ -629,76 +559,5 @@ mod tests {
             quick_setup_provider(false, &[CliBackend::Codex, CliBackend::OpenCode]),
             None
         );
-    }
-
-    #[test]
-    fn quick_setup_keeps_decisions_off_without_a_key_and_a_provider() {
-        use memory_service::decide::select::PROVIDER_ENV;
-        let p = |env: &Env| quick_setup_decision(env).provider;
-        assert_eq!(p(&Env::new()), DecisionProvider::None);
-        assert_eq!(p(&env_of([(API_KEY_ENV, "k")])), DecisionProvider::None);
-        assert_eq!(p(&env_of([(PROVIDER_ENV, "jev")])), DecisionProvider::None);
-        let d = quick_setup_decision(&env_of([(PROVIDER_ENV, "openai"), (API_KEY_ENV, "k")]));
-        assert_eq!(d.provider, DecisionProvider::OpenAi);
-        assert_eq!(d.base().as_deref(), Some("https://api.openai.com"));
-    }
-
-    fn decided(key: Option<&str>) -> InitAnswers {
-        let mut a = answers();
-        a.decision_provider = DecisionProvider::Jev;
-        a.decision_base_url = Some("https://api.typesafe.ai".to_owned());
-        a.decision_model = Some("jev-latest".to_owned());
-        a.decision_api_key = key.map(str::to_owned);
-        a
-    }
-
-    #[test]
-    fn init_writes_the_decision_model_and_its_key() {
-        let a = decided(Some(" sk-dec "));
-        let cfg = build_config(&a);
-        assert_eq!(validate_built_config(&cfg, "/home/x"), None);
-        assert_eq!(cfg.get("decision_provider"), Some(&str_val("jev")));
-        assert_eq!(
-            cfg.get("decision_base_url"),
-            Some(&str_val("https://api.typesafe.ai"))
-        );
-        assert_eq!(cfg.get("decision_model"), Some(&str_val("jev-latest")));
-        assert_eq!(cfg.get("decision_api_key"), Some(&str_val("sk-dec")));
-        assert!(collected_secrets(&a).contains(&(API_KEY_ENV, "sk-dec".to_owned())));
-        let parsed =
-            parse_config(&cfg, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
-        assert_eq!(parsed.decision_provider, DecisionProvider::Jev);
-        assert_eq!(parsed.decision_api_key.as_deref(), Some("sk-dec"));
-        assert_eq!(decision_key_note(&a, &env_of([(API_KEY_ENV, "env")])), None);
-    }
-
-    #[test]
-    fn init_never_writes_a_key_the_environment_holds() {
-        let env = env_of([(API_KEY_ENV, "from-env")]);
-        let a = decided(None);
-        let cfg = build_config(&a);
-        assert_eq!(cfg.get("decision_api_key"), None);
-        assert_eq!(cfg.get("decision_provider"), Some(&str_val("jev")));
-        assert!(collected_secrets(&a).iter().all(|(k, _)| *k != API_KEY_ENV));
-        let (body, title) = decision_key_note(&a, &env).unwrap_or_else(|| panic!("no note"));
-        assert_eq!(title, "Decision key");
-        assert!(body.starts_with("MEMORY_DECISION_API_KEY stayed in the environment"));
-        let parsed = parse_config(&cfg, &env, "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
-        assert_eq!(parsed.decision_api_key.as_deref(), Some("from-env"));
-    }
-
-    #[test]
-    fn no_decision_model_writes_no_decision_keys() {
-        let cfg = build_config(&answers());
-        assert!(
-            cfg.as_object()
-                .is_some_and(|o| o.iter().all(|(k, _)| !k.starts_with("decision")))
-        );
-        let mut chat = answers();
-        chat.decision_provider = DecisionProvider::Chat;
-        chat.decision_api_key = Some("ignored".to_owned());
-        let cfg = build_config(&chat);
-        assert_eq!(cfg.get("decision_provider"), Some(&str_val("chat")));
-        assert_eq!(cfg.get("decision_api_key"), None);
     }
 }

@@ -63,16 +63,6 @@ enum_field!(
     OpenCode => "opencode",
     ChatGpt => "chatgpt",
 );
-enum_field!(
-    #[derive(Default)]
-    DecisionProvider,
-    #[default]
-    None => "none",
-    Jev => "jev",
-    OpenAi => "openai",
-    Chat => "chat",
-);
-enum_field!(LogLevel, Debug => "debug", Info => "info", Warn => "warn", Error => "error");
 enum_field!(BackupDriver, None => "none", Filesystem => "filesystem", S3 => "s3");
 
 #[derive(Clone, Debug, PartialEq)]
@@ -108,11 +98,6 @@ pub struct Config {
     pub opencode_home: String,
     pub model_fast: String,
     pub model_deep: String,
-    pub decision_provider: DecisionProvider,
-    pub decision_base_url: Option<String>,
-    pub decision_model: Option<String>,
-    pub decision_api_key: Option<String>,
-    pub decision_timeout_ms: u32,
     pub buffer_max_turns: u32,
     pub buffer_max_minutes: u32,
     pub extraction_min_chars: u32,
@@ -131,7 +116,6 @@ pub struct Config {
     pub journal_retention_days: u32,
     pub journal_max_age_days: u32,
     pub observability_interval_minutes: u32,
-    pub log_level: LogLevel,
     pub backup_driver: BackupDriver,
     pub backup_dir: Option<String>,
     pub backup_time_of_day: String,
@@ -260,12 +244,6 @@ impl Config {
             opencode_home: string_of(object, "opencode_home"),
             model_fast: string_of(object, "model_fast"),
             model_deep: string_of(object, "model_deep"),
-            decision_provider: DecisionProvider::parse(enum_of("decision_provider"))
-                .unwrap_or(DecisionProvider::None),
-            decision_base_url: optional_string_of(object, "decision_base_url"),
-            decision_model: optional_string_of(object, "decision_model"),
-            decision_api_key: optional_string_of(object, "decision_api_key"),
-            decision_timeout_ms: number_of(object, "decision_timeout_ms"),
             buffer_max_turns: number_of(object, "buffer_max_turns"),
             buffer_max_minutes: number_of(object, "buffer_max_minutes"),
             extraction_min_chars: number_of(object, "extraction_min_chars"),
@@ -284,7 +262,6 @@ impl Config {
             journal_retention_days: number_of(object, "journal_retention_days"),
             journal_max_age_days: number_of(object, "journal_max_age_days"),
             observability_interval_minutes: number_of(object, "observability_interval_minutes"),
-            log_level: LogLevel::parse(enum_of("log_level")).unwrap_or(LogLevel::Info),
             backup_driver: BackupDriver::parse(enum_of("backup_driver"))
                 .unwrap_or(BackupDriver::None),
             backup_dir: optional_string_of(object, "backup_dir"),
@@ -550,7 +527,7 @@ fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
 // earlier release carries some of them; refusing them as unrecognized would
 // stop each existing install from starting, so they are discarded on read and
 // never written.
-pub const LEGACY_KEYS: [&str; 19] = [
+pub const LEGACY_KEYS: [&str; 25] = [
     "token_store_path",
     "public_url",
     "retention_archive_days",
@@ -570,6 +547,12 @@ pub const LEGACY_KEYS: [&str; 19] = [
     "tokenLabels",
     "machineClients",
     "graph_enabled",
+    "decision_provider",
+    "decision_base_url",
+    "decision_model",
+    "decision_api_key",
+    "decision_timeout_ms",
+    "log_level",
 ];
 
 fn has_key(object: &[(String, JsonValue)], key: &str) -> bool {
@@ -810,25 +793,6 @@ impl Config {
         put("model_fast", JsonValue::String(self.model_fast.clone()));
         put("model_deep", JsonValue::String(self.model_deep.clone()));
         put(
-            "decision_provider",
-            JsonValue::String(self.decision_provider.as_str().to_owned()),
-        );
-        put_optional(
-            &mut put,
-            "decision_base_url",
-            self.decision_base_url.as_deref(),
-        );
-        put_optional(&mut put, "decision_model", self.decision_model.as_deref());
-        put_optional(
-            &mut put,
-            "decision_api_key",
-            self.decision_api_key.as_deref(),
-        );
-        put(
-            "decision_timeout_ms",
-            JsonValue::Number(f64::from(self.decision_timeout_ms)),
-        );
-        put(
             "buffer_max_turns",
             JsonValue::Number(f64::from(self.buffer_max_turns)),
         );
@@ -891,10 +855,6 @@ impl Config {
         put(
             "observability_interval_minutes",
             JsonValue::Number(f64::from(self.observability_interval_minutes)),
-        );
-        put(
-            "log_level",
-            JsonValue::String(self.log_level.as_str().to_owned()),
         );
         put(
             "backup_driver",
@@ -1026,7 +986,6 @@ mod tests {
                 assert!(keys.contains(&field.key), "{} is missing", field.key);
             }
         }
-        assert!(keys.contains(&"log_level"), "the last field is written");
     }
 
     #[test]
@@ -1073,7 +1032,6 @@ mod tests {
         assert_eq!(config.storage_driver, StorageDriver::PostgresEmbedded);
         assert_eq!(config.cache_driver, CacheDriver::None);
         assert_eq!(config.llm_provider, LlmProvider::OpenAi);
-        assert_eq!(config.log_level, LogLevel::Info);
         assert_eq!(config.mmr_lambda, 0.7);
         assert_eq!(
             config.codex_home,

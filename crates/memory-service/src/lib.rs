@@ -22,7 +22,6 @@ pub mod correction;
 pub mod correction_apply;
 pub mod correction_ledger;
 pub mod costs;
-pub mod decide;
 pub mod doctor;
 pub mod embeddings;
 pub mod embeddings_rebuild;

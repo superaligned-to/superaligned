@@ -26,30 +26,14 @@
     {
       "name": "a-read-only-key-with-a-valid-value",
       "patch": {
-        "log_level": "debug"
+        "observability_interval_minutes": 30
       },
-      "message": "log_level is read-only; change it in the config file and restart",
+      "message": "observability_interval_minutes is read-only; change it in the config file and restart",
       "storeUntouched": true,
       "audited": false
     },
-    {
-      "name": "the-decision-timeout-is-read-only",
-      "patch": {
-        "decision_timeout_ms": 5000
-      },
-      "message": "decision_timeout_ms is read-only; change it in the config file and restart",
-      "storeUntouched": true,
-      "audited": false
-    },
-    {
-      "name": "an-unknown-decision-provider",
-      "patch": {
-        "decision_provider": "claude"
-      },
-      "message": "decision_provider: Invalid enum value. Expected 'none' | 'jev' | 'openai' | 'chat', received 'claude'",
-      "storeUntouched": true,
-      "audited": false
-    },
+
+
     {
       "name": "the-claude-executable-is-read-only",
       "patch": {

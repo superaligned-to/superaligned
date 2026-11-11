@@ -377,96 +377,6 @@ async fn a_socket_failure_names_the_reason() {
     assert!(r.err[0].starts_with("bridge reachability: http://127.0.0.1:8081/v1/namespaces is unreachable - the server answered but the memory service is not running"), "{:?}", r.err);
 }
 
-struct FakeDecider(Result<&'static str, memory_service::decide::DecideError>);
-
-impl DecisionModel for FakeDecider {
-    fn caps(&self) -> memory_service::decide::DecisionCaps {
-        memory_service::decide::jev::CAPS
-    }
-
-    fn decide<'a>(&'a self, req: &'a DecisionRequest) -> memory_service::decide::DecideFuture<'a> {
-        let r = self
-            .0
-            .clone()
-            .map(|label| memory_service::decide::Decision {
-                model: "fake-1".to_owned(),
-                answers: vec![memory_service::decide::Answer::Choice {
-                    label: label.to_owned(),
-                    confidence: Some(0.9),
-                    probs: None,
-                }],
-                usage: None,
-            });
-        let n = req.questions.len();
-        Box::pin(async move {
-            assert_eq!(n, 1);
-            r
-        })
-    }
-}
-
-fn with_decider(r: Result<DecisionCheck, String>) -> DoctorOpts {
-    let ticks = std::sync::atomic::AtomicUsize::new(0);
-    DoctorOpts {
-        rate_probe_calls: 1,
-        now: Box::new(move || {
-            40.0 * ticks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) as f64
-        }),
-        decision: Some(r),
-        ..DoctorOpts::default()
-    }
-}
-
-#[tokio::test]
-async fn a_configured_decision_model_reports_its_latency() {
-    let h = probe(installed_files(), ok_answer());
-    let opts = with_decider(Ok(DecisionCheck {
-        label: "jev at https://api.typesafe.ai (jev-latest)".to_owned(),
-        model: Arc::new(FakeDecider(Ok("blue"))),
-    }));
-    let r = run_doctor_with(&cfg(""), &client(None), None, &opts, &h).await;
-    assert_eq!(r.exit_code, 0, "{:?}", r.err);
-    assert!(
-        r.out.iter().any(|l| l.starts_with("decision model: jev at https://api.typesafe.ai (jev-latest) answered a two-option choice in ") && l.ends_with(" ms (model fake-1)")),
-        "{:?}",
-        r.out
-    );
-}
-
-#[tokio::test]
-async fn a_failing_decision_model_is_classified_and_fails() {
-    let h = probe(installed_files(), ok_answer());
-    let opts = with_decider(Ok(DecisionCheck {
-        label: "openai at https://api.openai.com (gpt-6-luna)".to_owned(),
-        model: Arc::new(FakeDecider(Err(memory_service::decide::DecideError::Auth(
-            "HTTP 401: bad key".to_owned(),
-        )))),
-    }));
-    let r = run_doctor_with(&cfg(""), &client(None), None, &opts, &h).await;
-    assert_eq!(r.exit_code, 1);
-    assert!(
-        r.err.contains(
-            &"decision model (openai at https://api.openai.com (gpt-6-luna)): auth: HTTP 401: bad key"
-                .to_owned()
-        ),
-        "{:?}",
-        r.err
-    );
-    let bad = with_decider(Err(
-        "decision_api_key (or MEMORY_DECISION_API_KEY) is required for decision provider jev"
-            .to_owned(),
-    ));
-    let r = run_doctor_with(&cfg(""), &client(None), None, &bad, &h).await;
-    assert_eq!(r.exit_code, 1);
-    assert!(
-        r.err
-            .iter()
-            .any(|l| l.starts_with("decision model: decision_api_key")),
-        "{:?}",
-        r.err
-    );
-}
-
 fn with_tools(url: &str) -> DoctorOpts {
     memory_service::tls::install_crypto_provider();
     let transport = OpenAiTransport::connect(url, None).expect("connect");
@@ -534,29 +444,6 @@ fn the_tool_calling_check_applies_only_to_openai_compatible_providers() {
     assert!(tools_check(&cfg("llm_provider = \"claude\"\n")).is_none());
     assert!(tools_check(&cfg("llm_provider = \"codex\"\n")).is_none());
     assert!(matches!(tools_check(&cfg("")), Some(Ok(_))));
-}
-
-#[test]
-fn the_decision_check_follows_the_config() {
-    assert!(decision_check(&cfg("")).is_none());
-    let chat = decision_check(&cfg("decision_provider = \"chat\"\n"));
-    match chat {
-        Some(Ok(d)) => assert_eq!(d.label, "chat model (fast tier)"),
-        _ => panic!("chat was not selected"),
-    }
-    let keyless = decision_check(&cfg("decision_provider = \"jev\"\n"));
-    assert!(
-        matches!(&keyless, Some(Err(e)) if e.contains("decision_api_key (or MEMORY_DECISION_API_KEY) is required")),
-        "{:?}",
-        keyless.map(|r| r.map(|d| d.label))
-    );
-    let keyed = decision_check(&cfg(
-        "decision_provider = \"openai\"\ndecision_api_key = \"k\"\ndecision_model = \"m-1\"\n",
-    ));
-    match keyed {
-        Some(Ok(d)) => assert_eq!(d.label, "openai at https://api.openai.com (m-1)"),
-        _ => panic!("openai was not selected"),
-    }
 }
 
 fn ready(authenticated: bool, subscription: bool) -> Readiness {

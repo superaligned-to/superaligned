@@ -5,10 +5,6 @@ use memory_service::agent::backend::chat::probe as probe_chat_tools;
 use memory_service::agent::backend::codex::probe as probe_codex_tools;
 use memory_service::config::Config;
 use memory_service::config::LlmProvider;
-use memory_service::decide::select::{
-    DecisionConfig, DecisionProvider, describe_decision, select_decision_model,
-};
-use memory_service::decide::{DecisionModel, DecisionRequest, Opt, Question};
 use memory_service::doctor::{
     ProbeFetch, ProbeOutcome, ProbeRequest, RateSample, ReqwestProbeFetch, error_of,
     is_throttle_message, namespaces_of, probe_once, refusal, sustained_rate_line,
@@ -77,11 +73,6 @@ pub fn real_harness_probe(
     })
 }
 
-pub struct DecisionCheck {
-    pub label: String,
-    pub model: Arc<dyn DecisionModel>,
-}
-
 pub struct ToolsCheck {
     pub label: String,
     pub transport: Arc<OpenAiTransport>,
@@ -94,7 +85,6 @@ pub struct DoctorOpts {
     pub spawner: Option<Arc<dyn Spawner>>,
     pub now: Box<dyn Fn() -> f64 + Send + Sync>,
     pub rate_probe_calls: u32,
-    pub decision: Option<Result<DecisionCheck, String>>,
     pub tools: Option<Result<ToolsCheck, String>>,
     pub cli: Option<Result<Readiness, String>>,
     pub ollama_keep_alive: bool,
@@ -107,7 +97,6 @@ impl Default for DoctorOpts {
             spawner: None,
             now: Box::new(now_ms),
             rate_probe_calls: 5,
-            decision: None,
             tools: None,
             cli: None,
             ollama_keep_alive: false,
@@ -344,49 +333,6 @@ pub async fn probe_sustained_rate(
     })
 }
 
-pub fn decision_probe() -> DecisionRequest {
-    DecisionRequest {
-        state: "memory doctor probe: the sky on a clear day".to_owned(),
-        questions: vec![Question::Choice {
-            name: "probe".to_owned(),
-            instructions: "Which colour is the sky on a clear day?".to_owned(),
-            options: vec![Opt::new("blue"), Opt::new("green")],
-        }],
-        timeout_ms: None,
-    }
-}
-
-pub async fn check_decision(
-    check: &Result<DecisionCheck, String>,
-    now: &(dyn Fn() -> f64 + Send + Sync),
-    out: &mut Vec<String>,
-    err: &mut Vec<String>,
-) -> bool {
-    let c = match check {
-        Ok(c) => c,
-        Err(e) => {
-            err.push(format!("decision model: {e}"));
-            return true;
-        }
-    };
-    let started = now();
-    match c.model.decide(&decision_probe()).await {
-        Ok(d) => {
-            out.push(format!(
-                "decision model: {} answered a two-option choice in {} ms (model {})",
-                c.label,
-                (now() - started).round(),
-                d.model
-            ));
-            false
-        }
-        Err(e) => {
-            err.push(format!("decision model ({}): {e}", c.label));
-            true
-        }
-    }
-}
-
 pub fn tools_check(cfg: &Config) -> Option<Result<ToolsCheck, String>> {
     if cfg.llm_provider != LlmProvider::OpenAi {
         return None;
@@ -444,29 +390,6 @@ pub async fn check_tools(
             true
         }
     }
-}
-
-pub fn decision_check(cfg: &Config) -> Option<Result<DecisionCheck, String>> {
-    let d = DecisionConfig::from_config(cfg);
-    if d.provider == DecisionProvider::None {
-        return None;
-    }
-    let chat = match d.provider {
-        DecisionProvider::Chat => match build_client(cfg) {
-            Ok(c) => Some((Arc::new(c), cfg.model_fast.clone())),
-            Err(e) => return Some(Err(e)),
-        },
-        _ => None,
-    };
-    let picked = match select_decision_model(&d, chat, None) {
-        Ok(Some(m)) => m,
-        Ok(None) => return None,
-        Err(e) => return Some(Err(e.to_string())),
-    };
-    Some(Ok(DecisionCheck {
-        label: describe_decision(&d),
-        model: picked,
-    }))
 }
 
 pub async fn cli_check(cfg: &Config) -> Option<Result<Readiness, String>> {
@@ -658,11 +581,6 @@ pub async fn run_doctor_with<F: ProbeFetch>(
             }
         }
     }
-    if let Some(d) = &opts.decision
-        && check_decision(d, &*opts.now, &mut out, &mut err).await
-    {
-        failed = true;
-    }
     if let Some(t) = &opts.tools
         && check_tools(t, &*opts.now, &mut out, &mut err).await
     {
@@ -727,7 +645,6 @@ pub async fn run_doctor_login(
     };
     let opts = DoctorOpts {
         login,
-        decision: decision_check(cfg),
         tools: tools_check(cfg),
         cli: cli_check(cfg).await,
         ollama_keep_alive: true,

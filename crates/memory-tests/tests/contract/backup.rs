@@ -62,8 +62,8 @@ fn settings_with_secrets() -> String {
         JsonValue::String("https://llm.source.example/v1".to_owned()),
     ));
     top.push((
-        "decision_base_url".to_owned(),
-        JsonValue::String("https://decision.source.example/v1".to_owned()),
+        "embedding_base_url".to_owned(),
+        JsonValue::String("https://embedding.source.example/v1".to_owned()),
     ));
     top.push((
         "model_fast".to_owned(),
@@ -479,10 +479,10 @@ async fn a_restore_keeps_the_targets_endpoints_unless_asked() {
             Some("m-fast")
         );
         let url = s.get("llm_base_url").and_then(JsonValue::as_str);
-        let chat = s.get("decision_base_url").and_then(JsonValue::as_str);
+        let chat = s.get("embedding_base_url").and_then(JsonValue::as_str);
         if keep {
             assert_eq!(url, Some("https://llm.source.example/v1"));
-            assert_eq!(chat, Some("https://decision.source.example/v1"));
+            assert_eq!(chat, Some("https://embedding.source.example/v1"));
         } else {
             assert_eq!((url, chat), (None, None), "{s:?}");
         }
