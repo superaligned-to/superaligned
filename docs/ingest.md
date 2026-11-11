@@ -18,24 +18,24 @@ Harness hooks and the ACLP endpoint (`listen_port + 1`) go through the same queu
 }
 ```
 
-| Field        | Required | Meaning                                                                                  |
-| ------------ | -------- | ---------------------------------------------------------------------------------------- |
-| `source`     | yes      | Who sent it. Free text, up to 128 characters.                                            |
-| `kind`       | yes      | `turn`, `document`, `fact` or `event`.                                                   |
-| `externalId` | no       | Idempotency key within the source, up to 256 characters.                                 |
-| `at`         | no       | ISO 8601 time of the item. Defaults to now. More than a day in the future is rejected.   |
-| `session`    | turn     | The session the turn belongs to. Turns of one session are extracted together.            |
-| `actor`      | no       | A label for who acted. Defaults to the token id.                                         |
-| `payload`    | yes      | An object, up to 256 KiB, shaped by the kind.                                            |
+| Field        | Required | Meaning                                                                                |
+| ------------ | -------- | -------------------------------------------------------------------------------------- |
+| `source`     | yes      | Who sent it. Free text, up to 128 characters.                                          |
+| `kind`       | yes      | `turn`, `document`, `fact` or `event`.                                                 |
+| `externalId` | no       | Idempotency key within the source, up to 256 characters.                               |
+| `at`         | no       | ISO 8601 time of the item. Defaults to now. More than a day in the future is rejected. |
+| `session`    | turn     | The session the turn belongs to. Turns of one session are extracted together.          |
+| `actor`      | no       | A label for who acted. Defaults to the token id.                                       |
+| `payload`    | yes      | An object, up to 256 KiB, shaped by the kind.                                          |
 
 The namespace is not in the envelope. Send it as `?namespace=` like every other route; without it the default namespace is used.
 
-| Kind       | Payload                                                          | What happens                                                                                       |
-| ---------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `turn`     | `{role: "user" or "assistant", content}`                         | Joins the session's buffer and is extracted with the rest of the session after the idle window.    |
-| `fact`     | `{content, category, subject?, entityRef?, structuredAttributes?}` | A worker writes it as a memory through the same screening as `POST /v1/memories`.                |
-| `document` | `{text, title?, slug?, maxChunks?}`                              | A worker starts an import job. `path` and `url` sources are refused; send the text.                |
-| `event`    | `{text?, ...}`                                                   | Recorded in the ingest log and kept as a done queue item. It is never extracted.                   |
+| Kind       | Payload                                                            | What happens                                                                                    |
+| ---------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `turn`     | `{role: "user" or "assistant", content}`                           | Joins the session's buffer and is extracted with the rest of the session after the idle window. |
+| `fact`     | `{content, category, subject?, entityRef?, structuredAttributes?}` | A worker writes it as a memory through the same screening as `POST /v1/memories`.               |
+| `document` | `{text, title?, slug?, maxChunks?}`                                | A worker starts an import job. `path` and `url` sources are refused; send the text.             |
+| `event`    | `{text?, ...}`                                                     | Recorded in the ingest log and kept as a done queue item. It is never extracted.                |
 
 ## Send a batch
 
@@ -56,22 +56,25 @@ The answer lists each item by its position:
 ```json
 {
   "results": [
-    {"index": 0, "status": "accepted", "id": 41},
-    {"index": 1, "status": "rejected", "reason": "kind_invalid"}
+    { "index": 0, "status": "accepted", "id": 41 },
+    { "index": 1, "status": "rejected", "reason": "kind_invalid" }
   ],
-  "accepted": 1, "duplicate": 0, "rejected": 1,
-  "depth": 12, "credit": 488
+  "accepted": 1,
+  "duplicate": 0,
+  "rejected": 1,
+  "depth": 12,
+  "credit": 488
 }
 ```
 
-| Status | When                                                                          |
-| ------ | ----------------------------------------------------------------------------- |
-| 202    | Every item was accepted or is a duplicate.                                    |
-| 207    | Some items were accepted or are duplicates and some were rejected.            |
-| 422    | Every item was rejected. Each carries a `reason`.                             |
-| 400    | The body is not JSON, or `items` is empty or not an array.                    |
+| Status | When                                                                           |
+| ------ | ------------------------------------------------------------------------------ |
+| 202    | Every item was accepted or is a duplicate.                                     |
+| 207    | Some items were accepted or are duplicates and some were rejected.             |
+| 422    | Every item was rejected. Each carries a `reason`.                              |
+| 400    | The body is not JSON, or `items` is empty or not an array.                     |
 | 413    | The body is over `ingest_max_body_bytes` or the batch over `ingest_max_batch`. |
-| 429    | The queue holds `ingest_queue_max_depth` items. Retry after `Retry-After`.    |
+| 429    | The queue holds `ingest_queue_max_depth` items. Retry after `Retry-After`.     |
 
 Rejection reasons: `item_invalid`, `source_missing`, `source_too_long`, `kind_missing`, `kind_invalid`, `external_id_invalid`, `external_id_too_long`, `at_invalid`, `at_in_future`, `session_invalid`, `session_missing`, `payload_missing`, `payload_invalid`, `payload_too_large`, `role_invalid`, `content_missing`, `category_missing`, `text_missing`, `structured_attributes_invalid`, `document_source_unsupported` and `never_store` (a turn that matches a never-store rule).
 
@@ -118,12 +121,12 @@ memory ingest --file items.ndjson --stream
 
 ## Limits
 
-| Key                       | Default   | Meaning                                                        |
-| ------------------------- | --------- | -------------------------------------------------------------- |
-| `ingest_max_batch`        | `500`     | Items in one batch, and the batch size of a stream             |
-| `ingest_max_body_bytes`   | `8388608` | Bytes in the body of `POST /v1/ingest`                         |
-| `ingest_stream_idle_secs` | `60`      | Seconds without data before a stream is closed                 |
-| `ingest_stream_max_items` | `1000000` | Items one stream may carry                                     |
+| Key                       | Default   | Meaning                                            |
+| ------------------------- | --------- | -------------------------------------------------- |
+| `ingest_max_batch`        | `500`     | Items in one batch, and the batch size of a stream |
+| `ingest_max_body_bytes`   | `8388608` | Bytes in the body of `POST /v1/ingest`             |
+| `ingest_stream_idle_secs` | `60`      | Seconds without data before a stream is closed     |
+| `ingest_stream_max_items` | `1000000` | Items one stream may carry                         |
 
 The queue limits (`ingest_queue_max_depth`, `ingest_queue_workers`, `ingest_queue_max_attempts`, `ingest_queue_lease_secs`) are in the README.
 
