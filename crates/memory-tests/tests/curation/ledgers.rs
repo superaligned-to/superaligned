@@ -221,7 +221,6 @@ async fn the_recorded_recall_journal_replays() {
         truncated: false,
         latency_ms: 5.0,
         never_store: Vec::new(),
-        rerank: None,
     });
     let expected = field(case, "screenedFields");
     assert!(screened.prompt.is_none());
@@ -257,7 +256,6 @@ async fn the_recorded_recall_journal_replays() {
         packed_tokens: 1.0,
         truncated: false,
         latency_ms: 1.0,
-        rerank: None,
     };
     let entry_b = RecallJournalEntry {
         at: "2026-06-15T00:00:00.000Z".to_owned(),
@@ -277,7 +275,6 @@ async fn the_recorded_recall_journal_replays() {
         packed_tokens: 1.0,
         truncated: false,
         latency_ms: 1.0,
-        rerank: None,
     };
     let entry_c = RecallJournalEntry {
         at: memory_core::iso_instant(now_ms - 500.0 * day).unwrap_or_default(),
@@ -297,7 +294,6 @@ async fn the_recorded_recall_journal_replays() {
         packed_tokens: 1.0,
         truncated: false,
         latency_ms: 1.0,
-        rerank: None,
     };
     for entry in [&entry_a, &entry_b, &entry_c] {
         append_recall_entry(dir.path(), entry).await;

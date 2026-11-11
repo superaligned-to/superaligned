@@ -1,30 +1,23 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use memory_core::access::AccessContext;
 use memory_core::js_json::JsonValue;
 use memory_core::recall::{
     RecallDeps, RecallRequest, RecallResult, Surface, TurnSeeds, abstain_below, assembly_sourced,
-    cap_of, gated, seed_stage, seed_width,
+    cap_of, seed_stage, seed_width,
 };
 use memory_core::recall_sections::estimate_tokens;
 use memory_core::search::port::SearchHit;
-use memory_core::source::{MapSource, MemorySource};
+use memory_core::source::MemorySource;
 use memory_core::temporal::{iso_instant, parse_as_of_timestamp};
 
-use memory_core::types::MemoryFile;
 use memory_store::port::StorageLike;
 
-use crate::decide::rerank;
-use crate::decide::select::DecisionConfig;
 use crate::fault::Fault;
-use crate::recall_journal::{
-    RecallInput, RecallParams, RecordedRerank, RecordedWalk, RerankProb, recall_entry,
-};
+use crate::recall_journal::{RecallInput, RecallParams, RecordedWalk, recall_entry};
 
 use super::agent::{RecallOverrides, ResolvedSettings, graph_options_of, resolve_agent_settings};
-use super::policy::vocabulary_for;
 use super::recall_json::recall_json;
-use super::settings::Eff;
 
 use super::recorder::Served;
 use super::vectors::{ArmedSearch, EXCEEDED, arm_one, arm_with_turns};
@@ -136,95 +129,6 @@ impl RecallOut {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    async fn rerank_pass(
-        &self,
-        req: &RecallIn,
-        context: &AccessContext<'_>,
-        prompt: &str,
-        eff: &Eff,
-        base: &RecallResult,
-        snap: &MapSource,
-    ) -> Option<(Option<BTreeSet<String>>, RecordedRerank)> {
-        let (cfg, recent) = self.rerank.as_ref()?;
-        let model = self.decision.as_ref()?;
-        if !matches!(req.surface, Some(Surface::Hook | Surface::Aclp)) || gated(prompt) {
-            return None;
-        }
-        let earlier = req
-            .session_key
-            .as_ref()
-            .and_then(JsonValue::as_str)
-            .map(|k| recent.take(&format!("{}\0{k}", context.token_id), prompt))
-            .unwrap_or_default();
-        let ranked = &base.trace.as_ref()?.ranked;
-        if ranked.len() <= cfg.floor {
-            return None;
-        }
-        let cap = match model.caps().max_questions {
-            0 => rerank::TOP_K,
-            n => n.min(rerank::TOP_K),
-        };
-        let files: Vec<MemoryFile> = ranked
-            .iter()
-            .take(cap)
-            .filter_map(|s| snap.get_memory_by_id(&s.id))
-            .collect();
-        let ids: Vec<String> = files
-            .iter()
-            .map(|f| f.frontmatter.id().unwrap_or_default().to_owned())
-            .collect();
-        let refs: Vec<&MemoryFile> = files.iter().collect();
-        let fragment = vocabulary_for(&self.cfg, context.write_namespace)
-            .ok()
-            .and_then(|v| v.instructions.rerank);
-        let dreq = rerank::request_with(
-            prompt,
-            &earlier,
-            &refs,
-            prompt,
-            cfg.deadline_ms,
-            fragment.as_deref(),
-        );
-        let (res, latency_ms) = rerank::judge(model.as_ref(), &dreq, cfg.deadline_ms).await;
-        let provider = DecisionConfig::from_entries(&eff.0)
-            .provider
-            .as_str()
-            .to_owned();
-        Some(match res {
-            Ok(d) => {
-                let ps = rerank::probs(&d);
-                let mut keep = rerank::keep(&ids, &ps, cfg.floor);
-                keep.extend(ranked.iter().skip(cap).map(|s| s.id.clone()));
-                let rec = RecordedRerank {
-                    provider,
-                    model: Some(d.model),
-                    latency_ms,
-                    outcome: "applied".to_owned(),
-                    error: None,
-                    probs: ids
-                        .iter()
-                        .zip(ps)
-                        .map(|(id, p)| RerankProb { id: id.clone(), p })
-                        .collect(),
-                    kept: keep.len(),
-                };
-                (Some(keep), rec)
-            }
-            Err(err) => (
-                None,
-                RecordedRerank {
-                    provider,
-                    model: None,
-                    latency_ms,
-                    outcome: rerank::outcome(&err).to_owned(),
-                    error: Some(err.to_string()),
-                    probs: Vec::new(),
-                    kept: ids.len(),
-                },
-            ),
-        })
-    }
-
     pub async fn recall(
         &self,
         context: &AccessContext<'_>,
@@ -357,7 +261,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 .collect(),
             vector: turn_vectors.unwrap_or_default(),
         });
-        let (result, seeded) = {
+        let mut result = {
             let mut search = ArmedSearch::new(&proj.snap, vectors)
                 .primed(proj.key.clone(), proj.bm25.clone())
                 .with_lexical(&proj.key, &prompt, width, lexical);
@@ -373,12 +277,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             };
             let seeded = seed_stage(&mut deps, &rreq).map_err(|e| Fault::internal(e.message))?;
             laps.lap("seed");
-            let r = assembly_sourced(&deps, &rreq, &seeded, None, turn_seeds.as_ref())
-                .map_err(|e| Fault::internal(e.message))?;
-            (r, seeded)
+            assembly_sourced(&deps, &rreq, &seeded, None, turn_seeds.as_ref())
+                .map_err(|e| Fault::internal(e.message))?
         };
         laps.lap("assembly");
-        let mut result = result;
         let abstained = matches!(req.surface, Some(Surface::Hook | Surface::Aclp))
             .then(|| eff.num("recall_prompt_min_similarity"))
             .and_then(|floor| {
@@ -389,33 +291,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             result.context.clear();
             result.included_memories.clear();
             result.truncated = false;
-        }
-        let rerank = if abstained.is_some() {
-            None
-        } else {
-            self.rerank_pass(req, context, &prompt, &eff, &result, &proj.snap)
-                .await
-        };
-        let result = match &rerank {
-            Some((Some(keep), _)) => {
-                let mut search = ArmedSearch::new(&proj.snap, HashMap::new());
-                let deps = RecallDeps {
-                    source: &proj.snap,
-                    search: &mut search,
-                    mmr_lambda: settings.mmr_lambda,
-                    now_ms,
-                    graph: Some(proj.graph()),
-                    graph_options: Some(graph_options_of(&settings, req.overrides.max_nodes)),
-                    profile: None,
-                    aliases: Some(&proj.aliases),
-                };
-                assembly_sourced(&deps, &rreq, &seeded, Some(keep), turn_seeds.as_ref())
-                    .map_err(|e| Fault::internal(e.message))?
-            }
-            _ => result,
-        };
-        if rerank.is_some() {
-            laps.lap("rerank");
         }
         let accessed = iso_instant((self.clock.wall_ms)()).unwrap_or_default();
         let accessed_ids: Vec<_> = result
@@ -477,7 +352,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             truncated: result.truncated,
             latency_ms: latency,
             never_store: policy.never_store,
-            rerank: rerank.map(|(_, r)| r),
         });
         self.recorder.record(Served {
             ids: accessed_ids,

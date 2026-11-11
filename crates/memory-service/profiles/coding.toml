@@ -3,7 +3,6 @@ id = "coding"
 [instructions]
 extract = "Store the actionable pattern (symptom, cause, fix), not the transcript. Always capture the reason behind a decision. Link to code by path or module slug. Note whether the evidence was a test, a user correction or a session."
 judge = "Keep decisions with their reason, and fixes with their cause."
-rerank = "A convention, constraint or earlier fix for the code under discussion is relevant."
 
 [[entity_types]]
 prefix = "module"

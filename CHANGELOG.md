@@ -12,6 +12,10 @@ The OSS repository is currently private.
 
 - `memory-ui` listens on port 8790 by default. 8788 is the daemon's ACLP
   endpoint (`listen_port` + 1), so the old default could not run next to it.
+- The optional LLM rerank of recalled memories is removed: recall never calls a
+  model. `MEMORY_RECALL_RERANK*` variables are ignored, a profile's
+  `instructions.rerank` is accepted and unused, and journal entries that carry
+  a `rerank` record still read.
 - `graph_enabled` is removed: the graph is always on. Configs and stored
   settings that still carry it load, and the key is dropped on the next write.
 - Settings and harness config are TOML. The runtime settings live in

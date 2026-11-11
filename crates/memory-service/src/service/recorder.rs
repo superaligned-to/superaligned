@@ -121,7 +121,6 @@ mod tests {
             packed_tokens: 1.0,
             truncated: false,
             latency_ms: 1.0,
-            rerank: None,
         }
     }
 

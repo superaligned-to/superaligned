@@ -92,18 +92,6 @@ export const RecallJournalEntry = Schema.Struct({
   packedTokens: Schema.Finite,
   truncated: Schema.Boolean,
   latencyMs: Schema.Finite,
-  rerank: Schema.optionalWith(
-    Schema.Struct({
-      provider: Schema.String,
-      model: Schema.optionalWith(Schema.String, { exact: true }),
-      latencyMs: Schema.Finite,
-      outcome: Schema.String,
-      error: Schema.optionalWith(Schema.String, { exact: true }),
-      probs: Schema.mutable(Schema.Array(Schema.Struct({ id: Schema.String, p: Schema.NullOr(Schema.Finite) }))),
-      kept: Count,
-    }),
-    { exact: true },
-  ),
 });
 
 export type RecallJournalEntry = typeof RecallJournalEntry.Type;

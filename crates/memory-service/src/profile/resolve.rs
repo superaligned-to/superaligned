@@ -101,7 +101,6 @@ fn merge(profiles: &[Profile], reserved: &Reserved<'_>) -> Result<Vocabulary, Pr
     let mut vocab = Vocabulary::default();
     let mut extract: Vec<&str> = Vec::new();
     let mut judge: Vec<&str> = Vec::new();
-    let mut rerank: Vec<&str> = Vec::new();
 
     for p in profiles {
         let at = format!("profile '{}'", p.id);
@@ -125,7 +124,6 @@ fn merge(profiles: &[Profile], reserved: &Reserved<'_>) -> Result<Vocabulary, Pr
 
         extract.extend(p.instructions.extract.as_deref());
         judge.extend(p.instructions.judge.as_deref());
-        rerank.extend(p.instructions.rerank.as_deref());
     }
 
     check_endpoints(profiles, &vocab, reserved)?;
@@ -133,7 +131,6 @@ fn merge(profiles: &[Profile], reserved: &Reserved<'_>) -> Result<Vocabulary, Pr
     vocab.instructions = Instructions {
         extract: joined(&extract),
         judge: joined(&judge),
-        rerank: joined(&rerank),
     };
 
     Ok(vocab)
@@ -226,7 +223,6 @@ weight = 0.6
 id = "product"
 [instructions]
 extract = "product extract"
-rerank = "product rerank"
 [[entity_types]]
 prefix = "goal"
 desc = "A goal"
@@ -286,7 +282,6 @@ weight = 0.5
         assert_eq!(v.edge_types[0].name, "depends_on");
         assert_eq!(v.instructions.extract.as_deref(), Some("coding extract"));
         assert_eq!(v.instructions.judge.as_deref(), Some("coding judge"));
-        assert_eq!(v.instructions.rerank, None);
     }
 
     #[test]
@@ -300,7 +295,6 @@ weight = 0.5
             Some("coding extract\nproduct extract")
         );
         assert_eq!(v.instructions.judge.as_deref(), Some("coding judge"));
-        assert_eq!(v.instructions.rerank.as_deref(), Some("product rerank"));
 
         let r = run(&["product", "coding"]).unwrap_or_else(|e| panic!("{e}"));
 

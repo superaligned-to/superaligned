@@ -144,7 +144,6 @@ mod tests {
             instructions: Instructions {
                 extract: Some("Keep the reason.".to_owned()),
                 judge: None,
-                rerank: None,
             },
             entity_types: vec![EntityType {
                 prefix: "module".to_owned(),

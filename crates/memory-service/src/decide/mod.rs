@@ -1,7 +1,6 @@
 pub mod chat;
 pub mod jev;
 pub mod openai;
-pub mod rerank;
 pub mod select;
 
 use std::collections::HashSet;
