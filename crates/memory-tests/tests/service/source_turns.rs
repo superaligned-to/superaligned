@@ -1,3 +1,5 @@
+use memory_core::js_json::JsonValue;
+use memory_store::port::StorageLike;
 use memory_service::buffer::Role;
 use memory_service::service::Clock;
 use memory_service::service::{ObserveRequest, RecallIn};
@@ -22,6 +24,7 @@ async fn say(bench: &Bench, session: &str, text: &str, at: &str) {
         flush: false,
         agent: None,
         observed_at: Some(at.to_owned()),
+        workspace: None,
     };
     bench
         .svc
@@ -82,4 +85,159 @@ async fn every_observed_turn_is_kept_and_recalled_with_its_neighbours_on_request
     let on = recall(&again, "zeppelin hangar", Some(true)).await;
     assert!(on.contains("- Raj: yes the zeppelin hangar opens at nine"));
     assert!(on.contains("- Raj: the zeppelin hangar moved to ten"));
+}
+
+async fn turn_id_of(bench: &Bench, needle: &str) -> String {
+    memory_service::sources::read(&bench.data_dir, NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .find(|t| t.text.contains(needle))
+        .unwrap_or_else(|| panic!("no source turn contains {needle:?}"))
+        .id
+}
+
+async fn cite(bench: &Bench, content: &str, turns: &[&str]) -> String {
+    let id = bench
+        .svc
+        .write(
+            &bench.access_context(),
+            &memory_service::service::WriteRequest::new(content, "fact"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message()))
+        .id;
+    let mut patch = memory_store::port::MemoryPatch::new();
+    patch.set(
+        "sourceTurnIds",
+        JsonValue::Array(
+            turns
+                .iter()
+                .map(|t| JsonValue::String((*t).to_owned()))
+                .collect(),
+        ),
+    );
+    bench
+        .storage
+        .update_memory(&id, &patch, &[])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    id
+}
+
+async fn forget(bench: &Bench, id: &str) {
+    bench
+        .svc
+        .forget(&bench.access_context(), &JsonValue::String(id.to_owned()))
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message()));
+}
+
+async fn say_all(bench: &Bench) {
+    let at = "2026-03-02T10:00:00.000Z";
+    say(bench, "s1", "Dana: did the deploy go out?", at).await;
+    say(
+        bench,
+        "s1",
+        "Raj: yes the zeppelin hangar opens at nine",
+        at,
+    )
+    .await;
+    say(bench, "s1", "Dana: lunch at the quokka cafe?", at).await;
+}
+
+#[tokio::test]
+async fn forgetting_the_only_memory_that_cites_a_turn_removes_the_turn() {
+    let dir = temp_dir("memory-source-forget-");
+    let bench = open(dir.path()).await;
+    say_all(&bench).await;
+    let hangar = turn_id_of(&bench, "zeppelin hangar").await;
+    let id = cite(&bench, "The zeppelin hangar opens at nine", &[&hangar]).await;
+    assert!(
+        recall(&bench, "zeppelin hangar", None)
+            .await
+            .contains("zeppelin hangar opens at nine")
+    );
+
+    forget(&bench, &id).await;
+    let after = recall(&bench, "zeppelin hangar", None).await;
+    assert!(!after.contains("zeppelin hangar"), "{after:?}");
+    let kept = recall(&bench, "quokka cafe", None).await;
+    assert!(kept.contains("quokka cafe"), "{kept:?}");
+
+    drop(bench);
+    let again = open(dir.path()).await;
+    let after = recall(&again, "zeppelin hangar", None).await;
+    assert!(!after.contains("zeppelin hangar"), "{after:?}");
+    let on_disk = memory_service::sources::read(dir.path(), NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(on_disk.iter().all(|t| !t.text.contains("zeppelin")));
+}
+
+#[tokio::test]
+async fn a_turn_cited_by_two_memories_stays_until_both_are_forgotten() {
+    let dir = temp_dir("memory-source-shared-");
+    let bench = open(dir.path()).await;
+    say_all(&bench).await;
+    let hangar = turn_id_of(&bench, "zeppelin hangar").await;
+    let a = cite(&bench, "The zeppelin hangar opens at nine", &[&hangar]).await;
+    let b = cite(&bench, "Raj confirmed the hangar schedule", &[&hangar]).await;
+
+    forget(&bench, &a).await;
+    assert!(
+        recall(&bench, "zeppelin hangar", None)
+            .await
+            .contains("zeppelin hangar opens at nine")
+    );
+    forget(&bench, &b).await;
+    let after = recall(&bench, "zeppelin hangar", None).await;
+    assert!(!after.contains("zeppelin hangar"), "{after:?}");
+}
+
+#[tokio::test]
+async fn purging_a_removed_memory_removes_the_turn_only_it_cited() {
+    let dir = temp_dir("memory-source-purge-");
+    let bench = open(dir.path()).await;
+    say_all(&bench).await;
+    let hangar = turn_id_of(&bench, "zeppelin hangar").await;
+    let id = cite(&bench, "The zeppelin hangar opens at nine", &[&hangar]).await;
+    let mut patch = memory_store::port::MemoryPatch::new();
+    patch.set("status", "forgotten");
+    patch.set("forgottenAt", "2025-01-01T00:00:00.000Z");
+    patch.set("confirmedAt", "2025-01-02T00:00:00.000Z");
+    bench
+        .storage
+        .update_memory(&id, &patch, &[])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        recall(&bench, "zeppelin hangar", None)
+            .await
+            .contains("zeppelin hangar")
+    );
+
+    let admin = memory_core::access::AccessContext {
+        capabilities: memory_core::access::Capabilities { admin: true },
+        ..bench.access_context()
+    };
+    let report = bench
+        .svc
+        .purge(
+            &admin,
+            &memory_service::service::PurgeRequest {
+                window_days: Some(30.0),
+                apply: true,
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message()));
+    assert_eq!(report.purged.len(), 1);
+    let after = recall(&bench, "zeppelin hangar", None).await;
+    assert!(!after.contains("zeppelin hangar"), "{after:?}");
+    assert!(
+        recall(&bench, "quokka cafe", None)
+            .await
+            .contains("quokka cafe")
+    );
 }

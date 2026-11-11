@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use memory_core::namespaces::{namespace_set, namespace_set_key};
 use memory_core::search::bm25::Bm25Index;
-use memory_core::source_turn::{SourceTurn, SourceTurns};
+use memory_core::source_turn::{SourceTurn, SourceTurns, linked_turn_ids};
+use memory_core::temporal::is_current;
 use memory_store::port::StoreError;
 
 use memory_store::port::StorageLike;
@@ -83,6 +84,15 @@ impl SourceStore {
         l.turns.push(turn.clone());
         l.rev += 1;
         turn
+    }
+
+    pub fn remove(&self, namespace: &str, ids: &HashSet<String>) {
+        let mut inner = self.lock();
+        if let Some(l) = inner.loaded.get_mut(namespace) {
+            l.turns.retain(|t| !ids.contains(&t.id));
+            l.ids.retain(|id| !ids.contains(id));
+            l.rev += 1;
+        }
     }
 
     pub fn index(&self, set: &[String]) -> Option<Arc<TurnIndex>> {
@@ -169,6 +179,41 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
+    pub(crate) async fn drop_orphan_turns(&self, namespace: &str, candidates: &HashSet<String>) {
+        if candidates.is_empty() {
+            return;
+        }
+        let corpus = match self.storage.read_all_memories(Some(namespace)).await {
+            Ok(corpus) => corpus,
+            Err(e) => {
+                eprintln!("memory: source turns not pruned namespace={namespace} reason={e}");
+                return;
+            }
+        };
+        let now_ms = (self.clock.wall_ms)();
+        let live: HashSet<String> = corpus
+            .iter()
+            .filter(|f| is_current(&f.frontmatter, now_ms))
+            .flat_map(|f| linked_turn_ids(&f.frontmatter))
+            .collect();
+        let orphans: HashSet<String> = candidates.difference(&live).cloned().collect();
+        if orphans.is_empty() {
+            return;
+        }
+        let removed = sources::remove(
+            &self.data_dir,
+            self.embeddings.as_deref(),
+            namespace,
+            &orphans,
+        )
+        .await;
+        if let Err(e) = removed {
+            eprintln!("memory: source turns not removed namespace={namespace} reason={e}");
+            return;
+        }
+        self.sources.remove(namespace, &orphans);
+    }
+
     pub(crate) async fn turn_index(&self, set: &[String]) -> Option<Arc<TurnIndex>> {
         for ns in set {
             if let Err(e) = self.sources.load(&self.data_dir, ns).await {

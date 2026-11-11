@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use memory_core::access::AccessContext;
 use memory_core::js_json::JsonValue;
@@ -6,6 +6,7 @@ use memory_core::pagination::PageRequest;
 use memory_core::search::collapse::{
     COLLAPSE_LEXICAL, CollapseOptions, CollapsibleRow, collapse_near_duplicates,
 };
+use memory_core::source_turn::linked_turn_ids;
 use memory_core::temporal::is_current;
 
 use memory_core::types::MemoryFile;
@@ -193,6 +194,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .get("namespace")
             .and_then(JsonValue::as_str)
             .unwrap_or_default();
+        let turns: HashSet<String> = linked_turn_ids(&file.frontmatter).into_iter().collect();
+        self.drop_orphan_turns(ns, &turns).await;
         self.reindex(ns).await;
         Ok(())
     }

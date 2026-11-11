@@ -6,6 +6,7 @@ use memory_core::search::bm25::tokenize;
 use memory_core::source_turn::{SourceTurn, TURN_PREFIX};
 use memory_store::ledger::{append_line, read_jsonl};
 use memory_store::port::StoreError;
+use memory_store::registry::{with_state_lock_result, write_state_file};
 
 use crate::costs::with_cost_stage;
 use crate::embeddings::{EmbedOpts, Embeddings};
@@ -58,6 +59,41 @@ pub async fn append(
         return Ok(());
     }
     append_line(&path_for(data_dir, namespace), &body).await
+}
+
+pub async fn remove(
+    data_dir: &Path,
+    embeddings: Option<&dyn Embeddings>,
+    namespace: &str,
+    ids: &HashSet<String>,
+) -> Result<usize, StoreError> {
+    let path = path_for(data_dir, namespace);
+    let removed = with_state_lock_result(&path, || async {
+        let turns: Vec<SourceTurn> = read_jsonl(&path).await?;
+        let kept: Vec<&SourceTurn> = turns.iter().filter(|t| !ids.contains(&t.id)).collect();
+        let removed = turns.len() - kept.len();
+        if removed > 0 {
+            let mut body = String::new();
+            for t in kept {
+                if let Ok(line) = serde_json::to_string(t) {
+                    body.push_str(&line);
+                    body.push('\n');
+                }
+            }
+            write_state_file(&path, &body).await?;
+        }
+        Ok(removed)
+    })
+    .await?;
+    if let Some(emb) = embeddings
+        && let Ok(space) = emb.space()
+    {
+        let vectors = vector_store_for(data_dir, &vector_namespace(namespace), &space);
+        for id in ids {
+            vectors.forget(id).await;
+        }
+    }
+    Ok(removed)
 }
 
 pub async fn embed(
@@ -167,6 +203,36 @@ mod tests {
             clean(&long, &rules).map(|t| t.chars().count()),
             Some(MAX_TURN_CHARS)
         );
+    }
+
+    #[tokio::test]
+    async fn removed_turns_leave_the_file_and_the_rest_stay_in_order() {
+        let dir = crate::test_support::temp_dir("memory-sources-rm-");
+        let mk = |n: u32| SourceTurn {
+            id: turn_id(&format!("o{n}")),
+            namespace: "ns".to_owned(),
+            session_key: "s".to_owned(),
+            pos: n,
+            role: "user".to_owned(),
+            at: "2023-05-08T00:00:00.000Z".to_owned(),
+            text: format!("t{n}"),
+        };
+        append(dir.path(), "ns", &[mk(0), mk(1), mk(2)])
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let gone: HashSet<String> = [mk(1).id].into_iter().collect();
+        let n = remove(dir.path(), None, "ns", &gone)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(n, 1);
+        let got = read(dir.path(), "ns")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(got, [mk(0), mk(2)]);
+        let none = remove(dir.path(), None, "ns", &gone)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(none, 0);
     }
 
     #[tokio::test]

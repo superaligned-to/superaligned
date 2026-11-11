@@ -1,11 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::js_json::JsonValue;
 use crate::recall::{Ranked, day, day_label, merge_hits};
 use crate::recall_budget::SectionChunk;
 use crate::recall_sections::estimate_tokens;
 use crate::search::port::SearchHit;
-use crate::source_turn::{SourceTurn, SourceTurns};
+use crate::source_turn::{SourceTurn, SourceTurns, linked_turn_ids};
 
 pub const SOURCE_RADIUS: u32 = 1;
 pub const SOURCE_SHARE: f64 = 0.5;
@@ -14,16 +13,6 @@ pub struct TurnSeeds<'a> {
     pub turns: &'a SourceTurns,
     pub lexical: Vec<SearchHit>,
     pub vector: Vec<SearchHit>,
-}
-
-fn linked(r: &Ranked) -> Vec<String> {
-    match r.file.frontmatter.get("sourceTurnIds") {
-        Some(JsonValue::Array(items)) => items
-            .iter()
-            .filter_map(|i| i.as_str().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
-    }
 }
 
 fn line(t: &SourceTurn) -> String {
@@ -50,7 +39,7 @@ pub(super) fn source_chunks(
         }
     };
     for r in selected {
-        for id in linked(r) {
+        for id in linked_turn_ids(&r.file.frontmatter) {
             offer(&id, r.score);
         }
     }
@@ -118,7 +107,7 @@ mod tests {
     use super::super::fixtures::*;
     use super::super::*;
     use crate::search::local::LocalSearchBackend;
-    use crate::source_turn::{SourceTurn, SourceTurns};
+    use crate::source_turn::{SourceTurn, SourceTurns, linked_turn_ids};
 
     fn turn(id: &str, session: &str, pos: u32, day: &str, text: &str) -> SourceTurn {
         SourceTurn {

@@ -157,7 +157,7 @@ const DECISION_PROVIDERS: [&str; 4] = ["none", "jev", "openai", "chat"];
 const LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 const BACKUP_DRIVERS: [&str; 3] = ["none", "filesystem", "s3"];
 
-pub(crate) const FIELDS: [Field; 80] = [
+pub(crate) const FIELDS: [Field; 81] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },

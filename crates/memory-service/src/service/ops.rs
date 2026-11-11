@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use memory_core::access::AccessContext;
 use memory_core::js_json::JsonValue;
+use memory_core::source_turn::linked_turn_ids;
 use memory_core::temporal::is_administratively_removed;
 use memory_store::port::{MemoryPatch, StorageLike};
 
@@ -156,6 +157,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let namespace = access.write_namespace.to_owned();
         let window_days = clamp(req.window_days, MIN_PURGE_WINDOW_DAYS, 36500.0, 365.0);
         let now = || self.now();
+        let linked: HashMap<String, Vec<String>> = if req.apply {
+            self.storage
+                .read_all_memories(Some(&namespace))
+                .await?
+                .iter()
+                .filter_map(|f| {
+                    Some((
+                        f.frontmatter.id()?.to_owned(),
+                        linked_turn_ids(&f.frontmatter),
+                    ))
+                })
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let report = run_purge(
             &PurgeDeps {
                 storage: &*self.storage,
@@ -171,6 +187,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         )
         .await?;
         if req.apply && !report.purged.is_empty() {
+            let turns: HashSet<String> = report
+                .purged
+                .iter()
+                .filter_map(|c| linked.get(&c.id))
+                .flatten()
+                .cloned()
+                .collect();
+            self.drop_orphan_turns(&namespace, &turns).await;
             self.reindex(&namespace).await;
         }
         if !report.failed.is_empty() {
