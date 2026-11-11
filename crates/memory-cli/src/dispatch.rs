@@ -8,8 +8,8 @@ use memory_service::env_compat::{Env, env_value};
 
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
-    alias, container, doctor, embeddings, export, ingest_log, ingest_queue, init, install, login,
-    memories, migrate_store, postgres, purge, replay, serve, service, sources, stats,
+    alias, container, doctor, embeddings, export, ingest, ingest_log, ingest_queue, init, install,
+    login, memories, migrate_store, postgres, purge, replay, serve, service, sources, stats,
 };
 use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
@@ -50,6 +50,8 @@ pub fn usage() -> Vec<String> {
             "                            rebuild source turns from the ingest log and link memories to them",
             "  replay-transcripts [--apply]",
             "                            replay Claude Code and Codex transcripts into memory; dry-run unless --apply",
+            "  ingest [--file <path>] [--stream]",
+            "                            send JSON or NDJSON items to the ingest queue of the running daemon",
             "  ingest-log              print ingest log entries, newest first, as JSONL",
             "  ingest-queue [list|stats|retry|purge]",
             "                            show the work queue that feeds extraction, retry the failed items or purge done ones",
@@ -79,7 +81,7 @@ const STORE_BOUND: [&str; 8] = [
     "embeddings",
     "sources",
 ];
-const COMMANDS: [&str; 25] = [
+const COMMANDS: [&str; 26] = [
     "init",
     "container",
     "memories",
@@ -92,6 +94,7 @@ const COMMANDS: [&str; 25] = [
     "status",
     "service",
     "purge",
+    "ingest",
     "ingest-log",
     "ingest-queue",
     "export",
@@ -312,6 +315,7 @@ async fn run_bound(
         }
         "service" => service::run_service(cfg, rest, config_path, sys).await,
         "purge" => purge::run_purge(cfg, rest, backend).await,
+        "ingest" => ingest::run_ingest(cfg, rest).await,
         "ingest-log" => ingest_log::run_ingest_log(cfg, rest).await,
         "ingest-queue" => ingest_queue::run_ingest_queue(cfg, rest).await,
         "export" => export::run_export(cfg, rest, backend).await,
