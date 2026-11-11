@@ -1,16 +1,50 @@
-# memory
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
+    <img alt="memory: memory for coding agents" src="assets/banner-light.png" width="100%">
+  </picture>
+</p>
 
-**Memory for coding agents. Local, fast, and no model in the recall path.**
+<p align="center">
+  <b>Your agent forgets everything when the session ends. memory fixes that, and keeps a model out of the way.</b>
+</p>
 
-memory runs next to your agents, learns from every session, and hands the next one the context that matters before it answers. One Rust binary, one local Postgres, no hosted service.
+<p align="center">
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#see-it-work">Examples</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#agents">Agents</a>
+  <br>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <img alt="Rust" src="https://img.shields.io/badge/rust-pinned-orange.svg">
+</p>
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Rust](https://img.shields.io/badge/rust-pinned-orange.svg)
+<p align="center">
+  <img alt="The memory dashboard: a 3D galaxy of memories lighting up as recalls run" src="assets/demo.gif" width="100%">
+</p>
 
-- **Recall is plain retrieval.** Search, a graph walk and a token-budgeted pack. No generative model runs at query time, so a recall takes about 230 ms at the median on our benchmark store and costs no model tokens.
-- **Accurate on a small budget.** 81.2 on LoCoMo with 4,000 tokens of context: level with Hindsight and Cognee, which send 6 to 8 times as much, and ahead of Mem0 and supermemory. [Full table](#benchmarks).
+<p align="center">
+  <sub>Every dot is a memory, every line a shared entity. Each pink burst is a recall lighting up what it pulled in. 6,255 nodes and 17,904 links from one conversation of the public LoCoMo dataset.</sub>
+</p>
+
+## The problem
+
+On Monday you tell your agent the project uses PostgreSQL. On Tuesday it asks again.
+
+The usual fix is to bolt a second model onto the first. One decides what to fetch, one reranks, and some memory systems run a whole agent loop just to answer "what did we decide?". Every recall then costs tokens and seconds, and the answer can change from one run to the next.
+
+memory does the thinking once, when a session ends, and turns recall into a lookup. A coding agent calls it before every prompt, so it has to be fast, cheap and boring. It is all three.
+
+## Why memory
+
+- **No model at recall time.** Search, a graph walk and a token-budgeted pack. A recall takes about 230 ms at the median, wall-clock on a laptop and including one embedding call, and spends no generative-model tokens.
+- **Accurate on a small budget.** 81.2 on LoCoMo with 4,000 tokens of context. That is level with Hindsight and Cognee, which send 6 to 8 times as much, and ahead of Mem0 and supermemory. [See the table](#benchmarks).
+- **The words, not just a summary.** Each memory keeps the source turns it came from, and recall returns them next to it. The agent reads what was actually said.
+- **Dates that mean something.** A memory carries the day it happened, not the day it was mentioned, and recall groups by that day.
+- **It knows when it knows nothing.** Ask about something that was never discussed and recall returns an empty context, not ten loosely related lines.
 - **Yours.** It listens on loopback, stores in Postgres under `~/.memory` (or SQLite, or your own Postgres), and calls only the model and embedding providers you configure. MIT licensed.
-- **Works with your agents.** One command wires Claude Code, Codex, OpenCode, Cursor, Gemini CLI and seven more. Any MCP client can connect too.
+- **Twelve agent hosts, one command.** Claude Code, Codex, OpenCode, Cursor, Gemini CLI and seven more. Any MCP client works too.
 
 ## Quickstart
 
@@ -31,6 +65,56 @@ memory serve
 `init` writes `~/.memory/memory.toml` and chooses storage, inference and agent connections. `doctor` checks the service, the models and every installed hook, and tells you what to fix. The service answers at <http://127.0.0.1:8787>. Local access needs no login, so keep it on loopback.
 
 > **Are you an AI agent?** Run `memory install <your host>`, then `memory doctor`. The MCP tool schemas are in `crates/memory-server/src/mcp/tools.json`.
+
+## See it work
+
+Three real calls, copied from one run on a local store. The data is a public conversation between two friends (LoCoMo `conv-26`) spread over several months. Each call is a plain `POST /v1/recalls` with the default 4,000-token budget, and no model runs inside any of them.
+
+### A fact that lives in four different sessions
+
+```bash
+curl -fsS "http://127.0.0.1:8787/v1/recalls?namespace=conv-26" \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"What activities does Melanie partake in?"}'
+```
+
+Pottery, camping, painting and swimming each came up in a different conversation. One call returned 46 memories in about 0.8 s, with the sources that back them:
+
+```
+- Melanie: ... Last Fri I finally took my kids to a pottery workshop. We all made our own pots, it was fun and therapeutic!
+- Melanie: ... We even went on another camping trip in the forest.
+- Melanie shared a photo of a horse painting she made recently.
+```
+
+Three of the four activities arrive in one call. Swimming does not, and we would rather show you that than pick a nicer example.
+
+### A date the speaker never said out loud
+
+```bash
+-d '{"prompt":"When did Caroline go to the LGBTQ support group?"}'
+```
+
+```
+### Sunday 7 May 2023
+- (said Monday 8 May 2023) Caroline attended an LGBTQ support group and found it powerful
+```
+
+The turn was said on Monday and is about Sunday. Both dates are in the line, so the agent answers "7 May 2023" instead of guessing from the wrong one. About 0.3 s.
+
+### Nothing relevant
+
+Hooks ask for the abstain floor, so a prompt the memory has never seen gets nothing back.
+
+```bash
+-d '{"prompt":"What is the capital of Mongolia?","surface":"hook"}'
+```
+
+```json
+"context": "",
+"abstained": { "similarity": 0.1338, "floor": 0.6 }
+```
+
+The best match scored 0.13 against a floor of 0.6. The agent gets no memory instead of ten irrelevant ones. About 0.2 s.
 
 ## Benchmarks
 
