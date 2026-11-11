@@ -74,9 +74,13 @@ pub(super) fn recall_in(body: &JsonValue) -> RecallIn {
             include_source: body.get("includeSource").and_then(JsonValue::as_bool),
         },
         as_of: bstr(body, "asOf"),
-        surface: Some(Surface::Hook),
+        surface: surface_of(body),
         with_memories: bflag(body, "withMemories"),
     }
+}
+
+fn surface_of(body: &JsonValue) -> Option<Surface> {
+    (bstr(body, "surface").as_deref() == Some("hook")).then_some(Surface::Hook)
 }
 
 fn qbool(url: &ParsedUrl, k: &str) -> Option<JsonValue> {
@@ -335,4 +339,30 @@ pub fn written_json(w: &Written) -> JsonValue {
         ),
         ("duplicate", JsonValue::Bool(w.duplicate)),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body(json: &str) -> JsonValue {
+        JsonValue::from_json_str(json).expect("test body parses")
+    }
+
+    #[test]
+    fn a_plain_recall_request_is_not_a_prompt_time_surface() {
+        assert_eq!(recall_in(&body(r#"{"prompt":"a question"}"#)).surface, None);
+    }
+
+    #[test]
+    fn a_recall_request_opts_into_the_hook_surface_by_name() {
+        let r = recall_in(&body(r#"{"prompt":"a question","surface":"hook"}"#));
+        assert_eq!(r.surface, Some(Surface::Hook));
+    }
+
+    #[test]
+    fn an_unknown_surface_name_is_ignored() {
+        let r = recall_in(&body(r#"{"prompt":"a question","surface":"aclp"}"#));
+        assert_eq!(r.surface, None);
+    }
 }

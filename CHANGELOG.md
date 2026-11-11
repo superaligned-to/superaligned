@@ -118,6 +118,13 @@ The OSS repository is currently private.
 
 ### Fixed
 
+- `POST /v1/recalls` no longer applies the prompt-time abstain floor
+  (`recall_prompt_min_similarity`). The route built every request as the hook
+  surface, so an API client or benchmark that asked a question the store holds
+  nothing close to got an empty context (276 of 1,986 LoCoMo questions at the
+  default 0.6). The route now has no prompt-time surface; a hook client that
+  wants the floor sends `"surface": "hook"`. The ACLP endpoint and the MCP
+  `recall_run` tool are unchanged: ACLP keeps the floor, MCP never had it.
 - Buffered turns stranded by a restart or a failing model. The idle flush only
   covered sessions seen since startup, so a pending batch (`state/pending/*`)
   waited until that exact session observed again, and a failing extraction was
