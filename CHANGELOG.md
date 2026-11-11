@@ -10,6 +10,15 @@ The OSS repository is currently private.
 
 ### Changed
 
+- Observing a turn is idempotent. A turn's id derives from its namespace,
+  session, role, `observedAt` and text, so re-sending a session (a restarted
+  run, a retried hook) adds no second observation, source turn, embedding or
+  extraction. Identical text at a different `observedAt`, or in another
+  session, is kept. A turn without `observedAt` is stamped with its arrival
+  time and never matches an earlier one. `turnId` on `POST /v1/turns` and
+  `turn_observe` is an optional idempotency key per session: it replaces the
+  derived identity, and a repeated `turnId` is a no-op. A repeat with
+  `flush` set still flushes. Duplicates stored before this change stay.
 - `memory-ui` listens on port 8790 by default. 8788 is the daemon's ACLP
   endpoint (`listen_port` + 1), so the old default could not run next to it.
 - The optional LLM rerank of recalled memories is removed: recall never calls a

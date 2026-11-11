@@ -211,6 +211,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             flush: req.flush == Some(true),
             agent: self.agent.cloned(),
             observed_at: req.observed_at.clone(),
+            turn_id: req.turn_id.clone(),
         };
         let extracted = svc.observe(principal, &r).await.map_err(fault_err)?;
         Ok(obj(vec![("extracted", n(extracted as f64))]))

@@ -81,6 +81,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             role: Role::User,
             content: String::new(),
             flush: true,
+            turn_id: None,
             ..req.clone()
         };
         self.backoff
@@ -277,6 +278,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 flush: true,
                 agent: None,
                 observed_at: None,
+                turn_id: None,
             };
 
             self.remember_writer(&key, &ctx, &req);

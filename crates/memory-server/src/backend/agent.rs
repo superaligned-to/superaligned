@@ -190,6 +190,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     flush: bflag(body, "flush"),
                     agent: c.agent.cloned(),
                     observed_at: bstr(body, "observedAt"),
+                    turn_id: bstr(body, "turnId"),
                 };
                 let extracted = svc.observe(access, &req).await.map_err(|f| fail_of(&f))?;
                 Ok(Out::Json(obj(vec![("extracted", n(extracted as f64))])))

@@ -437,6 +437,7 @@ async fn run_tool<B: McpBackend>(
                         flush: a.b("flush"),
                         harness_event: harness_event(a)?,
                         observed_at: a.s("observedAt"),
+                        turn_id: a.s("turnId"),
                         workspace: a.s("workspace"),
                     },
                 )

@@ -24,6 +24,7 @@ async fn say(bench: &Bench, session: &str, text: &str, at: &str) {
         flush: false,
         agent: None,
         observed_at: Some(at.to_owned()),
+        turn_id: None,
         workspace: None,
     };
     bench

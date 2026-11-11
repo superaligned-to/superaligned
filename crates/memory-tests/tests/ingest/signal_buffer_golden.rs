@@ -437,6 +437,7 @@ fn idle_turn(content: &str, role: Role, flush: bool) -> memory_service::service:
         flush,
         agent: None,
         observed_at: None,
+        turn_id: None,
     }
 }
 
@@ -565,6 +566,7 @@ fn a_backfilled_turn_keeps_the_instant_it_was_said() {
         let said = "2023-05-08T13:56:00.000Z";
         let turn = memory_service::service::ObserveRequest {
             observed_at: Some(said.to_owned()),
+            turn_id: None,
             ..idle_turn(
                 "I went to the LGBTQ support group yesterday",
                 Role::User,
@@ -702,6 +704,7 @@ fn a_turn_with_an_unparseable_observed_at_is_refused() {
         let (svc, journal) = idle_service(dir.path()).await;
         let turn = memory_service::service::ObserveRequest {
             observed_at: Some("8 May, 2023".to_owned()),
+            turn_id: None,
             ..idle_turn("hello there", Role::User, true)
         };
         let err = svc
@@ -907,5 +910,174 @@ fn a_pending_batch_older_than_the_cap_is_left_alone() {
         assert_eq!((found.registered, found.stale), (0, 1));
         assert_eq!(second.flush_idle(late + MAX_MS).await, 0);
         assert_eq!(opened(&count), 0);
+    });
+}
+
+struct Say<'a> {
+    session: &'a str,
+    text: &'a str,
+    at: Option<&'a str>,
+    id: Option<&'a str>,
+    flush: bool,
+}
+
+fn say<'a>(session: &'a str, text: &'a str) -> Say<'a> {
+    Say {
+        session,
+        text,
+        at: None,
+        id: None,
+        flush: false,
+    }
+}
+
+async fn send(svc: &Svc, s: &Say<'_>) {
+    let turn = memory_service::service::ObserveRequest {
+        session_key: s.session.to_owned(),
+        observed_at: s.at.map(str::to_owned),
+        turn_id: s.id.map(str::to_owned),
+        ..idle_turn(s.text, Role::User, s.flush)
+    };
+    svc.observe(&idle_agent(), &turn)
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message()));
+}
+
+async fn stored(dir: &std::path::Path) -> usize {
+    memory_service::sources::read(dir, "alpha")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .len()
+}
+
+fn observed(journal: &Mutex<Vec<memory_service::ingest_queue::JournalEntry>>) -> usize {
+    journal
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|e| e.stage == "observed")
+        .count()
+}
+
+const D1: &str = "2026-03-01T10:00:00.000Z";
+const D2: &str = "2026-03-02T10:00:00.000Z";
+
+#[test]
+fn a_turn_is_kept_once_per_identity() {
+    let table: Vec<(&str, Vec<Say<'static>>, usize)> = vec![
+        (
+            "same turn twice with the same observedAt",
+            vec![
+                Say {
+                    at: Some(D1),
+                    ..say("s1", "ok sounds good")
+                },
+                Say {
+                    at: Some(D1),
+                    ..say("s1", "ok sounds good")
+                },
+            ],
+            1,
+        ),
+        (
+            "same text at different observedAt",
+            vec![
+                Say {
+                    at: Some(D1),
+                    ..say("s1", "ok sounds good")
+                },
+                Say {
+                    at: Some(D2),
+                    ..say("s1", "ok sounds good")
+                },
+            ],
+            2,
+        ),
+        (
+            "same text in different sessions",
+            vec![
+                Say {
+                    at: Some(D1),
+                    ..say("s1", "ok sounds good")
+                },
+                Say {
+                    at: Some(D1),
+                    ..say("s2", "ok sounds good")
+                },
+            ],
+            2,
+        ),
+        (
+            "explicit turnId repeated",
+            vec![
+                Say {
+                    id: Some("t-1"),
+                    ..say("s1", "ok sounds good")
+                },
+                Say {
+                    id: Some("t-1"),
+                    ..say("s1", "changed text")
+                },
+            ],
+            1,
+        ),
+        (
+            "different turnIds with the same text",
+            vec![
+                Say {
+                    id: Some("t-1"),
+                    ..say("s1", "ok sounds good")
+                },
+                Say {
+                    id: Some("t-2"),
+                    ..say("s1", "ok sounds good")
+                },
+            ],
+            2,
+        ),
+    ];
+    for (name, turns, want) in table {
+        on_worker(async move {
+            let dir = memory_tests::temp_dir("memory-turn-identity-");
+            let (svc, journal) = idle_service(dir.path()).await;
+            for t in &turns {
+                send(&svc, t).await;
+            }
+            assert_eq!(stored(dir.path()).await, want, "{name}");
+            assert_eq!(observed(&journal), want, "{name}");
+        });
+    }
+}
+
+#[test]
+fn a_session_sent_twice_adds_nothing_the_second_time() {
+    on_worker(async {
+        let dir = memory_tests::temp_dir("memory-turn-resend-");
+        let (svc, journal) = idle_service(dir.path()).await;
+        let texts: Vec<String> = (0..30)
+            .map(|i| format!("turn number {i} of the talk"))
+            .collect();
+        let at: Vec<String> = (0..30)
+            .map(|i| format!("2026-03-01T10:{i:02}:00.000Z"))
+            .collect();
+        let pass = async |svc: &Svc| {
+            for (i, text) in texts.iter().enumerate() {
+                let s = Say {
+                    at: Some(&at[i]),
+                    flush: i == 29,
+                    ..say("s1", text)
+                };
+                send(svc, &s).await;
+            }
+        };
+        pass(&svc).await;
+        assert_eq!(observed(&journal), 30);
+        assert_eq!(stored(dir.path()).await, 30);
+        let ran = extractions(&journal);
+        assert!(ran >= 1);
+        pass(&svc).await;
+        assert_eq!(observed(&journal), 30);
+        assert_eq!(stored(dir.path()).await, 30);
+        assert_eq!(extractions(&journal), ran);
     });
 }

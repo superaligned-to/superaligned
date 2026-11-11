@@ -119,6 +119,7 @@ pub struct ObserveReq {
     pub flush: Option<bool>,
     pub harness_event: Option<String>,
     pub observed_at: Option<String>,
+    pub turn_id: Option<String>,
     pub workspace: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]

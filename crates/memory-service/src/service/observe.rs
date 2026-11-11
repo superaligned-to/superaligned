@@ -52,9 +52,27 @@ pub struct ObserveRequest {
     pub flush: bool,
     pub agent: Option<AgentIdentity>,
     pub observed_at: Option<String>,
+    pub turn_id: Option<String>,
     /// The repository or directory the session works in; memories drawn
     /// from the turn carry it.
     pub workspace: Option<String>,
+}
+
+fn observation_id_of(namespace: &str, req: &ObserveRequest, now: &str) -> String {
+    let id = match &req.turn_id {
+        Some(t) => format!("{namespace}\0{}\0id\0{t}", req.session_key),
+        None => format!(
+            "{namespace}\0{}\0{}\0{}\0{}",
+            req.session_key,
+            req.role.as_str(),
+            req.observed_at.as_deref().unwrap_or(now),
+            req.content
+        ),
+    };
+    let hex = crate::random::sha256_hex(&id);
+    uuid::Uuid::parse_str(&hex[..32])
+        .map(|u| u.to_string())
+        .unwrap_or(hex)
 }
 
 struct Pending {
@@ -163,33 +181,46 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         };
         let key = format!("{namespace}\u{0}{}", req.session_key);
         let explicit = req.flush;
-        let observation_id = uuid::Uuid::new_v4().to_string();
         let at = self.now();
+        let observation_id = observation_id_of(&namespace, req, &at);
+        let has_text = !js_trim(&req.content).is_empty();
+        let dup = has_text && {
+            if let Err(e) = self.sources.load(&self.data_dir, &namespace).await {
+                eprintln!("memory: source turns not loaded namespace={namespace} reason={e}");
+            }
+            self.sources
+                .has(&namespace, &sources::turn_id(&observation_id))
+        };
+        if dup && !explicit {
+            return Ok(0);
+        }
 
-        self.journal(observed_entry(&ObservedInput {
-            at: Some(at.clone()),
-            namespace: namespace.clone(),
-            session_key: req.session_key.clone(),
-            observation_id: observation_id.clone(),
-            role: Some(req.role.as_str().to_owned()),
-            content: Some(req.content.clone()),
-            never_store: policy.never_store.clone(),
-            token_id: Some(context.token_id.to_owned()),
-        }))
-        .await;
-        self.record_turn(
-            SourceTurn {
-                id: sources::turn_id(&observation_id),
+        if !dup {
+            self.journal(observed_entry(&ObservedInput {
+                at: Some(at.clone()),
                 namespace: namespace.clone(),
                 session_key: req.session_key.clone(),
-                pos: 0,
-                role: req.role.as_str().to_owned(),
-                at: req.observed_at.clone().unwrap_or_else(|| self.now()),
-                text: req.content.clone(),
-            },
-            &policy.never_store,
-        )
-        .await;
+                observation_id: observation_id.clone(),
+                role: Some(req.role.as_str().to_owned()),
+                content: Some(req.content.clone()),
+                never_store: policy.never_store.clone(),
+                token_id: Some(context.token_id.to_owned()),
+            }))
+            .await;
+            self.record_turn(
+                SourceTurn {
+                    id: sources::turn_id(&observation_id),
+                    namespace: namespace.clone(),
+                    session_key: req.session_key.clone(),
+                    pos: 0,
+                    role: req.role.as_str().to_owned(),
+                    at: req.observed_at.clone().unwrap_or_else(|| self.now()),
+                    text: req.content.clone(),
+                },
+                &policy.never_store,
+            )
+            .await;
+        }
 
         let stamp = |verdict: &str, content: Option<&str>, buffered: Option<i64>| BufferInput {
             at: Some(at.clone()),
@@ -202,7 +233,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             never_store: policy.never_store.clone(),
         };
 
-        if !js_trim(&req.content).is_empty() {
+        if !dup && has_text {
             let added = self
                 .buffer
                 .lock()
@@ -232,7 +263,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 .await;
                 return Ok(0);
             }
-        } else if !explicit {
+        } else if !has_text && !explicit {
             self.journal(buffer_entry(&stamp("empty", None, None)))
                 .await;
             return Ok(0);
