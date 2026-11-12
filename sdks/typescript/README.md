@@ -55,7 +55,7 @@ console.log(recall.context)
 
 `runPromise` resolves with the value, or rejects with the typed failure described below.
 
-The server refuses a memory whose content it already holds, with `InvalidRequest`. The `idempotencyKey` makes a repeated write safe: the repeat answers `duplicate: true` with no id, so the examples above can run more than once.
+Writing content the server already holds is not an error: it answers with the id of the existing memory and `duplicate: true`. The `idempotencyKey` also makes a retry of a changed request safe, so the examples above can run more than once.
 
 ## Failures
 

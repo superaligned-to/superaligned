@@ -39,6 +39,8 @@ with Client("http://127.0.0.1:8787", namespace="team") as client:
         print(memory.id, memory.content)
 ```
 
+Writing content the server already holds is not an error: the result has the id of the existing memory and `duplicate=True`. The `idempotency_key` also makes a retry of a changed request safe, so this example can run more than once.
+
 `recall.context` is Markdown that fits in a prompt as it is. `with_memories=True` also returns each packed memory's id and text. Set `trace=True` to see which candidates recall considered.
 
 The same call in asyncio code:

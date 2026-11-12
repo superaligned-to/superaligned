@@ -48,6 +48,8 @@ async fn main() -> Result<(), bfm::Error> {
 }
 ```
 
+Writing content the server already holds is not an error: the result has the id of the existing memory and `duplicate: true`. An `idempotency_key` also makes a retry of a changed request safe, so this program can run more than once.
+
 `recall.context` is Markdown packed under a token budget, ready to put in a prompt. The same program is in `examples/recall.rs`.
 
 ## Recall options
