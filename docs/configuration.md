@@ -1,5 +1,36 @@
 # Configuration
 
+## Cheatsheet
+
+```toml
+# ~/.bfm/bfm.toml
+storage_driver = "postgres-embedded"    # or "sqlite", or "postgres" with database_url
+listen_port = 8787                      # ACLP listens on listen_port + 1
+embedding_driver = "openai-compatible"  # or "none" for keyword-only recall
+embedding_model = "text-embedding-3-small"
+llm_provider = "openai"
+model_fast = "gpt-5.5"                  # extraction
+recall_token_budget = 4000
+recall_prompt_min_similarity = 0.6      # hook recall abstains below this
+recall_include_source = true
+buffer_max_turns = 8                    # extract after N turns or
+buffer_max_minutes = 15                 # after N idle minutes
+backup_driver = "none"                  # or "filesystem"
+```
+
+```bash
+bfm init                        # write bfm.toml
+bfm doctor                      # check service, models and hooks
+bfm migrate-store --to sqlite   # move the store
+bfm backup now                  # snapshot
+bfm ingest-queue stats          # work waiting for extraction
+bfm upgrade --dry-run           # from an install called memory
+```
+
+All keys and defaults: [docs/configuration.md](docs/configuration.md).
+
+MIT licensed. See [LICENSE](LICENSE).
+
 Every config file of a local install is TOML: `bfm.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI, API or dashboard), `~/.bfm/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.bfm/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.
 
 `bfm doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to BFM. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest log, which the idle flush sends to extraction.
