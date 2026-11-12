@@ -7,7 +7,7 @@ use super::{Bump, Db};
 use crate::port::StoreError;
 use crate::vectors::{
     Entry, ScoredRow, SpaceHeader, SpaceStatus, VectorOp, VectorRow, decode_f32le, encode_f32le,
-    normalized, overlay, rank, score_unit, touches,
+    normalized, overlay, rank, top_unit, touches,
 };
 
 const VECTORS: Bump = Bump {
@@ -218,7 +218,7 @@ impl SqliteVectors {
         }
         let mut scored = Vec::new();
         for ns in namespaces {
-            score_unit(query, self.loaded(ns, space_id).await?.iter(), &mut scored);
+            scored.extend(top_unit(query, &self.loaded(ns, space_id).await?, limit));
         }
         rank(&mut scored, limit);
         Ok(scored)

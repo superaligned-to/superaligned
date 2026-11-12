@@ -285,17 +285,84 @@ pub(crate) fn overlay(base: &[Entry], ops: &[VectorOp], ns: &str, space_id: &str
     v
 }
 
-/// Exact cosine of `query` over cached unit rows, best first.
-pub(crate) fn score_unit<'a>(
-    query: &[f32],
-    rows: impl Iterator<Item = &'a Entry>,
-    out: &mut Vec<ScoredRow>,
-) {
+const PARALLEL_MIN_ROWS: usize = 16_384;
+const MAX_SCAN_THREADS: usize = 8;
+
+struct Worst(ScoredRow);
+
+impl PartialEq for Worst {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == std::cmp::Ordering::Equal
+    }
+}
+
+impl Eq for Worst {}
+
+impl PartialOrd for Worst {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Worst {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .0
+            .score
+            .partial_cmp(&self.0.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| self.0.memory_id.cmp(&other.0.memory_id))
+    }
+}
+
+fn outranks(score: f64, id: &str, worst: &ScoredRow) -> bool {
+    score > worst.score || (score == worst.score && id < worst.memory_id.as_str())
+}
+
+fn scan(q: &[f32], rows: &[Entry], limit: usize) -> Vec<ScoredRow> {
+    let mut heap: std::collections::BinaryHeap<Worst> =
+        std::collections::BinaryHeap::with_capacity(limit + 1);
+    for e in rows {
+        let score = unit_dot(q, &e.2);
+        let keep = heap.len() < limit || heap.peek().is_some_and(|w| outranks(score, &e.1, &w.0));
+        if keep {
+            if heap.len() == limit {
+                heap.pop();
+            }
+            heap.push(Worst(ScoredRow {
+                memory_id: e.1.clone(),
+                score,
+            }));
+        }
+    }
+    heap.into_iter().map(|w| w.0).collect()
+}
+
+/// The `limit` best rows by exact cosine of `query` over cached unit rows,
+/// best first, ties broken by memory id. Large sets are scanned on several
+/// threads, each keeping only its own best `limit`.
+pub(crate) fn top_unit(query: &[f32], rows: &[Entry], limit: usize) -> Vec<ScoredRow> {
     let q = normalized(query);
-    out.extend(rows.map(|e| ScoredRow {
-        memory_id: e.1.clone(),
-        score: unit_dot(&q, &e.2),
-    }));
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_SCAN_THREADS);
+    let mut best = if rows.len() < PARALLEL_MIN_ROWS || threads < 2 {
+        scan(&q, rows, limit)
+    } else {
+        let size = rows.len().div_ceil(threads);
+        std::thread::scope(|s| {
+            let parts: Vec<_> = rows
+                .chunks(size)
+                .map(|chunk| s.spawn(|| scan(&q, chunk, limit)))
+                .collect();
+            parts
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect::<Vec<_>>()
+        })
+    };
+    rank(&mut best, limit);
+    best
 }
 
 pub(crate) fn rank(scored: &mut Vec<ScoredRow>, limit: usize) {

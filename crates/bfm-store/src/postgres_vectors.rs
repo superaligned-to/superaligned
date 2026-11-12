@@ -14,7 +14,7 @@ use crate::postgres::{Backend, PostgresStore, detached, store_error};
 use crate::schema::ADVISORY_XACT_LOCK;
 use crate::vectors::{
     Entry, ScoredRow, SpaceHeader, SpaceStatus, VectorOp, VectorRow, normalized, overlay, rank,
-    score_unit, touches,
+    top_unit, touches,
 };
 
 pub const VECTOR_SCHEMA_VERSION: i32 = 1;
@@ -393,7 +393,7 @@ impl PgVectors {
         }
         let mut scored = Vec::new();
         for ns in namespaces {
-            score_unit(query, self.loaded(ns, space_id).await?.iter(), &mut scored);
+            scored.extend(top_unit(query, &self.loaded(ns, space_id).await?, limit));
         }
         rank(&mut scored, limit);
         Ok(scored)
