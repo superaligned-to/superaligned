@@ -25,6 +25,9 @@ pub struct Archive<'a> {
     pub key: &'a (dyn Fn(u32) -> String + Sync),
 }
 
+/// One pass: text older than `text_cutoff_ms` is stripped, lines older than
+/// `drop_cutoff_ms` go, and rows past `max_rows` go oldest first. `verdict`
+/// judges one row body and says what it stripped and removed.
 pub struct Plan<'a> {
     pub text_cutoff_ms: f64,
     pub drop_cutoff_ms: f64,

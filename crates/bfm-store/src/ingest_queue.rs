@@ -170,7 +170,13 @@ pub fn backoff_ms(attempts: i64, base_ms: i64) -> i64 {
     base_ms.saturating_mul(1_i64 << shift).min(BACKOFF_CAP_MS)
 }
 
+/// Work items shared by workers. `claim` leases an item to one worker until
+/// its `lease_until_ms`; `release_expired` requeues a lapsed lease and fails the
+/// item once it has used `max_attempts`.
 pub trait IngestQueueStore: Send + Sync {
+    /// Refuses the whole batch with `EnqueueError::Full` when it would pass
+    /// `max_depth` queued and claimed items. An item whose namespace, source
+    /// and external id already exist is reported as `Duplicate`, not inserted.
     fn enqueue(
         &self,
         items: &[NewItem],
@@ -208,6 +214,8 @@ pub trait IngestQueueStore: Send + Sync {
         now_ms: i64,
     ) -> impl Future<Output = Result<u64, StoreError>> + Send;
 
+    /// Requeues each item after `backoff_ms(attempts, base_ms)`, or marks it
+    /// failed once it has used `max_attempts`.
     fn fail(
         &self,
         ids: &[i64],
