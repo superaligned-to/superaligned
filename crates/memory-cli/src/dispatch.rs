@@ -10,6 +10,7 @@ use crate::backend::{Backend, open_backend};
 use crate::commands::{
     alias, container, doctor, embeddings, export, ingest, ingest_log, ingest_queue, init, install,
     login, memories, migrate_store, postgres, purge, replay, serve, service, sources, stats,
+    upgrade,
 };
 use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
@@ -58,6 +59,8 @@ pub fn usage() -> Vec<String> {
             "  export                    stream memories and ledgers as JSONL",
             "  backup now|list|verify <id>|restore <id> [--into <config>] [--dry-run]",
             "                            snapshot the store, list or check snapshots, or restore one",
+            "  upgrade [--dry-run] [--no-backup]",
+            "                            move an earlier memory install to the bfm names: data dir, service, registrations, desktop folders and database",
             "  postgres install|status|upgrade",
             "                            manage the pinned embedded PostgreSQL",
             "  migrate-store --to <sqlite|postgres|postgres-embedded> | --from-tree <dir> [--resume] [--verify-only] [--dry-run] [--no-switch]",
@@ -81,7 +84,7 @@ const STORE_BOUND: [&str; 8] = [
     "embeddings",
     "sources",
 ];
-const COMMANDS: [&str; 26] = [
+const COMMANDS: [&str; 27] = [
     "init",
     "container",
     "memories",
@@ -108,6 +111,7 @@ const COMMANDS: [&str; 26] = [
     "embeddings",
     "sources",
     "replay-transcripts",
+    "upgrade",
 ];
 
 fn usage_only(command: &str, rest: &[String]) -> bool {
@@ -193,6 +197,9 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         return init::run_init(&argv[1..], sys).await;
     }
     let rest: Vec<String> = argv[1..].to_vec();
+    if command == "upgrade" {
+        return upgrade::run_upgrade(&rest, sys).await;
+    }
     if command == "container" {
         return container::run_container(sys).await;
     }

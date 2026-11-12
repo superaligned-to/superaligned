@@ -488,4 +488,79 @@ mod tests {
         assert_eq!(parse_print(out), (Some("running".to_owned()), Some(4711)));
         assert_eq!(parse_print("nothing"), (None, None));
     }
+
+    fn ctx<'a>(
+        h: &str,
+        run: &'a (dyn Fn(&[String]) -> Exec + Sync),
+        ops: &'a crate::commands::upgrade::tests::NoOps,
+    ) -> SvcCtx<'a, crate::commands::upgrade::tests::NoOps> {
+        SvcCtx {
+            home: h.to_owned(),
+            uid: "501".to_owned(),
+            exe: "/opt/bin/bfm".to_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run,
+            ops,
+        }
+    }
+
+    fn cfg() -> Config {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .map_or(0, |a| a.port());
+        let raw = memory_core::toml_json::parse(&format!(
+            "storage_driver = \"sqlite\"\nembedding_api_key = \"sk\"\nlisten_port = {port}\n"
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+        memory_service::config::parse_config(&raw, &memory_core::compat::Env::new(), "/h")
+            .unwrap_or_else(|e| panic!("{}", e.text()))
+    }
+
+    fn exec(status: i32) -> Exec {
+        Exec {
+            status: Some(status),
+            stdout: String::new(),
+            stderr: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn status_restart_and_uninstall_follow_an_agent_still_loaded_under_the_old_label() {
+        let seen = std::sync::Mutex::new(Vec::<String>::new());
+        let loaded = std::sync::Mutex::new(vec![OLD_LABEL.to_owned()]);
+        let run = |a: &[String]| {
+            seen.lock()
+                .unwrap_or_else(|e| panic!("{e}"))
+                .push(a.join(" "));
+            let mut set = loaded.lock().unwrap_or_else(|e| panic!("{e}"));
+            let label = a[1].rsplit('/').next().unwrap_or_default().to_owned();
+            match a[0].as_str() {
+                "print" => exec(i32::from(!set.contains(&label))),
+                "bootout" => {
+                    set.retain(|l| *l != label);
+                    exec(0)
+                }
+                _ => exec(0),
+            }
+        };
+        let h = std::env::temp_dir()
+            .join(format!("bfm-svc-{}", uuid::Uuid::new_v4()))
+            .to_string_lossy()
+            .into_owned();
+        let _ = std::fs::create_dir_all(format!("{h}/Library/LaunchAgents"));
+        let _ = std::fs::write(old_plist_path(&h), "x");
+        let ops = crate::commands::upgrade::tests::NoOps;
+        let c = ctx(&h, &run, &ops);
+        let st = run_service_with(&cfg(), &["status".to_owned()], "/x.toml", &c).await;
+        assert!(st.out[0].contains(OLD_LABEL), "{:?}", st.out);
+        let rs = run_service_with(&cfg(), &["restart".to_owned()], "/x.toml", &c).await;
+        assert!(rs.out[0].contains(OLD_LABEL), "{:?}", rs.out);
+        let kicked = seen.lock().map(|s| s.clone()).unwrap_or_default();
+        assert!(kicked.contains(&format!("kickstart -k gui/501/{OLD_LABEL}")));
+        let un = run_service_with(&cfg(), &["uninstall".to_owned()], "/x.toml", &c).await;
+        assert_eq!(un.exit_code, 0, "{:?}", un.err);
+        assert!(!std::path::Path::new(&old_plist_path(&h)).exists());
+        assert!(loaded.lock().map(|l| l.is_empty()).unwrap_or(false));
+        let _ = std::fs::remove_dir_all(&h);
+    }
 }

@@ -10,7 +10,7 @@ pub type Env = BTreeMap<String, String>;
 pub const NEW_ENV: &str = "BFM_";
 pub const OLD_ENV: &str = "MEMORY_";
 
-pub const ENV_NAMES: [&str; 27] = [
+pub const ENV_NAMES: [&str; 28] = [
     "BFM_ACLP_URL",
     "BFM_AUTH_EXPOSURE_ACKNOWLEDGED",
     "BFM_BENCH_ITEMS",
@@ -34,6 +34,7 @@ pub const ENV_NAMES: [&str; 27] = [
     "BFM_STORAGE_DRIVER",
     "BFM_TEST_DATABASE_URL",
     "BFM_TEST_EMBEDDED_PG",
+    "BFM_TEST_PG_DIST",
     "BFM_TEST_PG_VECTOR_MODE",
     "BFM_TEST_PORTABLE_DATABASE_URL",
     "BFM_TIMEOUT_MS",
