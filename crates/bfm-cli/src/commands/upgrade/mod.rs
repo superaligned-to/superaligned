@@ -31,6 +31,12 @@ pub struct Deps<'a, O: Ops> {
     pub mac: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Plan,
+    Apply,
+}
+
 pub struct Opts {
     pub dry: bool,
     pub no_backup: bool,
@@ -142,9 +148,18 @@ fn result(rep: Report) -> CommandResult {
     }
 }
 
+fn db_opts<'a, O: Ops>(home: &'a str, o: &Opts, d: &Deps<'a, O>, apply: bool) -> db::Opts<'a> {
+    db::Opts {
+        home,
+        apply,
+        backup: !o.no_backup,
+        free: d.free,
+        now: crate::sys::now_ms(),
+    }
+}
+
 pub async fn run_with<O: Ops>(sys: &Sys, o: &Opts, d: &Deps<'_, O>) -> CommandResult {
     let mut rep = Report::default();
-    let home = sys.home.as_str();
     let loaded = match load(sys, o.config.as_deref()) {
         Ok(l) => l,
         Err(e) if o.dry => {
@@ -156,29 +171,45 @@ pub async fn run_with<O: Ops>(sys: &Sys, o: &Opts, d: &Deps<'_, O>) -> CommandRe
             return result(rep);
         }
     };
-    let dbo = |apply: bool| db::Opts {
-        home,
-        apply,
-        backup: !o.no_backup,
-        free: d.free,
-        now: crate::sys::now_ms(),
-    };
     if o.dry {
-        rep.out
-            .push("bfm upgrade (dry run, nothing is changed)".to_owned());
-        rep.out.extend(data::describe(home));
-        rep.out.extend(describe_agent(home, d.mac));
-        match &loaded {
-            Some((_, cfg)) => rep.take(db::run(cfg, &dbo(false)).await),
-            None => rep
-                .out
-                .push("db: no config found, the store is not inspected".to_owned()),
-        }
-        rep.take(tools::aclp(&sys.env, false, d.aclp));
-        rep.take(tools::mcp(home, &d.exe, false));
-        rep.out.extend(desktop::describe(home, d.mac));
-        return result(rep);
+        dry_run(sys, o, d, loaded, rep).await
+    } else {
+        apply(sys, o, d, loaded, rep).await
     }
+}
+
+async fn dry_run<O: Ops>(
+    sys: &Sys,
+    o: &Opts,
+    d: &Deps<'_, O>,
+    loaded: Loaded,
+    mut rep: Report,
+) -> CommandResult {
+    let home = sys.home.as_str();
+    rep.out
+        .push("bfm upgrade (dry run, nothing is changed)".to_owned());
+    rep.out.extend(data::describe(home));
+    rep.out.extend(describe_agent(home, d.mac));
+    match &loaded {
+        Some((_, cfg)) => rep.take(db::run(cfg, &db_opts(home, o, d, false)).await),
+        None => rep
+            .out
+            .push("db: no config found, the store is not inspected".to_owned()),
+    }
+    rep.take(tools::aclp(&sys.env, Mode::Plan, d.aclp));
+    rep.take(tools::mcp(home, &d.exe, Mode::Plan));
+    rep.out.extend(desktop::describe(home, d.mac));
+    result(rep)
+}
+
+async fn apply<O: Ops>(
+    sys: &Sys,
+    o: &Opts,
+    d: &Deps<'_, O>,
+    loaded: Loaded,
+    mut rep: Report,
+) -> CommandResult {
+    let home = sys.home.as_str();
     rep.out.push("bfm upgrade".to_owned());
     let dump = loaded
         .as_ref()
@@ -235,7 +266,7 @@ pub async fn run_with<O: Ops>(sys: &Sys, o: &Opts, d: &Deps<'_, O>) -> CommandRe
     };
     match &cfg {
         Some((_, c)) => {
-            let step = db::run(c, &dbo(true)).await;
+            let step = db::run(c, &db_opts(home, o, d, true)).await;
             let failed = step.is_err();
             rep.take(step);
             if failed {
@@ -269,8 +300,8 @@ pub async fn run_with<O: Ops>(sys: &Sys, o: &Opts, d: &Deps<'_, O>) -> CommandRe
         let _ = std::fs::remove_file(pending(home));
     }
     rep.take(finished);
-    rep.take(tools::aclp(&sys.env, true, d.aclp));
-    rep.take(tools::mcp(home, &d.exe, true));
+    rep.take(tools::aclp(&sys.env, Mode::Apply, d.aclp));
+    rep.take(tools::mcp(home, &d.exe, Mode::Apply));
     let refused = desktop::refusals(home, d.mac);
     if refused.is_empty() {
         rep.take(desktop::apply(home, d.mac));

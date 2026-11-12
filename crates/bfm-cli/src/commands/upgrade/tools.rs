@@ -7,6 +7,7 @@ use crate::harness::aclp_cli::{self, OLD_SERVER, SERVER};
 use crate::harness::install::{Run, is_current_mcp_client, read_json_object, write_atomic};
 use crate::harness::plan::{MCP_NAME, OLD_MCP_NAME, path_join};
 
+use super::Mode;
 use super::agent::exe_for;
 
 pub fn claude_json(home: &str) -> String {
@@ -84,7 +85,7 @@ fn migrate(root: &[(String, JsonValue)], cur_exe: &str) -> (Obj, Vec<String>) {
     (out, bins)
 }
 
-pub fn mcp(home: &str, cur_exe: &str, apply: bool) -> Result<Vec<String>, String> {
+pub fn mcp(home: &str, cur_exe: &str, mode: Mode) -> Result<Vec<String>, String> {
     let path = claude_json(home);
     let (root, _) = read_json_object(&path).map_err(|e| e.0)?;
     let root = root.unwrap_or_default();
@@ -100,7 +101,7 @@ pub fn mcp(home: &str, cur_exe: &str, apply: bool) -> Result<Vec<String>, String
         if bins.len() == 1 { "y" } else { "ies" },
         bins[0]
     );
-    if !apply {
+    if mode == Mode::Plan {
         return Ok(vec![
             line,
             format!(
@@ -118,7 +119,7 @@ pub fn mcp(home: &str, cur_exe: &str, apply: bool) -> Result<Vec<String>, String
     ])
 }
 
-pub fn aclp(env: &Env, apply: bool, run: Run) -> Result<Vec<String>, String> {
+pub fn aclp(env: &Env, mode: Mode, run: Run) -> Result<Vec<String>, String> {
     let base = match aclp_cli::base(env) {
         Ok(b) => b,
         Err(e) => {
@@ -140,7 +141,7 @@ pub fn aclp(env: &Env, apply: bool, run: Run) -> Result<Vec<String>, String> {
     steps.push(aclp_cli::remove_argv(&base));
     let mut out = Vec::new();
     for s in &steps {
-        if !apply {
+        if mode == Mode::Plan {
             out.push(format!("aclp: run: {}", aclp_cli::shown(s)));
             continue;
         }
@@ -201,10 +202,10 @@ mod tests {
             }
             Ok(String::new())
         };
-        let dry = aclp(&env(&h), false, &run).unwrap_or_else(|e| panic!("{e}"));
+        let dry = aclp(&env(&h), Mode::Plan, &run).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(seen.borrow().len(), 1, "a dry run only lists");
         assert!(dry.iter().any(|l| l.contains("server add bfm")));
-        let out = aclp(&env(&h), true, &run).unwrap_or_else(|e| panic!("{e}"));
+        let out = aclp(&env(&h), Mode::Apply, &run).unwrap_or_else(|e| panic!("{e}"));
         let seen_now = seen.borrow().clone();
         assert_eq!(
             seen_now[1..],
@@ -215,7 +216,7 @@ mod tests {
             ]
         );
         assert!(out.iter().any(|l| l.contains("hooks: unchanged")));
-        let again = aclp(&env(&h), true, &run).unwrap_or_else(|e| panic!("{e}"));
+        let again = aclp(&env(&h), Mode::Apply, &run).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             again,
             vec!["aclp: no memory server, nothing to do".to_owned()]
@@ -239,7 +240,7 @@ mod tests {
                 String::new()
             })
         };
-        aclp(&env(&h), true, &run).unwrap_or_else(|e| panic!("{e}"));
+        aclp(&env(&h), Mode::Apply, &run).unwrap_or_else(|e| panic!("{e}"));
         let seen = seen.borrow();
         assert_eq!(seen.len(), 2, "{seen:?}");
         assert!(seen[1].ends_with("server remove memory"));
@@ -248,7 +249,7 @@ mod tests {
 
     #[test]
     fn without_node_aclp_is_skipped_with_a_hint() {
-        let out = aclp(&Env::new(), true, &|_| Ok(String::new())).unwrap_or_default();
+        let out = aclp(&Env::new(), Mode::Apply, &|_| Ok(String::new())).unwrap_or_default();
         assert!(out[0].contains("aclp: skipped") && out[0].contains("bfm install"));
     }
 
@@ -261,14 +262,14 @@ mod tests {
             r#"{"projects":{"a":1},"mcpServers":{"memory":{"type":"stdio","command":"/opt/bin/memory","args":["mcp-bridge"]},"other":{"command":"x","args":[]}}}"#,
         )
         .unwrap_or_else(|e| panic!("{e}"));
-        let dry = mcp(&h, "/opt/bin/bfm", false).unwrap_or_else(|e| panic!("{e}"));
+        let dry = mcp(&h, "/opt/bin/bfm", Mode::Plan).unwrap_or_else(|e| panic!("{e}"));
         assert!(dry[0].contains("replace 1 memory server entry"));
         assert!(
             std::fs::read_to_string(&path)
                 .unwrap_or_default()
                 .contains("\"memory\"")
         );
-        mcp(&h, "/opt/bin/bfm", true).unwrap_or_else(|e| panic!("{e}"));
+        mcp(&h, "/opt/bin/bfm", Mode::Apply).unwrap_or_else(|e| panic!("{e}"));
         let doc = JsonValue::from_json_str(&std::fs::read_to_string(&path).unwrap_or_default())
             .unwrap_or_else(|e| panic!("{e}"));
         let servers = doc
@@ -284,7 +285,7 @@ mod tests {
         );
         assert!(servers.get("other").is_some());
         assert!(doc.get("projects").is_some());
-        let again = mcp(&h, "/opt/bin/bfm", true).unwrap_or_else(|e| panic!("{e}"));
+        let again = mcp(&h, "/opt/bin/bfm", Mode::Apply).unwrap_or_else(|e| panic!("{e}"));
         assert!(again[0].contains("nothing to do"));
         let _ = std::fs::remove_dir_all(&h);
     }
@@ -301,7 +302,7 @@ mod tests {
         .unwrap_or_else(|e| panic!("{e}"));
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
             .unwrap_or_else(|e| panic!("{e}"));
-        mcp(&h, "/opt/bin/bfm", true).unwrap_or_else(|e| panic!("{e}"));
+        mcp(&h, "/opt/bin/bfm", Mode::Apply).unwrap_or_else(|e| panic!("{e}"));
         let doc = JsonValue::from_json_str(&std::fs::read_to_string(&path).unwrap_or_default())
             .unwrap_or_else(|e| panic!("{e}"));
         let top = doc.get("mcpServers").and_then(|s| s.get("bfm"));
@@ -341,7 +342,7 @@ mod tests {
             r#"{"mcpServers":{"memory":{"command":"/usr/bin/foreign","args":["serve"]}}}"#,
         )
         .unwrap_or_else(|e| panic!("{e}"));
-        let out = mcp(&h, "/opt/bin/bfm", true).unwrap_or_default();
+        let out = mcp(&h, "/opt/bin/bfm", Mode::Apply).unwrap_or_default();
         assert!(out[0].contains("nothing to do"));
         let _ = std::fs::remove_dir_all(&h);
     }
