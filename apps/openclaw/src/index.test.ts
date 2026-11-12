@@ -186,7 +186,7 @@ test("before_prompt_build is one input.submitted request and returns prependCont
     {
       method: "input.submitted",
       params: { sessionId: "s1", content: [{ type: "text", text: "how do we deploy?" }] },
-      client: "memory-openclaw/0.1.0 openclaw",
+      client: "bfm-openclaw/0.1.0 openclaw",
     },
   ]);
   assert.equal(p.caps.length, 1);

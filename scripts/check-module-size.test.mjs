@@ -23,10 +23,7 @@ test("blank lines do not change either boundary", () => {
 });
 
 test("only the generated bundle is exempt", () => {
-  assert.equal(
-    checkModuleSize([{ path: "crates/bfm-cli/assets/openclaw/index.mjs", lines: MAX_LINES + 1 }]).ok,
-    true,
-  );
+  assert.equal(checkModuleSize([{ path: "crates/bfm-cli/assets/openclaw/index.mjs", lines: MAX_LINES + 1 }]).ok, true);
   for (const path of [
     "apps/ui/vendor/owned.ts",
     "apps/openclaw/vendor/owned.mjs",

@@ -22,7 +22,7 @@ const result: RecallResult = {
 
 const base = {
   namespace: "default",
-  sessionKey: "memory-ui:test",
+  sessionKey: "bfm-ui:test",
   now: () => 10,
   recall: () => Effect.succeed(result),
   ensureNodes: async () => {},

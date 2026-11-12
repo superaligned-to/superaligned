@@ -13,7 +13,7 @@ import { createGraphQueries, graphQueryOptions } from "./queries.ts";
 export function GraphExplorer(): ReactNode {
   const queryClient = useQueryClient();
 
-  const [sessionKey] = useState(() => `memory-ui:${crypto.randomUUID()}`);
+  const [sessionKey] = useState(() => `bfm-ui:${crypto.randomUUID()}`);
 
   const services = useMemo(() => {
     const api = createGraphApi(globalThis.fetch.bind(globalThis));

@@ -29,9 +29,9 @@ export const INSTALL_SCRIPT_ALLOWLIST = Object.freeze({
   esbuild: "Vite's esbuild binary setup; the workspace explicitly permits the platform binary installer.",
 });
 const MANIFEST_IDENTITIES = Object.freeze({
-  "package.json": "memory",
-  "apps/ui/package.json": "memory-ui",
-  "apps/openclaw/package.json": "@superaligned-to/memory-openclaw",
+  "package.json": "bfm",
+  "apps/ui/package.json": "bfm-ui",
+  "apps/openclaw/package.json": "@superaligned-to/bfm-openclaw",
 });
 const LIFECYCLE = ["preinstall", "install", "postinstall"];
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -63,18 +63,18 @@ export function checkDependencies({ manifests = {}, installedPackages, onlyBuilt
   const ui = manifests["apps/ui/package.json"] ?? {};
   const plugin = manifests["apps/openclaw/package.json"] ?? {};
   for (const name of REQUIRED_UI_DEPENDENCIES) {
-    if (!specifier(ui.dependencies?.[name])) errors.push(`memory-ui requires runtime dependency ${name}`);
+    if (!specifier(ui.dependencies?.[name])) errors.push(`bfm-ui requires runtime dependency ${name}`);
   }
   if (
     !specifier(ui.devDependencies?.["@tanstack/router-plugin"]) ||
     runtimeNames(ui).includes("@tanstack/router-plugin")
   ) {
-    errors.push("@tanstack/router-plugin must be present only in memory-ui devDependencies");
+    errors.push("@tanstack/router-plugin must be present only in bfm-ui devDependencies");
   }
   const counts = { ui: runtimeNames(ui).length, openclaw: runtimeNames(plugin).length };
   for (const [name, count, ceiling] of [
-    ["memory-ui", counts.ui, MAX_RUNTIME_DEPS],
-    ["memory-openclaw", counts.openclaw, MAX_OPENCLAW_RUNTIME_DEPS],
+    ["bfm-ui", counts.ui, MAX_RUNTIME_DEPS],
+    ["bfm-openclaw", counts.openclaw, MAX_OPENCLAW_RUNTIME_DEPS],
   ]) {
     if (count > ceiling)
       errors.push(`${name} has ${count} runtime dependencies, over the ${ceiling} ceiling (GEN-EP-006)`);

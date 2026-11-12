@@ -44,7 +44,7 @@ function sendJson(res, status, message) {
 
 function forward(req, res, url, target) {
   if (!isReadRoute(req.method, url.pathname)) {
-    sendJson(res, 405, `memory-ui is read-only: ${req.method} ${url.pathname} is not forwarded`);
+    sendJson(res, 405, `bfm-ui is read-only: ${req.method} ${url.pathname} is not forwarded`);
     return;
   }
 
@@ -148,7 +148,7 @@ async function fileOf(root, pathname) {
 
 async function serveStatic(req, res, url, root) {
   if (req.method !== "GET" && req.method !== "HEAD") {
-    sendJson(res, 405, "memory-ui serves files with GET and HEAD only");
+    sendJson(res, 405, "bfm-ui serves files with GET and HEAD only");
     return;
   }
 
@@ -186,7 +186,7 @@ export function createUiServer({ dist, target }) {
   const upstream = new URL(target);
 
   return createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://memory-ui.local");
+    const url = new URL(req.url ?? "/", "http://bfm-ui.local");
 
     if (url.pathname === "/v1" || url.pathname.startsWith("/v1/")) {
       forward(req, res, url, upstream);

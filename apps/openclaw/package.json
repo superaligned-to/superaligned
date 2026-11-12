@@ -1,5 +1,5 @@
 {
-  "name": "@superaligned-to/memory-openclaw",
+  "name": "@superaligned-to/bfm-openclaw",
   "version": "0.1.0",
   "private": true,
   "type": "module",

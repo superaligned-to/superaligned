@@ -145,7 +145,7 @@ export function register(api: PluginApi): void {
     client = createClient({
       url: cfg.aclpUrl,
       timeoutMs: cfg.timeoutMs,
-      client: { name: "memory-openclaw", version: VERSION, harness: { name: "openclaw" } },
+      client: { name: "bfm-openclaw", version: VERSION, harness: { name: "openclaw" } },
       onError: (err) => log.warn(`memory: delivery failed (${err.message})`),
     });
   } catch (err) {

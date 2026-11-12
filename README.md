@@ -167,12 +167,12 @@ The service also accepts MCP JSON-RPC at `http://127.0.0.1:8787/mcp`.
 
 ## Dashboard
 
-`memory-ui` is a separate, read-only dashboard over the HTTP API: overview, memories, activity and recalls, ingestion, and the 3D graph. Writes and admin changes go through the CLI and MCP. Build it with Node.js 26.11.1 and pnpm 10.30.3, then start it next to a running server:
+`bfm-ui` is a separate, read-only dashboard over the HTTP API: overview, memories, activity and recalls, ingestion, and the 3D graph. Writes and admin changes go through the CLI and MCP. Build it with Node.js 26.11.1 and pnpm 10.30.3, then start it next to a running server:
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm --filter memory-ui build
-pnpm --filter memory-ui start -- --url http://127.0.0.1:8787
+pnpm --filter bfm-ui build
+pnpm --filter bfm-ui start -- --url http://127.0.0.1:8787
 ```
 
 Open <http://127.0.0.1:8790>. Navigation is a collapsible sidebar that becomes an icon rail on narrow windows; the dashboard remembers its last overview reads and shows them while it revalidates. The dashboard defaults to 8790 because the daemon uses 8787 for HTTP and MCP and 8788 for ACLP.

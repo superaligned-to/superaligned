@@ -5,12 +5,12 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createUiServer } from "./serve.mjs";
 
-const USAGE = `usage: memory-ui [--url <memory-server>] [--port <port>]
+const USAGE = `usage: bfm-ui [--url <bfm-server>] [--port <port>]
 
   --url   BFM server to read from (default: $BFM_URL (or $MEMORY_URL) or http://127.0.0.1:8787)
   --port  local port for the dashboard (default: 8790)
 
-memory-ui is read-only: writes and admin edits go through the bfm CLI and MCP.`;
+bfm-ui is read-only: writes and admin edits go through the bfm CLI and MCP.`;
 
 const argv = process.argv.slice(2);
 
@@ -33,33 +33,33 @@ const target = values.url ?? process.env.BFM_URL ?? process.env.MEMORY_URL ?? "h
 const port = Number(values.port ?? "8790");
 
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
-  console.error(`memory-ui: --port must be an integer from 1 to 65535\n\n${USAGE}`);
+  console.error(`bfm-ui: --port must be an integer from 1 to 65535\n\n${USAGE}`);
   process.exit(2);
 }
 
 try {
   new URL(target);
 } catch {
-  console.error(`memory-ui: --url is not a valid URL: ${target}`);
+  console.error(`bfm-ui: --url is not a valid URL: ${target}`);
   process.exit(2);
 }
 
 const dist = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 
 if (!existsSync(join(dist, "index.html"))) {
-  console.error(`memory-ui: no built dashboard at ${dist}; run pnpm --filter memory-ui build first`);
+  console.error(`bfm-ui: no built dashboard at ${dist}; run pnpm --filter bfm-ui build first`);
   process.exit(1);
 }
 
 const server = createUiServer({ dist, target });
 
 server.on("error", (error) => {
-  console.error(`memory-ui: ${error.message}`);
+  console.error(`bfm-ui: ${error.message}`);
   process.exit(1);
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log(`memory-ui on http://127.0.0.1:${port}, reading ${target}`);
+  console.log(`bfm-ui on http://127.0.0.1:${port}, reading ${target}`);
 });
 
 const stop = () => {

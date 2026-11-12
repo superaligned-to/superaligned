@@ -1,10 +1,10 @@
 {
-  "name": "memory-ui",
+  "name": "bfm-ui",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "bin": {
-    "memory-ui": "./bin/memory-ui.mjs"
+    "bfm-ui": "./bin/bfm-ui.mjs"
   },
   "scripts": {
     "dev": "vite",
@@ -13,7 +13,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "start": "node bin/memory-ui.mjs"
+    "start": "node bin/bfm-ui.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.0",

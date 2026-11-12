@@ -60,7 +60,7 @@ export function gateSteps(environment) {
     // asset against non-writing Rolldown output first, or stale bundles pass.
     {
       name: "committed-bundle-freshness",
-      command: ["pnpm", "--filter", "@superaligned-to/memory-openclaw", "exec", "tsx", "--test", "test/bundle.test.ts"],
+      command: ["pnpm", "--filter", "@superaligned-to/bfm-openclaw", "exec", "tsx", "--test", "test/bundle.test.ts"],
     },
     { name: "javascript-build", command: ["pnpm", "build"] },
     { name: "rust-build", command: ["cargo", "build", "--workspace", "--locked"] },
@@ -72,7 +72,7 @@ export function gateSteps(environment) {
     { name: "structural-guards", command: ["pnpm", "check:guards"] },
     { name: "advisories-and-licenses", command: ["cargo", "deny", "check"] },
     { name: "guard-tests", command: ["pnpm", "test:guards"] },
-    { name: "ui-tests", command: ["pnpm", "--filter", "memory-ui", "test"] },
+    { name: "ui-tests", command: ["pnpm", "--filter", "bfm-ui", "test"] },
     { name: "integrations", command: ["pnpm", "check:integrations"] },
     { name: "rust-default", command: ["cargo", "test", "--workspace", "--locked"], env: native },
     {

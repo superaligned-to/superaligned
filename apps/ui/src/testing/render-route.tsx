@@ -16,7 +16,7 @@ export type Rendered = {
 };
 
 const urlOf = (input: RequestInfo | URL): URL =>
-  new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, "http://memory-ui.test");
+  new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, "http://bfm-ui.test");
 
 export async function renderRoute(url: string, responses: Responses): Promise<Rendered> {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

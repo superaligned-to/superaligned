@@ -10,15 +10,15 @@ import {
 
 function fixture() {
   const manifests = {
-    "package.json": { name: "memory", private: true, type: "module" },
+    "package.json": { name: "bfm", private: true, type: "module" },
     "apps/ui/package.json": {
-      name: "memory-ui",
+      name: "bfm-ui",
       private: true,
       type: "module",
       dependencies: Object.fromEntries(REQUIRED_UI_DEPENDENCIES.map((name) => [name, "1.0.0"])),
       devDependencies: { "@tanstack/router-plugin": "1.0.0" },
     },
-    "apps/openclaw/package.json": { name: "@superaligned-to/memory-openclaw", private: true, type: "module" },
+    "apps/openclaw/package.json": { name: "@superaligned-to/bfm-openclaw", private: true, type: "module" },
   };
   const names = new Set(
     Object.values(manifests).flatMap((manifest) =>
@@ -120,5 +120,5 @@ test("missing required installed dependency cannot pass a nonempty inventory", (
 test("workspace manifests also refuse install lifecycle code", () => {
   const input = fixture();
   input.manifests["apps/ui/package.json"].scripts = { preinstall: "node local.js" };
-  assert.match(checkDependencies(input).errors.join("\n"), /memory-ui.*lifecycle/);
+  assert.match(checkDependencies(input).errors.join("\n"), /bfm-ui.*lifecycle/);
 });

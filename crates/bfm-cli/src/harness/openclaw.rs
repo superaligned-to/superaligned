@@ -16,7 +16,7 @@ fn int(v: i64) -> JsonValue {
 
 pub fn package() -> JsonValue {
     obj(vec![
-        ("name", s("@superaligned-to/memory-openclaw")),
+        ("name", s("@superaligned-to/bfm-openclaw")),
         ("version", s("0.1.0")),
         ("type", s("module")),
         (
@@ -156,7 +156,7 @@ mod tests {
     fn tmp_bin(script: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!(
-            "memory-openclaw-{}-{}",
+            "bfm-openclaw-{}-{}",
             std::process::id(),
             script.len()
         ));
@@ -186,8 +186,7 @@ mod tests {
 
     #[test]
     fn gateway_subprocess_uses_the_selected_install_home() {
-        let probe =
-            std::env::temp_dir().join(format!("memory-openclaw-home-{}", std::process::id()));
+        let probe = std::env::temp_dir().join(format!("bfm-openclaw-home-{}", std::process::id()));
         let want = probe.display().to_string();
         let dir = tmp_bin(&format!("#!/bin/sh\n[ \"$HOME\" = \"{want}\" ]\n"));
         let argv = vec![dir.join("openclaw").to_string_lossy().into_owned()];

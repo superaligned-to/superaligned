@@ -1,4 +1,4 @@
-// memory OpenClaw plugin, built by apps/openclaw (pnpm --filter @superaligned-to/memory-openclaw build); do not edit
+// memory OpenClaw plugin, built by apps/openclaw (pnpm --filter @superaligned-to/bfm-openclaw build); do not edit
 import { randomUUID } from "node:crypto";
 import { request } from "node:http";
 import { request as request$1 } from "node:https";
@@ -9311,7 +9311,7 @@ function register(api) {
 			url: cfg.aclpUrl,
 			timeoutMs: cfg.timeoutMs,
 			client: {
-				name: "memory-openclaw",
+				name: "bfm-openclaw",
 				version: VERSION,
 				harness: { name: "openclaw" }
 			},
