@@ -122,7 +122,7 @@ describe("the read-only forwarder", () => {
     expect(isReadRoute("GET", "/mcp")).toBe(false);
   });
 
-  test("reports an unreachable memory server as 502", async () => {
+  test("reports an unreachable BFM server as 502", async () => {
     const dead = createServer();
 
     const deadUrl = await listen(dead);

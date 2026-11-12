@@ -247,7 +247,7 @@ export function ExplorerPage({
       <div className="floating-controls">
         <section className="graph-brand graph-panel" aria-label="Memory graph">
           <h1>
-            memory <span>by superaligned</span>
+            BFM <span>by superaligned</span>
           </h1>
           <p>
             {payload.nodes.length.toLocaleString()} nodes <span aria-hidden="true">/</span>{" "}

@@ -12,7 +12,7 @@ export function steps(data: Overview, alerts: Alerts | undefined): readonly Step
     {
       id: "server",
       title: "Server running",
-      body: "The memory daemon is answering on this machine.",
+      body: "The BFM daemon is answering on this machine.",
       cmd: null,
       done: true,
     },
@@ -26,7 +26,7 @@ export function steps(data: Overview, alerts: Alerts | undefined): readonly Step
     {
       id: "harness",
       title: "Connect your agent",
-      body: "Install the hooks so your coding agent streams sessions to memory.",
+      body: "Install the hooks so your coding agent streams sessions to BFM.",
       cmd: "memory install claude-code",
       done: data.days.some((d) => d.arrived > 0),
     },

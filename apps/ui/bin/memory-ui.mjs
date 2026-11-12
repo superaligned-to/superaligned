@@ -7,7 +7,7 @@ import { createUiServer } from "./serve.mjs";
 
 const USAGE = `usage: memory-ui [--url <memory-server>] [--port <port>]
 
-  --url   memory server to read from (default: $MEMORY_URL or http://127.0.0.1:8787)
+  --url   BFM server to read from (default: $MEMORY_URL or http://127.0.0.1:8787)
   --port  local port for the dashboard (default: 8790)
 
 memory-ui is read-only: writes and admin edits go through the memory CLI and MCP.`;

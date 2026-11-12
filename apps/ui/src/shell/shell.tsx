@@ -112,11 +112,11 @@ export function Shell({ children }: { children: ReactNode }): ReactElement {
     <div className="shell" data-collapsed={collapsed}>
       <aside className="side" aria-label="Primary">
         <div className="side__top" data-tauri-drag-region>
-          <Link to="/" search={withNamespace} className="side__brand" aria-label="memory, overview">
+          <Link to="/" search={withNamespace} className="side__brand" aria-label="BFM, overview">
             <span className="side__mark">
               <Logo />
             </span>
-            <span className="side__word side__label">memory</span>
+            <span className="side__word side__label">BFM</span>
           </Link>
         </div>
         <div className="side__ns-row">

@@ -92,7 +92,7 @@ function forward(req, res, url, target) {
 
   upstream.on("error", (error) => {
     if (!res.headersSent) {
-      sendJson(res, 502, `memory server unreachable at ${target.origin}: ${error.message}`);
+      sendJson(res, 502, `BFM server unreachable at ${target.origin}: ${error.message}`);
     } else {
       res.destroy(error);
     }
