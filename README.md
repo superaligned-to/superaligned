@@ -1,12 +1,13 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
-    <img alt="BFM: memory for coding agents" src="assets/banner-light.png" width="100%">
+    <img alt="BFM: Blazingly Fast Memory for any agent" src="assets/banner-light.png" width="100%">
   </picture>
 </p>
 
 <p align="center">
-  <b>Your agent forgets everything when the session ends. BFM fixes that, and keeps a model out of the way.</b>
+  <b>Blazingly Fast Memory for any agent.</b><br>
+  Your agent forgets everything when the session ends. BFM fixes that, and keeps a model out of the way.
 </p>
 
 <p align="center">
@@ -34,17 +35,18 @@ On Monday you tell your agent the project uses PostgreSQL. On Tuesday it asks ag
 
 The usual fix is to bolt a second model onto the first. One decides what to fetch, one reranks, and some memory systems run a whole agent loop just to answer "what did we decide?". Every recall then costs tokens and seconds, and the answer can change from one run to the next.
 
-BFM (Blazingly Fast Memory) does the thinking once, when a session ends, and turns recall into a lookup. A coding agent calls it before every prompt, so it has to be fast, cheap and boring. It is all three.
+BFM (Blazingly Fast Memory) does the thinking once, when a session ends, and turns recall into a lookup. An agent calls it before every prompt, so it has to be fast, cheap and boring. It is all three.
 
 ## Why BFM
 
-- **No model at recall time.** Search, a graph walk and a token-budgeted pack. A recall takes about 230 ms at the median, wall-clock on a laptop and including one embedding call, and spends no generative-model tokens.
+- **No model at recall time.** Search, a graph walk and a token-budgeted pack. A recall spends no generative-model tokens, and its only network call is one embedding request.
 - **Accurate on a small budget.** 81.2 on LoCoMo with 4,000 tokens of context. That is level with Hindsight and Cognee, which send 6 to 8 times as much, and ahead of Mem0 and supermemory. [See the table](#benchmarks).
 - **The words, not just a summary.** Each memory keeps the source turns it came from, and recall returns them next to it. The agent reads what was actually said.
 - **Dates that mean something.** A memory carries the day it happened, not the day it was mentioned, and recall groups by that day.
+- **Facts that change keep their history.** A memory can carry the window in which it was true, and a recall can ask what was believed at a given instant with `asOf`.
 - **It knows when it knows nothing.** Ask about something that was never discussed and recall returns an empty context, not ten loosely related lines.
 - **Yours.** It listens on loopback, stores in Postgres under `~/.bfm` (or SQLite, or your own Postgres), and calls only the model and embedding providers you configure. MIT licensed.
-- **Twelve agent hosts, one command.** Claude Code, Codex, OpenCode, Cursor, Gemini CLI and seven more. Any MCP client works too.
+- **Any agent.** One command wires twelve agent hosts, among them Claude Code, Codex, OpenCode, Cursor and Gemini CLI. Any MCP client works, and so does anything that can send an HTTP request or use one of the [SDKs](#sdks).
 
 ## Quickstart
 
@@ -52,7 +54,7 @@ There is no tagged release yet, so build from source. You need [rustup](https://
 
 ```bash
 git clone git@github.com:superaligned-to/bfm.git
-cd memory
+cd bfm
 cargo build --release --locked -p bfm-cli
 export PATH="$PWD/target/release:$PATH"
 
@@ -63,6 +65,8 @@ bfm serve
 ```
 
 `init` writes `~/.bfm/bfm.toml` and chooses storage, inference and agent connections. `doctor` checks the service, the models and every installed hook, and tells you what to fix. The service answers at <http://127.0.0.1:8787>. Local access needs no login, so keep it on loopback.
+
+Coming from an earlier install that was called `memory`? Run `bfm upgrade --dry-run` first. It moves `~/.memory` to `~/.bfm`, swaps the service and the agent registrations, and renames the database, and `memory` keeps working as an alias for one release. See `CHANGELOG.md`.
 
 > **Are you an AI agent?** Run `bfm install <your host>`, then `bfm doctor`. The MCP tool schemas are in `crates/bfm-server/src/mcp/tools.json`.
 
@@ -137,6 +141,14 @@ LoCoMo accuracy on the 1,540 non-adversarial questions, for memory systems whose
 
 Competitor scores come from the [OmniMemEval](https://github.com/MemTensor/OmniMemEval) tables. Its author also makes MemOS, which is left out because its recall path is closed. Our rows use the same two models and a judge prompt of the same kind, but our own answer prompt, so they are close and not identical. Each cell is one run, so gaps under about 3 points are noise, and 99 of the gold answers are wrong, which caps any system at 93.6. With `gpt-5.6-luna` as answer model and judge, the default 4k budget scores 78.9. The runner and full results are in the `membench` repository.
 
+## What it does not do
+
+- **It is not perfect recall.** In the pottery, camping, painting and swimming example above, recall found three of four. Retrieval misses things, and a store can hold memories that are wrong.
+- **It needs a model for capture.** Recall uses none, but turning sessions into memories calls the extraction model you configure. Without an embedding provider, recall falls back to keyword search and says so.
+- **The benchmark is one benchmark.** LoCoMo is a public conversation set, each score is a single run, and our answer prompt differs from the competitors' rows.
+- **It is local and single-user.** It listens on loopback, has no login and no hosted edition in this repository.
+- **It is pre-1.0.** There is no tagged release, and interfaces can change between commits.
+
 ## How it works
 
 1. **Capture.** Agent hooks send session events to the daemon. An extraction model you configure turns them into memories (facts, decisions, preferences) linked through the entities they mention. The source turns stay next to each memory.
@@ -189,7 +201,14 @@ curl -fsS http://127.0.0.1:8787/v1/recalls -H 'Content-Type: application/json' \
   -d '{"prompt":"Which datastore should this project use?","trace":true}'
 ```
 
-Anything else can feed BFM through `POST /v1/ingest` (a batch) and `POST /v1/ingest/stream` (NDJSON); see [docs/ingest.md](docs/ingest.md).
+Ask what was believed at a point in time:
+
+```bash
+curl -fsS http://127.0.0.1:8787/v1/recalls -H 'Content-Type: application/json' \
+  -d '{"prompt":"Which datastore did we use in March?","asOf":"2026-03-31T00:00:00Z"}'
+```
+
+Anything else can feed BFM through `POST /v1/ingest` (a batch) and `POST /v1/ingest/stream` (NDJSON); see [docs/ingest.md](docs/ingest.md). `GET /v1/ingest-log` shows what became of each observation, and `docs/openapi.json` describes every route.
 
 Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `?namespace=`. Lists answer `{items, nextCursor, total?}` and take `?limit=&cursor=`. Errors answer `{error: {code, message}}` with a stable `code`; an enterprise-only route answers `404 not_available_on_edition`. `GET /v1/capabilities` lists the routes and MCP tools this server serves; the table is `crates/bfm-server/src/routes.rs`.
 
