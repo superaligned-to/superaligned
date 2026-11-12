@@ -55,8 +55,8 @@ A hidden window checks `navigator.gpu` and reports an adapter to the shell. Dash
 ## Test hooks
 
 - `memory-desktop --selftest [prompt]` prints the status and a recall as JSON and exits 0 or 1, without opening a window.
-- `MEMORY_DESKTOP_DUMP=<path>` writes the window, status, shortcut and WebGPU state as JSON once the GPU check reports.
-- `MEMORY_DESKTOP_CONFIG=<path>` reads the config from that file.
+- `BFM_DESKTOP_DUMP=<path>` writes the window, status, shortcut and WebGPU state as JSON once the GPU check reports.
+- `BFM_DESKTOP_CONFIG=<path>` reads the config from that file.
 
 ## Updater
 

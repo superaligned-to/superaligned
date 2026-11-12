@@ -78,7 +78,7 @@ export const activityOptions = (request: Request, namespace: string | undefined,
 export const recentRecallsOptions = (request: Request, namespace: string) =>
   readOptions(["recalls-recent", namespace], () =>
     request(RecallSlice, path("/v1/recalls", { namespace, limit: 25, view: "summary" }), {
-      headers: { "x-memory-stale-ok": "5" },
+      headers: { "x-bfm-stale-ok": "5" },
     }),
   );
 

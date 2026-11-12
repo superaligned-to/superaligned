@@ -7,10 +7,10 @@ import { createUiServer } from "./serve.mjs";
 
 const USAGE = `usage: memory-ui [--url <memory-server>] [--port <port>]
 
-  --url   BFM server to read from (default: $MEMORY_URL or http://127.0.0.1:8787)
+  --url   BFM server to read from (default: $BFM_URL (or $MEMORY_URL) or http://127.0.0.1:8787)
   --port  local port for the dashboard (default: 8790)
 
-memory-ui is read-only: writes and admin edits go through the memory CLI and MCP.`;
+memory-ui is read-only: writes and admin edits go through the bfm CLI and MCP.`;
 
 const argv = process.argv.slice(2);
 
@@ -28,7 +28,7 @@ if (values.help) {
   process.exit(0);
 }
 
-const target = values.url ?? process.env.MEMORY_URL ?? "http://127.0.0.1:8787";
+const target = values.url ?? process.env.BFM_URL ?? process.env.MEMORY_URL ?? "http://127.0.0.1:8787";
 
 const port = Number(values.port ?? "8790");
 

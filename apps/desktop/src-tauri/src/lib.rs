@@ -240,8 +240,16 @@ fn refresh(app: &AppHandle) -> Status {
     next
 }
 
+fn env_os(name: &str) -> Option<std::ffi::OsString> {
+    let set = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+    set(name).or_else(|| {
+        name.strip_prefix("BFM_")
+            .and_then(|rest| set(&format!("MEMORY_{rest}")))
+    })
+}
+
 fn dump(app: &AppHandle) {
-    let Some(path) = std::env::var_os("MEMORY_DESKTOP_DUMP") else {
+    let Some(path) = env_os("BFM_DESKTOP_DUMP") else {
         return;
     };
     let shared = app.state::<Shared>();
@@ -350,7 +358,7 @@ fn start_in_background(app: &AppHandle) {
 fn probe_in_background(app: &AppHandle) {
     let app = app.clone();
 
-    show_log(&app, "running memory doctor --probe-hooks ...".to_owned());
+    show_log(&app, "running bfm doctor --probe-hooks ...".to_owned());
 
     thread::spawn(move || {
         let configured = app.state::<Shared>().cfg.memory_bin.clone();
@@ -578,7 +586,7 @@ pub fn run() {
     let app = builder
         .setup(|app| {
             let handle = app.handle().clone();
-            let cfg_path = match std::env::var_os("MEMORY_DESKTOP_CONFIG") {
+            let cfg_path = match env_os("BFM_DESKTOP_CONFIG") {
                 Some(p) => PathBuf::from(p),
                 None => app.path().app_config_dir()?.join("desktop.toml"),
             };

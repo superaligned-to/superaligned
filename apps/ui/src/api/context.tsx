@@ -3,7 +3,7 @@ import { createContext, useContext } from "react";
 import type { Request } from "./request.ts";
 import { createRequest } from "./request.ts";
 
-const STALE_OK_HEADER = "x-memory-stale-ok";
+const STALE_OK_HEADER = "x-bfm-stale-ok";
 
 export const withStaleOk = (init: RequestInit | undefined, secs: number): RequestInit => {
   const method = (init?.method ?? "GET").toUpperCase();
