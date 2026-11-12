@@ -282,6 +282,7 @@ fn a_total_search_failure_is_an_error_not_empty_context() {
         graph_options: None,
         profile: None,
         aliases: None,
+        entities: None,
     };
     match recall(deps, &request("team")) {
         Err(error) => assert_eq!(error.message, "index unavailable"),
@@ -302,6 +303,7 @@ fn a_vector_outage_returns_lexical_results_flagged_degraded() {
         graph_options: None,
         profile: None,
         aliases: None,
+        entities: None,
     };
     let result = match recall(deps, &request("team")) {
         Ok(result) => result,
@@ -981,6 +983,7 @@ fn a_keep_set_narrows_the_pack_and_leaves_the_trace_whole() {
         graph_options: None,
         profile: None,
         aliases: None,
+        entities: None,
     };
     let seeded = seed_stage(&mut deps, &req).unwrap_or_else(|e| panic!("{e}"));
     let full = assembly_stage(&deps, &req, &seeded).unwrap_or_else(|e| panic!("{e}"));

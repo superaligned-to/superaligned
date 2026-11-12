@@ -75,6 +75,7 @@ pub(super) fn run_full<'a>(
         graph_options: graph_options.copied(),
         profile,
         aliases,
+        entities: None,
     };
     recall(deps, request)
 }

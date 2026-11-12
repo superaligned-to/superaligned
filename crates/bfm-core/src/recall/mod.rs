@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::entity_alias::{AliasTable, normalize_entity};
-use crate::entity_recall::build_entity_section;
+use crate::entity_recall::{EntityIndex, build_entity_section, build_entity_section_indexed};
 use crate::graph::traverse::{
     GraphView, TraversalHit, TraversalOptions, TraversalTelemetry, empty_telemetry, traverse,
 };
@@ -211,10 +211,6 @@ pub struct RecallResult {
     pub bind: Option<BindVerdict>,
 }
 
-/// The alias resolver a recall filters through, boxed so it can be handed to
-/// the entity section as one borrowed trait object.
-type Resolver = Box<dyn Fn(&str) -> String>;
-
 /// What each candidate is ranked by: the record and its boosted score.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ranked {
@@ -261,6 +257,7 @@ pub struct RecallDeps<'a> {
     pub profile: Option<&'a str>,
     /// Where the alias table lives. Absent means every name resolves to itself.
     pub aliases: Option<&'a AliasTable>,
+    pub entities: Option<&'a EntityIndex>,
 }
 
 /// What one search produced, plus the instant the run is pinned to.
@@ -856,23 +853,21 @@ pub fn assembly_sourced(
         ));
     }
 
-    let parts: Vec<std::borrow::Cow<'_, [MemoryFile]>> = namespaces
-        .iter()
-        .map(|namespace| deps.source.memories(namespace))
-        .collect();
-    let corpus: Vec<&MemoryFile> = parts.iter().flat_map(|part| part.iter()).collect();
-    let resolve: Option<Resolver> = deps.aliases.map(|table| {
-        let table = table.clone();
-        Box::new(move |reference: &str| table.resolve(reference)) as Resolver
-    });
+    let resolver = deps
+        .aliases
+        .map(|table| move |reference: &str| table.resolve(reference));
+    let resolve = resolver.as_ref().map(|f| f as &dyn Fn(&str) -> String);
     let seed_files: Vec<MemoryFile> = selected.iter().map(|entry| entry.file.clone()).collect();
-    let entities = build_entity_section(
-        &corpus,
-        &seed_files,
-        as_of_ms,
-        resolve.as_deref(),
-        &displaced,
-    );
+    let entities = if let Some(index) = deps.entities {
+        build_entity_section_indexed(index, deps.source, &seed_files, as_of_ms, resolve, &displaced)
+    } else {
+        let parts: Vec<std::borrow::Cow<'_, [MemoryFile]>> = namespaces
+            .iter()
+            .map(|namespace| deps.source.memories(namespace))
+            .collect();
+        let corpus: Vec<&MemoryFile> = parts.iter().flat_map(|part| part.iter()).collect();
+        build_entity_section(&corpus, &seed_files, as_of_ms, resolve, &displaced)
+    };
     if !entities.is_empty() {
         buckets.push(SectionBucket::new(
             SectionId::Entities,

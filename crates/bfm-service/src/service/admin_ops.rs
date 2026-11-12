@@ -125,6 +125,7 @@ async fn sweep_json<S: StorageLike + 'static>(
             graph_options: Some(graph_options_of(&base, None)),
             profile: None,
             aliases: Some(&aliases),
+            entities: None,
         };
         seed_widest(&mut deps, &sweep_req, widest).map_err(|e| Fault::internal(e.message))?
     };
@@ -144,6 +145,7 @@ async fn sweep_json<S: StorageLike + 'static>(
                 graph_options: Some(graph_options_of(&base, None)),
                 profile: None,
                 aliases: Some(&aliases),
+                entities: None,
             };
             assemble_one(&mut deps, &sweep_req, combo, &outcome)
                 .map_err(|e| Fault::internal(e.message))?

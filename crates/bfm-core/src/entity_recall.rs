@@ -3,13 +3,14 @@
 //! Related entities come from what the memories themselves declare, so this
 //! does not depend on the edge store: it never consulted it to begin with.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::entity_type::{
     EntitySubtype, EntityVocab, bare_entity_name_in, classify_entity_subtype_in,
 };
 use crate::js_text::js_trim;
 use crate::temporal::{is_current, is_derived};
+use crate::source::MemorySource;
 use crate::types::MemoryFile;
 
 const MAX_ENTITIES: usize = 5;
@@ -69,34 +70,7 @@ pub fn collect_entity_cards_in(
         Some(resolve) => resolve(entity_ref),
         None => default_resolve(entity_ref),
     };
-
-    let mut found: Vec<(String, bool)> = Vec::new();
-    for seed in seeds {
-        let Some(reference) = seed
-            .frontmatter
-            .get("entityRef")
-            .and_then(crate::js_json::JsonValue::as_str)
-            .map(js_trim)
-            .filter(|reference| !reference.is_empty())
-        else {
-            continue;
-        };
-        let identity = resolve_ref(reference);
-        if found.iter().any(|(known, _)| *known == identity) {
-            continue;
-        }
-        let actor = classify_entity_subtype_in(vocab, reference)
-            .or_else(|| classify_entity_subtype_in(vocab, &identity))
-            .as_ref()
-            .is_some_and(EntitySubtype::is_actor);
-        found.push((identity, actor));
-    }
-    found.sort_by_key(|(_, actor)| !*actor);
-    let refs: Vec<String> = found
-        .into_iter()
-        .take(MAX_ENTITIES)
-        .map(|(identity, _)| identity)
-        .collect();
+    let refs = seed_identities(vocab, seeds, &resolve_ref);
     if refs.is_empty() {
         return Vec::new();
     }
@@ -191,7 +165,127 @@ pub fn build_entity_section_in(
     resolve: Option<&dyn Fn(&str) -> String>,
     excluded: &BTreeSet<String>,
 ) -> String {
-    let cards = collect_entity_cards_in(vocab, corpus, seeds, as_of_ms, resolve, excluded);
+    render_cards(vocab, collect_entity_cards_in(vocab, corpus, seeds, as_of_ms, resolve, excluded))
+}
+
+fn seed_identities(
+    vocab: &EntityVocab,
+    seeds: &[MemoryFile],
+    resolve_ref: &dyn Fn(&str) -> String,
+) -> Vec<String> {
+    let mut found: Vec<(String, bool)> = Vec::new();
+    for seed in seeds {
+        let Some(reference) = seed
+            .frontmatter
+            .get("entityRef")
+            .and_then(crate::js_json::JsonValue::as_str)
+            .map(js_trim)
+            .filter(|reference| !reference.is_empty())
+        else {
+            continue;
+        };
+        let identity = resolve_ref(reference);
+        if found.iter().any(|(known, _)| *known == identity) {
+            continue;
+        }
+        let actor = classify_entity_subtype_in(vocab, reference)
+            .or_else(|| classify_entity_subtype_in(vocab, &identity))
+            .as_ref()
+            .is_some_and(EntitySubtype::is_actor);
+        found.push((identity, actor));
+    }
+    found.sort_by_key(|(_, actor)| !*actor);
+    found
+        .into_iter()
+        .take(MAX_ENTITIES)
+        .map(|(identity, _)| identity)
+        .collect()
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EntityIndex {
+    members: HashMap<String, Vec<String>>,
+}
+
+impl EntityIndex {
+    #[must_use]
+    pub fn build<'a>(
+        files: impl Iterator<Item = &'a MemoryFile>,
+        resolve: &dyn Fn(&str) -> String,
+    ) -> Self {
+        let mut members: HashMap<String, Vec<String>> = HashMap::new();
+        for file in files {
+            let Some(reference) = file
+                .frontmatter
+                .get("entityRef")
+                .and_then(crate::js_json::JsonValue::as_str)
+                .map(js_trim)
+            else {
+                continue;
+            };
+            let Some(id) = file.frontmatter.id() else {
+                continue;
+            };
+            members
+                .entry(resolve(reference))
+                .or_default()
+                .push(id.to_owned());
+        }
+        for ids in members.values_mut() {
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        Self { members }
+    }
+
+    fn of(&self, identity: &str) -> &[String] {
+        self.members.get(identity).map_or(&[], Vec::as_slice)
+    }
+}
+
+#[must_use]
+pub fn build_entity_section_indexed(
+    index: &EntityIndex,
+    source: &dyn MemorySource,
+    seeds: &[MemoryFile],
+    as_of_ms: f64,
+    resolve: Option<&dyn Fn(&str) -> String>,
+    excluded: &BTreeSet<String>,
+) -> String {
+    let vocab = EntityVocab::default();
+    let resolve_ref = |entity_ref: &str| match resolve {
+        Some(resolve) => resolve(entity_ref),
+        None => default_resolve(entity_ref),
+    };
+    let refs = seed_identities(&vocab, seeds, &resolve_ref);
+    let seed_ids: BTreeSet<&str> = seeds
+        .iter()
+        .filter_map(|seed| seed.frontmatter.id())
+        .collect();
+    let cards: Vec<EntityCard> = refs
+        .into_iter()
+        .map(|identity| {
+            let supporting: Vec<String> = index
+                .of(&identity)
+                .iter()
+                .filter(|id| !seed_ids.contains(id.as_str()) && !excluded.contains(*id))
+                .filter_map(|id| source.get_memory_by_id(id))
+                .filter(|memory| {
+                    is_current(&memory.frontmatter, as_of_ms) && !is_derived(&memory.frontmatter)
+                })
+                .take(MAX_SUPPORTING)
+                .map(|memory| memory.content)
+                .collect();
+            EntityCard {
+                entity_ref: identity,
+                supporting,
+            }
+        })
+        .collect();
+    render_cards(&vocab, cards)
+}
+
+fn render_cards(vocab: &EntityVocab, cards: Vec<EntityCard>) -> String {
     let with_content: Vec<EntityCard> = cards
         .into_iter()
         .filter(|card| !card.supporting.is_empty())

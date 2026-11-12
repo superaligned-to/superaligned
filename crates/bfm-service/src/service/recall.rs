@@ -124,6 +124,14 @@ impl RecallOut {
                 ]),
             ));
         }
+        if let (true, JsonValue::Object(fields)) = (self.trace, &mut out) {
+            let stages = self
+                .stages
+                .iter()
+                .map(|(name, ms)| ((*name).to_owned(), JsonValue::Number(*ms)))
+                .collect();
+            fields.push(("stagesMs".to_owned(), JsonValue::Object(stages)));
+        }
         out
     }
 }
@@ -274,6 +282,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 graph_options: Some(graph_options_of(&settings, req.overrides.max_nodes)),
                 profile: None,
                 aliases: Some(&proj.aliases),
+                entities: Some(proj.entity_index()),
             };
             let seeded = seed_stage(&mut deps, &rreq).map_err(|e| Fault::internal(e.message))?;
             laps.lap("seed");

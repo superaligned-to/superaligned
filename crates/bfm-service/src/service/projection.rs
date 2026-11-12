@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use bfm_core::entity_alias::AliasTable;
+use bfm_core::entity_recall::EntityIndex;
 use bfm_core::graph::build::{GraphFacts, graph_facts};
 use bfm_core::graph::live::LiveGraph;
 use bfm_core::graph::store::{live_facts, source_facts};
@@ -35,12 +36,22 @@ pub struct Projection {
     pub bm25: Arc<Bm25Index>,
     pub facts: Vec<GraphFacts>,
     pub live: LiveGraph,
+    entities: OnceLock<EntityIndex>,
 }
 
 impl Projection {
     #[must_use]
     pub fn graph(&self) -> &GraphView {
         self.live.view()
+    }
+
+    #[must_use]
+    pub fn entity_index(&self) -> &EntityIndex {
+        self.entities.get_or_init(|| {
+            let resolve = |reference: &str| self.aliases.resolve(reference);
+            let parts: Vec<_> = self.read.iter().map(|ns| self.snap.memories(ns)).collect();
+            EntityIndex::build(parts.iter().flat_map(|part| part.iter()), &resolve)
+        })
     }
 }
 
@@ -107,9 +118,16 @@ impl Projections {
                     bm25: Arc::new(bm25),
                     facts,
                     live,
+                    entities: OnceLock::new(),
                 })
             }
         };
+        let warm = p.clone();
+        tokio::task::spawn_blocking(move || {
+            let _ = warm.entity_index();
+        })
+        .await
+        .map_err(|e| Fault::internal(e.to_string()))?;
         if p.rev.is_none() {
             held.sets.remove(&key);
             return Ok(p);
@@ -258,10 +276,12 @@ async fn patched<S: StorageLike>(
         bm25: Arc::new((*shared.bm25).clone()),
         facts: shared.facts.clone(),
         live: shared.live.clone(),
+        entities: OnceLock::new(),
     });
     if ids.is_empty() {
         return Ok(p);
     }
+    p.entities = OnceLock::new();
     let in_read = |ns: &str| read.iter().any(|r| r == ns);
     let fresh: Vec<MemoryFile> = storage
         .memories_by_ids(ids)
