@@ -1,11 +1,9 @@
 //! The temp-then-rename write the backup sink shares.
 //!
-//! Ported from `#atomicWrite` in `apps/server/src/storage.ts`: write a
-//! UUID-suffixed sibling, rename it over the target, and remove the temp file
-//! when either step fails — the target is never observed half-written and a
-//! failed write leaves any previous version intact. No `fsync`: the Node
-//! implementation does not call it, and adding one would change the timing
-//! contract for parity's sake, not the format.
+//! Write a UUID-suffixed sibling, rename it over the target, and remove the
+//! temp file when either step fails — the target is never observed
+//! half-written and a failed write leaves any previous version intact. No
+//! `fsync`: adding one would change the timing contract, not the format.
 //!
 //! **`flush` after `write_all`, and it is not a durability change:** tokio's
 //! `fs::File` buffers writes and flushes them when the buffer fills or the

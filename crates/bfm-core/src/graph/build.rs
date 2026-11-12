@@ -1,5 +1,4 @@
-//! Derives the graph from what memories already carry (ported from
-//! `apps/server/src/graph/build.ts`).
+//! Derives the graph from what memories already carry.
 //!
 //! A record's own contribution is [`GraphFacts`], which database stores keep
 //! next to the record and rewrite in the same transaction. Every edge is then
@@ -846,13 +845,10 @@ mod tests {
 
     #[test]
     fn a_declared_kind_becomes_the_entity_nodes_subtype() {
-        let g = build_graph(
-            &[mem("m1", &[("entityRef", "project-endurance".into())])],
-            None,
-        );
+        let g = build_graph(&[mem("m1", &[("entityRef", "project-atlas".into())])], None);
         assert_eq!(
             g.nodes
-                .get(&entity_node_id("project-endurance", None))
+                .get(&entity_node_id("project-atlas", None))
                 .and_then(|node| node.subtype.clone()),
             Some(EntitySubtype::Project)
         );
@@ -947,35 +943,35 @@ mod tests {
                 mem("m1", &[("entityRef", "person:ana".into())]),
                 mem("m2", &[("entityRef", "person:ana".into())]),
                 mem("m3", &[("entityRef", "agent:codex".into())]),
-                mem("m4", &[("entityRef", "project-endurance".into())]),
+                mem("m4", &[("entityRef", "project-atlas".into())]),
             ],
             None,
         );
         let importance = |name: &str| g.nodes[&entity_node_id(name, None)].importance;
         assert!((importance("person:ana") - 0.82).abs() < 1e-9);
         assert!((importance("agent:codex") - 0.8).abs() < 1e-9);
-        assert!((importance("project-endurance") - 0.5).abs() < 1e-9);
+        assert!((importance("project-atlas") - 0.5).abs() < 1e-9);
     }
 
     #[test]
     fn a_declaration_survives_a_merge_onto_a_bare_canonical() {
         let resolve = |ref_: &str| {
-            if ref_ == "project-endurance" {
-                "endurance".to_owned()
+            if ref_ == "project-atlas" {
+                "atlas".to_owned()
             } else {
                 ref_.to_owned()
             }
         };
         let g = build_graph(
             &[
-                mem("m1", &[("entityRef", "project-endurance".into())]),
-                mem("m2", &[("entityRef", "endurance".into())]),
+                mem("m1", &[("entityRef", "project-atlas".into())]),
+                mem("m2", &[("entityRef", "atlas".into())]),
             ],
             Some(&resolve),
         );
         assert_eq!(
             g.nodes
-                .get(&entity_node_id("endurance", Some(&resolve)))
+                .get(&entity_node_id("atlas", Some(&resolve)))
                 .and_then(|node| node.subtype.clone()),
             Some(EntitySubtype::Project)
         );
@@ -984,19 +980,19 @@ mod tests {
     #[test]
     fn a_bare_raw_ref_whose_canonical_is_typed_classifies_through_the_fallback() {
         let resolve = |ref_: &str| {
-            if ref_ == "endurance" {
-                "project-endurance".to_owned()
+            if ref_ == "atlas" {
+                "project-atlas".to_owned()
             } else {
                 ref_.to_owned()
             }
         };
         let g = build_graph(
-            &[mem("m1", &[("entityRef", "endurance".into())])],
+            &[mem("m1", &[("entityRef", "atlas".into())])],
             Some(&resolve),
         );
         assert_eq!(
             g.nodes
-                .get(&entity_node_id("project-endurance", Some(&resolve)))
+                .get(&entity_node_id("project-atlas", Some(&resolve)))
                 .and_then(|node| node.subtype.clone()),
             Some(EntitySubtype::Project)
         );

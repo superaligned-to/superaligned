@@ -1,5 +1,4 @@
 {
-  "generatedBy": "apps/server/scripts/generate-search-vectors.mjs",
   "notes": {
     "scoreComparison": "scores assert exact ordering and id sequence; the f64 value asserts within 1 ULP (bit distance) because Math.log and f64::ln may differ in the last mantissa bit"
   },

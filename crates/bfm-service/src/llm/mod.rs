@@ -1,11 +1,11 @@
 //! The LLM seam: one client, five transports, two tiers.
 //!
-//! Ported from `apps/server/src/llm.ts`. Call sites ask for
-//! `fast` or `deep` and never name a model, so switching between the Codex CLI
-//! and any Chat Completions endpoint is a config edit rather than a sweep
-//! through the tree. The in-flight cap lives here rather than in the transport
-//! because the observe operation is caller-driven: an agent looping on observe
-//! would otherwise spawn one subprocess per flush until the host runs out.
+//! Call sites ask for `fast` or `deep` and never name a model, so switching
+//! between the Codex CLI and any Chat Completions endpoint is a config edit
+//! rather than a sweep through the tree. The in-flight cap lives here rather
+//! than in the transport because the observe operation is caller-driven: an
+//! agent looping on observe would otherwise spawn one subprocess per flush
+//! until the host runs out.
 //!
 //! The transports are [`openai`] (Chat Completions over HTTP) and the CLI
 //! backends [`codex`], [`claude`] and [`opencode`], each spawned per call

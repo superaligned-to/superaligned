@@ -1,4 +1,4 @@
-//! The search port, mirroring `apps/server/src/search/port.ts`.
+//! The search port.
 //!
 //! Lexical and vector hits return separately. Merging them here would hide a
 //! vector-side outage inside a plausible-looking lexical result set, and the

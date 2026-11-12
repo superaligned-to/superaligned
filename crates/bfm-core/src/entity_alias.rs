@@ -1,5 +1,5 @@
 //! Which entity names mean the same thing, and which deliberately do not
-//! (ported from `apps/server/src/entity-alias.ts`).
+//!.
 //!
 //! An entity's identity used to be its lowercased name, so `orbit` and
 //! `project:orbit` were unrelated with no way to say otherwise. Merging
@@ -533,7 +533,7 @@ mod tests {
         let table = build_alias_table(&[same("Orbit", "Project:Orbit")]);
         assert!(table.decided("project:orbit", "orbit"));
         assert!(table.decided("orbit", "PROJECT:ORBIT"));
-        assert!(!table.decided("orbit", "endurance"));
+        assert!(!table.decided("orbit", "atlas"));
     }
 
     #[test]

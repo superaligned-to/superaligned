@@ -1,11 +1,10 @@
 //! The shared doctor's transport half: the probe, its refusal sentences and
 //! the sustained-rate sample.
 //!
-//! Ported from `apps/server/src/cli/doctor.ts`. What lives here
-//! is everything that needs only an HTTP client and the config: the one probe
-//! with its timeout, the reason table that turns a socket failure into a
-//! sentence, the `{error}` reader, the namespace reader, the refusal builder
-//! and the sustained-rate line.
+//! What lives here is everything that needs only an HTTP client and the config:
+//! the one probe with its timeout, the reason table that turns a socket failure
+//! into a sentence, the `{error}` reader, the namespace reader, the refusal
+//! builder and the sustained-rate line.
 //!
 //! **What is deliberately not here**:
 //!

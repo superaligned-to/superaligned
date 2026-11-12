@@ -1,5 +1,4 @@
-//! What an agent said about a recall's outcome, the file side (ported from
-//! `apps/server/src/recall-feedback.ts`).
+//! What an agent said about a recall's outcome, the file side.
 //!
 //! The record is advisory: it never feeds ranking, corrections or forgetting,
 //! and it carries no free text, so the only thing retained is which memory a

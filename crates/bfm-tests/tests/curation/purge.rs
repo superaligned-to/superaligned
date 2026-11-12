@@ -1,8 +1,7 @@
 //! The purge golden lane, part of `tests/curation/*`.
 //!
 //! `fixtures/curation/memory-ops-cases.json`'s `purge` section is recorded
-//! from the running Node implementation by
-//! `apps/server/scripts/generate-memory-ops-fixture.mjs`: a seeded corpus with
+//! from the reference implementation: a seeded corpus with
 //! one record per gate, the three ledgers a purge erases from, and the vector
 //! sidecar. Each run replays against a fresh store and compares the report,
 //! the surviving memories and the bytes of every file the purge rewrites.

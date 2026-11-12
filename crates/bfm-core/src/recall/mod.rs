@@ -1,5 +1,5 @@
 //! The recall pipeline: seed search, merge, filter, associate, boost,
-//! diversify, pack (ported from `apps/server/src/recall.ts`).
+//! diversify, pack.
 //!
 //! The whole pipeline runs server-side and returns packed context. The agent
 //! never traverses anything.

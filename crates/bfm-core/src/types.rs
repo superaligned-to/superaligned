@@ -1,4 +1,4 @@
-//! The memory domain types, matching `apps/server/src/types.ts`.
+//! The memory domain types.
 //!
 //! `MemoryFrontmatter` is backed by the parsed field map rather than typed
 //! fields, because that is what the Node parser is: it checks the six required

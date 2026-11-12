@@ -1,5 +1,4 @@
-//! The correction detector and its target resolution (ported from
-//! `apps/server/src/correction.ts`).
+//! The correction detector and its target resolution.
 //!
 //! The detector decides whether a correction happened; the model only supplies
 //! the corrected text. Moving the destroy decision onto a model output field

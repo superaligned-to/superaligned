@@ -41,8 +41,8 @@ pub fn encode_namespace(namespace: &str) -> String {
 /// an astral character encodes to five hex digits and the decoder consumes
 /// four, so it does not round-trip (the recorded case is `"🎈"`); and a
 /// `~d800`-style surrogate decodes to U+FFFD here because a Rust `String`
-/// cannot hold a lone surrogate. Both are upstream defects preserved for file
-/// format parity rather than silently corrected.
+/// cannot hold a lone surrogate. Both are defects preserved for file
+/// format compatibility rather than silently corrected.
 #[must_use]
 pub fn decode_namespace(encoded: &str) -> String {
     let mut decoded = String::with_capacity(encoded.len());
@@ -100,9 +100,9 @@ mod tests {
     }
 
     #[test]
-    fn astral_namespaces_keep_the_node_encodings_lossy_round_trip() {
-        // Preserved upstream defect (see `decode_namespace`): the port must
-        // write the same directory markers the Node engine wrote.
+    fn astral_namespaces_keep_the_legacy_lossy_round_trip() {
+        // Preserved defect (see `decode_namespace`): the encoder must write
+        // the same directory markers existing stores use.
         assert_eq!(encode_namespace("🎈"), "~1f388");
         assert_eq!(decode_namespace("~1f388"), "Ἰ8");
         assert_eq!(decode_namespace("~d800"), "\u{fffd}");

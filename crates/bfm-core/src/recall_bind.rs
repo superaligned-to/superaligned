@@ -1,5 +1,4 @@
-//! Which ceiling decided the result, and what the scores looked like (ported
-//! from `apps/server/src/recall-bind.ts`).
+//! Which ceiling decided the result, and what the scores looked like.
 //!
 //! A trace says what happened at each stage. It does not say which constraint
 //! caused it, and that is the question an operator actually has: three separate

@@ -1,6 +1,5 @@
 //! One line per recall, beside the ingest log: what was asked, under which
-//! parameters, what came back and how long it took (ported from
-//! `apps/server/src/recall-log.ts`).
+//! parameters, what came back and how long it took.
 //!
 //! Prompt and returned context pass the same screening and expiration rules as
 //! retained ingest text; only an admin reads their content back.
@@ -69,8 +68,8 @@ pub struct RecallLogEntry {
     pub selected_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub walk: Option<Vec<RecordedWalk>>,
-    /// `{ id: score }`, the shape the Node reader indexes by id. Kept as raw
-    /// JSON so a field this port does not know still round-trips.
+    /// `{ id: score }`, the shape readers index by id. Kept as raw
+    /// JSON so an unknown field still round-trips.
     pub scores: JsonValue,
     pub packed_tokens: f64,
     pub truncated: bool,

@@ -1,5 +1,4 @@
-//! The search page's paging surface (ported from
-//! `apps/server/src/search-pagination.ts` and the `paginate(...)` limit
+//! The search page's paging surface` limit
 //! validation it borrows).
 //!
 //! Search once; page the ranked result without another AI call or access-count

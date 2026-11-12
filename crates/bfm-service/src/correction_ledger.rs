@@ -1,6 +1,5 @@
 //! The corrections ledger: one file answers what corrections the system saw
-//! and what it did with them (ported from
-//! `apps/server/src/correction-ledger.ts`, END-1099 U10).
+//! and what it did with them.
 //!
 //! A detection, an application, a refusal and an undo share a record shape
 //! because the read models over this ledger should not have to know which

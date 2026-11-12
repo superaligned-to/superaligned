@@ -1,7 +1,7 @@
 //! The signal scanner: the built-in lists, their bounds, the levels, and the
 //! `iu`-flag compilation the settings write validates against.
 //!
-//! Ported from `apps/server/src/signal.ts`. The scanner and the compilation
+//! The scanner and the compilation
 //! live here because both share the workspace's operator-pattern matcher —
 //! `crate::pattern`. Node's memo is reproduced
 //! keyed by the JSON of the word lists: the store re-reads its file per
@@ -24,7 +24,7 @@ pub const LEVELS: [&str; 3] = ["high", "medium", "low"];
 pub const SIGNAL_WORDS_MAX: usize = 64;
 pub const SIGNAL_WORD_LEN_MAX: usize = 128;
 
-/// The built-in lists, exactly as the TypeScript object freezes them.
+/// The built-in lists.
 #[must_use]
 pub fn default_signal_words() -> [(&'static str, Vec<&'static str>); 3] {
     [

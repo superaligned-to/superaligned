@@ -1,4 +1,4 @@
-//! Keyset pages (ported from `apps/server/src/pagination.ts`).
+//! Keyset pages.
 //!
 //! New items ahead of the cursor cannot duplicate earlier results: the cursor
 //! carries the last key, not an offset, and is bound to its filters by a

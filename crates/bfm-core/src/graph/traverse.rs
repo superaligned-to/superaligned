@@ -1,5 +1,4 @@
-//! Best-first traversal with a bounded frontier (ported from
-//! `apps/server/src/graph/traverse.ts`).
+//! Best-first traversal with a bounded frontier.
 //!
 //! `maxHops` is a safety ceiling on worst-case work, not how candidates are
 //! chosen. Selection is the beam and the score floor: a tenth hop along strong

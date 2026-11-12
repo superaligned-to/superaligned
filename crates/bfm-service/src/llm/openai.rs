@@ -4,7 +4,7 @@
 //! LocalAI. The Responses API is richer and only OpenAI answers it, so using it
 //! here would rule out every local model this transport exists to reach.
 //!
-//! Ported from `apps/server/src/llm-openai.ts`.
+//!
 //!
 //! The request carries a model, messages and nothing else. `response_format`,
 //! `temperature` and the rest are all optional in the spec and inconsistently

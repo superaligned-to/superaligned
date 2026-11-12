@@ -1,11 +1,10 @@
 //! The meter: what the transports call to record an attempt.
 //!
-//! Ported from `apps/server/src/costs/meter.ts`. The Node shape
-//! wraps a `fetch`; this port's transports own their HTTP clients, so the same
-//! two steps are exposed directly: [`classify_provider`] decides the provider
-//! from the endpoint, [`finish_from_response`] turns a response's body into
-//! the finished attempt's fields. Only numeric usage data is retained — never
-//! prompts, responses, headers or credentials.
+//! Transports own their HTTP clients, so two steps are exposed directly:
+//! [`classify_provider`] decides the provider from the endpoint,
+//! [`finish_from_response`] turns a response's body into the finished
+//! attempt's fields. Only numeric usage data is retained — never prompts,
+//! responses, headers or credentials.
 
 use std::path::Path;
 use std::time::Instant;

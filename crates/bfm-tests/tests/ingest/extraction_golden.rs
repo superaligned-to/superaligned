@@ -1,9 +1,7 @@
-//! The extraction/judge golden lane (END-1099 U9; KTD-9).
+//! The extraction/judge golden lane.
 //!
-//! `fixtures/ingest/extraction-cases.json` is recorded from the running Node
-//! implementation (zod) by `apps/server/scripts/generate-extraction-fixture.mjs`
-//! (needs `pnpm install`: `extraction.ts` imports `zod`). This lane replays it
-//! through the Rust schema:
+//! `fixtures/ingest/extraction-cases.json` is recorded from the reference
+//! implementation. This lane replays it through the Rust schema:
 //!
 //! - the instruction and the judge's system text, byte for byte;
 //! - every output case: the accepted value (null/absent folding, subject

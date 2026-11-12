@@ -1,8 +1,8 @@
 //! Importance: the pure heuristic, no model call.
 //!
-//! Ported from `apps/server/src/importance.ts`. Importance is
-//! consulted on every candidate and again on every retention pass, so paying
-//! for inference here would put a model call on the hot path twice over.
+//! Importance is consulted on every candidate and again on every retention
+//! pass, so paying for inference here would put a model call on the hot path
+//! twice over.
 //!
 //! The patterns run on the workspace's own matcher (`crate::pattern`), which
 //! is the same engine the never-store rules use; the boost/damp tables are the
@@ -12,7 +12,7 @@ use crate::category_vocab::CategoryVocab;
 use crate::pattern::{Flags, Pattern};
 use crate::types::{ImportanceLevel, ImportanceScore, MemoryCategory};
 
-/// The category weights, in the order the TypeScript object lists them.
+/// The category weights.
 pub const CATEGORY_WEIGHTS: [(MemoryCategory, f64); 10] = [
     (MemoryCategory::Decision, 0.75),
     (MemoryCategory::Principle, 0.75),

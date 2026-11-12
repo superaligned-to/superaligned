@@ -1,8 +1,7 @@
 //! The lifecycle-matrix lane.
 //!
-//! `fixtures/lifecycle-matrix.json` is recorded from the Node matrix by
-//! `apps/server/scripts/generate-lifecycle-matrix.mjs`. Two things are proved
-//! here:
+//! `fixtures/lifecycle-matrix.json` is recorded from the reference matrix. Two
+//! things are proved here:
 //!
 //! 1. the nine rows — ids, titles and all five dimensions — and the
 //!    test-name rendering are the recorded ones, so a rename or a reordered row
@@ -12,8 +11,8 @@
 //!    fixture, `applies_to` skips carried with their reason, and every row
 //!    failing on its own identity.
 //!
-//! The behaviours asserted here are the ones `apps/server/test/lifecycle-matrix.test.ts`
-//! asserts. The runner differs in shape (outcomes returned instead of a test
+//! The behaviours asserted here are the ones the reference runner asserts. The
+//! runner differs in shape (outcomes returned instead of a test
 //! framework registering them), not in what it guarantees.
 
 use bfm_core::js_json::JsonValue;

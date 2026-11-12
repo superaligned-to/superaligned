@@ -1,5 +1,4 @@
-//! The one place a token budget is enforced (ported from
-//! `apps/server/src/recall-budget.ts`).
+//! The one place a token budget is enforced.
 //!
 //! Two budgets — characters and estimated tokens — run in the same loop,
 //! because enforcing them in different places is how one silently stops

@@ -1,8 +1,7 @@
 //! Cost totals: the shapes the costs view leads with.
 //!
-//! Ported from `apps/server/src/costs/summary.ts`. Failed calls
-//! whose cost is known are subtotalled separately; the rest of `failed_calls`
-//! is unknown, not free.
+//! Failed calls whose cost is known are subtotalled separately; the rest of
+//! `failed_calls` is unknown, not free.
 
 use serde::Serialize;
 

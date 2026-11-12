@@ -1,7 +1,7 @@
 //! Idempotency fingerprints: the "have we already processed this" check the
 //! write path runs before doing work.
 //!
-//! Ported from `apps/server/src/persistence/idempotency.ts`.
+//!
 //! The store keeps one marker row per fingerprint, so a check reads one row
 //! and memory stays bounded. `state/idempotency.jsonl` is the older log shape
 //! and is still read, so fingerprints recorded before the markers count.

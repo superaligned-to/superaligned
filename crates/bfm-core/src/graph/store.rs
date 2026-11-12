@@ -1,5 +1,4 @@
-//! The derived graph for a namespace set (ported from
-//! `apps/server/src/graph/store.ts`).
+//! The derived graph for a namespace set.
 //!
 //! A view is assembled from per-record [`GraphFacts`]: database stores keep
 //! them next to each record, and [`GraphStore`] derives them from a corpus

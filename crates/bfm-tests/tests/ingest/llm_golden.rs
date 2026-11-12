@@ -1,9 +1,7 @@
-//! The LLM-client golden lane (END-1099 U9; KTD-9).
+//! The LLM-client golden lane.
 //!
-//! `fixtures/ingest/llm-cases.json` is recorded from the running Node
-//! implementation by `apps/server/scripts/generate-llm-fixture.mjs` (needs
-//! `pnpm install`; the codex transport imports `cross-spawn` through the cost
-//! meter). This lane replays it:
+//! `fixtures/ingest/llm-cases.json` is recorded from the reference
+//! implementation. This lane replays it:
 //!
 //! - `extractJson` accept/refuse cases;
 //! - the event-stream readers: `summarizeFailure` ranking and unwrapping,

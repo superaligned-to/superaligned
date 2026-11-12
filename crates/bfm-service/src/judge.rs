@@ -1,9 +1,8 @@
 //! The durability judge: a second, cheap gate after the heuristic.
 //!
-//! Ported from `apps/server/src/judge.ts`. The heuristic scores
-//! what a fact looks like; the judge asks whether it will still be true and
-//! useful later. Runs on the fast tier — this fires per candidate, not per
-//! flush.
+//! The heuristic scores what a fact looks like; the judge asks whether it will
+//! still be true and useful later. Runs on the fast tier — this fires per
+//! candidate, not per flush.
 //!
 //! An unreachable judge must not silently drop a candidate: keeping is the
 //! recoverable outcome (a bad memory can be superseded, a lost one cannot),
@@ -18,7 +17,7 @@ use crate::llm::{
     ChatMessage, CompleteRequest, LlmClient, Schema, Tier, system_message, user_message,
 };
 
-/// The judge's system text, joined as the TypeScript array's `join("\n")`.
+/// The judge's system text, one line per element joined with `\n`.
 pub const JUDGE_SYSTEM: &str = "You judge whether an extracted memory is worth storing.\nReturn JSON only: {\"keep\": boolean, \"reason\": string}.\n\nKeep concrete facts about people, projects and the world, including one-time\nevents: what happened and when is worth remembering later.\nReject restatements of the agent's own output, the status of the task in\nprogress, speculation the user has not committed to, and fragments that only\nmade sense inside the turn they came from.";
 
 /// The judge's answer.

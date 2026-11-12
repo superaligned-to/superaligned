@@ -1,10 +1,9 @@
 //! Credential screening and operator never-store rules.
 //!
-//! Ported from `apps/server/src/sanitize.ts`. A credential
-//! pasted into a conversation would otherwise be extracted as a durable fact,
-//! written to plaintext markdown, sent to a third-party embedding endpoint and
-//! re-injected into future prompts; this runs before both the storage write
-//! and the embedding call.
+//! A credential pasted into a conversation would otherwise be extracted as a
+//! durable fact, written to plaintext markdown, sent to a third-party embedding
+//! endpoint and re-injected into future prompts; this runs before both the
+//! storage write and the embedding call.
 //!
 //! Patterns are high-confidence shapes only. A loose matcher here silently
 //! drops real memories, which is the failure nobody notices. The shapes are

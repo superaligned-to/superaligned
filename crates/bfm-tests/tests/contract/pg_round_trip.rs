@@ -1,8 +1,6 @@
 //! The PostgreSQL contract lane. No mocks for the store.
 //!
-//! The scenarios are `apps/server/src/persistence/postgres.test.ts` and the
-//! real-service half of `apps/server/src/persistence/cache.test.ts`,
-//! re-expressed against the Rust backend, plus the U5-specific modes: the
+//! The scenarios cover the store contract against the Rust backend, plus the
 //! `sslmode` translations, the migration ladder's version-1 upgrade, and the
 //! lock behavior of a pending transaction. Every test talks to the real
 //! server named by the environment; nothing here mocks a database.

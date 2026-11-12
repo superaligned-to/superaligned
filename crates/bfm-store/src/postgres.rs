@@ -1,16 +1,15 @@
 //! The PostgreSQL backend: schema v3, the migration ladder under the advisory
 //! lock, and the `StorageLike`/`StateStore` surface.
 //!
-//! Formats are frozen: the Node engine (`apps/server/src/persistence/postgres.ts`)
-//! and this one must read each other's rows. The observable semantics are the Node ones: `with_lock` and every
-//! state mutation are one transaction holding a `pg_advisory_xact_lock` on
-//! `<identity>:state:<key>`, the shared `schema_version` row takes its
-//! revision bump *late* in the transaction (after all workflow locks, so no
-//! lock cycle can form), `write_memory` upserts with the namespace-conflict
-//! refusal, patches serialize `for update`, `record_access`/`record_recurrence`
-//! bump in SQL so concurrent writers cannot lose an increment, and the
-//! `memory:<identity>:<version>:<url-encoded id>` cache key is the same string
-//! the Node engine writes.
+//! Formats are frozen: a store written by an earlier build must keep reading.
+//! `with_lock` and every state mutation are one transaction holding a
+//! `pg_advisory_xact_lock` on `<identity>:state:<key>`, the shared
+//! `schema_version` row takes its revision bump *late* in the transaction
+//! (after all workflow locks, so no lock cycle can form), `write_memory`
+//! upserts with the namespace-conflict refusal, patches serialize `for update`,
+//! `record_access`/`record_recurrence` bump in SQL so concurrent writers cannot
+//! lose an increment, and the `memory:<identity>:<version>:<url-encoded id>`
+//! cache key is the same string the Node engine writes.
 //!
 //! - **Nested transactions join the outer one.** Rust has no
 //!   `AsyncLocalStorage`; the active transaction lives in a tokio task-local

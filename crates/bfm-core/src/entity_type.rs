@@ -1,4 +1,4 @@
-//! The kinds an entity node can be, matching `apps/server/src/entity-type.ts`.
+//! The kinds an entity node can be.
 //!
 //! A node's subtype is derived, never stored: it comes from the `entityRef`
 //! spellings the memories already carry, so the graph cannot disagree with the
@@ -188,7 +188,7 @@ pub fn is_entity_subtype(value: &str) -> bool {
 /// The kind a single `entityRef` spelling declares, if any.
 ///
 /// Three conventions, most explicit first: a colon qualifier
-/// (`project:orbit`), a dash prefix (`project-endurance`), and a dash suffix
+/// (`project:orbit`), a dash prefix (`project-atlas`), and a dash suffix
 /// (`superaligned-company`). A qualifier outside the vocabulary (`system:codex`,
 /// `repo:…`) declares nothing but does not block the other forms, so
 /// `repo:acme-company` still reads as a company. Everything else is untyped.
@@ -382,11 +382,11 @@ mod tests {
     #[test]
     fn a_dash_prefix_beats_a_dash_suffix() {
         assert_eq!(
-            classify_entity_subtype("project-endurance"),
+            classify_entity_subtype("project-atlas"),
             Some(EntitySubtype::Project)
         );
         assert_eq!(
-            classify_entity_subtype("project-endurance-company"),
+            classify_entity_subtype("project-atlas-company"),
             Some(EntitySubtype::Project),
             "the prefix loop runs first"
         );

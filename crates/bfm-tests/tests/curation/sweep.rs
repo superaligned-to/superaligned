@@ -1,8 +1,7 @@
 //! The parameter-sweep golden lane (part of `tests/curation/*`).
 //!
 //! `fixtures/curation/memory-ops-cases.json`'s `sweep` section is recorded
-//! from the running Node implementation by
-//! `apps/server/scripts/generate-memory-ops-fixture.mjs`: a linked corpus, one
+//! from the reference implementation: a linked corpus, one
 //! search at the widest K and sixteen combinations that each take a prefix.
 //! The lane replays the packed context, the included ids, the clamping flag
 //! and the per-knob influence, and asserts the single-search property.

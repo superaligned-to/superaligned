@@ -2,11 +2,11 @@
 //! extraction state. Flush fires on signal, turn count or elapsed time, all
 //! decided here.
 //!
-//! Ported from `apps/server/src/buffer.ts` (END-1099 U9). Every buffer is
-//! keyed. Upstream's default-key fallback cleared the wrong buffer on success,
-//! and a fingerprint over turn text alone let one session suppress another's
-//! extraction, so the key participates in both — the fingerprint hashes
-//! `"{key} {body}"`, and `should_queue`/`take` share the `seen` set.
+//! Every buffer is keyed. A default-key fallback cleared the wrong
+//! buffer on success, and a fingerprint over turn text alone let one session
+//! suppress another's extraction, so the key participates in both — the
+//! fingerprint hashes `"{key} {body}"`, and `should_queue`/`take` share the
+//! `seen` set.
 //!
 //! The clock is injected (`now` returning epoch milliseconds), because the
 //! timeout trigger is a tested boundary rather than a wall-clock accident.

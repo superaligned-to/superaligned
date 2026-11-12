@@ -1,6 +1,5 @@
 //! Extraction: one schema-constrained call per flush.
 //!
-//! Ported from `apps/server/src/extraction.ts` and `entity-type.ts`.
 //! The correction field is part of the schema from the outset: adding it later
 //! would mean a schema edit and a prompt edit after extraction is already
 //! running against real turns.
@@ -84,7 +83,7 @@ pub fn extraction_guidance() -> String {
 }
 
 /// The instruction the extractor is called with when the store carries none.
-/// Built exactly as the TypeScript array's `join("\n")`: one line per element.
+/// One line per element, joined with `\n`.
 #[must_use]
 pub fn extraction_instruction() -> String {
     [

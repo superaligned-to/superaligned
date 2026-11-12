@@ -1,10 +1,5 @@
 //! Locators and derived paths: where a record lands, which path segments are
 //! safe to build, and the raw digests the store derives file names from.
-//!
-//! Ported from `apps/server/src/storage.ts` (`memoryLocatorFor`,
-//! `assertSafeSegment`, `assertNamespaceDirsStable`, `#locatorFor`,
-//! `#absoluteFor`) and the `createHash("sha256")` derivations in
-//! `src/persistence/{idempotency,pending}.ts`.
 
 use std::path::{Component, Path, PathBuf};
 

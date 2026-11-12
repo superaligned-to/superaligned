@@ -1,6 +1,6 @@
 //! The log scrubber: credential shapes masked wherever they appear in text.
 //!
-//! Ported from `apps/server/src/log.ts`. log.ts's full sink and ring buffer
+//! log.ts's full sink and ring buffer
 //! are not ported; they land with `health`/`doctor` if a caller needs them.
 //! The ingest log needs `scrub_text` and the two key rules. A value that
 //! names credential material, or a value that *looks* like one, is masked

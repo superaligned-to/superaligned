@@ -1,10 +1,9 @@
 //! The cost ledger: what every paid call was, what it cost, and what it would
 //! have cost at API rates.
 //!
-//! Ported from `apps/server/src/costs/*`. Integer picodollars
-//! throughout, because a cent of embedding spend is 10^10 picodollars and
-//! floating point rounds the wrong way; cached input and reasoning tokens are
-//! subsets of the provider's counts, never additions.
+//! Integer picodollars throughout, because a cent of embedding spend is 10^10
+//! picodollars and floating point rounds the wrong way; cached input and
+//! reasoning tokens are subsets of the provider's counts, never additions.
 //!
 //! `fixtures/ingest/costs-cases.json` records Node's pricing verdicts, summary
 //! totals and the ledger's on-disk JSONL lines; the lane replays them.

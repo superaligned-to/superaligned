@@ -1,10 +1,8 @@
 //! Every production write composes an envelope first.
 //!
-//! Ported from `apps/server/src/write-envelope.ts`. The Node
-//! original seals with a private symbol so a caller cannot hand-assemble one
-//! and bypass validation; the Rust shape is a plain struct whose only
-//! constructor is [`compose_memory_envelope`], and the frontmatter it carries
-//! is built field by field here.
+//! The envelope is a plain struct whose only constructor is
+//! [`compose_memory_envelope`], so a caller cannot hand-assemble one and bypass
+//! validation; the frontmatter it carries is built field by field here.
 //!
 //! Two modes. Operator- or system-built input composes strict: an invalid value
 //! is a caller bug and must surface. Machine-generated input (extraction,
@@ -463,7 +461,7 @@ mod tests {
     #[test]
     fn a_write_records_the_workspace_it_came_from() {
         let mut here = input("a durable fact");
-        here.workspace = Some("plasma".to_owned());
+        here.workspace = Some("atlas".to_owned());
         let sealed = compose_memory_envelope(&here, &context(), ComposeOptions::default())
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
@@ -471,7 +469,7 @@ mod tests {
                 .frontmatter
                 .get("workspace")
                 .and_then(JsonValue::as_str),
-            Some("plasma")
+            Some("atlas")
         );
         let plain = compose_memory_envelope(
             &input("a durable fact"),

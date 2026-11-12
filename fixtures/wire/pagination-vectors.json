@@ -1,5 +1,4 @@
 {
-  "generatedBy": "apps/server/scripts/generate-pagination-vectors.mjs",
   "notes": {
     "collation": "keyset ordering uses localeCompare (ICU). Code-point order agrees with it on every key shape the routes build (recorded in `collation.keys`); `mixedCase` and `punctuation` record where the two differ, which no route reaches."
   },

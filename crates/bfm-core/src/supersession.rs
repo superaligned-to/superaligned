@@ -1,5 +1,5 @@
 //! A supersession key answers "which earlier fact is this one replacing?"
-//! (ported from `apps/server/src/supersession.ts`).
+//!.
 //!
 //! The namespace is its first component, so a candidate in one namespace can
 //! never match a predecessor in another — without that, one agent's correction

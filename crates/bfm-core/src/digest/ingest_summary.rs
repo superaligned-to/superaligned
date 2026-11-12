@@ -1,5 +1,5 @@
 //! The ingest funnel, derived from the queue rather than kept alongside it
-//! (ported from `apps/server/src/ingest-summary.ts`).
+//!.
 //!
 //! The queue entries are the only source of truth, so this reads them and
 //! nothing else: no clock, no disk, no model. The window boundaries and the

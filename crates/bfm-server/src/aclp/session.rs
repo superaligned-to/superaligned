@@ -176,12 +176,12 @@ mod tests {
 
     #[test]
     fn structured_content_names_the_repo_else_the_directory() {
-        let full = json!({"cwd": "/w/plasma/crates", "root": "/w/plasma", "repo": "plasma", "branch": "main", "date": "2026-11-10"});
+        let full = json!({"cwd": "/w/atlas/crates", "root": "/w/atlas", "repo": "atlas", "branch": "main", "date": "2026-11-10"});
 
         assert_eq!(
             Workspace::from_structured(&full),
             Some(Workspace {
-                name: "plasma".to_owned(),
+                name: "atlas".to_owned(),
                 branch: Some("main".to_owned())
             })
         );
@@ -194,8 +194,8 @@ mod tests {
         );
         assert_eq!(Workspace::from_structured(&json!({})), None);
         assert_eq!(
-            Workspace::from_ref("file:///w/plasma", None).map(|w| w.name),
-            Some("plasma".to_owned())
+            Workspace::from_ref("file:///w/atlas", None).map(|w| w.name),
+            Some("atlas".to_owned())
         );
     }
 
@@ -205,15 +205,15 @@ mod tests {
 
         assert_eq!(sessions.query("s", "keep going", None), "keep going");
 
-        sessions.set_workspace("s", Workspace::from_ref("file:///w/plasma", None));
+        sessions.set_workspace("s", Workspace::from_ref("file:///w/atlas", None));
 
         assert_eq!(
             sessions.query("s", "fix the flaky stem test", None),
-            "fix the flaky stem test\nplasma"
+            "fix the flaky stem test\natlas"
         );
         assert_eq!(
             sessions.query("s", "keep going", None),
-            "fix the flaky stem test\nkeep going\nplasma"
+            "fix the flaky stem test\nkeep going\natlas"
         );
 
         sessions.end("s");

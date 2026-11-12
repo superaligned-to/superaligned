@@ -1,9 +1,8 @@
 //! Pricing: usage normalization, the rate-card lookup, and the API-equivalent
 //! estimate.
 //!
-//! Ported from `apps/server/src/costs/pricing.ts`. Integer
-//! picodollars throughout (`i128` here, `BigInt` in Node); cached input and
-//! reasoning are subsets of the provider's counts, never additional tokens.
+//! Integer picodollars throughout (`i128` here, `BigInt` in Node); cached input
+//! and reasoning are subsets of the provider's counts, never additional tokens.
 
 use bfm_core::js_json::JsonValue;
 

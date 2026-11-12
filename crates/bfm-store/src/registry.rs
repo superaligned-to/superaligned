@@ -1,8 +1,7 @@
 //! The backend registry: resolves a state path to the store bound to it, and
 //! carries the closed-set dispatch the ports cannot express as trait objects.
 //!
-//! Ported from `apps/server/src/persistence/registry.ts`. The
-//! Node registry keeps module-level maps: roots bound to a backend at boot,
+//! The Node registry keeps module-level maps: roots bound to a backend at boot,
 //! The port keeps the same shape and the same observable routing:
 //!
 //! - the most specific bound root wins;

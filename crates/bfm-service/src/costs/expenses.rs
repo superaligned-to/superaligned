@@ -1,8 +1,7 @@
 //! Recorded expenses: the operator-entered costs beside the metered ones.
 //!
-//! Ported from `apps/server/src/costs/expenses.ts`. The file is
-//! `state/costs/expenses.json` (a JSON array), written under the same
-//! read-modify-write lock as everything else in `state/costs/`.
+//! The file is `state/costs/expenses.json` (a JSON array), written under the
+//! same read-modify-write lock as everything else in `state/costs/`.
 
 use std::path::{Path, PathBuf};
 

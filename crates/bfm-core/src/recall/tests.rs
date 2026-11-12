@@ -1039,13 +1039,13 @@ fn a_memory_from_the_callers_workspace_wins_a_tie_and_others_still_recall() {
             "mem-elsewhere",
             "The staging port is 8080.",
             "team",
-            &[("workspace", JsonValue::String("varco".into()))],
+            &[("workspace", JsonValue::String("harbor".into()))],
         ),
         mem(
             "mem-here",
             "The staging port is 8080.",
             "team",
-            &[("workspace", JsonValue::String("plasma".into()))],
+            &[("workspace", JsonValue::String("atlas".into()))],
         ),
     ];
     let source = source_of(&files);
@@ -1060,14 +1060,14 @@ fn a_memory_from_the_callers_workspace_wins_a_tie_and_others_still_recall() {
     };
 
     assert_eq!(
-        ids(Some("plasma"))
+        ids(Some("atlas"))
             .ok()
             .and_then(|v| v.first().cloned())
             .as_deref(),
         Some("mem-here")
     );
     assert_eq!(
-        ids(Some("varco"))
+        ids(Some("harbor"))
             .ok()
             .and_then(|v| v.first().cloned())
             .as_deref(),

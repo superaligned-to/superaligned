@@ -1,6 +1,4 @@
 {
-  "generatedBy": "apps/server/scripts/generate-doctor-fixtures.mjs",
-  "source": "apps/server/src/cli/doctor.ts",
   "absentBody": {
     "error": null,
     "namespaces": []

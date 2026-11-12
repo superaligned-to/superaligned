@@ -7,11 +7,11 @@
 //! regardless of construction order, which is what makes the content hash
 //! stable.
 //!
-//! The byte contract with the Node writer is exact: same fence, one
+//! The byte contract with existing files is exact: same fence, one
 //! `key: <compact JSON>` line per field in key order, one blank line, the body
-//! with its trailing whitespace trimmed, one final newline. `frontmatter.rs`
-//! in the TypeScript tree is the reference; `fixtures/store/frontmatter-shapes.json`
-//! records what it wrote and a Rust lane compares against those bytes.
+//! with its trailing whitespace trimmed, one final newline.
+//! `fixtures/store/frontmatter-shapes.json` records the expected bytes and a
+//! lane compares against them.
 
 use crate::js_json::JsonValue;
 use crate::js_text::{js_trim, js_trim_end};

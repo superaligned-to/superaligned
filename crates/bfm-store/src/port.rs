@@ -1,12 +1,9 @@
 //! The storage seam: the ports every backend implements, the vocabulary they
 //! share, and the errors they raise.
 //!
-//! Ported from `apps/server/src/storage-port.ts`, `apps/server/src/persistence/port.ts`
-//! and `apps/server/src/persistence/cache.ts`. The seam
-//! already existed in TS precisely so the conformance lane could run against
-//! any backend; this module keeps that property in Rust.
+//! The seam exists so the conformance lane can run against any backend.
 //!
-//! **Convention chosen for this port:** the pinned toolchain has no
+//! **Convention:** the pinned toolchain has no
 //! dyn-compatible `async fn` in traits, and `StateStore::with_lock<T>` carries
 //! a generic result that a trait object cannot express at all. The ports are
 //! therefore native async traits (not object-safe), the conformance lanes are

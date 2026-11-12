@@ -1,11 +1,11 @@
 //! The correction apply/undo golden lane, part of `tests/curation/*`.
 //!
 //! `fixtures/curation/memory-ops-cases.json`'s `corrections` section is
-//! recorded from the running Node implementation by
-//! `apps/server/scripts/generate-memory-ops-fixture.mjs`. Every scenario is a
-//! seeded store, a table-driven search stub and an ordered list of steps
-//! (`apply`, `detected`, `undo`, `patch`, `remove`). The lane replays each
-//! step and compares its outcome or refusal text, then the audit lines, the bytes of the corrections ledger and the memories after.
+//! recorded from the reference implementation. Every scenario is a seeded
+//! store, a table-driven search stub and an ordered list of steps (`apply`,
+//! `detected`, `undo`, `patch`, `remove`). The lane replays each step and
+//! compares its outcome or refusal text, then the audit lines, the bytes of the
+//! corrections ledger and the memories after.
 
 #![recursion_limit = "256"]
 

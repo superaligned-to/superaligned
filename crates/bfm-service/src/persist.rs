@@ -1,9 +1,8 @@
 //! Candidate facts become stored memories.
 //!
-//! Ported from `apps/server/src/persist.ts`. The order is
-//! load-bearing: screen, then judge, then dedupe, then write, then supersede.
-//! The content hash index is only touched after a write succeeds, so a
-//! rejected candidate leaves no phantom entry to suppress a later real one.
+//! The order is load-bearing: screen, then judge, then dedupe, then write, then
+//! supersede. The content hash index is only touched after a write succeeds, so
+//! a rejected candidate leaves no phantom entry to suppress a later real one.
 //!
 //! The semantic-duplicate and vector-index steps take an optional
 //! [`VectorIndex`]; without one (the extract-only tests, and any deployment

@@ -1,17 +1,15 @@
-//! The write-path golden lane (END-1099 U9; KTD-9): persist.
+//! The write-path golden lane: persist.
 //!
-//! `fixtures/ingest/persist-cases.json` is recorded from the running Node
-//! `persistFacts` by `apps/server/scripts/generate-persist-fixture.mjs` (needs
-//! `pnpm install`: the write path imports the cost ledger and the settings
-//! registry). Each case runs the real Node write path against a throwaway
-//! store with a seeded corpus and a stub client; the lane replays
-//! it through the Rust path:
+//! `fixtures/ingest/persist-cases.json` is recorded from the reference
+//! implementation. Each case runs the real Node write path against a throwaway
+//! store with a seeded corpus and a stub client; the lane replays it through
+//! the Rust path:
 //!
 //! - the queue records the sink received, in order (verdict, content,
 //!   detail, kept id, memory id);
 //! - the outcome (written ids, rejections, superseded ids);
 //! - every memory file afterwards, byte for byte — the frontmatter writer and
-//!   the layout are the frozen format (KTD-10).
+//!   the layout are the frozen format.
 //!
 
 #![recursion_limit = "256"]

@@ -1,9 +1,8 @@
 //! The verified rate cards.
 //!
-//! Ported from `apps/server/src/costs/catalog.ts`. Exact model
-//! IDs and standard text-token rates only; unsupported pricing stays unknown.
-//! The source is the LiteLLM price table at the recorded revision, so a rate
-//! can be audited back to its snapshot.
+//! Exact model IDs and standard text-token rates only; unsupported pricing
+//! stays unknown. The source is the LiteLLM price table at the recorded
+//! revision, so a rate can be audited back to its snapshot.
 
 use super::{AttemptKind, LongContextRate, RateCard};
 

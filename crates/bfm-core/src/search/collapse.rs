@@ -1,5 +1,4 @@
-//! Near-duplicate collapse over ranked rows (ported from
-//! `apps/server/src/search-collapse.ts`).
+//! Near-duplicate collapse over ranked rows.
 //!
 //! Greedy over rank order: the highest-ranked row of a near-duplicate group is
 //! kept and the rest are listed under it, so a page still points at every id.

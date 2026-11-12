@@ -1,6 +1,5 @@
 {
   "version": 1,
-  "generatedBy": "apps/server/scripts/generate-costs-fixture.mjs",
   "oracle": {
     "commit": "e0ac81f",
     "node": "v22.22.0"

@@ -1,10 +1,9 @@
 //! The entity alias file's read and append paths (the pure half is
 //! `bfm_core::entity_alias`).
 //!
-//! Ported from `apps/server/src/entity-alias.ts`. One
-//! `aliases.jsonl` per namespace: a merge decided for one tenant cannot reach
-//! another because it is not physically in their file. A hand-edited file is
-//! the point, so one bad line loses one decision rather than every decision.
+//! One `aliases.jsonl` per namespace: a merge decided for one tenant cannot
+//! reach another because it is not physically in their file. A hand-edited file
+//! is the point, so one bad line loses one decision rather than every decision.
 
 use std::path::{Path, PathBuf};
 

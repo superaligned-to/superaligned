@@ -1,5 +1,4 @@
-//! Association by entity reference, not by edge store (ported from
-//! `apps/server/src/entity-recall.ts`).
+//! Association by entity reference, not by edge store.
 //!
 //! Related entities come from what the memories themselves declare, so this
 //! does not depend on the edge store: it never consulted it to begin with.

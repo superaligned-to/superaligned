@@ -4,8 +4,7 @@ use bfm_core::js_json::JsonValue;
 
 use crate::config::schema::{issue, type_name};
 
-/// The observe events a per-agent override may select, in the order the
-/// TypeScript tuple names them.
+/// The observe events a per-agent override may select.
 pub const OBSERVE_EVENTS: [&str; 4] = [
     "context.resolve",
     "message.received",

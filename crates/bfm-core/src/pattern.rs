@@ -550,7 +550,7 @@ impl Parser {
             '\\' => self.parse_escape(false),
             '*' | '+' | '?' => Err(self.error("Nothing to repeat")),
             // A `{` that is not a quantifier is a literal in JS only when it
-            // cannot be parsed as one; this port refuses rather than guesses.
+            // cannot be parsed as one; this parser refuses rather than guesses.
             '{' => Err(self.error("Invalid quantifier")),
             other => Ok(Node::Char(other)),
         }

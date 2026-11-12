@@ -1,4 +1,4 @@
-//! Okapi BM25 over the corpus (ported from `apps/server/src/search/bm25.ts`).
+//! Okapi BM25 over the corpus.
 //!
 //! Small enough to hold in process at the scale this deployment targets, and
 //! deterministic so repeated identical queries return identical order.

@@ -1,7 +1,7 @@
 //! Embeddings: the client port, the space identity, and the OpenAI-compatible
 //! HTTP driver.
 //!
-//! Ported from `apps/server/src/embeddings/{port,space,openai-compatible}.ts`.
+//!
 //! Nothing downstream names a vendor: recall and deduplication take an
 //! [`Embeddings`], so pointing at OpenAI, a LiteLLM proxy,
 //! a Text Embeddings Inference container or an Ollama server is a config

@@ -1,9 +1,7 @@
-//! The embeddings golden lane (END-1099 U9; KTD-9).
+//! The embeddings golden lane.
 //!
-//! `fixtures/ingest/embeddings-cases.json` is recorded from the running Node
-//! embedding client by `apps/server/scripts/generate-embeddings-fixture.mjs`
-//! (its modules import nothing, so no `pnpm install` is needed). This lane
-//! replays it:
+//! `fixtures/ingest/embeddings-cases.json` is recorded from the reference
+//! embedding client. This lane replays it:
 //!
 //! - space ids, descriptions, the mismatch refusal and `makeSpace`'s refusals;
 //! - `readVectors` (index reordering, wrong count, bad rows) and

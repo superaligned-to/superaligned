@@ -1,5 +1,4 @@
-//! The in-process lexical search backend (ported from
-//! `apps/server/src/search/local.ts`).
+//! The in-process lexical search backend.
 //!
 //! The lexical index is per namespace set, so a query cannot reach another
 //! namespace's documents even before the caller filters. A multi-namespace

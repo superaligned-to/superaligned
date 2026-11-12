@@ -1,8 +1,7 @@
 //! Disposable storage acceleration: the no-op cache and the bounded memory cache.
 //!
-//! Ported from `apps/server/src/persistence/cache.ts`. Semantics preserved
-//! deliberately: a fixed 30 s default TTL, a
-//! bounded entry count and byte budget over UTF-8 lengths including the key,
+//! Semantics preserved deliberately: a fixed 30 s default TTL, a bounded entry
+//! count and byte budget over UTF-8 lengths including the key,
 //! least-recently-read eviction, and the rule that an oversized replacement
 //! deletes the old value rather than leaving a stale body behind.
 

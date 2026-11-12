@@ -1,7 +1,6 @@
-//! The frontmatter/hash golden lane (END-1099 U2; KTD-9).
+//! The frontmatter/hash golden lane.
 //!
-//! `fixtures/store/frontmatter-shapes.json` is recorded from the running Node
-//! implementation by `apps/server/scripts/generate-frontmatter-shapes.mjs`.
+//! `fixtures/store/frontmatter-shapes.json` is recorded from the reference implementation.
 //! Every recorded shape must parse, re-serialise to the recorded bytes,
 //! reconstruct from the recorded field values, and hash to the recorded
 //! digest; every recorded refusal must keep its message text. Node is the

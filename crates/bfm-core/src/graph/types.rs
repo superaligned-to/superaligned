@@ -1,5 +1,4 @@
-//! The graph's closed vocabulary and node/edge types (ported from
-//! `apps/server/src/graph/types.ts`).
+//! The graph's closed vocabulary and node/edge types.
 //!
 //! A small, closed edge vocabulary. Every type here answers a different
 //! question during traversal, which is what makes per-type weights mean

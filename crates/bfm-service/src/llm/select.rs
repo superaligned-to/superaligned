@@ -1,6 +1,6 @@
 //! The one place that turns configuration into a transport.
 //!
-//! Ported from `apps/server/src/llm-select.ts`. Every entrypoint that needs
+//! Every entrypoint that needs
 //! inference calls this, so `serve` and `doctor` cannot end up disagreeing
 //! about which provider is in use.
 

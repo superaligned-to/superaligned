@@ -1,6 +1,6 @@
 //! The Codex CLI transport: `codex exec` spawned per call.
 //!
-//! Ported from `apps/server/src/llm-codex.ts`.
+//!
 //!
 //! Arbitrary conversational content becomes this subprocess's prompt, and the
 //! host holds the data directory, the embedding key and every bearer token.

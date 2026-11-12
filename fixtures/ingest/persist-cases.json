@@ -1,6 +1,5 @@
 {
   "version": 1,
-  "generatedBy": "apps/server/scripts/generate-persist-fixture.mjs",
   "oracle": {
     "commit": "a930586",
     "node": "v22.22.0"

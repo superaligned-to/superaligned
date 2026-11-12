@@ -1,14 +1,14 @@
-//! The pagination golden lane (END-1099 U3; KTD-9).
+//! The pagination golden lane.
 //!
-//! `fixtures/wire/pagination-vectors.json` is recorded from the running Node
-//! keyset paginator by `apps/server/scripts/generate-pagination-vectors.mjs`.
-//! Every recorded limit is replayed (accepted value or refusal message), every
-//! recorded cursor byte is re-derived (a page's `nextCursor` is a contract: a
-//! client may hold it across a deploy), the continuation and scope-binding
-//! behaviours are asserted, and the recorded collation vectors prove that the
-//! port's code-point comparison orders every key shape the routes build exactly
-//! as ICU's `localeCompare` does — while the two shapes where the two disagree
-//! stay recorded as divergences rather than silently re-baselined.
+//! `fixtures/wire/pagination-vectors.json` is recorded from the reference
+//! keyset paginator. Every recorded limit is replayed (accepted value or
+//! refusal message), every recorded cursor byte is re-derived (a page's
+//! `nextCursor` is a contract: a client may hold it across a deploy), the
+//! continuation and scope-binding behaviours are asserted, and the recorded
+//! collation vectors prove that the port's code-point comparison orders every
+//! key shape the routes build exactly as ICU's `localeCompare` does — while the
+//! two shapes where the two disagree stay recorded as divergences rather than
+//! silently re-baselined.
 
 use bfm_core::content_hash::compute_hash;
 use bfm_core::js_json::JsonValue;

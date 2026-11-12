@@ -1,4 +1,4 @@
-//! The lifecycle matrix runner (ported from `apps/server/test/lifecycle-matrix.ts`).
+//! The lifecycle matrix runner.
 //!
 //! Executable scenario matrix for stateful subsystems. A subsystem implements
 //! `LifecycleSubject`; `run_lifecycle_matrix` registers one named outcome per

@@ -1,8 +1,6 @@
-//! The costs golden lane (END-1099 U9; KTD-9).
+//! The costs golden lane.
 //!
-//! `fixtures/ingest/costs-cases.json` is recorded from the running Node
-//! implementation by `apps/server/scripts/generate-costs-fixture.mjs` (needs
-//! `pnpm install`: the ledger imports the persistence registry). This lane
+//! `fixtures/ingest/costs-cases.json` is recorded from the reference implementation. This lane
 //! replays it:
 //!
 //! - the rate-card table and every `normalizeUsage`/`priceAttempt`/

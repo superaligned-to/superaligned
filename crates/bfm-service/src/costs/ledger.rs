@@ -1,10 +1,9 @@
 //! The cost ledger's durable half: the tracking stamp, the two-line attempt
 //! queue (`begin` then `finish`), and the reader.
 //!
-//! Ported from `apps/server/src/costs/ledger.ts`. One JSONL file
-//! per UTC day under `<data_dir>/state/costs/`; `beginAttempt` refuses to make
-//! an untracked paid call if durable storage is unavailable, which is why it
-//! appends the pending line before the request goes out.
+//! One JSONL file per UTC day under `<data_dir>/state/costs/`; `beginAttempt`
+//! refuses to make an untracked paid call if durable storage is unavailable,
+//! which is why it appends the pending line before the request goes out.
 
 use std::path::{Path, PathBuf};
 

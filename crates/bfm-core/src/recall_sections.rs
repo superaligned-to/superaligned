@@ -1,7 +1,7 @@
-//! Four sections, fixed in code (ported from `apps/server/src/recall-sections.ts`).
+//! Four sections, fixed in code.
 //!
-//! Upstream declares thirty-one and populates three or four on a stock request;
-//! the rest are dark code carrying config keys. The set is a frozen constant so
+//! Earlier designs declared thirty-one and populated three or four on a stock
+//! request; the rest were dark code carrying config keys. The set is a frozen constant so
 //! the derived union stays narrow and an unlisted section name is a compile
 //! error rather than a silent no-op.
 

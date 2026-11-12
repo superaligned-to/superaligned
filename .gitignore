@@ -10,7 +10,7 @@ apps/ui/src/routeTree.gen.ts
 __pycache__/
 
 # Rust: one workspace-level target dir; Cargo.lock is committed on purpose
-# (KTD-3, GEN-EP-001) so it is not ignored here.
+# so it is not ignored here.
 target/
 apps/desktop/src-tauri/gen/
 

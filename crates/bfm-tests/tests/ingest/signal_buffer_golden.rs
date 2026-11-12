@@ -1,16 +1,15 @@
 #![recursion_limit = "256"]
-//! The signal/buffer golden lane (END-1099 U9; KTD-9).
+//! The signal/buffer golden lane.
 //!
-//! `fixtures/ingest/signal-buffer.json` is recorded from the running Node
-//! implementation by `apps/server/scripts/generate-signal-buffer-fixture.mjs`
+//! `fixtures/ingest/signal-buffer.json` is recorded from the reference implementation
 //! (its modules import nothing, so no `node_modules` is needed to regenerate).
 //! This lane replays it through the Rust port:
 //!
 //! - the built-in and operator word scans, level and matched words in order;
 //! - the pattern contract: accepted patterns answer the recorded samples
-//!   identically, refused patterns refuse with Node's own message;
-//! - the documented subset boundary (`knownUnsupported`): constructs Node
-//!   accepts that this port refuses, asserted as refusals rather than ignored;
+//!   identically, refused patterns refuse with the reference message;
+//! - the documented subset boundary (`knownUnsupported`): constructs the
+//!   reference accepts that the Rust parser refuses, asserted as refusals rather than ignored;
 //! - the keyed turn-buffer sequences with the recorded injected clock: the
 //!   below-floor hold, the high-signal trigger, the turn-count and elapsed
 //!   triggers, fingerprints and the dedupe suppression after a drain.

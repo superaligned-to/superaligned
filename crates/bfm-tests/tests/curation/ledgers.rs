@@ -2,8 +2,7 @@
 //! recall log and recall feedback (part of `tests/curation/*`).
 //!
 //! `fixtures/curation/curation-cases.json`'s `ledgers` section is recorded
-//! from the running Node implementation by
-//! `apps/server/scripts/generate-curation-fixture.mjs`. This lane replays:
+//! from the reference implementation. This lane replays:
 //!
 //! - corrections: the derived ids, the write outcomes (recorded, replay,
 //!   occurrence append), the file bytes, the tolerant read and the

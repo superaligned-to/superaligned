@@ -3,13 +3,12 @@
 //! Two sources of truth, in this order:
 //!
 //! 1. `fixtures/parity/baseline.json` — the *existing* floor, recorded
-//!    by the Node lane before this port existed. It is asserted as a floor with
-//!    the same tolerance the Node lane uses (±0.05) and is **never
-//!    re-baselined** by this port: a number that moved here would be a finding,
+//!    by the reference lane. It is asserted as a floor with a tolerance of
+//!    ±0.05 and is **never re-baselined**: a number that moves is a finding,
 //!    not a new baseline.
-//! 2. `fixtures/parity/recall-vectors.json` — generated from the running Node
-//!    pipeline by `apps/server/scripts/generate-recall-vectors.mjs`. Every
-//!    ranked id list the Node engine produced, for both labelled sets and both
+//! 2. `fixtures/parity/recall-vectors.json` — generated from the reference
+//!    pipeline. Every
+//!    ranked id list it produced, for both labelled sets and both
 //!    configurations, is replayed here and asserted id-for-id, together with
 //!    `seedCount`/`expandedCount` for the traversal configuration. The score
 //!    floor sets the minimum acceptable recall; the id lists are what makes a near-miss (a

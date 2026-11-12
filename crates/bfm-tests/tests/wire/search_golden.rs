@@ -1,7 +1,6 @@
-//! The ranking golden lane (END-1099 U3; KTD-9).
+//! The ranking golden lane.
 //!
-//! `fixtures/search/ranking-vectors.json` is recorded from the running Node
-//! implementation by `apps/server/scripts/generate-search-vectors.mjs`. Every
+//! `fixtures/search/ranking-vectors.json` is recorded from the reference implementation. Every
 //! recorded score is asserted at full f64 equality, because a ranking change
 //! that keeps the order but moves the numbers is still a change to what a
 //! caller's `bind` verdict and `trace` report; tokenization asserts the exact

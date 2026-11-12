@@ -1,7 +1,6 @@
 //! The import golden lane (part of `tests/curation/*`).
 //!
-//! `fixtures/curation/import-cases.json` is recorded from the running Node
-//! implementation by `apps/server/scripts/generate-import-fixture.mjs` with a
+//! `fixtures/curation/import-cases.json` is recorded from the reference implementation with a
 //! stub model and a loopback server. The lane replays the chunker, the slug
 //! rule, whole imports (progress events, outcome, memory bytes, model
 //! requests), the job table and document manifest, and the source guards

@@ -179,9 +179,9 @@ fn a_session_remembers_its_workspace_name_until_it_ends() {
 
     assert_eq!(sessions.workspace("s"), None);
 
-    sessions.set_workspace("s", Workspace::from_ref("file:///w/plasma", None));
+    sessions.set_workspace("s", Workspace::from_ref("file:///w/atlas", None));
 
-    assert_eq!(sessions.workspace("s").as_deref(), Some("plasma"));
+    assert_eq!(sessions.workspace("s").as_deref(), Some("atlas"));
 
     sessions.end("s");
 

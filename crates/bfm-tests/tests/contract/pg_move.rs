@@ -1,8 +1,7 @@
 //! The PostgreSQL `move_memory` lane.
 //!
 //! Gated on `BFM_TEST_DATABASE_URL`; without it every test returns early
-//! with a note, as the other PostgreSQL lanes do. Mirrors
-//! `moveMemory` in `apps/server/src/persistence/postgres.ts`: one row-locked
+//! with a note, as the other PostgreSQL lanes do. One row-locked
 //! transaction that retargets the namespace, refuses an identity mismatch, a
 //! missing row and a record that changed since it was read, and treats an
 //! already-moved record as done.
