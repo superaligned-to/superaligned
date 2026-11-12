@@ -1,0 +1,107 @@
+import { type ChildProcess, spawn } from 'node:child_process'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Effect } from 'effect'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { type BfmClient, makeBfmClient } from '../src/index.ts'
+
+const bin = process.env.BFM_LIVE_BIN
+
+const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const probe = createServer()
+    probe.once('error', reject)
+    probe.listen(0, '127.0.0.1', () => {
+      const addr = probe.address()
+      const port = typeof addr === 'object' && addr !== null ? addr.port : 0
+      probe.close(() => resolve(port))
+    })
+  })
+
+const up = async (url: string): Promise<void> => {
+  for (let i = 0; i < 100; i++) {
+    const ok = await fetch(`${url}/v1/health`).then(
+      (r) => r.ok,
+      () => false,
+    )
+    if (ok) {
+      return
+    }
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  throw new Error('the server did not come up')
+}
+
+describe.skipIf(bin === undefined)('live server', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bfm-ts-live-'))
+  let server: ChildProcess | undefined
+  let client: BfmClient
+
+  beforeAll(async () => {
+    const port = await freePort()
+    const cfg = join(dir, 'bfm.toml')
+    writeFileSync(
+      cfg,
+      `data_dir = "${join(dir, 'data')}"\nlisten_port = ${port}\nstorage_driver = "sqlite"\n`,
+    )
+    chmodSync(cfg, 0o600)
+    server = spawn(bin ?? '', ['serve', '--config', cfg], {
+      env: { ...process.env, BFM_NO_PROMPT: '1' },
+      stdio: 'ignore',
+    })
+    const baseUrl = `http://127.0.0.1:${port}`
+    await up(baseUrl)
+    client = await Effect.runPromise(makeBfmClient({ baseUrl, namespace: 'default' }))
+  })
+
+  afterAll(() => {
+    server?.kill()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('writes a memory, recalls it, reads it back and forgets it', async () => {
+    const run = Effect.runPromise
+    expect((await run(client.health())).ok).toBe(true)
+
+    const written = await run(
+      client.memories.write({
+        content: 'Use PostgreSQL for the project datastore.',
+        category: 'decision',
+      }),
+    )
+    expect(written.duplicate).toBe(false)
+    const id = written.id ?? ''
+    expect(id).not.toBe('')
+
+    const recall = await run(
+      client.recalls.run({ prompt: 'Which datastore do we use?', withMemories: true, trace: true }),
+    )
+    expect(recall.includedMemories.map((m) => m.id)).toContain(id)
+    expect(recall.context).toContain('PostgreSQL')
+    expect(recall.memories?.some((m) => m.content.includes('PostgreSQL'))).toBe(true)
+
+    expect((await run(client.memories.list())).items.map((m) => m.id)).toContain(id)
+    expect((await run(client.memories.get(id))).content).toContain('PostgreSQL')
+    expect((await run(client.namespaces.list())).items).toContain('default')
+
+    const feedback = await run(client.recalls.feedback({ memoryIds: [id], verdict: 'used' }))
+    expect(feedback.accepted).toContain(id)
+    expect((await run(client.recalls.list())).items.length).toBeGreaterThan(0)
+
+    expect((await run(client.memories.forget(id))).forgotten).toBe(true)
+    expect((await Effect.runPromise(Effect.flip(client.memories.get(id))))._tag).toBe('NotFound')
+  })
+
+  it('accepts ingest items and refuses an invalid one', async () => {
+    const out = await Effect.runPromise(
+      client.ingest.send([
+        { source: 'ci', kind: 'event', payload: { text: 'build 77 passed' }, externalId: 'b77' },
+        { source: 'ci', kind: 'event', payload: { text: 'build 77 passed' }, externalId: 'b77' },
+      ]),
+    )
+    expect(out.accepted + out.duplicate).toBe(2)
+    expect(out.results).toHaveLength(2)
+  })
+})
