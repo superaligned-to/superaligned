@@ -5,14 +5,14 @@ use std::time::Duration;
 use bfm_store::port::StorageLike;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::recall_log::{RecallLogEntry, append_recall_entry, recall_dropped_path_for};
+use crate::recall_log::{RecallInput, append_recall_entry, recall_dropped_path_for, recall_entry};
 
 const QUEUE: usize = 1024;
 
 pub struct Served {
     pub ids: Vec<String>,
     pub at: String,
-    pub entry: RecallLogEntry,
+    pub input: RecallInput,
 }
 
 enum Job {
@@ -39,7 +39,7 @@ impl Recorder {
                         if let Err(err) = storage.record_access_many(&s.ids, &s.at).await {
                             eprintln!("bfm: could not record recall access error={err}");
                         }
-                        append_recall_entry(&dir, &s.entry).await;
+                        append_recall_entry(&dir, &recall_entry(&s.input)).await;
                     }
                     Job::Flush(done) => {
                         let _ = done.send(());
@@ -56,7 +56,7 @@ impl Recorder {
         };
         let (mpsc::error::TrySendError::Full(job) | mpsc::error::TrySendError::Closed(job)) = err;
         if let Job::Served(s) = job {
-            let target = recall_dropped_path_for(&self.data_dir, &s.entry.namespace);
+            let target = recall_dropped_path_for(&self.data_dir, &s.input.namespace);
             tokio::spawn(async move {
                 let _ = crate::ingest_log::record_dropped(&target).await;
             });
@@ -92,17 +92,14 @@ mod tests {
 
     const AT: &str = "2026-06-01T00:00:00.000Z";
 
-    fn entry(seq: u64, prompt: &str) -> RecallLogEntry {
-        RecallLogEntry {
+    fn input(prompt: &str) -> RecallInput {
+        RecallInput {
             at: AT.to_owned(),
-            seq,
             token_id: "local".to_owned(),
             namespace: "team".to_owned(),
             session_key: None,
             context: None,
-            context_hash: None,
-            prompt: Some(prompt.to_owned()),
-            prompt_hash: "h".to_owned(),
+            prompt: prompt.to_owned(),
             params: RecallParams {
                 budget_tokens: 1000.0,
                 limit: 10.0,
@@ -115,10 +112,11 @@ mod tests {
             seeds: Vec::new(),
             selected_ids: Vec::new(),
             walk: None,
-            scores: JsonValue::Object(Vec::new()),
+            ranked: Vec::new(),
             packed_tokens: 1.0,
             truncated: false,
             latency_ms: 1.0,
+            never_store: Vec::new(),
         }
     }
 
@@ -156,7 +154,7 @@ mod tests {
             rec.record(Served {
                 ids: vec!["mem-0000000a".to_owned(), "mem-0000000b".to_owned()],
                 at: AT.to_owned(),
-                entry: entry(i, &format!("p{i}")),
+                input: input(&format!("p{i}")),
             });
         }
         assert!(rec.drain(Duration::from_secs(10)).await);

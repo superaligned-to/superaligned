@@ -14,7 +14,7 @@ use bfm_core::temporal::{iso_instant, parse_as_of_timestamp};
 use bfm_store::port::StorageLike;
 
 use crate::fault::Fault;
-use crate::recall_log::{RecallInput, RecallParams, RecordedWalk, recall_entry};
+use crate::recall_log::{RecallInput, RecallParams, RecordedWalk};
 
 use super::agent::{RecallOverrides, ResolvedSettings, graph_options_of, resolve_agent_settings};
 use super::recall_json::recall_json;
@@ -318,7 +318,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let latency = ((self.clock.mono_ms)() - started).ceil();
         let policy = self.ingest_policy().await?;
         let trace = result.trace.clone();
-        let entry = recall_entry(&RecallInput {
+        let input = RecallInput {
             at: self.now(),
             token_id: context.token_id.to_owned(),
             namespace: context.write_namespace.to_owned(),
@@ -364,11 +364,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             truncated: result.truncated,
             latency_ms: latency,
             never_store: policy.never_store,
-        });
+        };
         self.recorder.record(Served {
             ids: accessed_ids,
             at: accessed,
-            entry,
+            input,
         });
         laps.lap("queue");
         let memories = req.with_memories.then(|| {
