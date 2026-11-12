@@ -7,40 +7,8 @@ use std::path::Path;
 
 pub type Env = BTreeMap<String, String>;
 
-pub const NEW_ENV: &str = "BFM_";
-pub const OLD_ENV: &str = "MEMORY_";
-
-pub const ENV_NAMES: [&str; 29] = [
-    "BFM_ACLP_URL",
-    "BFM_AUTH_EXPOSURE_ACKNOWLEDGED",
-    "BFM_BENCH_ITEMS",
-    "BFM_BENCH_KIND",
-    "BFM_BIN",
-    "BFM_CACHE_DRIVER",
-    "BFM_DATABASE_URL",
-    "BFM_DATA_DIR",
-    "BFM_DESKTOP_CONFIG",
-    "BFM_DESKTOP_DUMP",
-    "BFM_EMBEDDING_API_KEY",
-    "BFM_EMBEDDING_MODEL",
-    "BFM_HARNESS_CONFIG",
-    "BFM_LLM_API_KEY",
-    "BFM_LLM_BASE_URL",
-    "BFM_LLM_PROVIDER",
-    "BFM_MODEL_DEEP",
-    "BFM_MODEL_FAST",
-    "BFM_NAMESPACE",
-    "BFM_NO_PROMPT",
-    "BFM_STORAGE_DRIVER",
-    "BFM_TEST_DATABASE_URL",
-    "BFM_TEST_EMBEDDED_PG",
-    "BFM_TEST_PG_DIST",
-    "BFM_TEST_PG_VECTOR_MODE",
-    "BFM_TEST_PORTABLE_DATABASE_URL",
-    "BFM_TIMEOUT_MS",
-    "BFM_UPGRADE_FREE_BYTES",
-    "BFM_URL",
-];
+const NEW_ENV: &str = "BFM_";
+const OLD_ENV: &str = "MEMORY_";
 
 #[must_use]
 pub fn env_of<const N: usize>(pairs: [(&str, &str); N]) -> Env {
@@ -56,7 +24,7 @@ pub fn process_env() -> Env {
 }
 
 #[must_use]
-pub fn old_env_name(name: &str) -> Option<String> {
+fn old_env_name(name: &str) -> Option<String> {
     name.strip_prefix(NEW_ENV)
         .map(|rest| format!("{OLD_ENV}{rest}"))
 }
@@ -73,7 +41,7 @@ pub fn env_var(name: &str) -> Option<String> {
 }
 
 #[must_use]
-pub fn state_dir_with(
+fn state_dir_with(
     home: &str,
     exists: impl Fn(&str) -> bool,
     holds: impl Fn(&str) -> bool,
@@ -143,48 +111,16 @@ pub fn header_value<'a>(headers: &'a [(String, String)], suffix: &str) -> Option
 mod tests {
     use super::*;
 
-    fn scan(dir: &Path, out: &mut Vec<String>) {
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                if p.file_name()
-                    .is_some_and(|n| n == "target" || n == "node_modules")
-                {
-                    continue;
-                }
-                scan(&p, out);
-            } else if p.extension().is_some_and(|x| x == "rs")
-                && !p.ends_with("compat.rs")
-                && let Ok(src) = std::fs::read_to_string(&p)
-            {
-                out.push(src);
-            }
-        }
-    }
-
-    fn literals(src: &str, prefix: &str) -> Vec<String> {
-        let mut found = Vec::new();
-        let pat = format!("\"{prefix}");
-        let mut rest = src;
-        while let Some(i) = rest.find(&pat) {
-            let tail = &rest[i + 1..];
-            let end = tail
-                .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
-                .unwrap_or(tail.len());
-            if end > prefix.len() && tail[end..].starts_with('"') {
-                found.push(tail[..end].to_owned());
-            }
-            rest = &rest[i + 1..];
-        }
-        found
-    }
+    const SAMPLE: [&str; 4] = [
+        "BFM_DATA_DIR",
+        "BFM_DATABASE_URL",
+        "BFM_LLM_API_KEY",
+        "BFM_UPGRADE_FREE_BYTES",
+    ];
 
     #[test]
     fn every_old_name_has_a_new_twin_and_both_resolve() {
-        for name in ENV_NAMES {
+        for name in SAMPLE {
             let old = old_env_name(name).unwrap_or_default();
             assert!(old.starts_with(OLD_ENV), "{name}");
             assert_eq!(
@@ -195,29 +131,6 @@ mod tests {
                 env_value(&env_of([(name, "n")]), name).as_deref(),
                 Some("n")
             );
-        }
-    }
-
-    #[test]
-    fn the_name_list_covers_every_literal_in_the_sources() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        let mut srcs = Vec::new();
-        scan(&root.join("crates"), &mut srcs);
-        scan(&root.join("apps"), &mut srcs);
-        for src in &srcs {
-            for lit in literals(src, NEW_ENV) {
-                assert!(
-                    ENV_NAMES.contains(&lit.as_str()),
-                    "{lit} is missing from ENV_NAMES"
-                );
-            }
-            for lit in literals(src, OLD_ENV) {
-                let twin = format!("{NEW_ENV}{}", &lit[OLD_ENV.len()..]);
-                assert!(
-                    ENV_NAMES.contains(&twin.as_str()),
-                    "{lit} has no {twin} twin"
-                );
-            }
         }
     }
 

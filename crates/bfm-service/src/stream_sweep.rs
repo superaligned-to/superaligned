@@ -41,7 +41,7 @@ pub struct Counts {
 }
 
 #[must_use]
-pub fn first_line_at(body: &str) -> Option<f64> {
+fn first_line_at(body: &str) -> Option<f64> {
     let line = body.lines().find(|l| !l.trim().is_empty())?;
     let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
     bfm_core::temporal::parse_instant(value.get("at")?.as_str()?)

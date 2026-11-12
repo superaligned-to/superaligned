@@ -20,10 +20,10 @@ use super::buffer::PendingEntry;
 use super::idle_flush::SavedAccess;
 use super::observe::ObserveRequest;
 
-pub const SOURCE_OBSERVE: &str = "observe";
+const SOURCE_OBSERVE: &str = "observe";
 pub const KIND_TURN: &str = "turn";
-pub const PENDING_MAX_AGE_MS: f64 = 7.0 * 86_400_000.0;
-pub const RETRY_BASE_MS: i64 = 60_000;
+const PENDING_MAX_AGE_MS: f64 = 7.0 * 86_400_000.0;
+const RETRY_BASE_MS: i64 = 60_000;
 const GROUPS_PER_TICK: usize = 64;
 const CLAIM_PER_SESSION: usize = 1_000;
 const UNKNOWN_NAMESPACE: &str = "unknown";

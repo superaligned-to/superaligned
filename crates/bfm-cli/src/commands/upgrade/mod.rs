@@ -11,11 +11,11 @@ use crate::result::CommandResult;
 use crate::server_guard::{Guard, busy, serve_lock_path};
 use crate::sys::Sys;
 
-pub mod agent;
-pub mod data;
-pub mod db;
-pub mod desktop;
-pub mod tools;
+mod agent;
+mod data;
+mod db;
+mod desktop;
+mod tools;
 
 pub const USAGE: &str = "usage: bfm upgrade [--dry-run] [--no-backup] [--config <path>]";
 
