@@ -4,7 +4,7 @@ use memory_service::config::{Config, StorageDriver, expand_tilde};
 use memory_store::sqlite::sqlite_file;
 
 use crate::args::{last_of, parse_long};
-use crate::commands::service::plist_path;
+use crate::commands::service::{old_plist_path, plist_path};
 use crate::daemon::RealOps;
 use crate::pg_embedded::{Layout, Running, ensure_running};
 use crate::result::CommandResult;
@@ -117,7 +117,7 @@ pub fn source_of(cfg: &Config) -> Target {
 }
 
 pub fn refuse_if_serving(cfg: &Config, home: &str, what: &str) -> Result<(), String> {
-    let agent = Path::new(&plist_path(home)).exists();
+    let agent = Path::new(&plist_path(home)).exists() || Path::new(&old_plist_path(home)).exists();
     let none = || None;
     let g = Guard {
         locks: vec![serve_lock_path(home)],

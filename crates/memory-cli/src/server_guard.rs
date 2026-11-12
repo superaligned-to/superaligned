@@ -3,7 +3,7 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::commands::service::{LABEL, parse_print};
+use crate::commands::service::{LABEL, OLD_LABEL, parse_print};
 use crate::daemon::{Ops, daemon_running};
 
 pub const SERVE_LOCK: &str = "serve.lock";
@@ -11,6 +11,7 @@ const CONNECT_TIMEOUT_MS: u64 = 300;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launchd {
+    pub label: String,
     pub state: Option<String>,
     pub pid: Option<u64>,
 }
@@ -42,11 +43,13 @@ impl Busy {
                 format!("a `bfm start` daemon is running against {dir}. Run `bfm stop` first.")
             }
             Self::Listening(addr, port) => format!(
-                "something is answering on {addr}:{port}, the configured server address. Stop that server first (`bfm stop`, or `launchctl bootout gui/$(id -u)/{LABEL}`)."
+                "something is answering on {addr}:{port}, the configured server address. Stop that server first (`bfm stop`, or `launchctl bootout gui/$(id -u)/{LABEL}`, or the same with {OLD_LABEL})."
             ),
             Self::Launchd(l) => format!(
-                "the launchd agent {LABEL} is loaded (state {}). Run `launchctl bootout gui/$(id -u)/{LABEL}` first; `bfm service install` loads it again afterwards.",
-                l.state.as_deref().unwrap_or("unknown")
+                "the launchd agent {} is loaded (state {}). Run `launchctl bootout gui/$(id -u)/{}` first; `bfm service install` loads it again afterwards.",
+                l.label,
+                l.state.as_deref().unwrap_or("unknown"),
+                l.label
             ),
         }
     }
@@ -141,13 +144,19 @@ pub fn real_launchd() -> Option<Launchd> {
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
         .filter(|s| !s.is_empty())?;
-    let out = std::process::Command::new("launchctl")
-        .args(["print", &format!("gui/{uid}/{LABEL}")])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    let (state, pid) = parse_print(&String::from_utf8_lossy(&out.stdout));
-    Some(Launchd { state, pid })
+    [LABEL, OLD_LABEL].into_iter().find_map(|label| {
+        let out = std::process::Command::new("launchctl")
+            .args(["print", &format!("gui/{uid}/{label}")])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())?;
+        let (state, pid) = parse_print(&String::from_utf8_lossy(&out.stdout));
+        Some(Launchd {
+            label: label.to_owned(),
+            state,
+            pid,
+        })
+    })
 }
 
 #[cfg(test)]
@@ -254,12 +263,14 @@ mod tests {
     fn a_loaded_launchd_agent_is_busy_unless_it_is_this_process() {
         let other = || {
             Some(Launchd {
+                label: LABEL.to_owned(),
                 state: Some("running".to_owned()),
                 pid: Some(1),
             })
         };
         let me = || {
             Some(Launchd {
+                label: LABEL.to_owned(),
                 state: Some("running".to_owned()),
                 pid: Some(u64::from(std::process::id())),
             })

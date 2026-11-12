@@ -6,7 +6,8 @@ use crate::daemon::{Health, Ops, RealOps, await_answer, daemon_running, server_l
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
-pub const LABEL: &str = "com.superaligned.memory.server";
+pub const LABEL: &str = "com.superaligned.bfm.server";
+pub const OLD_LABEL: &str = "com.superaligned.memory.server";
 const POLL_MS: u64 = 100;
 const START_TIMEOUT_MS: f64 = 30_000.0;
 const UNLOAD_TIMEOUT_MS: f64 = 10_000.0;
@@ -37,7 +38,7 @@ pub struct SvcCtx<'a, O: Ops> {
     pub ops: &'a O,
 }
 
-fn launchctl(args: &[String]) -> Exec {
+pub fn launchctl(args: &[String]) -> Exec {
     match std::process::Command::new("launchctl").args(args).output() {
         Ok(o) => Exec {
             status: o.status.code(),
@@ -52,7 +53,7 @@ fn launchctl(args: &[String]) -> Exec {
     }
 }
 
-fn current_uid() -> String {
+pub fn current_uid() -> String {
     std::process::Command::new("id")
         .arg("-u")
         .output()
@@ -62,13 +63,21 @@ fn current_uid() -> String {
         .unwrap_or_else(|| "0".to_owned())
 }
 
-pub fn plist_path(home: &str) -> String {
+pub fn plist_of(home: &str, label: &str) -> String {
     Path::new(home)
         .join("Library")
         .join("LaunchAgents")
-        .join(format!("{LABEL}.plist"))
+        .join(format!("{label}.plist"))
         .to_string_lossy()
         .into_owned()
+}
+
+pub fn plist_path(home: &str) -> String {
+    plist_of(home, LABEL)
+}
+
+pub fn old_plist_path(home: &str) -> String {
+    plist_of(home, OLD_LABEL)
 }
 
 pub fn xml(s: &str) -> String {
@@ -135,24 +144,37 @@ fn res(code: u32, out: Vec<String>, err: Vec<String>) -> CommandResult {
     }
 }
 
-fn domain<O: Ops>(c: &SvcCtx<'_, O>) -> String {
+pub fn domain<O: Ops>(c: &SvcCtx<'_, O>) -> String {
     format!("gui/{}", c.uid)
 }
 
-fn loaded<O: Ops>(c: &SvcCtx<'_, O>) -> bool {
-    (c.run)(&["print".to_owned(), format!("{}/{LABEL}", domain(c))]).status == Some(0)
+pub fn loaded_as<O: Ops>(c: &SvcCtx<'_, O>, label: &str) -> bool {
+    (c.run)(&["print".to_owned(), format!("{}/{label}", domain(c))]).status == Some(0)
 }
 
-async fn bootout<O: Ops>(c: &SvcCtx<'_, O>) -> bool {
-    (c.run)(&["bootout".to_owned(), format!("{}/{LABEL}", domain(c))]);
+fn live_label<O: Ops>(c: &SvcCtx<'_, O>) -> &'static str {
+    if !loaded_as(c, LABEL) && loaded_as(c, OLD_LABEL) {
+        OLD_LABEL
+    } else {
+        LABEL
+    }
+}
+
+pub async fn bootout_label<O: Ops>(c: &SvcCtx<'_, O>, label: &str) -> bool {
+    (c.run)(&["bootout".to_owned(), format!("{}/{label}", domain(c))]);
     let deadline = c.ops.now() + UNLOAD_TIMEOUT_MS;
-    while loaded(c) {
+    while loaded_as(c, label) {
         if c.ops.now() >= deadline {
             return false;
         }
         c.ops.wait(POLL_MS).await;
     }
     true
+}
+
+async fn bootout<O: Ops>(c: &SvcCtx<'_, O>) -> bool {
+    let old = bootout_label(c, OLD_LABEL).await;
+    bootout_label(c, LABEL).await && old
 }
 
 async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> CommandResult {
@@ -188,6 +210,7 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> 
             vec![format!("the previous {LABEL} did not unload in time")],
         );
     }
+    let _ = std::fs::remove_file(old_plist_path(&c.home));
     let boot = (c.run)(&["bootstrap".to_owned(), domain(c), plist.clone()]);
     if boot.status != Some(0) {
         return res(
@@ -222,7 +245,7 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> 
     )
 }
 
-fn write_mode(path: &str, body: &str) -> std::io::Result<()> {
+pub fn write_mode(path: &str, body: &str) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     let mut f = std::fs::OpenOptions::new()
@@ -238,6 +261,7 @@ async fn uninstall<O: Ops>(c: &SvcCtx<'_, O>) -> CommandResult {
     let gone = bootout(c).await;
     let plist = plist_path(&c.home);
     let _ = std::fs::remove_file(&plist);
+    let _ = std::fs::remove_file(old_plist_path(&c.home));
     if !gone {
         return res(
             1,
@@ -258,7 +282,8 @@ async fn uninstall<O: Ops>(c: &SvcCtx<'_, O>) -> CommandResult {
 }
 
 async fn restart<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
-    if !loaded(c) {
+    let label = live_label(c);
+    if !loaded_as(c, label) {
         return res(
             1,
             Vec::new(),
@@ -270,7 +295,7 @@ async fn restart<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
     let kicked = (c.run)(&[
         "kickstart".to_owned(),
         "-k".to_owned(),
-        format!("{}/{LABEL}", domain(c)),
+        format!("{}/{label}", domain(c)),
     ]);
     if kicked.status != Some(0) {
         return res(
@@ -287,7 +312,7 @@ async fn restart<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
         return res(
             0,
             vec![
-                format!("restarted {LABEL}"),
+                format!("restarted {label}"),
                 format!(
                     "BFM listening on {}:{}",
                     cfg.listen_address, cfg.listen_port
@@ -298,7 +323,7 @@ async fn restart<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
     }
     res(
         1,
-        vec![format!("restarted {LABEL}")],
+        vec![format!("restarted {label}")],
         vec![format!(
             "nothing answered on {}:{}; check {}",
             cfg.listen_address,
@@ -324,7 +349,8 @@ pub fn parse_print(stdout: &str) -> (Option<String>, Option<u64>) {
 }
 
 async fn status<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
-    let printed = (c.run)(&["print".to_owned(), format!("{}/{LABEL}", domain(c))]);
+    let label = live_label(c);
+    let printed = (c.run)(&["print".to_owned(), format!("{}/{label}", domain(c))]);
     if printed.status != Some(0) {
         return res(
             1,
@@ -345,9 +371,9 @@ async fn status<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
         u32::from(!up),
         vec![
             if up {
-                format!("{LABEL} is loaded and answering")
+                format!("{label} is loaded and answering")
             } else {
-                format!("{LABEL} is loaded but not answering")
+                format!("{label} is loaded but not answering")
             },
             format!("state: {}", state.unwrap_or_else(|| "unknown".to_owned())),
             format!("pid: {}", pid.map_or("none".to_owned(), |p| p.to_string())),
@@ -446,19 +472,19 @@ mod tests {
             "/var/log/s.log",
             "/usr/bin:/bin",
         );
-        assert!(p.contains("<key>Label</key><string>com.superaligned.memory.server</string>"));
+        assert!(p.contains("<key>Label</key><string>com.superaligned.bfm.server</string>"));
         assert!(p.contains("    <string>/opt/memory</string>\n    <string>serve</string>\n    <string>--config</string>\n    <string>/etc/a&amp;b/memory.toml</string>"));
         assert!(p.contains("<key>WorkingDirectory</key><string>/etc/a&amp;b</string>"));
         assert!(p.ends_with("</plist>\n"));
         assert_eq!(
             plist_path("/Users/x"),
-            "/Users/x/Library/LaunchAgents/com.superaligned.memory.server.plist"
+            "/Users/x/Library/LaunchAgents/com.superaligned.bfm.server.plist"
         );
     }
 
     #[test]
     fn launchctl_print_output_yields_state_and_pid() {
-        let out = "com.superaligned.memory.server = {\n\tstate = running\n\tpid = 4711\n}";
+        let out = "com.superaligned.bfm.server = {\n\tstate = running\n\tpid = 4711\n}";
         assert_eq!(parse_print(out), (Some("running".to_owned()), Some(4711)));
         assert_eq!(parse_print("nothing"), (None, None));
     }
