@@ -38,17 +38,25 @@ fn trace_of(vector: &[f64]) -> RecallTrace {
 #[test]
 fn a_prompt_whose_closest_memory_is_under_the_floor_abstains() {
     assert_eq!(
-        abstain_below(&trace_of(&[0.56, 0.49, 0.31]), 0.65),
+        abstain_below(&trace_of(&[0.56, 0.49, 0.31]), &[], 0.65),
         Some(0.56)
     );
-    assert_eq!(abstain_below(&trace_of(&[0.31, 0.74]), 0.65), None);
-    assert_eq!(abstain_below(&trace_of(&[0.65]), 0.65), None);
+    assert_eq!(abstain_below(&trace_of(&[0.31, 0.74]), &[], 0.65), None);
+    assert_eq!(abstain_below(&trace_of(&[0.65]), &[], 0.65), None);
+}
+
+#[test]
+fn a_close_source_turn_keeps_a_prompt_from_abstaining() {
+    let turns = trace_of(&[0.7]).vector;
+    assert_eq!(abstain_below(&trace_of(&[0.5]), &turns, 0.65), None);
+    assert_eq!(abstain_below(&trace_of(&[0.5]), &[], 0.65), Some(0.5));
+    assert_eq!(abstain_below(&trace_of(&[]), &turns, 0.65), None);
 }
 
 #[test]
 fn no_vector_evidence_or_a_zero_floor_never_abstains() {
-    assert_eq!(abstain_below(&trace_of(&[]), 0.65), None);
-    assert_eq!(abstain_below(&trace_of(&[0.01]), 0.0), None);
+    assert_eq!(abstain_below(&trace_of(&[]), &[], 0.65), None);
+    assert_eq!(abstain_below(&trace_of(&[0.01]), &[], 0.0), None);
 }
 
 #[test]

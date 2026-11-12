@@ -281,10 +281,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 .map_err(|e| Fault::internal(e.message))?
         };
         laps.lap("assembly");
+        let turn_vector = turn_seeds
+            .as_ref()
+            .map_or(&[][..], |seeds| seeds.vector.as_slice());
         let abstained = matches!(req.surface, Some(Surface::Hook | Surface::Aclp))
             .then(|| eff.num("recall_prompt_min_similarity"))
             .and_then(|floor| {
-                let best = abstain_below(result.trace.as_ref()?, floor)?;
+                let best = abstain_below(result.trace.as_ref()?, turn_vector, floor)?;
                 Some((best, floor))
             });
         if abstained.is_some() {
