@@ -3,8 +3,8 @@ import test from "node:test";
 import { checkGateEnvironment, gateSteps } from "./check-all.mjs";
 
 const environment = {
-  MEMORY_TEST_DATABASE_URL: "postgres://localhost/native_test",
-  MEMORY_TEST_PORTABLE_DATABASE_URL: "postgres://localhost/portable_test",
+  BFM_TEST_DATABASE_URL: "postgres://localhost/native_test",
+  BFM_TEST_PORTABLE_DATABASE_URL: "postgres://localhost/portable_test",
 };
 
 test("the full gate requires every external service and an unprivileged supported host", () => {
@@ -32,7 +32,7 @@ test("the full gate requires every external service and an unprivileged supporte
 test("native and portable mode require distinct database endpoints", () => {
   assert.ok(
     checkGateEnvironment(
-      { ...environment, MEMORY_TEST_PORTABLE_DATABASE_URL: environment.MEMORY_TEST_DATABASE_URL },
+      { ...environment, BFM_TEST_PORTABLE_DATABASE_URL: environment.BFM_TEST_DATABASE_URL },
       { uid: 501, platform: "linux", arch: "x64" },
     ).some((error) => error.includes("distinct")),
   );
@@ -57,12 +57,12 @@ test("the gate orders format and lint, types, builds, guards and all test lanes"
   }
   for (const lane of ["rust-default", "rust-minimal", "rust-all-features"]) {
     const step = steps.find((candidate) => candidate.name === lane);
-    assert.equal(step.env.MEMORY_TEST_EMBEDDED_PG, "1");
-    assert.equal(step.env.MEMORY_TEST_PG_VECTOR_MODE, "native");
+    assert.equal(step.env.BFM_TEST_EMBEDDED_PG, "1");
+    assert.equal(step.env.BFM_TEST_PG_VECTOR_MODE, "native");
   }
   const portable = steps.find((step) => step.name === "postgres-portable");
-  assert.equal(portable.env.MEMORY_TEST_DATABASE_URL, environment.MEMORY_TEST_PORTABLE_DATABASE_URL);
-  assert.equal(portable.env.MEMORY_TEST_PG_VECTOR_MODE, "portable");
+  assert.equal(portable.env.BFM_TEST_DATABASE_URL, environment.BFM_TEST_PORTABLE_DATABASE_URL);
+  assert.equal(portable.env.BFM_TEST_PG_VECTOR_MODE, "portable");
   assert.ok(portable.command.includes("contract_pg_round_trip"));
   assert.ok(portable.command.includes("contract_stored_graph"));
   assert.ok(portable.command.includes("service_vectors_by_driver"));

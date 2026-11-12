@@ -43,7 +43,7 @@ BFM (Blazingly Fast Memory) does the thinking once, when a session ends, and tur
 - **The words, not just a summary.** Each memory keeps the source turns it came from, and recall returns them next to it. The agent reads what was actually said.
 - **Dates that mean something.** A memory carries the day it happened, not the day it was mentioned, and recall groups by that day.
 - **It knows when it knows nothing.** Ask about something that was never discussed and recall returns an empty context, not ten loosely related lines.
-- **Yours.** It listens on loopback, stores in Postgres under `~/.memory` (or SQLite, or your own Postgres), and calls only the model and embedding providers you configure. MIT licensed.
+- **Yours.** It listens on loopback, stores in Postgres under `~/.bfm` (or SQLite, or your own Postgres), and calls only the model and embedding providers you configure. MIT licensed.
 - **Twelve agent hosts, one command.** Claude Code, Codex, OpenCode, Cursor, Gemini CLI and seven more. Any MCP client works too.
 
 ## Quickstart
@@ -56,15 +56,15 @@ cd memory
 cargo build --release --locked -p memory-cli
 export PATH="$PWD/target/release:$PATH"
 
-memory init
-memory install claude-code
-memory doctor
-memory serve
+bfm init
+bfm install claude-code
+bfm doctor
+bfm serve
 ```
 
-`init` writes `~/.memory/memory.toml` and chooses storage, inference and agent connections. `doctor` checks the service, the models and every installed hook, and tells you what to fix. The service answers at <http://127.0.0.1:8787>. Local access needs no login, so keep it on loopback.
+`init` writes `~/.bfm/bfm.toml` and chooses storage, inference and agent connections. `doctor` checks the service, the models and every installed hook, and tells you what to fix. The service answers at <http://127.0.0.1:8787>. Local access needs no login, so keep it on loopback.
 
-> **Are you an AI agent?** Run `memory install <your host>`, then `memory doctor`. The MCP tool schemas are in `crates/memory-server/src/mcp/tools.json`.
+> **Are you an AI agent?** Run `bfm install <your host>`, then `bfm doctor`. The MCP tool schemas are in `crates/memory-server/src/mcp/tools.json`.
 
 ## See it work
 
@@ -147,7 +147,7 @@ No generative model runs in step 2 or 3, so recall is fast, cheap and repeatable
 
 ## Agents
 
-`memory install <target>` wires an agent host: `claude-code`, `codex`, `opencode`, `openclaw`, `omp`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`. For every host except OpenClaw and Hermes it is `aclp install <host>` plus `aclp server add memory --url <aclp endpoint> --harness <host>`: the host gets one ACLP hook that sends each event to every registered ACLP server, and BFM is one of them. That needs Node.js 22+ and `aclp` (`npm i -g @superaligned/aclp`) or `npx`. Add `--dry-run` to preview the commands and files. Reinstalling removes BFM's earlier hooks and plugins and leaves your other hooks alone.
+`bfm install <target>` wires an agent host: `claude-code`, `codex`, `opencode`, `openclaw`, `omp`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`. For every host except OpenClaw and Hermes it is `aclp install <host>` plus `aclp server add memory --url <aclp endpoint> --harness <host>`: the host gets one ACLP hook that sends each event to every registered ACLP server, and BFM is one of them. That needs Node.js 22+ and `aclp` (`npm i -g @superaligned/aclp`) or `npx`. Add `--dry-run` to preview the commands and files. Reinstalling removes BFM's earlier hooks and plugins and leaves your other hooks alone.
 
 MCP-only clients can launch the bridge, which forwards to the running service:
 
@@ -195,19 +195,19 @@ Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `
 
 ## Configuration
 
-Every config file of a local install is TOML: `memory.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI, API or dashboard), `~/.memory/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.memory/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.
+Every config file of a local install is TOML: `bfm.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI, API or dashboard), `~/.bfm/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.bfm/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.
 
-`memory doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to BFM. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest log, which the idle flush sends to extraction.
+`bfm doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to BFM. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest log, which the idle flush sends to extraction.
 
 ## Storage
 
-| `storage_driver`              | Data location                                                                                   |
-| ----------------------------- | ----------------------------------------------------------------------------------------------- |
-| `postgres-embedded` (default) | Managed PostgreSQL cluster under `<data_dir>/postgres`; binaries shared in `~/.memory/postgres` |
-| `postgres`                    | The database named by `database_url`                                                            |
-| `sqlite`                      | `<data_dir>/memory.sqlite3`                                                                     |
+| `storage_driver`              | Data location                                                                                |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `postgres-embedded` (default) | Managed PostgreSQL cluster under `<data_dir>/postgres`; binaries shared in `~/.bfm/postgres` |
+| `postgres`                    | The database named by `database_url`                                                         |
+| `sqlite`                      | `<data_dir>/memory.sqlite3`                                                                  |
 
-`memory migrate-store --to <driver>` copies and verifies the store before switching. The filesystem store of earlier builds was removed: set `storage_driver` to a driver above, then run `memory migrate-store --from-tree <data_dir>` to copy its memories and state in. Inference and embedding calls go to the providers you configure; embeddings are optional.
+`bfm migrate-store --to <driver>` copies and verifies the store before switching. The filesystem store of earlier builds was removed: set `storage_driver` to a driver above, then run `bfm migrate-store --from-tree <data_dir>` to copy its memories and state in. Inference and embedding calls go to the providers you configure; embeddings are optional.
 
 ## Ingest queue
 
@@ -225,7 +225,7 @@ Turns from harness hooks and the ACLP endpoint are queued in the store before ex
 | `ingest_stream_idle_secs`          | `60`      | Seconds without data before `/v1/ingest/stream` closes           |
 | `ingest_stream_max_items`          | `1000000` | Items one stream may carry                                       |
 
-`memory ingest-queue stats` shows the depth, `memory ingest-queue --status failed` lists parked items, and `memory ingest-queue retry` puts them back.
+`bfm ingest-queue stats` shows the depth, `bfm ingest-queue --status failed` lists parked items, and `bfm ingest-queue retry` puts them back.
 
 ## Backups
 
@@ -235,13 +235,13 @@ Backups are off until `backup_driver` is set.
 | -------------------------------- | --------------------------- | ----------------------------------------------------------------------------- |
 | `backup_driver`                  | `none`                      | `none`, `filesystem`, or `s3` (EE builds only)                                |
 | `backup_dir`                     | `backups` beside `data_dir` | Filesystem sink root; must be outside `data_dir`; required in a container     |
-| `backup_time_of_day`             | `03:30`                     | Local time of the daily snapshot taken by `memory serve`                      |
+| `backup_time_of_day`             | `03:30`                     | Local time of the daily snapshot taken by `bfm serve`                         |
 | `backup_keep_daily`              | `7`                         | Newest snapshot per local day kept, for this many days                        |
 | `backup_keep_weekly`             | `4`                         | Newest snapshot per ISO week kept, older than the daily ones                  |
 | `backup_pg_dump`                 | `false`                     | Also store a `pg_dump`; it holds secrets in plain text                        |
 | `backup_ingest_log_archive_days` | `365`                       | Days the archived ingest log text, saved before each retention sweep, is kept |
 
-A snapshot holds the store's namespaces, state and non-secret settings, never credentials, harness homes, logs or audit trails. `memory backup now`, `list`, `verify <id>` and `restore <id> [--into <config>]` work on any driver; a restore keeps the target's endpoints and secrets unless `--keep-endpoints` is passed. A container runs no scheduler, so run `memory backup now` from your own.
+A snapshot holds the store's namespaces, state and non-secret settings, never credentials, harness homes, logs or audit trails. `bfm backup now`, `list`, `verify <id>` and `restore <id> [--into <config>]` work on any driver; a restore keeps the target's endpoints and secrets unless `--keep-endpoints` is passed. A container runs no scheduler, so run `bfm backup now` from your own.
 
 ## Project
 

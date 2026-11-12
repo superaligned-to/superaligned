@@ -27,5 +27,5 @@ jobs:
 
       - name: Download, init, start, stop, restart and pg_upgrade a cluster
         env:
-          MEMORY_TEST_EMBEDDED_PG: "1"
+          BFM_TEST_EMBEDDED_PG: "1"
         run: cargo test --locked -p memory-tests --test embedded_pg -- --nocapture

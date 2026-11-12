@@ -113,11 +113,11 @@ The same namespace, source and `externalId` is accepted once. A resend answers `
 ## From the command line and MCP
 
 ```bash
-memory ingest --file items.ndjson --source billing --kind fact --namespace team
-memory ingest --file items.ndjson --stream
+bfm ingest --file items.ndjson --source billing --kind fact --namespace team
+bfm ingest --file items.ndjson --stream
 ```
 
-`memory ingest` reads JSON (an array, an `{items: [...]}` object or one envelope) or NDJSON from `--file` or standard input, fills `source` and `kind` where an item lacks them, and posts it to the running daemon in batches. It exits non-zero when any item is rejected. The MCP tool `ingest` takes the same `items`.
+`bfm ingest` reads JSON (an array, an `{items: [...]}` object or one envelope) or NDJSON from `--file` or standard input, fills `source` and `kind` where an item lacks them, and posts it to the running daemon in batches. It exits non-zero when any item is rejected. The MCP tool `ingest` takes the same `items`.
 
 ## Limits
 
@@ -130,4 +130,4 @@ memory ingest --file items.ndjson --stream
 
 The queue limits (`ingest_queue_max_depth`, `ingest_queue_workers`, `ingest_queue_max_attempts`, `ingest_queue_lease_secs`) are in the README.
 
-A fact or document that fails is retried with a growing delay and parked as failed after `ingest_queue_max_attempts` attempts. `memory ingest-queue --status failed` lists them and `memory ingest-queue retry` puts them back. A document import that starts but fails later is reported by its import job, not by the queue item.
+A fact or document that fails is retried with a growing delay and parked as failed after `ingest_queue_max_attempts` attempts. `bfm ingest-queue --status failed` lists them and `bfm ingest-queue retry` puts them back. A document import that starts but fails later is reported by its import job, not by the queue item.

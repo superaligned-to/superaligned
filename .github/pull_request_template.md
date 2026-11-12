@@ -12,7 +12,7 @@
 
 - [ ] `pnpm check:all`
 - [ ] Zero-skip database run with PostgreSQL 18
-  (`MEMORY_TEST_DATABASE_URL`)
+  (`BFM_TEST_DATABASE_URL`)
 - [ ] Tests added or updated: <!-- file names -->
 - [ ] Recorded fixtures regenerated, not hand-edited (if any changed)
 

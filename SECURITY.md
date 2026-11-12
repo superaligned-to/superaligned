@@ -20,7 +20,7 @@ BFM by superaligned is pre-1.0. Security fixes are applied to the latest code on
 
 The OSS service has no authentication. Every request to it is a local
 administrator, so it binds to loopback by default and refuses a non-loopback
-`listenAddress` unless `MEMORY_AUTH_EXPOSURE_ACKNOWLEDGED=1` acknowledges that
+`listenAddress` unless `BFM_AUTH_EXPOSURE_ACKNOWLEDGED=1` acknowledges that
 every reachable client gets full access.
 
 ## Secret handling

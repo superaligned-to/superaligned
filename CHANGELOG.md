@@ -8,6 +8,10 @@ The OSS repository is currently private.
 
 ## Unreleased
 
+### Added
+
+- The `bfm` command, built from the same code as `memory`; both stay installed. `BFM_*` environment variables, `~/.bfm`, `bfm.toml` and `x-bfm-*` headers are read first, and the `MEMORY_*` variables, an existing `~/.memory`, `memory.toml` and `x-memory-*` headers keep working. Responses carry both cache headers for one release.
+
 ### Removed
 
 - The pending buffers. A session's unextracted turns were kept as one

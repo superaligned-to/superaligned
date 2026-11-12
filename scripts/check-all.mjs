@@ -10,13 +10,13 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // required because PG_VECTOR_MODE asserts the server's mode; it cannot set it.
 export function checkGateEnvironment(environment, host) {
   const errors = [];
-  for (const variable of ["MEMORY_TEST_DATABASE_URL", "MEMORY_TEST_PORTABLE_DATABASE_URL"]) {
+  for (const variable of ["BFM_TEST_DATABASE_URL", "BFM_TEST_PORTABLE_DATABASE_URL"]) {
     if (!environment[variable]?.trim())
       errors.push(`${variable} is required; use disposable test infrastructure (CONTRIBUTING.md)`);
   }
   if (
-    environment.MEMORY_TEST_DATABASE_URL === environment.MEMORY_TEST_PORTABLE_DATABASE_URL &&
-    environment.MEMORY_TEST_DATABASE_URL
+    environment.BFM_TEST_DATABASE_URL === environment.BFM_TEST_PORTABLE_DATABASE_URL &&
+    environment.BFM_TEST_DATABASE_URL
   ) {
     errors.push("Native pgvector and portable PostgreSQL require distinct database endpoints");
   }
@@ -29,7 +29,7 @@ export function checkGateEnvironment(environment, host) {
 }
 
 export function gateSteps(environment) {
-  const native = { MEMORY_TEST_PG_VECTOR_MODE: "native", MEMORY_TEST_EMBEDDED_PG: "1" };
+  const native = { BFM_TEST_PG_VECTOR_MODE: "native", BFM_TEST_EMBEDDED_PG: "1" };
   return [
     { name: "biome", command: ["pnpm", "check:format"] },
     { name: "rust-format", command: ["cargo", "fmt", "--all", "--check"] },
@@ -99,8 +99,8 @@ export function gateSteps(environment) {
         "service_vectors_by_driver",
       ],
       env: {
-        MEMORY_TEST_DATABASE_URL: environment.MEMORY_TEST_PORTABLE_DATABASE_URL,
-        MEMORY_TEST_PG_VECTOR_MODE: "portable",
+        BFM_TEST_DATABASE_URL: environment.BFM_TEST_PORTABLE_DATABASE_URL,
+        BFM_TEST_PG_VECTOR_MODE: "portable",
       },
     },
   ];

@@ -2,11 +2,13 @@
 set -euo pipefail
 
 REPO_URL="https://github.com/superaligned-to/memory"
-VERSION="${MEMORY_VERSION:-latest}"
-INSTALL_DIR="${MEMORY_INSTALL_DIR:-${HOME}/.local/bin}"
+VERSION="${BFM_VERSION:-${MEMORY_VERSION:-latest}}"
+INSTALL_DIR="${BFM_INSTALL_DIR:-${MEMORY_INSTALL_DIR:-${HOME}/.local/bin}}"
+RELEASE_BASE_URL="${BFM_RELEASE_BASE_URL:-${MEMORY_RELEASE_BASE_URL:-}}"
+NO_PROMPT="${BFM_NO_PROMPT:-${MEMORY_NO_PROMPT:-}}"
 
-if [ -n "${MEMORY_RELEASE_BASE_URL:-}" ]; then
-  BASE_URL="${MEMORY_RELEASE_BASE_URL%/}"
+if [ -n "${RELEASE_BASE_URL}" ]; then
+  BASE_URL="${RELEASE_BASE_URL%/}"
 elif [ "${VERSION}" = "latest" ]; then
   BASE_URL="${REPO_URL}/releases/latest/download"
 else
@@ -65,22 +67,23 @@ if [ "${actual}" != "${expected}" ]; then
   exit 1
 fi
 
-tar -xzf "${tmp}/${archive}" -C "${tmp}" memory
+tar -xzf "${tmp}/${archive}" -C "${tmp}" bfm memory
 mkdir -p "${INSTALL_DIR}"
+install -m 0755 "${tmp}/bfm" "${INSTALL_DIR}/bfm"
 install -m 0755 "${tmp}/memory" "${INSTALL_DIR}/memory"
 
-echo "installed ${INSTALL_DIR}/memory"
+echo "installed ${INSTALL_DIR}/bfm (and ${INSTALL_DIR}/memory as an alias)"
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*)
     ;;
   *)
-    echo "add ${INSTALL_DIR} to PATH to run memory from a shell." >&2
+    echo "add ${INSTALL_DIR} to PATH to run bfm from a shell." >&2
     ;;
 esac
 
-if [ "${MEMORY_NO_PROMPT:-}" = "1" ]; then
-  echo "skipping init (MEMORY_NO_PROMPT=1); run: ${INSTALL_DIR}/memory init"
+if [ "${NO_PROMPT}" = "1" ]; then
+  echo "skipping init (BFM_NO_PROMPT=1); run: ${INSTALL_DIR}/bfm init"
   exit 0
 fi
 
-exec "${INSTALL_DIR}/memory" init
+exec "${INSTALL_DIR}/bfm" init

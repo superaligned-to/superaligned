@@ -77,7 +77,7 @@ jobs:
         run: |
           cargo build --release --locked -p memory-cli
           mkdir -p "$RUNNER_TEMP/rel" "$RUNNER_TEMP/rel-bad"
-          tar -czf "$RUNNER_TEMP/rel/memory-linux-x86_64.tar.gz" -C target/release memory
+          tar -czf "$RUNNER_TEMP/rel/memory-linux-x86_64.tar.gz" -C target/release bfm memory
           (cd "$RUNNER_TEMP/rel" && sha256sum memory-linux-x86_64.tar.gz > checksums.txt)
           cp "$RUNNER_TEMP"/rel/* "$RUNNER_TEMP/rel-bad/"
           sed -i 's/^./0/' "$RUNNER_TEMP/rel-bad/checksums.txt"
@@ -92,18 +92,18 @@ jobs:
         run: |
           docker run --rm --add-host=host.docker.internal:host-gateway \
             -v "$PWD/install.sh:/work/install.sh:ro" -w /work \
-            -e MEMORY_RELEASE_BASE_URL=http://host.docker.internal:8801 \
-            -e MEMORY_NO_PROMPT=1 -e MEMORY_INSTALL_DIR=/opt/bin \
-            debian:bookworm-slim bash -c 'apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null && ! command -v node && bash install.sh && /opt/bin/memory --help | head -1'
+            -e BFM_RELEASE_BASE_URL=http://host.docker.internal:8801 \
+            -e BFM_NO_PROMPT=1 -e BFM_INSTALL_DIR=/opt/bin \
+            debian:bookworm-slim bash -c 'apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null && ! command -v node && bash install.sh && /opt/bin/bfm --help | head -1'
 
       - name: Refuse a checksum mismatch
         run: |
           set +e
           output=$(docker run --rm --add-host=host.docker.internal:host-gateway \
             -v "$PWD/install.sh:/work/install.sh:ro" -w /work \
-            -e MEMORY_RELEASE_BASE_URL=http://host.docker.internal:8802 \
-            -e MEMORY_NO_PROMPT=1 -e MEMORY_INSTALL_DIR=/opt/bin \
-            debian:bookworm-slim bash -c 'apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null && bash install.sh; code=$?; test ! -e /opt/bin/memory && exit $code' 2>&1)
+            -e BFM_RELEASE_BASE_URL=http://host.docker.internal:8802 \
+            -e BFM_NO_PROMPT=1 -e BFM_INSTALL_DIR=/opt/bin \
+            debian:bookworm-slim bash -c 'apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null && bash install.sh; code=$?; test ! -e /opt/bin/bfm && exit $code' 2>&1)
           code=$?
           set -e
           echo "$output"

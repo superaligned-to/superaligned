@@ -47,12 +47,12 @@ jobs:
         run: cargo build --release --locked -p memory-cli --target "${{ matrix.triple }}"
 
       - name: Smoke the built binary
-        run: target/${{ matrix.triple }}/release/memory --help
+        run: target/${{ matrix.triple }}/release/bfm --help
 
       - name: Archive
         run: |
           mkdir out
-          tar -czf out/memory-${{ matrix.name }}.tar.gz -C target/${{ matrix.triple }}/release memory
+          tar -czf out/memory-${{ matrix.name }}.tar.gz -C target/${{ matrix.triple }}/release bfm memory
           (cd out && (sha256sum memory-${{ matrix.name }}.tar.gz 2>/dev/null || shasum -a 256 memory-${{ matrix.name }}.tar.gz) > ${{ matrix.name }}.sha256)
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
