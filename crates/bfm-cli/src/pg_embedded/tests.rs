@@ -167,3 +167,21 @@ async fn a_missing_cluster_beside_an_upgrade_backup_is_not_reinitialized() {
     assert!(!l.data().exists());
     let _ = std::fs::remove_dir_all(&h);
 }
+
+#[tokio::test]
+async fn a_dump_lands_in_the_file_and_a_failed_one_leaves_none() {
+    let h = home();
+    let out = h.join("a.dump");
+    let mut ok = tokio::process::Command::new("sh");
+    ok.args(["-c", "printf dumped"]);
+    assert!(dump_into(&mut ok, &out).await.is_ok());
+    assert_eq!(std::fs::read_to_string(&out).unwrap_or_default(), "dumped");
+    assert_eq!(mode(&out), 0o600);
+    let bad = h.join("b.dump");
+    let mut fail = tokio::process::Command::new("sh");
+    fail.args(["-c", "echo nope >&2; exit 3"]);
+    let e = dump_into(&mut fail, &bad).await.err().unwrap_or_default();
+    assert!(e.contains("nope"), "{e}");
+    assert!(!bad.exists());
+    let _ = std::fs::remove_dir_all(&h);
+}

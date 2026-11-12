@@ -219,12 +219,27 @@ pub async fn dump_into(cmd: &mut tokio::process::Command, out: &Path) -> Result<
         .mode(0o600)
         .open(out)
         .map_err(|e| format!("{}: {e}", out.display()))?;
-    cmd.stdout(std::process::Stdio::from(f));
-    if let Err(e) = cluster::exec(cmd).await {
+    let name = format!("{:?}", cmd.as_std().get_program());
+    let res = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::from(f))
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{name}: {e}"))?
+        .wait_with_output()
+        .await
+        .map_err(|e| format!("{name}: {e}"))
+        .and_then(|o| {
+            if o.status.success() {
+                return Ok(());
+            }
+            let msg = String::from_utf8_lossy(&o.stderr).trim().to_owned();
+            Err(format!("{name} failed ({}): {msg}", o.status))
+        });
+    if res.is_err() {
         let _ = std::fs::remove_file(out);
-        return Err(e);
     }
-    Ok(())
+    res
 }
 
 pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
