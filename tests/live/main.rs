@@ -28,8 +28,10 @@ impl Drop for Server {
 }
 
 async fn free_port() -> u16 {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    listener.local_addr().unwrap().port()
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind a free port");
+    listener.local_addr().expect("local addr").port()
 }
 
 async fn start() -> Server {
@@ -37,7 +39,7 @@ async fn start() -> Server {
         .unwrap_or_else(|_| panic!("set BFM_LIVE_BIN to a bfm binary"));
     let dir = std::env::temp_dir().join(format!("bfm-live-{}", std::process::id()));
     let home = dir.join("home");
-    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&home).expect("create the home dir");
     let (port, aclp) = (free_port().await, free_port().await);
     let cfg = dir.join("bfm.toml");
     std::fs::write(
@@ -47,8 +49,9 @@ async fn start() -> Server {
             dir.join("data").display()
         ),
     )
-    .unwrap();
-    std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o600)).unwrap();
+    .expect("write the config");
+    std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o600))
+        .expect("chmod the config");
     let child = Command::new(bin)
         .arg("serve")
         .arg("--config")
@@ -60,13 +63,13 @@ async fn start() -> Server {
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .unwrap();
+        .expect("start the server");
     let server = Server {
         url: format!("http://127.0.0.1:{port}"),
         dir,
         child,
     };
-    let client = Client::builder(&server.url).build().unwrap();
+    let client = Client::builder(&server.url).build().expect("client");
     for _ in 0..150 {
         if client.health().await.is_ok_and(|h| h.ok) {
             return server;
