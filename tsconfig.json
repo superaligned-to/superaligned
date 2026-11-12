@@ -14,7 +14,12 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": true,
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@superaligned-to/bfm": ["./src/index.ts"],
+      "@superaligned-to/bfm/schemas": ["./src/schemas/index.ts"],
+      "@superaligned-to/bfm/errors": ["./src/errors.ts"]
+    }
   },
   "include": ["src", "test", "examples", "vitest.config.ts"]
 }
