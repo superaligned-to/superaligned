@@ -285,12 +285,35 @@ async fn embedded(cfg: &Config, o: &Opts<'_>) -> Result<Vec<String>, String> {
                 .to_owned(),
         ]);
     }
+    let mut orphan = None;
+    if o.apply
+        && up
+        && let Some(i) = &inst
+    {
+        let stop = cluster::stop(&l.dist(&i.pg, &i.target), &l.data()).await;
+        orphan = Some(match stop {
+            Ok(()) => format!(
+                "db: stopped an embedded PostgreSQL left running on {}",
+                l.data().display()
+            ),
+            Err(e) => {
+                return Err(err(format!(
+                    "an embedded PostgreSQL is still running on {} and did not stop: {e}; stop it with: pg_ctl -D {} -m fast stop",
+                    l.data().display(),
+                    l.data().display()
+                )));
+            }
+        });
+    }
     let run = ensure_running(&l).await?;
     let res = embedded_with(cfg, o, &l, &run).await;
     if let Err(e) = run.stop_if_started().await {
         return res.and_then(|_| Err(err(format!("could not stop the embedded cluster: {e}"))));
     }
-    res
+    res.map(|mut lines| {
+        lines.splice(0..0, orphan);
+        lines
+    })
 }
 
 pub async fn run(cfg: &Config, o: &Opts<'_>) -> Result<Vec<String>, String> {
@@ -581,9 +604,13 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(dry[0].contains("stopped"), "{dry:?}");
+        let orphan = ensure_running(&l).await.unwrap_or_else(|e| panic!("{e}"));
+        assert!(orphan.started && cluster::running(&d, &l.data()).await);
         let out = super::run(&c, &opts_in(&hs, true, true))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
+        assert!(out[0].contains("left running"), "{out:?}");
+        assert!(!cluster::running(&d, &l.data()).await);
         assert!(out.iter().any(|l| l.contains("dump written")), "{out:?}");
         assert!(
             out.iter()
