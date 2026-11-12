@@ -136,6 +136,26 @@ async fn the_cached_recall_matches_a_rebuild_per_call() {
 }
 
 #[tokio::test]
+async fn writing_the_same_content_twice_answers_with_the_first_memory() {
+    let dir = temp_dir("memory-write-duplicate-");
+    let bench = open(dir.path()).await;
+    let w = WriteRequest::new("the marmot ledger closes on the last friday", "fact");
+    let first = bench
+        .svc
+        .write(&bench.access_context(), &w)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!first.duplicate);
+    let again = bench
+        .svc
+        .write(&bench.access_context(), &w)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(again.duplicate);
+    assert_eq!(again.id, first.id);
+}
+
+#[tokio::test]
 async fn every_write_path_is_seen_by_the_next_recall() {
     let dir = temp_dir("memory-recall-cache-");
     let bench = open(dir.path()).await;
