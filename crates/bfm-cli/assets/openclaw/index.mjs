@@ -1,4 +1,4 @@
-// memory OpenClaw plugin, built by apps/openclaw (pnpm --filter @superaligned-to/bfm-openclaw build); do not edit
+// BFM OpenClaw plugin, built by apps/openclaw (pnpm --filter @superaligned-to/bfm-openclaw build); do not edit
 import { randomUUID } from "node:crypto";
 import { request } from "node:http";
 import { request as request$1 } from "node:https";
@@ -9121,7 +9121,7 @@ function createRuntime(deps) {
 		reference: ref(id)
 	});
 	const call = async (path, ctx) => {
-		if (!deps.apiUrl) throw new Error("memory: no REST endpoint is configured for search");
+		if (!deps.apiUrl) throw new Error("bfm: no REST endpoint is configured for search");
 		const timeout = AbortSignal.timeout(deps.timeoutMs);
 		const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
 		return doFetch(`${deps.apiUrl}${path}`, {
@@ -9137,7 +9137,7 @@ function createRuntime(deps) {
 			context.signal?.throwIfAborted();
 		};
 		const allowed = () => {
-			if (deny) throw new Error(`memory: access denied: ${deny}`);
+			if (deny) throw new Error(`bfm: access denied: ${deny}`);
 			live();
 		};
 		return { provider: {
@@ -9151,7 +9151,7 @@ function createRuntime(deps) {
 				live();
 				if (deny) return {
 					hits: [],
-					warning: `memory: stored memories were not searched: ${deny}`
+					warning: `bfm: stored memories were not searched: ${deny}`
 				};
 				const q = req.query.trim();
 				if (!q) return {
@@ -9160,7 +9160,7 @@ function createRuntime(deps) {
 				};
 				const n = Math.min(MAX_RESULTS, Math.max(1, Math.floor(req.maxResults ?? DEFAULT_RESULTS)));
 				const res = await call(`/v1/memories?q=${encodeURIComponent(q)}&limit=${n}`, context);
-				if (!res.ok) throw new Error(`memory: search answered ${res.status}`);
+				if (!res.ok) throw new Error(`bfm: search answered ${res.status}`);
 				const body = await res.json();
 				live();
 				const hits = (body && typeof body === "object" && "items" in body && Array.isArray(body.items) ? body.items : []).flatMap((it) => {
@@ -9188,7 +9188,7 @@ function createRuntime(deps) {
 				if (providerId !== "memory" || revision !== void 0 || !MEMORY_ID.test(rid)) return { status: "not_found" };
 				const res = await call(`/v1/memories/${rid}`, context);
 				if (res.status === 404) return { status: "not_found" };
-				if (!res.ok) throw new Error(`memory: get answered ${res.status}`);
+				if (!res.ok) throw new Error(`bfm: get answered ${res.status}`);
 				const body = await res.json();
 				live();
 				const content = body && typeof body === "object" && "content" in body && typeof body.content === "string" ? body.content : void 0;
@@ -9211,7 +9211,7 @@ function createRuntime(deps) {
 					const res = await call("/v1/health", context);
 					if (!res.ok) return {
 						status: "unavailable",
-						message: `memory answered ${res.status}`,
+						message: `BFM answered ${res.status}`,
 						details: { backend: "memory" }
 					};
 					return {
@@ -9219,10 +9219,10 @@ function createRuntime(deps) {
 						details: { backend: "memory" }
 					};
 				} catch (err) {
-					deps.warn(`memory: health check failed (${message$1(err)})`);
+					deps.warn(`bfm: health check failed (${message$1(err)})`);
 					return {
 						status: "unavailable",
-						message: "memory could not be reached",
+						message: "BFM could not be reached",
 						details: { backend: "memory" }
 					};
 				}
@@ -9315,10 +9315,10 @@ function register(api) {
 				version: VERSION,
 				harness: { name: "openclaw" }
 			},
-			onError: (err) => log.warn(`memory: delivery failed (${err.message})`)
+			onError: (err) => log.warn(`bfm: delivery failed (${err.message})`)
 		});
 	} catch (err) {
-		log.warn(`memory: invalid aclpUrl ${cfg.aclpUrl} (${message(err)})`);
+		log.warn(`bfm: invalid aclpUrl ${cfg.aclpUrl} (${message(err)})`);
 	}
 	const live = () => stopped ? void 0 : client;
 	const notify = (fn, what) => {
@@ -9327,7 +9327,7 @@ function register(api) {
 		try {
 			fn(c);
 		} catch (err) {
-			log.warn(`memory: ${what} failed (${message(err)})`);
+			log.warn(`bfm: ${what} failed (${message(err)})`);
 		}
 	};
 	api.registerMemoryCapability({ providerRuntime: createRuntime({
@@ -9338,7 +9338,7 @@ function register(api) {
 	api.registerService({
 		id: "memory",
 		start: async () => {
-			if (client) log.info(`memory: reaching ${cfg.aclpUrl}`);
+			if (client) log.info(`bfm: reaching ${cfg.aclpUrl}`);
 		},
 		stop: async () => {
 			const c = live();
@@ -9364,7 +9364,7 @@ function register(api) {
 			const block = render(reply.context);
 			return block ? { prependContext: block } : void 0;
 		} catch (err) {
-			log.warn(`memory: recall failed (${message(err)})`);
+			log.warn(`bfm: recall failed (${message(err)})`);
 			return;
 		}
 	});

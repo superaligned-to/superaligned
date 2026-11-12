@@ -10,7 +10,7 @@ export const output: OutputOptions = {
   format: "esm",
   entryFileNames: "[name].mjs",
   banner:
-    "// memory OpenClaw plugin, built by apps/openclaw (pnpm --filter @superaligned-to/bfm-openclaw build); do not edit",
+    "// BFM OpenClaw plugin, built by apps/openclaw (pnpm --filter @superaligned-to/bfm-openclaw build); do not edit",
   codeSplitting: false,
 };
 

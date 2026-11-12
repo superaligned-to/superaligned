@@ -152,7 +152,7 @@ export function createRuntime(deps: Deps): ProviderRuntime {
   const cite = (id: string): Cite => ({ label: `memory:${id}`, reference: ref(id) });
 
   const call = async (path: string, ctx: Caller): Promise<Response> => {
-    if (!deps.apiUrl) throw new Error("memory: no REST endpoint is configured for search");
+    if (!deps.apiUrl) throw new Error("bfm: no REST endpoint is configured for search");
     const timeout = AbortSignal.timeout(deps.timeoutMs);
     const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
     return doFetch(`${deps.apiUrl}${path}`, { signal, headers: { accept: "application/json" } });
@@ -167,7 +167,7 @@ export function createRuntime(deps: Deps): ProviderRuntime {
         context.signal?.throwIfAborted();
       };
       const allowed = (): void => {
-        if (deny) throw new Error(`memory: access denied: ${deny}`);
+        if (deny) throw new Error(`bfm: access denied: ${deny}`);
         live();
       };
 
@@ -176,12 +176,12 @@ export function createRuntime(deps: Deps): ProviderRuntime {
 
         async search(req) {
           live();
-          if (deny) return { hits: [], warning: `memory: stored memories were not searched: ${deny}` };
+          if (deny) return { hits: [], warning: `bfm: stored memories were not searched: ${deny}` };
           const q = req.query.trim();
           if (!q) return { hits: [], coverage: "complete" };
           const n = Math.min(MAX_RESULTS, Math.max(1, Math.floor(req.maxResults ?? DEFAULT_RESULTS)));
           const res = await call(`/v1/memories?q=${encodeURIComponent(q)}&limit=${n}`, context);
-          if (!res.ok) throw new Error(`memory: search answered ${res.status}`);
+          if (!res.ok) throw new Error(`bfm: search answered ${res.status}`);
           const body: unknown = await res.json();
           live();
           const items =
@@ -205,7 +205,7 @@ export function createRuntime(deps: Deps): ProviderRuntime {
           }
           const res = await call(`/v1/memories/${rid}`, context);
           if (res.status === 404) return { status: "not_found" };
-          if (!res.ok) throw new Error(`memory: get answered ${res.status}`);
+          if (!res.ok) throw new Error(`bfm: get answered ${res.status}`);
           const body: unknown = await res.json();
           live();
           const content =
@@ -230,14 +230,14 @@ export function createRuntime(deps: Deps): ProviderRuntime {
             if (!res.ok) {
               return {
                 status: "unavailable",
-                message: `memory answered ${res.status}`,
+                message: `BFM answered ${res.status}`,
                 details: { backend: "memory" },
               };
             }
             return { status: "ready", details: { backend: "memory" } };
           } catch (err) {
-            deps.warn(`memory: health check failed (${message(err)})`);
-            return { status: "unavailable", message: "memory could not be reached", details: { backend: "memory" } };
+            deps.warn(`bfm: health check failed (${message(err)})`);
+            return { status: "unavailable", message: "BFM could not be reached", details: { backend: "memory" } };
           }
         },
 

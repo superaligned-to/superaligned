@@ -146,10 +146,10 @@ export function register(api: PluginApi): void {
       url: cfg.aclpUrl,
       timeoutMs: cfg.timeoutMs,
       client: { name: "bfm-openclaw", version: VERSION, harness: { name: "openclaw" } },
-      onError: (err) => log.warn(`memory: delivery failed (${err.message})`),
+      onError: (err) => log.warn(`bfm: delivery failed (${err.message})`),
     });
   } catch (err) {
-    log.warn(`memory: invalid aclpUrl ${cfg.aclpUrl} (${message(err)})`);
+    log.warn(`bfm: invalid aclpUrl ${cfg.aclpUrl} (${message(err)})`);
   }
 
   const live = (): Client | undefined => (stopped ? undefined : client);
@@ -160,7 +160,7 @@ export function register(api: PluginApi): void {
     try {
       fn(c);
     } catch (err) {
-      log.warn(`memory: ${what} failed (${message(err)})`);
+      log.warn(`bfm: ${what} failed (${message(err)})`);
     }
   };
 
@@ -171,7 +171,7 @@ export function register(api: PluginApi): void {
   api.registerService({
     id: "memory",
     start: async () => {
-      if (client) log.info(`memory: reaching ${cfg.aclpUrl}`);
+      if (client) log.info(`bfm: reaching ${cfg.aclpUrl}`);
     },
     stop: async () => {
       const c = live();
@@ -198,7 +198,7 @@ export function register(api: PluginApi): void {
       const block = render(reply.context);
       return block ? { prependContext: block } : undefined;
     } catch (err) {
-      log.warn(`memory: recall failed (${message(err)})`);
+      log.warn(`bfm: recall failed (${message(err)})`);
       return undefined;
     }
   });
