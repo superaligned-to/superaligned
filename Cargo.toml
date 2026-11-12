@@ -2,6 +2,7 @@
 name = "bfm"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 description = "Rust client for the BFM HTTP API"
 license = "MIT"
 repository = "https://github.com/superaligned-to/bfm-rs"
