@@ -402,6 +402,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_pre_upgrade_dump_is_a_real_file() {
+        let Some(base) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+            eprintln!("dump test skipped: BFM_TEST_DATABASE_URL is unset");
+            return;
+        };
+        let name = format!("bfm_dump_{}", uuid::Uuid::new_v4().simple());
+        rename::execute(&base, &format!("create database {name}"))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let url = format!(
+            "{}/{name}",
+            base.rsplit_once('/').map_or(base.as_str(), |x| x.0)
+        );
+        seed(&url, "memory").await;
+        let dir = tmp();
+        let out = dir.join("pre.dump");
+        bundle::dump_url(&url, &out)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let len = std::fs::metadata(&out).map_or(0, |m| m.len());
+        assert!(len > 0, "the dump is empty");
+        rename::execute(&base, &format!("drop database {name} with (force)"))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn an_external_store_gets_only_its_schema_renamed_once() {
         let Some(base) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
             eprintln!("external rename test skipped: BFM_TEST_DATABASE_URL is unset");
