@@ -9,8 +9,8 @@ use bfm_service::config::{
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
     alias, container, doctor, embeddings, export, ingest, ingest_log, ingest_queue, init, install,
-    login, memories, migrate_store, postgres, purge, replay, serve, service, sources, stats,
-    upgrade,
+    login, memories, migrate_store, openapi, postgres, purge, replay, serve, service, sources,
+    stats, upgrade,
 };
 use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
@@ -54,6 +54,8 @@ pub fn usage() -> Vec<String> {
             "  ingest [--file <path>] [--stream]",
             "                            send JSON or NDJSON items to the ingest queue of the running daemon",
             "  ingest-log              print ingest log entries, newest first, as JSONL",
+            "  openapi [--write <path>]",
+            "                            print the OpenAPI document generated from the route table",
             "  ingest-queue [list|stats|retry|purge]",
             "                            show the work queue that feeds extraction, retry the failed items or purge done ones",
             "  export                    stream memories and ledgers as JSONL",
@@ -84,7 +86,8 @@ const STORE_BOUND: [&str; 8] = [
     "embeddings",
     "sources",
 ];
-const COMMANDS: [&str; 27] = [
+const COMMANDS: [&str; 28] = [
+    "openapi",
     "init",
     "container",
     "memories",
@@ -199,6 +202,9 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     let rest: Vec<String> = argv[1..].to_vec();
     if command == "upgrade" {
         return upgrade::run_upgrade(&rest, sys).await;
+    }
+    if command == "openapi" {
+        return openapi::run_openapi(&rest);
     }
     if command == "container" {
         return container::run_container(sys).await;

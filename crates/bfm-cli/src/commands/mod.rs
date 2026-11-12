@@ -15,6 +15,7 @@ pub mod install;
 pub mod login;
 pub mod memories;
 pub mod migrate_store;
+pub mod openapi;
 pub mod postgres;
 pub mod purge;
 pub mod replay;
