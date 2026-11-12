@@ -128,6 +128,13 @@ impl Error {
         }
     }
 
+    pub(crate) fn invalid_request(detail: &'static str) -> Self {
+        Self {
+            detail: Some(detail),
+            ..Self::new(ErrorKind::InvalidRequest)
+        }
+    }
+
     pub(crate) fn too_large(detail: &'static str) -> Self {
         Self {
             detail: Some(detail),
