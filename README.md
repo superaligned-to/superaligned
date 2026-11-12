@@ -147,16 +147,16 @@ No generative model runs in step 2 or 3, so recall is fast, cheap and repeatable
 
 ## Agents
 
-`bfm install <target>` wires an agent host: `claude-code`, `codex`, `opencode`, `openclaw`, `omp`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`. For every host except OpenClaw and Hermes it is `aclp install <host>` plus `aclp server add memory --url <aclp endpoint> --harness <host>`: the host gets one ACLP hook that sends each event to every registered ACLP server, and BFM is one of them. That needs Node.js 22+ and `aclp` (`npm i -g @superaligned/aclp`) or `npx`. Add `--dry-run` to preview the commands and files. Reinstalling removes BFM's earlier hooks and plugins and leaves your other hooks alone.
+`bfm install <target>` wires an agent host: `claude-code`, `codex`, `opencode`, `openclaw`, `omp`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`. For every host except OpenClaw and Hermes it is `aclp install <host>` plus `aclp server add bfm --url <aclp endpoint> --harness <host>`: the host gets one ACLP hook that sends each event to every registered ACLP server, and BFM is one of them. That needs Node.js 22+ and `aclp` (`npm i -g @superaligned/aclp`) or `npx`. Add `--dry-run` to preview the commands and files. Reinstalling removes BFM's earlier hooks and plugins and leaves your other hooks alone.
 
 MCP-only clients can launch the bridge, which forwards to the running service:
 
 ```json
 {
   "mcpServers": {
-    "memory": {
+    "bfm": {
       "type": "stdio",
-      "command": "/absolute/path/to/memory",
+      "command": "/absolute/path/to/bfm",
       "args": ["mcp-bridge"]
     }
   }

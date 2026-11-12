@@ -39,7 +39,7 @@ body:
     id: version
     attributes:
       label: Version or commit
-      description: Release tag, `memory --version`, or the commit on main.
+      description: Release tag, `bfm --version`, or the commit on main.
     validations:
       required: true
   - type: dropdown
@@ -73,7 +73,7 @@ body:
     attributes:
       label: Diagnostics
       description: |
-        Output of `memory doctor`, and the relevant `pnpm check:all` or test
+        Output of `bfm doctor`, and the relevant `pnpm check:all` or test
         failure line. Say which database lanes skipped if you ran the gate.
       render: text
   - type: textarea

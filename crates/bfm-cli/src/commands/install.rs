@@ -22,7 +22,7 @@ pub fn install_usage() -> Vec<String> {
         String::new(),
         "openclaw installs into ~/.openclaw.".to_owned(),
         "Every other harness gets the ACLP hook from `aclp install <harness>` and BFM".to_owned(),
-        "registered with `aclp server add memory`; that needs Node.js 22+ and `aclp` or npx."
+        "registered with `aclp server add bfm`; that needs Node.js 22+ and `aclp` or npx."
             .to_owned(),
         "Settings paths must be absolute.".to_owned(),
     ]

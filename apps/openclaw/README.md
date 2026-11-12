@@ -77,4 +77,4 @@ openclaw config set plugins.entries.memory.config '{"aclpUrl":"<memory ACLP endp
 
 ## Not verified here
 
-OpenClaw is not installed on the machine this was built on. The plugin is tested against a stub `api` and an aclp-ts callback server, and against a real `memory serve` (`test/bridge.test.ts`, skipped without a built binary). The manual checks on the pinned gateway are still open: `openclaw plugins inspect memory --runtime --json` lists the hooks unblocked and the memory capability; `openclaw doctor` is clean; stopping the gateway flushes pending notifications.
+OpenClaw is not installed on the machine this was built on. The plugin is tested against a stub `api` and an aclp-ts callback server, and against a real `bfm serve` (`test/bridge.test.ts`, skipped without a built binary). The manual checks on the pinned gateway are still open: `openclaw plugins inspect memory --runtime --json` lists the hooks unblocked and the memory capability; `openclaw doctor` is clean; stopping the gateway flushes pending notifications.

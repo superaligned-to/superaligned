@@ -23,7 +23,7 @@ mod session;
 
 use session::{Sessions, Workspace};
 
-/// The `input.submitted` result contract, shared with every ACLP client memory installs.
+/// The `input.submitted` result contract, shared with every ACLP client BFM installs.
 pub const CONTEXT_SCHEMA: &str = r#"{"type":"object","properties":{"context":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","minLength":1},"content":{"type":"string"}},"required":["id","content"],"additionalProperties":false}}},"required":["context"],"additionalProperties":false}"#;
 
 const MAX_ITEMS: usize = 8;

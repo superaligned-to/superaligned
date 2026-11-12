@@ -91,7 +91,7 @@ test("a real memory daemon answers hooks over ACLP and search over REST", {
     },
   };
   try {
-    assert.ok(await up(port), "memory serve did not start");
+    assert.ok(await up(port), "bfm serve did not start");
     await tool(port, "memory_write", { content: MEMORY, category: "fact" });
     register(api);
     await svc?.start();

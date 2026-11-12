@@ -1,6 +1,6 @@
 # BFM desktop
 
-A Tauri 2 client for BFM (macOS first). It is a menu-bar app: a status icon, the dashboard, a quick recall popup and a hook probe window. It does not install hooks or the daemon; that stays with the `memory` CLI (`memory install`, `memory service`).
+A Tauri 2 client for BFM (macOS first). It is a menu-bar app: a status icon, the dashboard, a quick recall popup and a hook probe window. It does not install hooks or the daemon; that stays with the `bfm` CLI (`bfm install`, `bfm service`).
 
 ## Build
 
