@@ -80,7 +80,7 @@ curl -fsS "http://127.0.0.1:8787/v1/recalls?namespace=conv-26" \
 
 Pottery, camping, painting and swimming each came up in a different conversation. One call returned 46 memories in about 0.8 s, with the sources that back them:
 
-```
+```text
 - Melanie: ... Last Fri I finally took my kids to a pottery workshop. We all made our own pots, it was fun and therapeutic!
 - Melanie: ... We even went on another camping trip in the forest.
 - Melanie shared a photo of a horse painting she made recently.
@@ -94,7 +94,7 @@ Three of the four activities arrive in one call. Swimming does not, and we would
 -d '{"prompt":"When did Caroline go to the LGBTQ support group?"}'
 ```
 
-```
+```text
 ### Sunday 7 May 2023
 - (said Monday 8 May 2023) Caroline attended an LGBTQ support group and found it powerful
 ```
