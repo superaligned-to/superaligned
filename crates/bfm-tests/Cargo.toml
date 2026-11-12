@@ -222,3 +222,7 @@ path = "tests/service/observe_overlap.rs"
 [[test]]
 name = "service_log_scale"
 path = "tests/service/log_scale.rs"
+
+[[test]]
+name = "wire_openapi_responses"
+path = "tests/wire/openapi_responses.rs"
