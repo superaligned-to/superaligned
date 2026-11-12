@@ -20,12 +20,12 @@ The ACLP session id is OpenClaw's `sessionId`, falling back to `sessionKey`. The
 
 `registerMemoryCapability({ providerRuntime })` gives OpenClaw's Gateway `memory.search` (v2), `memory.get` and `memory.status` a record-based provider (`src/memory.ts`):
 
-| Member         | Behavior                                                                                                                                                                                                                                                 |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `capabilities` | sources `["memory"]`, no pagination, no candidates, no project filter. Automatic trigger recall stays with the `before_prompt_build` hook, so nothing is injected twice                                                                                  |
+| Member         | Behavior                                                                                                                                                                                                                                              |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capabilities` | sources `["memory"]`, no pagination, no candidates, no project filter. Automatic trigger recall stays with the `before_prompt_build` hook, so nothing is injected twice                                                                               |
 | `search`       | `GET /v1/memories?q=&limit=` (1 to 50, default 5). Hits carry a provider-scoped reference `{providerId: "memory", id}`, the memory text as `excerpt` and a `memory:<id>` citation. BFM ranks without scores, so `minScore` is reported as not applied |
-| `get`          | `GET /v1/memories/{id}`, line-windowed with `from` and `lines`. Other providers' references, revisioned references and ids that are not `mem-<hex>` are `not_found`                                                                                      |
-| `health`       | `GET /v1/health`: `ready`, or `unavailable` with no host details                                                                                                                                                                                         |
+| `get`          | `GET /v1/memories/{id}`, line-windowed with `from` and `lines`. Other providers' references, revisioned references and ids that are not `mem-<hex>` are `not_found`                                                                                   |
+| `health`       | `GET /v1/health`: `ready`, or `unavailable` with no host details                                                                                                                                                                                      |
 
 Authorization is conservative. An operator reads. A session reads only under an owner-private audience for the same agent. A host authority or a conversation audience gets no hits and a warning from `search`, and an error from `get`. Every call re-checks `assertCurrent()` and the abort signal, and is bounded by `timeoutMs`.
 

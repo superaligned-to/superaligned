@@ -161,11 +161,7 @@ describe("the static dashboard", () => {
   });
 
   test("never serves files outside the build", async () => {
-    for (const path of [
-      "/../bfm-ui-secret.txt",
-      "/%2e%2e/bfm-ui-secret.txt",
-      "/assets/..%2f..%2fbfm-ui-secret.txt",
-    ]) {
+    for (const path of ["/../bfm-ui-secret.txt", "/%2e%2e/bfm-ui-secret.txt", "/assets/..%2f..%2fbfm-ui-secret.txt"]) {
       const res = await fetch(`${uiUrl}${path}`);
 
       expect(await res.text(), path).not.toBe("secret");
