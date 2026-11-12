@@ -116,7 +116,7 @@ export const call = <S extends Schema.Constraint & { readonly DecodingServices: 
     const query = params.size === 0 ? '' : `?${params.toString()}`
     const url = `${settings.base}${spec.path ?? spec.op.path}${query}`
     const headers: Record<string, string> = { accept: 'application/json' }
-    if (json !== undefined) {
+    if (spec.op.method !== 'GET') {
       headers['content-type'] = 'application/json'
     }
     if (settings.bearer !== undefined) {

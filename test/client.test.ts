@@ -73,6 +73,7 @@ describe('requests', () => {
     expect(await Effect.runPromise(c.memories.forget('a/b'))).toEqual({ forgotten: true })
     expect(m.calls[0]?.url.pathname).toBe('/v1/memories/a%2Fb')
     expect(m.calls[1]?.method).toBe('DELETE')
+    expect(m.calls[1]?.headers.get('content-type')).toBe('application/json')
   })
 
   it('recalls.run posts the prompt and decodes the context', async () => {
