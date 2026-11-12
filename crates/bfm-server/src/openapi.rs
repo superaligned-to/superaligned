@@ -117,18 +117,15 @@ fn param_of(spec: &Value) -> Value {
 }
 
 fn operation(key: &str, spec: &Value) -> Result<Value, String> {
-    let (_, path) = key.split_once(' ').ok_or("route key is METHOD /path")?;
+    let (_, path) = key
+        .split_once(' ')
+        .ok_or_else(|| format!("{key}: a route key is METHOD /path"))?;
     let mut op = Map::new();
     let text = |k: &str| spec.get(k).and_then(Value::as_str);
-    op.insert(
-        "operationId".to_owned(),
-        json!(text("operationId").ok_or("operationId")?),
-    );
-    op.insert("tags".to_owned(), json!([text("tag").ok_or("tag")?]));
-    op.insert(
-        "summary".to_owned(),
-        json!(text("summary").ok_or("summary")?),
-    );
+    let need = |field: &str| text(field).ok_or_else(|| format!("{key}: {field} is missing"));
+    op.insert("operationId".to_owned(), json!(need("operationId")?));
+    op.insert("tags".to_owned(), json!([need("tag")?]));
+    op.insert("summary".to_owned(), json!(need("summary")?));
     let mut description = text("description").unwrap_or_default().to_owned();
     if spec.get("edition").and_then(Value::as_str) == Some("ee") {
         description.push_str(" Served by the enterprise edition; the open-source edition answers 404 not_available_on_edition.");
@@ -163,18 +160,19 @@ fn operation(key: &str, spec: &Value) -> Result<Value, String> {
             .unwrap_or(false);
         op.insert(
             "requestBody".to_owned(),
-            json!({"required": required, "content": content_of(body)?}),
+            json!({"required": required, "content": content_of(body).map_err(|e| format!("{key}: {e}"))?}),
         );
     }
     let mut responses = Map::new();
     for (status, res) in spec
         .get("responses")
         .and_then(Value::as_object)
-        .ok_or("responses")?
+        .ok_or_else(|| format!("{key}: responses is missing"))?
     {
+        let content = content_of(res).map_err(|e| format!("{key} {status}: {e}"))?;
         responses.insert(
             status.clone(),
-            json!({"description": status_text(status), "content": content_of(res)?}),
+            json!({"description": status_text(status), "content": content}),
         );
     }
     let mut codes: Vec<u64> = spec
@@ -204,10 +202,7 @@ fn operation(key: &str, spec: &Value) -> Result<Value, String> {
     if let Some(edition) = text("edition") {
         op.insert("x-edition".to_owned(), json!(edition));
     }
-    op.insert(
-        "x-coverage".to_owned(),
-        json!(text("coverage").ok_or("coverage")?),
-    );
+    op.insert("x-coverage".to_owned(), json!(need("coverage")?));
     Ok(Value::Object(op))
 }
 
@@ -249,7 +244,9 @@ pub fn document() -> Result<Value, String> {
         let spec = ops
             .get(*key)
             .ok_or_else(|| format!("{key} is in the route table but has no description"))?;
-        let (method, path) = key.split_once(' ').ok_or("route key")?;
+        let (method, path) = key
+            .split_once(' ')
+            .ok_or_else(|| format!("{key}: a route key is METHOD /path"))?;
         let op = operation(key, spec).map_err(|e| format!("{key}: {e}"))?;
         if let Some(t) = op["tags"][0].as_str()
             && !tags.iter().any(|x| x == t)
