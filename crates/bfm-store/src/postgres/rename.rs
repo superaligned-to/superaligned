@@ -15,43 +15,49 @@ pub struct Found {
     pub new_store: bool,
 }
 
-async fn open(url: &str) -> Result<(tokio_postgres::Client, Arc<Pool>), StoreError> {
+async fn with_client<T>(
+    url: &str,
+    work: impl AsyncFnOnce(&tokio_postgres::Client) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
     let pool = Arc::new(Pool::new(url.to_owned(), "public".to_owned()));
     let client = pool.connect().await?;
-    Ok((client, pool))
+    let out = work(&client).await;
+    drop(client);
+    pool.close().await;
+    out
 }
 
 pub async fn inspect(url: &str) -> Result<Found, StoreError> {
-    let (client, pool) = open(url).await?;
-    let rows = client
-        .query(SCHEMAS, &[&DEFAULT_SCHEMA, &OLD_SCHEMA])
-        .await
-        .map_err(store_error)?;
-    let mut found = Found::default();
-    for r in rows {
-        let name: String = r.get(0);
-        let store: bool = r.get(1);
-        if name == OLD_SCHEMA {
-            found.old_store = store;
-        } else {
-            found.new_exists = true;
-            found.new_store = store;
+    with_client(url, async |client| {
+        let rows = client
+            .query(SCHEMAS, &[&DEFAULT_SCHEMA, &OLD_SCHEMA])
+            .await
+            .map_err(store_error)?;
+        let mut found = Found::default();
+        for r in rows {
+            let name: String = r.get(0);
+            let store: bool = r.get(1);
+            if name == OLD_SCHEMA {
+                found.old_store = store;
+            } else {
+                found.new_exists = true;
+                found.new_store = store;
+            }
         }
-    }
-    drop(client);
-    pool.close().await;
-    Ok(found)
+        Ok(found)
+    })
+    .await
 }
 
 pub async fn counts(url: &str, schema: &str) -> Result<Vec<String>, StoreError> {
-    let (client, pool) = open(url).await?;
-    let rows = client
-        .query(COUNTS, &[&schema])
-        .await
-        .map_err(store_error)?;
-    drop(client);
-    pool.close().await;
-    Ok(rows.iter().map(|r| r.get::<_, String>(0)).collect())
+    with_client(url, async |client| {
+        let rows = client
+            .query(COUNTS, &[&schema])
+            .await
+            .map_err(store_error)?;
+        Ok(rows.iter().map(|r| r.get::<_, String>(0)).collect())
+    })
+    .await
 }
 
 pub fn schema_inverse() -> String {
@@ -63,71 +69,70 @@ pub fn schema_inverse() -> String {
 }
 
 pub async fn rename_schema(url: &str) -> Result<(), StoreError> {
-    let (client, pool) = open(url).await?;
-    let run = async {
-        client.batch_execute("begin").await.map_err(store_error)?;
-        for schema in [OLD_SCHEMA, DEFAULT_SCHEMA] {
-            client
-                .execute(
-                    crate::schema::ADVISORY_XACT_LOCK,
-                    &[&migrate_lock_key(schema)],
+    with_client(url, async |client| {
+        let run = async {
+            client.batch_execute("begin").await.map_err(store_error)?;
+            for schema in [OLD_SCHEMA, DEFAULT_SCHEMA] {
+                client
+                    .execute(
+                        crate::schema::ADVISORY_XACT_LOCK,
+                        &[&migrate_lock_key(schema)],
+                    )
+                    .await
+                    .map_err(store_error)?;
+            }
+            let taken = client
+                .query_one(
+                    "select exists(select 1 from pg_namespace where nspname = $1)",
+                    &[&DEFAULT_SCHEMA],
                 )
                 .await
                 .map_err(store_error)?;
-        }
-        let taken = client
-            .query_one(
-                "select exists(select 1 from pg_namespace where nspname = $1)",
-                &[&DEFAULT_SCHEMA],
-            )
-            .await
-            .map_err(store_error)?;
-        if taken.get::<_, bool>(0) {
-            return Err(StoreError::message(format!(
-                "schema {DEFAULT_SCHEMA} already exists"
-            )));
-        }
-        client
-            .batch_execute(&format!(
-                "alter schema {} rename to {}",
-                quote_schema(OLD_SCHEMA),
-                quote_schema(DEFAULT_SCHEMA)
-            ))
-            .await
-            .map_err(store_error)
-    };
-    let out = run.await;
-    let end = if out.is_ok() { "commit" } else { "rollback" };
-    let ended = client.batch_execute(end).await.map_err(store_error);
-    drop(client);
-    pool.close().await;
-    out.and(ended)
+            if taken.get::<_, bool>(0) {
+                return Err(StoreError::message(format!(
+                    "schema {DEFAULT_SCHEMA} already exists"
+                )));
+            }
+            client
+                .batch_execute(&format!(
+                    "alter schema {} rename to {}",
+                    quote_schema(OLD_SCHEMA),
+                    quote_schema(DEFAULT_SCHEMA)
+                ))
+                .await
+                .map_err(store_error)
+        };
+        let out = run.await;
+        let end = if out.is_ok() { "commit" } else { "rollback" };
+        let ended = client.batch_execute(end).await.map_err(store_error);
+        out.and(ended)
+    })
+    .await
 }
 
 pub async fn execute_in_tx(url: &str, statements: &[String]) -> Result<(), StoreError> {
-    let (client, pool) = open(url).await?;
-    let body = format!("begin; {}; commit", statements.join("; "));
-    let out = client.batch_execute(&body).await.map_err(store_error);
-    if out.is_err() {
-        let _ = client.batch_execute("rollback").await;
-    }
-    drop(client);
-    pool.close().await;
-    out
+    with_client(url, async |client| {
+        let body = format!("begin; {}; commit", statements.join("; "));
+        let out = client.batch_execute(&body).await.map_err(store_error);
+        if out.is_err() {
+            let _ = client.batch_execute("rollback").await;
+        }
+        out
+    })
+    .await
 }
 
 pub async fn query_strings(url: &str, sql: &str) -> Result<Vec<String>, StoreError> {
-    let (client, pool) = open(url).await?;
-    let rows = client.query(sql, &[]).await.map_err(store_error)?;
-    drop(client);
-    pool.close().await;
-    Ok(rows.iter().map(|r| r.get::<_, String>(0)).collect())
+    with_client(url, async |client| {
+        let rows = client.query(sql, &[]).await.map_err(store_error)?;
+        Ok(rows.iter().map(|r| r.get::<_, String>(0)).collect())
+    })
+    .await
 }
 
 pub async fn execute(url: &str, sql: &str) -> Result<(), StoreError> {
-    let (client, pool) = open(url).await?;
-    let out = client.batch_execute(sql).await.map_err(store_error);
-    drop(client);
-    pool.close().await;
-    out
+    with_client(url, async |client| {
+        client.batch_execute(sql).await.map_err(store_error)
+    })
+    .await
 }
