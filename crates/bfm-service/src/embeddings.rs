@@ -701,6 +701,87 @@ pub struct EmbeddingConfig {
     pub data_dir: Option<std::path::PathBuf>,
 }
 
+const QUERY_CACHE_CAPACITY: usize = 256;
+
+type QueryKey = (Option<String>, Option<u32>, String);
+
+#[derive(Default)]
+struct QueryCache {
+    order: std::collections::VecDeque<QueryKey>,
+    held: std::collections::HashMap<QueryKey, Vec<f64>>,
+}
+
+impl QueryCache {
+    fn get(&mut self, key: &QueryKey) -> Option<Vec<f64>> {
+        let hit = self.held.get(key)?.clone();
+        self.order.retain(|k| k != key);
+        self.order.push_back(key.clone());
+        Some(hit)
+    }
+
+    fn put(&mut self, key: QueryKey, vector: Vec<f64>) {
+        if self.held.insert(key.clone(), vector).is_none() && self.held.len() > QUERY_CACHE_CAPACITY
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.held.remove(&oldest);
+        }
+        self.order.retain(|k| k != &key);
+        self.order.push_back(key);
+    }
+}
+
+/// Remembers the vector of recent single-text calls, so a prompt asked twice
+/// costs one provider round trip. Batches and failures pass through.
+pub struct CachedEmbeddings {
+    inner: Arc<dyn Embeddings>,
+    cache: std::sync::Mutex<QueryCache>,
+}
+
+impl CachedEmbeddings {
+    #[must_use]
+    pub fn new(inner: Arc<dyn Embeddings>) -> Self {
+        Self {
+            inner,
+            cache: std::sync::Mutex::new(QueryCache::default()),
+        }
+    }
+}
+
+impl Embeddings for CachedEmbeddings {
+    fn space(&self) -> Result<EmbeddingSpace, EmbeddingError> {
+        self.inner.space()
+    }
+
+    fn embed<'a>(
+        &'a self,
+        texts: &'a [String],
+        opts: EmbedOpts,
+    ) -> TransportFuture<'a, Result<Vec<Vec<f64>>, EmbeddingError>> {
+        Box::pin(async move {
+            let [text] = texts else {
+                return self.inner.embed(texts, opts).await;
+            };
+            let key = (opts.model.clone(), opts.dimensions, text.clone());
+            if let Some(hit) = self
+                .cache
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(&key)
+            {
+                return Ok(vec![hit]);
+            }
+            let out = self.inner.embed(texts, opts).await?;
+            if let [vector] = out.as_slice() {
+                self.cache
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .put(key, vector.clone());
+            }
+            Ok(out)
+        })
+    }
+}
+
 /// `createEmbeddings`: `None` for the disabled driver (lexical recall alone).
 pub fn create_embeddings(
     config: EmbeddingConfig,
@@ -713,7 +794,7 @@ pub fn create_embeddings(
                 None => crate::llm::openai::http_client()
                     .map_err(|error: LlmError| EmbeddingError::rejected(error.message))?,
             };
-            Ok(Some(Arc::new(OpenAiEmbeddings::new(
+            let inner: Arc<dyn Embeddings> = Arc::new(OpenAiEmbeddings::new(
                 OpenAiEmbeddingConfig {
                     base_url: config.base_url,
                     api_key: config.api_key,
@@ -726,7 +807,8 @@ pub fn create_embeddings(
                     client: Some(client),
                     data_dir: config.data_dir,
                 },
-            )?)))
+            )?);
+            Ok(Some(Arc::new(CachedEmbeddings::new(inner))))
         }
         other => Err(EmbeddingError::rejected(format!(
             "unknown embedding driver: {other}"
@@ -896,6 +978,53 @@ mod tests {
         assert_eq!(
             describe_embeddings(&openai),
             "text-embedding-3-small (1536d) via openai-compatible at http://127.0.0.1:11434/v1"
+        );
+    }
+
+    struct Counting(std::sync::atomic::AtomicUsize);
+
+    impl Embeddings for Counting {
+        fn space(&self) -> Result<EmbeddingSpace, EmbeddingError> {
+            Err(EmbeddingError::rejected("unused".to_owned()))
+        }
+
+        fn embed<'a>(
+            &'a self,
+            texts: &'a [String],
+            _opts: EmbedOpts,
+        ) -> TransportFuture<'a, Result<Vec<Vec<f64>>, EmbeddingError>> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move { Ok(texts.iter().map(|t| vec![t.len() as f64, 1.0]).collect()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_repeated_single_text_is_embedded_once_and_batches_pass_through() {
+        let inner = Arc::new(Counting(std::sync::atomic::AtomicUsize::new(0)));
+        let cached = CachedEmbeddings::new(inner.clone());
+        let one = vec!["hello".to_owned()];
+        let first = cached.embed(&one, EmbedOpts::default()).await;
+        let second = cached.embed(&one, EmbedOpts::default()).await;
+        assert_eq!(first.ok(), second.ok());
+        assert_eq!(inner.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let two = vec!["a".to_owned(), "b".to_owned()];
+        let _ = cached.embed(&two, EmbedOpts::default()).await;
+        let _ = cached.embed(&two, EmbedOpts::default()).await;
+        assert_eq!(inner.0.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn the_query_cache_keeps_the_newest_entries_within_its_capacity() {
+        let mut cache = QueryCache::default();
+        for i in 0..QUERY_CACHE_CAPACITY + 10 {
+            cache.put((None, None, format!("q{i}")), vec![i as f64]);
+        }
+        assert_eq!(cache.held.len(), QUERY_CACHE_CAPACITY);
+        assert!(cache.get(&(None, None, "q0".to_owned())).is_none());
+        assert!(
+            cache
+                .get(&(None, None, format!("q{}", QUERY_CACHE_CAPACITY + 9)))
+                .is_some()
         );
     }
 }
