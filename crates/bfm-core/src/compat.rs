@@ -10,7 +10,7 @@ pub type Env = BTreeMap<String, String>;
 pub const NEW_ENV: &str = "BFM_";
 pub const OLD_ENV: &str = "MEMORY_";
 
-pub const ENV_NAMES: [&str; 28] = [
+pub const ENV_NAMES: [&str; 29] = [
     "BFM_ACLP_URL",
     "BFM_AUTH_EXPOSURE_ACKNOWLEDGED",
     "BFM_BENCH_ITEMS",
@@ -38,6 +38,7 @@ pub const ENV_NAMES: [&str; 28] = [
     "BFM_TEST_PG_VECTOR_MODE",
     "BFM_TEST_PORTABLE_DATABASE_URL",
     "BFM_TIMEOUT_MS",
+    "BFM_UPGRADE_FREE_BYTES",
     "BFM_URL",
 ];
 
@@ -72,11 +73,15 @@ pub fn env_var(name: &str) -> Option<String> {
 }
 
 #[must_use]
-pub fn state_dir_with(home: &str, exists: impl Fn(&str) -> bool) -> String {
+pub fn state_dir_with(
+    home: &str,
+    exists: impl Fn(&str) -> bool,
+    holds: impl Fn(&str) -> bool,
+) -> String {
     let base = home.trim_end_matches('/');
     let new = format!("{base}/.bfm");
     let old = format!("{base}/.memory");
-    if !exists(&new) && exists(&old) {
+    if exists(&old) && !holds(&new) {
         old
     } else {
         new
@@ -85,7 +90,16 @@ pub fn state_dir_with(home: &str, exists: impl Fn(&str) -> bool) -> String {
 
 #[must_use]
 pub fn state_dir(home: &str) -> String {
-    state_dir_with(home, |p| Path::new(p).is_dir())
+    state_dir_with(
+        home,
+        |p| Path::new(p).is_dir(),
+        |d| {
+            let p = Path::new(d);
+            p.join("bfm.toml").is_file()
+                || p.join("memory.toml").is_file()
+                || std::fs::read_dir(p.join("data")).is_ok_and(|mut r| r.next().is_some())
+        },
+    )
 }
 
 #[must_use]
@@ -218,15 +232,36 @@ mod tests {
     }
 
     #[test]
-    fn the_state_dir_prefers_bfm_then_an_existing_memory_dir() {
+    fn the_state_dir_prefers_a_bfm_dir_that_holds_a_store_else_an_existing_memory_dir() {
         let has = |set: &'static [&'static str]| move |p: &str| set.contains(&p);
-        assert_eq!(state_dir_with("/h", has(&[])), "/h/.bfm");
-        assert_eq!(state_dir_with("/h/", has(&["/h/.memory"])), "/h/.memory");
-        assert_eq!(state_dir_with("/h", has(&["/h/.bfm"])), "/h/.bfm");
+        let dir = |e: &'static [&'static str], f: &'static [&'static str]| {
+            state_dir_with("/h", has(e), has(f))
+        };
+        assert_eq!(dir(&[], &[]), "/h/.bfm");
         assert_eq!(
-            state_dir_with("/h", has(&["/h/.bfm", "/h/.memory"])),
-            "/h/.bfm"
+            state_dir_with("/h/", has(&["/h/.memory"]), has(&[])),
+            "/h/.memory"
         );
+        assert_eq!(dir(&["/h/.bfm"], &[]), "/h/.bfm");
+        assert_eq!(dir(&["/h/.bfm", "/h/.memory"], &["/h/.bfm"]), "/h/.bfm");
+        assert_eq!(dir(&["/h/.bfm", "/h/.memory"], &[]), "/h/.memory");
+    }
+
+    #[test]
+    fn a_bfm_dir_holding_nothing_does_not_hide_a_memory_dir_on_disk() {
+        let h = std::env::temp_dir().join(format!("bfm-sd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&h);
+        let home = h.to_string_lossy().into_owned();
+        assert!(std::fs::create_dir_all(h.join(".memory/data/x")).is_ok());
+        assert!(std::fs::create_dir_all(h.join(".bfm/data")).is_ok());
+        assert!(std::fs::write(h.join(".bfm/keep.txt"), "x").is_ok());
+        assert_eq!(state_dir(&home), format!("{home}/.memory"));
+        assert!(std::fs::write(h.join(".bfm/data/y"), "x").is_ok());
+        assert_eq!(state_dir(&home), format!("{home}/.bfm"));
+        assert!(std::fs::remove_file(h.join(".bfm/data/y")).is_ok());
+        assert!(std::fs::write(h.join(".bfm/bfm.toml"), "").is_ok());
+        assert_eq!(state_dir(&home), format!("{home}/.bfm"));
+        let _ = std::fs::remove_dir_all(&h);
     }
 
     #[test]
