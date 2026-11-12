@@ -243,7 +243,7 @@ pub fn dry_lines(base: &[String], harness: &str, url: Option<&str>, run: Run) ->
 
 fn no_endpoint(harness: &str) -> String {
     format!(
-        "  not registered for {harness}: memory has no loopback ACLP endpoint here; run `aclp server add memory --url <aclp endpoint> --harness {harness}` against the server's ACLP URL"
+        "  not registered for {harness}: BFM has no loopback ACLP endpoint here; run `aclp server add memory --url <aclp endpoint> --harness {harness}` against the server's ACLP URL"
     )
 }
 
@@ -256,7 +256,7 @@ pub fn connect(
     let mut out = Vec::new();
     run(&install_argv(base, harness, false)).map_err(|e| {
         format!(
-            "{e}\nthe earlier memory hooks for {harness} are already removed; finish with: {}",
+            "{e}\nthe earlier BFM hooks for {harness} are already removed; finish with: {}",
             shown(&install_argv(base, harness, false))
         )
     })?;
@@ -270,7 +270,7 @@ pub fn connect(
     let cur = rows.iter().find(|r| r.name == SERVER);
     match add_argv(base, cur, harness, url) {
         None => out.push(format!(
-            "memory is already registered with aclp for {harness} at {url}"
+            "BFM is already registered with aclp for {harness} at {url}"
         )),
         Some(add) => {
             run(&add).map_err(|e| {
@@ -279,9 +279,7 @@ pub fn connect(
                     shown(&add)
                 )
             })?;
-            out.push(format!(
-                "registered memory with aclp for {harness} at {url}"
-            ));
+            out.push(format!("registered BFM with aclp for {harness} at {url}"));
         }
     }
     Ok(out)
@@ -380,7 +378,7 @@ mod tests {
         ));
         assert!(
             out.iter()
-                .any(|l| l.contains("registered memory with aclp for codex"))
+                .any(|l| l.contains("registered BFM with aclp for codex"))
         );
     }
 

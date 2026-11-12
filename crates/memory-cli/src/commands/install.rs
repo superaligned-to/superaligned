@@ -24,8 +24,7 @@ pub fn install_usage() -> Vec<String> {
         "  --dry-run             print what would be written and change nothing".to_owned(),
         String::new(),
         "openclaw installs into ~/.openclaw.".to_owned(),
-        "Every other harness gets the ACLP hook from `aclp install <harness>` and memory"
-            .to_owned(),
+        "Every other harness gets the ACLP hook from `aclp install <harness>` and BFM".to_owned(),
         "registered with `aclp server add memory`; that needs Node.js 22+ and `aclp` or npx."
             .to_owned(),
         "Settings paths must be absolute.".to_owned(),
@@ -156,7 +155,7 @@ fn install_inner(
     };
     if dry {
         let plan = plan_for_namespace()?;
-        let mut out = vec![format!("would connect {} to memory:", plan.harness)];
+        let mut out = vec![format!("would connect {} to BFM:", plan.harness)];
         out.extend(
             plan.targets
                 .iter()
@@ -203,7 +202,7 @@ fn install_inner(
         None
     };
     let res = apply(&plan, &sys.home, path).map_err(|e| e.0)?;
-    let mut out = vec![format!("connected {} to memory:", plan.harness)];
+    let mut out = vec![format!("connected {} to BFM:", plan.harness)];
     out.extend(res.written.iter().map(|p| format!("  {p}")));
     if let Some(base) = &base {
         let done = aclp_cli::connect(run, base, harness, aclp.as_deref())?;
@@ -356,7 +355,7 @@ mod tests {
         assert!(
             r.out
                 .iter()
-                .any(|l| l.contains("memory is already registered with aclp for claude-code"))
+                .any(|l| l.contains("BFM is already registered with aclp for claude-code"))
         );
         let _ = std::fs::remove_dir_all(&sys.home);
     }

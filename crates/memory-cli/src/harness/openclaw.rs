@@ -42,7 +42,7 @@ pub fn manifest() -> JsonValue {
         ("name", s("Memory")),
         (
             "description",
-            s("Long-term memory served by memory over ACLP, with search for the memory slot."),
+            s("Long-term memory served by BFM over ACLP, with search for the memory slot."),
         ),
         ("kind", s("memory")),
         (

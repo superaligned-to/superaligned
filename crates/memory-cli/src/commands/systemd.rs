@@ -48,7 +48,7 @@ pub fn render_unit(exe: &str, config_path: &str, log_path: &str, env_path: &str)
 
     [
         "[Unit]".to_owned(),
-        "Description=memory by superaligned".to_owned(),
+        "Description=BFM by superaligned".to_owned(),
         String::new(),
         "[Service]".to_owned(),
         format!(
@@ -103,7 +103,7 @@ pub fn lingering<O: Ops>(c: &Linux<'_, O>) -> bool {
 fn linger_note<O: Ops>(c: &Linux<'_, O>) -> Option<String> {
     (!lingering(c)).then(|| {
         format!(
-            "memory starts when you log in; run `loginctl enable-linger {}` to start it at boot",
+            "BFM starts when you log in; run `loginctl enable-linger {}` to start it at boot",
             c.user
         )
     })
@@ -111,7 +111,7 @@ fn linger_note<O: Ops>(c: &Linux<'_, O>) -> Option<String> {
 
 fn listening(cfg: &Config) -> String {
     format!(
-        "memory listening on {}:{}",
+        "BFM listening on {}:{}",
         cfg.listen_address, cfg.listen_port
     )
 }

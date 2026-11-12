@@ -31,7 +31,7 @@ pub fn storage_labels(download_mb: Option<u64>) -> Vec<String> {
     let size = download_mb.map_or_else(String::new, |mb| format!("~{mb} MB, "));
     vec![
         format!(
-            "Managed PostgreSQL (recommended)  (memory downloads PostgreSQL 18, {size}into ~/.memory/postgres and runs it with `serve`)"
+            "Managed PostgreSQL (recommended)  (BFM downloads PostgreSQL 18, {size}into ~/.memory/postgres and runs it with `serve`)"
         ),
         "Existing PostgreSQL  (paste a postgres:// URL; pgvector used when available)".to_owned(),
         "SQLite file  (one file, no server: <data directory>/memory.sqlite3)".to_owned(),
@@ -166,7 +166,7 @@ impl CliBackend {
     }
 }
 
-pub const CLAUDE_TERMS_NOTE: &str = "memory will run `claude -p` in the background with this machine's Claude Code login,\nwith no tools, no MCP servers and no hooks. Every observer call counts\nagainst that plan's usage limits, and Anthropic's terms for the plan govern automated\nuse: read the Consumer Terms (https://www.anthropic.com/legal/consumer-terms) or your\norganization's agreement before leaving it on.";
+pub const CLAUDE_TERMS_NOTE: &str = "BFM will run `claude -p` in the background with this machine's Claude Code login,\nwith no tools, no MCP servers and no hooks. Every observer call counts\nagainst that plan's usage limits, and Anthropic's terms for the plan govern automated\nuse: read the Consumer Terms (https://www.anthropic.com/legal/consumer-terms) or your\norganization's agreement before leaving it on.";
 
 pub fn terms_note(provider: &str) -> Option<(&'static str, &'static str)> {
     (provider == "claude").then_some((CLAUDE_TERMS_NOTE, "Anthropic terms"))

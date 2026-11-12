@@ -26,7 +26,7 @@ pub fn plan(data_version: Option<&str>, binaries: &str) -> Plan {
         Some(from) if from == to => Plan::Same,
         Some(from) if from < to => Plan::Major { from, to },
         Some(from) => Plan::Refuse(format!(
-            "the embedded cluster is PostgreSQL {from}, newer than the PostgreSQL {to} binaries; memory cannot downgrade it"
+            "the embedded cluster is PostgreSQL {from}, newer than the PostgreSQL {to} binaries; BFM cannot downgrade it"
         )),
     }
 }

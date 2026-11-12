@@ -282,7 +282,7 @@ async fn a_stopped_daemon_reports_itself_and_init_needs_a_terminal() {
     let cfg = ws.cfg();
     let status = ws.run(&["status", "--config", &cfg]).await;
     assert_eq!(status.exit_code, 1);
-    assert!(joined(&status.out).contains("memory is not running"));
+    assert!(joined(&status.out).contains("BFM is not running"));
     let stop = ws.run(&["stop", "--config", &cfg]).await;
     assert_eq!(stop.exit_code, 0);
     let init = ws.run(&["init"]).await;

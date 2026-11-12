@@ -35,7 +35,7 @@ impl Busy {
     pub fn message(&self) -> String {
         match self {
             Self::Locked(p) => format!(
-                "a memory server holds {}. Stop it first (`memory stop`, or Ctrl-C the foreground `memory serve`).",
+                "a BFM server holds {}. Stop it first (`memory stop`, or Ctrl-C the foreground `memory serve`).",
                 p.display()
             ),
             Self::Daemon(dir) => format!(

@@ -26,7 +26,7 @@ case "${os_name}/${arch_name}" in
     target="linux-aarch64"
     ;;
   *)
-    echo "memory's installer supports darwin-arm64, linux-x86_64 and linux-aarch64. Detected: ${os_name} ${arch_name}." >&2
+    echo "BFM's installer supports darwin-arm64, linux-x86_64 and linux-aarch64. Detected: ${os_name} ${arch_name}." >&2
     echo "Build from a checkout instead: ${REPO_URL}#install" >&2
     exit 1
     ;;

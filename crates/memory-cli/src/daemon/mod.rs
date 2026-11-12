@@ -276,9 +276,9 @@ fn tail_note(ops: &impl Ops, log_path: &str) -> Vec<String> {
 
 fn health_note(h: Health) -> &'static str {
     match h {
-        Health::Answering => "the listener answered /healthz as memory",
+        Health::Answering => "the listener answered /healthz as BFM",
         Health::Silent => "nothing accepted a connection on the port",
-        Health::Foreign => "something answered on the port, but it did not identify as memory",
+        Health::Foreign => "something answered on the port, but it did not identify as BFM",
     }
 }
 
@@ -361,7 +361,7 @@ async fn start(cfg: &Config, config_path: &str, ops: &impl Ops) -> CommandResult
             Vec::new(),
             vec![
                 format!(
-                    "memory is already running (pid {}) on {}:{}",
+                    "BFM is already running (pid {}) on {}:{}",
                     r.pid, r.address, r.port
                 ),
                 "Run `memory restart` to replace it, or `memory stop` first.".to_owned(),
@@ -406,7 +406,7 @@ async fn start(cfg: &Config, config_path: &str, ops: &impl Ops) -> CommandResult
     );
     if await_answer(cfg, ops, START_TIMEOUT_MS).await == Health::Answering {
         out.push(format!(
-            "memory listening on {}:{} (pid {pid})",
+            "BFM listening on {}:{} (pid {pid})",
             cfg.listen_address, cfg.listen_port
         ));
         out.push(format!("log: {log_path}"));
@@ -430,7 +430,7 @@ async fn stop(cfg: &Config, ops: &impl Ops) -> CommandResult {
     let live = liveness_of(&cfg.data_dir, ops);
     let r = match &live {
         Liveness::Stopped => {
-            return result(0, vec!["memory is not running".to_owned()], Vec::new());
+            return result(0, vec!["BFM is not running".to_owned()], Vec::new());
         }
         Liveness::Running(r) => r.clone(),
         _ => {
@@ -448,11 +448,7 @@ async fn stop(cfg: &Config, ops: &impl Ops) -> CommandResult {
     ops.signal(r.pid, "TERM");
     if await_gone(&r, ops, STOP_GRACE_MS).await {
         clear_server_record(&cfg.data_dir);
-        return result(
-            0,
-            vec![format!("stopped memory (pid {})", r.pid)],
-            Vec::new(),
-        );
+        return result(0, vec![format!("stopped BFM (pid {})", r.pid)], Vec::new());
     }
     ops.signal(r.pid, "KILL");
     if await_gone(&r, ops, KILL_GRACE_MS).await {
@@ -503,7 +499,7 @@ async fn status(cfg: &Config, ops: &impl Ops) -> CommandResult {
             return result(
                 1,
                 vec![
-                    "memory is not running".to_owned(),
+                    "BFM is not running".to_owned(),
                     format!(
                         "record: {} (absent)",
                         server_record_path(&cfg.data_dir).display()
@@ -531,9 +527,9 @@ async fn status(cfg: &Config, ops: &impl Ops) -> CommandResult {
         u32::from(!up),
         vec![
             if up {
-                "memory is running and answering"
+                "BFM is running and answering"
             } else {
-                "memory is running but not answering"
+                "BFM is running but not answering"
             }
             .to_owned(),
             format!("pid: {}", r.pid),
@@ -683,7 +679,7 @@ mod tests {
         assert_eq!(status.exit_code, 0);
         assert!(status.out[0].contains("running and answering"));
         let stopped = run_daemon_with(&c, "stop", "/tmp/memory.toml", &ops).await;
-        assert_eq!(stopped.out, vec!["stopped memory (pid 4242)".to_owned()]);
+        assert_eq!(stopped.out, vec!["stopped BFM (pid 4242)".to_owned()]);
         assert!(read_server_record(&c.data_dir).is_none());
         let _ = std::fs::remove_dir_all(&d);
     }

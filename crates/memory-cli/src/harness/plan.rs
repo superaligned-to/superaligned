@@ -270,7 +270,7 @@ pub fn plan_for_env(
         let secret = secret_target(&resolved);
         let mut targets = vec![secret];
         let mut notes = vec![format!(
-            "{} hooks come from aclp (`aclp install {}`), and memory is registered as an ACLP server; restart the host after installation.",
+            "{} hooks come from aclp (`aclp install {}`), and BFM is registered as an ACLP server; restart the host after installation.",
             opts.harness, opts.harness
         )];
         if opts.harness == "claude-code" {
@@ -322,7 +322,7 @@ pub fn plan_for_env(
             ],
             commands: Vec::new(),
             notes: notes(&[
-                "OpenClaw loads the plugin from ~/.openclaw/extensions/memory; it reaches memory through its local ACLP endpoint.",
+                "OpenClaw loads the plugin from ~/.openclaw/extensions/memory; it reaches BFM through its local ACLP endpoint.",
                 "Activation sets plugins.slots.memory, the plugin entry, conversation access and its config with openclaw config set, which needs the gateway stopped.",
                 "Restart the gateway, then confirm with: openclaw plugins inspect memory --runtime --json",
             ]),

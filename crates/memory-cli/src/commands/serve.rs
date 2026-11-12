@@ -100,7 +100,7 @@ async fn serve_booted(cfg: &Config, opts: &ServeOpts) -> CommandResult {
     match boot(cfg.clone(), boot_opts).await {
         Ok(booted) => {
             println!(
-                "memory listening on {}:{}",
+                "BFM listening on {}:{}",
                 cfg.listen_address, cfg.listen_port
             );
             booted.wait_for_signal().await;

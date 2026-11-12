@@ -32,7 +32,7 @@ pub fn usage() -> Vec<String> {
         "                            check local service and model configuration; --probe-hooks sends a synthetic event through each installed aclp hook",
         "  memories [--namespace <ns>]",
         "                            list memories available to the local access context",
-        "  install <harness>         install the aclp hook and register memory with it",
+        "  install <harness>         install the aclp hook and register BFM with it",
     ]
     .iter()
     .map(|s| (*s).to_owned())
@@ -49,7 +49,7 @@ pub fn usage() -> Vec<String> {
             "  sources backfill [--namespace <ns>]... [--batch <n>] [--dry-run]",
             "                            rebuild source turns from the ingest log and link memories to them",
             "  replay-transcripts [--apply]",
-            "                            replay Claude Code and Codex transcripts into memory; dry-run unless --apply",
+            "                            replay Claude Code and Codex transcripts into BFM; dry-run unless --apply",
             "  ingest [--file <path>] [--stream]",
             "                            send JSON or NDJSON items to the ingest queue of the running daemon",
             "  ingest-log              print ingest log entries, newest first, as JSONL",

@@ -91,7 +91,7 @@ async fn run_with<S: StorageLike>(
     };
     if prune_old && !dry_run && locked(&serve_lock_path(home)) {
         return CommandResult::fail(vec![
-            "a memory server is running on this install, and --prune-old removes the vectors a running server searches. Stop it first (`memory stop`).".to_owned(),
+            "a BFM server is running on this install, and --prune-old removes the vectors a running server searches. Stop it first (`memory stop`).".to_owned(),
         ]);
     }
     let opts = RebuildOpts {

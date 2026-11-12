@@ -130,7 +130,7 @@ pub fn refuse_if_serving(cfg: &Config, home: &str, what: &str) -> Result<(), Str
     };
     match busy(&g, &RealOps) {
         Some(b) => Err(format!(
-            "{what} refused: a memory server is running. {}",
+            "{what} refused: a BFM server is running. {}",
             b.message()
         )),
         None => Ok(()),

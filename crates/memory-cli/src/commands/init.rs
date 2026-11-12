@@ -283,7 +283,7 @@ fn ask_embeddings(a: &mut InitAnswers) -> Ask<()> {
             &format!("Run this yourself to serve {}", entry.model),
         ),
         ProvisionPlan::Run { command, what } => {
-            if confirm(&format!("Let memory {what} now?"), true)? {
+            if confirm(&format!("Let BFM {what} now?"), true)? {
                 println!("{}", command.join(" "));
                 match run_command(&command) {
                     Ok(()) => println!("{} is ready", entry.model),
@@ -486,7 +486,7 @@ async fn choose_storage(data_dir: &str, quick: bool, home: &str) -> Ask<StorageC
     loop {
         let idx = match pick.take() {
             Some(i) => i,
-            None => select_at("Where should memory keep memories?", storage_labels(mb), 0)?,
+            None => select_at("Where should BFM keep memories?", storage_labels(mb), 0)?,
         };
         match idx {
             0 => match setup_embedded(home, &expand_tilde(data_dir)).await? {
@@ -564,7 +564,7 @@ fn manual_next_steps() {
 
 fn offer_service() -> Ask<bool> {
     confirm(
-        "Keep memory running in the background, starting at login and after crashes?",
+        "Keep BFM running in the background, starting at login and after crashes?",
         true,
     )
 }
@@ -582,7 +582,7 @@ fn offer_linger(sys: &Sys) -> Ask<()> {
         return Ok(());
     }
     if !confirm(
-        "Also start memory at boot, before you log in? (loginctl enable-linger)",
+        "Also start BFM at boot, before you log in? (loginctl enable-linger)",
         true,
     )? {
         return Ok(());
@@ -747,7 +747,7 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
     {
         note(
             &format!(
-                "{} stayed in the environment and the file does not carry them.\nExport them wherever memory runs, such as the service's environment file.",
+                "{} stayed in the environment and the file does not carry them.\nExport them wherever BFM runs, such as the service's environment file.",
                 q.env_secrets.join(" and ")
             ),
             "Keys",
@@ -774,9 +774,9 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
     println!(
         "{}",
         if result.exit_code == 0 {
-            "memory is running."
+            "BFM is running."
         } else {
-            "Server setup complete, but memory is not running yet."
+            "Server setup complete, but BFM is not running yet."
         }
     );
     Ok(result)
@@ -799,11 +799,11 @@ pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
             &["--config <path>", "or copy config.example.json and edit it"],
         ));
     }
-    println!("memory setup");
+    println!("BFM setup");
     let kind = match select(
         "What are you setting up?",
         vec![
-            "A memory server  (stores memories, runs extraction, serves agents)".to_owned(),
+            "A BFM server  (stores memories, runs extraction, serves agents)".to_owned(),
             "An agent on this machine  (connects to a server someone already runs)".to_owned(),
         ],
     ) {

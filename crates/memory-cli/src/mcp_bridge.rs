@@ -148,7 +148,7 @@ impl<W: Write + Send> Bridge<W> {
             Err(_) => return Posted::Failure("fetch failed".to_owned()),
         };
         if !res.status().is_success() {
-            return Posted::Failure(format!("memory returned {}", res.status().as_u16()));
+            return Posted::Failure(format!("BFM returned {}", res.status().as_u16()));
         }
         let Ok(bytes) = res.bytes().await else {
             return Posted::Failure("terminated".to_owned());

@@ -207,7 +207,7 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> 
     ];
     if health == Health::Answering {
         out.push(format!(
-            "memory listening on {}:{}",
+            "BFM listening on {}:{}",
             cfg.listen_address, cfg.listen_port
         ));
         return res(0, out, Vec::new());
@@ -289,7 +289,7 @@ async fn restart<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
             vec![
                 format!("restarted {LABEL}"),
                 format!(
-                    "memory listening on {}:{}",
+                    "BFM listening on {}:{}",
                     cfg.listen_address, cfg.listen_port
                 ),
             ],

@@ -187,7 +187,7 @@ fn target_settings_file(harness: &str, selected: Option<&str>, home: &str) -> Op
 pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled> {
     let sys = Sys::process();
     let answer = cancelled(
-        Text::new("Where is the memory server?")
+        Text::new("Where is the BFM server?")
             .with_initial_value("http://127.0.0.1:8787")
             .with_validator(|v: &str| {
                 Ok(match validate_server_url(v) {
