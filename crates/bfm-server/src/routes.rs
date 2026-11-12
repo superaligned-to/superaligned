@@ -1,6 +1,7 @@
 pub const MAX_BODY: usize = 1_000_000;
 
-pub const HEALTHZ_PRODUCT: &str = "memory";
+pub const HEALTHZ_PRODUCT: &str = "bfm";
+pub const OLD_HEALTHZ_PRODUCT: &str = "memory";
 
 pub const ROUTES: [&str; 35] = [
     "GET /v1/capabilities",

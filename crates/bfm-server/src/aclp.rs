@@ -522,7 +522,7 @@ pub async fn serve(
     });
 
     if let Ok(addr) = listener.local_addr() {
-        opts = opts.discovery(Discovery::new(format!("http://{addr}/aclp")).name("memory"));
+        opts = opts.discovery(Discovery::new(format!("http://{addr}/aclp")).name("bfm"));
     }
 
     let schema = match context_schema() {

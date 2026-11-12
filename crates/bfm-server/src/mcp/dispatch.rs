@@ -311,7 +311,7 @@ pub async fn dispatch_mcp<B: McpBackend>(
                 ("protocolVersion", text("2025-03-26")),
                 (
                     "serverInfo",
-                    obj(vec![("name", text("memory")), ("version", text("0.0.0"))]),
+                    obj(vec![("name", text("bfm")), ("version", text("0.0.0"))]),
                 ),
                 ("capabilities", obj(vec![("tools", obj(vec![]))])),
             ]),

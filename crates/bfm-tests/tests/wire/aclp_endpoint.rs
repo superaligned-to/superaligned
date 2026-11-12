@@ -322,7 +322,7 @@ fn discovery_advertises_the_endpoint_its_events_and_input_submitted_as_a_request
                 .await
                 .unwrap_or_else(|error| panic!("{error}"));
             assert_eq!(doc.endpoint, url);
-            assert_eq!(doc.name.as_deref(), Some("memory"));
+            assert_eq!(doc.name.as_deref(), Some("bfm"));
             assert!(doc.auth.methods.is_empty(), "{doc:?}");
             assert_eq!(
                 doc.events,

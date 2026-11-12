@@ -391,7 +391,7 @@ impl<W: Wire> CodexSession<W> {
                 (
                     "clientInfo",
                     obj(vec![
-                        ("name", s("memory")),
+                        ("name", s("bfm")),
                         ("version", s(env!("CARGO_PKG_VERSION"))),
                     ]),
                 ),

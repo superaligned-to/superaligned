@@ -204,7 +204,11 @@ impl Ops for RealOps {
                     .and_then(JsonValue::as_str)
                     .map(str::to_owned)
             });
-            if status == 200 && product.as_deref() == Some(bfm_server::routes::HEALTHZ_PRODUCT) {
+            let ours = product.as_deref().is_some_and(|p| {
+                p == bfm_server::routes::HEALTHZ_PRODUCT
+                    || p == bfm_server::routes::OLD_HEALTHZ_PRODUCT
+            });
+            if status == 200 && ours {
                 Health::Answering
             } else {
                 Health::Foreign
