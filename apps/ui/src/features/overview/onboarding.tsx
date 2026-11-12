@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { useState } from "react";
 import { Badge } from "../../controls/badge.tsx";
+import { Icon } from "../../design/icons.tsx";
 import type { Alerts, Overview } from "./api.ts";
 
 type Step = { id: string; title: string; body: string; cmd: string | null; done: boolean };
@@ -10,37 +11,30 @@ export function steps(data: Overview, alerts: Alerts | undefined): readonly Step
 
   return [
     {
-      id: "server",
-      title: "Server running",
-      body: "The BFM daemon is answering on this machine.",
-      cmd: null,
-      done: true,
-    },
-    {
       id: "model",
       title: "Connect a model",
-      body: "Extraction needs a model. Sign in with ChatGPT or set a provider key.",
+      body: "Sign in with ChatGPT or set a provider key.",
       cmd: "bfm login",
       done: alerts?.providers.llm.keySet === true,
     },
     {
       id: "harness",
       title: "Connect your agent",
-      body: "Install the hooks so your coding agent streams sessions to BFM.",
+      body: "Install the hooks for your coding agent.",
       cmd: "bfm install claude-code",
       done: data.days.some((d) => d.arrived > 0),
     },
     {
       id: "memory",
       title: "Capture a first memory",
-      body: "Work as usual. Facts, decisions and preferences are extracted after a short idle.",
+      body: "Work as usual. Memories appear after a short idle.",
       cmd: "bfm stats",
       done: mem > 0,
     },
     {
       id: "recall",
       title: "See it recalled",
-      body: "Start a new session. Relevant memories are injected before your first prompt.",
+      body: "Start a new session.",
       cmd: "bfm doctor",
       done: (data.memories?.accessedLast7Days ?? 0) > 0,
     },
@@ -62,7 +56,7 @@ function Command({ cmd }: { cmd: string }): ReactElement {
       }}
     >
       <code>{cmd}</code>
-      <span>{copied ? "copied" : "copy"}</span>
+      <span aria-live="polite">{copied ? "copied" : "copy"}</span>
     </button>
   );
 }
@@ -92,7 +86,7 @@ export function Onboarding({ data, alerts }: { data: Overview; alerts: Alerts | 
             aria-current={i === next ? "step" : undefined}
           >
             <span className="onboard__n" aria-hidden="true">
-              {s.done ? "✓" : i + 1}
+              {s.done ? <Icon name="check" size={14} /> : i + 1}
             </span>
             <div>
               <h3>{s.title}</h3>

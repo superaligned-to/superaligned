@@ -71,8 +71,10 @@ button:disabled {
   background: var(--ui-border-strong) padding-box;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background-color: var(--ui-fg-4);
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--ui-fg-4);
+  }
 }
 
 .ui-visually-hidden {
@@ -142,8 +144,10 @@ button:disabled {
     opacity var(--ui-dur-fast) var(--ui-ease);
 }
 
-.ui-btn:not(:disabled):hover {
-  background: var(--ui-inverse-hover);
+@media (hover: hover) and (pointer: fine) {
+  .ui-btn:not(:disabled):hover {
+    background: var(--ui-inverse-hover);
+  }
 }
 
 .ui-btn:not(:disabled):active {
@@ -165,8 +169,10 @@ button:disabled {
   font-weight: var(--ui-fw-medium);
 }
 
-.ui-btn--ghost:not(:disabled):hover {
-  background: var(--ui-hover);
+@media (hover: hover) and (pointer: fine) {
+  .ui-btn--ghost:not(:disabled):hover {
+    background: var(--ui-hover);
+  }
 }
 
 .ui-btn--sm {
@@ -357,8 +363,10 @@ button:disabled {
   white-space: nowrap;
 }
 
-.ui-select__button:hover {
-  background: var(--ui-hover);
+@media (hover: hover) and (pointer: fine) {
+  .ui-select__button:hover {
+    background: var(--ui-hover);
+  }
 }
 
 .ui-select__chevron {
@@ -437,8 +445,6 @@ button:disabled {
   font-family: var(--ui-mono);
   font-size: var(--ui-fs-xs);
   font-weight: var(--ui-fw-medium);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .ui-panel__body {
@@ -463,8 +469,6 @@ button:disabled {
   color: var(--ui-fg-3);
   font-family: var(--ui-mono);
   font-size: var(--ui-fs-xs);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .ui-stat__value {
@@ -474,6 +478,12 @@ button:disabled {
   font-weight: 450;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
+}
+
+.ui-stat__none {
+  color: var(--ui-fg-3);
+  font-family: var(--ui-font);
+  font-size: var(--ui-fs-lg);
 }
 
 .ui-stat__hint {
@@ -499,34 +509,40 @@ button:disabled {
   color: var(--ui-danger-fg);
 }
 
-.ui-state__pulse {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ui-accent);
-  animation: ui-pulse 1.2s var(--ui-ease) infinite alternate;
-}
-
-@keyframes ui-pulse {
-  from {
-    opacity: 0.25;
-  }
-
-  to {
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-state__pulse {
-    animation: none;
-  }
-}
-
 .ui-state--loading {
   flex-direction: column;
   align-items: stretch;
-  min-height: 280px;
+}
+
+.ui-skeleton-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+}
+
+.ui-skeleton-bar {
+  display: block;
+  background: var(--ui-hover);
+}
+
+.ui-skeleton-bar--label {
+  width: 40%;
+  height: 12px;
+}
+
+.ui-skeleton-bar--value {
+  width: 55%;
+  height: 32px;
+}
+
+.ui-skeleton-bar--hint {
+  width: 70%;
+  height: 12px;
+}
+
+.ui-skeleton-bar--plot {
+  width: 100%;
+  height: 160px;
 }
 
 .ui-skeleton {
@@ -538,8 +554,7 @@ button:disabled {
 .ui-skeleton span {
   display: block;
   height: 16px;
-  background: var(--ui-surface);
-  animation: ui-pulse 1.2s var(--ui-ease) infinite alternate;
+  background: var(--ui-hover);
 }
 
 .ui-skeleton span:nth-child(1) {
@@ -594,7 +609,6 @@ html[data-boot] .stats > :nth-child(n + 4) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ui-skeleton span,
   html[data-boot] .grid > *,
   html[data-boot] .stats > * {
     animation: none;

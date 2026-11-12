@@ -7,6 +7,7 @@ import { apiErrorMessage } from "../../api/errors.ts";
 import { Badge } from "../../controls/badge.tsx";
 import { Button } from "../../controls/button.tsx";
 import { cx } from "../../controls/cx.ts";
+import { Loading } from "../../controls/query-state.tsx";
 import { formatAge } from "../../format/age.ts";
 import { formatCount } from "../../format/count.ts";
 import { formatDuration } from "../../format/duration.ts";
@@ -38,7 +39,7 @@ function Recall({ entry, open, onToggle }: { entry: RecallEntry; open: boolean; 
         <div className="recall__detail">
           <p className="muted">
             <span className="mono">{entry.tokenId}</span>
-            {entry.sessionKey ? <span className="mono"> · {entry.sessionKey}</span> : null}
+            {entry.sessionKey ? <span className="mono">, {entry.sessionKey}</span> : null}
           </p>
           {entry.context ? <pre className="recall__context">{entry.context}</pre> : null}
           <ul className="chips" aria-label="Injected memories">
@@ -74,12 +75,7 @@ export function Recalls({ namespace }: { namespace: string }): ReactElement {
   }
 
   if (recallLog.isPending) {
-    return (
-      <div className="ui-state" role="status">
-        <span className="ui-state__pulse" aria-hidden="true" />
-        <p>Loading…</p>
-      </div>
-    );
+    return <Loading />;
   }
 
   return (
@@ -100,7 +96,7 @@ export function Recalls({ namespace }: { namespace: string }): ReactElement {
           disabled={recallLog.isFetchingNextPage}
           onClick={() => void recallLog.fetchNextPage()}
         >
-          {recallLog.isFetchingNextPage ? "Loading…" : "Older recalls"}
+          {recallLog.isFetchingNextPage ? "Loading" : "Older recalls"}
         </Button>
       ) : null}
     </>

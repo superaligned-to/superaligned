@@ -55,7 +55,7 @@ function Summary({ data }: { data: Activity }): ReactElement {
             key: a.tokenId ?? "unlinked",
             label: <span className="mono">{a.tokenId ?? "unlinked"}</span>,
             value: a.recalls,
-            display: `${formatCount(a.recalls)} recalls · ${formatCount(a.sessions)} sessions`,
+            display: `${formatCount(a.recalls)} recalls, ${formatCount(a.sessions)} sessions`,
           }))}
         />
       </Panel>
@@ -67,7 +67,7 @@ function Summary({ data }: { data: Activity }): ReactElement {
                 {short(s.sessionKey)}
               </span>
               <span className="rows__text muted">
-                {formatCount(s.observes)} observed · {formatCount(s.recalls)} recalls
+                {formatCount(s.observes)} observed, {formatCount(s.recalls)} recalls
               </span>
               <span className="muted">{formatAge(s.lastAt)}</span>
             </li>

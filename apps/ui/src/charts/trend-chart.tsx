@@ -59,7 +59,7 @@ export function TrendChart({ labels, series, label }: TrendChartProps): ReactEle
         </svg>
       </div>
       <figcaption className="trend__legend">
-        <span className="trend__day">{at ?? `${labels[0] ?? ""} – ${labels.at(-1) ?? ""}`}</span>
+        <span className="trend__day">{at ?? `${labels[0] ?? ""} to ${labels.at(-1) ?? ""}`}</span>
         {series.map((s) => (
           <span key={s.label} className={`trend__key trend__key--${s.tone}`}>
             <i aria-hidden="true" />
@@ -68,6 +68,29 @@ export function TrendChart({ labels, series, label }: TrendChartProps): ReactEle
           </span>
         ))}
       </figcaption>
+      <table className="ui-visually-hidden">
+        <caption>{label}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Day</th>
+            {series.map((s) => (
+              <th key={s.label} scope="col">
+                {s.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {labels.map((day, i) => (
+            <tr key={day}>
+              <th scope="row">{day}</th>
+              {series.map((s) => (
+                <td key={s.label}>{formatCount(s.values[i] ?? 0)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </figure>
   );
 }

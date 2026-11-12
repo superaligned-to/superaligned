@@ -31,13 +31,18 @@ export function SystemPanel(): ReactElement {
               <dd>
                 <span className="mono">{providers.embeddings.model ?? "off"}</span>
                 {providers.embeddings.dimensions ? (
-                  <span className="muted"> · {providers.embeddings.dimensions}d</span>
+                  <span className="muted">{providers.embeddings.dimensions}d</span>
                 ) : null}
               </dd>
               {diagnostics.data ? (
                 <>
                   <dt>Data</dt>
-                  <dd className="mono">{diagnostics.data.dataDir}</dd>
+                  <dd>
+                    <details className="disclosure">
+                      <summary>Show path</summary>
+                      <span className="mono">{diagnostics.data.dataDir}</span>
+                    </details>
+                  </dd>
                 </>
               ) : null}
             </dl>

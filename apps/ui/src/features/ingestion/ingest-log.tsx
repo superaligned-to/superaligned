@@ -2,10 +2,10 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { useState } from "react";
 import { useRequest } from "../../api/context.tsx";
-import { apiErrorMessage } from "../../api/errors.ts";
 import type { BadgeTone } from "../../controls/badge.tsx";
 import { Badge } from "../../controls/badge.tsx";
 import { Button } from "../../controls/button.tsx";
+import { Failure, Loading } from "../../controls/query-state.tsx";
 import { Select } from "../../controls/select.tsx";
 import { formatAge } from "../../format/age.ts";
 import { formatCount } from "../../format/count.ts";
@@ -56,22 +56,14 @@ export function IngestLog({ namespace }: { namespace: string | undefined }): Rea
         <Select label="Outcome" hideLabel value={verdict} options={VERDICTS} onChange={setVerdict} />
         {log.data ? <span className="muted">{formatCount(entries.length)} entries loaded</span> : null}
       </div>
-      {log.error ? (
-        <div className="ui-state ui-state--error" role="alert">
-          <p>{apiErrorMessage(log.error)}</p>
-        </div>
-      ) : null}
-      {log.isPending ? (
-        <div className="ui-state" role="status">
-          <span className="ui-state__pulse" aria-hidden="true" />
-          <p>Reading the ingest log.</p>
-        </div>
-      ) : null}
+      {log.error ? <Failure error={log.error} retry={() => void log.refetch()} /> : null}
+      {log.isPending ? <Loading /> : null}
+      {log.data && entries.length === 0 ? <p className="muted">No entries</p> : null}
       <ul className="rows rows--log">
         {entries.map((entry) => (
           <li key={`${entry.at}:${entry.observationId}:${entry.stage}:${entry.verdict ?? ""}`}>
             <Badge tone={toneOf(entry)}>
-              {entry.verdict ? `${entry.stage} · ${entry.verdict.replaceAll("_", " ")}` : entry.stage}
+              {entry.verdict ? `${entry.stage}: ${entry.verdict.replaceAll("_", " ")}` : entry.stage}
             </Badge>
             <span className="rows__text">{summary(entry)}</span>
             <span className="muted">{formatAge(entry.at)}</span>
@@ -80,7 +72,7 @@ export function IngestLog({ namespace }: { namespace: string | undefined }): Rea
       </ul>
       {log.hasNextPage ? (
         <Button size="sm" variant="ghost" disabled={log.isFetchingNextPage} onClick={() => void log.fetchNextPage()}>
-          {log.isFetchingNextPage ? "Loading…" : "Older entries"}
+          {log.isFetchingNextPage ? "Loading" : "Older entries"}
         </Button>
       ) : null}
     </>

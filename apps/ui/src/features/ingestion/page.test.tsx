@@ -17,7 +17,7 @@ test("ingestion shows pipeline health, refusals and the ingest log", async () =>
   expect(host.textContent).toContain("66% of facts");
   expect(host.textContent).toContain("62%");
   expect(byText(host, ".bars li", "duplicate")?.textContent).toContain("90");
-  expect(host.textContent).toContain("persist · judge");
+  expect(host.textContent).toContain("persist: judge");
   expect(view.calls).toContain("/v1/ingest-log/health?windowHours=24");
 });
 

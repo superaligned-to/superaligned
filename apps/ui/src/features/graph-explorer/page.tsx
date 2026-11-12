@@ -287,7 +287,7 @@ export function ExplorerPage({
               )}
             </form.Field>
             <Button type="submit" variant="primary" size="sm" disabled={!query.trim()} aria-busy={manualBusy}>
-              {manualBusy ? "Recalling…" : "Recall"}
+              {manualBusy ? "Recalling" : "Recall"}
             </Button>
           </form>
           {showMatches && query.trim() && (
@@ -506,7 +506,7 @@ export function ExplorerPage({
             </>
           ) : (
             <>
-              {manualBusy && <p role="status">Recalling memories and tracing the graph…</p>}
+              {manualBusy && <p role="status">Recalling memories and tracing the graph</p>}
               {recallError && (
                 <p className="error-text" role="alert">
                   {recallError}. Submit Recall to try again.

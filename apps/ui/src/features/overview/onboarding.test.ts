@@ -9,12 +9,12 @@ const done = (ov: Parameters<typeof steps>[0], a: Parameters<typeof steps>[1]): 
     .filter((s) => s.done)
     .map((s) => s.id);
 
-test("a fresh install has only the server step done", () => {
+test("a fresh install has no step done", () => {
   const { memories: _m, ...rest } = overview;
 
   const fresh = { ...rest, days: overview.days.map((d) => ({ ...d, arrived: 0, kept: 0 })) };
 
-  expect(done(fresh, keyed(false))).toEqual(["server"]);
+  expect(done(fresh, keyed(false))).toEqual([]);
 });
 
 test("a model key completes the model step", () => {

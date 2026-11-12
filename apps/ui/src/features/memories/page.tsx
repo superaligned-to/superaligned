@@ -6,6 +6,7 @@ import { apiErrorMessage } from "../../api/errors.ts";
 import { Badge } from "../../controls/badge.tsx";
 import { Button } from "../../controls/button.tsx";
 import { cx } from "../../controls/cx.ts";
+import { Loading } from "../../controls/query-state.tsx";
 import { TextField } from "../../controls/text-field.tsx";
 import { formatAge } from "../../format/age.ts";
 import { formatCount } from "../../format/count.ts";
@@ -68,12 +69,7 @@ export function MemoriesPage({ namespace, selected, onSelect }: MemoriesPageProp
             <p>{apiErrorMessage(list.error)}</p>
           </div>
         ) : null}
-        {list.isPending ? (
-          <div className="ui-state" role="status">
-            <span className="ui-state__pulse" aria-hidden="true" />
-            <p>Loading…</p>
-          </div>
-        ) : null}
+        {list.isPending ? <Loading /> : null}
         <ul className="memory-rows">
           {items.map((item) => (
             <Row key={item.id} item={item} active={item.id === selected} onSelect={() => onSelect(item.id)} />
@@ -86,7 +82,7 @@ export function MemoriesPage({ namespace, selected, onSelect }: MemoriesPageProp
             disabled={list.isFetchingNextPage}
             onClick={() => void list.fetchNextPage()}
           >
-            {list.isFetchingNextPage ? "Loading…" : "Load more"}
+            {list.isFetchingNextPage ? "Loading" : "Load more"}
           </Button>
         ) : null}
       </section>

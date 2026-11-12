@@ -79,7 +79,7 @@ export function GraphExplorer(): ReactNode {
     </div>
   ) : graph.isPending ? (
     <div className="graph-notice graph-panel" role="status">
-      Loading memory graph…
+      Loading memory graph
     </div>
   ) : null;
 

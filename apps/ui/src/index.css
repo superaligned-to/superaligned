@@ -200,10 +200,12 @@ input {
   color: var(--ui-fg);
   text-align: left;
 }
-.search-result:hover,
-.recent-recalls button:hover,
-.related-nodes button:hover {
-  background: var(--ui-hover);
+@media (hover: hover) and (pointer: fine) {
+  .search-result:hover,
+  .recent-recalls button:hover,
+  .related-nodes button:hover {
+    background: var(--ui-hover);
+  }
 }
 .search-result > span,
 .recent-recalls button > span,

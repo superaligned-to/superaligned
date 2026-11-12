@@ -9,7 +9,7 @@ import { TrendChart } from "../../charts/trend-chart.tsx";
 import { Badge } from "../../controls/badge.tsx";
 import { Panel } from "../../controls/panel.tsx";
 import { QueryState } from "../../controls/query-state.tsx";
-import { Stat } from "../../controls/stat.tsx";
+import { NoData, Stat } from "../../controls/stat.tsx";
 import { formatAge } from "../../format/age.ts";
 import { formatBytes } from "../../format/bytes.ts";
 import { formatCount } from "../../format/count.ts";
@@ -34,20 +34,24 @@ function Totals({ data }: { data: Overview }): ReactElement {
     <div className="stats">
       <Stat
         label="Memories"
-        value={formatCount(memories?.current ?? 0)}
+        value={memories ? formatCount(memories.current) : <NoData />}
         hint={memories ? `${formatCount(memories.inactive)} inactive` : undefined}
         spark={<Sparkline values={kept} label="Memories kept per day" />}
       />
       <Stat
         label="Arrived today"
         value={formatCount(data.today.arrived)}
-        hint={`${formatCount(data.today.kept)} kept · ${formatCount(data.weekAverage.arrived)}/day avg`}
+        hint={`${formatCount(data.today.kept)} kept, ${formatCount(data.weekAverage.arrived)}/day avg`}
         spark={<Sparkline values={arrived} label="Observations per day" />}
       />
-      <Stat label="Recalled, 7 days" value={formatCount(memories?.accessedLast7Days ?? 0)} hint="distinct memories" />
+      <Stat
+        label="Recalled, 7 days"
+        value={memories ? formatCount(memories.accessedLast7Days) : <NoData />}
+        hint="distinct memories"
+      />
       <Stat
         label="Storage"
-        value={formatBytes(data.storage?.totalBytes ?? 0)}
+        value={data.storage ? formatBytes(data.storage.totalBytes) : <NoData />}
         hint={data.storage ? `${formatCount(data.storage.files)} files` : undefined}
       />
     </div>
@@ -96,9 +100,7 @@ function Attention({ data }: { data: Overview }): ReactElement {
       {data.needsYou.map((item) => (
         <li key={item.kind}>
           <Link to="/ingestion" search={(prev) => prev} className="rows__link">
-            <Badge tone="warn" dot>
-              {formatCount(item.count)}
-            </Badge>
+            <Badge tone="warn">{formatCount(item.count)}</Badge>
             <span>{item.text}</span>
           </Link>
         </li>
@@ -128,14 +130,14 @@ function Pulse({ data, namespace }: { data: Overview; namespace: string | undefi
     <div className="stats">
       <Stat
         label="Kept, 7 days"
-        value={rate === null ? "–" : percent(rate)}
+        value={rate === null ? <NoData /> : percent(rate)}
         hint={`${formatCount(data.days.reduce((a, d) => a + d.kept, 0))} of ${formatCount(data.days.reduce((a, d) => a + d.arrived, 0))} observed`}
       />
       <Stat
         label="Today vs average"
         value={
           vs === null ? (
-            "–"
+            <NoData />
           ) : (
             <span className={`ui-stat__delta ui-stat__delta--${vs >= 0 ? "up" : "down"}`}>{signedPercent(vs)}</span>
           )
@@ -144,13 +146,13 @@ function Pulse({ data, namespace }: { data: Overview; namespace: string | undefi
       />
       <Stat
         label="Recalls used"
-        value={stats.n === 0 ? "–" : percent(stats.hitRate)}
+        value={stats.n === 0 ? <NoData /> : percent(stats.hitRate)}
         hint={`last ${formatCount(stats.n)} recalls`}
       />
       <Stat
         label="Recall latency"
-        value={stats.medianMs === null ? "–" : `${formatCount(Math.round(stats.medianMs))} ms`}
-        hint={`median · ${formatCount(Math.round(stats.avgTokens))} tokens avg`}
+        value={stats.medianMs === null ? <NoData /> : `${formatCount(Math.round(stats.medianMs))} ms`}
+        hint={`median, ${formatCount(Math.round(stats.avgTokens))} tokens avg`}
       />
     </div>
   );
@@ -159,10 +161,26 @@ function Pulse({ data, namespace }: { data: Overview; namespace: string | undefi
 function RecentRecalls({ namespace }: { namespace: string | undefined }): ReactElement {
   const q = useRecent(namespace);
 
-  const items = (q.data?.items ?? []).slice(0, 6);
+  if (q.isError) {
+    return (
+      <p className="muted" role="alert">
+        Recalls did not load.
+      </p>
+    );
+  }
+
+  if (q.isPending) {
+    return (
+      <p className="muted" role="status">
+        Loading
+      </p>
+    );
+  }
+
+  const items = q.data.items.slice(0, 6);
 
   if (items.length === 0) {
-    return <p className="muted">No recalls yet. They appear here as your agents start sessions.</p>;
+    return <p className="muted">No recalls</p>;
   }
 
   return (
@@ -198,13 +216,13 @@ export function OverviewPage({ namespace }: OverviewPageProps): ReactElement {
           <h1>Overview</h1>
           {overview.data ? (
             <p className="muted">
-              {overview.data.namespace} · last write{" "}
+              {overview.data.namespace}, last write{" "}
               {overview.data.lastWriteAt ? formatAge(overview.data.lastWriteAt) : "never"}
             </p>
           ) : null}
         </div>
       </header>
-      <QueryState query={overview}>
+      <QueryState query={overview} shape="grid">
         {(data) => (
           <>
             <Onboarding data={data} alerts={alerts.data} />

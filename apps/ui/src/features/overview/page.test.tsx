@@ -52,3 +52,26 @@ test("a namespace in the address is sent with every overview read", async () => 
   expect(view.calls).toContain("/v1/overview?namespace=team");
   expect(view.calls).toContain("/v1/memories/counts?groupBy=category&namespace=team");
 });
+
+test("a store that reports no totals shows No data, never a zero", async () => {
+  const { memories: _m, storage: _s, ...bare } = overview;
+
+  view = await renderRoute("/", { ...dashboard, "/v1/overview": bare });
+
+  await until(() => view?.host.textContent?.includes("No data") === true);
+
+  const stats = [...view.host.querySelectorAll(".ui-stat")].map((el) => el.textContent ?? "");
+
+  expect(stats.find((t) => t.startsWith("Memories"))).toContain("No data");
+  expect(stats.find((t) => t.startsWith("Storage"))).toContain("No data");
+});
+
+test("recent recalls say so when the read fails instead of claiming there are none", async () => {
+  const { "/v1/recalls": _r, ...rest } = dashboard;
+
+  view = await renderRoute("/", rest);
+
+  await until(() => view?.host.textContent?.includes("Recalls did not load") === true);
+
+  expect(view.host.textContent).not.toContain("No recalls");
+});
