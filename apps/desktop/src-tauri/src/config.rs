@@ -28,7 +28,7 @@ show_dock = true\n\
 # Seconds between health checks.\n\
 poll_secs = 5\n\
 \n\
-# Path to the memory binary. Empty searches ~/.local/bin and PATH.\n\
+# Path to the bfm binary. Empty searches ~/.local/bin and PATH for bfm, then memory.\n\
 memory_bin = \"\"\n";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +116,25 @@ pub fn load(path: &Path) -> Result<Config, String> {
     }
 }
 
+pub const LEGACY_ID: &str = "to.superaligned.memory";
+
+pub fn load_or_legacy(path: &Path) -> Result<Config, String> {
+    if path.exists() {
+        return load(path);
+    }
+
+    let legacy = path
+        .parent()
+        .and_then(Path::parent)
+        .zip(path.file_name())
+        .map(|(root, name)| root.join(LEGACY_ID).join(name));
+
+    match legacy {
+        Some(p) if p.exists() => load(&p),
+        _ => load(path),
+    }
+}
+
 pub fn api_base(cfg: &Config) -> String {
     cfg.api.trim_end_matches('/').to_owned()
 }
@@ -132,6 +151,34 @@ mod tests {
     #[test]
     fn the_template_parses_to_the_defaults() {
         assert_eq!(parse(TEMPLATE).ok(), Some(Config::default()));
+    }
+
+    #[test]
+    fn the_earlier_identifier_folder_is_read_until_the_upgrade_moves_it() {
+        let root = std::env::temp_dir().join(format!("bfm-desktop-{}", std::process::id()));
+        let old = root.join(LEGACY_ID);
+        let new = root.join("to.superaligned.bfm");
+
+        std::fs::create_dir_all(&old).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(old.join("desktop.toml"), "poll_secs = 9\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let read = load_or_legacy(&new.join("desktop.toml")).unwrap_or_default();
+
+        assert_eq!(read.poll_secs, 9);
+
+        std::fs::create_dir_all(&new).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(new.join("desktop.toml"), "poll_secs = 7\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(
+            load_or_legacy(&new.join("desktop.toml"))
+                .unwrap_or_default()
+                .poll_secs,
+            7
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

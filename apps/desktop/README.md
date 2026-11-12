@@ -28,12 +28,12 @@ Run it from `apps/desktop`. `beforeBuildCommand` builds `apps/ui` and the deskto
 - CSP on the app pages and on the embedded server.
 - IPC capabilities are granted to the app's own windows only (`main`, `recall`, `log`, `gpu`). The dashboard origin has none.
 - The opener plugin is limited to loopback and the docs URL. There is no shell plugin.
-- Daemon start runs only the discovered `memory` binary with fixed arguments (`service restart`, then `start`). Discovery order: `memory_bin` from the config, `~/.local/bin/memory`, `PATH`.
+- Daemon start runs only the discovered `bfm` binary with fixed arguments (`service restart`, then `start`). Discovery order: `memory_bin` from the config, `~/.local/bin/bfm` then `memory`, `PATH` (`bfm` then `memory`).
 - `api` and `dashboard` must be loopback URLs.
 
 ## Config
 
-`desktop.toml` in the app config dir (`~/Library/Application Support/to.superaligned.memory/`). Missing file means defaults.
+`desktop.toml` in the app config dir (`~/Library/Application Support/to.superaligned.bfm/`). `bfm upgrade` moves the folder over from `to.superaligned.memory`, and the app reads that folder until then. Missing file means defaults.
 
 ```toml
 api = "http://127.0.0.1:8787"

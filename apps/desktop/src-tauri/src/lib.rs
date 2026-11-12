@@ -590,7 +590,7 @@ pub fn run() {
                 Some(p) => PathBuf::from(p),
                 None => app.path().app_config_dir()?.join("desktop.toml"),
             };
-            let (cfg, cfg_error) = match config::load(&cfg_path) {
+            let (cfg, cfg_error) = match config::load_or_legacy(&cfg_path) {
                 Ok(c) => (c, None),
                 Err(e) => (Config::default(), Some(e)),
             };

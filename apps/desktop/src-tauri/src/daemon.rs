@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const BINARIES: [&str; 2] = ["bfm", "memory"];
+
 pub fn discover(
     configured: &str,
     home: Option<&Path>,
@@ -13,16 +15,19 @@ pub fn discover(
         return exists(&p).then_some(p);
     }
 
-    if let Some(home) = home {
-        let p = home.join(".local").join("bin").join("memory");
+    let local = home.map(|h| h.join(".local").join("bin"));
 
-        if exists(&p) {
-            return Some(p);
-        }
+    if let Some(p) = BINARIES
+        .iter()
+        .filter_map(|n| local.as_ref().map(|d| d.join(n)))
+        .find(|p| exists(p))
+    {
+        return Some(p);
     }
 
-    std::env::split_paths(path_env)
-        .map(|dir| dir.join("memory"))
+    BINARIES
+        .iter()
+        .flat_map(|n| std::env::split_paths(path_env).map(move |dir| dir.join(n)))
         .find(|p| exists(p))
 }
 
@@ -54,7 +59,7 @@ fn run(bin: &Path, args: &[&str]) -> Result<(bool, String), String> {
 
 pub fn start(configured: &str) -> Result<String, String> {
     let bin = find(configured).ok_or_else(|| {
-        "the memory binary was not found; install it or set memory_bin in desktop.toml".to_owned()
+        "the bfm binary was not found; install it or set memory_bin in desktop.toml".to_owned()
     })?;
 
     let (ok, text) = run(&bin, &["service", "restart"])?;
@@ -73,7 +78,7 @@ pub fn start(configured: &str) -> Result<String, String> {
 }
 
 pub fn probe(configured: &str) -> Result<String, String> {
-    let bin = find(configured).ok_or_else(|| "the memory binary was not found".to_owned())?;
+    let bin = find(configured).ok_or_else(|| "the bfm binary was not found".to_owned())?;
 
     run(&bin, &["doctor", "--probe-hooks"]).map(|(_, text)| text)
 }
@@ -127,6 +132,29 @@ mod tests {
         let found = discover("", None, "/a:/b", &only(&["/b/memory", "/a/memory"]));
 
         assert_eq!(found, Some(PathBuf::from("/a/memory")));
+    }
+
+    #[test]
+    fn bfm_comes_before_the_memory_alias_in_each_place() {
+        let h = Some(Path::new("/h"));
+
+        assert_eq!(
+            discover(
+                "",
+                h,
+                "/usr/bin",
+                &only(&["/h/.local/bin/memory", "/h/.local/bin/bfm"])
+            ),
+            Some(PathBuf::from("/h/.local/bin/bfm"))
+        );
+        assert_eq!(
+            discover("", h, "/a:/b", &only(&["/a/memory", "/b/bfm"])),
+            Some(PathBuf::from("/b/bfm"))
+        );
+        assert_eq!(
+            discover("", h, "/a", &only(&["/a/memory"])),
+            Some(PathBuf::from("/a/memory"))
+        );
     }
 
     #[test]
