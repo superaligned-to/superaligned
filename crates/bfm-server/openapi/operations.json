@@ -1,0 +1,563 @@
+{
+  "GET /v1/capabilities": {
+    "operationId": "capabilities",
+    "tag": "system",
+    "ns": false,
+    "coverage": "full",
+    "summary": "Edition, version and the routes this server serves",
+    "description": "Read once by an SDK that wants to check whether an EE-only route exists before calling it.",
+    "responses": { "200": { "ref": "Capabilities" } }
+  },
+  "GET /v1/health": {
+    "operationId": "health",
+    "tag": "system",
+    "ns": false,
+    "coverage": "full",
+    "summary": "Liveness, plus recent problems and provider settings for callers that may see them",
+    "responses": { "200": { "ref": "Health" } }
+  },
+  "GET /v1/diagnostics": {
+    "operationId": "diagnostics",
+    "tag": "system",
+    "ns": false,
+    "coverage": "partial",
+    "summary": "Data directory, configured models and namespace count",
+    "responses": { "200": { "ref": "Diagnostics" } },
+    "errors": [403]
+  },
+  "GET /v1/settings": {
+    "operationId": "settings.get",
+    "tag": "settings",
+    "ns": false,
+    "coverage": "partial",
+    "summary": "Effective settings, with secrets masked",
+    "responses": { "200": { "ref": "Settings" } },
+    "errors": [403]
+  },
+  "PATCH /v1/settings": {
+    "operationId": "settings.update",
+    "tag": "settings",
+    "ns": false,
+    "coverage": "partial",
+    "summary": "Change settings",
+    "description": "Keys are snake_case. The reply is the effective settings plus the keys that changed.",
+    "body": { "ref": "SettingsPatch", "required": true },
+    "responses": { "200": { "ref": "Settings" } },
+    "errors": [400, 403, 413]
+  },
+  "POST /v1/settings/connection-tests": {
+    "operationId": "settings.testConnections",
+    "tag": "settings",
+    "ns": false,
+    "coverage": "partial",
+    "summary": "Test the configured model provider and embeddings endpoint",
+    "body": { "ref": "ConnectionTestRequest", "required": true },
+    "responses": { "200": { "ref": "ConnectionTestResult" } },
+    "errors": [400, 403, 413]
+  },
+  "GET /v1/namespaces": {
+    "operationId": "namespaces.list",
+    "tag": "namespaces",
+    "ns": false,
+    "coverage": "full",
+    "summary": "Namespaces available to the caller",
+    "query": [{ "name": "limit", "type": "integer" }, { "name": "cursor", "type": "string" }],
+    "responses": { "200": { "ref": "StringPage" } },
+    "errors": [400]
+  },
+  "GET /v1/memories": {
+    "operationId": "memories.list",
+    "tag": "memories",
+    "coverage": "full",
+    "summary": "List, search or fetch several memories",
+    "description": "Three views share this route. With ids (comma separated, up to 50) it returns those memories and lists the missing ones. With q it returns a ranked search page. Otherwise it lists memories newest first. Cursors from search expire after 10 minutes.",
+    "query": [
+      { "name": "q", "type": "string", "description": "Search text. Selects the search view." },
+      {
+        "name": "ids",
+        "type": "string",
+        "description": "Comma separated memory ids, mem-<hex>. Selects the fetch view."
+      },
+      { "name": "limit", "type": "integer" },
+      { "name": "cursor", "type": "string", "description": "nextCursor from the previous page." },
+      {
+        "name": "search",
+        "type": "string",
+        "description": "List view: substring filter over id, content, category and agent."
+      },
+      { "name": "entityRef", "type": "string" },
+      { "name": "category", "type": "string", "description": "Search view only." },
+      { "name": "subject", "type": "string", "description": "Search view only." },
+      { "name": "threadId", "type": "string", "description": "Search view only." },
+      { "name": "since", "type": "string", "description": "Search view: ISO instant, observed at or after it." },
+      { "name": "until", "type": "string", "description": "Search view: ISO instant, observed at or before it." },
+      { "name": "sort", "type": "string", "enum": ["relevance", "recent"], "description": "Search view only." },
+      {
+        "name": "verbose",
+        "type": "boolean",
+        "description": "Search view: include category, subject, tags and the other record fields."
+      }
+    ],
+    "responses": { "200": { "oneOf": ["MemoryList", "MemorySearchPage", "MemoryMany"] } },
+    "errors": [400, 403]
+  },
+  "POST /v1/memories": {
+    "operationId": "memories.write",
+    "tag": "memories",
+    "coverage": "full",
+    "summary": "Store one memory directly, bypassing extraction",
+    "body": {
+      "ref": "MemoryWrite",
+      "required": true,
+      "example": { "content": "Use PostgreSQL for the project datastore.", "category": "decision" }
+    },
+    "responses": {
+      "200": { "ref": "MemoryWritten", "example": { "id": "mem-c54d686ee84cb4196aa70fc8", "duplicate": false } }
+    },
+    "errors": [400, 403, 413]
+  },
+  "GET /v1/memories/counts": {
+    "operationId": "memories.counts",
+    "tag": "memories",
+    "coverage": "full",
+    "summary": "Count memories, optionally grouped",
+    "query": [
+      {
+        "name": "groupBy",
+        "type": "string",
+        "enum": ["category", "entityRef", "source", "tag", "subject", "threadId", "day", "week"]
+      },
+      { "name": "category", "type": "string" },
+      { "name": "entityRef", "type": "string" },
+      { "name": "since", "type": "string" },
+      { "name": "until", "type": "string" }
+    ],
+    "responses": { "200": { "ref": "MemoryCounts" } },
+    "errors": [400, 403]
+  },
+  "GET /v1/memories/changes": {
+    "operationId": "memories.changes",
+    "tag": "memories",
+    "coverage": "full",
+    "summary": "What changed over a window: new, superseded, retracted, removed, contradicted and corrections",
+    "query": [
+      { "name": "since", "type": "string", "description": "Defaults to 7 days before until." },
+      { "name": "until", "type": "string", "description": "Defaults to now." },
+      { "name": "limit", "type": "integer" },
+      { "name": "cursor", "type": "string" }
+    ],
+    "responses": { "200": { "ref": "MemoryChanges" } },
+    "errors": [400, 403]
+  },
+  "POST /v1/memories/confirm": {
+    "operationId": "memories.confirm",
+    "tag": "memories",
+    "coverage": "full",
+    "summary": "Confirm memories",
+    "body": { "ref": "MemoryConfirm", "required": true },
+    "responses": { "200": { "ref": "MemoryConfirmed" } },
+    "errors": [400, 403, 413]
+  },
+  "GET /v1/memories/{id}": {
+    "operationId": "memories.get",
+    "tag": "memories",
+    "coverage": "full",
+    "summary": "Fetch one memory",
+    "responses": { "200": { "ref": "MemoryFile" } },
+    "errors": [400, 403, 404]
+  },
+  "DELETE /v1/memories/{id}": {
+    "operationId": "memories.forget",
+    "tag": "memories",
+    "coverage": "full",
+    "summary": "Mark one memory forgotten",
+    "description": "Reversible only by an operator. Like every mutation it needs a JSON Content-Type header.",
+    "responses": { "200": { "ref": "MemoryForgotten" } },
+    "errors": [400, 403, 404]
+  },
+  "GET /v1/graph": {
+    "operationId": "graph",
+    "tag": "graph",
+    "coverage": "partial",
+    "summary": "The memory graph",
+    "query": [{ "name": "asOf", "type": "string", "description": "ISO instant; the graph as it was believed then." }],
+    "responses": { "200": { "ref": "Graph" } },
+    "errors": [400, 403]
+  },
+  "POST /v1/recalls": {
+    "operationId": "recalls.run",
+    "tag": "recalls",
+    "coverage": "full",
+    "summary": "Recall packed memory context for a prompt",
+    "description": "Returns Markdown context packed under a strict token budget, ready to put in a prompt. Set trace for the candidate trace and withMemories for each packed memory's id and content. A recall leaves a record in the recall log.",
+    "body": {
+      "ref": "RecallRequest",
+      "required": true,
+      "example": { "prompt": "Which datastore do we use?", "withMemories": true }
+    },
+    "responses": {
+      "200": {
+        "ref": "RecallResult",
+        "example": {
+          "context": "## Relevant memories\n\n### Thursday 12 November 2026\n\n- Use PostgreSQL for the project datastore.",
+          "truncated": false,
+          "includedMemories": [{ "id": "mem-c54d686ee84cb4196aa70fc8" }],
+          "omitted": [],
+          "degraded": false,
+          "seedCount": 1,
+          "expandedCount": 0,
+          "settings": {
+            "budgetTokens": 4000,
+            "limit": 0,
+            "maxHops": 3,
+            "beamWidth": 16,
+            "minScore": 0.08,
+            "hopDecay": 0.75,
+            "mmrLambda": 0.7,
+            "observeEvents": ["context.resolve", "message.received", "tool.completed", "session.ended"]
+          },
+          "memories": [{ "id": "mem-c54d686ee84cb4196aa70fc8", "content": "Use PostgreSQL for the project datastore." }]
+        }
+      }
+    },
+    "errors": [400, 403, 413]
+  },
+  "GET /v1/recalls": {
+    "operationId": "recalls.list",
+    "tag": "recalls",
+    "coverage": "full",
+    "summary": "Past recalls, newest first",
+    "query": [
+      { "name": "since", "type": "string" },
+      { "name": "until", "type": "string" },
+      { "name": "cursor", "type": "string" },
+      { "name": "limit", "type": "integer" },
+      {
+        "name": "view",
+        "type": "string",
+        "enum": ["summary"],
+        "description": "summary drops context, seeds, walk and scores."
+      }
+    ],
+    "responses": { "200": { "ref": "RecallLog" } },
+    "errors": [400, 403]
+  },
+  "POST /v1/recalls/feedback": {
+    "operationId": "recalls.feedback",
+    "tag": "recalls",
+    "coverage": "full",
+    "summary": "Record whether a recall helped, per memory",
+    "description": "Advisory only: it never changes ranking, corrections or forgetting.",
+    "body": { "ref": "RecallFeedback", "required": true },
+    "responses": { "200": { "ref": "RecallFeedbackResult" } },
+    "errors": [400, 403, 413, 429]
+  },
+  "POST /v1/recalls/diagnoses": {
+    "operationId": "recalls.diagnose",
+    "tag": "recalls",
+    "coverage": "partial",
+    "summary": "Explain why a recall returned what it did",
+    "description": "mode explain and sweep answer at once. probe starts a job and answers 202 with a jobId; poll it with GET /v1/recalls/diagnoses/{id}. Needs the admin capability.",
+    "body": { "ref": "RecallDiagnose", "required": true },
+    "responses": { "200": { "ref": "RecallDiagnosis" }, "202": { "ref": "JobAccepted" } },
+    "errors": [400, 403, 413]
+  },
+  "GET /v1/recalls/diagnoses/{id}": {
+    "operationId": "recalls.diagnosis",
+    "tag": "recalls",
+    "coverage": "partial",
+    "summary": "Progress of a probe run",
+    "responses": { "200": { "ref": "RecallDiagnosis" } },
+    "errors": [400, 403, 404]
+  },
+  "POST /v1/turns": {
+    "operationId": "turns.send",
+    "tag": "ingest",
+    "coverage": "full",
+    "summary": "Record one conversation turn and wait for the extracted count",
+    "description": "Goes through the ingest queue and waits for extraction. Use POST /v1/ingest to hand items over without waiting.",
+    "body": {
+      "ref": "TurnRequest",
+      "required": true,
+      "example": { "sessionKey": "s1", "role": "user", "content": "We chose sqlite for the cache." }
+    },
+    "responses": { "200": { "ref": "TurnResult", "example": { "extracted": 0 } } },
+    "errors": [400, 403, 413, 429]
+  },
+  "POST /v1/ingest": {
+    "operationId": "ingest.send",
+    "tag": "ingest",
+    "coverage": "full",
+    "summary": "Hand one item or a batch to the ingest queue and return at once",
+    "description": "The body is one item or {items: [...]}. Each item names its source, its kind (turn, document, fact or event) and a payload. Send externalId to make a retry safe: the same namespace, source and externalId is accepted once and reported as duplicate afterwards. 202 means no item was rejected, 207 means some were, 422 means all were. 429 carries Retry-After when the queue is full.",
+    "body": {
+      "ref": "IngestBatch",
+      "required": true,
+      "alsoOneOf": "IngestItem",
+      "example": {
+        "items": [
+          {
+            "source": "billing",
+            "kind": "fact",
+            "externalId": "inv-1",
+            "payload": { "content": "The invoice export runs nightly at 02:00.", "category": "fact" }
+          },
+          { "source": "ci", "kind": "event", "payload": { "text": "build 77 passed on main" } }
+        ]
+      }
+    },
+    "responses": {
+      "202": {
+        "ref": "IngestResult",
+        "example": {
+          "results": [{ "index": 0, "status": "accepted", "id": 41 }, { "index": 1, "status": "accepted", "id": 42 }],
+          "accepted": 2,
+          "duplicate": 0,
+          "rejected": 0,
+          "depth": 2,
+          "credit": 498
+        }
+      },
+      "207": { "ref": "IngestResult" },
+      "422": { "ref": "IngestResult" }
+    },
+    "errors": [400, 403, 413, 429]
+  },
+  "POST /v1/ingest/stream": {
+    "operationId": "ingest.stream",
+    "tag": "ingest",
+    "coverage": "full",
+    "summary": "Stream items as NDJSON over one request",
+    "description": "The request body is NDJSON, one item per line, sent chunked. The reply is NDJSON too: an ack per item {line, status, id?, reason?}, {credit} lines after each batch (with retryAfter when the queue is full), and a final {done, accepted, duplicate, rejected, retry}. A bad line is rejected and the stream continues. The stream ends early with idle_timeout or stream_item_limit.",
+    "body": { "ref": "IngestItem", "required": true, "contentType": "application/x-ndjson" },
+    "responses": { "200": { "ref": "IngestStreamLine", "contentType": "application/x-ndjson" } },
+    "errors": [400, 403, 429]
+  },
+  "GET /v1/ingest-log": {
+    "operationId": "ingestLog.list",
+    "tag": "ingest",
+    "coverage": "full",
+    "summary": "Page through the ingest log, newest first",
+    "description": "The history of what BFM received and what became of it. Retained text is access-controlled and redacted when the caller may not read it.",
+    "query": [
+      { "name": "stage", "type": "string", "enum": ["observed", "buffer", "extraction", "persist"] },
+      { "name": "reason", "type": "string" },
+      { "name": "session", "type": "string" },
+      { "name": "cursor", "type": "string" },
+      { "name": "limit", "type": "integer" },
+      { "name": "since", "type": "string" },
+      { "name": "until", "type": "string" }
+    ],
+    "responses": { "200": { "ref": "IngestLog" } },
+    "errors": [400, 403]
+  },
+  "GET /v1/ingest-log/health": {
+    "operationId": "ingestLog.health",
+    "tag": "ingest",
+    "coverage": "full",
+    "summary": "The ingest funnel over a window",
+    "query": [{ "name": "windowHours", "type": "integer", "description": "Defaults to the configured alarm window." }],
+    "responses": { "200": { "ref": "IngestLogHealth" } },
+    "errors": [400, 403]
+  },
+  "GET /v1/ingest-queue": {
+    "operationId": "ingestQueue.list",
+    "tag": "ingest",
+    "coverage": "full",
+    "summary": "Items in the ingest queue",
+    "query": [
+      { "name": "status", "type": "string", "enum": ["queued", "claimed", "done", "failed"] },
+      { "name": "cursor", "type": "string" },
+      { "name": "limit", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "QueueItems" } },
+    "errors": [400, 403]
+  },
+  "GET /v1/ingest-queue/stats": {
+    "operationId": "ingestQueue.stats",
+    "tag": "ingest",
+    "coverage": "full",
+    "summary": "How much work the queue holds, and its limits",
+    "responses": { "200": { "ref": "QueueStats" } },
+    "errors": [403]
+  },
+  "POST /v1/ingest-queue/retry": {
+    "operationId": "ingestQueue.retry",
+    "tag": "ingest",
+    "coverage": "full",
+    "summary": "Put failed items back in the queue",
+    "responses": { "200": { "ref": "QueueRetried" } },
+    "errors": [403]
+  },
+  "GET /v1/activity": {
+    "operationId": "activity",
+    "tag": "activity",
+    "coverage": "partial",
+    "summary": "Sessions, days and agents over a window",
+    "query": [
+      { "name": "since", "type": "string" },
+      { "name": "until", "type": "string" },
+      { "name": "kind", "type": "string" },
+      { "name": "unlinked", "type": "string" },
+      { "name": "session", "type": "string" },
+      { "name": "cursor", "type": "string" },
+      { "name": "limit", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "Activity" } },
+    "errors": [400, 403]
+  },
+  "GET /v1/overview": {
+    "operationId": "overview",
+    "tag": "activity",
+    "coverage": "partial",
+    "summary": "Corpus, ingest and recall overview",
+    "responses": { "200": { "ref": "Overview" } },
+    "errors": [403]
+  },
+  "POST /v1/imports": {
+    "operationId": "imports.start",
+    "tag": "imports",
+    "coverage": "full",
+    "summary": "Import a document as memories",
+    "description": "Chunking and extraction are server-side. Importing the same slug again is a revision and retires claims the new version no longer makes. Answers 202 with a jobId.",
+    "body": { "ref": "ImportRequest", "required": true },
+    "responses": { "202": { "ref": "JobAccepted" } },
+    "errors": [400, 403, 413]
+  },
+  "GET /v1/imports/{id}": {
+    "operationId": "imports.get",
+    "tag": "imports",
+    "coverage": "full",
+    "summary": "Progress of an import job",
+    "responses": { "200": { "ref": "ImportJob" } },
+    "errors": [400, 403, 404]
+  },
+  "GET /v1/documents": {
+    "operationId": "documents.list",
+    "tag": "imports",
+    "coverage": "partial",
+    "summary": "Imported documents",
+    "query": [{ "name": "limit", "type": "integer" }, { "name": "cursor", "type": "string" }],
+    "responses": { "200": { "ref": "DocumentPage" } },
+    "errors": [400, 403]
+  },
+  "POST /v1/corrections/{id}/undo": {
+    "operationId": "corrections.undo",
+    "tag": "corrections",
+    "coverage": "partial",
+    "summary": "Undo a correction",
+    "responses": { "200": { "ref": "CorrectionUndone" } },
+    "errors": [400, 403, 404]
+  },
+  "POST /v1/purges": {
+    "operationId": "purges.run",
+    "tag": "purges",
+    "coverage": "full",
+    "summary": "Purge forgotten memories older than a window",
+    "description": "Reports what would be purged unless apply is true.",
+    "body": { "ref": "PurgeRequest", "required": false },
+    "responses": { "200": { "ref": "PurgeReport" } },
+    "errors": [400, 403, 413]
+  },
+  "GET /v1/namespaces/policy": {
+    "operationId": "namespaces.policy",
+    "tag": "namespaces",
+    "ns": false,
+    "edition": "ee",
+    "coverage": "partial",
+    "summary": "Namespace policy",
+    "responses": { "200": { "ref": "EeValue" } }
+  },
+  "PATCH /v1/namespaces/policy": {
+    "operationId": "namespaces.updatePolicy",
+    "tag": "namespaces",
+    "ns": false,
+    "edition": "ee",
+    "coverage": "partial",
+    "summary": "Update namespace policy",
+    "body": { "ref": "EeValue", "required": true },
+    "responses": { "200": { "ref": "EeValue" } }
+  },
+  "POST /v1/memories/{id}/promote": {
+    "operationId": "memories.promote",
+    "tag": "memories",
+    "edition": "ee",
+    "coverage": "partial",
+    "summary": "Promote a memory",
+    "responses": { "200": { "ref": "EeValue" } }
+  },
+  "GET /v1/agents/settings": {
+    "operationId": "agents.settings",
+    "tag": "agents",
+    "ns": false,
+    "edition": "ee",
+    "coverage": "partial",
+    "summary": "Per-agent settings",
+    "responses": { "200": { "ref": "EeValue" } }
+  },
+  "PATCH /v1/agents/settings": {
+    "operationId": "agents.updateSettings",
+    "tag": "agents",
+    "ns": false,
+    "edition": "ee",
+    "coverage": "partial",
+    "summary": "Update per-agent settings",
+    "body": { "ref": "EeValue", "required": true },
+    "responses": { "200": { "ref": "EeValue" } }
+  },
+  "GET /v1/costs": {
+    "operationId": "costs.summary",
+    "tag": "costs",
+    "ns": false,
+    "edition": "ee",
+    "coverage": "partial",
+    "summary": "Cost summary",
+    "responses": { "200": { "ref": "EeValue" } }
+  },
+  "GET /v1/costs/calls": {
+    "operationId": "costs.calls",
+    "tag": "costs",
+    "ns": false,
+    "edition": "ee",
+    "coverage": "partial",
+    "summary": "Model call costs",
+    "responses": { "200": { "ref": "EeValue" } }
+  },
+  "POST /v1/costs/expenses": {
+    "operationId": "costs.addExpense",
+    "tag": "costs",
+    "ns": false,
+    "edition": "ee",
+    "coverage": "partial",
+    "summary": "Add an expense",
+    "body": { "ref": "EeValue", "required": true },
+    "responses": { "200": { "ref": "EeValue" } }
+  },
+  "DELETE /v1/costs/expenses/{id}": {
+    "operationId": "costs.voidExpense",
+    "tag": "costs",
+    "ns": false,
+    "edition": "ee",
+    "coverage": "partial",
+    "summary": "Void an expense",
+    "responses": { "200": { "ref": "EeValue" } }
+  },
+  "GET /v1/credentials": {
+    "operationId": "credentials.list",
+    "tag": "credentials",
+    "ns": false,
+    "edition": "ee",
+    "coverage": "partial",
+    "summary": "Credentials",
+    "responses": { "200": { "ref": "EeValue" } }
+  },
+  "DELETE /v1/credentials/{id}": {
+    "operationId": "credentials.revoke",
+    "tag": "credentials",
+    "ns": false,
+    "edition": "ee",
+    "coverage": "partial",
+    "summary": "Revoke a credential",
+    "responses": { "200": { "ref": "EeValue" } }
+  }
+}
