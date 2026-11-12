@@ -7,10 +7,10 @@ use crate::server_guard::{serve_lock_path, try_exclusive};
 use crate::sys::Sys;
 
 const USAGE: [&str; 4] = [
-    "usage: memory postgres install|status|upgrade",
-    "  install   download the pinned PostgreSQL for this machine into ~/.memory/postgres",
+    "usage: bfm postgres install|status|upgrade",
+    "  install   download the pinned PostgreSQL for this machine into ~/.bfm/postgres",
     "  status    the installed binaries, the cluster's version, and whether it runs",
-    "  upgrade   move the cluster to the pinned major with pg_upgrade (stop `memory serve` first)",
+    "  upgrade   move the cluster to the pinned major with pg_upgrade (stop `bfm serve` first)",
 ];
 
 pub async fn run_postgres(argv: &[String], data_dir: &str, sys: &Sys) -> CommandResult {
@@ -56,7 +56,7 @@ async fn status(l: &Layout) -> Vec<String> {
     let inst = match read_install(l) {
         Ok(Some(i)) => i,
         Ok(None) => {
-            out.push("not installed; run `memory postgres install`".to_owned());
+            out.push("not installed; run `bfm postgres install`".to_owned());
             return out;
         }
         Err(e) => {
@@ -87,7 +87,7 @@ async fn status(l: &Layout) -> Vec<String> {
     ));
     match upgrade::plan(data.as_deref(), &inst.pg) {
         Plan::Major { from, to } => out.push(format!(
-            "upgrade needed: {from} -> {to}; run `memory postgres upgrade`"
+            "upgrade needed: {from} -> {to}; run `bfm postgres upgrade`"
         )),
         Plan::Refuse(e) => out.push(e),
         Plan::Fresh | Plan::Same => {}
@@ -111,9 +111,7 @@ async fn run_upgrade(l: &Layout, sys: &Sys) -> Result<Vec<String>, String> {
     let _held = match try_exclusive(&lock) {
         Ok(Some(f)) => f,
         Ok(None) => {
-            return Err(
-                "`memory serve` is running; stop it before upgrading PostgreSQL".to_owned(),
-            );
+            return Err("`bfm serve` is running; stop it before upgrading PostgreSQL".to_owned());
         }
         Err(e) => return Err(format!("{}: {e}", lock.display())),
     };

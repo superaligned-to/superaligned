@@ -103,9 +103,9 @@ pub fn build_client(cfg: &Config, cell: &ModelCell) -> Arc<LlmClient> {
 
 #[cfg(test)]
 mod tests {
+    use memory_core::compat::Env;
     use memory_core::js_json::JsonValue;
     use memory_service::config::parse_config;
-    use memory_service::env_compat::Env;
 
     use super::*;
 

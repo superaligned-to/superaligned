@@ -3,12 +3,12 @@
 
 use std::path::Path;
 
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_service::config::{
     self, expand_tilde_in, home_config_path, is_loopback_host, is_private_host, load_config_file,
     parse_config,
 };
-use memory_service::env_compat::Env;
 use memory_tests::temp_dir;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/config/config-cases.json");
@@ -74,8 +74,8 @@ fn the_recorded_tilde_and_host_cases_hold() {
     }
     assert_eq!(
         home_config_path(FIXTURE_HOME),
-        format!("{FIXTURE_HOME}/.memory/memory.toml"),
-        "the home config path follows the renamed application"
+        format!("{FIXTURE_HOME}/.bfm/bfm.toml"),
+        "the home config path names bfm.toml under ~/.bfm"
     );
 }
 
@@ -96,7 +96,7 @@ fn a_rust_written_config_reads_back_identically() {
     )
     .unwrap_or_else(|error| panic!("{error}"));
     let config = parse_config(&raw, &empty, FIXTURE_HOME).unwrap_or_else(|error| panic!("{error}"));
-    let dir = temp_dir("memory-config-rust-");
+    let dir = temp_dir("bfm-config-rust-");
     let file = dir.path().join("memory.toml");
     std::fs::write(
         &file,

@@ -2,10 +2,10 @@
 
 use std::time::{Duration, Instant};
 
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_server::boot::{BootOpts, Booted, boot, runtime};
 use memory_service::config::parse_config;
-use memory_service::env_compat::Env;
 use memory_tests::http_bridge::{exchange, parse, wire};
 use memory_tests::temp_dir;
 use serde_json::{Value, json};
@@ -53,10 +53,7 @@ async fn start(extra: Value) -> Daemon {
         "default_namespace": "alpha",
         "namespaces": [{"name": "alpha"}, {"name": "beta"}],
     });
-    if let Some(url) = std::env::var("MEMORY_TEST_DATABASE_URL")
-        .ok()
-        .filter(|u| !u.is_empty())
-    {
+    if let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") {
         cfg["storage_driver"] = json!("postgres");
         cfg["database_url"] = json!(fresh_database(&url).await);
     }

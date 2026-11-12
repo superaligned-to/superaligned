@@ -8,7 +8,7 @@ use memory_service::llm::openai::http_client;
 
 use crate::result::CommandResult;
 
-const USAGE: &str = "usage: memory login chatgpt [--status] | memory logout chatgpt";
+const USAGE: &str = "usage: bfm login chatgpt [--status] | bfm logout chatgpt";
 
 fn open(url: &str) {
     println!("open this URL to sign in:\n{url}");

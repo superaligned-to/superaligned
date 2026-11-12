@@ -1,7 +1,7 @@
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_server::boot::{BootOpts, boot};
 use memory_service::config::Config;
-use memory_service::env_compat::Env;
 
 use crate::pg_embedded::resolve;
 use crate::result::CommandResult;
@@ -32,8 +32,7 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
         Some(Ok(Some(f))) => Some(f),
         Some(Ok(None)) => {
             return CommandResult::fail(vec![
-                "a home migration into ~/.memory is running; serve again once it finishes"
-                    .to_owned(),
+                "a home migration into ~/.bfm is running; serve again once it finishes".to_owned(),
             ]);
         }
         Some(Err(e)) => {

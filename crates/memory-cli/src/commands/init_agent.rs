@@ -145,7 +145,7 @@ fn fail1(msg: String) -> CommandResult {
 fn init_settings_file(
     harnesses: &[&str],
     home: &str,
-    env: &memory_service::env_compat::Env,
+    env: &memory_core::compat::Env,
 ) -> Result<Option<String>, String> {
     if !harnesses
         .iter()
@@ -155,10 +155,10 @@ fn init_settings_file(
     }
     let selected = crate::harness::settings::settings_path(env, home);
     if !crate::harness::plan::is_absolute(&selected) {
-        return Err("MEMORY_HARNESS_CONFIG must be an absolute path".into());
+        return Err("BFM_HARNESS_CONFIG must be an absolute path".into());
     }
     let default =
-        crate::harness::settings::settings_path(&memory_service::env_compat::Env::default(), home);
+        crate::harness::settings::settings_path(&memory_core::compat::Env::default(), home);
     if std::path::Path::new(&selected) != std::path::Path::new(&default)
         && let Some(harness) = harnesses
             .iter()
@@ -177,7 +177,7 @@ fn target_settings_file(harness: &str, selected: Option<&str>, home: &str) -> Op
             crate::harness::aclp::IDS.contains(&harness)
                 || std::path::Path::new(selected)
                     != std::path::Path::new(&crate::harness::settings::settings_path(
-                        &memory_service::env_compat::Env::default(),
+                        &memory_core::compat::Env::default(),
                         home,
                     ))
         })
@@ -336,8 +336,7 @@ mod tests {
 
     #[test]
     fn aclp_and_compatible_targets_share_the_selected_login_profile() {
-        let env =
-            memory_service::env_compat::env_of([("MEMORY_HARNESS_CONFIG", "/accounts/work.json")]);
+        let env = memory_core::compat::env_of([("BFM_HARNESS_CONFIG", "/accounts/work.json")]);
         let selected =
             init_settings_file(&["omp", "cursor", "codex", "opencode"], "/home/test", &env)
                 .expect("compatible agents accept the selected login profile");
@@ -367,8 +366,7 @@ mod tests {
 
     #[test]
     fn custom_profile_rejects_incompatible_mixed_targets() {
-        let env =
-            memory_service::env_compat::env_of([("MEMORY_HARNESS_CONFIG", "/accounts/work.json")]);
+        let env = memory_core::compat::env_of([("BFM_HARNESS_CONFIG", "/accounts/work.json")]);
         let error = init_settings_file(&["omp", "openclaw"], "/home/test", &env)
             .expect_err("incompatible legacy target must reject a custom profile");
         assert!(error.contains("openclaw"));
@@ -380,10 +378,10 @@ mod tests {
         let selected = init_settings_file(
             &["cursor", "claude-code", "openclaw"],
             "/home/test",
-            &memory_service::env_compat::Env::default(),
+            &memory_core::compat::Env::default(),
         )
         .expect("default profile remains compatible with legacy targets");
-        assert_eq!(selected.as_deref(), Some("/home/test/.memory/harness.toml"));
+        assert_eq!(selected.as_deref(), Some("/home/test/.bfm/harness.toml"));
         assert_eq!(
             target_settings_file("cursor", selected.as_deref(), "/home/test"),
             selected

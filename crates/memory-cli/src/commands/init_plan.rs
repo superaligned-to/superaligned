@@ -1,8 +1,8 @@
 use std::path::Path;
 
+use memory_core::compat::{Env, env_value};
 use memory_core::js_json::JsonValue;
 use memory_service::config::{Config, expand_tilde, parse_config, secret_env_value};
-use memory_service::env_compat::{Env, env_value};
 use url::Url;
 
 use super::store_write::{obj, str_val};
@@ -31,7 +31,7 @@ pub fn storage_labels(download_mb: Option<u64>) -> Vec<String> {
     let size = download_mb.map_or_else(String::new, |mb| format!("~{mb} MB, "));
     vec![
         format!(
-            "Managed PostgreSQL (recommended)  (BFM downloads PostgreSQL 18, {size}into ~/.memory/postgres and runs it with `serve`)"
+            "Managed PostgreSQL (recommended)  (BFM downloads PostgreSQL 18, {size}into ~/.bfm/postgres and runs it with `serve`)"
         ),
         "Existing PostgreSQL  (paste a postgres:// URL; pgvector used when available)".to_owned(),
         "SQLite file  (one file, no server: <data directory>/memory.sqlite3)".to_owned(),
@@ -114,7 +114,7 @@ pub struct Defaults {
 pub fn defaults() -> Defaults {
     let c = schema_defaults();
     Defaults {
-        data_dir: "~/.memory/data",
+        data_dir: "~/.bfm/data",
         embedding_base_url: "https://api.openai.com/v1",
         embedding_model: "text-embedding-3-small",
         model_fast: c.model_fast,
@@ -199,7 +199,7 @@ pub fn read_quick_setup_env(env: &Env) -> QuickSetupEnv {
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty())
     };
-    let raw = read("MEMORY_LLM_BASE_URL");
+    let raw = read("BFM_LLM_BASE_URL");
     let problem = raw.as_deref().and_then(validate_url);
     QuickSetupEnv {
         has_llm_key: has("llm_api_key"),
@@ -208,9 +208,9 @@ pub fn read_quick_setup_env(env: &Env) -> QuickSetupEnv {
             (Some(r), None) => Some(r.trim_end_matches('/').to_owned()),
             _ => None,
         },
-        llm_base_url_problem: problem.map(|p| format!("MEMORY_LLM_BASE_URL: {p}")),
-        model_fast: read("MEMORY_MODEL_FAST"),
-        model_deep: read("MEMORY_MODEL_DEEP"),
+        llm_base_url_problem: problem.map(|p| format!("BFM_LLM_BASE_URL: {p}")),
+        model_fast: read("BFM_MODEL_FAST"),
+        model_deep: read("BFM_MODEL_DEEP"),
     }
 }
 
@@ -363,12 +363,12 @@ pub fn build_config(a: &InitAnswers) -> JsonValue {
 pub fn collected_secrets(a: &InitAnswers) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     if let Some(k) = present(&a.embedding_api_key) {
-        out.push(("MEMORY_EMBEDDING_API_KEY", k));
+        out.push(("BFM_EMBEDDING_API_KEY", k));
     }
     if let Some(k) = present(&a.llm_api_key)
         && a.llm_provider == "openai"
     {
-        out.push(("MEMORY_LLM_API_KEY", k));
+        out.push(("BFM_LLM_API_KEY", k));
     }
     out
 }
@@ -390,7 +390,7 @@ pub fn should_auto_start(doctor_exit_code: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use memory_service::env_compat::env_of;
+    use memory_core::compat::env_of;
 
     fn answers() -> InitAnswers {
         InitAnswers {
@@ -455,7 +455,7 @@ mod tests {
         assert!(
             collected_secrets(&a)
                 .iter()
-                .all(|(k, _)| *k != "MEMORY_LLM_API_KEY")
+                .all(|(k, _)| *k != "BFM_LLM_API_KEY")
         );
         a.llm_provider = "opencode".to_owned();
         assert_eq!(validate_built_config(&build_config(&a), "/home/x"), None);
@@ -520,8 +520,8 @@ mod tests {
     #[test]
     fn quick_setup_reads_the_environment() {
         let env = env_of([
-            ("MEMORY_LLM_API_KEY", "k"),
-            ("MEMORY_LLM_BASE_URL", "http://127.0.0.1:11434/v1/"),
+            ("BFM_LLM_API_KEY", "k"),
+            ("BFM_LLM_BASE_URL", "http://127.0.0.1:11434/v1/"),
         ]);
         let q = read_quick_setup_env(&env);
         assert!(q.has_llm_key && !q.has_embedding_key);
@@ -531,10 +531,10 @@ mod tests {
             Some(("qwen2.5:7b".to_owned(), "qwen2.5:7b".to_owned()))
         );
         assert_eq!(quick_setup_models("http://other/v1", &q), None);
-        let bad = read_quick_setup_env(&env_of([("MEMORY_LLM_BASE_URL", "nope")]));
+        let bad = read_quick_setup_env(&env_of([("BFM_LLM_BASE_URL", "nope")]));
         assert_eq!(
             bad.llm_base_url_problem.as_deref(),
-            Some("MEMORY_LLM_BASE_URL: that is not a URL")
+            Some("BFM_LLM_BASE_URL: that is not a URL")
         );
         assert_eq!(
             quick_setup_provider(true, &[CliBackend::Claude]),

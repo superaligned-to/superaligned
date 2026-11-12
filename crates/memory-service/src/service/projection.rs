@@ -492,8 +492,8 @@ mod tests {
 
     #[tokio::test]
     async fn postgres_patches_the_snapshot_to_exactly_what_a_full_read_returns() {
-        let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
-            eprintln!("PostgreSQL projection test skipped: MEMORY_TEST_DATABASE_URL is unset");
+        let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+            eprintln!("PostgreSQL projection test skipped: BFM_TEST_DATABASE_URL is unset");
             return;
         };
         let schema = format!("test_projection_{}", uuid::Uuid::new_v4().simple());

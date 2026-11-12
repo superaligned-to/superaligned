@@ -479,8 +479,8 @@ mod tests {
 
     #[tokio::test]
     async fn postgres_bytea_stats_round_trip_and_deltas_match_rebuilds() {
-        let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
-            eprintln!("PostgreSQL stats test skipped: MEMORY_TEST_DATABASE_URL is unset");
+        let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+            eprintln!("PostgreSQL stats test skipped: BFM_TEST_DATABASE_URL is unset");
             return;
         };
         let schema = format!("test_stats_{}", uuid::Uuid::new_v4().simple());

@@ -4,11 +4,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use memory_core::access::{AccessContext, Capabilities};
+use memory_core::compat::{Env, env_value, process_env};
 use memory_core::js_json::JsonValue;
 use memory_service::admin::eff::Eff;
 use memory_service::config::{CacheDriver, Config, StorageDriver};
 use memory_service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
-use memory_service::env_compat::{Env, env_value, process_env};
 use memory_service::llm::select::keyless_public_endpoint;
 use memory_service::sanitize::{NeverStoreRule, parse_never_store};
 use memory_service::service::{Clock, IDLE_FLUSH_INTERVAL, MemoryService, ServiceDeps};
@@ -241,7 +241,7 @@ pub fn admit_unauthenticated(cfg: &Config, container: bool, env: &Env) -> Result
 }
 
 fn acknowledged_in_env(env: &Env) -> bool {
-    let raw = env_value(env, "MEMORY_AUTH_EXPOSURE_ACKNOWLEDGED");
+    let raw = env_value(env, "BFM_AUTH_EXPOSURE_ACKNOWLEDGED");
     matches!(
         raw.as_deref()
             .map(|value| value.trim().to_lowercase())

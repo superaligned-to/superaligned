@@ -3,10 +3,10 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_server::boot::{BootOpts, boot, runtime};
 use memory_service::config::parse_config;
-use memory_service::env_compat::Env;
 use memory_store::port::StateStore as _;
 use memory_store::registry::{AnyStateStore, bind_state_store};
 use memory_store::sqlite::{DEFAULT_FILE, open_sqlite};

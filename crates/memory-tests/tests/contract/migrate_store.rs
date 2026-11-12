@@ -1,4 +1,4 @@
-//! `memory migrate-store`: every unit copied between drivers, verified by
+//! `bfm migrate-store`: every unit copied between drivers, verified by
 //! digest, and resumable after an interruption at any write.
 
 #![recursion_limit = "256"]
@@ -13,8 +13,8 @@ use memory_cli::commands::migrate_store::units::{Opts, copy, preflight};
 use memory_cli::commands::migrate_store::verify::{compare, digest};
 use memory_cli::sys::Sys;
 use memory_cli::tree;
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
-use memory_service::env_compat::Env;
 use memory_store::port::StoreError;
 use memory_store::sqlite::DEFAULT_FILE;
 use memory_tests::conformance::{ok, write_in};
@@ -366,9 +366,7 @@ async fn the_cli_copies_a_tree_and_verify_only_catches_a_planted_change() {
 }
 
 fn database_url() -> Option<String> {
-    std::env::var("MEMORY_TEST_DATABASE_URL")
-        .ok()
-        .filter(|u| !u.is_empty())
+    memory_core::compat::env_var("BFM_TEST_DATABASE_URL")
 }
 
 fn schema() -> String {
@@ -382,7 +380,7 @@ fn schema() -> String {
 #[tokio::test]
 async fn a_tree_through_postgres_and_sqlite_back_to_a_tree() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL migrate-store lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL migrate-store lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let root = temp_dir("memory-migrate-pg-");

@@ -20,8 +20,8 @@ async fn open_at(url: &str, schema: &str) -> PostgresStore {
 
 #[tokio::test]
 async fn a_log_body_written_whole_is_split_into_rows_in_order_and_survives_a_rollback() {
-    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
-        eprintln!("PostgreSQL chunk test skipped: MEMORY_TEST_DATABASE_URL is unset");
+    let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL chunk test skipped: BFM_TEST_DATABASE_URL is unset");
         return;
     };
     let schema = format!("test_chunk_{}", uuid::Uuid::new_v4().simple());
@@ -138,7 +138,7 @@ fn rss_mb() -> u64 {
 #[tokio::test]
 #[ignore = "writes and splits a 350 MB body; run with --ignored --nocapture"]
 async fn a_large_log_is_split_and_read_back_by_window() {
-    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
+    let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
         return;
     };
     let schema = format!("test_chunk_big_{}", uuid::Uuid::new_v4().simple());

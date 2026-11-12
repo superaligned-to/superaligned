@@ -10,10 +10,10 @@ mod ops;
 use std::sync::Arc;
 
 use crate::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, McpCall, Out};
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_service::config::Config;
 use memory_service::embeddings::Embeddings;
-use memory_service::env_compat::Env;
 use memory_service::fault::Fault;
 use memory_service::llm::LlmClient;
 use memory_service::service::{Clock, MemoryService};

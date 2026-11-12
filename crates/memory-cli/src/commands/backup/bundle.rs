@@ -200,7 +200,7 @@ pub async fn create(
     if let Some(r) = run
         && let Err(e) = r.stop_if_started().await
     {
-        eprintln!("memory: could not stop the embedded PostgreSQL: {e}");
+        eprintln!("bfm: could not stop the embedded PostgreSQL: {e}");
     }
     res
 }

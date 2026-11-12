@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use memory_service::env_compat::Env;
+use memory_core::compat::Env;
 
 use super::*;
 use crate::harness::aclp_cli::{Hook, Row, Scope};
@@ -278,9 +278,7 @@ fn a_config_without_the_aclp_hook_names_the_fix() {
     let r = run(&p);
 
     assert!(
-        r.err
-            .iter()
-            .any(|l| l.contains("memory install claude-code")),
+        r.err.iter().any(|l| l.contains("bfm install claude-code")),
         "{:?}",
         r.err
     );

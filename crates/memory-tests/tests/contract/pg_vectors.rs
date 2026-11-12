@@ -1,7 +1,7 @@
 //! The PostgreSQL vector lane: the shared vector scenario against
 //! `PgVectors`, plus what is PostgreSQL's own (the mode choice, the ladder
 //! staying at v3, revision bumps). Env-gated like `contract_pg_round_trip`;
-//! `MEMORY_TEST_PG_VECTOR_MODE=native|portable` makes CI assert which image
+//! `BFM_TEST_PG_VECTOR_MODE=native|portable` makes CI assert which image
 //! it ran against.
 
 use std::sync::Arc;
@@ -17,9 +17,7 @@ use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
 
 fn database_url() -> Option<String> {
-    std::env::var("MEMORY_TEST_DATABASE_URL")
-        .ok()
-        .filter(|url| !url.is_empty())
+    memory_core::compat::env_var("BFM_TEST_DATABASE_URL")
 }
 
 fn schema() -> String {
@@ -56,17 +54,17 @@ async fn open(url: &str, schema: &str) -> PostgresStore {
 }
 
 fn expected_mode() -> Option<VectorMode> {
-    match std::env::var("MEMORY_TEST_PG_VECTOR_MODE").ok()?.as_str() {
+    match memory_core::compat::env_var("BFM_TEST_PG_VECTOR_MODE")?.as_str() {
         "native" => Some(VectorMode::Native),
         "portable" => Some(VectorMode::Portable),
-        other => panic!("MEMORY_TEST_PG_VECTOR_MODE={other}"),
+        other => panic!("BFM_TEST_PG_VECTOR_MODE={other}"),
     }
 }
 
 #[tokio::test]
 async fn vectors_conform_in_the_mode_the_database_allows() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL vector lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL vector lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let s = schema();
@@ -92,7 +90,7 @@ async fn vectors_conform_in_the_mode_the_database_allows() {
 #[tokio::test]
 async fn the_ladder_stays_at_the_core_version_and_the_mode_is_chosen_once() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL vector lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL vector lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let s = schema();
@@ -120,7 +118,7 @@ async fn the_ladder_stays_at_the_core_version_and_the_mode_is_chosen_once() {
 #[tokio::test]
 async fn a_portable_table_stays_portable_when_pgvector_appears() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL vector lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL vector lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let s = schema();
@@ -167,7 +165,7 @@ fn vector(ns: &str, hash: &str) -> VectorRow {
 #[tokio::test]
 async fn the_vector_revision_row_is_locked_only_for_the_commit() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL vector lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL vector lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let s = schema();

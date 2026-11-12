@@ -118,7 +118,7 @@ fn listening(cfg: &Config) -> String {
 
 async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> CommandResult {
     if daemon_running(&cfg.data_dir, c.ops) {
-        let msg = "a `memory start` daemon is running on the same port. Run `memory stop` first.";
+        let msg = "a `bfm start` daemon is running on the same port. Run `bfm stop` first.";
 
         return res(1, Vec::new(), vec![msg.to_owned()]);
     }
@@ -202,7 +202,7 @@ fn uninstall<O: Ops>(c: &Linux<'_, O>) -> CommandResult {
 
 async fn restart<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
     if !Path::new(&unit_path(&c.home)).exists() {
-        let msg = format!("{UNIT} is not installed. Run `memory service install` first.");
+        let msg = format!("{UNIT} is not installed. Run `bfm service install` first.");
 
         return res(1, Vec::new(), vec![msg]);
     }

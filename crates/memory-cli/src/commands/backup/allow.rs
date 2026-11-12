@@ -191,6 +191,7 @@ mod tests {
         }
         for k in [
             "memory.toml",
+            "bfm.toml",
             "codex/auth.json",
             "claude/.credentials.json",
             "logs/server.log",

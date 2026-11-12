@@ -170,7 +170,7 @@ fn installed_files() -> BTreeMap<String, String> {
     let mut m = BTreeMap::new();
     install_into(&mut m, "claude-code");
     m.insert(
-        format!("{HOME}/.memory/harness.toml"),
+        format!("{HOME}/.bfm/harness.toml"),
         "version = 2\nurl = \"http://127.0.0.1:8081\"\nnamespace = \"default\"\n".to_owned(),
     );
     m
@@ -315,7 +315,7 @@ async fn native_doctor_ignores_the_ambient_namespace() {
         list_for(&["cursor"], &ALL_EVENTS),
     );
     deps.env = Env::from([(
-        "MEMORY_NAMESPACE".to_owned(),
+        "BFM_NAMESPACE".to_owned(),
         "ambient-wrong-namespace".to_owned(),
     )]);
     let result = run_harness_doctor_with(&deps).await;
@@ -328,7 +328,7 @@ async fn an_openclaw_only_install_reaches_the_bridge_checks() {
         let mut files = BTreeMap::new();
         install_into(&mut files, harness);
         files.insert(
-            format!("{HOME}/.memory/harness.toml"),
+            format!("{HOME}/.bfm/harness.toml"),
             "version = 2\nurl = \"http://127.0.0.1:8081\"\nnamespace = \"default\"\n".to_owned(),
         );
         let r = run_harness_doctor_with(&probe(files.clone(), ok_answer())).await;
@@ -348,7 +348,7 @@ async fn an_openclaw_only_install_reaches_the_bridge_checks() {
         assert!(
             r.err
                 .iter()
-                .any(|e| e.ends_with(&format!("Run: memory install {harness}"))),
+                .any(|e| e.ends_with(&format!("Run: bfm install {harness}"))),
             "{:?}",
             r.err
         );
@@ -691,7 +691,7 @@ async fn the_cli_check_only_runs_for_the_cli_backends() {
 async fn a_configured_aclp_endpoint_must_admit_a_notification() {
     let mut files = installed_files();
     files.insert(
-        format!("{HOME}/.memory/harness.toml"),
+        format!("{HOME}/.bfm/harness.toml"),
         "version = 2\nurl = \"http://127.0.0.1:8081\"\nnamespace = \"default\"\naclp_url = \"http://127.0.0.1:8082/aclp\"\n".to_owned(),
     );
     let answer = |aclp: u16| -> Answer {
@@ -757,7 +757,7 @@ async fn no_aclp_hook_anywhere_names_the_fix() {
     assert_eq!(r.exit_code, 1);
     assert!(
         r.err[0].starts_with("harness hooks: no ACLP hook is installed for any harness")
-            && r.err[0].ends_with("Run: memory install claude-code"),
+            && r.err[0].ends_with("Run: bfm install claude-code"),
         "{:?}",
         r.err
     );
@@ -795,7 +795,7 @@ async fn a_missing_memory_registration_is_a_failure() {
         r.err
             .iter()
             .any(|l| l.contains("aclp server: memory is not registered")
-                && l.contains("Run: memory install claude-code")),
+                && l.contains("Run: bfm install claude-code")),
         "{:?}",
         r.err
     );
@@ -876,9 +876,9 @@ async fn missing_aclp_tooling_is_a_warning() {
 #[tokio::test]
 async fn a_legacy_harness_json_is_still_read_until_install_converts_it() {
     let mut files = installed_files();
-    files.remove(&format!("{HOME}/.memory/harness.toml"));
+    files.remove(&format!("{HOME}/.bfm/harness.toml"));
     files.insert(
-        format!("{HOME}/.memory/harness.json"),
+        format!("{HOME}/.bfm/harness.json"),
         r#"{"version":2,"url":"http://127.0.0.1:8081","namespace":"default"}"#.to_owned(),
     );
     let r = run_harness_doctor_with(&probe(files, ok_answer())).await;

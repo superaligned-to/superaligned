@@ -1,7 +1,7 @@
 use super::*;
 use crate::args::strs;
 use crate::commands::test_http::serve;
-use memory_service::env_compat::env_of;
+use memory_core::compat::env_of;
 
 fn fixture(url: &str, prompts: &[&str]) -> (String, String) {
     let h = std::env::temp_dir().join(format!("nm-replay-{}", uuid::Uuid::new_v4()));

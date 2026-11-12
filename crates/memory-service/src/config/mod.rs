@@ -1,10 +1,10 @@
 //! The configuration surface: schema, env chains, discovery and the loader.
 //!
-//! The config file is TOML (`memory.toml`). `schema` is the one field table,
+//! The config file is TOML (`bfm.toml` (or the earlier `memory.toml`)). `schema` is the one field table,
 //! `validate` is the validator the file and the settings patch path share, and
 //! `parse` is the reader, the loader and the discovery chains.
 
-use crate::env_compat::{Env, env_value};
+use memory_core::compat::{Env, env_value};
 
 pub struct SecretEnv {
     pub key: &'static str,
@@ -14,15 +14,15 @@ pub struct SecretEnv {
 pub const SECRET_ENV: [SecretEnv; 3] = [
     SecretEnv {
         key: "embedding_api_key",
-        name: "MEMORY_EMBEDDING_API_KEY",
+        name: "BFM_EMBEDDING_API_KEY",
     },
     SecretEnv {
         key: "llm_api_key",
-        name: "MEMORY_LLM_API_KEY",
+        name: "BFM_LLM_API_KEY",
     },
     SecretEnv {
         key: "database_url",
-        name: "MEMORY_DATABASE_URL",
+        name: "BFM_DATABASE_URL",
     },
 ];
 

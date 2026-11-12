@@ -21,7 +21,7 @@ use side::Side;
 use units::{Opts, copy, preflight};
 use verify::{compare, digest};
 
-pub const USAGE: &str = "usage: memory migrate-store (--to <sqlite|postgres|postgres-embedded> | --from-tree <dir> [--to <driver>]) [--database-url <url>] [--data-dir <dir>] [--resume] [--verify-only] [--dry-run] [--no-switch]";
+pub const USAGE: &str = "usage: bfm migrate-store (--to <sqlite|postgres|postgres-embedded> | --from-tree <dir> [--to <driver>]) [--database-url <url>] [--data-dir <dir>] [--resume] [--verify-only] [--dry-run] [--no-switch]";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -220,7 +220,7 @@ async fn stop(r: Option<Running>) {
     if let Some(r) = r
         && let Err(e) = r.stop_if_started().await
     {
-        eprintln!("memory: could not stop the embedded PostgreSQL: {e}");
+        eprintln!("bfm: could not stop the embedded PostgreSQL: {e}");
     }
 }
 

@@ -12,7 +12,8 @@ use crate::backend::{Backend, NO_STORE, Storage};
 use crate::result::CommandResult;
 use crate::server_guard::{locked, serve_lock_path};
 
-const USAGE: &str = "usage: memory embeddings rebuild [--namespace <ns>]... [--batch <n>] [--dry-run] [--prune-old]";
+const USAGE: &str =
+    "usage: bfm embeddings rebuild [--namespace <ns>]... [--batch <n>] [--dry-run] [--prune-old]";
 const FLAGS: [&str; 3] = ["--namespace", "--batch", "--config"];
 const BARE: [&str; 2] = ["--dry-run", "--prune-old"];
 const DEFAULT_BATCH: usize = 64;
@@ -91,7 +92,7 @@ async fn run_with<S: StorageLike>(
     };
     if prune_old && !dry_run && locked(&serve_lock_path(home)) {
         return CommandResult::fail(vec![
-            "a BFM server is running on this install, and --prune-old removes the vectors a running server searches. Stop it first (`memory stop`).".to_owned(),
+            "a BFM server is running on this install, and --prune-old removes the vectors a running server searches. Stop it first (`bfm stop`).".to_owned(),
         ]);
     }
     let opts = RebuildOpts {

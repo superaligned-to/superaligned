@@ -259,7 +259,7 @@ mod tests {
         });
         let cfg = memory_service::config::parse_config(
             &JsonValue::Object(vec![]),
-            &memory_service::env_compat::Env::new(),
+            &memory_core::compat::Env::new(),
             "/home/test",
         )?;
         let server = Arc::new(Server::new(

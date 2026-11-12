@@ -3,25 +3,24 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_server::boot::{BootOpts, boot, runtime};
 use memory_service::config::parse_config;
-use memory_service::env_compat::Env;
 use memory_tests::temp_dir;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
 fn items_total() -> usize {
-    std::env::var("MEMORY_BENCH_ITEMS")
-        .ok()
+    memory_core::compat::env_var("BFM_BENCH_ITEMS")
         .and_then(|v| v.parse().ok())
         .unwrap_or(100_000)
 }
 const BATCH: usize = 500;
 
 fn item(prefix: &str, n: usize) -> Value {
-    if std::env::var("MEMORY_BENCH_KIND").is_ok_and(|k| k == "event") {
+    if memory_core::compat::env_var("BFM_BENCH_KIND").is_some_and(|k| k == "event") {
         return json!({
             "source": "bench",
             "kind": "event",
@@ -255,10 +254,7 @@ fn ingest_throughput() {
             "ingest_max_body_bytes": 16_777_216,
             "ingest_stream_max_items": 100_000_000,
         });
-        let backend = match std::env::var("MEMORY_TEST_DATABASE_URL")
-            .ok()
-            .filter(|u| !u.is_empty())
-        {
+        let backend = match memory_core::compat::env_var("BFM_TEST_DATABASE_URL") {
             Some(url) => {
                 cfg["storage_driver"] = json!("postgres");
                 cfg["database_url"] = json!(database(&url).await);

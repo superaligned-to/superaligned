@@ -4,8 +4,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
-use memory_service::env_compat::Env;
 
 use crate::harness::aclp_cli::{Aclp, SERVER};
 use crate::harness::plan::path_join;
@@ -442,7 +442,7 @@ fn command_hook(p: &Probe, n: &CommandHook, registry: &str, rep: &mut Report) {
     };
     let Some(start) = hook_command(&raw, id, n.start) else {
         rep.err.push(format!(
-            "hook probe ({id}): {path} has no aclp hook for {}. Run: memory install {id}",
+            "hook probe ({id}): {path} has no aclp hook for {}. Run: bfm install {id}",
             n.start
         ));
         return;
@@ -516,7 +516,7 @@ fn plugin(p: &Probe, pl: &Plugin, rep: &mut Report) {
     let path = (pl.path)(&p.home, &p.env);
     let Some(raw) = (p.read)(&path) else {
         rep.err.push(format!(
-            "hook probe ({id}): {path} is missing. Run: memory install {id}"
+            "hook probe ({id}): {path} is missing. Run: bfm install {id}"
         ));
         return;
     };
@@ -579,7 +579,7 @@ pub fn run(p: &Probe) -> Report {
         .is_some_and(|rows| rows.iter().any(|r| r.name == SERVER));
     if !registered {
         rep.err.push(format!(
-            "hook probe: {SERVER} is not registered with aclp, so no hook reaches it. Run: memory install <harness>"
+            "hook probe: {SERVER} is not registered with aclp, so no hook reaches it. Run: bfm install <harness>"
         ));
         return rep;
     }

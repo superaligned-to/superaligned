@@ -216,10 +216,9 @@ pub fn secret_target(opts: &InstallOpts) -> InstallTarget {
         entries.push(("aclp_url", s(aclp)));
     }
     InstallTarget {
-        path: opts
-            .settings_file
-            .clone()
-            .unwrap_or_else(|| path_join(&[&opts.home, ".memory", "harness.toml"])),
+        path: opts.settings_file.clone().unwrap_or_else(|| {
+            path_join(&[&memory_core::compat::state_dir(&opts.home), "harness.toml"])
+        }),
         contents: memory_core::toml_json::to_string(&obj(entries)),
         mode: 0o600,
         merge: Merge::Replace,
@@ -251,12 +250,12 @@ fn notes(items: &[&str]) -> Vec<String> {
 }
 
 pub fn plan_for(opts: &InstallOpts) -> Result<InstallPlan, InstallError> {
-    plan_for_env(opts, &memory_service::env_compat::Env::default())
+    plan_for_env(opts, &memory_core::compat::Env::default())
 }
 
 pub fn plan_for_env(
     opts: &InstallOpts,
-    env: &memory_service::env_compat::Env,
+    env: &memory_core::compat::Env,
 ) -> Result<InstallPlan, InstallError> {
     validate(opts)?;
     if super::aclp::IDS.contains(&opts.harness.as_str()) {
@@ -283,7 +282,7 @@ pub fn plan_for_env(
                 0o600,
                 Merge::JsonMergeMcp,
             ));
-            notes.push("Quit Claude Code before installing; it rewrites ~/.claude.json while running. Restart it, then confirm with: memory doctor and /mcp".into());
+            notes.push("Quit Claude Code before installing; it rewrites ~/.claude.json while running. Restart it, then confirm with: bfm doctor and /mcp".into());
         }
         let plan = InstallPlan {
             harness: opts.harness.clone(),

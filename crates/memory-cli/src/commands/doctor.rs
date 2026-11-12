@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_service::agent::backend::chat::probe as probe_chat_tools;
 use memory_service::agent::backend::codex::probe as probe_codex_tools;
@@ -12,7 +13,6 @@ use memory_service::doctor::{
 use memory_service::embeddings::{
     EmbedOpts, EmbeddingConfig, Embeddings, create_embeddings, describe_embeddings,
 };
-use memory_service::env_compat::Env;
 use memory_service::llm::cli::{ContainedRunner, Readiness, contained_env};
 use memory_service::llm::codex::{
     LoginStatus, ProbeLoginOptions, ProcessSpawner, Spawner, probe_login,
@@ -159,7 +159,7 @@ async fn check_bridge<F: ProbeFetch>(
 ) -> bool {
     let isolated_env = selected.then(|| {
         let mut env = deps.env.clone();
-        for key in ["MEMORY_URL", "MEMORY_NAMESPACE"] {
+        for key in ["BFM_URL", "BFM_NAMESPACE"] {
             env.remove(key);
         }
         env
@@ -275,7 +275,7 @@ async fn check_aclp<F: ProbeFetch>(
         }
         ProbeOutcome::Answered(res) => {
             err.push(format!(
-                "aclp endpoint: {aclp} answered {} instead of 202, so hooks get no memory; is `memory serve` current?",
+                "aclp endpoint: {aclp} answered {} instead of 202, so hooks get no memory; is `bfm serve` current?",
                 res.status
             ));
             true
@@ -754,7 +754,7 @@ async fn chatgpt_check(cfg: &Config, out: &mut Vec<String>, err: &mut Vec<String
     };
     out.push(format!("chatgpt auth: {}", status(creds.as_ref())));
     if creds.is_none() {
-        err.push("not signed in with ChatGPT - run `memory login chatgpt`".to_owned());
+        err.push("not signed in with ChatGPT - run `bfm login chatgpt`".to_owned());
         return true;
     }
     let http = match memory_service::llm::openai::http_client() {

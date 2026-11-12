@@ -22,7 +22,7 @@ const FLAGS: [&str; 9] = [
 
 const DEFAULT_LIMIT: usize = 1000;
 
-pub const INGEST_LOG_USAGE: &str = "usage: memory ingest-log [--namespace <ns>] [--stage <stage>] [--reason <reason>] [--session <key>] [--token <id>] [--limit <n>] [--since <iso>] [--until <iso>]";
+pub const INGEST_LOG_USAGE: &str = "usage: bfm ingest-log [--namespace <ns>] [--stage <stage>] [--reason <reason>] [--session <key>] [--token <id>] [--limit <n>] [--since <iso>] [--until <iso>]";
 
 fn bad(msg: String) -> CommandResult {
     CommandResult::fail(vec![msg, INGEST_LOG_USAGE.to_owned()])

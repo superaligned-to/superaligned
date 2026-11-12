@@ -18,7 +18,7 @@ const FLAGS: [&str; 5] = [
 const DEFAULT_LIMIT: usize = 100;
 const DAY_MS: i64 = 86_400_000;
 
-pub const INGEST_QUEUE_USAGE: &str = "usage: memory ingest-queue [list|stats|retry|purge] [--namespace <ns>] [--status queued|claimed|done|failed] [--limit <n>] [--older-than <days>]";
+pub const INGEST_QUEUE_USAGE: &str = "usage: bfm ingest-queue [list|stats|retry|purge] [--namespace <ns>] [--status queued|claimed|done|failed] [--limit <n>] [--older-than <days>]";
 
 fn bad(msg: String) -> CommandResult {
     CommandResult::fail(vec![msg, INGEST_QUEUE_USAGE.to_owned()])

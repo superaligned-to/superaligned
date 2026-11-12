@@ -35,17 +35,17 @@ impl Busy {
     pub fn message(&self) -> String {
         match self {
             Self::Locked(p) => format!(
-                "a BFM server holds {}. Stop it first (`memory stop`, or Ctrl-C the foreground `memory serve`).",
+                "a BFM server holds {}. Stop it first (`bfm stop`, or Ctrl-C the foreground `bfm serve`).",
                 p.display()
             ),
-            Self::Daemon(dir) => format!(
-                "a `memory start` daemon is running against {dir}. Run `memory stop` first."
-            ),
+            Self::Daemon(dir) => {
+                format!("a `bfm start` daemon is running against {dir}. Run `bfm stop` first.")
+            }
             Self::Listening(addr, port) => format!(
-                "something is answering on {addr}:{port}, the configured server address. Stop that server first (`memory stop`, or `launchctl bootout gui/$(id -u)/{LABEL}`)."
+                "something is answering on {addr}:{port}, the configured server address. Stop that server first (`bfm stop`, or `launchctl bootout gui/$(id -u)/{LABEL}`)."
             ),
             Self::Launchd(l) => format!(
-                "the launchd agent {LABEL} is loaded (state {}). Run `launchctl bootout gui/$(id -u)/{LABEL}` first; `memory service install` loads it again afterwards.",
+                "the launchd agent {LABEL} is loaded (state {}). Run `launchctl bootout gui/$(id -u)/{LABEL}` first; `bfm service install` loads it again afterwards.",
                 l.state.as_deref().unwrap_or("unknown")
             ),
         }
@@ -53,7 +53,7 @@ impl Busy {
 }
 
 pub fn serve_lock_path(home: &str) -> PathBuf {
-    Path::new(home).join(".memory").join(SERVE_LOCK)
+    Path::new(&memory_core::compat::state_dir(home)).join(SERVE_LOCK)
 }
 
 pub fn hold_serve_lock(path: &Path) -> std::io::Result<Option<File>> {

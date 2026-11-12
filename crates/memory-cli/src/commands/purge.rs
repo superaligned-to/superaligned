@@ -14,7 +14,7 @@ use crate::result::CommandResult;
 
 const FLAGS: [&str; 3] = ["--namespace", "--older-than", "--config"];
 const MIN_WINDOW_DAYS: f64 = 30.0;
-const USAGE: &str = "usage: memory purge [--namespace <ns>] [--older-than <days>] [--apply]";
+const USAGE: &str = "usage: bfm purge [--namespace <ns>] [--older-than <days>] [--apply]";
 
 async fn run_with<S: StorageLike>(cfg: &Config, argv: &[String], storage: &S) -> CommandResult {
     let parsed = match parse_long(argv, &FLAGS, &["--apply"]) {

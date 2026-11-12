@@ -57,8 +57,8 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use memory_core::compat::Env;
     use memory_service::config::parse_config;
-    use memory_service::env_compat::Env;
 
     use super::*;
 

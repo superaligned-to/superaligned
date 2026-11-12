@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_server::backend::agent_conv::list_response;
 use memory_server::transport::guard_policy_for;
 use memory_server::{Backend, Call, Fail, Fut, Gate, LocalGate, McpCall, Out, Server, ServerCfg};
 use memory_service::config::parse_config;
-use memory_service::env_compat::Env;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};

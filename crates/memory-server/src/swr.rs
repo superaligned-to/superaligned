@@ -56,7 +56,10 @@ impl Swr {
             && at.elapsed() < ttl
         {
             let age = at.elapsed().as_secs().to_string();
-            return reply.clone().with_header("x-memory-cache", &age);
+            return reply
+                .clone()
+                .with_header(&memory_core::compat::header_name("cache"), &age)
+                .with_header(&memory_core::compat::old_header_name("cache"), &age);
         }
         let reply = fill().await;
         if reply.status == 200 {
@@ -117,7 +120,7 @@ mod tests {
         let again = swr
             .get_or("e", Duration::from_secs(5), || async { ok("b") })
             .await;
-        assert!(again.headers.iter().all(|(k, _)| k != "x-memory-cache"));
+        assert!(again.headers.iter().all(|(k, _)| !k.ends_with("-cache")));
     }
 
     #[tokio::test]
@@ -129,6 +132,6 @@ mod tests {
         let r = swr
             .get_or("k", Duration::from_secs(5), || async { ok("b") })
             .await;
-        assert!(r.headers.iter().all(|(k, _)| k != "x-memory-cache"));
+        assert!(r.headers.iter().all(|(k, _)| !k.ends_with("-cache")));
     }
 }

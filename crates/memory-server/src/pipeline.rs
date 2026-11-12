@@ -366,7 +366,10 @@ impl<G: Gate> Server<G> {
             self.swr.clear();
             return reply;
         }
-        let Some(ttl) = ttl_of(key, head.header("x-memory-stale-ok")) else {
+        let Some(ttl) = ttl_of(
+            key,
+            memory_core::compat::header_value(&head.headers, "stale-ok"),
+        ) else {
             return run().await;
         };
         let id = format!(

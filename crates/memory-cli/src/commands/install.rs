@@ -13,10 +13,7 @@ use crate::sys::Sys;
 
 pub fn install_usage() -> Vec<String> {
     vec![
-        format!(
-            "usage: memory install <{}> [options]",
-            HARNESS_IDS.join("|")
-        ),
+        format!("usage: bfm install <{}> [options]", HARNESS_IDS.join("|")),
         String::new(),
         "  --url <url>           local service base URL".to_owned(),
         "  --namespace <name>    namespace the harness reads and writes".to_owned(),
@@ -89,7 +86,7 @@ fn install_inner(
         && (requested_settings.is_some()
             || sys
                 .env
-                .get("MEMORY_HARNESS_CONFIG")
+                .get("BFM_HARNESS_CONFIG")
                 .is_some_and(|path| !path.is_empty()));
     let settings_file = requested_settings.or_else(|| {
         supported.then(|| crate::harness::settings::settings_path(&sys.env, &sys.home))
@@ -101,9 +98,9 @@ fn install_inner(
     }
     let settings_env = if supported {
         let mut env = sys.env.clone();
-        env.remove("MEMORY_NAMESPACE");
+        env.remove("BFM_NAMESPACE");
         env.insert(
-            "MEMORY_HARNESS_CONFIG".into(),
+            "BFM_HARNESS_CONFIG".into(),
             settings_file.clone().unwrap_or_default(),
         );
         env
@@ -230,7 +227,7 @@ fn install_inner(
 #[cfg(test)]
 mod tests {
 
-    use memory_service::env_compat::Env;
+    use memory_core::compat::Env;
 
     use super::*;
 
@@ -246,7 +243,7 @@ mod tests {
         Sys {
             home: h.clone(),
             cwd: h.clone(),
-            env: memory_service::env_compat::env_of([("PATH", format!("{h}/bin").as_str())]),
+            env: memory_core::compat::env_of([("PATH", format!("{h}/bin").as_str())]),
         }
     }
 
@@ -286,8 +283,8 @@ mod tests {
                 ADD.to_owned()
             ]
         );
-        let settings = std::fs::read_to_string(format!("{}/.memory/harness.toml", sys.home))
-            .unwrap_or_default();
+        let settings =
+            std::fs::read_to_string(format!("{}/.bfm/harness.toml", sys.home)).unwrap_or_default();
         assert!(
             settings.contains("aclp_url = \"http://127.0.0.1:8788/aclp\""),
             "{settings}"
@@ -399,7 +396,7 @@ mod tests {
         );
         assert_eq!(r.exit_code, 1);
         assert!(r.err.join("\n").contains("Node.js 22+"), "{:?}", r.err);
-        assert!(!std::path::Path::new(&format!("{}/.memory/harness.json", sys.home)).exists());
+        assert!(!std::path::Path::new(&format!("{}/.bfm/harness.json", sys.home)).exists());
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 
@@ -434,7 +431,7 @@ mod tests {
             "{:?}",
             seen.borrow()
         );
-        assert!(!std::path::Path::new(&format!("{}/.memory/harness.json", sys.home)).exists());
+        assert!(!std::path::Path::new(&format!("{}/.bfm/harness.json", sys.home)).exists());
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 }

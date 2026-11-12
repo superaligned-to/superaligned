@@ -26,7 +26,6 @@ pub mod doctor;
 pub mod embeddings;
 pub mod embeddings_rebuild;
 pub mod entity_alias;
-pub mod env_compat;
 pub mod extraction;
 pub mod fault;
 pub mod import;

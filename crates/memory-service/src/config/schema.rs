@@ -159,7 +159,7 @@ pub(crate) const FIELDS: [Field; 74] = [
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
         scope: Scope::Config,
-        default: Default::Str("~/.memory/data"),
+        default: Default::Str("~/.bfm/data"),
         validator: Validator::Str {
             min1: true,
             transform: Transform::ExpandTilde,

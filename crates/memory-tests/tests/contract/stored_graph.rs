@@ -1,5 +1,5 @@
 //! The stored graph matches its oracle on every driver: SQLite, and PostgreSQL
-//! when `MEMORY_TEST_DATABASE_URL` is set.
+//! when `BFM_TEST_DATABASE_URL` is set.
 
 use memory_store::postgres::{PostgresOptions, open_postgres_storage};
 use memory_store::sqlite::{DEFAULT_FILE, open_sqlite};
@@ -20,8 +20,8 @@ async fn sqlite_keeps_its_graph_rows_in_step_with_the_records() {
 
 #[tokio::test]
 async fn postgres_keeps_its_graph_rows_in_step_with_the_records() {
-    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
-        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
+    let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     for seed in SEEDS {

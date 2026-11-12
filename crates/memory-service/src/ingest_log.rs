@@ -504,7 +504,7 @@ pub async fn read_log_since(
     Ok(entries.into_iter().rev().collect())
 }
 
-/// The log-selection filter, the semantics of `memory ingest-log`.
+/// The log-selection filter, the semantics of `bfm ingest-log`.
 #[derive(Clone, Debug, Default)]
 pub struct LogMatch {
     pub stage: Option<String>,

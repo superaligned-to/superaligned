@@ -391,7 +391,7 @@ async fn service_with(
     .unwrap_or_else(|e| panic!("{e}"));
     let cfg = memory_service::config::parse_config(
         &raw,
-        &memory_service::env_compat::Env::new(),
+        &memory_core::compat::Env::new(),
         "/nonexistent-home",
     )
     .unwrap_or_else(|e| panic!("{e:?}"));
@@ -786,7 +786,7 @@ async fn service_with_depth(
     .unwrap_or_else(|e| panic!("{e}"));
     let cfg = memory_service::config::parse_config(
         &raw,
-        &memory_service::env_compat::Env::new(),
+        &memory_core::compat::Env::new(),
         "/nonexistent-home",
     )
     .unwrap_or_else(|e| panic!("{e:?}"));

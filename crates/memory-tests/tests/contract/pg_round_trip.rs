@@ -10,7 +10,7 @@
 //! The lane is env-gated exactly as the Node suites are:
 //!
 //! ```text
-//! MEMORY_TEST_DATABASE_URL   postgres://user:password@host:port/db
+//! BFM_TEST_DATABASE_URL   postgres://user:password@host:port/db
 //! ```
 //!
 //! CI sets it (`ci.yml`, PostgreSQL 18); without it each test prints exactly
@@ -39,9 +39,7 @@ use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
 
 fn database_url() -> Option<String> {
-    std::env::var("MEMORY_TEST_DATABASE_URL")
-        .ok()
-        .filter(|url| !url.is_empty())
+    memory_core::compat::env_var("BFM_TEST_DATABASE_URL")
 }
 
 /// A unique schema suffix: time plus a process-local counter, lowercase hex,
@@ -144,7 +142,7 @@ async fn access_count(store: &PostgresStore, id: &str) -> f64 {
 #[tokio::test]
 async fn durability_isolation_concurrency_and_cache_coherence() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let schema = format!("test_{}", unique_suffix());
@@ -476,7 +474,7 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
 #[tokio::test]
 async fn migrations_serialize_reject_future_versions_and_isolate_installations() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let schema = format!("test_{}", unique_suffix());
@@ -672,7 +670,7 @@ async fn stored_and_derived(store: &PostgresStore) -> (Vec<GraphFacts>, Vec<Grap
 #[tokio::test]
 async fn opening_a_version_three_store_backfills_its_graph_and_resumes() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let schema = format!("test_{}", unique_suffix());
@@ -741,7 +739,7 @@ async fn opening_a_version_three_store_backfills_its_graph_and_resumes() {
 #[tokio::test]
 async fn a_pending_transaction_does_not_hold_the_global_revision_lock() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let schema = format!("test_{}", unique_suffix());
@@ -804,7 +802,7 @@ async fn a_pending_transaction_does_not_hold_the_global_revision_lock() {
 #[tokio::test]
 async fn a_bound_postgres_state_store_serves_registry_access() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let schema = format!("test_{}", unique_suffix());
@@ -853,7 +851,7 @@ async fn a_bound_postgres_state_store_serves_registry_access() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn read_tail_and_the_shared_state_contract_hold_on_postgres() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let admin = admin_client(&url).await;
@@ -888,7 +886,7 @@ async fn read_tail_and_the_shared_state_contract_hold_on_postgres() {
 #[tokio::test]
 async fn sslmode_modes_are_the_node_ones() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let separator = if url.contains('?') { '&' } else { '?' };
@@ -984,7 +982,7 @@ async fn sslmode_modes_are_the_node_ones() {
 #[tokio::test]
 async fn detached_state_writes_commit_before_the_outer_transaction_ends() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let schema = format!("test_{}", unique_suffix());

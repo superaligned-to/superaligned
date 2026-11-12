@@ -6,7 +6,7 @@ use std::path::Path;
 use memory_cli::dispatch::main_fn;
 use memory_cli::result::CommandResult;
 use memory_cli::sys::Sys;
-use memory_service::env_compat::Env;
+use memory_core::compat::Env;
 use memory_tests::{TempDir, temp_dir};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
@@ -17,7 +17,7 @@ fn args(items: &[&str]) -> Vec<String> {
 
 fn sys_in(home: &Path, cwd: &Path) -> Sys {
     let mut env = Env::new();
-    env.insert("MEMORY_NO_PROMPT".to_owned(), "1".to_owned());
+    env.insert("BFM_NO_PROMPT".to_owned(), "1".to_owned());
     Sys {
         home: home.to_string_lossy().into_owned(),
         cwd: cwd.to_string_lossy().into_owned(),
@@ -211,9 +211,9 @@ async fn the_store_commands_refuse_bad_arguments_with_their_usage() {
     let ws = workspace();
     let cfg = ws.cfg();
     for (cmd, bad, usage) in [
-        ("ingest-log", "--limit", "usage: memory ingest-log"),
-        ("export", "--bogus", "usage: memory export"),
-        ("purge", "--bogus", "usage: memory purge"),
+        ("ingest-log", "--limit", "usage: bfm ingest-log"),
+        ("export", "--bogus", "usage: bfm export"),
+        ("purge", "--bogus", "usage: bfm purge"),
     ] {
         let r = ws.run(&[cmd, bad, "--config", &cfg]).await;
         assert_eq!(r.exit_code, 1, "{cmd}");
@@ -302,7 +302,7 @@ async fn an_unpinned_fresh_install_needs_postgres() {
     let fresh = ws.run(&["export", "--config", &cfg]).await;
     assert_eq!(fresh.exit_code, 1);
     assert!(
-        joined(&fresh.err).contains("memory postgres install"),
+        joined(&fresh.err).contains("bfm postgres install"),
         "{:?}",
         fresh.err
     );
@@ -322,10 +322,7 @@ async fn postgres_status_reports_a_missing_install() {
         )),
         "{st:?}"
     );
-    assert!(
-        joined(&st.out).contains("memory postgres install"),
-        "{st:?}"
-    );
+    assert!(joined(&st.out).contains("bfm postgres install"), "{st:?}");
     let bad = ws.run(&["postgres", "--config", &cfg]).await;
     assert_eq!(bad.exit_code, 1);
     assert!(joined(&bad.err).contains("install|status|upgrade"));
@@ -383,4 +380,100 @@ async fn help_and_usage_leave_the_home_untouched() {
         let _ = cli(a, home.path(), cwd.path()).await;
         assert_eq!(snapshot(home.path()), before, "{a:?} changed the home");
     }
+}
+
+fn write_cfg(file: &Path, data: &Path) {
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let raw = format!(
+        "data_dir = \"{}\"\nstorage_driver = \"sqlite\"\nembedding_api_key = \"sk-test\"\n\n[[namespaces]]\nname = \"team\"\n",
+        data.display()
+    );
+    let _ = std::fs::write(file, raw);
+    let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));
+}
+
+async fn exports(home: &Path, cwd: &Path, env: &[(&str, &str)]) -> CommandResult {
+    let mut sys = sys_in(home, cwd);
+    for (k, v) in env {
+        sys.env.insert((*k).to_owned(), (*v).to_owned());
+    }
+    main_fn(&args(&["export"]), &sys).await
+}
+
+#[tokio::test]
+async fn a_home_with_only_the_old_dir_keeps_working_without_a_move() {
+    let home = temp_dir("cli-names-home-");
+    let cwd = temp_dir("cli-names-cwd-");
+    let old = home.path().join(".memory");
+    write_cfg(&old.join("memory.toml"), &old.join("data"));
+    let before = std::fs::read(old.join("memory.toml")).unwrap_or_default();
+    let out = exports(home.path(), cwd.path(), &[]).await;
+    assert_eq!(out.exit_code, 0, "{:?}", out.err);
+    assert!(!home.path().join(".bfm").exists());
+    assert_eq!(
+        std::fs::read(old.join("memory.toml")).unwrap_or_default(),
+        before
+    );
+}
+
+#[tokio::test]
+async fn a_home_with_the_new_dir_uses_bfm_toml_and_ignores_the_old_dir() {
+    let home = temp_dir("cli-names-home-");
+    let cwd = temp_dir("cli-names-cwd-");
+    let new = home.path().join(".bfm");
+    write_cfg(&new.join("bfm.toml"), &new.join("data"));
+    let old = home.path().join(".memory");
+    std::fs::create_dir_all(&old).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(old.join("memory.toml"), "not toml [").unwrap_or_else(|e| panic!("{e}"));
+    let out = exports(home.path(), cwd.path(), &[]).await;
+    assert_eq!(out.exit_code, 0, "{:?}", out.err);
+}
+
+#[tokio::test]
+async fn a_new_dir_holding_only_the_old_config_name_is_read() {
+    let home = temp_dir("cli-names-home-");
+    let cwd = temp_dir("cli-names-cwd-");
+    let new = home.path().join(".bfm");
+    write_cfg(&new.join("memory.toml"), &new.join("data"));
+    let out = exports(home.path(), cwd.path(), &[]).await;
+    assert_eq!(out.exit_code, 0, "{:?}", out.err);
+}
+
+#[tokio::test]
+async fn the_bfm_env_name_wins_and_the_memory_name_still_works() {
+    let home = temp_dir("cli-names-home-");
+    let cwd = temp_dir("cli-names-cwd-");
+    let new = home.path().join(".bfm");
+    write_cfg(&new.join("bfm.toml"), &new.join("data"));
+    let old_only = exports(
+        home.path(),
+        cwd.path(),
+        &[("MEMORY_STORAGE_DRIVER", "filesystem")],
+    )
+    .await;
+    assert_eq!(old_only.exit_code, 1);
+    assert!(
+        joined(&old_only.err).contains("filesystem"),
+        "{:?}",
+        old_only.err
+    );
+    let new_only = exports(
+        home.path(),
+        cwd.path(),
+        &[("BFM_STORAGE_DRIVER", "filesystem")],
+    )
+    .await;
+    assert_eq!(new_only.exit_code, 1);
+    let both = exports(
+        home.path(),
+        cwd.path(),
+        &[
+            ("BFM_STORAGE_DRIVER", "sqlite"),
+            ("MEMORY_STORAGE_DRIVER", "filesystem"),
+        ],
+    )
+    .await;
+    assert_eq!(both.exit_code, 0, "{:?}", both.err);
 }

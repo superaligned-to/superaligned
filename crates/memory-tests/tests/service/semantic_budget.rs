@@ -13,6 +13,7 @@ use hyper::body::Bytes;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use memory_core::access::{AccessContext, Capabilities};
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_core::recall::Surface;
 use memory_core::types::{MemoryCategory, MemoryFile, MemoryFrontmatter, MemoryWrite};
@@ -21,7 +22,6 @@ use memory_service::embeddings::{
     EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, OpenAiEmbeddingConfig, OpenAiEmbeddings,
     make_space,
 };
-use memory_service::env_compat::Env;
 use memory_service::fault::Fault;
 use memory_service::llm::{
     CompletionResult, LlmError, LlmOptions, Transport, TransportFuture, TransportRequest,

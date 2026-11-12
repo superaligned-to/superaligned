@@ -18,7 +18,7 @@ pub mod schedule;
 
 use bundle::{Manifest, RestoreOpts, TmpDir, fetch, fetch_dump, manifest};
 
-pub const USAGE: &str = "usage: memory backup now | list | verify <id> | restore <id> [--into <config>] [--keep-endpoints] [--dry-run]";
+pub const USAGE: &str = "usage: bfm backup now | list | verify <id> | restore <id> [--into <config>] [--keep-endpoints] [--dry-run]";
 
 const VALUED: [&str; 2] = ["--into", "--config"];
 const BARE: [&str; 2] = ["--dry-run", "--keep-endpoints"];
@@ -248,7 +248,7 @@ async fn restore(
     if let Some(r) = run
         && let Err(e) = r.stop_if_started().await
     {
-        eprintln!("memory: could not stop the embedded PostgreSQL: {e}");
+        eprintln!("bfm: could not stop the embedded PostgreSQL: {e}");
     }
     let c = res.map_err(one)?;
     let mut out = vec![

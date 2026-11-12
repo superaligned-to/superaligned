@@ -430,10 +430,10 @@ async fn collect_quick(sys: &Sys) -> Ask<Quick> {
     }
     let mut env_secrets = Vec::new();
     if env.has_llm_key {
-        env_secrets.push("MEMORY_LLM_API_KEY");
+        env_secrets.push("BFM_LLM_API_KEY");
     }
     if env.has_embedding_key {
-        env_secrets.push("MEMORY_EMBEDDING_API_KEY");
+        env_secrets.push("BFM_EMBEDDING_API_KEY");
     }
     Ok(Quick {
         answers: a,
@@ -476,8 +476,7 @@ async fn setup_embedded(home: &str, data_dir: &str) -> Ask<Result<(), String>> {
     };
     let mode = vector_mode(&run.dsn).await;
     let _ = run.stop_if_started().await;
-    Ok(mode
-        .map(|m| println!("managed PostgreSQL is ready (vectors {m}); `memory serve` starts it")))
+    Ok(mode.map(|m| println!("managed PostgreSQL is ready (vectors {m}); `bfm serve` starts it")))
 }
 
 async fn choose_storage(data_dir: &str, quick: bool, home: &str) -> Ask<StorageChoice> {
@@ -525,7 +524,7 @@ async fn copy_existing_files(a: &InitAnswers, target: &str, sys: &Sys) -> Ask<()
         true,
     )? {
         note(
-            &format!("memory migrate-store --from-tree {dir}  (with storage_driver set to {to})"),
+            &format!("bfm migrate-store --from-tree {dir}  (with storage_driver set to {to})"),
             "The files were left out of the new store",
         );
         return Ok(());
@@ -559,7 +558,7 @@ fn write_config(target: &str, cfg: &JsonValue) -> std::io::Result<()> {
 }
 
 fn manual_next_steps() {
-    note("memory doctor\nmemory serve", "Then");
+    note("bfm doctor\nbfm serve", "Then");
 }
 
 fn offer_service() -> Ask<bool> {
@@ -608,13 +607,10 @@ async fn start_service(target: &str, sys: &Sys) -> CommandResult {
     };
     let installed = super::service::run_service(&cfg, &["install".to_owned()], target, sys).await;
     if !installed.out.is_empty() {
-        note(&installed.out.join("\n"), "memory service install");
+        note(&installed.out.join("\n"), "bfm service install");
     }
     if !installed.err.is_empty() {
-        note(
-            &installed.err.join("\n"),
-            "memory service install: problems",
-        );
+        note(&installed.err.join("\n"), "bfm service install: problems");
     }
     installed
 }
@@ -645,10 +641,10 @@ async fn auto_start(
     }
     let daemon = crate::daemon::run_daemon_command(&cfg, "start", target).await;
     if !daemon.out.is_empty() {
-        note(&daemon.out.join("\n"), "memory start");
+        note(&daemon.out.join("\n"), "bfm start");
     }
     if !daemon.err.is_empty() {
-        note(&daemon.err.join("\n"), "memory start: problems");
+        note(&daemon.err.join("\n"), "bfm start: problems");
     }
     daemon
 }
@@ -656,7 +652,7 @@ async fn auto_start(
 fn offer_local_hooks(config_path: &str) -> Ask<()> {
     if !confirm("Wire up agents on this machine now?", true)? {
         note(
-            &format!("memory install <harness> --config {config_path}"),
+            &format!("bfm install <harness> --config {config_path}"),
             "Run this later to wire up an agent",
         );
         return Ok(());
@@ -675,7 +671,7 @@ fn offer_local_hooks(config_path: &str) -> Ask<()> {
     let cmds: Vec<String> = picked
         .iter()
         .filter_map(|l| harness_of(l))
-        .map(|h| format!("memory install {h} --config {config_path}"))
+        .map(|h| format!("bfm install {h} --config {config_path}"))
         .collect();
     note(&cmds.join("\n"), "Wire up the agents you chose");
     Ok(())

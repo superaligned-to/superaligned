@@ -1,4 +1,4 @@
-use memory_service::env_compat::Env;
+use memory_core::compat::Env;
 
 #[derive(Clone, Debug)]
 pub struct Io {
@@ -9,12 +9,12 @@ pub struct Io {
 pub fn current_io() -> Io {
     Io {
         is_tty: crate::sys::is_tty(),
-        env: memory_service::env_compat::process_env(),
+        env: memory_core::compat::process_env(),
     }
 }
 
 pub fn can_prompt(io: &Io) -> bool {
-    if io.env.contains_key("MEMORY_NO_PROMPT") {
+    if io.env.contains_key("BFM_NO_PROMPT") {
         return false;
     }
     if let Some(ci) = io.env.get("CI")

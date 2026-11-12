@@ -1,5 +1,5 @@
-//! `memory embeddings rebuild` over every driver: the same script on
-//! SQLite and PostgreSQL when `MEMORY_TEST_DATABASE_URL`
+//! `bfm embeddings rebuild` over every driver: the same script on
+//! SQLite and PostgreSQL when `BFM_TEST_DATABASE_URL`
 //! is set. A scripted embedder stands in for the provider.
 
 use std::path::Path;
@@ -323,11 +323,8 @@ async fn sqlite() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn postgres() {
-    let Some(url) = std::env::var("MEMORY_TEST_DATABASE_URL")
-        .ok()
-        .filter(|u| !u.is_empty())
-    else {
-        eprintln!("note: PostgreSQL driver skipped (set MEMORY_TEST_DATABASE_URL)");
+    let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("note: PostgreSQL driver skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     static N: AtomicU64 = AtomicU64::new(0);

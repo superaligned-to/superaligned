@@ -7,7 +7,7 @@ use std::path::Path;
 async fn rebuild<S: StorageLike>(cfg: &Config, args: &[String], storage: &S) -> CommandResult {
     if args.first().map(String::as_str) != Some("rebuild") {
         return CommandResult::fail(vec![
-            "usage: memory stats rebuild [--namespace <name>]".to_owned(),
+            "usage: bfm stats rebuild [--namespace <name>]".to_owned(),
         ]);
     }
     let ns = args

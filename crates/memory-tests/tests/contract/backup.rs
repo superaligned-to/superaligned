@@ -1,4 +1,4 @@
-//! `memory backup`: a snapshot restores into every driver with the digest it
+//! `bfm backup`: a snapshot restores into every driver with the digest it
 //! was taken with, holds only allow-listed store content, and no secret
 //! leaves the install inside one.
 
@@ -16,9 +16,9 @@ use memory_cli::commands::migrate_store::units::{Opts, copy, preflight};
 use memory_cli::commands::migrate_store::verify::{Digest, compare, digest};
 use memory_cli::sys::Sys;
 use memory_cli::tree;
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_service::config::{Config, parse_config};
-use memory_service::env_compat::Env;
 use memory_service::ingest_log::sweep_logs;
 use memory_service::settings::SECRET_KEYS;
 use memory_store::backup::{BackupSink as _, FsSink, SharedSink};
@@ -507,9 +507,7 @@ async fn a_restore_keeps_the_targets_endpoints_unless_asked() {
 }
 
 fn database_url() -> Option<String> {
-    std::env::var("MEMORY_TEST_DATABASE_URL")
-        .ok()
-        .filter(|u| !u.is_empty())
+    memory_core::compat::env_var("BFM_TEST_DATABASE_URL")
 }
 
 fn schema() -> String {
@@ -523,7 +521,7 @@ fn schema() -> String {
 #[tokio::test]
 async fn a_tree_backup_restores_into_postgres_and_back() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL backup lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL backup lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let root = temp_dir("memory-backup-pg-");

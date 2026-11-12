@@ -21,7 +21,7 @@ use crate::config::{default_home, expand_tilde};
 
 /// The only parent variables a CLI backend inherits: enough to find its
 /// binary, its home, its login and the network. Every key, token and
-/// `MEMORY_*` setting the host holds stays behind.
+/// `BFM_*` or `MEMORY_*` setting the host holds stays behind.
 pub const ENV_ALLOWLIST: [&str; 22] = [
     "PATH",
     "HOME",
@@ -445,7 +445,7 @@ pub(crate) mod fake {
                 "CLAUDE_CODE_OAUTH_TOKEN".to_owned(),
                 "oauth-secret".to_owned(),
             ),
-            ("MEMORY_LLM_API_KEY".to_owned(), "nm-secret".to_owned()),
+            ("BFM_LLM_API_KEY".to_owned(), "nm-secret".to_owned()),
         ])
     }
 }

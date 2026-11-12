@@ -152,11 +152,8 @@ fn on_worker(fut: impl std::future::Future<Output = ()> + Send + 'static) {
 
 async fn fixture(hold: Hold) -> Option<Fx> {
     static N: AtomicU64 = AtomicU64::new(0);
-    let Some(url) = std::env::var("MEMORY_TEST_DATABASE_URL")
-        .ok()
-        .filter(|u| !u.is_empty())
-    else {
-        eprintln!("note: observe overlap skipped (set MEMORY_TEST_DATABASE_URL)");
+    let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("note: observe overlap skipped (set BFM_TEST_DATABASE_URL)");
         return None;
     };
     let nanos = SystemTime::now()
@@ -179,7 +176,7 @@ async fn fixture(hold: Hold) -> Option<Fx> {
     .unwrap_or_else(|e| panic!("{e}"));
     let cfg = memory_service::config::parse_config(
         &raw,
-        &memory_service::env_compat::Env::new(),
+        &memory_core::compat::Env::new(),
         "/nonexistent-home",
     )
     .unwrap_or_else(|e| panic!("{e:?}"));

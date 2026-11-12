@@ -3,8 +3,8 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
-use memory_service::env_compat::Env;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
 use crate::harness::http_client;
@@ -232,11 +232,11 @@ where
 {
     let settings = read_settings(env, home);
     if settings.url.as_deref().is_none_or(str::is_empty) {
-        let _ = writeln!(stderr, "memory: no harness settings; run `memory install`");
+        let _ = writeln!(stderr, "bfm: no harness settings; run `bfm install`");
         return 1;
     }
     let Some(client) = http_client() else {
-        let _ = writeln!(stderr, "memory: the bridge could not start");
+        let _ = writeln!(stderr, "bfm: the bridge could not start");
         return 1;
     };
     let bridge = Arc::new(Bridge {

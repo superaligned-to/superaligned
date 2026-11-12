@@ -1,10 +1,10 @@
 use std::path::Path;
 
+use memory_core::compat::{Env, env_value};
 use memory_core::js_json::JsonValue;
 use memory_service::config::{
     Config, ConfigError, StorageDriver, load_config_file, parse_config, read_config_path,
 };
-use memory_service::env_compat::{Env, env_value};
 
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
@@ -19,9 +19,9 @@ use crate::sys::Sys;
 
 pub fn usage() -> Vec<String> {
     let mut v: Vec<String> = [
-        "usage: memory <command> [options]",
+        "usage: bfm <command> [options]",
         "",
-        "  init                      interactive setup, writes memory.toml",
+        "  init                      interactive setup, writes bfm.toml",
         "  serve                     start the local HTTP and MCP server in the foreground",
         "  container                 run the local service in a container",
         "  start|stop|restart        run that server as a background daemon",
@@ -63,7 +63,7 @@ pub fn usage() -> Vec<String> {
             "  migrate-store --to <sqlite|postgres|postgres-embedded> | --from-tree <dir> [--resume] [--verify-only] [--dry-run] [--no-switch]",
             "                            move the store to another driver",
             "",
-            "  --config <path>           config file (default ./memory.toml, then ~/.memory/memory.toml)",
+            "  --config <path>           config file (default ./bfm.toml, then ~/.bfm/bfm.toml)",
         ]
         .iter()
         .map(|s| (*s).to_owned()),
@@ -128,9 +128,9 @@ pub fn cli_config_for(
             let not_found = err.text().starts_with("config file not found");
             if !explicit
                 && not_found
-                && env_value(env, "MEMORY_STORAGE_DRIVER").as_deref() == Some("postgres")
+                && env_value(env, "BFM_STORAGE_DRIVER").as_deref() == Some("postgres")
             {
-                let data_dir = env_value(env, "MEMORY_DATA_DIR")
+                let data_dir = env_value(env, "BFM_DATA_DIR")
                     .map(|d| d.trim().to_owned())
                     .filter(|d| !d.is_empty())
                     .unwrap_or_else(|| "/data".to_owned());
@@ -156,10 +156,7 @@ fn has_tree(dir: &str) -> bool {
 }
 
 pub fn legacy_tree_notice(config_path: &Path, env: &Env, home: &str) -> Option<String> {
-    if env
-        .get("MEMORY_STORAGE_DRIVER")
-        .is_some_and(|v| !v.is_empty())
-    {
+    if env.get("BFM_STORAGE_DRIVER").is_some_and(|v| !v.is_empty()) {
         return None;
     }
     let path = std::fs::canonicalize(config_path).ok()?;
@@ -172,7 +169,7 @@ pub fn legacy_tree_notice(config_path: &Path, env: &Env, home: &str) -> Option<S
         return None;
     }
     Some(format!(
-        "memory: {} holds a filesystem store, which is no longer supported: set storage_driver in {} to sqlite or postgres-embedded, then run memory migrate-store --from-tree {}",
+        "bfm: {} holds a filesystem store, which is no longer supported: set storage_driver in {} to sqlite or postgres-embedded, then run bfm migrate-store --from-tree {}",
         cfg.data_dir,
         path.display(),
         cfg.data_dir
@@ -239,7 +236,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         Err(err) => {
             let mut e = vec![err.text().to_owned()];
             if !explicit {
-                e.push("Run `memory init`, or pass --config <path>.".to_owned());
+                e.push("Run `bfm init`, or pass --config <path>.".to_owned());
             }
             return CommandResult::fail(e);
         }
@@ -287,7 +284,7 @@ async fn stop_unless_served(pg: Option<&pg_embedded::Running>, home: &str) {
         return;
     }
     if let Err(e) = r.stop_if_started().await {
-        eprintln!("memory: could not stop the embedded PostgreSQL: {e}");
+        eprintln!("bfm: could not stop the embedded PostgreSQL: {e}");
     }
 }
 
@@ -400,7 +397,7 @@ embedding_api_key = "sk-test"
         assert_eq!(legacy_tree_notice(&cfg, &env, &h.s()), None);
         h.put("data/team/memories/a.md", "x", 0o600);
         let mut drv = Env::new();
-        drv.insert("MEMORY_STORAGE_DRIVER".to_owned(), "sqlite".to_owned());
+        drv.insert("BFM_STORAGE_DRIVER".to_owned(), "sqlite".to_owned());
         assert_eq!(legacy_tree_notice(&cfg, &drv, &h.s()), None);
         let note = legacy_tree_notice(&cfg, &env, &h.s()).unwrap_or_default();
         assert!(note.contains("migrate-store --from-tree"), "{note}");

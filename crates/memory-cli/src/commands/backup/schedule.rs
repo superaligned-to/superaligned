@@ -12,7 +12,7 @@ async fn seeded(cfg: &Config, zone: &chrono::Local) -> Option<String> {
     local_day(at, zone)
 }
 
-/// A separate `memory backup now` process per run: a snapshot reads whole
+/// A separate `bfm backup now` process per run: a snapshot reads whole
 /// queues into memory, and the server should not carry that peak.
 async fn run_once(config_path: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -49,7 +49,7 @@ pub fn spawn(cfg: Config, config_path: String) -> Option<tokio::task::JoinHandle
             match run_once(&config_path).await {
                 Ok(()) => last = Some(day),
                 Err(e) => {
-                    eprintln!("memory: scheduled backup failed, retrying in an hour: {e}");
+                    eprintln!("bfm: scheduled backup failed, retrying in an hour: {e}");
                     retry_at = now + RETRY_MS;
                 }
             }

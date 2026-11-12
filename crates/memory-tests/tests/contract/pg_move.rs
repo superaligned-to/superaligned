@@ -1,6 +1,6 @@
 //! The PostgreSQL `move_memory` lane.
 //!
-//! Gated on `MEMORY_TEST_DATABASE_URL`; without it every test returns early
+//! Gated on `BFM_TEST_DATABASE_URL`; without it every test returns early
 //! with a note, as the other PostgreSQL lanes do. Mirrors
 //! `moveMemory` in `apps/server/src/persistence/postgres.ts`: one row-locked
 //! transaction that retargets the namespace, refuses an identity mismatch, a
@@ -18,9 +18,7 @@ use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
 
 fn database_url() -> Option<String> {
-    std::env::var("MEMORY_TEST_DATABASE_URL")
-        .ok()
-        .filter(|url| !url.is_empty())
+    memory_core::compat::env_var("BFM_TEST_DATABASE_URL")
 }
 
 fn unique_suffix() -> String {
@@ -89,7 +87,7 @@ async fn open(url: &str, schema: &str) -> PostgresStore {
 #[tokio::test]
 async fn move_memory_retargets_the_namespace_in_one_transaction() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let schema = format!("test_{}", unique_suffix());
@@ -159,7 +157,7 @@ async fn move_memory_retargets_the_namespace_in_one_transaction() {
 #[tokio::test]
 async fn move_memory_refuses_identity_drift_and_changed_records() {
     let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set MEMORY_TEST_DATABASE_URL)");
+        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let schema = format!("test_{}", unique_suffix());

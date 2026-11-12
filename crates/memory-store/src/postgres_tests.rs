@@ -116,8 +116,8 @@ fn a_closed_store_reports_the_database_error_class() {
 
 #[tokio::test]
 async fn same_key_waiters_never_starve_the_lock_holder_of_connections() {
-    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
-        eprintln!("PostgreSQL lock queue test skipped: MEMORY_TEST_DATABASE_URL is unset");
+    let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL lock queue test skipped: BFM_TEST_DATABASE_URL is unset");
         return;
     };
     let schema = format!("test_turns_{}", uuid::Uuid::new_v4().simple());
@@ -181,8 +181,8 @@ async fn same_key_waiters_never_starve_the_lock_holder_of_connections() {
 
 #[tokio::test]
 async fn an_exhausted_pool_fails_locked_work_without_running_it() {
-    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
-        eprintln!("PostgreSQL pool exhaustion test skipped: MEMORY_TEST_DATABASE_URL is unset");
+    let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL pool exhaustion test skipped: BFM_TEST_DATABASE_URL is unset");
         return;
     };
     let schema = format!("test_busy_{}", uuid::Uuid::new_v4().simple());
@@ -236,8 +236,8 @@ async fn pg_test_store(url: &str, schema: &str) -> PostgresStore {
 
 #[tokio::test]
 async fn earlier_state_names_are_renamed_once_and_a_clash_is_left_alone() {
-    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
-        eprintln!("PostgreSQL rename test skipped: MEMORY_TEST_DATABASE_URL is unset");
+    let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL rename test skipped: BFM_TEST_DATABASE_URL is unset");
         return;
     };
     let schema = format!("test_rename_{}", uuid::Uuid::new_v4().simple());
@@ -320,8 +320,8 @@ async fn earlier_state_names_are_renamed_once_and_a_clash_is_left_alone() {
 
 #[tokio::test]
 async fn seek_and_tail_reads_match_a_full_scan() {
-    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
-        eprintln!("PostgreSQL seek test skipped: MEMORY_TEST_DATABASE_URL is unset");
+    let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL seek test skipped: BFM_TEST_DATABASE_URL is unset");
         return;
     };
     #[derive(serde::Deserialize)]

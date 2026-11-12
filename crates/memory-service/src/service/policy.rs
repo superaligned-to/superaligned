@@ -85,7 +85,9 @@ pub fn vocabulary_for(cfg: &Config, namespace: &str) -> Result<Vocabulary, Strin
         return Ok(Vocabulary::default());
     }
 
-    let dir = std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".memory/profiles"));
+    let dir = std::env::var("HOME")
+        .ok()
+        .map(|h| std::path::PathBuf::from(memory_core::compat::state_dir(&h)).join("profiles"));
 
     resolve(ids, &DEFAULT_RESERVED, PRESETS, dir.as_deref())
         .map_err(|e| format!("profiles for namespace {namespace}: {}", e.text()))

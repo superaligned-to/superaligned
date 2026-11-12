@@ -7,9 +7,9 @@
 
 use std::path::Path;
 
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_service::config::{Config, parse_config};
-use memory_service::env_compat::Env;
 use memory_service::settings::{
     audit_path, describe_settings, read_store_async, seed_store, settings_path, write_store,
 };

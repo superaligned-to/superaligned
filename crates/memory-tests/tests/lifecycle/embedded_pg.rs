@@ -10,9 +10,9 @@ use memory_cli::pg_embedded::{
     Layout, cluster, dist, ensure_running, install, read_install, resolve, upgrade,
 };
 use memory_cli::sys::Sys;
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_service::config::{Config, StorageDriver, parse_config};
-use memory_service::env_compat::Env;
 use memory_tests::{TempDir, temp_dir};
 use tokio_postgres::NoTls;
 
@@ -44,11 +44,11 @@ const PG17: [(&str, &str); 6] = [
 ];
 
 fn enabled() -> bool {
-    if std::env::var("MEMORY_TEST_EMBEDDED_PG").as_deref() == Ok("1") {
+    if memory_core::compat::env_var("BFM_TEST_EMBEDDED_PG").as_deref() == Some("1") {
         memory_service::tls::install_crypto_provider();
         return true;
     }
-    eprintln!("skipped: set MEMORY_TEST_EMBEDDED_PG=1 to download PostgreSQL and run this lane");
+    eprintln!("skipped: set BFM_TEST_EMBEDDED_PG=1 to download PostgreSQL and run this lane");
     false
 }
 
@@ -252,7 +252,7 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
     let sys = Sys {
         home: home.clone(),
         cwd: home.clone(),
-        env: Env::from([("MEMORY_NO_PROMPT".to_owned(), "1".to_owned())]),
+        env: Env::from([("BFM_NO_PROMPT".to_owned(), "1".to_owned())]),
     };
     let args: Vec<String> = ["export", "--config", &cfg_file.to_string_lossy()]
         .iter()
@@ -301,7 +301,7 @@ async fn a_previous_major_cluster_upgrades_with_pg_upgrade_and_keeps_a_backup() 
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        lines.iter().any(|x| x.contains("memory postgres upgrade")),
+        lines.iter().any(|x| x.contains("bfm postgres upgrade")),
         "{lines:?}"
     );
     assert_eq!(

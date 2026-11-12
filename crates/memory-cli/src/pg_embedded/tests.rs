@@ -14,16 +14,16 @@ fn mode(p: &Path) -> u32 {
 fn binaries_are_shared_and_each_data_dir_gets_its_own_cluster() {
     let a = Layout::at("/Users/me", "/Users/me/.memory/data");
     let b = Layout::at("/Users/me", "/srv/bench/store");
-    assert_eq!(a.root, Path::new("/Users/me/.memory/postgres"));
+    assert_eq!(a.root, Path::new("/Users/me/.bfm/postgres"));
     assert_eq!(a.root, b.root);
     assert_eq!(
         a.dist("18.6.1", "aarch64-apple-darwin"),
-        Path::new("/Users/me/.memory/postgres/dist/18.6.1-aarch64-apple-darwin")
+        Path::new("/Users/me/.bfm/postgres/dist/18.6.1-aarch64-apple-darwin")
     );
     assert_eq!(a.dist("18.6.1", "t"), b.dist("18.6.1", "t"));
     assert_eq!(
         a.install_file(),
-        Path::new("/Users/me/.memory/postgres/install.json")
+        Path::new("/Users/me/.bfm/postgres/install.json")
     );
     assert_eq!(a.install_file(), b.install_file());
     assert_eq!(a.data(), Path::new("/Users/me/.memory/data/postgres/data"));
@@ -126,7 +126,7 @@ async fn serve_never_downloads_a_missing_dist() {
 async fn resolve_leaves_other_drivers_alone_and_refuses_without_a_dist() {
     let h = home();
     let hs = h.to_string_lossy().into_owned();
-    let env = memory_service::env_compat::Env::new();
+    let env = memory_core::compat::Env::new();
     let raw = |d: &str| {
         memory_core::toml_json::parse(&format!(
             "data_dir = \"{}\"\nstorage_driver = \"{d}\"\n",

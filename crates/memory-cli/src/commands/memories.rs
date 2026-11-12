@@ -1,6 +1,6 @@
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_service::doctor::{ProbeOutcome, ProbeRequest, ReqwestProbeFetch, error_of, probe_once};
-use memory_service::env_compat::Env;
 use url::Url;
 
 use crate::harness::settings::{parse_settings, read_text_or_legacy, settings_path};
@@ -53,7 +53,7 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
     let settings = parse_settings(env, raw.as_deref());
     let Some(base) = settings.url.clone() else {
         return fail(vec![format!(
-            "{configured} carries no url; run `memory install <harness>` first"
+            "{configured} carries no url; run `bfm install <harness>` first"
         )]);
     };
     let target = match Url::parse(&base).and_then(|u| u.join("/v1/memories")) {
@@ -153,7 +153,7 @@ mod tests {
     use super::*;
     use crate::args::strs;
     use crate::commands::test_http::serve;
-    use memory_service::env_compat::env_of;
+    use memory_core::compat::env_of;
 
     fn home_with(url: Option<&str>) -> std::path::PathBuf {
         let h = std::env::temp_dir().join(format!("nm-mem-{}", uuid::Uuid::new_v4()));
@@ -182,7 +182,7 @@ mod tests {
             );
         }
         let none = run_with(&[], &h, &env).await;
-        assert!(none.err[0].ends_with("carries no url; run `memory install <harness>` first"));
+        assert!(none.err[0].ends_with("carries no url; run `bfm install <harness>` first"));
     }
 
     #[tokio::test]

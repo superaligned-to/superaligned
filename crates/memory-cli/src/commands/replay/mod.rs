@@ -18,7 +18,7 @@ use url::Url;
 use crate::harness::settings::{parse_settings, read_text_or_legacy, settings_path};
 use crate::result::{CommandResult, fail, ok};
 use crate::sys::Sys;
-use memory_service::env_compat::Env;
+use memory_core::compat::Env;
 
 mod parse;
 
@@ -431,7 +431,7 @@ async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
     let settings = parse_settings(env, raw.as_deref());
     let Some(base) = settings.url.clone() else {
         return fail(vec![format!(
-            "{configured} carries no url; run `memory install <harness>` first"
+            "{configured} carries no url; run `bfm install <harness>` first"
         )]);
     };
     let Ok(base) = Url::parse(&base) else {

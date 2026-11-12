@@ -11,7 +11,7 @@ use super::schema::Default;
 use super::schema::{FIELDS, config_fields};
 use super::validate::{default_value, validate};
 use super::{ConfigError, SECRET_ENV, expand_tilde, join_path, secret_env_value};
-use crate::env_compat::{Env, env_value};
+use memory_core::compat::{Env, env_value};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamespacePolicy {
@@ -456,7 +456,7 @@ impl Config {
 
 #[must_use]
 pub fn home_config_path(home: &str) -> String {
-    join_path(home, ".memory/memory.toml")
+    memory_core::compat::home_config(home)
 }
 
 fn valid_time_of_day(text: &str) -> bool {
@@ -468,7 +468,7 @@ fn valid_time_of_day(text: &str) -> bool {
 }
 
 fn default_from_home(home: &str, file: &str) -> String {
-    join_path(home, &format!(".memory/{file}"))
+    format!("{}/{file}", memory_core::compat::state_dir(home))
 }
 
 pub fn read_config_path(argv: &[String], cwd: &str, home: &str) -> Result<String, ConfigError> {
@@ -478,8 +478,9 @@ pub fn read_config_path(argv: &[String], cwd: &str, home: &str) -> Result<String
             _ => Err(ConfigError::message("--config requires a path")),
         };
     }
-    if Path::new(&join_path(cwd, "memory.toml")).exists() {
-        return Ok("memory.toml".to_owned());
+    let local = memory_core::compat::config_name_in(cwd);
+    if Path::new(&join_path(cwd, local)).exists() {
+        return Ok(local.to_owned());
     }
     Ok(home_config_path(home))
 }
@@ -633,10 +634,10 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
             set_key(&mut merged, entry.key, JsonValue::String(value));
         }
     }
-    if let Some(value) = env_value(env, "MEMORY_STORAGE_DRIVER") {
+    if let Some(value) = env_value(env, "BFM_STORAGE_DRIVER") {
         set_key(&mut merged, "storage_driver", JsonValue::String(value));
     }
-    if let Some(value) = env_value(env, "MEMORY_CACHE_DRIVER") {
+    if let Some(value) = env_value(env, "BFM_CACHE_DRIVER") {
         set_key(&mut merged, "cache_driver", JsonValue::String(value));
     }
     if merged
@@ -644,7 +645,7 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
         .any(|(k, v)| k == "storage_driver" && v.as_str() == Some("filesystem"))
     {
         return Err(ConfigError::message(
-            "storage_driver \"filesystem\" was removed: set sqlite, postgres or postgres-embedded, then run memory migrate-store --from-tree <data_dir>",
+            "storage_driver \"filesystem\" was removed: set sqlite, postgres or postgres-embedded, then run bfm migrate-store --from-tree <data_dir>",
         ));
     }
 
@@ -989,7 +990,7 @@ mod tests {
         config_key_count, config_keys, expand_tilde_in, home_config_path, is_loopback_host,
         is_private_host, schema_shape,
     };
-    use crate::env_compat::env_of;
+    use memory_core::compat::env_of;
 
     fn parse(raw: &str) -> Result<Config, ConfigError> {
         let value = match JsonValue::from_json_str(raw) {
@@ -1099,7 +1100,7 @@ mod tests {
     #[test]
     fn the_defaults_are_the_node_defaults() {
         let config = parse("{}").unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(config.data_dir, "/fixture-home/.memory/data");
+        assert_eq!(config.data_dir, "/fixture-home/.bfm/data");
         assert_eq!(config.listen_port, 8787);
         assert_eq!(config.storage_driver, StorageDriver::PostgresEmbedded);
         assert_eq!(config.cache_driver, CacheDriver::None);
@@ -1159,7 +1160,7 @@ mod tests {
             ),
             (
                 r#"{"storage_driver":"filesystem"}"#,
-                "storage_driver \"filesystem\" was removed: set sqlite, postgres or postgres-embedded, then run memory migrate-store --from-tree <data_dir>",
+                "storage_driver \"filesystem\" was removed: set sqlite, postgres or postgres-embedded, then run bfm migrate-store --from-tree <data_dir>",
             ),
             (
                 r#"{"storage_driver":"sqlite","database_url":"postgres://user@host/db"}"#,
@@ -1284,9 +1285,9 @@ mod tests {
     #[test]
     fn the_env_chain_supplies_secrets_and_drivers() {
         let env = env_of([
-            ("MEMORY_LLM_API_KEY", "from-env"),
-            ("MEMORY_STORAGE_DRIVER", "postgres"),
-            ("MEMORY_DATABASE_URL", "postgres://user@host/db"),
+            ("BFM_LLM_API_KEY", "from-env"),
+            ("BFM_STORAGE_DRIVER", "postgres"),
+            ("BFM_DATABASE_URL", "postgres://user@host/db"),
         ]);
         let config = parse_config(
             &JsonValue::from_json_str("{}").unwrap_or_else(|error| panic!("{error}")),
@@ -1357,7 +1358,21 @@ mod tests {
     }
 
     #[test]
-    fn the_home_config_path_is_the_current_name() {
-        assert_eq!(home_config_path("/h"), "/h/.memory/memory.toml".to_owned());
+    fn a_config_in_the_working_directory_is_found_under_either_name() {
+        let dir = std::env::temp_dir().join(format!("bfm-cwd-{}", std::process::id()));
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let cwd = dir.to_string_lossy().into_owned();
+        let found = |a: &[String]| read_config_path(a, &cwd, "/no-home").unwrap_or_default();
+        assert_eq!(found(&[]), "/no-home/.bfm/bfm.toml");
+        assert!(std::fs::write(dir.join("memory.toml"), "").is_ok());
+        assert_eq!(found(&[]), "memory.toml");
+        assert!(std::fs::write(dir.join("bfm.toml"), "").is_ok());
+        assert_eq!(found(&[]), "bfm.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_home_config_path_is_bfm_toml_unless_only_the_old_one_exists() {
+        assert_eq!(home_config_path("/h"), "/h/.bfm/bfm.toml".to_owned());
     }
 }

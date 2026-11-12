@@ -65,8 +65,8 @@ fn key_of(file: &MemoryFile) -> String {
 
 #[tokio::test]
 async fn sql_pages_and_tallies_match_the_rust_current_rule() {
-    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
-        eprintln!("PostgreSQL listing test skipped: MEMORY_TEST_DATABASE_URL is unset");
+    let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL listing test skipped: BFM_TEST_DATABASE_URL is unset");
         return;
     };
     let schema = format!("test_listing_{}", uuid::Uuid::new_v4().simple());

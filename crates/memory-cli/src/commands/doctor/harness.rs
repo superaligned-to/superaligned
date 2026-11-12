@@ -1,4 +1,4 @@
-use memory_service::env_compat::Env;
+use memory_core::compat::Env;
 
 use crate::harness::aclp::IDS;
 use crate::harness::plan::path_join;
@@ -49,7 +49,7 @@ fn check_bundles(i: &Install, hs: &[&str], out: &mut Vec<String>, err: &mut Vec<
             out.push(format!("{h} plugin: {dir}"));
         } else {
             err.push(format!(
-                "{h} plugin: {dir} is missing {}. Run: memory install {h}",
+                "{h} plugin: {dir} is missing {}. Run: bfm install {h}",
                 missing.join(", ")
             ));
         }
@@ -63,7 +63,7 @@ pub fn check_install(i: &Install, out: &mut Vec<String>, err: &mut Vec<String>) 
             out.push(format!("warning: aclp: {e}"));
         }
         err.push(
-            "harness hooks: no ACLP hook is installed for any harness. Run: memory install claude-code"
+            "harness hooks: no ACLP hook is installed for any harness. Run: bfm install claude-code"
                 .to_owned(),
         );
         return None;
@@ -91,10 +91,10 @@ fn check_aclp(i: &Install, hs: &[&&str], out: &mut Vec<String>, err: &mut Vec<St
         out.push(format!("aclp hook ({h}): installed"));
         match row {
             None => err.push(format!(
-                "aclp server: {SERVER} is not registered, so {h} events do not reach memory. Run: memory install {h}"
+                "aclp server: {SERVER} is not registered, so {h} events do not reach memory. Run: bfm install {h}"
             )),
             Some(r) if !r.harnesses.covers(h) => err.push(format!(
-                "aclp server: {SERVER} is not registered for {h}. Run: memory install {h}"
+                "aclp server: {SERVER} is not registered for {h}. Run: bfm install {h}"
             )),
             Some(r) => {
                 out.push(format!("aclp server ({h}): {SERVER} at {}", r.endpoint));

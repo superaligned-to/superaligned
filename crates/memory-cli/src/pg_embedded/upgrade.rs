@@ -84,7 +84,7 @@ pub async fn run(l: &Layout, u: &Upgrade, stamp: &str) -> Result<Vec<String>, St
     }
     let data = l.data();
     if cluster::running(&old, &data).await {
-        return Err("the embedded cluster is running; stop `memory serve` first".to_owned());
+        return Err("the embedded cluster is running; stop `bfm serve` first".to_owned());
     }
     let sock = l.socket_dir()?;
     let next = l.cluster.join("data.next");

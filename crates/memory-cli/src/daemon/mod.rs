@@ -364,7 +364,7 @@ async fn start(cfg: &Config, config_path: &str, ops: &impl Ops) -> CommandResult
                     "BFM is already running (pid {}) on {}:{}",
                     r.pid, r.address, r.port
                 ),
-                "Run `memory restart` to replace it, or `memory stop` first.".to_owned(),
+                "Run `bfm restart` to replace it, or `bfm stop` first.".to_owned(),
             ],
         );
     }
@@ -515,7 +515,7 @@ async fn status(cfg: &Config, ops: &impl Ops) -> CommandResult {
                 vec![
                     stale_note(&live, &cfg.data_dir),
                     format!("log: {}", r.log_path),
-                    "Run `memory start` to bring it back.".to_owned(),
+                    "Run `bfm start` to bring it back.".to_owned(),
                 ],
                 Vec::new(),
             );
@@ -647,11 +647,7 @@ mod tests {
                 JsonValue::String("sk".to_owned()),
             ),
         ]);
-        match memory_service::config::parse_config(
-            &raw,
-            &memory_service::env_compat::Env::new(),
-            "/h",
-        ) {
+        match memory_service::config::parse_config(&raw, &memory_core::compat::Env::new(), "/h") {
             Ok(c) => c,
             Err(e) => panic!("{}", e.text()),
         }

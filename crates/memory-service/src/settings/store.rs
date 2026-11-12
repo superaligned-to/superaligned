@@ -606,7 +606,7 @@ pub fn secret_presence(key: &str, effective: &StoreEntries) -> &'static str {
 
 pub async fn describe_settings(
     config: &Config,
-    _env: &crate::env_compat::Env,
+    _env: &memory_core::compat::Env,
 ) -> Result<SettingsView, SettingsError> {
     let store = read_store_async(&config.data_dir).await?;
     let effective = resolve(config, &store);
@@ -824,7 +824,7 @@ impl SettingsStore {
 
     pub async fn describe(
         &self,
-        env: &crate::env_compat::Env,
+        env: &memory_core::compat::Env,
     ) -> Result<SettingsView, SettingsError> {
         describe_settings(&self.config, env).await
     }
@@ -884,7 +884,7 @@ pub async fn open_settings(config: &Config) -> Result<SettingsStore, SettingsErr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::env_compat::Env;
+    use memory_core::compat::Env;
 
     use crate::test_support::temp_dir;
 

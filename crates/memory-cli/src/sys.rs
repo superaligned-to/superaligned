@@ -1,4 +1,4 @@
-use memory_service::env_compat::{Env, process_env};
+use memory_core::compat::{Env, process_env};
 
 #[derive(Clone, Debug)]
 pub struct Sys {

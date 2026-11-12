@@ -1,6 +1,6 @@
 //! The service vector store over every driver: one script of upserts,
 //! lookups, searches, forgets, a namespace move and a space switch, run against
-//! SQLite (the oracle) and PostgreSQL when `MEMORY_TEST_DATABASE_URL` is set.
+//! SQLite (the oracle) and PostgreSQL when `BFM_TEST_DATABASE_URL` is set.
 //! Each driver's transcript must equal SQLite's.
 
 use std::path::Path;
@@ -151,11 +151,8 @@ async fn every_driver_answers_like_sqlite() {
     let want = script(lite.path()).await;
     drop(binding);
 
-    let Some(url) = std::env::var("MEMORY_TEST_DATABASE_URL")
-        .ok()
-        .filter(|u| !u.is_empty())
-    else {
-        eprintln!("note: PostgreSQL driver skipped (set MEMORY_TEST_DATABASE_URL)");
+    let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("note: PostgreSQL driver skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     static N: AtomicU64 = AtomicU64::new(0);
@@ -194,11 +191,8 @@ async fn every_driver_answers_like_sqlite() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_postgres_state_table_sidecar_moves_into_the_vector_tables() {
-    let Some(url) = std::env::var("MEMORY_TEST_DATABASE_URL")
-        .ok()
-        .filter(|u| !u.is_empty())
-    else {
-        eprintln!("note: PostgreSQL driver skipped (set MEMORY_TEST_DATABASE_URL)");
+    let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("note: PostgreSQL driver skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let nanos = SystemTime::now()

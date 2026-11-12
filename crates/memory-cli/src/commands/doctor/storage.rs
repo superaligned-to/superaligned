@@ -69,7 +69,7 @@ pub fn stranded_cluster(l: &Layout) -> Option<String> {
         return None;
     }
     Some(format!(
-        "storage: the embedded cluster is in {old} but this install keeps it in {new}. Stop `memory serve` and its PostgreSQL (`pg_ctl -D {old} stop` from the installed binaries), then run: mkdir -p {dir} && mv {old} {new}",
+        "storage: the embedded cluster is in {old} but this install keeps it in {new}. Stop `bfm serve` and its PostgreSQL (`pg_ctl -D {old} stop` from the installed binaries), then run: mkdir -p {dir} && mv {old} {new}",
         old = old.display(),
         new = l.data().display(),
         dir = l.cluster.display(),
@@ -84,7 +84,7 @@ async fn embedded(home: &str, data_dir: &str, r: &mut Report) {
     let inst = match read_install(&l) {
         Ok(Some(i)) => i,
         Ok(None) => {
-            r.err.push("storage: postgres-embedded, but PostgreSQL is not installed; run `memory doctor --fix` (or `memory postgres install`)".to_owned());
+            r.err.push("storage: postgres-embedded, but PostgreSQL is not installed; run `bfm doctor --fix` (or `bfm postgres install`)".to_owned());
             return;
         }
         Err(e) => {
@@ -95,7 +95,7 @@ async fn embedded(home: &str, data_dir: &str, r: &mut Report) {
     let d = l.dist(&inst.pg, &inst.target);
     if !dist::installed(&d) {
         r.err.push(format!(
-            "storage: embedded PostgreSQL {} is recorded but its binaries are missing from {}; run `memory doctor --fix`",
+            "storage: embedded PostgreSQL {} is recorded but its binaries are missing from {}; run `bfm doctor --fix`",
             inst.pg,
             d.display()
         ));
@@ -122,7 +122,7 @@ async fn embedded(home: &str, data_dir: &str, r: &mut Report) {
     ));
     if !cluster::running(&d, &l.data()).await {
         r.out.push(
-            "storage: cluster stopped; `memory serve` starts it and stops it on exit".to_owned(),
+            "storage: cluster stopped; `bfm serve` starts it and stops it on exit".to_owned(),
         );
         return;
     }
@@ -184,7 +184,7 @@ pub async fn report(cfg: &Config, home: &str) -> Report {
     let left = memory_files(Path::new(&cfg.data_dir));
     if left > 0 {
         r.out.push(format!(
-            "storage: {left} memory files from the old filesystem store are in {dir} and are not read; `memory migrate-store --from-tree {dir}` copies them in, after which they can be deleted",
+            "storage: {left} memory files from the old filesystem store are in {dir} and are not read; `bfm migrate-store --from-tree {dir}` copies them in, after which they can be deleted",
             dir = cfg.data_dir
         ));
     }
@@ -203,7 +203,7 @@ pub fn offer(
         return (None, false);
     }
     let hint = format!(
-        "storage: managed PostgreSQL is the default now; `memory migrate-store --to postgres-embedded` copies these {memories} memories into it, verifies them and leaves the {} copy untouched",
+        "storage: managed PostgreSQL is the default now; `bfm migrate-store --to postgres-embedded` copies these {memories} memories into it, verifies them and leaves the {} copy untouched",
         driver.as_str()
     );
     if !prompt {
@@ -231,7 +231,7 @@ mod tests {
         let _ = std::fs::create_dir_all(l.root.join("data"));
         let _ = std::fs::write(l.root.join("data/PG_VERSION"), "18\n");
         let line = stranded_cluster(&l).unwrap_or_default();
-        assert!(line.contains("Stop `memory serve`"), "{line}");
+        assert!(line.contains("Stop `bfm serve`"), "{line}");
         assert!(
             line.contains(&format!(
                 "mv {} {}",

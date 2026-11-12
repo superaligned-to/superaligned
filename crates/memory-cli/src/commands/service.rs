@@ -13,9 +13,9 @@ const UNLOAD_TIMEOUT_MS: f64 = 10_000.0;
 
 fn usage() -> Vec<String> {
     crate::args::strs(&[
-        "usage: memory service <install|uninstall|restart|status>",
+        "usage: bfm service <install|uninstall|restart|status>",
         "",
-        "  install     run `memory serve` at login and after crashes (launchd agent or systemd user unit)",
+        "  install     run `bfm serve` at login and after crashes (launchd agent or systemd user unit)",
         "  uninstall   stop it and remove the agent or unit",
         "  restart     stop the server and start it again, so it rereads the config",
         "  status      is the service loaded, and is the server answering",
@@ -161,7 +161,7 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> 
             1,
             Vec::new(),
             vec![
-                "a `memory start` daemon is running on the same port. Run `memory stop` first."
+                "a `bfm start` daemon is running on the same port. Run `bfm stop` first."
                     .to_owned(),
             ],
         );
@@ -263,7 +263,7 @@ async fn restart<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
             1,
             Vec::new(),
             vec![format!(
-                "{LABEL} is not loaded. Run `memory service install` first."
+                "{LABEL} is not loaded. Run `bfm service install` first."
             )],
         );
     }

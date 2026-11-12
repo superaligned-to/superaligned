@@ -6,7 +6,7 @@ use memory_service::profile::{DEFAULT_RESERVED, PRESETS, resolve};
 pub const TYPES_WARN_ABOVE: usize = 10;
 
 pub fn check(cfg: &Config, home: &str, out: &mut Vec<String>, err: &mut Vec<String>) -> bool {
-    let dir = Path::new(home).join(".memory").join("profiles");
+    let dir = Path::new(&memory_core::compat::state_dir(home)).join("profiles");
     let mut failed = false;
 
     for ns in cfg.namespaces.iter().filter(|n| !n.profiles.is_empty()) {
@@ -43,9 +43,9 @@ pub fn check(cfg: &Config, home: &str, out: &mut Vec<String>, err: &mut Vec<Stri
 
 #[cfg(test)]
 mod tests {
+    use memory_core::compat::Env;
     use memory_core::js_json::JsonValue;
     use memory_service::config::parse_config;
-    use memory_service::env_compat::Env;
 
     use super::*;
 

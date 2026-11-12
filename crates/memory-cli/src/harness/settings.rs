@@ -1,8 +1,8 @@
 use std::fs;
 
+use memory_core::compat::{Env, env_value};
 use memory_core::js_json::JsonValue;
 use memory_core::toml_json;
-use memory_service::env_compat::{Env, env_value};
 
 use super::plan::path_join;
 
@@ -17,8 +17,8 @@ pub struct HarnessSettings {
 }
 
 pub fn settings_path(env: &Env, home: &str) -> String {
-    env_value(env, "MEMORY_HARNESS_CONFIG")
-        .unwrap_or_else(|| path_join(&[home, ".memory", "harness.toml"]))
+    env_value(env, "BFM_HARNESS_CONFIG")
+        .unwrap_or_else(|| path_join(&[&memory_core::compat::state_dir(home), "harness.toml"]))
 }
 
 #[must_use]
@@ -70,14 +70,14 @@ pub fn parse_settings(env: &Env, raw: Option<&str>) -> HarnessSettings {
 
 pub fn parse_settings_with(env: &Env, raw: Option<&str>) -> HarnessSettings {
     let file = as_object(raw);
-    let timeout = match env_value(env, "MEMORY_TIMEOUT_MS") {
+    let timeout = match env_value(env, "BFM_TIMEOUT_MS") {
         Some(s) => JsonValue::String(s).to_number(),
         None => pick(&file, "timeout_ms").map_or(f64::NAN, JsonValue::to_number),
     };
     HarnessSettings {
-        url: env_value(env, "MEMORY_URL").or_else(|| str_of(&file, "url")),
-        aclp_url: env_value(env, "MEMORY_ACLP_URL").or_else(|| str_of(&file, "aclp_url")),
-        namespace: env_value(env, "MEMORY_NAMESPACE")
+        url: env_value(env, "BFM_URL").or_else(|| str_of(&file, "url")),
+        aclp_url: env_value(env, "BFM_ACLP_URL").or_else(|| str_of(&file, "aclp_url")),
+        namespace: env_value(env, "BFM_NAMESPACE")
             .or_else(|| str_of(&file, "namespace"))
             .unwrap_or_else(|| "default".to_owned()),
         timeout_ms: if timeout.is_finite() && timeout.fract() == 0.0 && timeout > 0.0 {
@@ -115,7 +115,7 @@ mod tests {
         let mut env = Env::new();
 
         env.insert(
-            "MEMORY_ACLP_URL".to_owned(),
+            "BFM_ACLP_URL".to_owned(),
             "http://127.0.0.1:9/aclp".to_owned(),
         );
         assert_eq!(

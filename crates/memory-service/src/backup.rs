@@ -473,7 +473,7 @@ mod tests {
                 "data_dir".to_owned(),
                 JsonValue::String("/tmp/memory-unconfigured/data".to_owned()),
             )]),
-            &crate::env_compat::Env::new(),
+            &memory_core::compat::Env::new(),
             "/tmp/memory-unconfigured",
         )
         .unwrap_or_else(|e| panic!("{e}"));

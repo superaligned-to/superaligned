@@ -19,7 +19,7 @@ pub struct Manifest {
 
 #[must_use]
 pub fn runs_dir(home: &str) -> PathBuf {
-    Path::new(home).join(".memory").join("migrations")
+    Path::new(&memory_core::compat::state_dir(home)).join("migrations")
 }
 
 pub fn save(home: &str, m: &Manifest) -> Result<PathBuf, String> {

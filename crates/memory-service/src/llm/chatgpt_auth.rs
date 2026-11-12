@@ -16,7 +16,7 @@ pub const SCOPE: &str =
 pub const DYNAMIC_CLIENT: &str = "dynamic_agent_client";
 pub const AGENT_NAME: &str = "memory";
 pub const STORE_FILE: &str = "chatgpt-auth.json";
-pub const SIGN_IN_AGAIN: &str = "ChatGPT sign-in expired; run `memory login chatgpt`";
+pub const SIGN_IN_AGAIN: &str = "ChatGPT sign-in expired; run `bfm login chatgpt`";
 
 const REFRESH_MARGIN_SECS: i64 = 300;
 const MAX_BODY: usize = 1024 * 1024;
@@ -94,7 +94,7 @@ impl Store {
             }
         };
         serde_json::from_str(&text).map(Some).map_err(|_| {
-            LlmError::message("the ChatGPT sign-in file is not valid; run `memory login chatgpt`")
+            LlmError::message("the ChatGPT sign-in file is not valid; run `bfm login chatgpt`")
         })
     }
 
@@ -449,7 +449,7 @@ pub fn status(creds: Option<&Creds>) -> String {
             ),
             _ => "signed in, access token will refresh on the next call".to_owned(),
         },
-        _ => "not signed in; run `memory login chatgpt`".to_owned(),
+        _ => "not signed in; run `bfm login chatgpt`".to_owned(),
     }
 }
 

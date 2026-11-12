@@ -197,3 +197,26 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
     );
     memory_server::log::set_sink(None);
 }
+
+#[tokio::test]
+async fn the_stale_ok_header_works_under_both_names_and_the_hit_is_marked_under_both() {
+    let doc = fixture();
+    let live = boot(local_gate(), Arc::new(Stub), server_cfg(&doc)).await;
+    let host = format!("127.0.0.1:{}", live.port);
+
+    for name in ["x-bfm-stale-ok", "x-memory-stale-ok"] {
+        let target = format!("/v1/graph?asOf={name}");
+        let req = serde_json::json!({
+            "method": "GET",
+            "target": target,
+            "headers": [["Host", &host], [name, "30"]]
+        });
+        let first = parse(&exchange(live.port, wire(&req, &host)).await, &host);
+        assert_eq!(first.status, 200, "{name} {}", first.body);
+        assert!(!first.headers.contains_key("x-bfm-cache"), "{name}");
+        let hit = parse(&exchange(live.port, wire(&req, &host)).await, &host);
+        assert_eq!(hit.status, 200, "{name}");
+        assert!(hit.headers.contains_key("x-bfm-cache"), "{name}");
+        assert!(hit.headers.contains_key("x-memory-cache"), "{name}");
+    }
+}

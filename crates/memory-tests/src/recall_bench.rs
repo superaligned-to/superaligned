@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use memory_core::access::{AccessContext, Capabilities};
+use memory_core::compat::Env;
 use memory_core::graph::store::GraphStore;
 use memory_core::js_json::JsonValue;
 use memory_core::recall::{RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width};
@@ -10,7 +11,6 @@ use memory_service::embeddings::{
     EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space,
 };
 use memory_service::entity_alias::read_alias_table_for_namespaces;
-use memory_service::env_compat::Env;
 use memory_service::llm::{
     CompletionResult, LlmError, LlmOptions, Transport, TransportFuture, TransportRequest,
     create_llm_client,

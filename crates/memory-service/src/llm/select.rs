@@ -98,7 +98,7 @@ pub fn keyless_public_endpoint(config: &Config) -> Option<String> {
         .iter()
         .find(|entry| entry.key == "llm_api_key")
         .map(|entry| entry.name)
-        .unwrap_or("MEMORY_LLM_API_KEY");
+        .unwrap_or("BFM_LLM_API_KEY");
     Some(format!(
         "no llm_api_key and {host} is a public endpoint; set {key} if it needs one"
     ))
@@ -182,7 +182,7 @@ mod tests {
                 memory_core::js_json::JsonValue::String(base_url.to_owned()),
             ));
         }
-        crate::config::parse_config(&raw, &crate::env_compat::Env::new(), "/tmp/memory-home")
+        crate::config::parse_config(&raw, &memory_core::compat::Env::new(), "/tmp/memory-home")
             .unwrap_or_else(|error| panic!("{error}"))
     }
 }

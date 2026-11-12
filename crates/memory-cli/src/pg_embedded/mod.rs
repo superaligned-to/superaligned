@@ -86,7 +86,7 @@ impl Layout {
 
 #[must_use]
 pub fn shared_root(home: &str) -> PathBuf {
-    Path::new(home).join(".memory").join("postgres")
+    Path::new(&memory_core::compat::state_dir(home)).join("postgres")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,7 +162,7 @@ pub fn owned_private_dir(p: &Path, uid: u32) -> Result<(), String> {
 
 #[must_use]
 pub fn not_installed() -> String {
-    "embedded PostgreSQL is not installed; run `memory postgres install` (memory never downloads it while serving)".to_owned()
+    "embedded PostgreSQL is not installed; run `bfm postgres install` (memory never downloads it while serving)".to_owned()
 }
 
 #[derive(Debug)]
@@ -248,7 +248,7 @@ pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
         Plan::Same => {}
         Plan::Major { from, to } => {
             return Err(format!(
-                "the embedded cluster is PostgreSQL {from} but the installed binaries are {to}; run `memory postgres upgrade`"
+                "the embedded cluster is PostgreSQL {from} but the installed binaries are {to}; run `bfm postgres upgrade`"
             ));
         }
         Plan::Refuse(e) => return Err(e),
@@ -298,13 +298,13 @@ pub async fn install(
             write_install(l, &Install::of(pin))?;
             if let Some(p) = prev.filter(|p| p.pg != pin.version) {
                 out.push(format!(
-                    "switched from PostgreSQL {}; a running `memory serve` picks it up on its next start",
+                    "switched from PostgreSQL {}; a running `bfm serve` picks it up on its next start",
                     p.pg
                 ));
             }
         }
         Plan::Major { from, to } => out.push(format!(
-            "the embedded cluster is PostgreSQL {from}; run `memory postgres upgrade` to move it to {to}"
+            "the embedded cluster is PostgreSQL {from}; run `bfm postgres upgrade` to move it to {to}"
         )),
         Plan::Refuse(e) => return Err(e),
     }

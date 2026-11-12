@@ -24,7 +24,7 @@ const BARE: [&str; 1] = ["--stream"];
 const RETRIES: usize = 5;
 const TIMEOUT: Duration = Duration::from_secs(600);
 
-pub const INGEST_USAGE: &str = "usage: memory ingest [--file <path>]... [--source <label>] [--kind turn|document|fact|event] [--namespace <ns>] [--batch <n>] [--stream] [--url <base>] [--token <t>]  (reads JSON or NDJSON from stdin when no file is given)";
+pub const INGEST_USAGE: &str = "usage: bfm ingest [--file <path>]... [--source <label>] [--kind turn|document|fact|event] [--namespace <ns>] [--batch <n>] [--stream] [--url <base>] [--token <t>]  (reads JSON or NDJSON from stdin when no file is given)";
 
 fn bad(msg: impl Into<String>) -> CommandResult {
     CommandResult::fail(vec![msg.into(), INGEST_USAGE.to_owned()])

@@ -264,7 +264,7 @@ pub fn exposure_refusal(
         return None;
     }
     Some(format!(
-        "refusing to serve without authentication on exposed listen address {listen_address}; bind to loopback or set MEMORY_AUTH_EXPOSURE_ACKNOWLEDGED=1 to acknowledge access by every reachable client"
+        "refusing to serve without authentication on exposed listen address {listen_address}; bind to loopback or set BFM_AUTH_EXPOSURE_ACKNOWLEDGED=1 to acknowledge access by every reachable client"
     ))
 }
 

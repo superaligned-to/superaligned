@@ -7,7 +7,7 @@ use memory_service::entity_alias::{commit_alias_book, read_alias_log};
 use crate::commands::store_write::now_iso;
 use crate::result::CommandResult;
 
-const USAGE: &str = "usage: memory alias list|remove <name> [--namespace <ns>]";
+const USAGE: &str = "usage: bfm alias list|remove <name> [--namespace <ns>]";
 
 fn namespace<'a>(cfg: &'a Config, args: &'a [String]) -> &'a str {
     args.iter()
@@ -82,7 +82,7 @@ async fn remove(dir: &Path, ns: &str, name: &str) -> CommandResult {
     let stamp = Stamp {
         at: now_iso(),
         batch: "cli".to_owned(),
-        note: "memory alias remove".to_owned(),
+        note: "bfm alias remove".to_owned(),
     };
     let prev = match book.remove(name, &stamp) {
         Ok(prev) => prev,
@@ -102,9 +102,9 @@ async fn remove(dir: &Path, ns: &str, name: &str) -> CommandResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use memory_core::compat::Env;
     use memory_core::js_json::JsonValue;
     use memory_service::config::parse_config;
-    use memory_service::env_compat::Env;
 
     fn cfg_in(dir: &Path) -> Config {
         let mut cfg = parse_config(&JsonValue::Object(Vec::new()), &Env::new(), "/home/x")

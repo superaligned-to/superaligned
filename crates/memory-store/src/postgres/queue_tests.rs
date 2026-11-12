@@ -9,8 +9,8 @@ where
     F: FnOnce(Arc<PostgresStateStore>) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
-    let Ok(url) = std::env::var("MEMORY_TEST_DATABASE_URL") else {
-        eprintln!("PostgreSQL ingest queue test skipped: MEMORY_TEST_DATABASE_URL is unset");
+    let Some(url) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL ingest queue test skipped: BFM_TEST_DATABASE_URL is unset");
         return;
     };
     let schema = format!("test_queue_{name}_{}", uuid::Uuid::new_v4().simple());

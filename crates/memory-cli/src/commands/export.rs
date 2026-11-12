@@ -23,7 +23,7 @@ const STREAM_FLAGS: [(&str, &str); 5] = [
     ("--corrections", "corrections"),
 ];
 
-pub const EXPORT_USAGE: &str = "usage: memory export [--namespace <ns>] [--since <iso>] [--until <iso>] [--memories] [--ingest-log] [--recalls] [--feedback] [--corrections] [--out <file>]\n       memory export --format markdown --out <dir> [--namespace <ns>] [--since <iso>] [--until <iso>]";
+pub const EXPORT_USAGE: &str = "usage: bfm export [--namespace <ns>] [--since <iso>] [--until <iso>] [--memories] [--ingest-log] [--recalls] [--feedback] [--corrections] [--out <file>]\n       memory export --format markdown --out <dir> [--namespace <ns>] [--since <iso>] [--until <iso>]";
 
 fn bad(msg: String) -> CommandResult {
     CommandResult::fail(vec![msg, EXPORT_USAGE.to_owned()])

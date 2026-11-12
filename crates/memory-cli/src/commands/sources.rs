@@ -11,8 +11,7 @@ use crate::args::parse_long;
 use crate::backend::{Backend, NO_STORE, Storage};
 use crate::result::CommandResult;
 
-const USAGE: &str =
-    "usage: memory sources backfill [--namespace <ns>]... [--batch <n>] [--dry-run]";
+const USAGE: &str = "usage: bfm sources backfill [--namespace <ns>]... [--batch <n>] [--dry-run]";
 const FLAGS: [&str; 3] = ["--namespace", "--batch", "--config"];
 const BARE: [&str; 1] = ["--dry-run"];
 const DEFAULT_BATCH: usize = 64;

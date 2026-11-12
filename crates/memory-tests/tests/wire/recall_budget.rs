@@ -1,10 +1,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 use memory_server::boot::{BootOpts, boot, runtime};
 use memory_service::config::parse_config;
-use memory_service::env_compat::Env;
 use memory_tests::http_bridge::{exchange, parse, wire};
 use memory_tests::temp_dir;
 use serde_json::{Value, json};

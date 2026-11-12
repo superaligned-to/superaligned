@@ -1,9 +1,9 @@
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::Path;
 
+use memory_core::compat::{Env, env_value};
 use memory_core::js_json::JsonValue;
 use memory_service::config::{LlmProvider, load_config_file, parse_config};
-use memory_service::env_compat::{Env, env_value};
 
 use super::serve::{ServeOpts, run_serve};
 use super::store_write::{obj, str_val};
@@ -20,9 +20,9 @@ fn trimmed(env: &Env, name: &str) -> Option<String> {
 }
 
 pub fn container_config(env: &Env, data_dir: &str) -> JsonValue {
-    let namespace = trimmed(env, "MEMORY_NAMESPACE").unwrap_or_else(|| "default".to_owned());
-    let provider = trimmed(env, "MEMORY_LLM_PROVIDER")
-        .unwrap_or_else(|| LlmProvider::OpenAi.as_str().to_owned());
+    let namespace = trimmed(env, "BFM_NAMESPACE").unwrap_or_else(|| "default".to_owned());
+    let provider =
+        trimmed(env, "BFM_LLM_PROVIDER").unwrap_or_else(|| LlmProvider::OpenAi.as_str().to_owned());
     let mut m: Vec<(String, JsonValue)> = vec![
         ("data_dir".to_owned(), str_val(data_dir)),
         ("storage_driver".to_owned(), str_val("sqlite")),
@@ -40,10 +40,10 @@ pub fn container_config(env: &Env, data_dir: &str) -> JsonValue {
         ),
     ];
     for (key, name) in [
-        ("model_fast", "MEMORY_MODEL_FAST"),
-        ("model_deep", "MEMORY_MODEL_DEEP"),
-        ("llm_base_url", "MEMORY_LLM_BASE_URL"),
-        ("embedding_model", "MEMORY_EMBEDDING_MODEL"),
+        ("model_fast", "BFM_MODEL_FAST"),
+        ("model_deep", "BFM_MODEL_DEEP"),
+        ("llm_base_url", "BFM_LLM_BASE_URL"),
+        ("embedding_model", "BFM_EMBEDDING_MODEL"),
     ] {
         if let Some(v) = trimmed(env, name) {
             m.push((key.to_owned(), str_val(&v)));
@@ -53,7 +53,7 @@ pub fn container_config(env: &Env, data_dir: &str) -> JsonValue {
 }
 
 pub fn ensure_container_config(data_dir: &str) -> Result<(String, bool), String> {
-    let file = path_join(&[data_dir, "memory.toml"]);
+    let file = path_join(&[data_dir, memory_core::compat::config_name_in(data_dir)]);
     if Path::new(&file).exists() {
         return Ok((file, false));
     }
@@ -90,7 +90,7 @@ pub async fn run_container(sys: &Sys) -> CommandResult {
 pub fn backup_check(cfg: &memory_service::config::Config) -> Result<(), String> {
     if cfg.backup_driver != memory_service::config::BackupDriver::None && cfg.backup_dir.is_none() {
         return Err(format!(
-            "backup_driver \"{}\" in a container needs an explicit backup_dir; containers run no backup scheduler, so run `memory backup now` from your own scheduler",
+            "backup_driver \"{}\" in a container needs an explicit backup_dir; containers run no backup scheduler, so run `bfm backup now` from your own scheduler",
             cfg.backup_driver.as_str()
         ));
     }
@@ -98,8 +98,8 @@ pub fn backup_check(cfg: &memory_service::config::Config) -> Result<(), String> 
 }
 
 async fn container(env: &Env, home: &str) -> Result<CommandResult, String> {
-    let data_dir = trimmed(env, "MEMORY_DATA_DIR").unwrap_or_else(|| DATA_DIR.to_owned());
-    let postgres = env_value(env, "MEMORY_STORAGE_DRIVER").as_deref() == Some("postgres");
+    let data_dir = trimmed(env, "BFM_DATA_DIR").unwrap_or_else(|| DATA_DIR.to_owned());
+    let postgres = env_value(env, "BFM_STORAGE_DRIVER").as_deref() == Some("postgres");
     let mut created: Option<String> = None;
     let cfg = if postgres {
         parse_config(&container_config(env, &data_dir), env, home)
@@ -164,7 +164,7 @@ mod tests {
             .is_ok()
         );
     }
-    use memory_service::env_compat::env_of;
+    use memory_core::compat::env_of;
 
     #[test]
     fn container_config_uses_personal_default_namespace_unless_selected() {
@@ -175,7 +175,7 @@ mod tests {
             Some("default")
         );
         assert_eq!(
-            container_config(&env_of([("MEMORY_NAMESPACE", "work")]), "/data")
+            container_config(&env_of([("BFM_NAMESPACE", "work")]), "/data")
                 .get("default_namespace")
                 .and_then(JsonValue::as_str),
             Some("work")
@@ -194,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_volume_gets_memory_toml() {
+    fn a_fresh_volume_gets_bfm_toml() {
         let dir = std::env::temp_dir().join(format!("memory-container-{}", uuid::Uuid::new_v4()));
         let data_dir = dir.to_string_lossy().into_owned();
         let file = match ensure_container_config(&data_dir) {
