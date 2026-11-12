@@ -70,7 +70,7 @@
     "tag": "memories",
     "coverage": "full",
     "summary": "List, search or fetch several memories",
-    "description": "Three views share this route. With ids (comma separated, up to 50) it returns those memories and lists the missing ones. With q it returns a ranked search page. Otherwise it lists memories newest first. Cursors from search expire after 10 minutes.",
+    "description": "Three views share this route. With ids (comma separated, up to 50) it returns those memories and lists the missing ones. With q it returns a ranked search page. Otherwise it lists memories newest first. Cursors from search expire after 10 minutes. When the server has an embedding provider configured but not ready (no key, or the embedding width is not yet known), the search view answers 503 unavailable with the reason in the message; set embedding_driver to none for lexical search only.",
     "query": [
       { "name": "q", "type": "string", "description": "Search text. Selects the search view." },
       {
@@ -99,13 +99,14 @@
       }
     ],
     "responses": { "200": { "oneOf": ["MemoryList", "MemorySearchPage", "MemoryMany"] } },
-    "errors": [400, 403]
+    "errors": [400, 403, 404, 503]
   },
   "POST /v1/memories": {
     "operationId": "memories.write",
     "tag": "memories",
     "coverage": "full",
     "summary": "Store one memory directly, bypassing extraction",
+    "description": "Writing the same content again answers 200 with the id of the memory that already holds it and duplicate true. Send idempotencyKey to make a retry of a changed request safe as well. The body needs Content-Type: application/json.",
     "body": {
       "ref": "MemoryWrite",
       "required": true,
@@ -114,7 +115,7 @@
     "responses": {
       "200": { "ref": "MemoryWritten", "example": { "id": "mem-c54d686ee84cb4196aa70fc8", "duplicate": false } }
     },
-    "errors": [400, 403, 413]
+    "errors": [400, 403, 404, 413]
   },
   "GET /v1/memories/counts": {
     "operationId": "memories.counts",
@@ -171,7 +172,7 @@
     "tag": "memories",
     "coverage": "full",
     "summary": "Mark one memory forgotten",
-    "description": "Reversible only by an operator. Like every mutation it needs a JSON Content-Type header.",
+    "description": "Reversible only by an operator. The request has no body, so no Content-Type header is needed.",
     "responses": { "200": { "ref": "MemoryForgotten" } },
     "errors": [400, 403, 404]
   },

@@ -83,6 +83,53 @@ async fn host_content_type_json_and_non_api_path_guards_are_preserved() {
 }
 
 #[tokio::test]
+async fn a_content_type_is_required_only_when_a_request_carries_a_body() {
+    let doc = fixture();
+    let live = boot(local_gate(), Arc::new(Stub), server_cfg(&doc)).await;
+    let host = format!("127.0.0.1:{}", live.port);
+
+    let bodiless_delete = serde_json::json!({
+        "method": "DELETE",
+        "target": "/v1/memories/mem-aaaaaaaaaaaaaaaaaaaaaaaa",
+        "headers": [["Host", "{host}"]]
+    });
+    let deleted = parse(
+        &exchange(live.port, wire(&bodiless_delete, &host)).await,
+        &host,
+    );
+    assert_eq!(deleted.status, 200, "{}", deleted.body);
+
+    let bodiless_post = serde_json::json!({
+        "method": "POST",
+        "target": "/v1/memories",
+        "headers": [["Host", "{host}"]]
+    });
+    let posted = parse(
+        &exchange(live.port, wire(&bodiless_post, &host)).await,
+        &host,
+    );
+    assert_eq!(posted.status, 200, "{}", posted.body);
+
+    let untyped_body = serde_json::json!({
+        "method": "POST",
+        "target": "/v1/memories",
+        "headers": [["Host", "{host}"]],
+        "body": "{\"content\":\"x\"}"
+    });
+    let refused = parse(
+        &exchange(live.port, wire(&untyped_body, &host)).await,
+        &host,
+    );
+    assert_eq!(refused.status, 400);
+    assert!(refused.body.contains("invalid_request"), "{}", refused.body);
+    assert!(
+        refused.body.contains("Content-Type: application/json"),
+        "{}",
+        refused.body
+    );
+}
+
+#[tokio::test]
 async fn cors_allows_only_content_type_and_rejects_foreign_origins() {
     let doc = fixture();
     let live = boot(local_gate(), Arc::new(Stub), server_cfg(&doc)).await;

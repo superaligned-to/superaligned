@@ -152,10 +152,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         .await
         .map_err(Fault::internal)?;
         let Some(written) = outcome.written.first() else {
-            let why = outcome
-                .rejected
-                .first()
-                .map_or("unknown", |r| r.reason.as_str());
+            let first = outcome.rejected.first();
+            if let Some(r) = first
+                && r.reason == "duplicate"
+                && let Some(kept) = &r.kept_id
+            {
+                if let Some(fp) = &fingerprint {
+                    record_fingerprint(&self.data_dir, fp).await?;
+                }
+                return Ok((kept.clone(), true));
+            }
+            let why = first.map_or("unknown", |r| r.reason.as_str());
             return Err(Fault::bad_request(format!("write refused: {why}")));
         };
         if let Some(fp) = &fingerprint {

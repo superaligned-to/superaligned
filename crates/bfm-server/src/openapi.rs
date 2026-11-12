@@ -11,7 +11,7 @@ const ERRORS: [(u16, &str, &str); 8] = [
     (
         400,
         "InvalidRequest",
-        "The request is malformed, or a value is out of range. Code invalid_request or cursor_invalid.",
+        "The request is malformed, a value is out of range, or a body was sent without Content-Type: application/json. Code invalid_request or cursor_invalid.",
     ),
     (
         401,
@@ -26,7 +26,7 @@ const ERRORS: [(u16, &str, &str); 8] = [
     (
         404,
         "NotFound",
-        "No such record, or the route is not served by this edition. Code not_found or not_available_on_edition.",
+        "No such record or namespace, or the route is not served by this edition. Code not_found or not_available_on_edition.",
     ),
     (
         409,
@@ -46,11 +46,11 @@ const ERRORS: [(u16, &str, &str); 8] = [
     (
         503,
         "Unavailable",
-        "A dependency is not ready. Code unavailable.",
+        "A dependency is not ready, such as the embedding provider. Code unavailable.",
     ),
 ];
 
-const INFO: &str = "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. Pick a namespace with ?namespace=; without it the default namespace applies. A bearer token is sent only when the server requires one: the local server on loopback needs none. Routes marked x-edition: ee are served by the enterprise edition and answer 404 not_available_on_edition here.";
+const INFO: &str = "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. Pick a namespace with ?namespace=; without it the default namespace applies, and a namespace that is not in the server config answers 404 not_found. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none. Routes marked x-edition: ee are served by the enterprise edition and answer 404 not_available_on_edition here.";
 
 fn status_text(status: &str) -> &'static str {
     match status {
@@ -281,7 +281,7 @@ pub fn document() -> Result<Value, String> {
             "title": "BFM HTTP API",
             "version": env!("CARGO_PKG_VERSION"),
             "description": INFO,
-            "license": {"name": "Apache-2.0"}
+            "license": {"name": "MIT"}
         },
         "servers": [{"url": "http://127.0.0.1:8787", "description": "A local server"}],
         "security": [{}, {"bearerAuth": []}],

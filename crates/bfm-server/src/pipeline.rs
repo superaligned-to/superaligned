@@ -111,11 +111,6 @@ async fn read_body(
     require_json: bool,
     limit: usize,
 ) -> Result<JsonValue, Fail> {
-    if require_json && !is_json_content_type(head.header("content-type")) {
-        return Err(Fail::range(
-            "mutations require Content-Type: application/json",
-        ));
-    }
     let bytes = match Limited::new(body, limit).collect().await {
         Ok(c) => c.to_bytes(),
         Err(err)
@@ -129,6 +124,11 @@ async fn read_body(
     };
     if bytes.is_empty() {
         return Ok(JsonValue::Object(Vec::new()));
+    }
+    if require_json && !is_json_content_type(head.header("content-type")) {
+        return Err(Fail::range(
+            "a request body requires Content-Type: application/json",
+        ));
     }
     let text = String::from_utf8_lossy(&bytes);
     JsonValue::from_json_str(&text).map_err(|_| Fail::range("request body is not valid JSON"))
