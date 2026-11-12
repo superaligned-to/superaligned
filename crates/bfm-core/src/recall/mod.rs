@@ -624,9 +624,20 @@ pub fn diversify(ranked: &[Ranked], lambda: f64, limit: i64) -> Vec<Ranked> {
     if limit <= 0 {
         return Vec::new();
     }
-    let toks: Vec<HashSet<String>> = ranked
+    let mut interned: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    let toks: Vec<Vec<u32>> = ranked
         .iter()
-        .map(|r| content_tokens(&r.file.content).into_iter().collect())
+        .map(|r| {
+            let mut ids: Vec<u32> = content_tokens(&r.file.content)
+                .into_iter()
+                .map(|token| {
+                    let next = interned.len() as u32;
+                    *interned.entry(token).or_insert(next)
+                })
+                .collect();
+            ids.sort_unstable();
+            ids
+        })
         .collect();
     let mut sims: Vec<f64> = vec![0.0; ranked.len()];
     let mut remaining: Vec<usize> = (0..ranked.len()).collect();
@@ -645,7 +656,7 @@ pub fn diversify(ranked: &[Ranked], lambda: f64, limit: i64) -> Vec<Ranked> {
         let p = remaining.remove(best_index);
         chosen.push(p);
         for &c in &remaining {
-            let overlap = toks[c].iter().filter(|t| toks[p].contains(*t)).count();
+            let overlap = sorted_overlap(&toks[c], &toks[p]);
             let union = toks[c].len() + toks[p].len() - overlap;
             let sim = if union == 0 {
                 0.0
@@ -658,13 +669,30 @@ pub fn diversify(ranked: &[Ranked], lambda: f64, limit: i64) -> Vec<Ranked> {
     chosen.into_iter().map(|i| ranked[i].clone()).collect()
 }
 
+fn sorted_overlap(a: &[u32], b: &[u32]) -> usize {
+    let (mut i, mut j, mut n) = (0, 0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                n += 1;
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    n
+}
+
 /// `content.toLowerCase().split(/[^\p{L}\p{N}]+/u)`, unique, longer than two
 /// UTF-16 code units.
 fn content_tokens(content: &str) -> Vec<String> {
     let lowered = js_to_lowercase(content);
+    let mut seen: HashSet<&str> = HashSet::new();
     let mut out: Vec<String> = Vec::new();
     for token in split_on_non_word(&lowered) {
-        if js_length(token) > 2 && !out.iter().any(|seen| seen == token) {
+        if js_length(token) > 2 && seen.insert(token) {
             out.push(token.to_owned());
         }
     }
