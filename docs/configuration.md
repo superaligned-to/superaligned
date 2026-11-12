@@ -4,6 +4,56 @@ Every config file of a local install is TOML: `bfm.toml` (the install), `<data_d
 
 `bfm doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to BFM. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest log, which the idle flush sends to extraction.
 
+## Profiles
+
+A profile specializes what BFM extracts for a domain. It adds to the default vocabulary: entity types, memory categories, edge types between entities, and short instructions for the extraction and judge models. A namespace lists the profiles it uses in `bfm.toml`:
+
+```toml
+[[namespaces]]
+name = "team"
+profiles = ["coding", "org"]
+```
+
+| Profile   | Entity types                                | Categories              | Edges                                   |
+| --------- | ------------------------------------------- | ----------------------- | --------------------------------------- |
+| `coding`  | module, file, service, library, ticket      | `fix_pattern`, `gotcha` | `depends_on`, `affects`, `owned_by`     |
+| `product` | goal, metric, feature, customer, competitor | `assumption`, `finding` | `measured_by`, `serves`, `requested_by` |
+| `org`     | team, role, vendor                          | `policy`                | `member_of`, `holds`, `owns`            |
+
+Profiles are additive. A later profile in the list replaces an earlier entry with the same name, and the instructions are joined in order. The default types cannot be redefined:
+
+- **Categories:** `fact`, `decision`, `preference`, `commitment`, `relationship`, `principle`, `moment`, `skill`, `procedure`, `correction`.
+- **Entity prefixes:** `person`, `project`, `company`, `agent`.
+- **Edges:** `supersedes`, `corrects`, `contradicts`, `about`, `co_occurs`, `supports`, `elaborates`.
+
+Write your own as a TOML file in `~/.bfm/profiles/<id>.toml` (at most 64 KB) and list its id:
+
+```toml
+id = "support"
+
+[instructions]
+extract = "Record the customer's product, the symptom, the cause and the fix."
+judge = "Keep fixes with their cause."
+
+[[entity_types]]
+prefix = "customer"
+desc = "A customer account"
+
+[[categories]]
+name = "known_issue"
+desc = "A symptom with its cause and workaround"
+base_importance = 0.7
+
+[[edge_types]]
+name = "affects"
+desc = "The issue affects this product"
+from = ["customer"]
+```
+
+Descriptions stop at 300 characters, the extraction instruction at 2,000 and the judge instruction at 600. `bfm doctor` checks every profile and warns when a namespace adds more than 10 types of one kind, because extraction gets less reliable above that.
+
+Profiles can lower recall quality or change recall latency: they change what is extracted, how memories are linked and how they are weighted. The recall numbers on this project's benchmark pages are measured on the default profile only. Measure a profile with your own questions before relying on it.
+
 ## Storage
 
 | `storage_driver`              | Data location                                                                                |
@@ -38,7 +88,7 @@ Backups are off until `backup_driver` is set.
 
 | Key                              | Default                     | Meaning                                                                       |
 | -------------------------------- | --------------------------- | ----------------------------------------------------------------------------- |
-| `backup_driver`                  | `none`                      | `none` or `filesystem`                                |
+| `backup_driver`                  | `none`                      | `none` or `filesystem`                                                        |
 | `backup_dir`                     | `backups` beside `data_dir` | Filesystem sink root; must be outside `data_dir`; required in a container     |
 | `backup_time_of_day`             | `03:30`                     | Local time of the daily snapshot taken by `bfm serve`                         |
 | `backup_keep_daily`              | `7`                         | Newest snapshot per local day kept, for this many days                        |
