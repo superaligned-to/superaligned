@@ -93,9 +93,14 @@ pub async fn run(l: &Layout, u: &Upgrade, stamp: &str) -> Result<Vec<String>, St
     }
 
     cluster::start(&old, &data, &l.log(), &sock).await?;
-    let before = cluster::fingerprint(&old, &sock).await;
+    let names = cluster::names(&old, &sock).await;
+    let before = match &names {
+        Ok(n) => cluster::fingerprint(&old, &sock, n).await,
+        Err(e) => Err(e.clone()),
+    };
     cluster::stop(&old, &data).await?;
     let before = before?;
+    let names = names?;
 
     let sums = cluster::checksums(&old, &data).await?;
     let flag = if sums {
@@ -103,7 +108,7 @@ pub async fn run(l: &Layout, u: &Upgrade, stamp: &str) -> Result<Vec<String>, St
     } else {
         "--no-data-checksums"
     };
-    let res = migrate(l, &old, &new, &next, &sock, flag, &before).await;
+    let res = migrate(l, &old, &new, &next, &sock, flag, &(before.clone(), names)).await;
     let _ = std::fs::remove_file(l.cluster.join("delete_old_cluster.sh"));
     if let Err(e) = res {
         let _ = std::fs::remove_dir_all(&next);
@@ -151,9 +156,10 @@ async fn migrate(
     next: &Path,
     sock: &Path,
     flag: &str,
-    before: &str,
+    seen: &(String, cluster::Names),
 ) -> Result<(), String> {
-    cluster::initdb(new, next, &[flag]).await?;
+    let (before, names) = (seen.0.as_str(), &seen.1);
+    cluster::initdb(new, next, names.user, &[flag]).await?;
     let upgrade = |check: bool| {
         let mut c = Command::new(cluster::bin(new, "pg_upgrade"));
         c.current_dir(&l.cluster)
@@ -167,7 +173,7 @@ async fn migrate(
             .arg(next)
             .arg("-s")
             .arg(sock)
-            .args(["-U", cluster::USER]);
+            .args(["-U", names.user]);
         if check {
             c.arg("--check");
         }
@@ -180,7 +186,7 @@ async fn migrate(
         .await
         .map_err(|e| format!("pg_upgrade failed: {e}"))?;
     cluster::start(new, next, &l.log(), sock).await?;
-    let after = cluster::fingerprint(new, sock).await;
+    let after = cluster::fingerprint(new, sock, names).await;
     cluster::stop(new, next).await?;
     let after = after?;
     if after != before {

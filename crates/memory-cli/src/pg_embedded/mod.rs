@@ -168,6 +168,7 @@ pub fn not_installed() -> String {
 #[derive(Debug)]
 pub struct Running {
     pub dsn: String,
+    pub names: cluster::Names,
     pub started: bool,
     dist: PathBuf,
     data: PathBuf,
@@ -191,9 +192,9 @@ impl Running {
             "-p",
             &cluster::PORT.to_string(),
             "-U",
-            cluster::USER,
+            self.names.user,
             "-d",
-            cluster::DB,
+            self.names.db,
             "-Fc",
             "-Z",
             "6",
@@ -243,7 +244,7 @@ pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
                 ));
             }
             private_dir(&l.cluster)?;
-            cluster::initdb(&dist, &l.data(), &[]).await?;
+            cluster::initdb(&dist, &l.data(), cluster::USER, &[]).await?;
         }
         Plan::Same => {}
         Plan::Major { from, to } => {
@@ -257,9 +258,10 @@ pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
     if cluster::running(&dist, &data).await {
         let sock = cluster::pid_socket(&data)
             .ok_or_else(|| format!("{}: no socket directory in postmaster.pid", data.display()))?;
-        cluster::ensure_db(&dist, &sock).await?;
+        let names = cluster::ensure_db(&dist, &sock).await?;
         return Ok(Running {
-            dsn: cluster::dsn(&sock),
+            dsn: cluster::dsn(&sock, &names),
+            names,
             started: false,
             dist,
             data,
@@ -267,17 +269,20 @@ pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
     }
     let sock = l.socket_dir()?;
     cluster::start(&dist, &data, &l.log(), &sock).await?;
-    let run = Running {
-        dsn: cluster::dsn(&sock),
+    let names = match cluster::ensure_db(&dist, &sock).await {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = cluster::stop(&dist, &data).await;
+            return Err(e);
+        }
+    };
+    Ok(Running {
+        dsn: cluster::dsn(&sock, &names),
+        names,
         started: true,
         dist,
         data,
-    };
-    if let Err(e) = cluster::ensure_db(&run.dist, &sock).await {
-        let _ = run.stop().await;
-        return Err(e);
-    }
-    Ok(run)
+    })
 }
 
 pub async fn install(

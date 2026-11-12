@@ -4,12 +4,27 @@ use std::process::Stdio;
 use sha2::{Digest as _, Sha256};
 use tokio::process::Command;
 
-pub const USER: &str = "memory";
-pub const DB: &str = "memory";
+pub const USER: &str = "bfm";
+pub const DB: &str = "bfm";
+pub const OLD_USER: &str = "memory";
+pub const OLD_DB: &str = "memory";
 pub const PORT: u16 = 5432;
 pub const SOCKET_MAX: usize = 103;
 pub const CONF: &str = "memory.conf";
 const INCLUDE: &str = "include_if_exists = 'memory.conf'";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Names {
+    pub user: &'static str,
+    pub db: &'static str,
+}
+
+pub const NEW: Names = Names { user: USER, db: DB };
+
+pub const OLD: Names = Names {
+    user: OLD_USER,
+    db: OLD_DB,
+};
 
 #[must_use]
 pub fn socket_len(dir: &Path) -> usize {
@@ -31,10 +46,13 @@ pub fn socket_dir(run: &Path, tmp: &Path, uid: u32) -> PathBuf {
 }
 
 #[must_use]
-pub fn dsn(sock: &Path) -> String {
+pub fn dsn(sock: &Path, names: &Names) -> String {
     let host: String =
         form_urlencoded::byte_serialize(sock.as_os_str().as_encoded_bytes()).collect();
-    format!("postgresql://{USER}@/{DB}?host={host}&port={PORT}&sslmode=disable")
+    format!(
+        "postgresql://{}@/{}?host={host}&port={PORT}&sslmode=disable",
+        names.user, names.db
+    )
 }
 
 #[must_use]
@@ -69,13 +87,13 @@ pub async fn exec(cmd: &mut Command) -> Result<String, String> {
     Err(format!("{name} failed ({}): {msg}", out.status))
 }
 
-pub async fn initdb(dist: &Path, data: &Path, extra: &[&str]) -> Result<(), String> {
+pub async fn initdb(dist: &Path, data: &Path, user: &str, extra: &[&str]) -> Result<(), String> {
     super::private_dir(data)?;
     exec(
         Command::new(bin(dist, "initdb"))
             .arg("-D")
             .arg(data)
-            .args(["-U", USER, "-E", "UTF8", "--locale=C"])
+            .args(["-U", user, "-E", "UTF8", "--locale=C"])
             .args(["--auth-local=trust", "--auth-host=reject"])
             .args(extra),
     )
@@ -143,31 +161,70 @@ pub async fn stop(dist: &Path, data: &Path) -> Result<(), String> {
     .map(|_| ())
 }
 
-pub async fn psql(dist: &Path, sock: &Path, db: &str, sql: &str) -> Result<String, String> {
+pub async fn psql(
+    dist: &Path,
+    sock: &Path,
+    user: &str,
+    db: &str,
+    sql: &str,
+) -> Result<String, String> {
     exec(
         Command::new(bin(dist, "psql"))
             .arg("-h")
             .arg(sock)
-            .args(["-p", &PORT.to_string(), "-U", USER, "-d", db])
+            .args(["-p", &PORT.to_string(), "-U", user, "-d", db])
             .args(["-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", sql]),
     )
     .await
 }
 
-pub async fn ensure_db(dist: &Path, sock: &Path) -> Result<(), String> {
+async fn user_of(dist: &Path, sock: &Path) -> Result<&'static str, String> {
+    let first = psql(dist, sock, USER, "postgres", "select 1").await;
+    if first.is_ok() {
+        return Ok(USER);
+    }
+    match psql(dist, sock, OLD_USER, "postgres", "select 1").await {
+        Ok(_) => Ok(OLD_USER),
+        Err(_) => first.map(|_| USER),
+    }
+}
+
+pub async fn names(dist: &Path, sock: &Path) -> Result<Names, String> {
+    let user = user_of(dist, sock).await?;
     let found = psql(
         dist,
         sock,
+        user,
         "postgres",
-        &format!("select 1 from pg_database where datname = '{DB}'"),
+        &format!("select datname from pg_database where datname in ('{DB}', '{OLD_DB}')"),
     )
     .await?;
-    if found.trim() == "1" {
-        return Ok(());
+    let has = |n: &str| found.lines().any(|l| l.trim() == n);
+    let db = if has(DB) || !has(OLD_DB) { DB } else { OLD_DB };
+    Ok(Names { user, db })
+}
+
+pub async fn ensure_db(dist: &Path, sock: &Path) -> Result<Names, String> {
+    let n = names(dist, sock).await?;
+    let found = psql(
+        dist,
+        sock,
+        n.user,
+        "postgres",
+        &format!("select 1 from pg_database where datname = '{}'", n.db),
+    )
+    .await?;
+    if found.trim() != "1" {
+        psql(
+            dist,
+            sock,
+            n.user,
+            "postgres",
+            &format!("create database {}", n.db),
+        )
+        .await?;
     }
-    psql(dist, sock, "postgres", &format!("create database {DB}"))
-        .await
-        .map(|_| ())
+    Ok(n)
 }
 
 pub async fn checksums(dist: &Path, data: &Path) -> Result<bool, String> {
@@ -191,8 +248,8 @@ pub fn checksums_of(controldata: &str) -> Option<bool> {
 
 pub const FINGERPRINT: &str = "select table_schema || '.' || table_name || '=' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text from information_schema.tables where table_type = 'BASE TABLE' and table_schema not in ('pg_catalog', 'information_schema') order by 1";
 
-pub async fn fingerprint(dist: &Path, sock: &Path) -> Result<String, String> {
-    psql(dist, sock, DB, FINGERPRINT).await
+pub async fn fingerprint(dist: &Path, sock: &Path, names: &Names) -> Result<String, String> {
+    psql(dist, sock, names.user, names.db, FINGERPRINT).await
 }
 
 #[cfg(test)]
@@ -234,8 +291,12 @@ mod tests {
     #[test]
     fn the_dsn_names_the_socket_directory_and_no_tcp() {
         assert_eq!(
-            dsn(Path::new("/Users/me/.memory/postgres/run")),
-            "postgresql://memory@/memory?host=%2FUsers%2Fme%2F.memory%2Fpostgres%2Frun&port=5432&sslmode=disable"
+            dsn(Path::new("/Users/me/.memory/postgres/run"), &NEW),
+            "postgresql://bfm@/bfm?host=%2FUsers%2Fme%2F.memory%2Fpostgres%2Frun&port=5432&sslmode=disable"
+        );
+        assert_eq!(
+            dsn(Path::new("/r"), &OLD),
+            "postgresql://memory@/memory?host=%2Fr&port=5432&sslmode=disable"
         );
         let body = conf_body(Path::new("/tmp/it's"));
         assert!(body.contains("listen_addresses = ''"));

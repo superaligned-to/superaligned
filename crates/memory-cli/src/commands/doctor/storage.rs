@@ -130,7 +130,8 @@ async fn embedded(home: &str, data_dir: &str, r: &mut Report) {
         r.out.push("storage: cluster running".to_owned());
         return;
     };
-    match vector_mode(&cluster::dsn(&sock)).await {
+    let names = cluster::names(&d, &sock).await.unwrap_or(cluster::NEW);
+    match vector_mode(&cluster::dsn(&sock, &names)).await {
         Ok(m) => r.out.push(format!(
             "storage: cluster running on {}, vectors {m}",
             sock.display()
