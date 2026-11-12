@@ -63,7 +63,10 @@ Runner: [bfm-bench](https://github.com/superaligned-to/bfm-bench).
 Median over 14 questions on SQLite, 4,000-token budget, Apple M4 with 16 GB. The embedding provider call is not included.
 
 <p align="center">
-  <img alt="The BFM dashboard: a 3D galaxy of memories lighting up as recalls run" src="assets/demo.gif" width="100%">
+  <picture>
+    <source type="image/webp" srcset="assets/demo.webp">
+    <img alt="BFM recalling team memory: the graph lights up as the recall runs" src="assets/demo.gif" width="100%">
+  </picture>
 </p>
 
 ## Why BFM
