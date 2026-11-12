@@ -372,7 +372,7 @@ async fn a_socket_failure_names_the_reason() {
     let answer: Answer =
         Arc::new(|_| Err(ProbeError::new(Some("ECONNREFUSED"), "connection refused")));
     let r = run_harness_doctor_with(&probe(installed_files(), answer)).await;
-    assert!(r.err[0].starts_with("bridge reachability: http://127.0.0.1:8081/v1/namespaces is unreachable - the server answered but the memory service is not running"), "{:?}", r.err);
+    assert!(r.err[0].starts_with("bridge reachability: http://127.0.0.1:8081/v1/namespaces is unreachable - the server answered but the BFM service is not running"), "{:?}", r.err);
 }
 
 fn with_tools(url: &str) -> DoctorOpts {

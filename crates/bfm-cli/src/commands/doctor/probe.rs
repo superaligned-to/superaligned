@@ -15,7 +15,7 @@ type Stage = Box<dyn Fn(&str) -> Result<Scratch, String> + Send + Sync>;
 
 const START_MS: u64 = 10_000;
 const PROMPT_MS: u64 = 20_000;
-const PROBE_PROMPT: &str = "memory doctor hook probe: synthetic prompt, nothing to remember";
+const PROBE_PROMPT: &str = "bfm doctor hook probe: synthetic prompt, nothing to remember";
 
 pub struct Spawn {
     pub cmd: String,

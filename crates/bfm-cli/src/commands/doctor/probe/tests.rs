@@ -318,7 +318,7 @@ fn the_prompt_probe_reports_returned_context_per_harness_shape() {
     );
     let calls = calls.lock().unwrap_or_else(|e| e.into_inner());
     assert_eq!(calls.len(), 2);
-    assert!(calls[1].1.contains("memory doctor hook probe"));
+    assert!(calls[1].1.contains("bfm doctor hook probe"));
 }
 
 #[test]

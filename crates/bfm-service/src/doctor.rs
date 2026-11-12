@@ -62,7 +62,7 @@ impl CommandResult {
 
 pub const NO_HOST: &str = "the server hostname does not resolve";
 pub const BOX_DOWN: &str = "the server is off, asleep or unreachable";
-pub const SERVICE_DOWN: &str = "the server answered but the memory service is not running";
+pub const SERVICE_DOWN: &str = "the server answered but the BFM service is not running";
 pub const GATEWAY_DOWN: [u16; 3] = [502, 503, 504];
 
 /// The socket codes that map onto a reason. Node reads them off the error's
