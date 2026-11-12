@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
-  <a href="#see-it-work">Examples</a> ·
+  <a href="#without-and-with-bfm">Demo</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="#philosophy">Philosophy</a> ·
   <a href="#aclp">ACLP</a> ·
@@ -33,8 +33,6 @@
 
 ## Benchmarks
 
-LoCoMo accuracy on the 1,540 non-adversarial questions, for memory systems whose recall uses no generative model, scored with `gpt-4.1-mini` answers and a `gpt-4o-mini` judge. Context is the mean number of tokens sent to the answer model.
-
 | System                                                      | LoCoMo   | Context tokens |
 | ----------------------------------------------------------- | -------- | -------------- |
 | **BFM, 16k budget**                                         | **84.4** | 15,997         |
@@ -50,7 +48,7 @@ LoCoMo accuracy on the 1,540 non-adversarial questions, for memory systems whose
 | [Zep / Graphiti](https://github.com/getzep/graphiti)        | 63.8     | 1,862          |
 | [Memori](https://github.com/MemoriLabs/Memori)              | 41.3     | 8,139          |
 
-Competitor scores come from the [OmniMemEval](https://github.com/MemTensor/OmniMemEval) tables, which leave out MemOS because its recall path is closed. Our rows use the same two models and a judge prompt of the same kind, but our own answer prompt, so they are close and not identical. Each cell is one run, so gaps under about 3 points are noise, and 99 of the gold answers are wrong, which caps any system at 93.6. With `gpt-5.6-luna` as answer model and judge, the default 4k budget scores 78.9. The runner and full results are in the `membench` repository.
+Competitor scores are from [OmniMemEval](https://github.com/MemTensor/OmniMemEval). Ours use the same models with our own answer prompt, one run each, so gaps under about 3 points are noise. Runner and results: `membench`.
 
 ### Recall speed by store size
 
@@ -59,33 +57,64 @@ Competitor scores come from the [OmniMemEval](https://github.com/MemTensor/OmniM
 | 1,000    | 31.6   | 59.8   |
 | 10,000   | 41.3   | 68.9   |
 
-Keyword recall over a synthetic store of engineering notes, SQLite, one request at a time through `POST /v1/recalls` at the default 4,000-token budget, on an Apple M4 with 16 GB while other work ran. Larger sizes (30k, 100k, 250k and 1M) and the embedding series are in progress and will be added here when measured.
+Keyword recall, synthetic engineering notes, SQLite, `POST /v1/recalls` at the default 4,000-token budget, Apple M4 with 16 GB. Larger sizes (up to 1M) are in progress.
 
 <p align="center">
   <img alt="The BFM dashboard: a 3D galaxy of memories lighting up as recalls run" src="assets/demo.gif" width="100%">
 </p>
 
-<p align="center">
-  <sub>Every dot is a memory, every line a shared entity. Each pink burst is a recall lighting up what it pulled in. 6,255 nodes and 17,904 links from one conversation of the public LoCoMo dataset.</sub>
-</p>
-
 ## Why BFM
 
-- ⚡ **No model at recall time.** Search, a graph walk and a token-budgeted pack, with one embedding call. That is why it is fast, and it spends no generative-model tokens.
-- 📖 **The words, not just a summary.** Each memory keeps its source turns, and recall returns them beside it.
-- 📅 **Dates that mean something.** A memory carries the day it happened, not the day it was mentioned.
-- 🤫 **It knows when it knows nothing.** An unrelated prompt gets an empty context, not ten loose lines.
-- 🕰️ **Facts keep their history.** A memory can carry the window in which it was true, and `asOf` asks what was believed at a given instant.
-- 🏠 **Yours.** It listens on loopback, stores in Postgres or SQLite under `~/.bfm`, and calls only the providers you configure. MIT licensed.
+- **No model at recall.** Search, a graph walk and a token-budgeted pack. Fast, cheap, repeatable.
+- **Source turns.** Each memory keeps the words it came from, and recall returns them.
+- **Real dates.** The day it happened, not the day it was mentioned, plus `asOf` for facts that changed.
+- **Knows when it knows nothing.** An unrelated prompt gets an empty context.
+- **Yours.** Loopback, Postgres or SQLite, MIT licensed.
+
+## Without and with BFM
+
+A new session, a question about something discussed weeks ago.
+
+Without BFM:
+
+```text
+> What activities does Melanie partake in?
+
+Agent: I don't have any information about Melanie.
+```
+
+With BFM:
+
+```text
+> What activities does Melanie partake in?
+
+BFM adds, before the model runs:
+- Melanie: ... Last Fri I finally took my kids to a pottery workshop. We all made our own pots, it was fun and therapeutic!
+- Melanie: ... We even went on another camping trip in the forest.
+- Melanie shared a photo of a horse painting she made recently.
+
+Agent: Pottery, camping and painting.
+```
+
+The injected lines are real output from `POST /v1/recalls` on a public conversation (LoCoMo `conv-26`); the agent's reply is shown as an example. It found three of the four activities, and swimming was missed.
+
+Dates keep both days:
+
+```text
+### Sunday 7 May 2023
+- (said Monday 8 May 2023) Caroline attended an LGBTQ support group and found it powerful
+```
+
+Unrelated prompts get nothing, not ten loose lines:
+
+```json
+"context": "",
+"abstained": { "similarity": 0.1338, "floor": 0.6 }
+```
 
 ## Quickstart
 
-There are two ways to install, and both arrive with the first release:
-
-- **Desktop app.** Download the DMG. It installs the desktop app and the `bfm` command.
-- **CLI only.** Run the install script, which installs just `bfm`. You can add the desktop app later from the DMG.
-
-There is no tagged release yet, so neither download exists today. Build from source instead. You need [rustup](https://rustup.rs/); the toolchain is pinned in `rust-toolchain.toml`.
+Two install paths arrive with the first release: the **desktop app** (a DMG that installs the app and the `bfm` command) and **CLI only** (an install script; add the app later from the DMG). Until a release exists, build from source with [rustup](https://rustup.rs/).
 
 ```bash
 git clone git@github.com:superaligned-to/bfm.git
@@ -99,92 +128,37 @@ bfm doctor
 bfm serve
 ```
 
-`init` writes `~/.bfm/bfm.toml` and chooses storage, inference and agent connections. `doctor` checks the service, the models and every installed hook, and tells you what to fix. The service answers at <http://127.0.0.1:8787>. Local access needs no login, so keep it on loopback.
-
-Coming from an earlier install called `memory`? Run `bfm upgrade --dry-run` first. It moves `~/.memory` to `~/.bfm`, swaps the service and the agent registrations, and renames the database. `memory` keeps working as an alias for one release. See `CHANGELOG.md`.
+The service answers at <http://127.0.0.1:8787> with no login, so keep it on loopback. Coming from an install called `memory`? Run `bfm upgrade --dry-run` first; `memory` keeps working as an alias for one release.
 
 > **Are you an AI agent?** Run `bfm install <your host>`, then `bfm doctor`. The MCP tool schemas are in `crates/bfm-server/src/mcp/tools.json`.
 
-## See it work
-
-Three real calls, copied from one run on a local store. The data is a public conversation between two friends (LoCoMo `conv-26`) spread over several months. Each is a plain `POST /v1/recalls` with the default 4,000-token budget.
-
-### A fact that lives in four different sessions
-
-```bash
-curl -fsS "http://127.0.0.1:8787/v1/recalls?namespace=conv-26" \
-  -H 'Content-Type: application/json' \
-  -d '{"prompt":"What activities does Melanie partake in?"}'
-```
-
-Pottery, camping, painting and swimming each came up in a different conversation. One call returned 46 memories with the sources that back them:
-
-```text
-- Melanie: ... Last Fri I finally took my kids to a pottery workshop. We all made our own pots, it was fun and therapeutic!
-- Melanie: ... We even went on another camping trip in the forest.
-- Melanie shared a photo of a horse painting she made recently.
-```
-
-Three of the four activities arrive in one call. Swimming does not.
-
-### A date the speaker never said out loud
-
-```bash
--d '{"prompt":"When did Caroline go to the LGBTQ support group?"}'
-```
-
-```text
-### Sunday 7 May 2023
-- (said Monday 8 May 2023) Caroline attended an LGBTQ support group and found it powerful
-```
-
-The turn was said on Monday and is about Sunday. Both dates are in the line, so the agent answers "7 May 2023" instead of guessing from the wrong one.
-
-### Nothing relevant
-
-```bash
--d '{"prompt":"What is the capital of Mongolia?","surface":"hook"}'
-```
-
-```json
-"context": "",
-"abstained": { "similarity": 0.1338, "floor": 0.6 }
-```
-
-The best match scored 0.13 against a floor of 0.6, so the agent gets no memory instead of ten irrelevant ones.
-
 ## Philosophy
 
-The thinking happens once, when a session ends: a model you configure turns the turns into memories linked through the entities they mention, and the source turns stay beside them. Recall is then a lookup. The prompt is embedded and keyword-searched, matching entities seed a walk over the memory graph, and the results are ranked and packed into a token budget together with their sources.
-
-No model runs on that path, so recall is fast, cheap and repeatable, and an agent can afford to call it before every prompt. When nothing clears the similarity floor, recall returns nothing instead of noise. Everything runs on your machine, and the numbers above come with their caveats.
+- **Zero overhead.** No model call and no tool call on the recall path. Nothing for the agent to decide.
+- **Recall speed.** Recall is a lookup, so it stays fast as the store grows.
+- **Agents should not have to remember to remember.** Hooks capture sessions and add context before each prompt.
+- **Data quality.** The thinking happens once, at capture: linked entities, source turns, event dates, validity windows. Nothing relevant means nothing injected.
 
 ## ACLP
 
-The [Agent Context Lifecycle Protocol](https://github.com/superaligned-to/aclp) is a small JSON-RPC protocol. An agent harness reports lifecycle events (input, model calls, tool calls, sessions) to a server and, at the points where it can pause, waits for the server's answer. A harness installs one ACLP hook, and that hook sends each event to every server registered with it. BFM is an ACLP server: it captures the events, and answers the input event with context before the model sees the prompt.
+[ACLP](https://github.com/superaligned-to/aclp), the Agent Context Lifecycle Protocol, is a small JSON-RPC protocol. A harness reports lifecycle events to a server and waits for its answer where it can pause. A harness installs one ACLP hook, which sends each event to every registered server. BFM is an ACLP server: it captures events and answers the input event with context before the model sees the prompt.
 
 ```http
 POST /aclp HTTP/1.1
-Content-Type: application/json
-
 {"jsonrpc": "2.0", "id": "input-1", "method": "input.submitted",
  "params": {"sessionId": "session-1", "content": [{"type": "text", "text": "Create a TypeScript class."}]}}
 ```
 
 ```http
 HTTP/1.1 200 OK
-Content-Type: application/json
-
 {"jsonrpc": "2.0", "id": "input-1", "result": {"context": ["Prefer plain functions over classes."]}}
 ```
 
-`bfm install <host>` does the wiring: `aclp install <host>` for the hook, then `aclp server add bfm --url <aclp endpoint> --harness <host>` to register BFM, which the daemon serves on port 8788. That needs Node.js 22+ and `aclp` (`npm i -g @superaligned/aclp`) or `npx`. Add `--dry-run` to preview the commands and files.
+`bfm install <host>` installs the hook with `aclp install <host>` and registers BFM (port 8788) with `aclp server add`. It needs Node.js 22+ and `aclp` or `npx`; `--dry-run` previews it.
 
 ## Agents
 
-`bfm install <target>` wires an agent host: `claude-code`, `codex`, `opencode`, `openclaw`, `omp`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`. Reinstalling removes BFM's earlier hooks and plugins and leaves your other hooks alone.
-
-MCP-only clients, such as Claude Desktop, can launch the bridge, which forwards to the running service:
+`bfm install <target>` wires `claude-code`, `codex`, `opencode`, `openclaw`, `omp`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli` or `devin-cli`. MCP-only clients such as Claude Desktop launch the bridge:
 
 ```json
 {
@@ -198,11 +172,11 @@ MCP-only clients, such as Claude Desktop, can launch the bridge, which forwards 
 }
 ```
 
-The service also accepts MCP JSON-RPC at `http://127.0.0.1:8787/mcp`. An MCP client reaches memory through tools it chooses to call; automatic context before each prompt needs a host that supports an ACLP hook.
+MCP is also served at `http://127.0.0.1:8787/mcp`. MCP clients call recall as a tool; automatic context before each prompt needs an ACLP hook.
 
 ## Dashboard
 
-`bfm-ui` is a read-only dashboard over the HTTP API: overview, memories, activity and recalls, ingestion, and the 3D graph. Build it with Node.js 26.11.1 and pnpm 10.30.3, then start it next to a running server:
+A read-only dashboard over the HTTP API: overview, memories, activity, ingestion and the 3D graph.
 
 ```bash
 pnpm install --frozen-lockfile
@@ -210,7 +184,7 @@ pnpm --filter bfm-ui build
 pnpm --filter bfm-ui start -- --url http://127.0.0.1:8787
 ```
 
-Open <http://127.0.0.1:8790>. The macOS desktop app in `apps/desktop` wraps the same dashboard in a Tauri shell with a menu-bar status icon and a quick recall shortcut. See `apps/desktop/README.md`.
+Open <http://127.0.0.1:8790>. The macOS app in `apps/desktop` wraps it with a menu-bar icon and a quick recall shortcut.
 
 ## HTTP API
 
@@ -233,30 +207,59 @@ Anything else can feed BFM through `POST /v1/ingest` (a batch) and `POST /v1/ing
 
 ## SDKs
 
-Clients for TypeScript, Rust and Python live in [`sdks/`](sdks/README.md). None is published yet; install from a checkout.
-
-```bash
-pnpm add ./sdks/typescript          # @superaligned-to/bfm
-cargo add bfm --path sdks/rust      # crate bfm
-pip install ./sdks/python           # bfm
-```
+TypeScript, Rust and Python clients live in [`sdks/`](sdks/README.md). None is published yet; install from a checkout.
 
 ```ts
-const recall = yield* bfm.recalls.run({ prompt: "Which datastore do we use?" });
+import { makeBfmClient, runPromise } from '@superaligned-to/bfm'
+
+const bfm = await runPromise(makeBfmClient({ baseUrl: 'http://127.0.0.1:8787' }))
+await runPromise(bfm.memories.write({ content: 'Use PostgreSQL for the project datastore.', category: 'decision' }))
+const recall = await runPromise(bfm.recalls.run({ prompt: 'Which datastore do we use?' }))
+console.log(recall.context)
 ```
 
 ```rust
+let client = bfm::Client::builder("http://127.0.0.1:8787").build()?;
+client.memories().write(&Write::new("Use PostgreSQL for the project datastore.", "decision")).await?;
 let recall = client.recalls().run(&Recall::new("Which datastore do we use?")).await?;
+println!("{}", recall.context);
 ```
 
 ```python
-recall = client.recalls.run(prompt="Which datastore do we use?")
+from bfm import Client
+
+with Client("http://127.0.0.1:8787") as client:
+    client.memories.write("Use PostgreSQL for the project datastore.", "decision")
+    print(client.recalls.run("Which datastore do we use?").context)
 ```
 
 ## Configuration
 
-Config files are TOML: `bfm.toml`, `<data_dir>/state/settings.toml`, `~/.bfm/harness.toml` and the profiles in `~/.bfm/profiles/`. Storage is embedded PostgreSQL by default, with SQLite and your own PostgreSQL as options; `bfm migrate-store --to <driver>` moves a store. Turns are queued in the store before extraction, and backups are off until `backup_driver` is set. Keys, defaults and the queue and backup details are in [docs/configuration.md](docs/configuration.md).
+```toml
+# ~/.bfm/bfm.toml
+storage_driver = "postgres-embedded"    # or "sqlite", or "postgres" with database_url
+listen_port = 8787                      # ACLP listens on listen_port + 1
+embedding_driver = "openai-compatible"  # or "none" for keyword-only recall
+embedding_model = "text-embedding-3-small"
+llm_provider = "openai"
+model_fast = "gpt-5.5"                  # extraction
+recall_token_budget = 4000
+recall_prompt_min_similarity = 0.6      # hook recall abstains below this
+recall_include_source = true
+buffer_max_turns = 8                    # extract after N turns or
+buffer_max_minutes = 15                 # after N idle minutes
+backup_driver = "none"                  # or "filesystem"
+```
 
-## Project
+```bash
+bfm init                        # write bfm.toml
+bfm doctor                      # check service, models and hooks
+bfm migrate-store --to sqlite   # move the store
+bfm backup now                  # snapshot
+bfm ingest-queue stats          # work waiting for extraction
+bfm upgrade --dry-run           # from an install called memory
+```
 
-The project is pre-1.0; read `CHANGELOG.md` before upgrading. See `CONTRIBUTING.md` to develop, `SECURITY.md` to report a vulnerability. Licensed under [MIT](LICENSE).
+All keys and defaults: [docs/configuration.md](docs/configuration.md).
+
+MIT licensed. See [LICENSE](LICENSE).
