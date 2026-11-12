@@ -14,7 +14,7 @@ details.
 
 ## Supported versions
 
-memory by superaligned is pre-1.0. Security fixes are applied to the latest code on `main`.
+BFM by superaligned is pre-1.0. Security fixes are applied to the latest code on `main`.
 
 ## Local access
 

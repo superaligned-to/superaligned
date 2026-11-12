@@ -1,6 +1,6 @@
-# memory desktop
+# BFM desktop
 
-A Tauri 2 client for memory (macOS first). It is a menu-bar app: a status icon, the dashboard, a quick recall popup and a hook probe window. It does not install hooks or the daemon; that stays with the `memory` CLI (`memory install`, `memory service`).
+A Tauri 2 client for BFM (macOS first). It is a menu-bar app: a status icon, the dashboard, a quick recall popup and a hook probe window. It does not install hooks or the daemon; that stays with the `memory` CLI (`memory install`, `memory service`).
 
 ## Build
 
@@ -20,7 +20,7 @@ Run it from `apps/desktop`. `beforeBuildCommand` builds `apps/ui` and the deskto
 - The main window starts on a local offline page. A poll thread calls `GET /v1/health` every `poll_secs` and classifies the result as healthy, degraded or down. Not down routes the window to the dashboard; down routes it back to the offline page, which has Start memory and Settings.
 - The dashboard is `apps/ui/dist`, bundled as a resource and served by an embedded loopback HTTP server on a random port. It allows only `GET`/`HEAD` on `/v1/*` plus `POST /v1/recalls`, proxied to the daemon, and rejects foreign `Host` headers.
 - Tray menu: Open dashboard, Quick recall, Start/Restart daemon, Hook probe, Settings, Quit.
-- Quick recall is a frameless popup. The Rust side calls `POST /v1/recalls`; if memory abstains it falls back to a memory search.
+- Quick recall is a frameless popup. The Rust side calls `POST /v1/recalls`; if BFM abstains it falls back to a memory search.
 - On macOS the Dock icon is shown unless `show_dock = false` (a tray-only app).
 
 ## Security

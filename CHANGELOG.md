@@ -73,6 +73,11 @@ The OSS repository is currently private.
 
 ### Changed
 
+- The product is now called BFM (Blazingly Fast Memory). This first step
+  changes the name users read in the README, the docs, the dashboard, the
+  desktop app and the CLI help. The `memory` command, the `~/.memory` data
+  directory, `memory.toml`, the `MEMORY_*` environment variables and the
+  crate names are unchanged for now.
 - The ingest log and the recall log are stored as one row per line and stay
   that way. The retention sweep used to read the whole log and write it back
   as a single body, which collapsed every row into one document of hundreds of

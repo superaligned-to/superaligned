@@ -1,6 +1,6 @@
-# Ingesting into memory
+# Ingesting into BFM
 
-Anything that can send HTTP can feed memory. A request is checked, saved in the ingest queue and answered at once; a worker does the slow part (extraction, import, writing) later. There is no source registry: a source is a free-text label you put on each item, and access is the same bearer-token and `?namespace=` scoping as every other route.
+Anything that can send HTTP can feed BFM. A request is checked, saved in the ingest queue and answered at once; a worker does the slow part (extraction, import, writing) later. There is no source registry: a source is a free-text label you put on each item, and access is the same bearer-token and `?namespace=` scoping as every other route.
 
 Harness hooks and the ACLP endpoint (`listen_port + 1`) go through the same queue. They call `POST /v1/turns` or the ACLP `input.submitted` event, which wait for the extracted count; the routes below do not wait.
 

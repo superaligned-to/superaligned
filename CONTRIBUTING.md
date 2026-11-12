@@ -1,4 +1,4 @@
-# Contributing to memory by superaligned
+# Contributing to BFM by superaligned
 
 `crates/` is the Rust engine, CLI and HTTP/MCP service. `apps/ui/` is the 3D
 graph viewer. `apps/openclaw/` is the OpenClaw agent integration.

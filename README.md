@@ -1,12 +1,12 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
-    <img alt="memory: memory for coding agents" src="assets/banner-light.png" width="100%">
+    <img alt="BFM: memory for coding agents" src="assets/banner-light.png" width="100%">
   </picture>
 </p>
 
 <p align="center">
-  <b>Your agent forgets everything when the session ends. memory fixes that, and keeps a model out of the way.</b>
+  <b>Your agent forgets everything when the session ends. BFM fixes that, and keeps a model out of the way.</b>
 </p>
 
 <p align="center">
@@ -34,9 +34,9 @@ On Monday you tell your agent the project uses PostgreSQL. On Tuesday it asks ag
 
 The usual fix is to bolt a second model onto the first. One decides what to fetch, one reranks, and some memory systems run a whole agent loop just to answer "what did we decide?". Every recall then costs tokens and seconds, and the answer can change from one run to the next.
 
-memory does the thinking once, when a session ends, and turns recall into a lookup. A coding agent calls it before every prompt, so it has to be fast, cheap and boring. It is all three.
+BFM (Blazingly Fast Memory) does the thinking once, when a session ends, and turns recall into a lookup. A coding agent calls it before every prompt, so it has to be fast, cheap and boring. It is all three.
 
-## Why memory
+## Why BFM
 
 - **No model at recall time.** Search, a graph walk and a token-budgeted pack. A recall takes about 230 ms at the median, wall-clock on a laptop and including one embedding call, and spends no generative-model tokens.
 - **Accurate on a small budget.** 81.2 on LoCoMo with 4,000 tokens of context. That is level with Hindsight and Cognee, which send 6 to 8 times as much, and ahead of Mem0 and supermemory. [See the table](#benchmarks).
@@ -122,16 +122,16 @@ LoCoMo accuracy on the 1,540 non-adversarial questions, for memory systems whose
 
 | System                                                      | LoCoMo   | Context tokens |
 | ----------------------------------------------------------- | -------- | -------------- |
-| **memory, 16k budget**                                      | **84.4** | 15,997         |
+| **BFM, 16k budget**                                         | **84.4** | 15,997         |
 | [Cognee](https://github.com/topoteretes/cognee)             | 83.5     | 32,532         |
 | [Hindsight](https://github.com/vectorize-io/hindsight)      | 82.0     | 24,683         |
-| **memory, 4k budget (default)**                             | **81.2** | 3,997          |
+| **BFM, 4k budget (default)**                                | **81.2** | 3,997          |
 | [LCM-X](https://github.com/electricsheephq/lcm-x)           | 78.8     | 1,659          |
-| **memory, 2k budget**                                       | **77.7** | 1,996          |
+| **BFM, 2k budget**                                          | **77.7** | 1,996          |
 | [Mem0](https://github.com/mem0ai/mem0)                      | 77.7     | 17,395         |
 | [mem9](https://github.com/mem9-ai/mem9)                     | 73.6     | 1,597          |
 | [supermemory](https://github.com/supermemoryai/supermemory) | 73.5     | 15,238         |
-| **memory, 1k budget**                                       | **71.9** | 994            |
+| **BFM, 1k budget**                                          | **71.9** | 994            |
 | [Zep / Graphiti](https://github.com/getzep/graphiti)        | 63.8     | 1,862          |
 | [Memori](https://github.com/MemoriLabs/Memori)              | 41.3     | 8,139          |
 
@@ -147,7 +147,7 @@ No generative model runs in step 2 or 3, so recall is fast, cheap and repeatable
 
 ## Agents
 
-`memory install <target>` wires an agent host: `claude-code`, `codex`, `opencode`, `openclaw`, `omp`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`. For every host except OpenClaw and Hermes it is `aclp install <host>` plus `aclp server add memory --url <aclp endpoint> --harness <host>`: the host gets one ACLP hook that sends each event to every registered ACLP server, and memory is one of them. That needs Node.js 22+ and `aclp` (`npm i -g @superaligned/aclp`) or `npx`. Add `--dry-run` to preview the commands and files. Reinstalling removes memory's earlier hooks and plugins and leaves your other hooks alone.
+`memory install <target>` wires an agent host: `claude-code`, `codex`, `opencode`, `openclaw`, `omp`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`. For every host except OpenClaw and Hermes it is `aclp install <host>` plus `aclp server add memory --url <aclp endpoint> --harness <host>`: the host gets one ACLP hook that sends each event to every registered ACLP server, and BFM is one of them. That needs Node.js 22+ and `aclp` (`npm i -g @superaligned/aclp`) or `npx`. Add `--dry-run` to preview the commands and files. Reinstalling removes BFM's earlier hooks and plugins and leaves your other hooks alone.
 
 MCP-only clients can launch the bridge, which forwards to the running service:
 
@@ -189,7 +189,7 @@ curl -fsS http://127.0.0.1:8787/v1/recalls -H 'Content-Type: application/json' \
   -d '{"prompt":"Which datastore should this project use?","trace":true}'
 ```
 
-Anything else can feed memory through `POST /v1/ingest` (a batch) and `POST /v1/ingest/stream` (NDJSON); see [docs/ingest.md](docs/ingest.md).
+Anything else can feed BFM through `POST /v1/ingest` (a batch) and `POST /v1/ingest/stream` (NDJSON); see [docs/ingest.md](docs/ingest.md).
 
 Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `?namespace=`. Lists answer `{items, nextCursor, total?}` and take `?limit=&cursor=`. Errors answer `{error: {code, message}}` with a stable `code`; an enterprise-only route answers `404 not_available_on_edition`. `GET /v1/capabilities` lists the routes and MCP tools this server serves; the table is `crates/memory-server/src/routes.rs`.
 
@@ -197,7 +197,7 @@ Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `
 
 Every config file of a local install is TOML: `memory.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI, API or dashboard), `~/.memory/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.memory/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.
 
-`memory doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to memory. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest log, which the idle flush sends to extraction.
+`memory doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to BFM. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest log, which the idle flush sends to extraction.
 
 ## Storage
 
