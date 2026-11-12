@@ -150,6 +150,9 @@ async fn embedded_with(
         .ok_or_else(|| err("the embedded cluster has no socket directory"))?;
     let names = run.names;
     let adm = admin(&sock, names.user);
+    if o.apply {
+        let _ = rename::execute(&adm, &format!("drop role if exists {TMP_ROLE}")).await;
+    }
     let found = rename::inspect(&run.dsn).await.map_err(err)?;
     let dbs = pair(
         &adm,
@@ -187,8 +190,9 @@ async fn embedded_with(
         if rename_schema { " schema" } else { "" }
     )];
     out.push(format!(
-        "db: undo with: in database postgres as another superuser: alter database \"{}\" rename to \"{}\"; alter role \"{}\" rename to \"{}\"; then in database {}: {};",
-        NEW.db, OLD.db, NEW.user, OLD.user, OLD.db, rename::schema_inverse()
+        "db: undo, before moving the data dir back and with the server stopped: in database postgres as role {nu}: create role {TMP_ROLE} superuser login; then as {TMP_ROLE}: alter database \"{}\" rename to \"{}\"; alter role \"{nu}\" rename to \"{}\"; then in database {}: {}; then drop role {TMP_ROLE}",
+        NEW.db, OLD.db, OLD.user, OLD.db, rename::schema_inverse(),
+        nu = NEW.user
     ));
     if !o.apply {
         return Ok(out);
