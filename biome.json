@@ -7,7 +7,8 @@
       "!!fixtures",
       "!!apps/ui/src/routeTree.gen.ts",
       "!!crates/bfm-cli/assets/openclaw/index.mjs",
-      "!!docs/openapi.json"
+      "!!docs/openapi.json",
+      "!!sdks"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },

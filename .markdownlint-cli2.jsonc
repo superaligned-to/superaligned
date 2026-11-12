@@ -6,6 +6,6 @@
     "MD041": false,
     "MD060": false
   },
-  "globs": ["README.md", "CONTRIBUTING.md"],
+  "globs": ["README.md", "CONTRIBUTING.md", "sdks/README.md", "sdks/*/README.md", "sdks/*/CONTRIBUTING.md"],
   "ignores": ["node_modules/**"]
 }
