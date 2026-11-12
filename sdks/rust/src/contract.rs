@@ -224,7 +224,7 @@ fn response_examples_decode_into_the_result_types() {
 #[test]
 fn the_vendored_contract_names_its_source() {
     let pin: Value = serde_json::from_str(include_str!("../contracts/bfm.json")).unwrap();
-    assert_eq!(pin["file"], "openapi.json");
+    assert_eq!(pin["file"], "docs/openapi.json");
     assert_eq!(pin["sha256"].as_str().map(str::len), Some(64));
     assert!(pin["commit"].as_str().is_some_and(|c| !c.is_empty()));
 }

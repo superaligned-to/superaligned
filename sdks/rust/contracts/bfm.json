@@ -1,6 +1,6 @@
 {
-  "source": "superaligned-to/memory, branch bfm-rename stack",
-  "commit": "44de543",
-  "file": "openapi.json",
+  "source": "superaligned-to/bfm",
+  "file": "docs/openapi.json",
+  "commit": "a47892ca5f7f2608c4333f9bf14c942e4bb0fce8",
   "sha256": "8d7c7a0d99918ec2f0dab7c82aca15b4a4a9c4d0424b5ed1e1f54c9426ada56d"
 }

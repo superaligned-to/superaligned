@@ -23,7 +23,7 @@
     "check:desktop": "node apps/desktop/build.mjs && node --test apps/desktop/src/*.test.ts &&cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check && cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
     "format": "biome check --write . && prettier --write pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}'",
     "check:format": "biome check . && prettier --check pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}' && markdownlint-cli2",
-    "check:guards": "node scripts/check-module-size.mjs && node scripts/check-crates.mjs && node scripts/check-dependencies.mjs && node scripts/check-typescript.mjs",
+    "check:guards": "node scripts/check-module-size.mjs && node scripts/check-crates.mjs && node scripts/check-dependencies.mjs && node scripts/check-typescript.mjs && node scripts/sync-sdk-contracts.mjs --check",
     "test:guards": "node --test scripts/*.test.mjs",
     "check:types": "pnpm --filter bfm-ui check-types && pnpm --filter @superaligned-to/bfm-openclaw check-types"
   },
