@@ -20,6 +20,7 @@ The OSS repository is currently private.
 
 ### Changed
 
+- The GitHub repositories are renamed: `superaligned-to/memory` is `superaligned-to/bfm`, `memory-website` is `bfm-website` and `membench` is `bfm-bench`. GitHub redirects the old URLs, so existing clones keep working. Point a remote at the new URL with `git remote set-url origin https://github.com/superaligned-to/bfm.git`.
 - The crates are `bfm-cli`, `bfm-core`, `bfm-server`, `bfm-service`, `bfm-store` and `bfm-tests` (Rust paths `bfm_*`), and the packages are `bfm-ui` and `@superaligned-to/bfm-openclaw`, with the root package `bfm`. The `bfm` and `memory` binaries, the MCP tool names and the REST paths do not change. Repository links point to `superaligned-to/bfm`; GitHub redirects the old `superaligned-to/memory` address once the repository is renamed. The `memory-ui` browser storage keys keep their names so existing caches and preferences survive.
 - A request needs `Content-Type: application/json` only when it carries a body, so `DELETE` and bodiless `POST` calls work without the header. A body sent without it answers 400 `invalid_request` and names the header.
 - Writing content a memory already holds answers 200 with the id of the first memory and `duplicate: true`, instead of 400 `write refused: duplicate`.
