@@ -2,6 +2,7 @@ use bfm_core::js_json::JsonValue;
 use bfm_service::activity::{ActivityRequest, UnlinkedInput};
 use bfm_service::service::{
     ConfirmRequest, Diagnosis, IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn, StartImport,
+    Verdict,
 };
 use bfm_store::port::StorageLike;
 
@@ -131,7 +132,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let rejected = out
                     .results
                     .iter()
-                    .filter(|r| r.status == "rejected")
+                    .filter(|r| r.status == Verdict::Rejected)
                     .count();
                 let status = match rejected {
                     0 => 202,

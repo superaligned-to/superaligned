@@ -51,7 +51,7 @@ pub use buffer::SharedBuffer;
 pub use diagnose::Diagnosis;
 pub use idle_flush::IDLE_FLUSH_INTERVAL;
 pub use imports::StartImport;
-pub use ingest::{IngestOut, IngestResult};
+pub use ingest::{IngestOut, IngestResult, Reject, Verdict};
 pub use observe::ObserveRequest;
 pub use ops::{ConfirmRequest, FeedbackWindows, MIN_PURGE_WINDOW_DAYS, PurgeRequest};
 pub use policy::{IngestPolicy, PolicyReader, never_store_rules};

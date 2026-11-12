@@ -9,8 +9,13 @@ fn turn(ns: &str, session: &str, ext: Option<&str>) -> NewItem {
     NewItem {
         external_id: ext.map(str::to_owned),
         session: Some(session.to_owned()),
-        at: "2026-11-11T00:00:00.000Z".to_owned(),
-        ..NewItem::queued(ns, "hook", "turn", "{}".to_owned())
+        ..NewItem::queued(
+            ns,
+            "hook",
+            "turn",
+            "2026-11-11T00:00:00.000Z",
+            "{}".to_owned(),
+        )
     }
 }
 

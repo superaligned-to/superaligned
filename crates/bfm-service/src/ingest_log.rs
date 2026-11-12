@@ -399,8 +399,7 @@ pub async fn read_dropped_appends(data_dir: &Path, namespace: &str) -> Result<f6
 
 /// Reads the counter, adds one, and writes it back, under the same per-file
 /// lock the sweep uses.
-pub async fn record_dropped(target: &Path, log: &str, _namespace: &str) -> Result<(), StoreError> {
-    let _ = log;
+pub async fn record_dropped(target: &Path) -> Result<(), StoreError> {
     let target = target.to_path_buf();
     one_per_file_lock(&target, || async {
         let current = read_dropped_count(&target).await?.count as f64;
@@ -430,7 +429,7 @@ pub async fn append_log_entry(data_dir: &Path, entry: &LogEntry) {
         };
         if append_line(&target, &format!("{line}\n")).await.is_err() {
             let dropped = dropped_append_path_for(data_dir, &entry.namespace);
-            let _ = record_dropped(&dropped, "ingest log", &entry.namespace).await;
+            let _ = record_dropped(&dropped).await;
         } else if crate::overview_stats::log_appended(data_dir, entry)
             .await
             .is_err()
@@ -796,7 +795,7 @@ pub async fn sweep_namespace_into(
             removed: counts.removed,
         }),
         Err(e) => {
-            eprintln!("memory: ingest log sweep for {namespace} stopped: {e}");
+            eprintln!("bfm: ingest log sweep for {namespace} stopped: {e}");
             None
         }
     }
@@ -930,7 +929,7 @@ mod tests {
         assert_eq!(read[0], entry);
         // A dropped append is counted, not panicked.
         let dropped = dropped_append_path_for(&dir, "main");
-        record_dropped(&dropped, "ingest log", "main")
+        record_dropped(&dropped)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(

@@ -2,7 +2,7 @@ use std::future::Future;
 
 use crate::port::StoreError;
 
-pub const BACKOFF_CAP_MS: i64 = 1_800_000;
+pub(crate) const BACKOFF_CAP_MS: i64 = 1_800_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -53,13 +53,13 @@ pub struct NewItem {
 
 impl NewItem {
     #[must_use]
-    pub fn queued(namespace: &str, source: &str, kind: &str, payload: String) -> Self {
+    pub fn queued(namespace: &str, source: &str, kind: &str, at: &str, payload: String) -> Self {
         Self {
             namespace: namespace.to_owned(),
             source: source.to_owned(),
             kind: kind.to_owned(),
             external_id: None,
-            at: String::new(),
+            at: at.to_owned(),
             session: None,
             actor: None,
             payload,
@@ -103,7 +103,14 @@ impl std::fmt::Display for EnqueueError {
     }
 }
 
-impl std::error::Error for EnqueueError {}
+impl std::error::Error for EnqueueError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Full { .. } => None,
+            Self::Store(err) => Some(err),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use bfm_core::access::{AccessContext, Capabilities};
+use bfm_core::temporal::iso_instant;
 use bfm_store::ingest_queue::{
     Claim, EnqueueError, Enqueued, IngestQueueStore, Item, NewItem, Status,
 };
@@ -169,7 +170,6 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
         let (_, lease, _) = self.queue_limits();
         let item = NewItem {
             external_id: Some(observation_id.to_owned()),
-            at: at.to_owned(),
             session: Some(req.session_key.clone()),
             actor: Some(context.token_id.to_owned()),
             status: Status::Claimed,
@@ -179,6 +179,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
                 namespace,
                 SOURCE_OBSERVE,
                 KIND_TURN,
+                at,
                 serde_json::to_string(&payload).map_err(|e| Fault::internal(e.to_string()))?,
             )
         };
@@ -210,7 +211,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             return;
         };
         if let Err(e) = store.release(&ids, self.now_ms()).await {
-            eprintln!("memory: ingest queue release failed: {e}");
+            eprintln!("bfm: ingest queue release failed: {e}");
         }
     }
 
@@ -242,7 +243,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             return;
         };
         if let Err(e) = store.complete(&ids, self.now_ms()).await {
-            eprintln!("memory: ingest queue complete failed: {e}");
+            eprintln!("bfm: ingest queue complete failed: {e}");
         }
     }
 
@@ -255,11 +256,11 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
         let (max, _, base) = self.queue_limits();
         match store.fail(&ids, error, self.now_ms(), max, base).await {
             Ok(f) if f.failed > 0 => eprintln!(
-                "memory: ingest queue failed {} turn(s) for good after {max} attempts: {error}",
+                "bfm: ingest queue failed {} turn(s) for good after {max} attempts: {error}",
                 f.failed
             ),
             Ok(_) => {}
-            Err(e) => eprintln!("memory: ingest queue fail update failed: {e}"),
+            Err(e) => eprintln!("bfm: ingest queue fail update failed: {e}"),
         }
     }
 
@@ -277,10 +278,10 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             .flat_map(|rows| rows.iter().map(|(_, id)| *id))
             .collect();
         if let Err(e) = store.extend(&held, &self.worker, lease, now).await {
-            eprintln!("memory: ingest queue lease extension failed: {e}");
+            eprintln!("bfm: ingest queue lease extension failed: {e}");
         }
         if let Err(e) = store.release_expired(now, max).await {
-            eprintln!("memory: ingest queue lease sweep failed: {e}");
+            eprintln!("bfm: ingest queue lease sweep failed: {e}");
         }
         let mut loaded = 0;
         match store.groups(KIND_TURN, now, GROUPS_PER_TICK).await {
@@ -299,11 +300,11 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
                     }
                 }
             }
-            Err(e) => eprintln!("memory: ingest queue scan failed: {e}"),
+            Err(e) => eprintln!("bfm: ingest queue scan failed: {e}"),
         }
         let keep = i64::from(self.cfg.ingest_queue_done_retention_days) * 86_400_000;
         if let Err(e) = store.purge_done(now - keep).await {
-            eprintln!("memory: ingest queue purge failed: {e}");
+            eprintln!("bfm: ingest queue purge failed: {e}");
         }
         loaded
     }
@@ -328,7 +329,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
         {
             Ok(items) => items,
             Err(e) => {
-                eprintln!("memory: ingest queue claim failed: {e}");
+                eprintln!("bfm: ingest queue claim failed: {e}");
                 return false;
             }
         };
@@ -348,10 +349,12 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
                 None => bad.push(item.id),
             }
         }
-        if !bad.is_empty() {
-            let _ = store
+        if !bad.is_empty()
+            && let Err(e) = store
                 .fail(&bad, "unreadable payload", now, 1, RETRY_BASE_MS)
-                .await;
+                .await
+        {
+            eprintln!("bfm: ingest queue could not fail unreadable items: {e}");
         }
         let Some(last) = last else { return false };
         let opened = items.iter().map(|i| i.created_ms).min().unwrap_or(now) as f64;
@@ -457,16 +460,24 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
                         external_id: Some(format!("pending:{hash}")),
                         status: Status::Failed,
                         last_error: Some(reason.to_owned()),
-                        ..NewItem::queued(UNKNOWN_NAMESPACE, "pending-import", KIND_TURN, raw)
+                        ..NewItem::queued(
+                            UNKNOWN_NAMESPACE,
+                            "pending-import",
+                            KIND_TURN,
+                            &iso_instant(opened).unwrap_or_default(),
+                            raw,
+                        )
                     }]
                 }
             };
-            if self.enqueue_items(&items).await.is_ok() {
-                let _ = remove_state_file(&path).await;
+            if self.enqueue_items(&items).await.is_ok()
+                && let Err(e) = remove_state_file(&path).await
+            {
+                eprintln!("bfm: pending buffer {hash} was queued but not removed: {e}");
             }
         }
         eprintln!(
-            "memory: pending buffers imported queued={} expired={} unmatched={}",
+            "bfm: pending buffers imported queued={} expired={} unmatched={}",
             out.queued, out.expired, out.unmatched
         );
         out
@@ -524,13 +535,13 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
                 };
                 Some(NewItem {
                     external_id: Some(obs),
-                    at: t.at.clone(),
                     session: Some(session.to_owned()),
                     actor: tok,
                     ..NewItem::queued(
                         namespace,
                         "pending-import",
                         KIND_TURN,
+                        &t.at,
                         serde_json::to_string(&payload).ok()?,
                     )
                 })

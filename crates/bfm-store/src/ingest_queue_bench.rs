@@ -11,8 +11,13 @@ fn item(n: usize) -> NewItem {
     NewItem {
         external_id: Some(format!("bench-{n}")),
         session: Some(format!("s{}", n % 50)),
-        at: "2026-11-11T00:00:00.000Z".to_owned(),
-        ..NewItem::queued("bench", "bench", "turn", "x".repeat(400))
+        ..NewItem::queued(
+            "bench",
+            "bench",
+            "turn",
+            "2026-11-11T00:00:00.000Z",
+            "x".repeat(400),
+        )
     }
 }
 

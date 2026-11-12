@@ -37,7 +37,7 @@ impl Recorder {
                 match job {
                     Job::Served(s) => {
                         if let Err(err) = storage.record_access_many(&s.ids, &s.at).await {
-                            eprintln!("memory: could not record recall access error={err}");
+                            eprintln!("bfm: could not record recall access error={err}");
                         }
                         append_recall_entry(&dir, &s.entry).await;
                     }
@@ -57,9 +57,8 @@ impl Recorder {
         let (mpsc::error::TrySendError::Full(job) | mpsc::error::TrySendError::Closed(job)) = err;
         if let Job::Served(s) = job {
             let target = recall_dropped_path_for(&self.data_dir, &s.entry.namespace);
-            let namespace = s.entry.namespace.clone();
             tokio::spawn(async move {
-                let _ = crate::ingest_log::record_dropped(&target, "recall log", &namespace).await;
+                let _ = crate::ingest_log::record_dropped(&target).await;
             });
         }
     }

@@ -185,12 +185,7 @@ pub async fn append_recall_entry(data_dir: &Path, entry: &RecallLogEntry) {
         .await
         .is_err()
     {
-        let _ = record_dropped(
-            &recall_dropped_path_for(data_dir, &entry.namespace),
-            "recall log",
-            &entry.namespace,
-        )
-        .await;
+        let _ = record_dropped(&recall_dropped_path_for(data_dir, &entry.namespace)).await;
     }
 }
 
@@ -463,7 +458,7 @@ async fn rewrite_namespace(
             removed: u64::try_from(counts.removed).unwrap_or(0),
         }),
         Err(e) => {
-            eprintln!("memory: recall log sweep for {namespace} stopped: {e}");
+            eprintln!("bfm: recall log sweep for {namespace} stopped: {e}");
             None
         }
     }

@@ -128,12 +128,7 @@ pub async fn append_recall_feedback(data_dir: &Path, entry: &RecallFeedbackEntry
             .await
             .is_err()
         {
-            let _ = record_dropped(
-                &recall_feedback_dropped_path(data_dir),
-                "recall feedback",
-                "state",
-            )
-            .await;
+            let _ = record_dropped(&recall_feedback_dropped_path(data_dir)).await;
         } else {
             let _ = crate::overview_stats::feedback_appended(data_dir, entry).await;
         }

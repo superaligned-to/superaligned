@@ -36,12 +36,84 @@ const WORK_BATCH: usize = 50;
 const WORK_ROUNDS: usize = 20;
 const EVENT_TEXT_MAX: usize = 2_000;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Accepted,
+    Duplicate,
+    Rejected,
+}
+
+impl Verdict {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Duplicate => "duplicate",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reject {
+    ItemInvalid,
+    SourceMissing,
+    SourceTooLong,
+    KindMissing,
+    ExternalIdInvalid,
+    ExternalIdTooLong,
+    AtInvalid,
+    AtInFuture,
+    SessionInvalid,
+    PayloadMissing,
+    PayloadInvalid,
+    PayloadTooLarge,
+    SessionMissing,
+    RoleInvalid,
+    ContentMissing,
+    NeverStore,
+    CategoryMissing,
+    StructuredAttributesInvalid,
+    DocumentSourceUnsupported,
+    TextMissing,
+    KindInvalid,
+}
+
+impl Reject {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ItemInvalid => "item_invalid",
+            Self::SourceMissing => "source_missing",
+            Self::SourceTooLong => "source_too_long",
+            Self::KindMissing => "kind_missing",
+            Self::ExternalIdInvalid => "external_id_invalid",
+            Self::ExternalIdTooLong => "external_id_too_long",
+            Self::AtInvalid => "at_invalid",
+            Self::AtInFuture => "at_in_future",
+            Self::SessionInvalid => "session_invalid",
+            Self::PayloadMissing => "payload_missing",
+            Self::PayloadInvalid => "payload_invalid",
+            Self::PayloadTooLarge => "payload_too_large",
+            Self::SessionMissing => "session_missing",
+            Self::RoleInvalid => "role_invalid",
+            Self::ContentMissing => "content_missing",
+            Self::NeverStore => "never_store",
+            Self::CategoryMissing => "category_missing",
+            Self::StructuredAttributesInvalid => "structured_attributes_invalid",
+            Self::DocumentSourceUnsupported => "document_source_unsupported",
+            Self::TextMissing => "text_missing",
+            Self::KindInvalid => "kind_invalid",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IngestResult {
     pub index: usize,
     pub id: Option<i64>,
-    pub status: &'static str,
-    pub reason: Option<String>,
+    pub status: Verdict,
+    pub reason: Option<Reject>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -54,26 +126,29 @@ pub struct IngestOut {
 impl IngestOut {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
-        let count = |status: &str| self.results.iter().filter(|r| r.status == status).count();
+        let count = |status: Verdict| self.results.iter().filter(|r| r.status == status).count();
         let rows = self
             .results
             .iter()
             .map(|r| {
-                let mut row = vec![("index", n(r.index as f64)), ("status", s(r.status))];
+                let mut row = vec![
+                    ("index", n(r.index as f64)),
+                    ("status", s(r.status.as_str())),
+                ];
                 if let Some(id) = r.id {
                     row.push(("id", n(id as f64)));
                 }
-                if let Some(reason) = &r.reason {
-                    row.push(("reason", s(reason)));
+                if let Some(reason) = r.reason {
+                    row.push(("reason", s(reason.as_str())));
                 }
                 obj(row)
             })
             .collect();
         obj(vec![
             ("results", JsonValue::Array(rows)),
-            ("accepted", n(count("accepted") as f64)),
-            ("duplicate", n(count("duplicate") as f64)),
-            ("rejected", n(count("rejected") as f64)),
+            ("accepted", n(count(Verdict::Accepted) as f64)),
+            ("duplicate", n(count(Verdict::Duplicate) as f64)),
+            ("rejected", n(count(Verdict::Rejected) as f64)),
             ("depth", n(self.depth as f64)),
             ("credit", n(self.credit as f64)),
         ])
@@ -110,7 +185,7 @@ fn access_of(ctx: &AccessContext<'_>) -> Access {
     }
 }
 
-fn pairs_of(body: &Value) -> Result<Option<Vec<(String, String)>>, &'static str> {
+fn pairs_of(body: &Value) -> Result<Option<Vec<(String, String)>>, Reject> {
     match body.get("structuredAttributes") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Object(map)) => map
@@ -118,11 +193,11 @@ fn pairs_of(body: &Value) -> Result<Option<Vec<(String, String)>>, &'static str>
             .map(|(k, v)| {
                 v.as_str()
                     .map(|v| (k.clone(), v.to_owned()))
-                    .ok_or("structured_attributes_invalid")
+                    .ok_or(Reject::StructuredAttributesInvalid)
             })
             .collect::<Result<Vec<_>, _>>()
             .map(Some),
-        Some(_) => Err("structured_attributes_invalid"),
+        Some(_) => Err(Reject::StructuredAttributesInvalid),
     }
 }
 
@@ -157,13 +232,236 @@ fn event_text(body: &Value) -> String {
     raw.chars().take(EVENT_TEXT_MAX).collect()
 }
 
-fn rejected(index: usize, reason: &str) -> IngestResult {
+fn rejected(index: usize, reason: Reject) -> IngestResult {
     IngestResult {
         index,
         id: None,
-        status: "rejected",
-        reason: Some(reason.to_owned()),
+        status: Verdict::Rejected,
+        reason: Some(reason),
     }
+}
+
+struct Common<'a> {
+    source: &'a str,
+    kind: &'a str,
+    external: Option<String>,
+    at: String,
+    session: Option<String>,
+    actor: String,
+    body: &'a Value,
+}
+
+fn opt_text(raw: &Value, key: &str, invalid: Reject) -> Result<Option<String>, Reject> {
+    match raw.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(t)) if !js_trim(t).is_empty() => Ok(Some(t.clone())),
+        Some(_) => Err(invalid),
+    }
+}
+
+fn common<'a>(ctx: &AccessContext<'_>, raw: &'a Value, now: f64) -> Result<Common<'a>, Reject> {
+    let Value::Object(_) = raw else {
+        return Err(Reject::ItemInvalid);
+    };
+    let source = text_of(raw, "source").ok_or(Reject::SourceMissing)?;
+    if source.chars().count() > SOURCE_MAX {
+        return Err(Reject::SourceTooLong);
+    }
+    let kind = text_of(raw, "kind").ok_or(Reject::KindMissing)?;
+    let external = opt_text(raw, "externalId", Reject::ExternalIdInvalid)?;
+    if external
+        .as_ref()
+        .is_some_and(|e| e.chars().count() > EXTERNAL_ID_MAX)
+    {
+        return Err(Reject::ExternalIdTooLong);
+    }
+    let at_ms = match raw.get("at") {
+        None | Some(Value::Null) => now,
+        Some(Value::String(t)) => parse_instant(t).ok_or(Reject::AtInvalid)?,
+        Some(_) => return Err(Reject::AtInvalid),
+    };
+    if at_ms > now + FUTURE_SKEW_MS {
+        return Err(Reject::AtInFuture);
+    }
+    let at = iso_instant(at_ms).ok_or(Reject::AtInvalid)?;
+    let session = opt_text(raw, "session", Reject::SessionInvalid)?;
+    let actor = raw
+        .get("actor")
+        .and_then(Value::as_str)
+        .map_or_else(|| ctx.token_id.to_owned(), str::to_owned);
+    let body = raw.get("payload").ok_or(Reject::PayloadMissing)?;
+    if !body.is_object() {
+        return Err(Reject::PayloadInvalid);
+    }
+    if body.to_string().len() > PAYLOAD_MAX {
+        return Err(Reject::PayloadTooLarge);
+    }
+    Ok(Common {
+        source,
+        kind,
+        external,
+        at,
+        session,
+        actor,
+        body,
+    })
+}
+
+fn work_payload(
+    ctx: &AccessContext<'_>,
+    agent: Option<&AgentIdentity>,
+    body: &Value,
+) -> Result<String, Reject> {
+    serde_json::to_string(&Work {
+        access: access_of(ctx),
+        agent: agent.cloned(),
+        body: body.clone(),
+    })
+    .map_err(|_| Reject::PayloadInvalid)
+}
+
+fn prepare(
+    ctx: &AccessContext<'_>,
+    agent: Option<&AgentIdentity>,
+    raw: &Value,
+    now: f64,
+    never_store: &[crate::sanitize::NeverStoreRule],
+) -> Result<Prepared, Reject> {
+    let c = common(ctx, raw, now)?;
+    let base = NewItem {
+        external_id: c.external.clone(),
+        session: c.session.clone(),
+        actor: Some(c.actor.clone()),
+        ..NewItem::queued(ctx.write_namespace, c.source, c.kind, &c.at, String::new())
+    };
+    match c.kind {
+        KIND_TURN => prepare_turn(ctx, agent, c, base, never_store),
+        KIND_FACT => {
+            pairs_of(c.body)?;
+            text_of(c.body, "content").ok_or(Reject::ContentMissing)?;
+            text_of(c.body, "category").ok_or(Reject::CategoryMissing)?;
+            Ok(deferred(base, work_payload(ctx, agent, c.body)?))
+        }
+        KIND_DOCUMENT => {
+            if c.body.get("source").is_some()
+                || c.body.get("path").is_some()
+                || c.body.get("url").is_some()
+            {
+                return Err(Reject::DocumentSourceUnsupported);
+            }
+            text_of(c.body, "text").ok_or(Reject::TextMissing)?;
+            Ok(deferred(base, work_payload(ctx, agent, c.body)?))
+        }
+        KIND_EVENT => prepare_event(ctx, agent, c, base, never_store),
+        _ => Err(Reject::KindInvalid),
+    }
+}
+
+fn deferred(base: NewItem, payload: String) -> Prepared {
+    Prepared {
+        item: NewItem { payload, ..base },
+        observed: None,
+        turn: None,
+        wake: true,
+    }
+}
+
+fn prepare_turn(
+    ctx: &AccessContext<'_>,
+    agent: Option<&AgentIdentity>,
+    c: Common<'_>,
+    base: NewItem,
+    never_store: &[crate::sanitize::NeverStoreRule],
+) -> Result<Prepared, Reject> {
+    let namespace = ctx.write_namespace;
+    let session = c.session.ok_or(Reject::SessionMissing)?;
+    let role = match text_of(c.body, "role") {
+        Some("user") => "user",
+        Some("assistant") => "assistant",
+        _ => return Err(Reject::RoleInvalid),
+    };
+    let content = text_of(c.body, "content").ok_or(Reject::ContentMissing)?;
+    if !screen_content(content, never_store).store {
+        return Err(Reject::NeverStore);
+    }
+    let observation_id = c.external.unwrap_or_else(|| {
+        let hex = sha256_hex(&format!(
+            "{namespace}\0{}\0{session}\0{role}\0{}\0{content}",
+            c.source, c.at
+        ));
+        uuid::Uuid::parse_str(&hex[..32]).map_or(hex, |u| u.to_string())
+    });
+    let payload = TurnPayload {
+        session_key: session.clone(),
+        observation_id: observation_id.clone(),
+        role: role.to_owned(),
+        content: content.to_owned(),
+        at: c.at.clone(),
+        access: access_of(ctx),
+        workspace: None,
+        agent: agent.cloned(),
+    };
+    Ok(Prepared {
+        item: NewItem {
+            external_id: Some(observation_id.clone()),
+            session: Some(session.clone()),
+            payload: serde_json::to_string(&payload).map_err(|_| Reject::PayloadInvalid)?,
+            ..base
+        },
+        observed: Some(ObservedInput {
+            at: Some(c.at.clone()),
+            namespace: namespace.to_owned(),
+            session_key: session.clone(),
+            observation_id: observation_id.clone(),
+            role: Some(role.to_owned()),
+            content: Some(content.to_owned()),
+            never_store: never_store.to_vec(),
+            token_id: Some(ctx.token_id.to_owned()),
+        }),
+        turn: Some(SourceTurn {
+            id: sources::turn_id(&observation_id),
+            namespace: namespace.to_owned(),
+            session_key: session,
+            pos: 0,
+            role: role.to_owned(),
+            at: c.at,
+            text: content.to_owned(),
+        }),
+        wake: false,
+    })
+}
+
+fn prepare_event(
+    ctx: &AccessContext<'_>,
+    agent: Option<&AgentIdentity>,
+    c: Common<'_>,
+    base: NewItem,
+    never_store: &[crate::sanitize::NeverStoreRule],
+) -> Result<Prepared, Reject> {
+    let id = c
+        .external
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    Ok(Prepared {
+        item: NewItem {
+            status: ItemStatus::Done,
+            external_id: c.external,
+            payload: work_payload(ctx, agent, c.body)?,
+            ..base
+        },
+        observed: Some(ObservedInput {
+            at: Some(c.at),
+            namespace: ctx.write_namespace.to_owned(),
+            session_key: c.session.unwrap_or_else(|| c.source.to_owned()),
+            observation_id: id,
+            role: Some("event".to_owned()),
+            content: Some(event_text(c.body)),
+            never_store: never_store.to_vec(),
+            token_id: Some(ctx.token_id.to_owned()),
+        }),
+        turn: None,
+        wake: false,
+    })
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
@@ -192,7 +490,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let mut results: Vec<Option<IngestResult>> = vec![None; items.len()];
         let mut prepared: Vec<(usize, Prepared)> = Vec::new();
         for (index, raw) in items.iter().enumerate() {
-            match self.prepare(ctx, agent, raw, now, &policy.never_store) {
+            match prepare(ctx, agent, raw, now, &policy.never_store) {
                 Ok(p) => prepared.push((index, p)),
                 Err(reason) => results[index] = Some(rejected(index, reason)),
             }
@@ -210,7 +508,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         results[index] = Some(IngestResult {
                             index,
                             id: Some(id),
-                            status: "accepted",
+                            status: Verdict::Accepted,
                             reason: None,
                         });
                     }
@@ -218,7 +516,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         results[index] = Some(IngestResult {
                             index,
                             id: Some(id),
-                            status: "duplicate",
+                            status: Verdict::Duplicate,
                             reason: None,
                         });
                     }
@@ -247,192 +545,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         })
     }
 
-    fn prepare(
-        &self,
-        ctx: &AccessContext<'_>,
-        agent: Option<&AgentIdentity>,
-        raw: &Value,
-        now: f64,
-        never_store: &[crate::sanitize::NeverStoreRule],
-    ) -> Result<Prepared, &'static str> {
-        let Value::Object(_) = raw else {
-            return Err("item_invalid");
-        };
-        let source = text_of(raw, "source").ok_or("source_missing")?;
-        if source.chars().count() > SOURCE_MAX {
-            return Err("source_too_long");
-        }
-        let kind = text_of(raw, "kind").ok_or("kind_missing")?;
-        let external = match raw.get("externalId") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(t)) if !js_trim(t).is_empty() => Some(t.clone()),
-            Some(_) => return Err("external_id_invalid"),
-        };
-        if external
-            .as_ref()
-            .is_some_and(|e| e.chars().count() > EXTERNAL_ID_MAX)
-        {
-            return Err("external_id_too_long");
-        }
-        let at_ms = match raw.get("at") {
-            None | Some(Value::Null) => now,
-            Some(Value::String(t)) => parse_instant(t).ok_or("at_invalid")?,
-            Some(_) => return Err("at_invalid"),
-        };
-        if at_ms > now + FUTURE_SKEW_MS {
-            return Err("at_in_future");
-        }
-        let at = iso_instant(at_ms).ok_or("at_invalid")?;
-        let session = match raw.get("session") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(t)) if !js_trim(t).is_empty() => Some(t.clone()),
-            Some(_) => return Err("session_invalid"),
-        };
-        let actor = raw
-            .get("actor")
-            .and_then(Value::as_str)
-            .map_or_else(|| ctx.token_id.to_owned(), str::to_owned);
-        let body = raw.get("payload").ok_or("payload_missing")?;
-        if !body.is_object() {
-            return Err("payload_invalid");
-        }
-        if body.to_string().len() > PAYLOAD_MAX {
-            return Err("payload_too_large");
-        }
-        let namespace = ctx.write_namespace;
-        let base = NewItem {
-            external_id: external.clone(),
-            at: at.clone(),
-            session: session.clone(),
-            actor: Some(actor),
-            ..NewItem::queued(namespace, source, kind, String::new())
-        };
-        let work = |body: &Value| {
-            serde_json::to_string(&Work {
-                access: access_of(ctx),
-                agent: agent.cloned(),
-                body: body.clone(),
-            })
-            .map_err(|_| "payload_invalid")
-        };
-        match kind {
-            KIND_TURN => {
-                let session = session.ok_or("session_missing")?;
-                let role = match text_of(body, "role") {
-                    Some("user") => "user",
-                    Some("assistant") => "assistant",
-                    _ => return Err("role_invalid"),
-                };
-                let content = text_of(body, "content").ok_or("content_missing")?;
-                if !screen_content(content, never_store).store {
-                    return Err("never_store");
-                }
-                let observation_id = external.clone().unwrap_or_else(|| {
-                    let hex = sha256_hex(&format!(
-                        "{namespace}\0{source}\0{session}\0{role}\0{at}\0{content}"
-                    ));
-                    uuid::Uuid::parse_str(&hex[..32]).map_or(hex, |u| u.to_string())
-                });
-                let payload = TurnPayload {
-                    session_key: session.clone(),
-                    observation_id: observation_id.clone(),
-                    role: role.to_owned(),
-                    content: content.to_owned(),
-                    at: at.clone(),
-                    access: access_of(ctx),
-                    workspace: None,
-                    agent: agent.cloned(),
-                };
-                Ok(Prepared {
-                    item: NewItem {
-                        external_id: Some(observation_id.clone()),
-                        session: Some(session.clone()),
-                        payload: serde_json::to_string(&payload).map_err(|_| "payload_invalid")?,
-                        ..base
-                    },
-                    observed: Some(ObservedInput {
-                        at: Some(at.clone()),
-                        namespace: namespace.to_owned(),
-                        session_key: session.clone(),
-                        observation_id: observation_id.clone(),
-                        role: Some(role.to_owned()),
-                        content: Some(content.to_owned()),
-                        never_store: never_store.to_vec(),
-                        token_id: Some(ctx.token_id.to_owned()),
-                    }),
-                    turn: Some(SourceTurn {
-                        id: sources::turn_id(&observation_id),
-                        namespace: namespace.to_owned(),
-                        session_key: session,
-                        pos: 0,
-                        role: role.to_owned(),
-                        at,
-                        text: content.to_owned(),
-                    }),
-                    wake: false,
-                })
-            }
-            KIND_FACT => {
-                pairs_of(body)?;
-                text_of(body, "content").ok_or("content_missing")?;
-                text_of(body, "category").ok_or("category_missing")?;
-                Ok(Prepared {
-                    item: NewItem {
-                        payload: work(body)?,
-                        ..base
-                    },
-                    observed: None,
-                    turn: None,
-                    wake: true,
-                })
-            }
-            KIND_DOCUMENT => {
-                if body.get("source").is_some()
-                    || body.get("path").is_some()
-                    || body.get("url").is_some()
-                {
-                    return Err("document_source_unsupported");
-                }
-                text_of(body, "text").ok_or("text_missing")?;
-                Ok(Prepared {
-                    item: NewItem {
-                        payload: work(body)?,
-                        ..base
-                    },
-                    observed: None,
-                    turn: None,
-                    wake: true,
-                })
-            }
-            KIND_EVENT => {
-                let id = external
-                    .clone()
-                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                Ok(Prepared {
-                    item: NewItem {
-                        status: ItemStatus::Done,
-                        external_id: external,
-                        payload: work(body)?,
-                        ..base
-                    },
-                    observed: Some(ObservedInput {
-                        at: Some(at),
-                        namespace: namespace.to_owned(),
-                        session_key: session.unwrap_or_else(|| source.to_owned()),
-                        observation_id: id,
-                        role: Some("event".to_owned()),
-                        content: Some(event_text(body)),
-                        never_store: never_store.to_vec(),
-                        token_id: Some(ctx.token_id.to_owned()),
-                    }),
-                    turn: None,
-                    wake: false,
-                })
-            }
-            _ => Err("kind_invalid"),
-        }
-    }
-
     pub async fn wait_work(&self) {
         self.wake.notified().await;
     }
@@ -455,7 +567,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 {
                     Ok(items) => items,
                     Err(e) => {
-                        eprintln!("memory: ingest queue claim failed: {e}");
+                        eprintln!("bfm: ingest queue claim failed: {e}");
                         break;
                     }
                 };
@@ -478,13 +590,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         match outcome {
             Ok(()) => {
                 if let Err(e) = store.complete(&ids, now).await {
-                    eprintln!("memory: ingest queue complete failed: {e}");
+                    eprintln!("bfm: ingest queue complete failed: {e}");
                 }
             }
             Err(reason) => {
                 let (max, _, base) = self.queue_limits();
                 if let Err(e) = store.fail(&ids, &reason, now, max, base).await {
-                    eprintln!("memory: ingest queue fail update failed: {e}");
+                    eprintln!("bfm: ingest queue fail update failed: {e}");
                 }
             }
         }
