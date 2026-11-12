@@ -2,7 +2,13 @@
   "$schema": "https://biomejs.dev/schemas/2.6.4/schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
-    "includes": ["**", "!!fixtures", "!!apps/ui/src/routeTree.gen.ts", "!!crates/bfm-cli/assets/openclaw/index.mjs"]
+    "includes": [
+      "**",
+      "!!fixtures",
+      "!!apps/ui/src/routeTree.gen.ts",
+      "!!crates/bfm-cli/assets/openclaw/index.mjs",
+      "!!docs/openapi.json"
+    ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
   "linter": {
