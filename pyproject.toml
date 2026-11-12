@@ -1,0 +1,74 @@
+[build-system]
+requires = ["uv_build>=0.10.9,<0.11.0"]
+build-backend = "uv_build"
+
+[project]
+name = "bfm"
+version = "0.1.0"
+description = "Python client for the BFM (Blazingly Fast Memory) HTTP API"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+  "httpx>=0.28,<1",
+  "pydantic>=2.9,<3",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/superaligned-to/bfm-py"
+
+[dependency-groups]
+dev = [
+  "hypothesis>=6.100",
+  "jsonschema>=4.23",
+  "pyright>=1.1.390",
+  "pytest>=8.3",
+  "ruff>=0.8",
+]
+
+[tool.uv.build-backend]
+module-name = "bfm"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PL", "ANN", "S", "PT", "C4", "TID"]
+ignore = [
+  "PLR0913",  # keyword-only options make long signatures readable at the call site (GEN-PY-005)
+  "PLR2004",  # status codes and byte limits are named by context
+  "S101",     # asserts are tests' only form of check
+]
+
+[tool.ruff.lint.per-file-ignores]
+"src/bfm/_models.py" = ["RUF012"]  # pydantic copies a mutable default for each instance
+"src/bfm/_resources_sync.py" = ["UP028"]  # generated from the async source, which cannot use yield from
+"tests/**" = ["ANN", "S", "PLR", "RUF", "E501"]  # tests assert freely, start local processes and hold long literals
+"scripts/**" = ["S"]  # the gate scripts run subprocesses
+"examples/**" = ["S"]
+
+[tool.pyright]
+include = ["src", "tests", "examples", "scripts"]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --doctest-modules --import-mode=importlib"
+doctest_optionflags = "ELLIPSIS NORMALIZE_WHITESPACE"
+markers = ["live: needs a bfm binary (BFM_LIVE_BIN)"]
