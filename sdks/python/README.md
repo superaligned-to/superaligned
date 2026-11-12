@@ -1,6 +1,6 @@
 # bfm
 
-Python client for [BFM](https://github.com/superaligned-to/memory), the Blazingly Fast Memory server. It stores what your agents learn and recalls it for a prompt. Use it from a service, a script or an agent that calls a BFM server over HTTP.
+Python client for [BFM](https://github.com/superaligned-to/bfm), the Blazingly Fast Memory server. It stores what your agents learn and recalls it for a prompt. Use it from a service, a script or an agent that calls a BFM server over HTTP.
 
 The client has a synchronous `Client` and an asynchronous `AsyncClient` with the same methods. It depends on `httpx` and `pydantic` and nothing else.
 
@@ -16,7 +16,7 @@ or
 uv add bfm
 ```
 
-The package is not published yet. Until it is, install it from a checkout with `pip install /path/to/bfm-py`.
+The package is not published yet. Until it is, install it from a checkout of the BFM repository with `pip install ./sdks/python`.
 
 You need a running BFM server. Start a local one with `bfm serve`; it listens on `http://127.0.0.1:8787`.
 

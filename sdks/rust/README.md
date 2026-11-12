@@ -6,11 +6,11 @@ It is async on your Tokio runtime and makes one HTTP request per call. It does n
 
 ## Install
 
-`bfm` is not on crates.io yet. Until it is, depend on a checkout:
+`bfm` is not on crates.io yet. Until it is, depend on a checkout of the BFM repository:
 
 ```toml
 [dependencies]
-bfm = { path = "../bfm-rs" }
+bfm = { path = "../bfm/sdks/rust" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 

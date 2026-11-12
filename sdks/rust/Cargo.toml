@@ -5,11 +5,14 @@ edition = "2024"
 rust-version = "1.88"
 description = "Rust client for the BFM HTTP API"
 license = "MIT"
-repository = "https://github.com/superaligned-to/bfm-rs"
+repository = "https://github.com/superaligned-to/bfm"
+homepage = "https://github.com/superaligned-to/bfm/tree/main/sdks/rust"
 readme = "README.md"
 keywords = ["bfm", "memory", "recall", "agents", "sdk"]
 categories = ["api-bindings", "asynchronous"]
 publish = false
+
+[workspace]
 
 [dependencies]
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "http2"] }

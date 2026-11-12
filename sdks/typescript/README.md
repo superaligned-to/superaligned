@@ -120,6 +120,6 @@ A call takes `timeoutMs` (30 seconds by default), an `AbortSignal` as `signal`, 
 
 ## Compatibility
 
-The schemas follow the server's `openapi.json`, vendored in `contracts/` from commit `44de543` of the server repository and checked by the tests. The package is `0.x`: a minor release may change the API. Unknown fields in a response are dropped.
+The schemas follow the server's `docs/openapi.json`, copied into `contracts/` with the commit and hash recorded in `contracts/bfm.json` and checked by the tests. The package is `0.x`: a minor release may change the API. Unknown fields in a response are dropped.
 
 Exports: the client and `runPromise` from `@superaligned-to/bfm`, the schemas from `@superaligned-to/bfm/schemas`, the error classes from `@superaligned-to/bfm/errors`.

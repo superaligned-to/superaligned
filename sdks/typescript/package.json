@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "description": "TypeScript client for the BFM HTTP API, built on Effect.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/superaligned-to/bfm.git",
+    "directory": "sdks/typescript"
+  },
   "type": "module",
   "sideEffects": false,
   "engines": {

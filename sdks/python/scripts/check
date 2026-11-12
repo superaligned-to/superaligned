@@ -12,7 +12,9 @@ for arg in "$@"; do
 done
 
 if [ "$live" = 1 ]; then
-  export BFM_LIVE_BIN="${BFM_LIVE_BIN:-/tmp/bfm-sdk-bin/bfm}"
+  bin="${BFM_LIVE_BIN:-../../target/debug/bfm}"
+  [ -x "$bin" ] || { echo "no bfm binary at $bin: run cargo build -p bfm-cli --bin bfm or set BFM_LIVE_BIN" >&2; exit 1; }
+  export BFM_LIVE_BIN="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
 fi
 
 uv sync --locked --group dev
