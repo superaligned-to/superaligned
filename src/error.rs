@@ -268,9 +268,10 @@ impl fmt::Debug for Error {
 
 impl StdError for Error {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        self.source
-            .as_deref()
-            .map(|e| e as &(dyn StdError + 'static))
+        match &self.source {
+            Some(e) => Some(e.as_ref()),
+            None => None,
+        }
     }
 }
 

@@ -11,24 +11,24 @@ use serde_json::Value;
 use tokio::net::TcpListener;
 
 #[derive(Debug, Clone)]
-pub struct Recorded {
-    pub method: String,
-    pub path: String,
-    pub query: String,
-    pub headers: HeaderMap,
-    pub body: Vec<u8>,
+pub(crate) struct Recorded {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) query: String,
+    pub(crate) headers: HeaderMap,
+    pub(crate) body: Vec<u8>,
 }
 
 impl Recorded {
-    pub fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         serde_json::from_slice(&self.body).unwrap_or(Value::Null)
     }
 
-    pub fn header(&self, name: &str) -> Option<&str> {
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name).and_then(|v| v.to_str().ok())
     }
 
-    pub fn query_pairs(&self) -> Vec<(String, String)> {
+    pub(crate) fn query_pairs(&self) -> Vec<(String, String)> {
         url::form_urlencoded::parse(self.query.as_bytes())
             .map(|(k, v)| (k.into_owned(), v.into_owned()))
             .collect()
@@ -36,7 +36,7 @@ impl Recorded {
 }
 
 #[derive(Debug, Clone)]
-pub struct Reply {
+pub(crate) struct Reply {
     status: u16,
     headers: Vec<(String, String)>,
     body: String,
@@ -44,7 +44,7 @@ pub struct Reply {
 }
 
 impl Reply {
-    pub fn json(status: u16, body: &Value) -> Self {
+    pub(crate) fn json(status: u16, body: &Value) -> Self {
         Self {
             status,
             headers: vec![("content-type".into(), "application/json".into())],
@@ -53,7 +53,7 @@ impl Reply {
         }
     }
 
-    pub fn raw(status: u16, body: &str) -> Self {
+    pub(crate) fn raw(status: u16, body: &str) -> Self {
         Self {
             status,
             headers: Vec::new(),
@@ -62,19 +62,19 @@ impl Reply {
         }
     }
 
-    pub fn error(status: u16, code: &str, message: &str) -> Self {
+    pub(crate) fn error(status: u16, code: &str, message: &str) -> Self {
         Self::json(
             status,
             &serde_json::json!({"error": {"code": code, "message": message}}),
         )
     }
 
-    pub fn header(mut self, name: &str, value: &str) -> Self {
+    pub(crate) fn header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.into(), value.into()));
         self
     }
 
-    pub fn delayed(mut self, delay: Duration) -> Self {
+    pub(crate) fn delayed(mut self, delay: Duration) -> Self {
         self.delay = delay;
         self
     }
@@ -87,8 +87,8 @@ struct State_ {
     dropped: AtomicBool,
 }
 
-pub struct Mock {
-    pub url: String,
+pub(crate) struct Mock {
+    pub(crate) url: String,
     state: Arc<State_>,
 }
 
@@ -147,7 +147,7 @@ async fn handle(State(state): State<Arc<State_>>, req: Request) -> Response<Body
 }
 
 impl Mock {
-    pub async fn start(replies: Vec<Reply>) -> Self {
+    pub(crate) async fn start(replies: Vec<Reply>) -> Self {
         let state = Arc::new(State_ {
             replies: Mutex::new(replies.into()),
             last: Mutex::new(None),
@@ -172,7 +172,7 @@ impl Mock {
         }
     }
 
-    pub fn seen(&self) -> Vec<Recorded> {
+    pub(crate) fn seen(&self) -> Vec<Recorded> {
         self.state
             .seen
             .lock()
@@ -180,13 +180,13 @@ impl Mock {
             .clone()
     }
 
-    pub fn only(&self) -> Recorded {
+    pub(crate) fn only(&self) -> Recorded {
         let seen = self.seen();
         assert_eq!(seen.len(), 1, "expected exactly one request, saw {seen:?}");
         seen[0].clone()
     }
 
-    pub async fn handler_was_dropped(&self) -> bool {
+    pub(crate) async fn handler_was_dropped(&self) -> bool {
         for _ in 0..100 {
             if self.state.dropped.load(Ordering::SeqCst) {
                 return true;
@@ -197,7 +197,7 @@ impl Mock {
     }
 }
 
-pub fn client(mock: &Mock) -> bfm::Client {
+pub(crate) fn client(mock: &Mock) -> bfm::Client {
     bfm::Client::builder(&mock.url)
         .build()
         .unwrap_or_else(|e| panic!("client: {e}"))
