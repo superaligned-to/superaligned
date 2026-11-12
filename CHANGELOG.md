@@ -12,6 +12,8 @@ The OSS repository is currently private.
 
 - The `bfm` command, built from the same code as `memory`; both stay installed. `BFM_*` environment variables, `~/.bfm`, `bfm.toml` and `x-bfm-*` headers are read first, and the `MEMORY_*` variables, an existing `~/.memory`, `memory.toml` and `x-memory-*` headers keep working. Responses carry both cache headers for one release.
 
+- `bfm upgrade [--dry-run] [--no-backup]`, run by `install.sh` when an earlier install is found. It moves `~/.memory` to `~/.bfm` and leaves a symlink, replaces the launchd agent `com.superaligned.memory.server` (or the systemd unit `memory.service`) with `com.superaligned.bfm.server` (`bfm.service`), re-registers the aclp server and the Claude Code MCP server as `bfm`, moves the desktop app folders to `to.superaligned.bfm`, and renames the embedded PostgreSQL role, database and schema `memory` to `bfm` (external databases: the schema only). It refuses to overwrite a non-empty `~/.bfm`, checks free disk space, takes a dump or a backup snapshot before touching the database, and a second run changes nothing. A store that still has the schema `memory` opens as before.
+
 ### Removed
 
 - The pending buffers. A session's unextracted turns were kept as one
