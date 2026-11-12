@@ -26,7 +26,8 @@ pub const OLD_SCHEMA: &str = "memory";
 pub const FIND_DEFAULT_SCHEMA: &str = "select exists(select 1 from pg_namespace where nspname = $1), to_regclass(quote_ident($2) || '.schema_version') is not null";
 
 /// The schema a store opens under when none is named: `bfm`, unless only a
-/// store created under the earlier name exists.
+/// store created under the earlier name exists. Both existing is refused, so
+/// an empty `bfm` never hides the data in `memory`.
 pub async fn resolve_default(client: &Client) -> Result<String, StoreError> {
     let row = client
         .query_one(FIND_DEFAULT_SCHEMA, &[&DEFAULT_SCHEMA, &OLD_SCHEMA])
@@ -34,6 +35,11 @@ pub async fn resolve_default(client: &Client) -> Result<String, StoreError> {
         .map_err(|error| StoreError::message(error.to_string()))?;
     let new_exists: bool = row.get(0);
     let old_store: bool = row.get(1);
+    if new_exists && old_store {
+        return Err(StoreError::message(format!(
+            "schema {DEFAULT_SCHEMA} and schema {OLD_SCHEMA} both exist; run `bfm upgrade` or drop the one that is not in use, refusing to pick one"
+        )));
+    }
     Ok(if !new_exists && old_store {
         OLD_SCHEMA
     } else {

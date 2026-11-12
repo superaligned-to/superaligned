@@ -419,7 +419,7 @@ fn url_in(base: &str, db: &str) -> String {
 }
 
 #[tokio::test]
-async fn the_default_schema_is_bfm_unless_only_an_old_store_exists() {
+async fn the_default_schema_is_bfm_unless_only_an_old_store_exists_and_both_are_refused() {
     let Some(base) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
         eprintln!("default schema test skipped: BFM_TEST_DATABASE_URL is unset");
         return;
@@ -452,9 +452,11 @@ async fn the_default_schema_is_bfm_unless_only_an_old_store_exists() {
     rename::execute(&url, "create schema bfm")
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let both = open(None).await.unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(both.backend().schema(), "bfm");
-    both.close().await.unwrap_or_else(|e| panic!("{e}"));
+    let both = open(None).await.err().map(|e| e.to_string());
+    assert!(
+        both.is_some_and(|m| m.contains("both exist")),
+        "both schemas must be refused"
+    );
     let refused = rename::rename_schema(&url).await;
     assert!(refused.is_err());
     rename::execute(&base, &format!("drop database {db} with (force)"))
