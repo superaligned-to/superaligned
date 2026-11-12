@@ -62,6 +62,8 @@ Runner: [bfm-bench](https://github.com/superaligned-to/bfm-bench).
 
 Median over 14 questions on SQLite, 4,000-token budget, Apple M4 with 16 GB. The embedding provider call is not included.
 
+A bounded top-k scan, an entity index and a query-embedding cache cut CPU per recall at 30,000 memories from about 110 ms to 59 ms, measured against the previous build on the same machine.
+
 <p align="center">
   <picture>
     <source type="image/webp" srcset="assets/demo.webp">
