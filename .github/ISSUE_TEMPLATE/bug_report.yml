@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Do not report a security problem here. Use
-        [SECURITY.md](https://github.com/superaligned-to/memory/blob/main/SECURITY.md)
+        [SECURITY.md](https://github.com/superaligned-to/bfm/blob/main/SECURITY.md)
         and the private advisory form instead.
 
         Remove tokens, config files, memory contents and data-directory paths

@@ -51,7 +51,7 @@ BFM (Blazingly Fast Memory) does the thinking once, when a session ends, and tur
 There is no tagged release yet, so build from source. You need [rustup](https://rustup.rs/); the toolchain is pinned in `rust-toolchain.toml`.
 
 ```bash
-git clone git@github.com:superaligned-to/memory.git
+git clone git@github.com:superaligned-to/bfm.git
 cd memory
 cargo build --release --locked -p bfm-cli
 export PATH="$PWD/target/release:$PATH"

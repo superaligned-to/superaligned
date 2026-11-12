@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Read [CONTRIBUTING.md](https://github.com/superaligned-to/memory/blob/main/CONTRIBUTING.md)
+        Read [CONTRIBUTING.md](https://github.com/superaligned-to/bfm/blob/main/CONTRIBUTING.md)
         first. The counts for storage drivers, config keys, MCP tools and GitHub
         workflows are fixed; a proposal that adds one has to name the one it
         replaces.

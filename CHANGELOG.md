@@ -14,6 +14,10 @@ The OSS repository is currently private.
 
 - `bfm upgrade [--dry-run] [--no-backup]`, run by `install.sh` when an earlier install is found. It moves `~/.memory` to `~/.bfm` and leaves a symlink, replaces the launchd agent `com.superaligned.memory.server` (or the systemd unit `memory.service`) with `com.superaligned.bfm.server` (`bfm.service`), re-registers the aclp server and the Claude Code MCP server as `bfm`, moves the desktop app folders to `to.superaligned.bfm`, and renames the embedded PostgreSQL role, database and schema `memory` to `bfm` (external databases: the schema only). It refuses to overwrite a non-empty `~/.bfm`, checks free disk space, takes a dump or a backup snapshot before touching the database, and a second run changes nothing. A store that still has the schema `memory` opens as before.
 
+### Changed
+
+- The crates are `bfm-cli`, `bfm-core`, `bfm-server`, `bfm-service`, `bfm-store` and `bfm-tests` (Rust paths `bfm_*`), and the packages are `bfm-ui` and `@superaligned-to/bfm-openclaw`, with the root package `bfm`. The `bfm` and `memory` binaries, the MCP tool names and the REST paths do not change. Repository links point to `superaligned-to/bfm`; GitHub redirects the old `superaligned-to/memory` address once the repository is renamed. The `memory-ui` browser storage keys keep their names so existing caches and preferences survive.
+
 ### Removed
 
 - The pending buffers. A session's unextracted turns were kept as one

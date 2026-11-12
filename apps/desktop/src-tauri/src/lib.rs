@@ -25,7 +25,7 @@ use url::Url;
 use config::Config;
 use health::{State as Health, Status};
 
-const DOCS_URL: &str = "https://github.com/superaligned-to/memory";
+const DOCS_URL: &str = "https://github.com/superaligned-to/bfm";
 
 const GPU_SCRIPT: &str = r#"(() => {
   if (!location.protocol.startsWith("http")) return;
