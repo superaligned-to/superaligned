@@ -48,7 +48,7 @@
 | [Zep / Graphiti](https://github.com/getzep/graphiti)        | 63.8     | 1,862          |
 | [Memori](https://github.com/MemoriLabs/Memori)              | 41.3     | 8,139          |
 
-Competitor scores are from [OmniMemEval](https://github.com/MemTensor/OmniMemEval). Ours use the same models with our own answer prompt, one run each, so gaps under about 3 points are noise. Runner and results: `membench`.
+Competitor scores are from [OmniMemEval](https://github.com/MemTensor/OmniMemEval). Ours use the same models with our own answer prompt, one run each, so gaps under about 3 points are noise. Runner and results: [`bfm-bench`](https://github.com/superaligned-to/bfm-bench).
 
 ### Recall speed by store size
 
