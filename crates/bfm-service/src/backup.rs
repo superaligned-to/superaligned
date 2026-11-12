@@ -31,8 +31,7 @@ pub fn sink_of(driver: BackupDriver, root: &str) -> Result<Option<SharedSink>, S
         BackupDriver::None => Ok(None),
         BackupDriver::Filesystem => Ok(Some(Arc::new(FsSink::new(root)))),
         BackupDriver::S3 => Err(
-            "backup_driver \"s3\" ships with memory-ee; this build has the filesystem sink"
-                .to_owned(),
+            "backup_driver \"s3\" is not available in this build; use \"filesystem\"".to_owned(),
         ),
     }
 }

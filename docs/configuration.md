@@ -38,7 +38,7 @@ Backups are off until `backup_driver` is set.
 
 | Key                              | Default                     | Meaning                                                                       |
 | -------------------------------- | --------------------------- | ----------------------------------------------------------------------------- |
-| `backup_driver`                  | `none`                      | `none`, `filesystem`, or `s3` (EE builds only)                                |
+| `backup_driver`                  | `none`                      | `none` or `filesystem`                                |
 | `backup_dir`                     | `backups` beside `data_dir` | Filesystem sink root; must be outside `data_dir`; required in a container     |
 | `backup_time_of_day`             | `03:30`                     | Local time of the daily snapshot taken by `bfm serve`                         |
 | `backup_keep_daily`              | `7`                         | Newest snapshot per local day kept, for this many days                        |
