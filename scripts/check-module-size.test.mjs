@@ -24,17 +24,17 @@ test("blank lines do not change either boundary", () => {
 
 test("only the generated bundle is exempt", () => {
   assert.equal(
-    checkModuleSize([{ path: "crates/memory-cli/assets/openclaw/index.mjs", lines: MAX_LINES + 1 }]).ok,
+    checkModuleSize([{ path: "crates/bfm-cli/assets/openclaw/index.mjs", lines: MAX_LINES + 1 }]).ok,
     true,
   );
   for (const path of [
     "apps/ui/vendor/owned.ts",
     "apps/openclaw/vendor/owned.mjs",
-    "crates/memory-cli/assets/openclaw/index.mjs.extra.mjs",
+    "crates/bfm-cli/assets/openclaw/index.mjs.extra.mjs",
     "vendor/unknown/src/lib.rs",
     "apps/ui/src/generated.ts",
-    "crates/memory-core/src/assets/source.rs",
-    "crates/memory-cli/assets/other/omp.mjs",
+    "crates/bfm-core/src/assets/source.rs",
+    "crates/bfm-cli/assets/other/omp.mjs",
   ]) {
     assert.equal(checkModuleSize([{ path, lines: MAX_LINES + 1 }]).ok, false, path);
   }
@@ -42,7 +42,7 @@ test("only the generated bundle is exempt", () => {
 
 test("largest module ignores generated source", () => {
   const result = checkModuleSize([
-    { path: "crates/memory-cli/assets/openclaw/index.mjs", lines: 2000 },
+    { path: "crates/bfm-cli/assets/openclaw/index.mjs", lines: 2000 },
     { path: "scripts/a.mjs", lines: 4 },
   ]);
   assert.deepEqual(result.largest, { path: "scripts/a.mjs", lines: 4 });

@@ -1,0 +1,293 @@
+use std::path::Path;
+
+use bfm_service::config::Config;
+
+use crate::args::{has, read_flag};
+use crate::commands::service::{Exec, SvcCtx};
+use crate::commands::systemd::Linux;
+use crate::daemon::{Ops, RealOps};
+use crate::harness::install::Run;
+use crate::result::CommandResult;
+use crate::server_guard::{Guard, busy, serve_lock_path};
+use crate::sys::Sys;
+
+pub mod agent;
+pub mod data;
+pub mod db;
+pub mod desktop;
+pub mod tools;
+
+pub const USAGE: &str = "usage: bfm upgrade [--dry-run] [--no-backup] [--config <path>]";
+
+pub struct Deps<'a, O: Ops> {
+    pub ops: &'a O,
+    pub launchctl: &'a (dyn Fn(&[String]) -> Exec + Sync),
+    pub systemctl: &'a (dyn Fn(&str, &[&str]) -> Exec + Sync),
+    pub aclp: Run<'a>,
+    pub free: &'a dyn Fn(&Path) -> Option<u64>,
+    pub exe: String,
+    pub uid: String,
+    pub user: String,
+    pub mac: bool,
+}
+
+pub struct Opts {
+    pub dry: bool,
+    pub no_backup: bool,
+    pub config: Option<String>,
+}
+
+#[derive(Default)]
+struct Report {
+    out: Vec<String>,
+    err: Vec<String>,
+}
+
+impl Report {
+    fn take(&mut self, step: Result<Vec<String>, String>) {
+        match step {
+            Ok(lines) => self.out.extend(lines),
+            Err(e) => self.err.push(e),
+        }
+    }
+}
+
+fn load(sys: &Sys, explicit: Option<&str>) -> Option<(String, Config)> {
+    let try_path = |path: String, explicit: bool| {
+        let cfg = crate::dispatch::cli_config_for(&path, explicit, &sys.env, &sys.home).ok()?;
+        Some((path, cfg))
+    };
+    if let Some(p) = explicit {
+        return try_path(p.to_owned(), true);
+    }
+    let found = bfm_service::config::read_config_path(&[], &sys.cwd, &sys.home).ok()?;
+    try_path(found, false).or_else(|| {
+        let old = data::old_dir(&sys.home).to_string_lossy().into_owned();
+        let name = bfm_core::compat::config_name_in(&old);
+        try_path(format!("{old}/{name}"), false)
+    })
+}
+
+fn guard_busy<O: Ops>(sys: &Sys, cfg: Option<&Config>, ops: &O) -> Option<String> {
+    let none = || None;
+    let dir = bfm_core::compat::state_dir(&sys.home);
+    let g = Guard {
+        locks: vec![serve_lock_path(&sys.home)],
+        data_dirs: vec![cfg.map_or(dir, |c| c.data_dir.clone())],
+        endpoints: cfg
+            .map(|c| {
+                vec![(
+                    c.listen_address.clone(),
+                    u16::try_from(c.listen_port).unwrap_or(0),
+                )]
+            })
+            .unwrap_or_default(),
+        launchd: &none,
+    };
+    busy(&g, ops).map(|b| b.message())
+}
+
+fn launchd_ctx<'a, O: Ops>(sys: &Sys, d: &'a Deps<'a, O>) -> SvcCtx<'a, O> {
+    SvcCtx {
+        home: sys.home.clone(),
+        uid: d.uid.clone(),
+        exe: d.exe.clone(),
+        env_path: sys.env.get("PATH").cloned().unwrap_or_default(),
+        run: d.launchctl,
+        ops: d.ops,
+    }
+}
+
+fn systemd_ctx<'a, O: Ops>(sys: &Sys, d: &'a Deps<'a, O>) -> Linux<'a, O> {
+    Linux {
+        home: sys.home.clone(),
+        user: d.user.clone(),
+        exe: d.exe.clone(),
+        env_path: sys.env.get("PATH").cloned().unwrap_or_default(),
+        run: d.systemctl,
+        ops: d.ops,
+    }
+}
+
+fn describe_agent(home: &str, mac: bool) -> Vec<String> {
+    if mac {
+        agent::describe_launchd(home)
+    } else {
+        agent::describe_systemd(home)
+    }
+}
+
+fn result(rep: Report) -> CommandResult {
+    CommandResult {
+        exit_code: u32::from(!rep.err.is_empty()),
+        out: rep.out,
+        err: rep.err,
+        linger: false,
+    }
+}
+
+pub async fn run_with<O: Ops>(sys: &Sys, o: &Opts, d: &Deps<'_, O>) -> CommandResult {
+    let mut rep = Report::default();
+    let home = sys.home.as_str();
+    let loaded = load(sys, o.config.as_deref());
+    let dbo = |apply: bool| db::Opts {
+        home,
+        apply,
+        backup: !o.no_backup,
+        free: d.free,
+        now: crate::sys::now_ms(),
+    };
+    if o.dry {
+        rep.out
+            .push("bfm upgrade (dry run, nothing is changed)".to_owned());
+        rep.out.extend(data::describe(home));
+        rep.out.extend(describe_agent(home, d.mac));
+        match &loaded {
+            Some((_, cfg)) => rep.take(db::run(cfg, &dbo(false)).await),
+            None => rep
+                .out
+                .push("db: no config found, the store is not inspected".to_owned()),
+        }
+        rep.take(tools::aclp(&sys.env, false, d.aclp));
+        rep.take(tools::mcp(home, &d.exe, false, d.aclp));
+        rep.out.extend(desktop::describe(home, d.mac));
+        return result(rep);
+    }
+    rep.out.push("bfm upgrade".to_owned());
+    let (lctx, sctx) = (launchd_ctx(sys, d), systemd_ctx(sys, d));
+    let quiet = if d.mac {
+        agent::quiesce(&lctx).await
+    } else {
+        agent::quiesce_unit(&sctx)
+    };
+    let was_running = match quiet {
+        Ok(w) => w,
+        Err(e) => {
+            rep.err.push(e);
+            return result(rep);
+        }
+    };
+    let resume = || {
+        if d.mac {
+            agent::resume_launchd(&lctx);
+        } else {
+            agent::resume_unit(&sctx);
+        }
+    };
+    if let Some(m) = guard_busy(sys, loaded.as_ref().map(|(_, c)| c), d.ops) {
+        resume();
+        rep.err.push(format!("the server is still running: {m}"));
+        return result(rep);
+    }
+    if let Err(e) = data::check_space(home, data::MIN_FREE, d.free) {
+        resume();
+        rep.err.push(e);
+        return result(rep);
+    }
+    let moved = match data::plan(home) {
+        data::Plan::Refuse(e) => {
+            rep.err.push(format!("data: refused: {e}"));
+            false
+        }
+        _ => {
+            let step = data::apply(home);
+            let ok = step.is_ok();
+            rep.take(step);
+            ok
+        }
+    };
+    let cfg = if moved {
+        load(sys, o.config.as_deref()).or(loaded)
+    } else {
+        loaded
+    };
+    match &cfg {
+        Some((_, c)) => rep.take(db::run(c, &dbo(true)).await),
+        None => rep
+            .out
+            .push("db: no config found, no store to migrate".to_owned()),
+    }
+    let old = data::old_dir(home).to_string_lossy().into_owned();
+    let new = if data::plan(home) == data::Plan::Done {
+        data::new_dir(home).to_string_lossy().into_owned()
+    } else {
+        old.clone()
+    };
+    let dirs = agent::Dirs {
+        old: &old,
+        new: &new,
+        exe: &d.exe,
+    };
+    let finished = if d.mac {
+        agent::finish(&lctx, &dirs, was_running).await
+    } else {
+        agent::finish_unit(&sctx, &dirs, was_running)
+    };
+    if finished.is_err() {
+        resume();
+    }
+    rep.take(finished);
+    rep.take(tools::aclp(&sys.env, true, d.aclp));
+    rep.take(tools::mcp(home, &d.exe, true, d.aclp));
+    let refused = desktop::refusals(home, d.mac);
+    if refused.is_empty() {
+        rep.take(desktop::apply(home, d.mac));
+    } else {
+        rep.err.extend(refused);
+    }
+    result(rep)
+}
+
+pub fn bfm_exe() -> String {
+    agent::exe_for(
+        &crate::install_paths::hook_binary_path(),
+        &crate::install_paths::hook_binary_path(),
+        &|p| Path::new(p).is_file(),
+    )
+}
+
+pub async fn run_upgrade(argv: &[String], sys: &Sys) -> CommandResult {
+    if has(argv, "--help") || has(argv, "-h") {
+        return CommandResult::ok(vec![USAGE.to_owned()]);
+    }
+    let config = match read_flag(argv, "config") {
+        Ok(c) => c,
+        Err(e) => return CommandResult::fail(vec![e, USAGE.to_owned()]),
+    };
+    if let Some(bad) = argv.iter().find(|a| {
+        a.starts_with("--") && !matches!(a.as_str(), "--dry-run" | "--no-backup" | "--config")
+    }) {
+        return CommandResult::fail(vec![
+            format!("unknown upgrade option: {bad}"),
+            USAGE.to_owned(),
+        ]);
+    }
+    let o = Opts {
+        dry: has(argv, "--dry-run"),
+        no_backup: has(argv, "--no-backup"),
+        config,
+    };
+    let path = sys.env.get("PATH").cloned().unwrap_or_default();
+    let aclp = |a: &[String]| crate::harness::install::run_command(a, &sys.home, &path);
+    let user = sys
+        .env
+        .get("USER")
+        .cloned()
+        .filter(|u| !u.is_empty())
+        .unwrap_or_default();
+    let d = Deps {
+        ops: &RealOps,
+        launchctl: &crate::commands::service::launchctl,
+        systemctl: &crate::commands::systemd::exec,
+        aclp: &aclp,
+        free: &data::free_bytes,
+        exe: bfm_exe(),
+        uid: crate::commands::service::current_uid(),
+        user,
+        mac: cfg!(target_os = "macos"),
+    };
+    run_with(sys, &o, &d).await
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

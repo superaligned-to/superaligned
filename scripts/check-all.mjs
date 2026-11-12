@@ -88,7 +88,7 @@ export function gateSteps(environment) {
         "test",
         "--locked",
         "-p",
-        "memory-tests",
+        "bfm-tests",
         "--test",
         "contract_pg_vectors",
         "--test",

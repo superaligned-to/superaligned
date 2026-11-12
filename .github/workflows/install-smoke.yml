@@ -75,7 +75,7 @@ jobs:
 
       - name: Build the release binary and the archive
         run: |
-          cargo build --release --locked -p memory-cli
+          cargo build --release --locked -p bfm-cli
           mkdir -p "$RUNNER_TEMP/rel" "$RUNNER_TEMP/rel-bad"
           tar -czf "$RUNNER_TEMP/rel/memory-linux-x86_64.tar.gz" -C target/release bfm memory
           (cd "$RUNNER_TEMP/rel" && sha256sum memory-linux-x86_64.tar.gz > checksums.txt)

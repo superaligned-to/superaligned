@@ -102,6 +102,114 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "bfm-cli"
+version = "0.1.0"
+dependencies = [
+ "bfm-core",
+ "bfm-server",
+ "bfm-service",
+ "bfm-store",
+ "chrono",
+ "form_urlencoded",
+ "inquire",
+ "libc",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "bfm-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml_edit",
+]
+
+[[package]]
+name = "bfm-server"
+version = "0.1.0"
+dependencies = [
+ "aclp",
+ "bfm-core",
+ "bfm-service",
+ "bfm-store",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "bfm-service"
+version = "0.1.0"
+dependencies = [
+ "bfm-core",
+ "bfm-store",
+ "chrono",
+ "getrandom 0.4.3",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-postgres",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "bfm-store"
+version = "0.1.0"
+dependencies = [
+ "bfm-core",
+ "rusqlite",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-postgres",
+ "tokio-postgres-rustls",
+ "uuid",
+]
+
+[[package]]
+name = "bfm-tests"
+version = "0.1.0"
+dependencies = [
+ "aclp",
+ "bfm-cli",
+ "bfm-core",
+ "bfm-server",
+ "bfm-service",
+ "bfm-store",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1091,114 +1199,6 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
-
-[[package]]
-name = "memory-cli"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "form_urlencoded",
- "inquire",
- "libc",
- "memory-core",
- "memory-server",
- "memory-service",
- "memory-store",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "memory-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "chrono",
- "serde",
- "serde_json",
- "sha2",
- "toml_edit",
-]
-
-[[package]]
-name = "memory-server"
-version = "0.1.0"
-dependencies = [
- "aclp",
- "http-body-util",
- "hyper",
- "hyper-util",
- "memory-core",
- "memory-service",
- "memory-store",
- "serde",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "memory-service"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "getrandom 0.4.3",
- "memory-core",
- "memory-store",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tokio-postgres",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "memory-store"
-version = "0.1.0"
-dependencies = [
- "memory-core",
- "rusqlite",
- "rustls",
- "rustls-native-certs",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tokio-postgres",
- "tokio-postgres-rustls",
- "uuid",
-]
-
-[[package]]
-name = "memory-tests"
-version = "0.1.0"
-dependencies = [
- "aclp",
- "http-body-util",
- "hyper",
- "hyper-util",
- "memory-cli",
- "memory-core",
- "memory-server",
- "memory-service",
- "memory-store",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "tokio",
- "tokio-postgres",
-]
 
 [[package]]
 name = "micromap"

@@ -6,7 +6,7 @@ export const input: InputOptions = {
 };
 
 export const output: OutputOptions = {
-  dir: "../../crates/memory-cli/assets/openclaw",
+  dir: "../../crates/bfm-cli/assets/openclaw",
   format: "esm",
   entryFileNames: "[name].mjs",
   banner:

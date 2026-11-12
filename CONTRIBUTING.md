@@ -45,7 +45,7 @@ exist. Never commit the key: pass it through `TAURI_SIGNING_PRIVATE_KEY`.
 
 ## Adding a setting
 
-`crates/memory-service/src/config/schema.rs` owns every key. Add one `Field`
+`crates/bfm-service/src/config/schema.rs` owns every key. Add one `Field`
 entry there with its default, validator, scope and mutability order, and the
 config file, the settings API (stored as TOML in `state/settings.toml`), the secret and read-only registries and the
 editable list all follow. A typed key also needs its struct field, its

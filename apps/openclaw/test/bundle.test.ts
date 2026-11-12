@@ -6,7 +6,7 @@ import { rolldown } from "rolldown";
 import { input, output as out } from "../rolldown.config.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const asset = fileURLToPath(new URL("../../../crates/memory-cli/assets/openclaw/index.mjs", import.meta.url));
+const asset = fileURLToPath(new URL("../../../crates/bfm-cli/assets/openclaw/index.mjs", import.meta.url));
 
 test("the embedded plugin is a fresh build of src/index.ts", async () => {
   const b = await rolldown({ ...input, cwd: root });

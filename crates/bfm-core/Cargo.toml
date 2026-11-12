@@ -1,0 +1,24 @@
+[package]
+name = "bfm-core"
+description = "Pure domain layer for Memory: types, formats, recall/search/graph math — no I/O, no async, no clock beyond an injected now."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Pinned; the reasons and the ceiling live in scripts/check-crates.mjs.
+# No module uses these crates yet.
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml_edit = { workspace = true }
+sha2 = { workspace = true }
+chrono = { workspace = true }
+# Unpadded URL-safe base64: the pagination cursor format, and later the JOSE
+# segments the auth surface signs. A hand-rolled encoder was rejected for its
+# padding and alphabet variants.
+base64 = { workspace = true }

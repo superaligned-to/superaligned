@@ -1,5 +1,5 @@
 {
-  "generatedBy": "crates/memory-core recall, re-recorded 2026-11-07 for entity seeds and adjacent-turn packing",
+  "generatedBy": "crates/bfm-core recall, re-recorded 2026-11-07 for entity seeds and adjacent-turn packing",
   "corpusFile": [
     "test/parity/queries.json",
     "test/parity/graph-queries.json"

@@ -44,7 +44,7 @@ jobs:
         env:
           CC_x86_64_unknown_linux_musl: musl-gcc
           CC_aarch64_unknown_linux_musl: musl-gcc
-        run: cargo build --release --locked -p memory-cli --target "${{ matrix.triple }}"
+        run: cargo build --release --locked -p bfm-cli --target "${{ matrix.triple }}"
 
       - name: Smoke the built binary
         run: target/${{ matrix.triple }}/release/bfm --help

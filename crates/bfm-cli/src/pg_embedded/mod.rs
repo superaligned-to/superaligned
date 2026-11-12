@@ -1,0 +1,330 @@
+use std::os::unix::fs::{
+    DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
+};
+use std::path::{Path, PathBuf};
+
+use bfm_service::config::{Config, StorageDriver};
+use serde::{Deserialize, Serialize};
+
+pub mod cluster;
+pub mod dist;
+pub mod pins;
+pub mod target;
+pub mod upgrade;
+
+use pins::Pin;
+use upgrade::Plan;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub root: PathBuf,
+    pub cluster: PathBuf,
+}
+
+impl Layout {
+    #[must_use]
+    pub fn at(home: &str, data_dir: &str) -> Self {
+        Self {
+            root: shared_root(home),
+            cluster: Path::new(data_dir).join("postgres"),
+        }
+    }
+
+    #[must_use]
+    pub fn dist(&self, version: &str, target: &str) -> PathBuf {
+        self.root.join("dist").join(format!("{version}-{target}"))
+    }
+
+    #[must_use]
+    pub fn data(&self) -> PathBuf {
+        self.cluster.join("data")
+    }
+
+    #[must_use]
+    pub fn run(&self) -> PathBuf {
+        self.cluster.join("run")
+    }
+
+    #[must_use]
+    pub fn log(&self) -> PathBuf {
+        self.cluster.join("postgres.log")
+    }
+
+    #[must_use]
+    pub fn install_file(&self) -> PathBuf {
+        self.root.join("install.json")
+    }
+
+    #[must_use]
+    pub fn stranded(&self) -> Option<PathBuf> {
+        let mut found: Vec<PathBuf> = std::fs::read_dir(&self.cluster)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n == "data.next" || n.starts_with("data.pg"))
+            })
+            .collect();
+        found.sort();
+        found.pop()
+    }
+
+    #[must_use]
+    pub fn data_version(&self) -> Option<String> {
+        std::fs::read_to_string(self.data().join("PG_VERSION")).ok()
+    }
+
+    pub fn socket_dir(&self) -> Result<PathBuf, String> {
+        let uid = private_dir(&self.cluster)?;
+        let dir = cluster::socket_dir(&self.run(), &std::env::temp_dir(), uid);
+        owned_private_dir(&dir, uid)?;
+        Ok(dir)
+    }
+}
+
+#[must_use]
+pub fn shared_root(home: &str) -> PathBuf {
+    Path::new(&bfm_core::compat::state_dir(home)).join("postgres")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Install {
+    pub pg: String,
+    pub target: String,
+    pub sha256: String,
+}
+
+impl Install {
+    #[must_use]
+    pub fn of(p: &Pin) -> Self {
+        Self {
+            pg: p.version.to_owned(),
+            target: p.target.to_owned(),
+            sha256: p.sha256.to_owned(),
+        }
+    }
+}
+
+pub fn read_install(l: &Layout) -> Result<Option<Install>, String> {
+    let path = l.install_file();
+    match std::fs::read_to_string(&path) {
+        Ok(s) => serde_json::from_str(&s)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+pub fn write_install(l: &Layout, i: &Install) -> Result<(), String> {
+    private_dir(&l.root)?;
+    let path = l.install_file();
+    let tmp = l.root.join("install.json.tmp");
+    let body = serde_json::to_string_pretty(i).map_err(|e| e.to_string())? + "\n";
+    let err = |e: std::io::Error| format!("{}: {e}", path.display());
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)
+        .map_err(err)?;
+    std::io::Write::write_all(&mut f, body.as_bytes()).map_err(err)?;
+    f.sync_all().map_err(err)?;
+    std::fs::rename(&tmp, &path).map_err(err)
+}
+
+pub fn private_dir(p: &Path) -> Result<u32, String> {
+    let err = |e: std::io::Error| format!("{}: {e}", p.display());
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(p)
+        .map_err(err)?;
+    let m = std::fs::symlink_metadata(p).map_err(err)?;
+    if !m.is_dir() {
+        return Err(format!("{} is not a directory", p.display()));
+    }
+    if m.permissions().mode() & 0o777 != 0o700 {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700)).map_err(err)?;
+    }
+    Ok(m.uid())
+}
+
+pub fn owned_private_dir(p: &Path, uid: u32) -> Result<(), String> {
+    if private_dir(p)? != uid {
+        return Err(format!("{} is owned by another user", p.display()));
+    }
+    Ok(())
+}
+
+#[must_use]
+pub fn not_installed() -> String {
+    "embedded PostgreSQL is not installed; run `bfm postgres install` (memory never downloads it while serving)".to_owned()
+}
+
+#[derive(Debug)]
+pub struct Running {
+    pub dsn: String,
+    pub names: cluster::Names,
+    pub started: bool,
+    dist: PathBuf,
+    data: PathBuf,
+}
+
+impl Running {
+    pub async fn stop(&self) -> Result<(), String> {
+        cluster::stop(&self.dist, &self.data).await
+    }
+
+    /// `pg_dump -Fc` of the memory database, streamed into `out`.
+    pub async fn dump(&self, out: &Path) -> Result<(), String> {
+        let sock = cluster::pid_socket(&self.data).ok_or_else(|| {
+            format!(
+                "{}: no socket directory in postmaster.pid",
+                self.data.display()
+            )
+        })?;
+        let mut cmd = tokio::process::Command::new(cluster::bin(&self.dist, "pg_dump"));
+        cmd.arg("-h").arg(&sock).args([
+            "-p",
+            &cluster::PORT.to_string(),
+            "-U",
+            self.names.user,
+            "-d",
+            self.names.db,
+            "-Fc",
+            "-Z",
+            "6",
+        ]);
+        dump_into(&mut cmd, out).await
+    }
+
+    pub async fn stop_if_started(&self) -> Result<(), String> {
+        if !self.started {
+            return Ok(());
+        }
+        self.stop().await
+    }
+}
+
+/// Runs a `pg_dump` with stdout in a fresh owner-only file: the dump never
+/// exists with a wider mode, not even for a moment.
+pub async fn dump_into(cmd: &mut tokio::process::Command, out: &Path) -> Result<(), String> {
+    let f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(out)
+        .map_err(|e| format!("{}: {e}", out.display()))?;
+    cmd.stdout(std::process::Stdio::from(f));
+    if let Err(e) = cluster::exec(cmd).await {
+        let _ = std::fs::remove_file(out);
+        return Err(e);
+    }
+    Ok(())
+}
+
+pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
+    let inst = read_install(l)?.ok_or_else(not_installed)?;
+    let dist = l.dist(&inst.pg, &inst.target);
+    if !cluster::bin(&dist, "postgres").exists() {
+        return Err(not_installed());
+    }
+    match upgrade::plan(l.data_version().as_deref(), &inst.pg) {
+        Plan::Fresh => {
+            if let Some(p) = l.stranded() {
+                return Err(format!(
+                    "{} has no cluster but {} is left from an upgrade; move it back to {} or remove it",
+                    l.data().display(),
+                    p.display(),
+                    l.data().display()
+                ));
+            }
+            private_dir(&l.cluster)?;
+            cluster::initdb(&dist, &l.data(), cluster::USER, &[]).await?;
+        }
+        Plan::Same => {}
+        Plan::Major { from, to } => {
+            return Err(format!(
+                "the embedded cluster is PostgreSQL {from} but the installed binaries are {to}; run `bfm postgres upgrade`"
+            ));
+        }
+        Plan::Refuse(e) => return Err(e),
+    }
+    let data = l.data();
+    if cluster::running(&dist, &data).await {
+        let sock = cluster::pid_socket(&data)
+            .ok_or_else(|| format!("{}: no socket directory in postmaster.pid", data.display()))?;
+        let names = cluster::ensure_db(&dist, &sock).await?;
+        return Ok(Running {
+            dsn: cluster::dsn(&sock, &names),
+            names,
+            started: false,
+            dist,
+            data,
+        });
+    }
+    let sock = l.socket_dir()?;
+    cluster::start(&dist, &data, &l.log(), &sock).await?;
+    let names = match cluster::ensure_db(&dist, &sock).await {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = cluster::stop(&dist, &data).await;
+            return Err(e);
+        }
+    };
+    Ok(Running {
+        dsn: cluster::dsn(&sock, &names),
+        names,
+        started: true,
+        dist,
+        data,
+    })
+}
+
+pub async fn install(
+    l: &Layout,
+    pin: &Pin,
+    client: &reqwest::Client,
+) -> Result<Vec<String>, String> {
+    let dst = dist::fetch(l, pin, client).await?;
+    let mut out = vec![format!(
+        "PostgreSQL {} ({}) is in {}",
+        pin.version,
+        pin.target,
+        dst.display()
+    )];
+    match upgrade::plan(l.data_version().as_deref(), pin.version) {
+        Plan::Fresh | Plan::Same => {
+            let prev = read_install(l)?;
+            write_install(l, &Install::of(pin))?;
+            if let Some(p) = prev.filter(|p| p.pg != pin.version) {
+                out.push(format!(
+                    "switched from PostgreSQL {}; a running `bfm serve` picks it up on its next start",
+                    p.pg
+                ));
+            }
+        }
+        Plan::Major { from, to } => out.push(format!(
+            "the embedded cluster is PostgreSQL {from}; run `bfm postgres upgrade` to move it to {to}"
+        )),
+        Plan::Refuse(e) => return Err(e),
+    }
+    Ok(out)
+}
+
+pub async fn resolve(cfg: &mut Config, home: &str) -> Result<Option<Running>, String> {
+    if cfg.storage_driver != StorageDriver::PostgresEmbedded {
+        return Ok(None);
+    }
+    let run = ensure_running(&Layout::at(home, &cfg.data_dir)).await?;
+    cfg.storage_driver = StorageDriver::Postgres;
+    cfg.database_url = Some(run.dsn.clone());
+    Ok(Some(run))
+}
+
+#[cfg(test)]
+mod tests;

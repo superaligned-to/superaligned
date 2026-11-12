@@ -10,7 +10,7 @@ export const EXTS = [".ts", ".tsx", ".mts", ".cts", ".mjs", ".js", ".rs"];
 const ROOTS = ["apps", "crates", "scripts"];
 const SKIP = ["node_modules", "target", "dist", "build"];
 // Only the generated bundle is exempt; authored native adapters remain in scope.
-export const EXCLUDED_PATHS = ["crates/memory-cli/assets/openclaw/index.mjs"];
+export const EXCLUDED_PATHS = ["crates/bfm-cli/assets/openclaw/index.mjs"];
 
 export function countLines(source) {
   return source.split("\n").filter((line) => line.trim() !== "").length;

@@ -1,0 +1,226 @@
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use bfm_core::namespaces::{namespace_set, namespace_set_key};
+use bfm_core::search::bm25::Bm25Index;
+use bfm_core::source_turn::{SourceTurn, SourceTurns, linked_turn_ids};
+use bfm_core::temporal::is_current;
+use bfm_store::port::StoreError;
+
+use bfm_store::port::StorageLike;
+
+use super::MemoryService;
+use crate::buffer::Turn;
+use crate::sanitize::NeverStoreRule;
+use crate::sources;
+
+pub struct TurnIndex {
+    pub turns: SourceTurns,
+    pub bm25: Bm25Index,
+}
+
+#[derive(Default)]
+struct Loaded {
+    turns: Vec<SourceTurn>,
+    ids: HashSet<String>,
+    next: HashMap<String, u32>,
+    rev: u64,
+}
+
+#[derive(Default)]
+struct Inner {
+    loaded: HashMap<String, Loaded>,
+    sets: HashMap<String, (Vec<u64>, Arc<TurnIndex>)>,
+}
+
+#[derive(Default)]
+pub struct SourceStore {
+    inner: Mutex<Inner>,
+}
+
+impl SourceStore {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub async fn load(&self, data_dir: &Path, namespace: &str) -> Result<(), StoreError> {
+        if self.lock().loaded.contains_key(namespace) {
+            return Ok(());
+        }
+        let turns = sources::read(data_dir, namespace).await?;
+        let ids = turns.iter().map(|t| t.id.clone()).collect();
+        let mut next: HashMap<String, u32> = HashMap::new();
+        for t in &turns {
+            let n = next.entry(t.session_key.clone()).or_default();
+            *n = (*n).max(t.pos + 1);
+        }
+        self.lock()
+            .loaded
+            .entry(namespace.to_owned())
+            .or_insert(Loaded {
+                turns,
+                ids,
+                next,
+                rev: 0,
+            });
+        Ok(())
+    }
+
+    pub fn has(&self, namespace: &str, id: &str) -> bool {
+        self.lock()
+            .loaded
+            .get(namespace)
+            .is_some_and(|l| l.ids.contains(id))
+    }
+
+    pub fn add(&self, turn: SourceTurn) -> SourceTurn {
+        let mut inner = self.lock();
+        let l = inner.loaded.entry(turn.namespace.clone()).or_default();
+        let n = l.next.entry(turn.session_key.clone()).or_default();
+        let turn = SourceTurn { pos: *n, ..turn };
+        *n += 1;
+        l.ids.insert(turn.id.clone());
+        l.turns.push(turn.clone());
+        l.rev += 1;
+        turn
+    }
+
+    pub fn remove(&self, namespace: &str, ids: &HashSet<String>) {
+        let mut inner = self.lock();
+        if let Some(l) = inner.loaded.get_mut(namespace) {
+            l.turns.retain(|t| !ids.contains(&t.id));
+            l.ids.retain(|id| !ids.contains(id));
+            l.rev += 1;
+        }
+    }
+
+    pub fn index(&self, set: &[String]) -> Option<Arc<TurnIndex>> {
+        let set = namespace_set(set);
+        let key = namespace_set_key(&set);
+        let mut inner = self.lock();
+        let gens: Vec<u64> = set
+            .iter()
+            .map(|ns| inner.loaded.get(ns).map_or(0, |l| l.rev))
+            .collect();
+        if let Some((held, idx)) = inner.sets.get(&key)
+            && *held == gens
+        {
+            return Some(idx.clone());
+        }
+        let all: Vec<SourceTurn> = set
+            .iter()
+            .filter_map(|ns| inner.loaded.get(ns))
+            .flat_map(|l| l.turns.iter().cloned())
+            .collect();
+        if all.is_empty() {
+            return None;
+        }
+        let docs: Vec<(&str, &str)> = all
+            .iter()
+            .map(|t| (t.id.as_str(), t.text.as_str()))
+            .collect();
+        let mut bm25 = Bm25Index::new();
+        bm25.replace(&docs);
+        let idx = Arc::new(TurnIndex {
+            turns: SourceTurns::new(all),
+            bm25,
+        });
+        inner.sets.insert(key, (gens, idx.clone()));
+        Some(idx)
+    }
+}
+
+impl<S: StorageLike + 'static> MemoryService<S> {
+    pub(crate) async fn record_turn(
+        &self,
+        turn: SourceTurn,
+        never_store: &[NeverStoreRule],
+    ) -> Option<SourceTurn> {
+        let text = sources::clean(&turn.text, never_store)?;
+        let ns = turn.namespace.clone();
+        if let Err(e) = self.sources.load(&self.data_dir, &ns).await {
+            eprintln!("memory: source turns not loaded namespace={ns} reason={e}");
+            return None;
+        }
+        let turn = self.sources.add(SourceTurn { text, ..turn });
+        if let Err(e) = sources::append(&self.data_dir, &ns, std::slice::from_ref(&turn)).await {
+            eprintln!("memory: source turn not saved namespace={ns} reason={e}");
+        }
+        if let Some(emb) = self.embeddings.as_deref() {
+            let item = [(turn.id.clone(), turn.text.clone())];
+            if let Err(e) = sources::embed(&self.data_dir, emb, &ns, &item).await {
+                eprintln!("memory: source turn not embedded namespace={ns} reason={e}");
+            }
+        }
+        Some(turn)
+    }
+
+    pub(crate) fn batch_turns(
+        &self,
+        namespace: &str,
+        observation_ids: &[String],
+        turns: &[Turn],
+        never_store: &[NeverStoreRule],
+    ) -> Vec<(String, String)> {
+        if observation_ids.len() != turns.len() {
+            return Vec::new();
+        }
+        observation_ids
+            .iter()
+            .zip(turns)
+            .filter_map(|(oid, t)| {
+                let id = sources::turn_id(oid);
+                let text = sources::clean(&t.content, never_store)?;
+                self.sources.has(namespace, &id).then_some((id, text))
+            })
+            .collect()
+    }
+}
+
+impl<S: StorageLike + 'static> MemoryService<S> {
+    pub(crate) async fn drop_orphan_turns(&self, namespace: &str, candidates: &HashSet<String>) {
+        if candidates.is_empty() {
+            return;
+        }
+        let corpus = match self.storage.read_all_memories(Some(namespace)).await {
+            Ok(corpus) => corpus,
+            Err(e) => {
+                eprintln!("memory: source turns not pruned namespace={namespace} reason={e}");
+                return;
+            }
+        };
+        let now_ms = (self.clock.wall_ms)();
+        let live: HashSet<String> = corpus
+            .iter()
+            .filter(|f| is_current(&f.frontmatter, now_ms))
+            .flat_map(|f| linked_turn_ids(&f.frontmatter))
+            .collect();
+        let orphans: HashSet<String> = candidates.difference(&live).cloned().collect();
+        if orphans.is_empty() {
+            return;
+        }
+        let removed = sources::remove(
+            &self.data_dir,
+            self.embeddings.as_deref(),
+            namespace,
+            &orphans,
+        )
+        .await;
+        if let Err(e) = removed {
+            eprintln!("memory: source turns not removed namespace={namespace} reason={e}");
+            return;
+        }
+        self.sources.remove(namespace, &orphans);
+    }
+
+    pub(crate) async fn turn_index(&self, set: &[String]) -> Option<Arc<TurnIndex>> {
+        for ns in set {
+            if let Err(e) = self.sources.load(&self.data_dir, ns).await {
+                eprintln!("memory: source turns not loaded namespace={ns} reason={e}");
+                return None;
+            }
+        }
+        self.sources.index(set)
+    }
+}

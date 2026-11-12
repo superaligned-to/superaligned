@@ -10,26 +10,26 @@ content, prompts, credentials or tokens.
 
 | Corpus | Consumed by |
 | --- | --- |
-| `aclp/context-result.schema.json`: the `input.submitted` result schema, hand-copied from `CONTEXT_SCHEMA` | `memory-server/src/aclp/tests.rs`, ACLP clients in hooks and plugins |
-| `config/config-cases.json`: `~` expansion and host classification | `memory-tests/tests/config/round_trip.rs` |
-| `config/settings-cases.json`: pattern compilation, refusals | `memory-tests/tests/config/settings_round_trip.rs` |
-| `config/doctor-cases.json` | `memory-tests/tests/config/doctor_golden.rs` |
-| `curation/curation-cases.json` | `memory-tests/tests/curation/{vectors,ledgers}.rs` |
-| `curation/import-cases.json` | `memory-tests/tests/curation/import.rs` |
-| `curation/memory-ops-cases.json` | `memory-tests/tests/curation/{correction,purge,sweep}.rs` |
-| `ingest/costs-cases.json` | `memory-tests/tests/ingest/costs_golden.rs` |
-| `ingest/embeddings-cases.json` | `memory-tests/tests/ingest/embeddings_golden.rs` |
-| `ingest/extraction-cases.json` | `memory-tests/tests/ingest/extraction_golden.rs` |
-| `ingest/llm-cases.json` | `memory-tests/tests/ingest/llm_golden.rs` |
-| `ingest/persist-cases.json` | `memory-tests/tests/wire/observe_golden.rs` |
-| `ingest/signal-buffer.json` | `memory-tests/tests/ingest/signal_buffer_golden.rs` |
-| `lifecycle-matrix.json` | `memory-tests/tests/lifecycle/matrix.rs` |
-| `parity/{baseline,queries,graph-queries,recall-vectors}.json` | `memory-tests/tests/parity/recall_floors.rs` |
-| `recall/source-turns.json` | `memory-tests/tests/parity/recall_sources.rs` |
-| `search/ranking-vectors.json` | `memory-tests/tests/wire/search_golden.rs` |
-| `store/frontmatter-shapes.json` | `memory-tests/tests/wire/frontmatter_golden.rs`, `memory-core/src/frontmatter.rs` |
-| `wire/http-transport-cases.json` | `memory-tests/src/http_bridge.rs` |
-| `wire/pagination-vectors.json` | `memory-tests/tests/wire/pagination_golden.rs`, `memory-core` pagination |
+| `aclp/context-result.schema.json`: the `input.submitted` result schema, hand-copied from `CONTEXT_SCHEMA` | `bfm-server/src/aclp/tests.rs`, ACLP clients in hooks and plugins |
+| `config/config-cases.json`: `~` expansion and host classification | `bfm-tests/tests/config/round_trip.rs` |
+| `config/settings-cases.json`: pattern compilation, refusals | `bfm-tests/tests/config/settings_round_trip.rs` |
+| `config/doctor-cases.json` | `bfm-tests/tests/config/doctor_golden.rs` |
+| `curation/curation-cases.json` | `bfm-tests/tests/curation/{vectors,ledgers}.rs` |
+| `curation/import-cases.json` | `bfm-tests/tests/curation/import.rs` |
+| `curation/memory-ops-cases.json` | `bfm-tests/tests/curation/{correction,purge,sweep}.rs` |
+| `ingest/costs-cases.json` | `bfm-tests/tests/ingest/costs_golden.rs` |
+| `ingest/embeddings-cases.json` | `bfm-tests/tests/ingest/embeddings_golden.rs` |
+| `ingest/extraction-cases.json` | `bfm-tests/tests/ingest/extraction_golden.rs` |
+| `ingest/llm-cases.json` | `bfm-tests/tests/ingest/llm_golden.rs` |
+| `ingest/persist-cases.json` | `bfm-tests/tests/wire/observe_golden.rs` |
+| `ingest/signal-buffer.json` | `bfm-tests/tests/ingest/signal_buffer_golden.rs` |
+| `lifecycle-matrix.json` | `bfm-tests/tests/lifecycle/matrix.rs` |
+| `parity/{baseline,queries,graph-queries,recall-vectors}.json` | `bfm-tests/tests/parity/recall_floors.rs` |
+| `recall/source-turns.json` | `bfm-tests/tests/parity/recall_sources.rs` |
+| `search/ranking-vectors.json` | `bfm-tests/tests/wire/search_golden.rs` |
+| `store/frontmatter-shapes.json` | `bfm-tests/tests/wire/frontmatter_golden.rs`, `bfm-core/src/frontmatter.rs` |
+| `wire/http-transport-cases.json` | `bfm-tests/src/http_bridge.rs` |
+| `wire/pagination-vectors.json` | `bfm-tests/tests/wire/pagination_golden.rs`, `bfm-core` pagination |
 
 `parity/baseline.json` is the recall floor: assert against it, never move it
 to match a regression.

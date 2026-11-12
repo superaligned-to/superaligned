@@ -6,7 +6,7 @@
  * be read permissively and the ceiling would stop being enforced:
  *
  *   - `MAX_RUNTIME_CRATES` counts every entry in `[dependencies]` of the five
- *     shipped workspace crates (memory-core|store|service|server|cli),
+ *     shipped workspace crates (bfm-core|store|service|server|cli),
  *     deduplicated across the workspace and restricted to external packages
  *     (workspace members never count).
  *   - `MAX_LOCK_CRATES` counts every external package reachable from a shipped
@@ -16,7 +16,7 @@
  *     targets separately (deny.toml, `[graph] targets`).
  *   - dev-dependencies and build-dependencies of shipped crates, and every
  *     dependency of the unpublished tool crate
- *     (memory-tests), are counted in a separate "tools" bucket that neither
+ *     (bfm-tests), are counted in a separate "tools" bucket that neither
  *     ceiling covers — they are reported so growth is visible, not silent.
  *   - `BUILD_SCRIPT_ALLOWLIST` / `PROC_MACRO_ALLOWLIST` are the
  *     install-time-code analogue of the npm lifecycle-script refusal:
@@ -117,9 +117,9 @@ export const MAX_BUILD_SCRIPT_CRATES = 49;
 // Lowered to 23 (2026-11-07) when `cron` and `chrono-tz` went.
 export const MAX_PROC_MACRO_CRATES = 23;
 
-export const SHIPPED_CRATES = ["memory-core", "memory-store", "memory-service", "memory-server", "memory-cli"];
+export const SHIPPED_CRATES = ["bfm-core", "bfm-store", "bfm-service", "bfm-server", "bfm-cli"];
 
-export const TOOL_CRATES = ["memory-tests"];
+export const TOOL_CRATES = ["bfm-tests"];
 
 // Direct dependencies of a shipped crate that ship a `build.rs`, with the
 // reason each one is accepted.

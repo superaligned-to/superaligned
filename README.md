@@ -53,7 +53,7 @@ There is no tagged release yet, so build from source. You need [rustup](https://
 ```bash
 git clone git@github.com:superaligned-to/memory.git
 cd memory
-cargo build --release --locked -p memory-cli
+cargo build --release --locked -p bfm-cli
 export PATH="$PWD/target/release:$PATH"
 
 bfm init
@@ -64,7 +64,7 @@ bfm serve
 
 `init` writes `~/.bfm/bfm.toml` and chooses storage, inference and agent connections. `doctor` checks the service, the models and every installed hook, and tells you what to fix. The service answers at <http://127.0.0.1:8787>. Local access needs no login, so keep it on loopback.
 
-> **Are you an AI agent?** Run `bfm install <your host>`, then `bfm doctor`. The MCP tool schemas are in `crates/memory-server/src/mcp/tools.json`.
+> **Are you an AI agent?** Run `bfm install <your host>`, then `bfm doctor`. The MCP tool schemas are in `crates/bfm-server/src/mcp/tools.json`.
 
 ## See it work
 
@@ -191,7 +191,7 @@ curl -fsS http://127.0.0.1:8787/v1/recalls -H 'Content-Type: application/json' \
 
 Anything else can feed BFM through `POST /v1/ingest` (a batch) and `POST /v1/ingest/stream` (NDJSON); see [docs/ingest.md](docs/ingest.md).
 
-Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `?namespace=`. Lists answer `{items, nextCursor, total?}` and take `?limit=&cursor=`. Errors answer `{error: {code, message}}` with a stable `code`; an enterprise-only route answers `404 not_available_on_edition`. `GET /v1/capabilities` lists the routes and MCP tools this server serves; the table is `crates/memory-server/src/routes.rs`.
+Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `?namespace=`. Lists answer `{items, nextCursor, total?}` and take `?limit=&cursor=`. Errors answer `{error: {code, message}}` with a stable `code`; an enterprise-only route answers `404 not_available_on_edition`. `GET /v1/capabilities` lists the routes and MCP tools this server serves; the table is `crates/bfm-server/src/routes.rs`.
 
 ## Configuration
 

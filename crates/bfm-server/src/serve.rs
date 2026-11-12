@@ -1,0 +1,398 @@
+use std::convert::Infallible;
+use std::future::Future;
+use std::net::SocketAddr;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::task::Poll;
+use std::time::Duration;
+
+use bfm_core::js_json::JsonValue;
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt as _, Full};
+use hyper::body::{Bytes, Incoming};
+use hyper::service::service_fn;
+use hyper::{Request, Response};
+use hyper_util::rt::TokioIo;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+
+use crate::log;
+use crate::pipeline::{Head, Server, panic_reply};
+use crate::reply::Reply;
+use crate::seam::Gate;
+use crate::stream::{STREAM_PATH, StreamOpen};
+
+type BoxErr = Box<dyn std::error::Error + Send + Sync>;
+
+// Limit retained graph responses and file descriptors while allowing the local
+// integration hosts and browser connection pools to share the listener.
+const MAX_CONNECTIONS: usize = 64;
+
+// Leave bounded time for in-flight requests before boot closes database/cache resources.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(15);
+
+fn head_of(req: &Request<Incoming>, peer: SocketAddr) -> Head {
+    let uri = req.uri();
+    let target = if uri.authority().is_some() {
+        uri.to_string()
+    } else {
+        uri.path_and_query()
+            .map_or_else(|| "/".to_owned(), |p| p.as_str().to_owned())
+    };
+    let mut headers: Vec<(String, String)> = Vec::new();
+    for (k, v) in req.headers() {
+        let val = String::from_utf8_lossy(v.as_bytes()).into_owned();
+        match headers.iter_mut().find(|(n, _)| n == k.as_str()) {
+            Some((_, cur)) => {
+                cur.push_str(", ");
+                cur.push_str(&val);
+            }
+            None => headers.push((k.as_str().to_owned(), val)),
+        }
+    }
+    Head {
+        method: req.method().as_str().to_owned(),
+        target,
+        headers,
+        peer_ip: peer.ip().to_string(),
+    }
+}
+
+type Body = BoxBody<Bytes, Infallible>;
+
+fn to_response(reply: Reply, head_only: bool) -> Response<Body> {
+    let mut res = Response::builder().status(reply.status);
+    for (k, v) in &reply.headers {
+        res = res.header(k.as_str(), v.as_str());
+    }
+    let body = if head_only {
+        Bytes::new()
+    } else {
+        Bytes::from(reply.body)
+    };
+    res.body(Full::new(body).boxed()).unwrap_or_else(|_| {
+        let mut r = Response::new(Full::new(Bytes::new()).boxed());
+        *r.status_mut() = hyper::StatusCode::INTERNAL_SERVER_ERROR;
+        r
+    })
+}
+
+async fn respond<G: Gate>(
+    server: Arc<Server<G>>,
+    req: Request<Incoming>,
+    peer: SocketAddr,
+) -> Result<Response<Body>, BoxErr> {
+    let head = head_of(&req, peer);
+    let head_only = head.method == "HEAD";
+    let key = format!("{} {}", head.method, head.target);
+    let body = req.into_body();
+    if head.method == "POST" && head.target.split('?').next() == Some(STREAM_PATH) {
+        return Ok(match Arc::clone(&server).open_stream(head, body).await {
+            StreamOpen::Refused(reply) => to_response(reply, false),
+            StreamOpen::Open(acks) => {
+                let mut res = Response::new(acks.boxed());
+                res.headers_mut().insert(
+                    hyper::header::CONTENT_TYPE,
+                    hyper::header::HeaderValue::from_static("application/x-ndjson"),
+                );
+                res
+            }
+        });
+    }
+    let handler = server.handle(head, body);
+    tokio::pin!(handler);
+    let result = std::future::poll_fn(|cx| {
+        match catch_unwind(AssertUnwindSafe(|| handler.as_mut().poll(cx))) {
+            Ok(Poll::Pending) => Poll::Pending,
+            Ok(Poll::Ready(value)) => Poll::Ready(Ok(value)),
+            Err(payload) => Poll::Ready(Err(payload)),
+        }
+    })
+    .await;
+    match result {
+        Ok(reply) => Ok(to_response(reply, head_only)),
+        Err(payload) => {
+            let msg = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "internal error".to_owned());
+            Ok(to_response(panic_reply(&msg, &key), head_only))
+        }
+    }
+}
+
+pub async fn listen(addr: &str, port: u16) -> std::io::Result<TcpListener> {
+    let listener = TcpListener::bind((addr, port)).await?;
+    log::info(
+        "listening",
+        &[
+            ("address", JsonValue::String(addr.to_owned())),
+            ("port", JsonValue::Number(f64::from(port))),
+        ],
+    );
+    Ok(listener)
+}
+
+async fn conn<G: Gate>(
+    server: Arc<Server<G>>,
+    stream: TcpStream,
+    peer: SocketAddr,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let svc = service_fn(move |req| respond(Arc::clone(&server), req, peer));
+    let connection =
+        hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(stream), svc);
+    tokio::pin!(connection);
+    tokio::select! {
+        _ = &mut connection => {}
+        _ = shutdown.changed() => {
+            connection.as_mut().graceful_shutdown();
+            let _ = connection.await;
+        }
+    }
+}
+
+pub async fn serve<G: Gate>(
+    listener: TcpListener,
+    server: Arc<Server<G>>,
+    shutdown: impl Future<Output = ()>,
+) {
+    serve_bounded(listener, server, shutdown, MAX_CONNECTIONS, SHUTDOWN_GRACE).await;
+}
+
+async fn serve_bounded<G: Gate>(
+    listener: TcpListener,
+    server: Arc<Server<G>>,
+    shutdown: impl Future<Output = ()>,
+    capacity: usize,
+    grace: Duration,
+) {
+    tokio::pin!(shutdown);
+    let (stop, stopped) = watch::channel(false);
+    let mut connections = JoinSet::new();
+    loop {
+        tokio::select! {
+            biased;
+            () = &mut shutdown => break,
+            _ = connections.join_next(), if !connections.is_empty() => {}
+            accepted = listener.accept(), if connections.len() < capacity => {
+                let Ok((stream, peer)) = accepted else { continue };
+                connections.spawn(conn(Arc::clone(&server), stream, peer, stopped.clone()));
+            }
+        }
+    }
+    drop(listener);
+    let _ = stop.send(true);
+    let drained = tokio::time::timeout(grace, async {
+        while connections.join_next().await.is_some() {}
+    })
+    .await;
+    if drained.is_err() {
+        connections.abort_all();
+        while connections.join_next().await.is_some() {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::seam::{Backend, Call, Fail, Fut, McpCall, Out};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::sync::{Notify, Semaphore, oneshot};
+
+    struct Blocking {
+        entered: Semaphore,
+        release: Notify,
+        active: AtomicUsize,
+    }
+
+    struct Active<'a>(&'a AtomicUsize);
+
+    impl Drop for Active<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    impl Backend for Blocking {
+        fn refresh(&self) -> Fut<'_, Result<(), Fail>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn routes(&self) -> &[&str] {
+            &crate::routes::ROUTES
+        }
+
+        fn call<'a>(&'a self, _call: &'a Call<'a>) -> Fut<'a, Result<Out, Fail>> {
+            Box::pin(async move {
+                self.active.fetch_add(1, Ordering::SeqCst);
+                let _active = Active(&self.active);
+                self.entered.add_permits(1);
+                self.release.notified().await;
+                Ok(Out::Json(JsonValue::Null))
+            })
+        }
+
+        fn mcp<'a>(&'a self, _call: &'a McpCall<'a>) -> Fut<'a, Result<JsonValue, Fail>> {
+            Box::pin(async { Err(Fail::other("unused MCP endpoint")) })
+        }
+    }
+
+    type Fixture = (
+        SocketAddr,
+        Arc<Blocking>,
+        oneshot::Sender<()>,
+        tokio::task::JoinHandle<()>,
+    );
+
+    async fn start(capacity: usize, grace: Duration) -> Result<Fixture, BoxErr> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let backend = Arc::new(Blocking {
+            entered: Semaphore::new(0),
+            release: Notify::new(),
+            active: AtomicUsize::new(0),
+        });
+        let cfg = bfm_service::config::parse_config(
+            &JsonValue::Object(vec![]),
+            &bfm_core::compat::Env::new(),
+            "/home/test",
+        )?;
+        let server = Arc::new(Server::new(
+            crate::LocalGate::new(vec!["main".to_owned()], "main".to_owned()),
+            backend.clone(),
+            crate::ServerCfg {
+                policy: crate::transport::guard_policy_for(&cfg),
+                ui_origins: Vec::new(),
+                ingest: crate::IngestLimits::of(&cfg),
+            },
+        ));
+        let (stop, stopped) = oneshot::channel();
+        let task = tokio::spawn(serve_bounded(
+            listener,
+            server,
+            async move {
+                let _ = stopped.await;
+            },
+            capacity,
+            grace,
+        ));
+        Ok((address, backend, stop, task))
+    }
+
+    async fn request(address: SocketAddr) -> Result<TcpStream, BoxErr> {
+        let mut stream = TcpStream::connect(address).await?;
+        stream
+            .write_all(format!("GET /v1/health HTTP/1.1\r\nHost: {address}\r\n\r\n").as_bytes())
+            .await?;
+        Ok(stream)
+    }
+
+    #[tokio::test]
+    async fn shutdown_finishes_inflight_response_and_closes_keepalive() -> Result<(), BoxErr> {
+        let (address, backend, stop, mut task) = start(2, Duration::from_secs(2)).await?;
+        let mut stream = request(address).await?;
+        backend.entered.acquire().await?.forget();
+        assert!(stop.send(()).is_ok(), "shutdown receiver must remain alive");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut task)
+                .await
+                .is_err(),
+            "shutdown must wait for the active handler"
+        );
+        backend.release.notify_one();
+        let mut response = String::new();
+        let read =
+            tokio::time::timeout(Duration::from_secs(1), stream.read_to_string(&mut response))
+                .await;
+        assert!(read.is_ok(), "graceful shutdown must close keepalive");
+        read??;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        tokio::time::timeout(Duration::from_secs(1), task).await??;
+        assert_eq!(backend.active.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn shutdown_deadline_cancels_and_joins_active_handlers() -> Result<(), BoxErr> {
+        let (address, backend, stop, task) = start(2, Duration::from_millis(50)).await?;
+        let _stream = request(address).await?;
+        backend.entered.acquire().await?.forget();
+        assert!(stop.send(()).is_ok(), "shutdown receiver must remain alive");
+        let joined = tokio::time::timeout(Duration::from_secs(1), task).await;
+        assert!(joined.is_ok(), "shutdown must have a finite deadline");
+        joined??;
+        assert_eq!(
+            backend.active.load(Ordering::SeqCst),
+            0,
+            "serve must not return with detached request work"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn capacity_applies_backpressure_until_connections_finish() -> Result<(), BoxErr> {
+        let (address, backend, stop, task) = start(2, Duration::from_secs(1)).await?;
+        let first = request(address).await?;
+        let second = request(address).await?;
+        backend.entered.acquire_many(2).await?.forget();
+        let mut waiting = request(address).await?;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), backend.entered.acquire())
+                .await
+                .is_err(),
+            "full capacity must not start another handler"
+        );
+        backend.release.notify_waiters();
+        drop((first, second));
+        let admitted =
+            tokio::time::timeout(Duration::from_secs(1), backend.entered.acquire()).await;
+        assert!(
+            admitted.is_ok(),
+            "a released slot must admit a waiting connection"
+        );
+        admitted??.forget();
+        assert!(stop.send(()).is_ok(), "shutdown receiver must remain alive");
+        backend.release.notify_one();
+        let mut response = String::new();
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            waiting.read_to_string(&mut response),
+        )
+        .await??;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        tokio::time::timeout(Duration::from_secs(1), task).await??;
+        assert_eq!(backend.active.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn shutdown_closes_idle_keepalive_without_waiting_for_the_deadline() -> Result<(), BoxErr>
+    {
+        let (address, _backend, stop, task) = start(2, Duration::from_secs(2)).await?;
+        let mut stream = TcpStream::connect(address).await?;
+        stream
+            .write_all(format!("GET /healthz HTTP/1.1\r\nHost: {address}\r\n\r\n").as_bytes())
+            .await?;
+        let mut response = [0; 1024];
+        let count = stream.read(&mut response).await?;
+        assert!(response[..count].starts_with(b"HTTP/1.1 200"));
+        assert!(stop.send(()).is_ok(), "shutdown receiver must remain alive");
+        let joined = tokio::time::timeout(Duration::from_secs(1), task).await;
+        assert!(
+            joined.is_ok(),
+            "idle keepalive must close before the drain deadline"
+        );
+        joined??;
+        let mut remaining = Vec::new();
+        let read =
+            tokio::time::timeout(Duration::from_secs(1), stream.read_to_end(&mut remaining)).await;
+        assert!(read.is_ok(), "idle socket must reach EOF");
+        read??;
+        Ok(())
+    }
+}

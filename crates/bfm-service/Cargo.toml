@@ -1,0 +1,33 @@
+[package]
+name = "bfm-service"
+description = "Generic engine configuration, pipelines, and LLM/embedding clients."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The reasons and the ceiling live in scripts/check-crates.mjs.
+bfm-core = { workspace = true }
+bfm-store = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+sha2 = { workspace = true }
+# Installing the `ring` provider as the process default before `reqwest` builds
+# a client. `rustls` is already a direct dependency of bfm-store, so the
+# runtime count does not move; the reason is the same table entry
+# (TLS / provider pinning).
+rustls = { workspace = true }
+getrandom = { workspace = true }
+uuid = { workspace = true }
+url = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+tokio-postgres = { workspace = true }

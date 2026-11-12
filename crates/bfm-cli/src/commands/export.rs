@@ -1,0 +1,375 @@
+use bfm_core::js_json::JsonValue;
+use bfm_core::temporal::{is_indexable, iso_instant, parse_instant};
+use bfm_service::config::Config;
+use bfm_service::correction_ledger::read_corrections;
+use bfm_service::ingest_log::read_log;
+use bfm_service::recall_feedback::read_recall_feedback;
+use bfm_service::recall_log::read_recall_log;
+use bfm_store::port::StorageLike;
+use std::path::Path;
+
+use super::store_write::{now_iso, obj, str_val};
+use crate::args::{last_of, parse_long};
+use crate::backend::{Backend, NO_STORE, Storage};
+use crate::result::CommandResult;
+
+pub const EXPORT_FORMAT_VERSION: u32 = 1;
+
+const STREAM_FLAGS: [(&str, &str); 5] = [
+    ("--memories", "memories"),
+    ("--ingest-log", "ingest-log"),
+    ("--recalls", "recalls"),
+    ("--feedback", "feedback"),
+    ("--corrections", "corrections"),
+];
+
+pub const EXPORT_USAGE: &str = "usage: bfm export [--namespace <ns>] [--since <iso>] [--until <iso>] [--memories] [--ingest-log] [--recalls] [--feedback] [--corrections] [--out <file>]\n       memory export --format markdown --out <dir> [--namespace <ns>] [--since <iso>] [--until <iso>]";
+
+fn bad(msg: String) -> CommandResult {
+    CommandResult::fail(vec![msg, EXPORT_USAGE.to_owned()])
+}
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    since: Option<f64>,
+    until: Option<f64>,
+}
+
+fn in_window(at: &str, b: Bounds) -> bool {
+    if b.since.is_none() && b.until.is_none() {
+        return true;
+    }
+    let Some(t) = parse_instant(at) else {
+        return false;
+    };
+    !(b.since.is_some_and(|s| t < s) || b.until.is_some_and(|u| t > u))
+}
+
+fn json_of<T: serde::Serialize>(v: &T) -> String {
+    serde_json::to_string(v).unwrap_or_default()
+}
+
+async fn read_stream<S: StorageLike>(
+    stream: &str,
+    cfg: &Config,
+    storage: &S,
+    ns: &str,
+    b: Bounds,
+) -> Result<Vec<String>, String> {
+    let dir = Path::new(&cfg.data_dir);
+    let e = |x: bfm_store::port::StoreError| x.to_string();
+    Ok(match stream {
+        "memories" => storage
+            .read_all_memories(Some(ns))
+            .await
+            .map_err(e)?
+            .iter()
+            .filter(|f| {
+                in_window(
+                    f.frontmatter
+                        .get("updated")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or(""),
+                    b,
+                )
+            })
+            .map(|f| {
+                let mut m: Vec<(String, JsonValue)> = f
+                    .frontmatter
+                    .entries()
+                    .filter(|(k, _)| *k != "current" && *k != "content")
+                    .map(|(k, v)| (k.to_owned(), v.clone()))
+                    .collect();
+                m.push((
+                    "current".to_owned(),
+                    JsonValue::Bool(is_indexable(&f.frontmatter)),
+                ));
+                m.push(("content".to_owned(), str_val(&f.content)));
+                JsonValue::Object(m).to_json_string()
+            })
+            .collect(),
+        "ingest-log" => {
+            let mut entries = read_log(dir, ns, usize::MAX).await.map_err(e)?;
+            entries.reverse();
+            entries
+                .into_iter()
+                .filter(|x| in_window(&x.at, b))
+                .map(|x| json_of(&x))
+                .collect()
+        }
+        "recalls" => {
+            let mut entries = read_recall_log(dir, ns).await.map_err(e)?;
+            entries.reverse();
+            entries
+                .into_iter()
+                .filter(|x| in_window(&x.at, b))
+                .map(|x| json_of(&x))
+                .collect()
+        }
+        "feedback" => read_recall_feedback(dir)
+            .await
+            .map_err(e)?
+            .into_iter()
+            .filter(|x| x.namespace == ns && in_window(&x.at, b))
+            .map(|x| json_of(&x))
+            .collect(),
+        _ => read_corrections(dir)
+            .await
+            .map_err(e)?
+            .into_iter()
+            .filter(|x| x.namespace == ns && in_window(&x.at, b))
+            .map(|x| json_of(&x))
+            .collect(),
+    })
+}
+
+fn ns_arr(items: &[String]) -> JsonValue {
+    JsonValue::Array(items.iter().map(|s| str_val(s)).collect())
+}
+
+pub async fn run_export_with<S: StorageLike>(
+    cfg: &Config,
+    argv: &[String],
+    storage: &S,
+) -> CommandResult {
+    let valued = vec![
+        "--namespace",
+        "--since",
+        "--until",
+        "--out",
+        "--config",
+        "--format",
+    ];
+    let bare: Vec<&str> = STREAM_FLAGS.iter().map(|(f, _)| *f).collect();
+    let parsed = match parse_long(argv, &valued, &bare) {
+        Ok(p) => p,
+        Err(e) => return bad(e),
+    };
+    let mut streams: Vec<String> = Vec::new();
+    for (k, _) in &parsed {
+        if let Some((_, s)) = STREAM_FLAGS.iter().find(|(f, _)| f == k)
+            && !streams.iter().any(|x| x == s)
+        {
+            streams.push((*s).to_owned());
+        }
+    }
+    let bound = |name: &str, key: &str| -> Result<Option<f64>, String> {
+        match last_of(&parsed, name) {
+            None => Ok(None),
+            Some(raw) => parse_instant(raw)
+                .map(Some)
+                .ok_or_else(|| format!("--{key} takes an ISO timestamp")),
+        }
+    };
+    let (since, until) = match (bound("--since", "since"), bound("--until", "until")) {
+        (Ok(s), Ok(u)) => (s, u),
+        (Err(e), _) | (_, Err(e)) => return bad(e),
+    };
+    if let (Some(s), Some(u)) = (since, until)
+        && u < s
+    {
+        return bad("--until is before --since".to_owned());
+    }
+    let b = Bounds { since, until };
+    match last_of(&parsed, "--format") {
+        None | Some("jsonl") => {}
+        Some("markdown") => {
+            if !streams.iter().all(|s| s == "memories") {
+                return bad("--format markdown writes memories only".to_owned());
+            }
+            let Some(out) = last_of(&parsed, "--out") else {
+                return bad("--format markdown needs --out <dir>".to_owned());
+            };
+            return export_markdown(storage, last_of(&parsed, "--namespace"), b, out).await;
+        }
+        Some(f) => return bad(format!("unknown --format {f}; use jsonl or markdown")),
+    }
+    let ns = last_of(&parsed, "--namespace")
+        .unwrap_or(&cfg.default_namespace)
+        .to_owned();
+    if streams.is_empty() {
+        streams.push("memories".to_owned());
+    }
+    let at = now_iso();
+    let mut records: Vec<Vec<String>> = Vec::new();
+    for s in &streams {
+        match read_stream(s, cfg, storage, &ns, b).await {
+            Ok(r) => records.push(r),
+            Err(e) => return CommandResult::fail(vec![format!("export failed reading {s}: {e}")]),
+        }
+    }
+    let mut counts: Vec<(String, JsonValue)> = Vec::new();
+    let mut total = 0usize;
+    for (s, r) in streams.iter().zip(&records) {
+        counts.push((s.clone(), JsonValue::Number(r.len() as f64)));
+        total += r.len();
+    }
+    let iso = |v: Option<f64>| {
+        v.and_then(iso_instant)
+            .map_or(JsonValue::Null, |s| str_val(&s))
+    };
+    let header = obj(vec![
+        ("type", str_val("export-header")),
+        ("tool", str_val("memory")),
+        (
+            "version",
+            JsonValue::Number(f64::from(EXPORT_FORMAT_VERSION)),
+        ),
+        ("at", str_val(&at)),
+        ("namespace", str_val(&ns)),
+        ("streams", ns_arr(&streams)),
+        (
+            "window",
+            obj(vec![("since", iso(since)), ("until", iso(until))]),
+        ),
+        (
+            "coverage",
+            obj(vec![
+                ("records", JsonValue::Number(total as f64)),
+                ("streams", JsonValue::Object(counts)),
+                (
+                    "note",
+                    str_val("expired lines and purged records are absent"),
+                ),
+            ]),
+        ),
+    ]);
+    let mut lines = vec![header.to_json_string()];
+    for r in records {
+        lines.extend(r);
+    }
+    let Some(out) = last_of(&parsed, "--out") else {
+        return CommandResult::ok(lines);
+    };
+    let body = format!("{}\n", lines.join("\n"));
+    match crate::private_file::write_private(out, &body) {
+        Ok(()) => CommandResult::ok(Vec::new()),
+        Err(e) => CommandResult::fail(vec![format!("could not write {out}: {e}")]),
+    }
+}
+
+/// Writes each memory as `<ns>/memories/<date>/<id>.md`.
+async fn export_markdown<S: StorageLike>(
+    storage: &S,
+    ns: Option<&str>,
+    b: Bounds,
+    out: &str,
+) -> CommandResult {
+    let dir = Path::new(out);
+    if std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some()) {
+        return CommandResult::fail(vec![format!(
+            "{out} is not empty; export into a new directory"
+        )]);
+    }
+    let files = match storage.read_all_memories(ns).await {
+        Ok(f) => f,
+        Err(e) => return CommandResult::fail(vec![format!("export failed reading memories: {e}")]),
+    };
+    let kept: Vec<_> = files
+        .into_iter()
+        .filter(|f| {
+            in_window(
+                f.frontmatter
+                    .get("updated")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or(""),
+                b,
+            )
+        })
+        .collect();
+    let count = kept.len();
+    let namespace_count = kept
+        .iter()
+        .map(|f| {
+            f.frontmatter
+                .get("namespace")
+                .and_then(JsonValue::as_str)
+                .unwrap_or_default()
+        })
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    for f in kept {
+        let w = bfm_core::types::MemoryWrite {
+            frontmatter: f.frontmatter,
+            content: f.content,
+        };
+        if let Err(e) = crate::tree::write_memory(dir, &w) {
+            return CommandResult::fail(vec![format!("could not write into {out}: {e}")]);
+        }
+    }
+    CommandResult::ok(vec![format!(
+        "wrote {} memories in {} namespace(s) to {out}",
+        count, namespace_count
+    )])
+}
+
+pub async fn run_export(cfg: &Config, argv: &[String], backend: Option<&Backend>) -> CommandResult {
+    match backend.map(|b| &b.storage) {
+        Some(Storage::Pg(s)) => run_export_with(cfg, argv, s).await,
+        Some(Storage::Sqlite(s)) => run_export_with(cfg, argv, s).await,
+        None => CommandResult::fail(vec![NO_STORE.to_owned()]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+
+    #[tokio::test]
+    async fn export_markdown_writes_one_file_per_memory() {
+        let root = std::env::temp_dir().join(format!("nm-export-md-{}", uuid::Uuid::new_v4()));
+        let (data, out) = (root.join("data"), root.join("out"));
+        let db = bfm_store::sqlite::open_sqlite(&root.join("db.sqlite3"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let s = db.storage();
+        for (id, ns, day) in [
+            ("a1", "team", "01"),
+            ("a2", "team", "02"),
+            ("b1", "ops", "03"),
+        ] {
+            let at = format!("2026-03-{day}T00:00:00.000Z");
+            let fm = MemoryFrontmatter::new(id, MemoryCategory::Fact, &at, &at, "test", ns);
+            let w = MemoryWrite {
+                frontmatter: fm,
+                content: format!("body of {id}"),
+            };
+            assert!(s.write_memory(w).await.is_ok());
+        }
+        let mut cfg = crate::commands::init_plan::schema_defaults();
+        cfg.data_dir = data.to_string_lossy().into_owned();
+        let o = out.to_string_lossy().into_owned();
+        let argv: Vec<String> = ["--format", "markdown", "--out", &o]
+            .iter()
+            .map(|x| (*x).to_owned())
+            .collect();
+        let r = run_export_with(&cfg, &argv, &s).await;
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        assert_eq!(
+            r.out,
+            vec![format!("wrote 3 memories in 2 namespace(s) to {o}")]
+        );
+        let mut got: Vec<String> = crate::tree::read_memories(&out)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| f.locator)
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                "ops/memories/2026-03-03/b1.md",
+                "team/memories/2026-03-01/a1.md",
+                "team/memories/2026-03-02/a2.md",
+            ]
+        );
+        let again = run_export_with(&cfg, &argv, &s).await;
+        assert_eq!(again.exit_code, 1);
+        let bad: Vec<String> = ["--format", "markdown", "--out", &o, "--recalls"]
+            .iter()
+            .map(|x| (*x).to_owned())
+            .collect();
+        assert_eq!(run_export_with(&cfg, &bad, &s).await.exit_code, 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
