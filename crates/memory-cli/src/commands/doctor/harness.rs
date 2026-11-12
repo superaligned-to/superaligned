@@ -78,7 +78,7 @@ pub fn check_install(i: &Install, out: &mut Vec<String>, err: &mut Vec<String>) 
 }
 
 fn check_aclp(i: &Install, hs: &[&&str], out: &mut Vec<String>, err: &mut Vec<String>) {
-    use crate::harness::aclp_cli::{EVENTS, SERVER};
+    use crate::harness::aclp_cli::{EVENTS, SERVER, ours};
     let rows = match &i.aclp.servers {
         Ok(r) => r,
         Err(e) => {
@@ -86,18 +86,19 @@ fn check_aclp(i: &Install, hs: &[&&str], out: &mut Vec<String>, err: &mut Vec<St
             return;
         }
     };
-    let row = rows.iter().find(|r| r.name == SERVER);
+    let row = ours(rows);
     for h in hs {
         out.push(format!("aclp hook ({h}): installed"));
         match row {
             None => err.push(format!(
-                "aclp server: {SERVER} is not registered, so {h} events do not reach memory. Run: bfm install {h}"
+                "aclp server: {SERVER} is not registered, so {h} events do not reach BFM. Run: bfm install {h}"
             )),
             Some(r) if !r.harnesses.covers(h) => err.push(format!(
-                "aclp server: {SERVER} is not registered for {h}. Run: bfm install {h}"
+                "aclp server: {} is not registered for {h}. Run: bfm install {h}",
+                r.name
             )),
             Some(r) => {
-                out.push(format!("aclp server ({h}): {SERVER} at {}", r.endpoint));
+                out.push(format!("aclp server ({h}): {} at {}", r.name, r.endpoint));
                 let off: Vec<&str> = EVENTS
                     .iter()
                     .copied()
@@ -105,8 +106,10 @@ fn check_aclp(i: &Install, hs: &[&&str], out: &mut Vec<String>, err: &mut Vec<St
                     .collect();
                 if !off.is_empty() {
                     out.push(format!(
-                        "warning: aclp server: {SERVER} is not shared {}; turn them on with `aclp server events {SERVER}`",
-                        off.join(", ")
+                        "warning: aclp server: {} is not shared {}; turn them on with `aclp server events {}`",
+                        r.name,
+                        off.join(", "),
+                        r.name
                     ));
                 }
             }

@@ -19,7 +19,7 @@ fn fail<T>(msg: String) -> Result<T, InstallError> {
 
 type Read = (Option<Vec<(String, JsonValue)>>, bool);
 
-fn read_json_object(target: &str) -> Result<Read, InstallError> {
+pub(crate) fn read_json_object(target: &str) -> Result<Read, InstallError> {
     let raw = match fs::read_to_string(target) {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((None, false)),
@@ -172,14 +172,19 @@ fn write_path(root: &[(String, JsonValue)], path: &[&str], val: JsonValue) -> Ob
     out
 }
 
-fn is_current_mcp_client(entry: &JsonValue) -> bool {
+pub(crate) fn is_current_mcp_client(entry: &JsonValue) -> bool {
     let Some(fields) = entry.as_object() else {
         return false;
     };
     let command = field(fields, "command").and_then(JsonValue::as_str);
     let args = field(fields, "args").and_then(JsonValue::as_array);
     field(fields, "type").and_then(JsonValue::as_str) == Some("stdio")
-        && command.is_some_and(|command| command.rsplit('/').next().unwrap_or(command) == "memory")
+        && command.is_some_and(|command| {
+            matches!(
+                command.rsplit('/').next().unwrap_or(command),
+                "memory" | "bfm"
+            )
+        })
         && args.is_some_and(|args| args.len() == 1 && args[0].as_str() == Some("mcp-bridge"))
 }
 
@@ -207,6 +212,13 @@ fn merge_mcp_servers(
             }
         }
         set(&mut servers, &target, entry.clone());
+        if name == super::plan::MCP_NAME
+            && servers
+                .iter()
+                .any(|(key, v)| key == super::plan::OLD_MCP_NAME && is_current_mcp_client(v))
+        {
+            servers.retain(|(key, _)| key != super::plan::OLD_MCP_NAME);
+        }
     }
     Ok(write_path(
         existing.unwrap_or(&[]),
@@ -415,6 +427,53 @@ mod tests {
         assert_eq!(field(servers, "memory"), Some(&foreign));
         assert_eq!(field(servers, "other"), Some(&foreign_old_key));
         assert!(field(servers, "memory-local").is_some());
+    }
+
+    fn bridge(command: &str) -> JsonValue {
+        JsonValue::Object(vec![
+            ("type".to_owned(), JsonValue::String("stdio".to_owned())),
+            ("command".to_owned(), JsonValue::String(command.to_owned())),
+            (
+                "args".to_owned(),
+                JsonValue::Array(vec![JsonValue::String("mcp-bridge".to_owned())]),
+            ),
+        ])
+    }
+
+    #[test]
+    fn the_bfm_entry_replaces_the_earlier_memory_entry_it_owns() {
+        let foreign = server_entry("/usr/bin/other", &["mcp"]);
+        let existing = mcp_config(vec![
+            ("memory", bridge("/opt/memory/bin/memory")),
+            ("other", foreign.clone()),
+        ]);
+        let incoming = mcp_config(vec![("bfm", bridge("/opt/memory/bin/bfm"))]);
+        let merged =
+            merge_mcp_servers(Some(&existing), &incoming).unwrap_or_else(|error| panic!("{error}"));
+        let servers = field(&merged, "mcpServers")
+            .and_then(JsonValue::as_object)
+            .unwrap_or_else(|| panic!("no mcpServers"));
+        assert_eq!(field(servers, "bfm"), Some(&bridge("/opt/memory/bin/bfm")));
+        assert_eq!(field(servers, "memory"), None);
+        assert_eq!(field(servers, "other"), Some(&foreign));
+        let again =
+            merge_mcp_servers(Some(&merged), &incoming).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(again, merged);
+    }
+
+    #[test]
+    fn a_foreign_memory_entry_stays_and_a_foreign_bfm_entry_is_not_overwritten() {
+        let foreign = server_entry("/usr/bin/foreign", &["serve"]);
+        let existing = mcp_config(vec![("memory", foreign.clone()), ("bfm", foreign.clone())]);
+        let incoming = mcp_config(vec![("bfm", bridge("/opt/bin/bfm"))]);
+        let merged =
+            merge_mcp_servers(Some(&existing), &incoming).unwrap_or_else(|error| panic!("{error}"));
+        let servers = field(&merged, "mcpServers")
+            .and_then(JsonValue::as_object)
+            .unwrap_or_else(|| panic!("no mcpServers"));
+        assert_eq!(field(servers, "memory"), Some(&foreign));
+        assert_eq!(field(servers, "bfm"), Some(&foreign));
+        assert_eq!(field(servers, "bfm-local"), Some(&bridge("/opt/bin/bfm")));
     }
 
     struct Home(PathBuf);

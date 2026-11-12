@@ -247,13 +247,13 @@ mod tests {
         }
     }
 
-    const REGISTERED: &str = r#"[{"name":"memory","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":["session.started","session.ended","input.submitted","tool.finished"],"requests":[],"auth":{"type":"none"}}]"#;
+    const REGISTERED: &str = r#"[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":["session.started","session.ended","input.submitted","tool.finished"],"requests":[],"auth":{"type":"none"}}]"#;
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    const ADD: &str = "aclp server add memory --url http://127.0.0.1:8788/aclp --harness claude-code --events session.started,session.ended,input.submitted,tool.finished";
+    const ADD: &str = "aclp server add bfm --url http://127.0.0.1:8788/aclp --harness claude-code --events session.started,session.ended,input.submitted,tool.finished";
 
     #[test]
     fn install_runs_aclp_and_records_the_endpoint() {
@@ -417,7 +417,7 @@ mod tests {
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
         let text = r.out.join("\n");
         assert!(
-            text.contains("server add memory --url http://127.0.0.1:8788/aclp --harness codex"),
+            text.contains("server add bfm --url http://127.0.0.1:8788/aclp --harness codex"),
             "{text}"
         );
         assert!(

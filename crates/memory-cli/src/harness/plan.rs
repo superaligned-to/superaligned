@@ -225,9 +225,12 @@ pub fn secret_target(opts: &InstallOpts) -> InstallTarget {
     }
 }
 
+pub const MCP_NAME: &str = "bfm";
+pub const OLD_MCP_NAME: &str = "memory";
+
 pub fn claude_code_mcp_servers(bin: &str) -> JsonValue {
     obj(vec![(
-        "memory",
+        MCP_NAME,
         obj(vec![
             ("type", s("stdio")),
             ("command", s(bin)),

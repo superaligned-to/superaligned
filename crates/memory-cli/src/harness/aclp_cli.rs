@@ -12,7 +12,18 @@ pub const EVENTS: [&str; 4] = [
     "input.submitted",
     "tool.finished",
 ];
-pub const SERVER: &str = "memory";
+pub const SERVER: &str = "bfm";
+pub const OLD_SERVER: &str = "memory";
+
+pub fn is_ours(name: &str) -> bool {
+    name == SERVER || name == OLD_SERVER
+}
+
+pub fn ours(rows: &[Row]) -> Option<&Row> {
+    rows.iter()
+        .find(|r| r.name == SERVER)
+        .or_else(|| rows.iter().find(|r| r.name == OLD_SERVER))
+}
 
 const NEED: &str = "ACLP hooks need Node.js 22+ and either the aclp CLI (npm i -g @superaligned/aclp) or npx on PATH";
 
@@ -169,6 +180,22 @@ pub fn probe(
     }
 }
 
+pub fn remove_argv(base: &[String]) -> Vec<String> {
+    cmd(base, &["server", "remove", OLD_SERVER])
+}
+
+pub fn rename_argv(base: &[String], row: &Row) -> Vec<String> {
+    let mut a = cmd(base, &["server", "add", SERVER, "--url", &row.endpoint]);
+    match &row.harnesses {
+        Scope::All => a.push("--all".to_owned()),
+        Scope::Some(v) => a.extend(["--harness".to_owned(), v.join(",")]),
+    }
+    if !row.events.is_empty() {
+        a.extend(["--events".to_owned(), row.events.join(",")]);
+    }
+    a
+}
+
 pub fn add_argv(
     base: &[String],
     cur: Option<&Row>,
@@ -183,7 +210,7 @@ pub fn add_argv(
         }
         None => Scope::Some(vec![harness.to_owned()]),
     };
-    if cur.is_some_and(|r| r.endpoint == url && r.harnesses.covers(harness)) {
+    if cur.is_some_and(|r| r.name == SERVER && r.endpoint == url && r.harnesses.covers(harness)) {
         return None;
     }
     let events = match cur {
@@ -243,7 +270,7 @@ pub fn dry_lines(base: &[String], harness: &str, url: Option<&str>, run: Run) ->
 
 fn no_endpoint(harness: &str) -> String {
     format!(
-        "  not registered for {harness}: BFM has no loopback ACLP endpoint here; run `aclp server add memory --url <aclp endpoint> --harness {harness}` against the server's ACLP URL"
+        "  not registered for {harness}: BFM has no loopback ACLP endpoint here; run `aclp server add bfm --url <aclp endpoint> --harness {harness}` against the server's ACLP URL"
     )
 }
 
@@ -267,7 +294,8 @@ pub fn connect(
     };
     let listed = run(&list_argv(base)).map_err(|e| format!("aclp server list failed: {e}"))?;
     let rows = servers(&listed).ok_or("aclp server list gave no JSON")?;
-    let cur = rows.iter().find(|r| r.name == SERVER);
+    let cur = ours(&rows);
+    let legacy = rows.iter().any(|r| r.name == OLD_SERVER);
     match add_argv(base, cur, harness, url) {
         None => out.push(format!(
             "BFM is already registered with aclp for {harness} at {url}"
@@ -282,6 +310,15 @@ pub fn connect(
             out.push(format!("registered BFM with aclp for {harness} at {url}"));
         }
     }
+    if legacy {
+        match run(&remove_argv(base)) {
+            Ok(_) => out.push(format!("removed the earlier {OLD_SERVER} registration")),
+            Err(e) => out.push(format!(
+                "the earlier {OLD_SERVER} registration is still there ({e}); remove it with: {}",
+                shown(&remove_argv(base))
+            )),
+        }
+    }
     Ok(out)
 }
 
@@ -291,7 +328,7 @@ mod tests {
 
     use super::*;
 
-    const LIST: &str = "┌  aclp\n[\n  {\n    \"name\": \"memory\",\n    \"endpoint\": \"http://127.0.0.1:8788/aclp\",\n    \"harnesses\": [\n      \"codex\"\n    ],\n    \"events\": [\n      \"session.started\"\n    ],\n    \"requests\": [],\n    \"auth\": {\n      \"type\": \"none\"\n    }\n  }\n]\n└  Done\n";
+    const LIST: &str = "┌  aclp\n[\n  {\n    \"name\": \"bfm\",\n    \"endpoint\": \"http://127.0.0.1:8788/aclp\",\n    \"harnesses\": [\n      \"codex\"\n    ],\n    \"events\": [\n      \"session.started\"\n    ],\n    \"requests\": [],\n    \"auth\": {\n      \"type\": \"none\"\n    }\n  }\n]\n└  Done\n";
     const URL: &str = "http://127.0.0.1:8788/aclp";
 
     fn b() -> Vec<String> {
@@ -321,7 +358,7 @@ mod tests {
         let a = add_argv(&b(), None, "claude-code", URL).unwrap_or_default();
         assert_eq!(
             a.join(" "),
-            "aclp server add memory --url http://127.0.0.1:8788/aclp --harness claude-code --events session.started,session.ended,input.submitted,tool.finished"
+            "aclp server add bfm --url http://127.0.0.1:8788/aclp --harness claude-code --events session.started,session.ended,input.submitted,tool.finished"
         );
     }
 
@@ -373,13 +410,40 @@ mod tests {
         assert_eq!(seen.len(), 3, "{seen:?}");
         assert_eq!(seen[0], "aclp install codex --yes");
         assert_eq!(seen[1], "aclp server list --json");
-        assert!(seen[2].starts_with(
-            "aclp server add memory --url http://127.0.0.1:8788/aclp --harness codex"
-        ));
+        assert!(
+            seen[2].starts_with(
+                "aclp server add bfm --url http://127.0.0.1:8788/aclp --harness codex"
+            )
+        );
         assert!(
             out.iter()
                 .any(|l| l.contains("registered BFM with aclp for codex"))
         );
+    }
+
+    #[test]
+    fn an_earlier_memory_registration_is_re_registered_as_bfm_and_removed() {
+        let legacy = LIST.replace("\"bfm\"", "\"memory\"");
+        let seen = RefCell::new(Vec::new());
+        let run = |argv: &[String]| -> Result<String, String> {
+            seen.borrow_mut().push(argv.join(" "));
+            Ok(if argv.contains(&"list".to_owned()) {
+                legacy.clone()
+            } else {
+                String::new()
+            })
+        };
+        let out = connect(&run, &b(), "codex", Some(URL)).unwrap_or_default();
+        let seen = seen.borrow();
+        assert_eq!(seen.len(), 4, "{seen:?}");
+        assert_eq!(
+            seen[2],
+            "aclp server add bfm --url http://127.0.0.1:8788/aclp --harness codex --events session.started"
+        );
+        assert_eq!(seen[3], "aclp server remove memory");
+        assert!(out.iter().any(|l| l.contains("removed the earlier memory")));
+        let rows = servers(&legacy).unwrap_or_default();
+        assert_eq!(ours(&rows).map(|r| r.name.as_str()), Some("memory"));
     }
 
     #[test]

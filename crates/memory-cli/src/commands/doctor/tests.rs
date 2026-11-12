@@ -794,7 +794,7 @@ async fn a_missing_memory_registration_is_a_failure() {
     assert!(
         r.err
             .iter()
-            .any(|l| l.contains("aclp server: memory is not registered")
+            .any(|l| l.contains("aclp server: bfm is not registered")
                 && l.contains("Run: bfm install claude-code")),
         "{:?}",
         r.err
@@ -814,7 +814,8 @@ async fn a_registration_for_other_harnesses_does_not_cover_this_one() {
     assert!(
         r.err
             .iter()
-            .any(|l| l.contains("memory is not registered for claude-code")),
+            .any(|l| l.contains("memory is not registered for claude-code")
+                && l.contains("aclp server:")),
         "{:?}",
         r.err
     );

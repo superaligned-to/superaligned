@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use memory_core::compat::Env;
 use memory_core::js_json::JsonValue;
 
-use crate::harness::aclp_cli::{Aclp, SERVER};
+use crate::harness::aclp_cli::{Aclp, OLD_SERVER, SERVER, is_ours};
 use crate::harness::plan::path_join;
 
 type Reader = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -296,8 +296,11 @@ fn registry_json(raw: &str) -> Result<String, String> {
         .get("servers")
         .and_then(JsonValue::as_array)
         .and_then(|s| {
-            s.iter()
-                .find(|e| e.get("name").and_then(JsonValue::as_str) == Some(SERVER))
+            let named = |n: &str| {
+                s.iter()
+                    .find(|e| e.get("name").and_then(JsonValue::as_str) == Some(n))
+            };
+            named(SERVER).or_else(|| named(OLD_SERVER))
         })
         .cloned()
         .ok_or_else(|| format!("servers.json has no {SERVER} entry"))?;
@@ -331,7 +334,7 @@ fn delivery(health: Option<String>) -> Delivery {
     };
     let entry = JsonValue::from_json_str(&raw)
         .ok()
-        .and_then(|d| d.get(SERVER).cloned());
+        .and_then(|d| d.get(SERVER).or_else(|| d.get(OLD_SERVER)).cloned());
     match entry {
         None => Delivery::Failed(format!("nothing was delivered to {SERVER}")),
         Some(e) if e.get("ok").and_then(JsonValue::as_bool) == Some(true) => Delivery::Ok,
@@ -576,7 +579,7 @@ pub fn run(p: &Probe) -> Report {
         .servers
         .as_ref()
         .ok()
-        .is_some_and(|rows| rows.iter().any(|r| r.name == SERVER));
+        .is_some_and(|rows| rows.iter().any(|r| is_ours(&r.name)));
     if !registered {
         rep.err.push(format!(
             "hook probe: {SERVER} is not registered with aclp, so no hook reaches it. Run: bfm install <harness>"
