@@ -660,4 +660,39 @@ mod tests {
         assert_eq!(order.len(), MAX_ENTITIES);
         assert_eq!(order[..2], ["person:ana", "agent:codex"]);
     }
+
+    #[test]
+    fn the_indexed_section_reads_the_same_as_the_corpus_scan() {
+        let mut corpus = vec![
+            mem("seed", "the seed", "team", &[("entityRef", "Acme")]),
+            mem("p1", "acme pays on friday", "team", &[("entityRef", " acme ")]),
+            mem("p2", "acme renews in june", "team", &[("entityRef", "ACME")]),
+            mem("p3", "acme has two offices", "team", &[("entityRef", "acme")]),
+            mem("p4", "acme hired a CTO", "team", &[("entityRef", "acme")]),
+            mem("other", "orbit ships weekly", "team", &[("entityRef", "orbit")]),
+        ];
+        let mut old = mem("old", "acme used Basalt", "team", &[("entityRef", "acme")]);
+        old.frontmatter.set("status", "superseded");
+        old.frontmatter.set("invalid_at", "2026-06-01T00:00:00.000Z");
+        corpus.push(old);
+        corpus.push(mem(
+            "concluded",
+            "acme is steady",
+            "team",
+            &[("entityRef", "acme"), ("derivedFrom", "[\"p1\"]")],
+        ));
+        let seeds = vec![corpus[0].clone()];
+        let refs: Vec<&MemoryFile> = corpus.iter().collect();
+        let mut source = crate::source::MapSource::new();
+        for file in &corpus {
+            source.push(file.clone());
+        }
+        let index = EntityIndex::build(corpus.iter(), &default_resolve);
+        for excluded in [BTreeSet::new(), ["p2".to_owned()].into_iter().collect()] {
+            let want = build_entity_section(&refs, &seeds, JUL, None, &excluded);
+            let got = build_entity_section_indexed(&index, &source, &seeds, JUL, None, &excluded);
+            assert_eq!(got, want);
+            assert!(got.contains("### acme"), "{got}");
+        }
+    }
 }
