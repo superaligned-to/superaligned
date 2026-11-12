@@ -79,7 +79,7 @@ fn operations(doc: &Value) -> Vec<Operation> {
     out
 }
 
-fn find<'a>(ops: &'a [Operation], op: Op) -> Option<&'a Operation> {
+fn find(ops: &[Operation], op: Op) -> Option<&Operation> {
     ops.iter().find(|o| o.id == op.id)
 }
 

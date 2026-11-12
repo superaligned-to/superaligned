@@ -1,3 +1,5 @@
+//! Tests against a scripted local server.
+
 mod client;
 mod ingest;
 mod memories;
