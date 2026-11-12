@@ -4,7 +4,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Effect } from 'effect'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { type BfmClient, makeBfmClient } from '../src/index.ts'
 
 const bin = process.env.BFM_LIVE_BIN
@@ -38,6 +38,7 @@ describe.skipIf(bin === undefined)('live server', () => {
   const dir = mkdtempSync(join(tmpdir(), 'bfm-ts-live-'))
   let server: ChildProcess | undefined
   let client: BfmClient
+  let baseUrl = ''
 
   beforeAll(async () => {
     const port = await freePort()
@@ -51,7 +52,7 @@ describe.skipIf(bin === undefined)('live server', () => {
       env: { ...process.env, BFM_NO_PROMPT: '1' },
       stdio: 'ignore',
     })
-    const baseUrl = `http://127.0.0.1:${port}`
+    baseUrl = `http://127.0.0.1:${port}`
     await up(baseUrl)
     client = await Effect.runPromise(makeBfmClient({ baseUrl, namespace: 'default' }))
   })
@@ -92,6 +93,24 @@ describe.skipIf(bin === undefined)('live server', () => {
 
     expect((await run(client.memories.forget(id))).forgotten).toBe(true)
     expect((await Effect.runPromise(Effect.flip(client.memories.get(id))))._tag).toBe('NotFound')
+  })
+
+  it('runs the recall examples against the server', async () => {
+    vi.stubEnv('BFM_URL', baseUrl)
+    for (const name of ['recall', 'recall-promise', 'failures']) {
+      vi.resetModules()
+      const out: string[] = []
+      const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+        out.push(String(line))
+      })
+      try {
+        await import(`../examples/${name}.ts`)
+      } finally {
+        log.mockRestore()
+      }
+      expect(out.join('\n'), name).toContain('PostgreSQL')
+    }
+    vi.unstubAllEnvs()
   })
 
   it('accepts ingest items and refuses an invalid one', async () => {
