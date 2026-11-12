@@ -6,7 +6,9 @@
 </p>
 
 <p align="center">
-  <b>Your agent forgets everything when the session ends. BFM fixes that, and keeps a model out of the way.</b>
+  <b>Continuous memory for any agent.</b><br>
+  Tell it your preferences, decisions, facts and past issues once. Never again.<br>
+  Blazingly fast. Deterministic. Context injected before every prompt.
 </p>
 
 <p align="center">
@@ -65,7 +67,8 @@ Keyword recall, synthetic engineering notes, SQLite, `POST /v1/recalls` at the d
 
 ## Why BFM
 
-- **No model at recall.** Search, a graph walk and a token-budgeted pack. Fast, cheap, repeatable.
+- **Deterministic, no model at recall.** Search, a graph walk and a token-budgeted pack: same store, same prompt, same context. Fast and cheap.
+- **Injected, not requested.** Hooks add context before each prompt, so your agent never has to remember to look.
 - **Source turns.** Each memory keeps the words it came from, and recall returns them.
 - **Real dates.** The day it happened, not the day it was mentioned, plus `asOf` for facts that changed.
 - **Knows when it knows nothing.** An unrelated prompt gets an empty context.
@@ -73,17 +76,49 @@ Keyword recall, synthetic engineering notes, SQLite, `POST /v1/recalls` at the d
 
 ## Without and with BFM
 
-A new session, a question about something discussed weeks ago.
+A fresh Claude Code session on a team's memory: a fictional company, 30,000 memories of generated data. The lines BFM injects are real output; the agent's replies are written as examples.
 
 Without BFM:
 
 ```text
-> What activities does Melanie partake in?
+$ claude
+> I'm about to add Redis for notify retries. Remind me why our job queue is a Postgres table?
 
-Agent: I don't have any information about Melanie.
+Claude: I don't have context on your queue design. Redis with BullMQ gives you retries
+and backoff out of the box. Want me to set it up?
+
+> Should I mock the database in my new integration tests?
+
+Claude: Yes, mocking the database keeps tests fast. I'll add a mock layer.
 ```
 
 With BFM:
+
+```text
+$ claude
+> I'm about to add Redis for notify retries. Remind me why our job queue is a Postgres table?
+
+BFM adds, before the model runs:
+- The job queue is a Postgres table, not Redis, so an enqueue commits or rolls back together with the business write (10 Feb 2026)
+- Workers claim jobs with SELECT ... FOR UPDATE SKIP LOCKED, so no second store and no outbox is needed (10 Feb 2026)
+- In June 2026 the team re-checked Redis streams and decided to stay on the Postgres jobs table; the revisit threshold is 10x current load (16 Jun 2026)
+- Notify fell behind on reminder spikes because the worker claimed only 5 jobs per 5 second poll; the batch size is now 50 (3 Mar 2026)
+
+Claude: Your queue is a Postgres table so an enqueue commits with the business write, and
+you re-checked Redis streams in June and stayed. Notify's reminder spikes were a batch
+size problem, now 50. Want me to look at the retry backoff instead?
+
+> Should I mock the database in my new integration tests?
+
+BFM adds, before the model runs:
+- Tests run against a real Postgres 16 container with production extensions; the database is never mocked (12 May 2026)
+
+Claude: No. Your tests run against a real Postgres 16 container. I'll use that.
+```
+
+Both recalls took under 90 ms at 30,000 memories, not counting the embedding call. Nothing was added to the prompt by hand, and the agent never decided to call a memory tool.
+
+On public data, a question whose answer lives in four different sessions:
 
 ```text
 > What activities does Melanie partake in?
@@ -92,11 +127,9 @@ BFM adds, before the model runs:
 - Melanie: ... Last Fri I finally took my kids to a pottery workshop. We all made our own pots, it was fun and therapeutic!
 - Melanie: ... We even went on another camping trip in the forest.
 - Melanie shared a photo of a horse painting she made recently.
-
-Agent: Pottery, camping and painting.
 ```
 
-The injected lines are real output from `POST /v1/recalls` on a public conversation (LoCoMo `conv-26`); the agent's reply is shown as an example. It found three of the four activities, and swimming was missed.
+These are real `POST /v1/recalls` lines on a public conversation (LoCoMo `conv-26`). It found three of the four activities, and swimming was missed.
 
 Dates keep both days:
 
