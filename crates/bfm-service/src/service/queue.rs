@@ -370,6 +370,11 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(key.to_owned(), held);
+        self.remember_session(key, last);
+        true
+    }
+
+    fn remember_session(&self, key: &str, last: TurnPayload) {
         let access = SavedAccess {
             token_id: last.access.token_id.clone(),
             read_namespaces: last.access.read_namespaces.clone(),
@@ -390,7 +395,6 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             workspace: last.workspace,
         };
         self.remember_writer(key, &ctx, &req);
-        true
     }
 
     pub async fn import_pending(&self, now_ms: f64) -> PendingImport {
@@ -402,20 +406,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
         if names.is_empty() {
             return out;
         }
-        let mut oldest_fresh: Option<f64> = None;
-        for name in &names {
-            let Ok(Some(raw)) = read_state(&dir.join(name)).await else {
-                continue;
-            };
-            let Ok(entry) = serde_json::from_str::<PendingEntry>(&raw) else {
-                continue;
-            };
-            let opened = entry.opened_at_ms.as_f64().unwrap_or(0.0);
-            if now_ms - opened <= PENDING_MAX_AGE_MS {
-                oldest_fresh = Some(oldest_fresh.map_or(opened, |o| o.min(opened)));
-            }
-        }
-        let mut seen: Option<Seen> = None;
+        let mut buffers = Vec::new();
         for name in names {
             let Some(hash) = name.strip_suffix(".json") else {
                 continue;
@@ -427,6 +418,15 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             let Ok(entry) = serde_json::from_str::<PendingEntry>(&raw) else {
                 continue;
             };
+            buffers.push((hash.to_owned(), path, raw, entry));
+        }
+        let oldest_fresh = buffers
+            .iter()
+            .map(|(.., entry)| entry.opened_at_ms.as_f64().unwrap_or(0.0))
+            .filter(|opened| now_ms - opened <= PENDING_MAX_AGE_MS)
+            .min_by(f64::total_cmp);
+        let mut seen: Option<Seen> = None;
+        for (hash, path, raw, entry) in buffers {
             let opened = entry.opened_at_ms.as_f64().unwrap_or(0.0);
             let stale = now_ms - opened > PENDING_MAX_AGE_MS;
             let found = if stale {
@@ -447,7 +447,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             let items = match found {
                 Some((ns, sk, tok)) => {
                     out.queued += 1;
-                    self.pending_items(hash, &entry, &ns, &sk, tok.as_deref())
+                    self.pending_items(&hash, &entry, &ns, &sk, tok.as_deref())
                 }
                 None => {
                     let reason = if stale { "expired" } else { "unmatched" };
