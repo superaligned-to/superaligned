@@ -45,7 +45,7 @@ describe.skipIf(bin === undefined)('live server', () => {
     const cfg = join(dir, 'bfm.toml')
     writeFileSync(
       cfg,
-      `data_dir = "${join(dir, 'data')}"\nlisten_port = ${port}\nstorage_driver = "sqlite"\n`,
+      `data_dir = "${join(dir, 'data')}"\nlisten_port = ${port}\nstorage_driver = "sqlite"\nembedding_driver = "none"\n`,
     )
     chmodSync(cfg, 0o600)
     server = spawn(bin ?? '', ['serve', '--config', cfg], {
@@ -76,6 +76,14 @@ describe.skipIf(bin === undefined)('live server', () => {
     const id = written.id ?? ''
     expect(id).not.toBe('')
 
+    const again = await run(
+      client.memories.write({
+        content: 'Use PostgreSQL for the project datastore.',
+        category: 'decision',
+      }),
+    )
+    expect(again).toEqual({ id, duplicate: true })
+
     const recall = await run(
       client.recalls.run({ prompt: 'Which datastore do we use?', withMemories: true, trace: true }),
     )
@@ -84,6 +92,9 @@ describe.skipIf(bin === undefined)('live server', () => {
     expect(recall.memories?.some((m) => m.content.includes('PostgreSQL'))).toBe(true)
 
     expect((await run(client.memories.list())).items.map((m) => m.id)).toContain(id)
+    expect(
+      (await run(client.memories.search({ q: 'PostgreSQL' }))).items.map((m) => m.id),
+    ).toContain(id)
     expect((await run(client.memories.get(id))).content).toContain('PostgreSQL')
     expect((await run(client.namespaces.list())).items).toContain('default')
 

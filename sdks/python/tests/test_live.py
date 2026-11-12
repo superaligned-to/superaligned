@@ -83,6 +83,9 @@ def test_write_then_recall_round_trip(server):
         assert client.health().ok is True
         written = client.memories.write("Use PostgreSQL for the project datastore.", "decision")
         assert written.id
+        repeat = client.memories.write("Use PostgreSQL for the project datastore.", "decision")
+        assert repeat.duplicate is True
+        assert repeat.id == written.id
         recall = client.recalls.run("Which datastore do we use?", with_memories=True, trace=True)
         assert "PostgreSQL" in recall.context
         assert recall.memories is not None

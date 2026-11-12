@@ -122,6 +122,17 @@ async fn write_then_recall_against_a_real_server() {
         .unwrap();
     assert!(again.duplicate);
 
+    let repeat = client
+        .memories()
+        .write(
+            &Write::new("Use PostgreSQL for the project datastore.", "decision")
+                .entity_ref("project-db"),
+        )
+        .await
+        .unwrap();
+    assert!(repeat.duplicate);
+    assert_eq!(repeat.id, written.id);
+
     let recall = client
         .recalls()
         .run(
