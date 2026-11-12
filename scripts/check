@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+live=0
+for arg in "$@"; do
+  case "$arg" in
+    --live) live=1 ;;
+    *) echo "usage: scripts/check [--live]" >&2; exit 2 ;;
+  esac
+done
+
+if [ "$live" = 1 ]; then
+  export BFM_LIVE_BIN="${BFM_LIVE_BIN:-/tmp/bfm-sdk-bin/bfm}"
+fi
+
+uv sync --locked --group dev
+uv run ruff check
+uv run ruff format --check
+uv run python scripts/unasync.py --check
+uv run pyright
+uv run pytest tests src/bfm
+
+rm -rf dist
+uv build
+wheel=$(ls dist/*.whl)
+
+env_dir=$(mktemp -d)
+trap 'rm -rf "$env_dir"' EXIT
+uv venv --quiet "$env_dir/venv"
+uv pip install --quiet --python "$env_dir/venv/bin/python" "$wheel" pytest hypothesis jsonschema ruff
+"$env_dir/venv/bin/python" scripts/verify_wheel.py
+(cd "$env_dir" && cp -R "$OLDPWD/tests" "$OLDPWD/contracts" "$OLDPWD/examples" "$OLDPWD/scripts" "$OLDPWD/README.md" "$OLDPWD/pyproject.toml" . \
+  && mkdir -p src/bfm && cp "$OLDPWD"/src/bfm/*.py src/bfm/ \
+  && "$env_dir/venv/bin/python" -m pytest tests -q -p no:cacheprovider)
