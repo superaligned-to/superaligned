@@ -477,3 +477,27 @@ async fn the_bfm_env_name_wins_and_the_memory_name_still_works() {
     .await;
     assert_eq!(both.exit_code, 0, "{:?}", both.err);
 }
+
+#[tokio::test]
+async fn an_upgrade_without_the_disk_space_it_needs_stops_before_anything_changes() {
+    let home = temp_dir("cli-upgrade-home-");
+    let cwd = temp_dir("cli-upgrade-cwd-");
+    let old = home.path().join(".memory");
+    write_cfg(&old.join("memory.toml"), &old.join("data"));
+    let before = std::fs::read(old.join("memory.toml")).unwrap_or_default();
+    let mut sys = sys_in(home.path(), cwd.path());
+    sys.env
+        .insert("BFM_UPGRADE_FREE_BYTES".to_owned(), "1048576".to_owned());
+    let out = main_fn(&args(&["upgrade"]), &sys).await;
+    assert_eq!(out.exit_code, 1, "{:?}", out.out);
+    assert!(
+        out.err.iter().any(|l| l.contains("1 MB free")),
+        "{:?}",
+        out.err
+    );
+    assert!(!home.path().join(".bfm").exists());
+    assert_eq!(
+        std::fs::read(old.join("memory.toml")).unwrap_or_default(),
+        before
+    );
+}

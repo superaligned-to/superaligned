@@ -1,5 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use bfm_service::config::{Config, StorageDriver};
+
+use crate::pg_embedded::Layout;
+
 pub const MIN_FREE: u64 = 256 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +93,45 @@ pub fn check_space(
         ));
     }
     Ok(())
+}
+
+fn dir_bytes(p: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(p) else {
+        return 0;
+    };
+    rd.flatten()
+        .filter_map(|e| e.metadata().ok().map(|m| (e.path(), m)))
+        .map(|(path, m)| {
+            if m.is_dir() {
+                dir_bytes(&path)
+            } else if m.is_file() {
+                m.len()
+            } else {
+                0
+            }
+        })
+        .sum()
+}
+
+pub fn dump_estimate(cfg: &Config, home: &str, backup: bool) -> u64 {
+    if !backup || cfg.storage_driver != StorageDriver::PostgresEmbedded {
+        return 0;
+    }
+    dir_bytes(&Layout::at(home, &cfg.data_dir).cluster)
+}
+
+pub fn check_dump_space(
+    home: &str,
+    dump: u64,
+    free: &dyn Fn(&Path) -> Option<u64>,
+) -> Result<(), String> {
+    check_space(home, dump + MIN_FREE, free).map_err(|e| {
+        format!(
+            "{e}: {} MB for the pre-upgrade dump and a {} MB margin",
+            dump >> 20,
+            MIN_FREE >> 20
+        )
+    })
 }
 
 pub fn describe(home: &str) -> Vec<String> {
@@ -236,6 +279,40 @@ mod tests {
         assert!(low.is_some_and(|m| m.contains("1 MB free")));
         assert!(check_space(&h, 1, &|_| None).is_err());
         assert!(free_bytes(Path::new(&h)).is_some_and(|b| b > 0));
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    fn embedded_cfg(h: &str) -> Config {
+        let raw = bfm_core::js_json::JsonValue::Object(
+            [
+                ("storage_driver", "postgres-embedded".to_owned()),
+                ("embedding_api_key", "sk".to_owned()),
+                ("data_dir", format!("{h}/.memory/data")),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), bfm_core::js_json::JsonValue::String(v)))
+            .collect(),
+        );
+        bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), h)
+            .unwrap_or_else(|e| panic!("{}", e.text()))
+    }
+
+    #[test]
+    fn the_dump_estimate_is_the_cluster_size_and_the_message_names_it() {
+        let h = home();
+        let cfg = embedded_cfg(&h);
+        let pg = Path::new(&h).join(".memory/data/postgres/data");
+        std::fs::create_dir_all(&pg).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(pg.join("a"), vec![0u8; 3 << 20]).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(pg.join("b"), vec![0u8; 2 << 20]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(dump_estimate(&cfg, &h, true), 5 << 20);
+        assert_eq!(dump_estimate(&cfg, &h, false), 0);
+        let need = (5 << 20) + MIN_FREE;
+        assert!(check_dump_space(&h, 5 << 20, &|_| Some(need)).is_ok());
+        let low = check_dump_space(&h, 5 << 20, &|_| Some(need - 1)).err();
+        assert!(low.is_some_and(
+            |m| m.contains("5 MB for the pre-upgrade dump") && m.contains("256 MB margin")
+        ),);
         let _ = std::fs::remove_dir_all(&h);
     }
 }

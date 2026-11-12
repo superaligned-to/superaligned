@@ -121,6 +121,10 @@ fn systemd_ctx<'a, O: Ops>(sys: &Sys, d: &'a Deps<'a, O>) -> Linux<'a, O> {
     }
 }
 
+fn pending(home: &str) -> std::path::PathBuf {
+    Path::new(home).join(".bfm-upgrade-agent")
+}
+
 fn describe_agent(home: &str, mac: bool) -> Vec<String> {
     if mac {
         agent::describe_launchd(home)
@@ -176,6 +180,13 @@ pub async fn run_with<O: Ops>(sys: &Sys, o: &Opts, d: &Deps<'_, O>) -> CommandRe
         return result(rep);
     }
     rep.out.push("bfm upgrade".to_owned());
+    let dump = loaded
+        .as_ref()
+        .map_or(0, |(_, c)| data::dump_estimate(c, home, !o.no_backup));
+    if let Err(e) = data::check_dump_space(home, dump, d.free) {
+        rep.err.push(e);
+        return result(rep);
+    }
     let (lctx, sctx) = (launchd_ctx(sys, d), systemd_ctx(sys, d));
     let quiet = if d.mac {
         agent::quiesce(&lctx).await
@@ -183,13 +194,17 @@ pub async fn run_with<O: Ops>(sys: &Sys, o: &Opts, d: &Deps<'_, O>) -> CommandRe
         agent::quiesce_unit(&sctx)
     };
     let was_running = match quiet {
-        Ok(w) => w,
+        Ok(w) => w || pending(home).exists(),
         Err(e) => {
             rep.err.push(e);
             return result(rep);
         }
     };
+    if was_running {
+        let _ = std::fs::write(pending(home), "");
+    }
     let resume = || {
+        let _ = std::fs::remove_file(pending(home));
         if d.mac {
             agent::resume_launchd(&lctx);
         } else {
@@ -199,11 +214,6 @@ pub async fn run_with<O: Ops>(sys: &Sys, o: &Opts, d: &Deps<'_, O>) -> CommandRe
     if let Some(m) = guard_busy(sys, loaded.as_ref().map(|(_, c)| c), d.ops) {
         resume();
         rep.err.push(format!("the server is still running: {m}"));
-        return result(rep);
-    }
-    if let Err(e) = data::check_space(home, data::MIN_FREE, d.free) {
-        resume();
-        rep.err.push(e);
         return result(rep);
     }
     let moved = match data::plan(home) {
@@ -255,6 +265,8 @@ pub async fn run_with<O: Ops>(sys: &Sys, o: &Opts, d: &Deps<'_, O>) -> CommandRe
     };
     if finished.is_err() {
         resume();
+    } else {
+        let _ = std::fs::remove_file(pending(home));
     }
     rep.take(finished);
     rep.take(tools::aclp(&sys.env, true, d.aclp));
@@ -305,12 +317,17 @@ pub async fn run_upgrade(argv: &[String], sys: &Sys) -> CommandResult {
         .cloned()
         .filter(|u| !u.is_empty())
         .unwrap_or_default();
+    let forced = sys
+        .env
+        .get("BFM_UPGRADE_FREE_BYTES")
+        .and_then(|v| v.parse::<u64>().ok());
+    let free = move |p: &Path| forced.or_else(|| data::free_bytes(p));
     let d = Deps {
         ops: &RealOps,
         launchctl: &crate::commands::service::launchctl,
         systemctl: &crate::commands::systemd::exec,
         aclp: &aclp,
-        free: &data::free_bytes,
+        free: &free,
         exe: bfm_exe(),
         uid: crate::commands::service::current_uid(),
         user,

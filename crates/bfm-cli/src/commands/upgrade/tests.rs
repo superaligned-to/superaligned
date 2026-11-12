@@ -501,3 +501,38 @@ fn plist_and_unit_text_round_trip_through_the_parsers() {
         "/h/.memory2/x"
     );
 }
+
+#[test]
+fn a_rerun_after_an_interruption_loads_the_new_agent() {
+    let h = home();
+    old_install(&h);
+    put(&old_plist_path_of(&h), &old_plist(&h));
+    put(&format!("{h}/.bfm-upgrade-agent"), "");
+    let lc = Launchctl::with(&[]);
+    let r = drive(&sys(&h), &opts(false), &lc, &no_aclp);
+    assert_eq!(r.exit_code, 0, "{:?}\n{:?}", r.out, r.err);
+    let loaded = lc.loaded.lock().map(|s| s.clone()).unwrap_or_default();
+    assert_eq!(
+        loaded.into_iter().collect::<Vec<_>>(),
+        vec![LABEL.to_owned()]
+    );
+    assert!(!std::path::Path::new(&format!("{h}/.bfm-upgrade-agent")).exists());
+    assert!(!std::path::Path::new(&old_plist_path_of(&h)).exists());
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn an_upgrade_that_stopped_the_agent_leaves_a_marker_until_the_swap_finishes() {
+    let h = home();
+    old_install(&h);
+    put(&old_plist_path_of(&h), &old_plist(&h));
+    let mut lc = Launchctl::with(&[OLD_LABEL]);
+    lc.fail_boot = true;
+    let r = drive(&sys(&h), &opts(false), &lc, &no_aclp);
+    assert_eq!(r.exit_code, 1);
+    assert!(
+        !std::path::Path::new(&format!("{h}/.bfm-upgrade-agent")).exists(),
+        "a failed swap resumes the old agent and clears the marker"
+    );
+    let _ = std::fs::remove_dir_all(&h);
+}
