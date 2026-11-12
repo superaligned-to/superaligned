@@ -23,7 +23,7 @@ test("selecting a memory reads it and shows its frontmatter", async () => {
   await until(() => host.textContent?.includes("postgres:4fd9a4d1") === true);
 
   expect(view.calls).toContain("/v1/memories/mem-5a41725e5b4169b3ab966abd");
-  expect(host.textContent).toContain('["plasma"]');
+  expect(host.textContent).toContain('["atlas"]');
 });
 
 test("a memory id in the address opens it directly", async () => {

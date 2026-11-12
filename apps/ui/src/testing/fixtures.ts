@@ -27,7 +27,7 @@ export const overview = {
     oldest: [
       {
         id: "mem-ab2f4216b2730c2389e5e34c",
-        preview: "The endurance-cpdp monorepo is checked out locally.",
+        preview: "The atlas monorepo is checked out locally.",
         created: "2026-10-11T01:08:43.458Z",
         accessCount: 0,
       },
@@ -81,22 +81,22 @@ export const memories = {
   items: [
     {
       id: "mem-5a41725e5b4169b3ab966abd",
-      title: "Goal for the plasma work…",
+      title: "Goal for the atlas work…",
       namespace: "team",
       kind: "memory",
-      content: "Goal for the plasma work is to push everything to main once all background work completes.",
+      content: "Goal for the atlas work is to push everything to main once all background work completes.",
       category: "commitment",
       importance: 0.75,
       created: "2026-11-06T23:02:25.310Z",
-      entityRef: "project:plasma",
+      entityRef: "project:atlas",
     },
   ],
 };
 
 export const memoryFile = {
   locator: "postgres:4fd9a4d1:mem-5a41725e5b4169b3ab966abd",
-  frontmatter: { id: "mem-5a41725e5b4169b3ab966abd", category: "commitment", tags: ["plasma"] },
-  content: "Goal for the plasma work is to push everything to main once all background work completes.",
+  frontmatter: { id: "mem-5a41725e5b4169b3ab966abd", category: "commitment", tags: ["atlas"] },
+  content: "Goal for the atlas work is to push everything to main once all background work completes.",
 };
 
 const counts = { observes: 45541, recalls: 2211, packedTokens: 2224491 };
@@ -186,7 +186,7 @@ export const ingestLog = {
       stage: "persist",
       verdict: "judge",
       detail: "Transient project status.",
-      text: "Project plasma is mid-cutover from TypeScript to Rust.",
+      text: "Project atlas is mid-cutover from TypeScript to Rust.",
     },
   ],
 };
