@@ -9,8 +9,8 @@ use crate::entity_type::{
     EntitySubtype, EntityVocab, bare_entity_name_in, classify_entity_subtype_in,
 };
 use crate::js_text::js_trim;
-use crate::temporal::{is_current, is_derived};
 use crate::source::MemorySource;
+use crate::temporal::{is_current, is_derived};
 use crate::types::MemoryFile;
 
 const MAX_ENTITIES: usize = 5;
@@ -165,7 +165,10 @@ pub fn build_entity_section_in(
     resolve: Option<&dyn Fn(&str) -> String>,
     excluded: &BTreeSet<String>,
 ) -> String {
-    render_cards(vocab, collect_entity_cards_in(vocab, corpus, seeds, as_of_ms, resolve, excluded))
+    render_cards(
+        vocab,
+        collect_entity_cards_in(vocab, corpus, seeds, as_of_ms, resolve, excluded),
+    )
 }
 
 fn seed_identities(
@@ -665,15 +668,36 @@ mod tests {
     fn the_indexed_section_reads_the_same_as_the_corpus_scan() {
         let mut corpus = vec![
             mem("seed", "the seed", "team", &[("entityRef", "Acme")]),
-            mem("p1", "acme pays on friday", "team", &[("entityRef", " acme ")]),
-            mem("p2", "acme renews in june", "team", &[("entityRef", "ACME")]),
-            mem("p3", "acme has two offices", "team", &[("entityRef", "acme")]),
+            mem(
+                "p1",
+                "acme pays on friday",
+                "team",
+                &[("entityRef", " acme ")],
+            ),
+            mem(
+                "p2",
+                "acme renews in june",
+                "team",
+                &[("entityRef", "ACME")],
+            ),
+            mem(
+                "p3",
+                "acme has two offices",
+                "team",
+                &[("entityRef", "acme")],
+            ),
             mem("p4", "acme hired a CTO", "team", &[("entityRef", "acme")]),
-            mem("other", "orbit ships weekly", "team", &[("entityRef", "orbit")]),
+            mem(
+                "other",
+                "orbit ships weekly",
+                "team",
+                &[("entityRef", "orbit")],
+            ),
         ];
         let mut old = mem("old", "acme used Basalt", "team", &[("entityRef", "acme")]);
         old.frontmatter.set("status", "superseded");
-        old.frontmatter.set("invalid_at", "2026-06-01T00:00:00.000Z");
+        old.frontmatter
+            .set("invalid_at", "2026-06-01T00:00:00.000Z");
         corpus.push(old);
         corpus.push(mem(
             "concluded",

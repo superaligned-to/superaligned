@@ -720,7 +720,8 @@ impl QueryCache {
     }
 
     fn put(&mut self, key: QueryKey, vector: Vec<f64>) {
-        if self.held.insert(key.clone(), vector).is_none() && self.held.len() > QUERY_CACHE_CAPACITY
+        if self.held.insert(key.clone(), vector).is_none()
+            && self.held.len() > QUERY_CACHE_CAPACITY
             && let Some(oldest) = self.order.pop_front()
         {
             self.held.remove(&oldest);
@@ -794,8 +795,8 @@ pub fn create_embeddings(
                 None => crate::llm::openai::http_client()
                     .map_err(|error: LlmError| EmbeddingError::rejected(error.message))?,
             };
-            let inner: Arc<dyn Embeddings> = Arc::new(OpenAiEmbeddings::new(
-                OpenAiEmbeddingConfig {
+            let inner: Arc<dyn Embeddings> =
+                Arc::new(OpenAiEmbeddings::new(OpenAiEmbeddingConfig {
                     base_url: config.base_url,
                     api_key: config.api_key,
                     model: config.model,
@@ -806,8 +807,7 @@ pub fn create_embeddings(
                     max_retries: Some(config.max_retries),
                     client: Some(client),
                     data_dir: config.data_dir,
-                },
-            )?);
+                })?);
             Ok(Some(Arc::new(CachedEmbeddings::new(inner))))
         }
         other => Err(EmbeddingError::rejected(format!(

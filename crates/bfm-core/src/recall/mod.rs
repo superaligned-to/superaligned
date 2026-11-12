@@ -887,7 +887,14 @@ pub fn assembly_sourced(
     let resolve = resolver.as_ref().map(|f| f as &dyn Fn(&str) -> String);
     let seed_files: Vec<MemoryFile> = selected.iter().map(|entry| entry.file.clone()).collect();
     let entities = if let Some(index) = deps.entities {
-        build_entity_section_indexed(index, deps.source, &seed_files, as_of_ms, resolve, &displaced)
+        build_entity_section_indexed(
+            index,
+            deps.source,
+            &seed_files,
+            as_of_ms,
+            resolve,
+            &displaced,
+        )
     } else {
         let parts: Vec<std::borrow::Cow<'_, [MemoryFile]>> = namespaces
             .iter()

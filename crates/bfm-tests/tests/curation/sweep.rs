@@ -131,6 +131,7 @@ async fn the_recorded_sweep_replays() {
         graph_options: Some(base),
         profile: None,
         aliases: None,
+        entities: None,
     };
 
     let mut calls = 0;

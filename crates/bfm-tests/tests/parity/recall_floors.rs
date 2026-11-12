@@ -183,6 +183,7 @@ fn run_query(
         graph_options: graph_options.copied(),
         profile: None,
         aliases: None,
+        entities: None,
     };
     let request = RecallRequest {
         as_of_ms: Some(deps.now_ms),

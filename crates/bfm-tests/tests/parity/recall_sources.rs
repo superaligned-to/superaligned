@@ -73,6 +73,7 @@ fn source_turns_pack_beside_the_memories_that_cite_them() {
         graph_options: None,
         profile: None,
         aliases: None,
+        entities: None,
     };
     let seeded = seed_stage(&mut deps, &request).unwrap_or_else(|e| panic!("{e}"));
     let seeds = TurnSeeds {

@@ -216,6 +216,7 @@ impl Bench {
             graph_options: Some(graph_options_of(&settings, req.overrides.max_nodes)),
             profile: None,
             aliases: Some(&aliases),
+            entities: None,
         };
         recall(deps, &rreq).map_err(|e| e.message)
     }
