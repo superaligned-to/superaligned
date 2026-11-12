@@ -114,7 +114,7 @@ fn queue_reads_on_a_large_store() {
             if phase == "sweep" {
                 for pass in 1..=2 {
                     let t = Instant::now();
-                    let out = bfm_service::ingest_log::sweep_logs(
+                    let out = bfm_service::ingest_log_sweep::sweep_logs(
                         &dir,
                         &[NS.to_owned()],
                         7,

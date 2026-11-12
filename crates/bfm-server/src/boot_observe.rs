@@ -4,7 +4,7 @@ use bfm_core::js_json::JsonValue;
 use bfm_service::admin::eff::Eff;
 use bfm_service::config::Config;
 use bfm_service::correction_ledger::{CorrectionRetention, sweep_corrections};
-use bfm_service::ingest_log::sweep_logs;
+use bfm_service::ingest_log_sweep::sweep_logs;
 use bfm_service::recall_feedback::{RecallFeedbackRetention, sweep_recall_feedback};
 use bfm_service::recall_log::{RecallSweepPolicy, sweep_recall_logs};
 use bfm_service::settings::{StoreEntries, read_store_async};

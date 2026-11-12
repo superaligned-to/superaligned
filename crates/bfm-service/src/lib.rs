@@ -32,6 +32,7 @@ pub mod import;
 pub mod import_admin;
 pub mod import_sources;
 pub mod ingest_log;
+pub mod ingest_log_sweep;
 pub mod judge;
 pub mod llm;
 pub mod log_scrub;

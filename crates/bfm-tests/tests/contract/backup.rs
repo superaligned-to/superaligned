@@ -19,7 +19,7 @@ use bfm_cli::tree;
 use bfm_core::compat::Env;
 use bfm_core::js_json::JsonValue;
 use bfm_service::config::{Config, parse_config};
-use bfm_service::ingest_log::sweep_logs;
+use bfm_service::ingest_log_sweep::sweep_logs;
 use bfm_service::settings::SECRET_KEYS;
 use bfm_store::backup::{BackupSink as _, FsSink, SharedSink};
 use bfm_store::sqlite::DEFAULT_FILE;

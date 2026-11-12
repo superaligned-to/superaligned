@@ -189,7 +189,7 @@ pub async fn append_recall_entry(data_dir: &Path, entry: &RecallLogEntry) {
     }
 }
 
-/// `readRecallLog`: newest first, by instant then sequence.
+/// Newest first, by instant then sequence.
 pub async fn read_recall_log(
     data_dir: &Path,
     namespace: &str,
@@ -326,7 +326,7 @@ pub struct RecallPage {
     pub cursor: Option<String>,
 }
 
-/// `pageRecallLog`: the cursor names an entry, not an offset.
+/// The cursor names an entry, not an offset.
 #[must_use]
 pub fn page_recall_log(
     entries: &[RecallLogEntry],
@@ -407,7 +407,9 @@ pub fn sweep_body(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) -> (Strin
         }
         kept.push((trimmed.to_owned(), at < text_cutoff_ms));
     }
-    let mut over = kept.len().saturating_sub(crate::ingest_log::LOG_MAX_ROWS);
+    let mut over = kept
+        .len()
+        .saturating_sub(crate::ingest_log_sweep::LOG_MAX_ROWS);
     kept.retain(|(_, old)| {
         if over == 0 || !*old {
             return true;
@@ -446,7 +448,7 @@ async fn rewrite_namespace(
     let plan = Plan {
         text_cutoff_ms,
         drop_cutoff_ms,
-        max_rows: crate::ingest_log::LOG_MAX_ROWS as u64,
+        max_rows: crate::ingest_log_sweep::LOG_MAX_ROWS as u64,
         full_scan_rows: crate::stream_sweep::FULL_SCAN_ROWS,
         verdict: &verdict,
         archive: None,
