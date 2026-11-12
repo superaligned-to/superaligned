@@ -52,20 +52,32 @@ impl Report {
     }
 }
 
-fn load(sys: &Sys, explicit: Option<&str>) -> Option<(String, Config)> {
-    let try_path = |path: String, explicit: bool| {
-        let cfg = crate::dispatch::cli_config_for(&path, explicit, &sys.env, &sys.home).ok()?;
-        Some((path, cfg))
+type Loaded = Option<(String, Config)>;
+
+fn load(sys: &Sys, explicit: Option<&str>) -> Result<Loaded, String> {
+    let try_path = |path: String, explicit: bool| match crate::dispatch::cli_config_for(
+        &path, explicit, &sys.env, &sys.home,
+    ) {
+        Ok(cfg) => Ok(Some((path, cfg))),
+        Err(e) if e.text().starts_with("config file not found") => Ok(None),
+        Err(e) => Err(format!("config {path}: {}", e.text())),
     };
     if let Some(p) = explicit {
         return try_path(p.to_owned(), true);
     }
-    let found = bfm_service::config::read_config_path(&[], &sys.cwd, &sys.home).ok()?;
-    try_path(found, false).or_else(|| {
-        let old = data::old_dir(&sys.home).to_string_lossy().into_owned();
-        let name = bfm_core::compat::config_name_in(&old);
-        try_path(format!("{old}/{name}"), false)
-    })
+    let old = data::old_dir(&sys.home).to_string_lossy().into_owned();
+    let old_path = format!("{old}/{}", bfm_core::compat::config_name_in(&old));
+    let Ok(found) = bfm_service::config::read_config_path(&[], &sys.cwd, &sys.home) else {
+        return try_path(old_path, false);
+    };
+    match try_path(found.clone(), false) {
+        Ok(Some(c)) => Ok(Some(c)),
+        Ok(None) => try_path(old_path, false),
+        Err(e) if found != old_path && Path::new(&old_path).is_file() => {
+            try_path(old_path, false).map_err(|_| e)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 fn guard_busy<O: Ops>(sys: &Sys, cfg: Option<&Config>, ops: &O) -> Option<String> {
@@ -129,7 +141,17 @@ fn result(rep: Report) -> CommandResult {
 pub async fn run_with<O: Ops>(sys: &Sys, o: &Opts, d: &Deps<'_, O>) -> CommandResult {
     let mut rep = Report::default();
     let home = sys.home.as_str();
-    let loaded = load(sys, o.config.as_deref());
+    let loaded = match load(sys, o.config.as_deref()) {
+        Ok(l) => l,
+        Err(e) if o.dry => {
+            rep.out.push(format!("db: {e}"));
+            None
+        }
+        Err(e) => {
+            rep.err.push(e);
+            return result(rep);
+        }
+    };
     let dbo = |apply: bool| db::Opts {
         home,
         apply,
@@ -197,12 +219,20 @@ pub async fn run_with<O: Ops>(sys: &Sys, o: &Opts, d: &Deps<'_, O>) -> CommandRe
         }
     };
     let cfg = if moved {
-        load(sys, o.config.as_deref()).or(loaded)
+        load(sys, o.config.as_deref()).ok().flatten().or(loaded)
     } else {
         loaded
     };
     match &cfg {
-        Some((_, c)) => rep.take(db::run(c, &dbo(true)).await),
+        Some((_, c)) => {
+            let step = db::run(c, &dbo(true)).await;
+            let failed = step.is_err();
+            rep.take(step);
+            if failed {
+                resume();
+                return result(rep);
+            }
+        }
         None => rep
             .out
             .push("db: no config found, no store to migrate".to_owned()),

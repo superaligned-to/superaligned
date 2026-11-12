@@ -81,6 +81,7 @@ fn old_plist(h: &str) -> String {
 struct Launchctl {
     loaded: Mutex<BTreeSet<String>>,
     calls: Mutex<Vec<String>>,
+    fail_boot: bool,
 }
 
 impl Launchctl {
@@ -88,6 +89,7 @@ impl Launchctl {
         Self {
             loaded: Mutex::new(labels.iter().map(|l| (*l).to_owned()).collect()),
             calls: Mutex::new(Vec::new()),
+            fail_boot: false,
         }
     }
 
@@ -107,8 +109,12 @@ impl Launchctl {
             }
             "bootstrap" => {
                 let l = label(a[2].trim_end_matches(".plist"));
-                set.insert(l);
-                0
+                if self.fail_boot && l == LABEL {
+                    5
+                } else {
+                    set.insert(l);
+                    0
+                }
             }
             _ => 0,
         };
@@ -258,6 +264,72 @@ fn a_non_empty_bfm_dir_refuses_the_move_but_the_rest_still_runs() {
         new.contains(&format!("<string>{h}/.memory/memory.toml</string>")),
         "{new}"
     );
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn a_failed_bootstrap_keeps_the_old_plist_restores_the_old_agent_and_leaves_a_copy() {
+    let h = home();
+    old_install(&h);
+    let old = old_plist_path_of(&h);
+    put(&old, &old_plist(&h));
+    let lc = Launchctl {
+        fail_boot: true,
+        ..Launchctl::with(&[OLD_LABEL])
+    };
+    let r = drive(&sys(&h), &opts(false), &lc, &no_aclp);
+    assert_eq!(r.exit_code, 1);
+    assert!(r.err.iter().any(|e| e.contains("bootstrap")), "{:?}", r.err);
+    assert!(std::path::Path::new(&old).is_file());
+    let loaded = lc.loaded.lock().map(|s| s.clone()).unwrap_or_default();
+    assert!(loaded.contains(OLD_LABEL), "{loaded:?}");
+    let ok = Launchctl::with(&[]);
+    let again = drive(&sys(&h), &opts(false), &ok, &no_aclp);
+    assert_eq!(again.exit_code, 0, "{:?}", again.err);
+    assert!(!std::path::Path::new(&old).exists());
+    assert!(std::path::Path::new(&format!("{h}/.bfm/upgrade-backup/{OLD_LABEL}.plist")).is_file());
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn a_failed_db_step_stops_before_the_agent_swap_and_restores_the_old_agent() {
+    let h = home();
+    old_install(&h);
+    let cfg = format!("{h}/.memory/memory.toml");
+    put(
+        &cfg,
+        "storage_driver = \"postgres\"\ndatabase_url = \"postgresql://u@127.0.0.1:1/x\"\nembedding_api_key = \"sk\"\nlisten_port = 1\n",
+    );
+    std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o600))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let old = old_plist_path_of(&h);
+    put(&old, &old_plist(&h));
+    let lc = Launchctl::with(&[OLD_LABEL]);
+    let r = drive(&sys(&h), &opts(false), &lc, &no_aclp);
+    assert_eq!(r.exit_code, 1);
+    assert!(r.err.iter().any(|e| e.starts_with("db:")), "{:?}", r.err);
+    assert!(std::path::Path::new(&old).is_file());
+    assert!(!std::path::Path::new(&plist_path(&h)).exists());
+    let loaded = lc.loaded.lock().map(|s| s.clone()).unwrap_or_default();
+    assert_eq!(
+        loaded.into_iter().collect::<Vec<_>>(),
+        vec![OLD_LABEL.to_owned()]
+    );
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn an_unreadable_config_stops_the_upgrade_before_anything_moves() {
+    let h = home();
+    old_install(&h);
+    let cfg = format!("{h}/.memory/memory.toml");
+    std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o644))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let lc = Launchctl::with(&[]);
+    let r = drive(&sys(&h), &opts(false), &lc, &no_aclp);
+    assert_eq!(r.exit_code, 1);
+    assert!(r.err[0].contains("memory.toml"), "{:?}", r.err);
+    assert!(!std::path::Path::new(&format!("{h}/.bfm")).exists());
     let _ = std::fs::remove_dir_all(&h);
 }
 

@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use super::data;
+
 use crate::commands::service::{
     LABEL, OLD_LABEL, SvcCtx, bootout_label, domain, loaded_as, old_plist_path, plist_path,
     render_plist, write_mode,
@@ -147,6 +149,10 @@ pub struct Dirs<'a> {
     pub exe: &'a str,
 }
 
+fn plist_backup(dir: &str) -> String {
+    format!("{dir}/upgrade-backup/{OLD_LABEL}.plist")
+}
+
 pub fn describe_launchd(home: &str) -> Vec<String> {
     let (old, new) = (old_plist_path(home), plist_path(home));
     match (Path::new(&old).exists(), Path::new(&new).exists()) {
@@ -157,7 +163,8 @@ pub fn describe_launchd(home: &str) -> Vec<String> {
                 if have_new { "keep" } else { "write" }
             ),
             format!(
-                "launchd: undo with: launchctl bootout gui/$(id -u)/{LABEL}; rm {new}; launchctl bootstrap gui/$(id -u) {old} (after restoring the plist from your backup of {old})"
+                "launchd: undo with: launchctl bootout gui/$(id -u)/{LABEL}; rm {new}; launchctl bootstrap gui/$(id -u) {old} (after copying {} back to {old})",
+                plist_backup(&data::new_dir(home).to_string_lossy())
             ),
         ],
     }
@@ -192,18 +199,23 @@ pub async fn finish<O: Ops>(
             .map_err(|e| format!("{new_path}: {e}"))?;
         out.push(format!("launchd: wrote {new_path}"));
     }
-    std::fs::remove_file(&old_path).map_err(|e| format!("{old_path}: {e}"))?;
-    out.push(format!("launchd: removed {old_path}"));
     if was_loaded && !loaded_as(c, LABEL) {
         let boot = (c.run)(&["bootstrap".to_owned(), domain(c), new_path.clone()]);
         if boot.status != Some(0) {
             return Err(format!(
-                "launchctl bootstrap {new_path} failed: {}",
+                "launchctl bootstrap {new_path} failed: {}; {old_path} is kept so the earlier agent can be restored",
                 boot.stderr.trim()
             ));
         }
         out.push(format!("launchd: loaded {LABEL}"));
     }
+    let keep = plist_backup(d.new);
+    if let Some(dir) = Path::new(&keep).parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::copy(&old_path, &keep).map_err(|e| format!("{keep}: {e}"))?;
+    std::fs::remove_file(&old_path).map_err(|e| format!("{old_path}: {e}"))?;
+    out.push(format!("launchd: removed {old_path}, a copy is at {keep}"));
     Ok(out)
 }
 
