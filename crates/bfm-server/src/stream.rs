@@ -1,4 +1,6 @@
 use std::convert::Infallible;
+use std::future::Future;
+use std::ops::ControlFlow;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -7,6 +9,7 @@ use bfm_core::js_json::JsonValue;
 use http_body_util::BodyExt as _;
 use hyper::body::{Body, Bytes, Frame, Incoming};
 use tokio::sync::mpsc;
+use tokio::task::AbortHandle;
 
 use crate::pipeline::{Head, Server};
 use crate::reply::{Reply, err_reply, fail_reply};
@@ -20,7 +23,25 @@ const LINE_MAX: usize = 1_048_576;
 const ACK_QUEUE: usize = 64;
 const RETRY_AFTER_SECS: f64 = 30.0;
 
-pub struct AckBody(mpsc::Receiver<Bytes>);
+pub struct AckBody {
+    rx: mpsc::Receiver<Bytes>,
+    pump: AbortHandle,
+}
+
+impl AckBody {
+    fn spawn(rx: mpsc::Receiver<Bytes>, pump: impl Future<Output = ()> + Send + 'static) -> Self {
+        Self {
+            rx,
+            pump: tokio::spawn(pump).abort_handle(),
+        }
+    }
+}
+
+impl Drop for AckBody {
+    fn drop(&mut self) {
+        self.pump.abort();
+    }
+}
 
 impl Body for AckBody {
     type Data = Bytes;
@@ -30,7 +51,7 @@ impl Body for AckBody {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        self.0.poll_recv(cx).map(|b| b.map(|b| Ok(Frame::data(b))))
+        self.rx.poll_recv(cx).map(|b| b.map(|b| Ok(Frame::data(b))))
     }
 }
 
@@ -94,6 +115,38 @@ impl Lines {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Halt {
+    IdleTimeout,
+    ItemLimit,
+    Gone,
+}
+
+impl Halt {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::IdleTimeout => "idle_timeout",
+            Self::ItemLimit => "stream_item_limit",
+            Self::Gone => "client_gone",
+        }
+    }
+}
+
+fn sent(delivered: bool) -> ControlFlow<Halt> {
+    if delivered {
+        ControlFlow::Continue(())
+    } else {
+        ControlFlow::Break(Halt::Gone)
+    }
+}
+
+#[derive(Default)]
+struct Intake {
+    tally: Tally,
+    batch: Vec<(usize, JsonValue)>,
+    items: usize,
+}
+
 #[derive(Default)]
 struct Tally {
     lines: usize,
@@ -142,8 +195,10 @@ impl<G: Gate> Server<G> {
             Err(reply) => StreamOpen::Refused(reply),
             Ok((admitted, grant, url)) => {
                 let (tx, rx) = mpsc::channel(ACK_QUEUE);
-                tokio::spawn(self.pump(admitted, grant, url, body, tx));
-                StreamOpen::Open(AckBody(rx))
+                StreamOpen::Open(AckBody::spawn(
+                    rx,
+                    self.pump(admitted, grant, url, body, tx),
+                ))
             }
         }
     }
@@ -197,14 +252,12 @@ impl<G: Gate> Server<G> {
     ) {
         let limits = self.ingest;
         let mut lines = Lines::default();
-        let mut tally = Tally::default();
-        let mut batch: Vec<(usize, JsonValue)> = Vec::new();
-        let mut items = 0usize;
+        let mut intake = Intake::default();
         let mut ended = None;
         'read: loop {
             let frame = match tokio::time::timeout(limits.stream_idle, body.frame()).await {
                 Err(_) => {
-                    ended = Some("idle_timeout");
+                    ended = Some(Halt::IdleTimeout);
                     break;
                 }
                 Ok(None) | Ok(Some(Err(_))) => break,
@@ -214,42 +267,48 @@ impl<G: Gate> Server<G> {
                 continue;
             };
             for line in lines.push(&data) {
-                if !self
-                    .take(&line, &mut tally, &mut batch, &mut items, &tx)
-                    .await
-                {
-                    ended = Some("stream_item_limit");
-                    break 'read;
+                match self.take(&line, &mut intake, &tx).await {
+                    ControlFlow::Continue(()) => {}
+                    ControlFlow::Break(Halt::Gone) => return,
+                    ControlFlow::Break(halt) => {
+                        ended = Some(halt);
+                        break 'read;
+                    }
                 }
-                if batch.len() >= limits.max_batch
-                    && !self
-                        .flush(&admitted, &grant, &url, &mut batch, &mut tally, &tx)
+                if intake.batch.len() >= limits.max_batch
+                    && self
+                        .flush(&admitted, &grant, &url, &mut intake, &tx)
                         .await
+                        .is_break()
                 {
                     return;
                 }
             }
-            if !self
-                .flush(&admitted, &grant, &url, &mut batch, &mut tally, &tx)
+            if self
+                .flush(&admitted, &grant, &url, &mut intake, &tx)
                 .await
+                .is_break()
             {
                 return;
             }
         }
         if ended.is_none()
             && let Some(line) = lines.finish()
-            && !self
-                .take(&line, &mut tally, &mut batch, &mut items, &tx)
-                .await
         {
-            ended = Some("stream_item_limit");
+            match self.take(&line, &mut intake, &tx).await {
+                ControlFlow::Continue(()) => {}
+                ControlFlow::Break(Halt::Gone) => return,
+                ControlFlow::Break(halt) => ended = Some(halt),
+            }
         }
-        if !self
-            .flush(&admitted, &grant, &url, &mut batch, &mut tally, &tx)
+        if self
+            .flush(&admitted, &grant, &url, &mut intake, &tx)
             .await
+            .is_break()
         {
             return;
         }
+        let tally = &intake.tally;
         let mut done = vec![
             ("done", JsonValue::Bool(ended.is_none())),
             ("lines", num(tally.lines)),
@@ -258,8 +317,8 @@ impl<G: Gate> Server<G> {
             ("rejected", num(tally.rejected)),
             ("retry", num(tally.retry)),
         ];
-        if let Some(why) = ended {
-            done.push(("error", text(why)));
+        if let Some(halt) = ended {
+            done.push(("error", text(halt.reason())));
         }
         emit(&tx, &row(done)).await;
     }
@@ -267,13 +326,11 @@ impl<G: Gate> Server<G> {
     async fn take(
         &self,
         line: &Line,
-        tally: &mut Tally,
-        batch: &mut Vec<(usize, JsonValue)>,
-        items: &mut usize,
+        intake: &mut Intake,
         tx: &mpsc::Sender<Bytes>,
-    ) -> bool {
-        tally.lines += 1;
-        let at = tally.lines;
+    ) -> ControlFlow<Halt> {
+        intake.tally.lines += 1;
+        let at = intake.tally.lines;
         let reject = |reason: &str| {
             row(vec![
                 ("line", num(at)),
@@ -283,30 +340,30 @@ impl<G: Gate> Server<G> {
         };
         let raw = match line {
             Line::TooLong => {
-                tally.rejected += 1;
-                return emit(tx, &reject("line_too_long")).await;
+                intake.tally.rejected += 1;
+                return sent(emit(tx, &reject("line_too_long")).await);
             }
             Line::Text(raw) => raw.trim(),
         };
         if raw.is_empty() {
-            return true;
+            return ControlFlow::Continue(());
         }
-        if *items >= self.ingest.stream_max_items {
-            return false;
+        if intake.items >= self.ingest.stream_max_items {
+            return ControlFlow::Break(Halt::ItemLimit);
         }
-        *items += 1;
+        intake.items += 1;
         match JsonValue::from_json_str(raw) {
-            Ok(val @ JsonValue::Object(_)) => batch.push((at, val)),
+            Ok(val @ JsonValue::Object(_)) => intake.batch.push((at, val)),
             Ok(_) => {
-                tally.rejected += 1;
-                emit(tx, &reject("item_invalid")).await;
+                intake.tally.rejected += 1;
+                return sent(emit(tx, &reject("item_invalid")).await);
             }
             Err(_) => {
-                tally.rejected += 1;
-                emit(tx, &reject("json_invalid")).await;
+                intake.tally.rejected += 1;
+                return sent(emit(tx, &reject("json_invalid")).await);
             }
         }
-        true
+        ControlFlow::Continue(())
     }
 
     async fn flush(
@@ -314,14 +371,14 @@ impl<G: Gate> Server<G> {
         admitted: &Admitted<G::Principal>,
         grant: &Grant,
         url: &ParsedUrl,
-        batch: &mut Vec<(usize, JsonValue)>,
-        tally: &mut Tally,
+        intake: &mut Intake,
         tx: &mpsc::Sender<Bytes>,
-    ) -> bool {
-        if batch.is_empty() {
-            return true;
+    ) -> ControlFlow<Halt> {
+        if intake.batch.is_empty() {
+            return ControlFlow::Continue(());
         }
-        let pending = std::mem::take(batch);
+        let pending = std::mem::take(&mut intake.batch);
+        let tally = &mut intake.tally;
         let body = row(vec![(
             "items",
             JsonValue::Array(pending.iter().map(|(_, v)| v.clone()).collect()),
@@ -365,9 +422,7 @@ impl<G: Gate> Server<G> {
                     if let Some(reason) = r.get("reason") {
                         fields.push(("reason", reason.clone()));
                     }
-                    if !emit(tx, &row(fields)).await {
-                        return false;
-                    }
+                    sent(emit(tx, &row(fields)).await)?;
                 }
             }
             Err(fail) => {
@@ -388,9 +443,7 @@ impl<G: Gate> Server<G> {
                         ("status", text(status)),
                         ("reason", text(reason)),
                     ];
-                    if !emit(tx, &row(fields)).await {
-                        return false;
-                    }
+                    sent(emit(tx, &row(fields)).await)?;
                 }
             }
         }
@@ -398,7 +451,7 @@ impl<G: Gate> Server<G> {
         if let Some(secs) = retry_after {
             fields.push(("retryAfter", JsonValue::Number(secs)));
         }
-        emit(tx, &row(fields)).await
+        sent(emit(tx, &row(fields)).await)
     }
 }
 
@@ -414,6 +467,32 @@ mod tests {
                 Line::TooLong => "<long>".to_owned(),
             })
             .collect()
+    }
+
+    struct Held(Option<tokio::sync::oneshot::Sender<()>>);
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            if let Some(tx) = self.0.take() {
+                let _ = tx.send(());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_the_ack_body_cancels_the_pump() {
+        let (_tx, rx) = mpsc::channel(1);
+        let (gone, dropped) = tokio::sync::oneshot::channel();
+        let held = Held(Some(gone));
+        let body = AckBody::spawn(rx, async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        });
+        drop(body);
+        tokio::time::timeout(std::time::Duration::from_secs(5), dropped)
+            .await
+            .unwrap_or_else(|e| panic!("the pump outlived its body: {e}"))
+            .unwrap_or_else(|e| panic!("the pump dropped without a signal: {e}"));
     }
 
     #[test]
