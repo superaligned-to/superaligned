@@ -54,6 +54,13 @@ const DESKTOP_SCRIPT: &str = r#"(() => {
   else addEventListener("DOMContentLoaded", mark);
 })();"#;
 
+#[cfg(target_os = "macos")]
+const TITLEBAR_SCRIPT: &str = r#"(() => {
+  const mark = () => { document.documentElement.dataset.titlebar = "overlay"; };
+  if (document.documentElement) mark();
+  else addEventListener("DOMContentLoaded", mark);
+})();"#;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Gpu {
     supported: bool,
@@ -518,7 +525,8 @@ fn build_windows(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true);
+        .hidden_title(true)
+        .initialization_script(TITLEBAR_SCRIPT);
 
     let main = builder.build()?;
 

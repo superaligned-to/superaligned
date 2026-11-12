@@ -96,7 +96,7 @@
   color-scheme: dark;
 }
 
-:root[data-desktop] {
+:root[data-titlebar="overlay"] {
   --ui-inset-top: 40px;
 }
 

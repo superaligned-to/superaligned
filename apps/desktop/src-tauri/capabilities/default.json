@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "IPC for the app's own pages. The dashboard origin gets none.",
+  "description": "IPC for the app's own pages, including a window drag from their title strip. The dashboard origin gets none.",
   "windows": ["main", "recall", "log", "gpu"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
 }

@@ -5,10 +5,14 @@
   --text: #161a26;
   --muted: #5d6579;
   --line: #dde1ec;
-  --accent: #4a6bff;
+  --accent: #3a56e6;
+  --on-accent: #ffffff;
   --healthy: #1f9d4c;
   --degraded: #b58100;
   --down: #d1342b;
+  --healthy-fg: #147a38;
+  --degraded-fg: #8a6200;
+  --down-fg: #d1342b;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -19,9 +23,13 @@
     --muted: #98a1b8;
     --line: #2b3144;
     --accent: #7d95ff;
+    --on-accent: #12141c;
     --healthy: #34c759;
     --degraded: #ffcc00;
     --down: #ff453a;
+    --healthy-fg: #34c759;
+    --degraded-fg: #ffcc00;
+    --down-fg: #ff453a;
   }
 }
 
@@ -40,6 +48,24 @@ body {
     BlinkMacSystemFont,
     system-ui,
     sans-serif;
+}
+
+.titlebar {
+  display: none;
+}
+
+html[data-titlebar="overlay"] .titlebar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1;
+  display: block;
+  height: 40px;
+  background: var(--bg);
+  -webkit-app-region: drag;
+}
+
+html[data-titlebar="overlay"] body {
+  padding-top: 40px;
 }
 
 main {
@@ -101,7 +127,7 @@ button,
 button.primary {
   border-color: var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 button:disabled {
@@ -136,18 +162,17 @@ dd {
   overflow-wrap: anywhere;
 }
 
-dd.healthy,
-dd.degraded {
-  color: var(--healthy);
+dd.healthy {
+  color: var(--healthy-fg);
 }
 
 dd.degraded {
-  color: var(--degraded);
+  color: var(--degraded-fg);
 }
 
 dd.bad,
 dd.down {
-  color: var(--down);
+  color: var(--down-fg);
 }
 
 .recall {
