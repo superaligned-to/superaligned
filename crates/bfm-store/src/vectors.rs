@@ -411,4 +411,56 @@ mod tests {
         assert!((cosine(&[1.0, 0.0], &[1.0, 0.0]) - 1.0).abs() < 1e-12);
         assert_eq!(cosine(&[0.0, 0.0], &[1.0, 0.0]), 0.0);
     }
+
+    fn entries(n: usize, dims: usize) -> Vec<Entry> {
+        let mut state = 7_u64;
+        (0..n)
+            .map(|i| {
+                let v: Vec<f32> = (0..dims)
+                    .map(|_| {
+                        state = state
+                            .wrapping_mul(6_364_136_223_846_793_005)
+                            .wrapping_add(1_442_695_040_888_963_407);
+                        ((state >> 60) as f32) - 8.0
+                    })
+                    .collect();
+                std::sync::Arc::new((format!("h{i}"), format!("m{i:05}"), normalized(&v)))
+            })
+            .collect()
+    }
+
+    fn full_sort(q: &[f32], rows: &[Entry], limit: usize) -> Vec<ScoredRow> {
+        let q = normalized(q);
+        let mut all: Vec<ScoredRow> = rows
+            .iter()
+            .map(|e| ScoredRow {
+                memory_id: e.1.clone(),
+                score: unit_dot(&q, &e.2),
+            })
+            .collect();
+        rank(&mut all, limit);
+        all
+    }
+
+    #[test]
+    fn the_bounded_scan_matches_a_full_sort_below_and_above_the_parallel_threshold() {
+        let q = [1.0, -2.0, 3.0, 0.5, -1.0, 2.0];
+        for n in [300, PARALLEL_MIN_ROWS + 4_000] {
+            let rows = entries(n, 6);
+            for limit in [1, 7, 64] {
+                assert_eq!(
+                    top_unit(&q, &rows, limit),
+                    full_sort(&q, &rows, limit),
+                    "n={n} limit={limit}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_limit_larger_than_the_set_returns_every_row_in_rank_order() {
+        let q = [0.3, 0.1, -0.7, 1.0, 0.0, 0.2];
+        let rows = entries(40, 6);
+        assert_eq!(top_unit(&q, &rows, 100), full_sort(&q, &rows, 100));
+    }
 }
