@@ -113,7 +113,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     None => by_ns.push((ns.clone(), vec![(id.clone(), content.clone())])),
                 }
             }
-            let space = emb.space().map_err(|e| Fault::internal(e.to_string()))?;
+            let space = emb.space().map_err(|e| Fault::unavailable(e.to_string()))?;
             for (ns, batch) in by_ns {
                 let store = vector_store_for(&self.data_dir, &ns, &space);
                 vectors.extend(store.vectors_for(&batch).await);

@@ -105,6 +105,11 @@ impl Fault {
     }
 
     #[must_use]
+    pub fn unavailable(msg: impl Into<String>) -> Self {
+        Fault::service(ServiceCode::Unavailable, msg)
+    }
+
+    #[must_use]
     pub fn internal(msg: impl Into<String>) -> Self {
         Fault::Internal(msg.into())
     }
