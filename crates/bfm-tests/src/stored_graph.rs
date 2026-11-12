@@ -237,7 +237,7 @@ async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, dir: 
 pub async fn run<S: StorageLike>(storage: &S, seed: u64, steps: usize) {
     let mut rng = Rng(seed | 1);
     let held = Projections::default();
-    let dir = crate::temp_dir("memory-stored-graph-projection-");
+    let dir = crate::temp_dir("bfm-stored-graph-projection-");
     for step in 0..steps {
         let id = rng.id();
         let current = storage

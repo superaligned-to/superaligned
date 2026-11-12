@@ -954,7 +954,7 @@ async fn sslmode_modes_are_the_node_ones() {
 
     // An unreachable database fails as a database-class error.
     let unreachable = open_postgres_storage(PostgresOptions {
-        url: "postgres://postgres@127.0.0.1:1/memory_test".to_owned(),
+        url: "postgres://postgres@127.0.0.1:1/bfm_test".to_owned(),
         schema: Some(schema.clone()),
         cache: None,
     })

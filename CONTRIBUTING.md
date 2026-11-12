@@ -26,8 +26,8 @@ services: PostgreSQL 18 with pgvector and PostgreSQL 18 without pgvector. CI
 pins both by image digest.
 
 ```bash
-export BFM_TEST_DATABASE_URL=postgres://postgres:memory-test-only@127.0.0.1:5432/memory_test
-export BFM_TEST_PORTABLE_DATABASE_URL=postgres://postgres:memory-test-only@127.0.0.1:5433/memory_test
+export BFM_TEST_DATABASE_URL=postgres://postgres:bfm-test-only@127.0.0.1:5432/bfm_test
+export BFM_TEST_PORTABLE_DATABASE_URL=postgres://postgres:bfm-test-only@127.0.0.1:5433/bfm_test
 pnpm check:all
 ```
 

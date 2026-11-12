@@ -19,6 +19,7 @@ apps/desktop/src-tauri/gen/
 .env.*
 !.env.example
 memory.toml
+bfm.toml
 data/
 # ... except the UI's data layer, which is source: the pattern above is for a
 # runtime store, and it would otherwise swallow apps/ui/src/data/ wholesale.

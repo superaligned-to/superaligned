@@ -28,11 +28,11 @@ let uiUrl;
 const seen = [];
 
 beforeAll(async () => {
-  dist = mkdtempSync(join(tmpdir(), "memory-ui-dist-"));
+  dist = mkdtempSync(join(tmpdir(), "bfm-ui-dist-"));
   mkdirSync(join(dist, "assets"));
   writeFileSync(join(dist, "index.html"), "<!doctype html><title>memory</title>");
   writeFileSync(join(dist, "assets", "app-abc.js"), "console.log(1)");
-  writeFileSync(join(tmpdir(), "memory-ui-secret.txt"), "secret");
+  writeFileSync(join(tmpdir(), "bfm-ui-secret.txt"), "secret");
 
   upstream = createServer((req, res) => {
     let body = "";
@@ -58,7 +58,7 @@ afterAll(async () => {
   await close(ui);
   await close(upstream);
   rmSync(dist, { recursive: true, force: true });
-  rmSync(join(tmpdir(), "memory-ui-secret.txt"), { force: true });
+  rmSync(join(tmpdir(), "bfm-ui-secret.txt"), { force: true });
 });
 
 describe("the read-only forwarder", () => {
@@ -162,9 +162,9 @@ describe("the static dashboard", () => {
 
   test("never serves files outside the build", async () => {
     for (const path of [
-      "/../memory-ui-secret.txt",
-      "/%2e%2e/memory-ui-secret.txt",
-      "/assets/..%2f..%2fmemory-ui-secret.txt",
+      "/../bfm-ui-secret.txt",
+      "/%2e%2e/bfm-ui-secret.txt",
+      "/assets/..%2f..%2fbfm-ui-secret.txt",
     ]) {
       const res = await fetch(`${uiUrl}${path}`);
 

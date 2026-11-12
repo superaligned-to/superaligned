@@ -12,7 +12,7 @@ const STEPS: usize = 120;
 #[tokio::test]
 async fn sqlite_keeps_its_graph_rows_in_step_with_the_records() {
     for seed in SEEDS {
-        let dir = temp_dir("memory-stored-graph-sqlite-");
+        let dir = temp_dir("bfm-stored-graph-sqlite-");
         let store = open_sqlite(&dir.path().join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
         run(&store.storage(), seed, STEPS).await;
     }

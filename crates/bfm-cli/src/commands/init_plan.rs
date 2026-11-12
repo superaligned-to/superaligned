@@ -394,7 +394,7 @@ mod tests {
 
     fn answers() -> InitAnswers {
         InitAnswers {
-            data_dir: "~/.memory/data".to_owned(),
+            data_dir: "~/.bfm/data".to_owned(),
             storage: StorageChoice::Embedded,
             llm_provider: "openai".to_owned(),
             llm_base_url: Some("https://api.openai.com/v1".to_owned()),
