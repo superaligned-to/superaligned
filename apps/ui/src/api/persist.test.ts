@@ -23,6 +23,8 @@ describe("query cache persistence", () => {
 
     await a.prefetchQuery({ queryKey: ["overview", "ns"], queryFn: () => ({ n: 1 }) });
     await a.prefetchQuery({ queryKey: ["memories", "ns"], queryFn: () => ({ n: 2 }) });
+    await a.prefetchQuery({ queryKey: ["health-ok"], queryFn: () => ({ ok: true }) });
+    await a.prefetchQuery({ queryKey: ["health"], queryFn: () => ({ ok: true }) });
     await new Promise((r) => setTimeout(r, 1_100));
     stop();
 
@@ -31,16 +33,18 @@ describe("query cache persistence", () => {
     expect(restoreCache(b, s)).toBe(true);
     expect(b.getQueryData(["overview", "ns"])).toEqual({ n: 1 });
     expect(b.getQueryData(["memories", "ns"])).toBeUndefined();
+    expect(b.getQueryData(["health-ok"])).toBeUndefined();
+    expect(b.getQueryData(["health"])).toBeUndefined();
   });
 
   it("ignores a snapshot older than a day and a corrupt one", () => {
     const s = store();
 
-    s.setItem("memory-ui-cache-v1", JSON.stringify({ at: 0, state: { queries: [], mutations: [] } }));
+    s.setItem("memory-ui-cache-v2", JSON.stringify({ at: 0, state: { queries: [], mutations: [] } }));
 
     expect(restoreCache(new QueryClient(), s, 25 * 3_600_000)).toBe(false);
 
-    s.setItem("memory-ui-cache-v1", "{");
+    s.setItem("memory-ui-cache-v2", "{");
 
     expect(restoreCache(new QueryClient(), s)).toBe(false);
   });

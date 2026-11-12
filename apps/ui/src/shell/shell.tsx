@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import type { ReactElement, ReactNode } from "react";
 import { useState } from "react";
+import { bestEffort } from "../api/best-effort.ts";
 import { useRequest } from "../api/context.tsx";
 import { Select } from "../controls/select.tsx";
 import { Icon, type IconName, Logo } from "../design/icons.tsx";
@@ -24,21 +25,11 @@ const SECTIONS: readonly {
 
 const COLLAPSE_KEY = "memory-ui-sidebar";
 
-const readCollapsed = (): boolean => {
-  try {
-    return localStorage.getItem(COLLAPSE_KEY) === "collapsed";
-  } catch {
-    return false;
-  }
-};
+const readCollapsed = (): boolean =>
+  bestEffort("read the sidebar state", () => localStorage.getItem(COLLAPSE_KEY) === "collapsed", false);
 
-const saveCollapsed = (v: boolean): void => {
-  try {
-    localStorage.setItem(COLLAPSE_KEY, v ? "collapsed" : "open");
-  } catch {
-    return;
-  }
-};
+const saveCollapsed = (v: boolean): void =>
+  bestEffort("save the sidebar state", () => localStorage.setItem(COLLAPSE_KEY, v ? "collapsed" : "open"), undefined);
 
 function NamespacePicker(): ReactElement | null {
   const names = useNamespaces();

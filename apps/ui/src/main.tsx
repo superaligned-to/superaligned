@@ -3,6 +3,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { Component, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { bestEffort } from "./api/best-effort.ts";
 import { persistCache, restoreCache } from "./api/persist.ts";
 import { applyTheme, resolveTheme } from "./design/theme.ts";
 import { createAppRouter } from "./router.ts";
@@ -22,12 +23,14 @@ bindDesktop(window, document.documentElement);
 document.documentElement.dataset.boot = "";
 setTimeout(() => delete document.documentElement.dataset.boot, 900);
 
-try {
-  restoreCache(queryClient, localStorage);
-  persistCache(queryClient, localStorage);
-} catch {
-  queryClient.clear();
-}
+bestEffort(
+  "restore and persist the query cache",
+  () => {
+    restoreCache(queryClient, localStorage);
+    persistCache(queryClient, localStorage);
+  },
+  undefined,
+);
 
 const router = createAppRouter();
 

@@ -99,8 +99,10 @@
   white-space: nowrap;
 }
 
-.rows__link:hover .rows__text {
-  color: var(--ui-fg);
+@media (hover: hover) and (pointer: fine) {
+  .rows__link:hover .rows__text {
+    color: var(--ui-fg);
+  }
 }
 
 .rows--compact > li {
@@ -125,6 +127,18 @@
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.disclosure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-width: 0;
+}
+
+.disclosure summary {
+  color: var(--ui-fg-3);
+  cursor: pointer;
 }
 
 .facts__row {
@@ -156,9 +170,11 @@
   text-decoration: none;
 }
 
-.chip:hover {
-  border-color: var(--ui-accent);
-  color: var(--ui-accent-fg);
+@media (hover: hover) and (pointer: fine) {
+  .chip:hover {
+    border-color: var(--ui-accent);
+    color: var(--ui-accent-fg);
+  }
 }
 
 .page--split {
@@ -195,8 +211,10 @@
   text-align: left;
 }
 
-.memory-row:hover {
-  background: var(--ui-pane);
+@media (hover: hover) and (pointer: fine) {
+  .memory-row:hover {
+    background: var(--ui-pane);
+  }
 }
 
 .memory-row--active {
@@ -285,8 +303,10 @@
   white-space: nowrap;
 }
 
-.recall__row:hover .recall__prompt {
-  color: var(--ui-fg);
+@media (hover: hover) and (pointer: fine) {
+  .recall__row:hover .recall__prompt {
+    color: var(--ui-fg);
+  }
 }
 
 .recall__meta {
@@ -547,8 +567,10 @@
   font-size: var(--ui-fs-sm);
 }
 
-.cmd:hover {
-  border-color: var(--ui-accent);
+@media (hover: hover) and (pointer: fine) {
+  .cmd:hover {
+    border-color: var(--ui-accent);
+  }
 }
 
 .cmd span {
