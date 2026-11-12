@@ -1,0 +1,12 @@
+{
+  "files": { "includes": ["**", "!dist", "!node_modules", "!contracts/openapi.json"] },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
+  "javascript": { "formatter": { "quoteStyle": "single", "semicolons": "asNeeded" } },
+  "linter": {
+    "rules": {
+      "preset": "recommended",
+      "suspicious": { "noExplicitAny": "error", "noEmptyBlockStatements": "error" },
+      "style": { "noNonNullAssertion": "error", "useBlockStatements": "error" }
+    }
+  }
+}
