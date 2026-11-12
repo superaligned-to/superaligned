@@ -3,9 +3,9 @@
   "info": {
     "title": "BFM HTTP API",
     "version": "0.1.0",
-    "description": "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. Pick a namespace with ?namespace=; without it the default namespace applies. A bearer token is sent only when the server requires one: the local server on loopback needs none. Routes marked x-edition: ee are served by the enterprise edition and answer 404 not_available_on_edition here.",
+    "description": "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. Pick a namespace with ?namespace=; without it the default namespace applies, and a namespace that is not in the server config answers 404 not_found. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none. Routes marked x-edition: ee are served by the enterprise edition and answer 404 not_available_on_edition here.",
     "license": {
-      "name": "Apache-2.0"
+      "name": "MIT"
     }
   },
   "servers": [
@@ -289,7 +289,7 @@
           "memories"
         ],
         "summary": "List, search or fetch several memories",
-        "description": "Three views share this route. With ids (comma separated, up to 50) it returns those memories and lists the missing ones. With q it returns a ranked search page. Otherwise it lists memories newest first. Cursors from search expire after 10 minutes.",
+        "description": "Three views share this route. With ids (comma separated, up to 50) it returns those memories and lists the missing ones. With q it returns a ranked search page. Otherwise it lists memories newest first. Cursors from search expire after 10 minutes. When the server has an embedding provider configured but not ready (no key, or the embedding width is not yet known), the search view answers 503 unavailable with the reason in the message; set embedding_driver to none for lexical search only.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Namespace"
@@ -427,6 +427,12 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         },
         "x-coverage": "full"
@@ -437,6 +443,7 @@
           "memories"
         ],
         "summary": "Store one memory directly, bypassing extraction",
+        "description": "Writing the same content again answers 200 with the id of the memory that already holds it and duplicate true. Send idempotencyKey to make a retry of a changed request safe as well. The body needs Content-Type: application/json.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Namespace"
@@ -476,6 +483,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "413": {
             "$ref": "#/components/responses/TooLarge"
@@ -720,7 +730,7 @@
           "memories"
         ],
         "summary": "Mark one memory forgotten",
-        "description": "Reversible only by an operator. Like every mutation it needs a JSON Content-Type header.",
+        "description": "Reversible only by an operator. The request has no body, so no Content-Type header is needed.",
         "parameters": [
           {
             "name": "id",
@@ -2294,7 +2304,7 @@
     },
     "responses": {
       "InvalidRequest": {
-        "description": "The request is malformed, or a value is out of range. Code invalid_request or cursor_invalid.",
+        "description": "The request is malformed, a value is out of range, or a body was sent without Content-Type: application/json. Code invalid_request or cursor_invalid.",
         "content": {
           "application/json": {
             "schema": {
@@ -2324,7 +2334,7 @@
         }
       },
       "NotFound": {
-        "description": "No such record, or the route is not served by this edition. Code not_found or not_available_on_edition.",
+        "description": "No such record or namespace, or the route is not served by this edition. Code not_found or not_available_on_edition.",
         "content": {
           "application/json": {
             "schema": {
@@ -2372,7 +2382,7 @@
         }
       },
       "Unavailable": {
-        "description": "A dependency is not ready. Code unavailable.",
+        "description": "A dependency is not ready, such as the embedding provider. Code unavailable.",
         "content": {
           "application/json": {
             "schema": {
