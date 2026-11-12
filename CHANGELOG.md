@@ -237,7 +237,7 @@ The OSS repository is currently private.
   (`health` is gone). REST routes are unchanged.
 - The Hermes provider (`apps/hermes`) and `memory install hermes`, with its
   doctor checks, CI workflow and Python test step.
-- Tiers, to be reimplemented in memory-ee: the local gate no longer refuses the
+- Tiers: the local gate no longer refuses the
   `scope`, `owner`, `forceOwner` and `tier` request fields or the
   `x-memory-scope` header, and the MCP tools no longer special-case `private`.
   Stored settings that still hold `privateTiers` or an agent override `scope`
@@ -498,8 +498,7 @@ The OSS repository is currently private.
   `memory janitor`, `memory maintain`, `POST /v1/maintain`, `/v1/janitor/*`,
   `POST /v1/restore`, the `system_maintain` MCP tool, the `maintain`
   capability, the recall response's `janitor` notice, the overview and
-  settings janitor fields and the dashboard's janitor views. Its replacement
-  is designed in END-2338. Configs and settings files that still carry
+  settings janitor fields and the dashboard's janitor views. Configs and settings files that still carry
   `retentionArchiveDays`, `retentionProtectedCategories`,
   `maintenanceProposalOnly`, `janitorSchedule`, `janitorMode` or
   `janitorBudget` load and drop them. Opening a PostgreSQL store drops the
@@ -535,7 +534,6 @@ The OSS repository is currently private.
 
 - 2026-11-05: Removed learned workflows, including mining, dedicated tool-trace
   collection, version management, adherence tracking, recall injection, and their
-  UI, CLI, HTTP and MCP surfaces. The deferred idea is tracked in Endurance
-  END-1362. MCP now advertises 21 tools instead of 26; the 18 legacy aliases are
+  UI, CLI, HTTP and MCP surfaces. MCP now advertises 21 tools instead of 26; the 18 legacy aliases are
   unchanged. Ordinary memory capture, recall and procedure-category memories
   remain.
