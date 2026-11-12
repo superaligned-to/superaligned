@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn extensionless_paths_fall_back_to_the_index_and_assets_do_not() {
-        let dir = std::env::temp_dir().join(format!("memory-desktop-ui-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bfm-desktop-ui-{}", std::process::id()));
 
         std::fs::create_dir_all(dir.join("assets")).unwrap_or_default();
         std::fs::write(dir.join("index.html"), "<html></html>").unwrap_or_default();

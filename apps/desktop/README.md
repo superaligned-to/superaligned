@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile
 pnpm dlx @tauri-apps/cli@2 build --debug --bundles app
 ```
 
-Run it from `apps/desktop`. `beforeBuildCommand` builds `apps/ui` and the desktop pages (`pnpm run build:desktop-ui`). The `.app` lands in `src-tauri/target/<profile>/bundle/macos/memory.app`.
+Run it from `apps/desktop`. `beforeBuildCommand` builds `apps/ui` and the desktop pages (`pnpm run build:desktop-ui`). The `.app` lands in `src-tauri/target/<profile>/bundle/macos/BFM.app`.
 
 `pnpm check:desktop` runs fmt, clippy and the unit tests. It is not part of `check:all`.
 
@@ -54,7 +54,7 @@ A hidden window checks `navigator.gpu` and reports an adapter to the shell. Dash
 
 ## Test hooks
 
-- `memory-desktop --selftest [prompt]` prints the status and a recall as JSON and exits 0 or 1, without opening a window.
+- `bfm-desktop --selftest [prompt]` prints the status and a recall as JSON and exits 0 or 1, without opening a window.
 - `BFM_DESKTOP_DUMP=<path>` writes the window, status, shortcut and WebGPU state as JSON once the GPU check reports.
 - `BFM_DESKTOP_CONFIG=<path>` reads the config from that file.
 

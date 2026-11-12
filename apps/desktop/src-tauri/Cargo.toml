@@ -1,10 +1,10 @@
 [package]
-name = "memory-desktop"
+name = "bfm-desktop"
 version = "0.1.0"
 edition = "2024"
 publish = false
 license = "MIT"
-description = "Desktop client for memory: tray, quick recall and the dashboard."
+description = "Desktop client for BFM: tray, quick recall and the dashboard."
 
 [workspace]
 

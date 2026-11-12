@@ -30,9 +30,9 @@ const DOCS_URL: &str = "https://github.com/superaligned-to/bfm";
 const GPU_SCRIPT: &str = r#"(() => {
   if (!location.protocol.startsWith("http")) return;
   const check = () => {
-    if ("gpu" in navigator || document.getElementById("memory-desktop-gpu")) return;
+    if ("gpu" in navigator || document.getElementById("bfm-desktop-gpu")) return;
     const bar = document.createElement("div");
-    bar.id = "memory-desktop-gpu";
+    bar.id = "bfm-desktop-gpu";
     bar.setAttribute("role", "status");
     bar.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;z-index:2147483647;padding:10px 14px;border-radius:10px;font:13px system-ui;background:#2a1c1c;color:#ffd9d9;border:1px solid #6b3a3a;display:flex;gap:12px;align-items:center;justify-content:space-between";
     const text = document.createElement("span");
@@ -161,7 +161,7 @@ fn build_menu(app: &AppHandle, s: &Status, shortcut: &str) -> tauri::Result<Menu
 
 fn update_tray(app: &AppHandle, s: &Status) {
     let shared = app.state::<Shared>();
-    let Some(tray) = app.tray_by_id("memory") else {
+    let Some(tray) = app.tray_by_id("bfm") else {
         return;
     };
 
@@ -632,7 +632,7 @@ pub fn run() {
             }
 
             let menu = build_menu(&handle, &Status::down("starting"), &shortcut)?;
-            let mut tray = TrayIconBuilder::with_id("memory")
+            let mut tray = TrayIconBuilder::with_id("bfm")
                 .tooltip("BFM")
                 .menu(&menu)
                 .on_menu_event(|app, event| on_menu(app, event.id().as_ref()));

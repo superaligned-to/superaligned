@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_is_the_defaults() {
-        let path = std::env::temp_dir().join("memory-desktop-no-such-config.toml");
+        let path = std::env::temp_dir().join("bfm-desktop-no-such-config.toml");
 
         assert_eq!(load(&path).ok(), Some(Config::default()));
     }
