@@ -2,13 +2,13 @@
 
 Clients for the BFM HTTP API. Each one is an independent project with its own toolchain, lockfile, gate and version. None of them is published yet.
 
-| SDK        | Directory         | Package               | Gate                                |
-| ---------- | ----------------- | --------------------- | ----------------------------------- |
+| SDK        | Directory         | Package                | Gate                                |
+| ---------- | ----------------- | ---------------------- | ----------------------------------- |
 | TypeScript | `sdks/typescript` | `@superaligned-to/bfm` | `pnpm run check`                    |
-| Rust       | `sdks/rust`       | crate `bfm`           | `scripts/check`                     |
-| Python     | `sdks/python`     | `bfm`                 | `scripts/check` (`--live` for live) |
+| Rust       | `sdks/rust`       | crate `bfm`            | `scripts/check`                     |
+| Python     | `sdks/python`     | `bfm`                  | `scripts/check` (`--live` for live) |
 
-Run a gate from the SDK's own directory. Each SDK's README has a recall example.
+Run a gate from the SDK's own directory. Side-by-side examples are in [docs/sdks.md](../docs/sdks.md); each SDK's README has the full guide.
 
 ## Layout and why
 
