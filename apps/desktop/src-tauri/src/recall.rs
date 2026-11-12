@@ -120,7 +120,7 @@ pub fn run(
     let text = res.body_mut().read_to_string().map_err(|e| e.to_string())?;
 
     if code != 200 {
-        return Err(format!("memory answered {code}: {text}"));
+        return Err(format!("BFM answered {code}: {text}"));
     }
 
     let answer: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;

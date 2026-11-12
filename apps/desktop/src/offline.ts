@@ -10,8 +10,8 @@ const settings = need("settings", HTMLAnchorElement);
 
 const titles = {
   healthy: "Opening the dashboard",
-  degraded: "memory is running with problems",
-  down: "memory is not running",
+  degraded: "BFM is running with problems",
+  down: "BFM is not running",
 };
 
 const show = (status: Status) => {
@@ -31,7 +31,7 @@ const refresh = async () => {
 
 start.addEventListener("click", async () => {
   start.disabled = true;
-  note.textContent = "Starting memory...";
+  note.textContent = "Starting BFM...";
 
   try {
     await invoke<string>("start_daemon");

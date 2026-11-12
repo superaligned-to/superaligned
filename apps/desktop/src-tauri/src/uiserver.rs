@@ -204,7 +204,7 @@ fn forward(mut req: Request, agent: &ureq::Agent, api: &str, path_and_query: &st
             let _ = req.respond(json_error(
                 502,
                 "unavailable",
-                &format!("memory is unreachable: {e}"),
+                &format!("BFM is unreachable: {e}"),
             ));
         }
     }

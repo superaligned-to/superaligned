@@ -93,7 +93,7 @@ pub fn fetch_json(agent: &ureq::Agent, url: &str) -> Result<Value, String> {
 pub fn fetch(agent: &ureq::Agent, api: &str) -> Status {
     classify(fetch_json(agent, &format!("{api}/v1/health")).map_err(|e| {
         if e.contains("Connection refused") || e.contains("connect") {
-            format!("memory is not running at {api}")
+            format!("BFM is not running at {api}")
         } else {
             e
         }
@@ -134,9 +134,7 @@ mod tests {
 
     #[test]
     fn a_transport_failure_is_down_with_its_reason() {
-        let s = classify(Err(
-            "memory is not running at http://127.0.0.1:8787".to_owned()
-        ));
+        let s = classify(Err("BFM is not running at http://127.0.0.1:8787".to_owned()));
 
         assert_eq!(s.state, State::Down);
         assert!(s.detail.contains("not running"));

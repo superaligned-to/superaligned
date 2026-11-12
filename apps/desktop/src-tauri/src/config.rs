@@ -16,7 +16,7 @@ dashboard = \"\"\n\
 # Optional namespace for quick recall. Empty uses the daemon default.\n\
 namespace = \"\"\n\
 \n\
-# Start the memory daemon on launch when it is not running.\n\
+# Start the BFM daemon on launch when it is not running.\n\
 start_daemon = false\n\
 \n\
 # Global shortcut for quick recall.\n\

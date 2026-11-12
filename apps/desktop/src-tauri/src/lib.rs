@@ -124,9 +124,9 @@ fn tray_icon(state: Health) -> Option<Image<'static>> {
 
 fn status_label(s: &Status) -> String {
     match s.state {
-        Health::Healthy => "memory is running".to_owned(),
-        Health::Degraded => format!("memory: {}", s.detail),
-        Health::Down => "memory is not running".to_owned(),
+        Health::Healthy => "BFM is running".to_owned(),
+        Health::Degraded => format!("BFM: {}", s.detail),
+        Health::Down => "BFM is not running".to_owned(),
     }
 }
 
@@ -141,14 +141,14 @@ fn build_menu(app: &AppHandle, s: &Status, shortcut: &str) -> tauri::Result<Menu
         None::<&str>,
     )?;
     let start_text = if s.state == Health::Down {
-        "Start memory"
+        "Start BFM"
     } else {
-        "Restart memory"
+        "Restart BFM"
     };
     let start = MenuItem::with_id(app, "start", start_text, true, None::<&str>)?;
     let probe = MenuItem::with_id(app, "probe", "Hook probe", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit memory", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit BFM", true, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
 
     Menu::with_items(
@@ -342,7 +342,7 @@ fn start_in_background(app: &AppHandle) {
         refresh(&app);
 
         if let Err(e) = res {
-            show_log(&app, format!("could not start memory\n\n{e}"));
+            show_log(&app, format!("could not start BFM\n\n{e}"));
         }
     });
 }
@@ -501,7 +501,7 @@ fn dashboard_dir(app: &AppHandle) -> Option<PathBuf> {
 
 fn build_windows(app: &AppHandle) -> tauri::Result<()> {
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("offline.html".into()))
-        .title("memory")
+        .title("BFM")
         .inner_size(1280.0, 860.0)
         .min_inner_size(720.0, 520.0)
         .initialization_script(GPU_SCRIPT)
@@ -528,7 +528,7 @@ fn build_windows(app: &AppHandle) -> tauri::Result<()> {
     hide_on_close(main);
 
     let recall = WebviewWindowBuilder::new(app, "recall", WebviewUrl::App("recall.html".into()))
-        .title("memory recall")
+        .title("BFM recall")
         .inner_size(620.0, 460.0)
         .decorations(false)
         .resizable(false)
@@ -547,7 +547,7 @@ fn build_windows(app: &AppHandle) -> tauri::Result<()> {
     });
 
     let log = WebviewWindowBuilder::new(app, "log", WebviewUrl::App("log.html".into()))
-        .title("memory hook probe")
+        .title("BFM hook probe")
         .inner_size(760.0, 520.0)
         .visible(false)
         .center()
@@ -556,7 +556,7 @@ fn build_windows(app: &AppHandle) -> tauri::Result<()> {
     hide_on_close(log);
 
     WebviewWindowBuilder::new(app, "gpu", WebviewUrl::App("gpu.html".into()))
-        .title("memory webgpu check")
+        .title("BFM webgpu check")
         .inner_size(1.0, 1.0)
         .skip_taskbar(true)
         .visible(false)
@@ -625,7 +625,7 @@ pub fn run() {
 
             let menu = build_menu(&handle, &Status::down("starting"), &shortcut)?;
             let mut tray = TrayIconBuilder::with_id("memory")
-                .tooltip("memory")
+                .tooltip("BFM")
                 .menu(&menu)
                 .on_menu_event(|app, event| on_menu(app, event.id().as_ref()));
 
@@ -677,7 +677,7 @@ pub fn run() {
             open_docs
         ])
         .build(tauri::generate_context!())
-        .expect("error while building the memory desktop app");
+        .expect("error while building the BFM desktop app");
 
     app.run(|_app, event| {
         if let RunEvent::ExitRequested { api, code, .. } = event
