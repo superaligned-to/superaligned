@@ -37,7 +37,7 @@ to match a regression.
 ## The wire fixture format
 
 One JSON document per scenario (`fixtures/wire/<scenario>.json`), read by
-the `memory-bench` replay runner in `superaligned-to/membench` and written by the recorder:
+the `memory-bench` replay runner in `superaligned-to/bfm-bench` and written by the recorder:
 
 ```jsonc
 {
@@ -87,7 +87,7 @@ them; a rule that is not on this list is not normalization, it is a bug.
   names, trimmed values, a missing or changed header fails. Headers the
   golden does not record are not asserted (framework noise: `date`,
   `connection`, `keep-alive`). The A/B flow (no golden) uses the named set in
-  `NAMED_HEADERS` in the `memory-bench` replay runner (`superaligned-to/membench`).
+  `NAMED_HEADERS` in the `memory-bench` replay runner (`superaligned-to/bfm-bench`).
 - **Body kind**: `json` / `text` / `empty` must agree.
 - **JSON objects**: compared by key. Key order is never asserted; a missing or
   an added key is a diff.
@@ -122,7 +122,7 @@ named reason, the golden value and the actual value
 
 ## Using the runner
 
-The runner (`replay`, `diff`, `workload`, `report`) lives in `superaligned-to/membench`, crate `memory-bench`; see its README.
+The runner (`replay`, `diff`, `workload`, `report`) lives in `superaligned-to/bfm-bench`, crate `memory-bench`; see its README.
 
 Exit codes: `0` matched, `1` divergences or failures, `2` usage or I/O error.
 A corpus that writes mutates the target's store, so replay it against a fresh

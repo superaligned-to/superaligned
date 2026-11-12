@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_URL="https://github.com/superaligned-to/memory"
+REPO_URL="https://github.com/superaligned-to/bfm"
 VERSION="${BFM_VERSION:-${MEMORY_VERSION:-latest}}"
 INSTALL_DIR="${BFM_INSTALL_DIR:-${MEMORY_INSTALL_DIR:-${HOME}/.local/bin}}"
 RELEASE_BASE_URL="${BFM_RELEASE_BASE_URL:-${MEMORY_RELEASE_BASE_URL:-}}"
