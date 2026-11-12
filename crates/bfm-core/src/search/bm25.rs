@@ -174,6 +174,7 @@ impl Bm25Index {
         }
         let n = self.alive as f64;
         let mut scores: Vec<f64> = vec![0.0; self.docs.len()];
+        let mut touched: Vec<usize> = Vec::new();
         for term in &terms {
             let Some(list) = self.postings.get(term) else {
                 continue;
@@ -188,24 +189,35 @@ impl Bm25Index {
                 };
                 // The expression order matches the Node line so the f64
                 // rounding matches too.
+                if scores[i] == 0.0 {
+                    touched.push(i);
+                }
                 scores[i] +=
                     idf * ((tf as f64 * (K1 + 1.0)) / (tf as f64 + K1 * (1.0 - B + B * norm)));
             }
         }
-        let mut scored: Vec<(String, f64)> = scores
+        touched.sort_unstable();
+        touched.dedup();
+        let mut scored: Vec<(usize, f64)> = touched
             .into_iter()
-            .enumerate()
+            .map(|i| (i, scores[i]))
             .filter(|(_, score)| *score > 0.0)
-            .map(|(i, score)| (self.docs[i].id.clone(), score))
             .collect();
-        scored.sort_by(|(a_id, a_score), (b_id, b_score)| {
-            b_score
-                .partial_cmp(a_score)
+        let by_rank = |a: &(usize, f64), b: &(usize, f64)| {
+            b.1.partial_cmp(&a.1)
                 .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a_id.cmp(b_id))
-        });
-        scored.truncate(limit as usize);
+                .then_with(|| self.docs[a.0].id.cmp(&self.docs[b.0].id))
+        };
+        let keep = limit as usize;
+        if scored.len() > keep {
+            scored.select_nth_unstable_by(keep - 1, by_rank);
+            scored.truncate(keep);
+        }
+        scored.sort_by(by_rank);
         scored
+            .into_iter()
+            .map(|(i, score)| (self.docs[i].id.clone(), score))
+            .collect()
     }
 }
 
