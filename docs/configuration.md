@@ -1,0 +1,49 @@
+# Configuration
+
+Every config file of a local install is TOML: `bfm.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI, API or dashboard), `~/.bfm/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.bfm/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.
+
+`bfm doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to BFM. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest log, which the idle flush sends to extraction.
+
+## Storage
+
+| `storage_driver`              | Data location                                                                                |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `postgres-embedded` (default) | Managed PostgreSQL cluster under `<data_dir>/postgres`; binaries shared in `~/.bfm/postgres` |
+| `postgres`                    | The database named by `database_url`                                                         |
+| `sqlite`                      | `<data_dir>/memory.sqlite3`                                                                  |
+
+`bfm migrate-store --to <driver>` copies and verifies the store before switching. The filesystem store of earlier builds was removed: set `storage_driver` to a driver above, then run `bfm migrate-store --from-tree <data_dir>` to copy its memories and state in. Inference and embedding calls go to the providers you configure; embeddings are optional.
+
+## Ingest queue
+
+Turns from harness hooks and the ACLP endpoint are queued in the store before extraction. Each turn becomes an item in the `ingest_queue` table. An item is claimed under a lease, extracted with its session's other turns, and marked done. A crash returns it to the queue when the lease expires, and a failing batch waits out a growing delay before it is tried again. After `ingest_queue_max_attempts` attempts the item stays failed until you retry it. The ingest log records what became of each observation; the queue holds the work that has not finished yet.
+
+| Key                                | Default   | Meaning                                                          |
+| ---------------------------------- | --------- | ---------------------------------------------------------------- |
+| `ingest_queue_max_depth`           | `10000`   | Items waiting or claimed before a new turn is refused with a 429 |
+| `ingest_queue_workers`             | `4`       | Extraction batches that run at once                              |
+| `ingest_queue_max_attempts`        | `8`       | Attempts before an item is parked as failed                      |
+| `ingest_queue_lease_secs`          | `300`     | Seconds a claim lasts before another worker may take the item    |
+| `ingest_queue_done_retention_days` | `7`       | Days finished items are kept                                     |
+| `ingest_max_batch`                 | `500`     | Items in one `POST /v1/ingest` batch                             |
+| `ingest_max_body_bytes`            | `8388608` | Bytes in the body of `POST /v1/ingest`                           |
+| `ingest_stream_idle_secs`          | `60`      | Seconds without data before `/v1/ingest/stream` closes           |
+| `ingest_stream_max_items`          | `1000000` | Items one stream may carry                                       |
+
+`bfm ingest-queue stats` shows the depth, `bfm ingest-queue --status failed` lists parked items, and `bfm ingest-queue retry` puts them back.
+
+## Backups
+
+Backups are off until `backup_driver` is set.
+
+| Key                              | Default                     | Meaning                                                                       |
+| -------------------------------- | --------------------------- | ----------------------------------------------------------------------------- |
+| `backup_driver`                  | `none`                      | `none`, `filesystem`, or `s3` (EE builds only)                                |
+| `backup_dir`                     | `backups` beside `data_dir` | Filesystem sink root; must be outside `data_dir`; required in a container     |
+| `backup_time_of_day`             | `03:30`                     | Local time of the daily snapshot taken by `bfm serve`                         |
+| `backup_keep_daily`              | `7`                         | Newest snapshot per local day kept, for this many days                        |
+| `backup_keep_weekly`             | `4`                         | Newest snapshot per ISO week kept, older than the daily ones                  |
+| `backup_pg_dump`                 | `false`                     | Also store a `pg_dump`; it holds secrets in plain text                        |
+| `backup_ingest_log_archive_days` | `365`                       | Days the archived ingest log text, saved before each retention sweep, is kept |
+
+A snapshot holds the store's namespaces, state and non-secret settings, never credentials, harness homes, logs or audit trails. `bfm backup now`, `list`, `verify <id>` and `restore <id> [--into <config>]` work on any driver; a restore keeps the target's endpoints and secrets unless `--keep-endpoints` is passed. A container runs no scheduler, so run `bfm backup now` from your own.
