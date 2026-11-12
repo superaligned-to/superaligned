@@ -1,4 +1,4 @@
-//! Rust client for the BFM HTTP API.
+#![doc = include_str!("../README.md")]
 
 mod client;
 #[cfg(test)]
