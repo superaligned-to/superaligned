@@ -6,11 +6,7 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("--selftest") {
         let prompt = args.get(2).map_or("memory", String::as_str);
 
-        std::process::exit(if bfm_desktop::selftest(prompt) {
-            0
-        } else {
-            1
-        });
+        std::process::exit(if bfm_desktop::selftest(prompt) { 0 } else { 1 });
     }
 
     bfm_desktop::run();
