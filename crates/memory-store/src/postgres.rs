@@ -37,6 +37,7 @@ mod memory_stats;
 mod queue;
 #[cfg(test)]
 mod queue_tests;
+pub mod rename;
 mod state;
 pub use encoding::{decode_uri_component, encode_uri_component};
 pub use state::PostgresStateStore;
@@ -1207,13 +1208,25 @@ impl PostgresStore {
     }
 }
 
+async fn default_schema(url: &str) -> Result<String, StoreError> {
+    let pool = Arc::new(Pool::new(url.to_owned(), "public".to_owned()));
+    let conn = pool.acquire().await?;
+    let found = schema::resolve_default(conn.client()).await;
+    drop(conn);
+    pool.close().await;
+    found
+}
+
 /// Opens (or migrates) an installation. Mirrors `openPostgresStorage`: the
 /// schema name is validated first, the ladder runs in one transaction under
 /// the migration advisory lock, and a newer stored version refuses startup
 /// with the same message shape.
 pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
     let PostgresOptions { url, schema, cache } = options;
-    let schema = schema.unwrap_or_else(|| schema::DEFAULT_SCHEMA.to_owned());
+    let schema = match schema {
+        Some(schema) => schema,
+        None => default_schema(&url).await?,
+    };
     schema::validate_schema_name(&schema)?;
     let pool = Arc::new(Pool::new(url, schema.clone()));
     // The migration runs on the first pooled connection inside its own

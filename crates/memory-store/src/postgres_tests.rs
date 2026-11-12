@@ -412,3 +412,52 @@ async fn seek_and_tail_reads_match_a_full_scan() {
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
     crate::tests_support::drop_schema(&url, &schema).await;
 }
+
+fn url_in(base: &str, db: &str) -> String {
+    let (head, _) = base.rsplit_once('/').unwrap_or((base, ""));
+    format!("{head}/{db}")
+}
+
+#[tokio::test]
+async fn the_default_schema_is_bfm_unless_only_an_old_store_exists() {
+    let Some(base) = memory_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("default schema test skipped: BFM_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let db = format!("bfm_default_{}", uuid::Uuid::new_v4().simple());
+    rename::execute(&base, &format!("create database {db}"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let url = url_in(&base, &db);
+    let open = |schema: Option<&str>| {
+        open_postgres_storage(PostgresOptions {
+            url: url.clone(),
+            schema: schema.map(str::to_owned),
+            cache: None,
+        })
+    };
+    let fresh = open(None).await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fresh.backend().schema(), "bfm");
+    fresh.close().await.unwrap_or_else(|e| panic!("{e}"));
+    rename::execute(&url, "alter schema bfm rename to memory")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let old = open(None).await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(old.backend().schema(), "memory");
+    old.close().await.unwrap_or_else(|e| panic!("{e}"));
+    let found = rename::inspect(&url)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(found.old_store && !found.new_exists);
+    rename::execute(&url, "create schema bfm")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let both = open(None).await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(both.backend().schema(), "bfm");
+    both.close().await.unwrap_or_else(|e| panic!("{e}"));
+    let refused = rename::rename_schema(&url).await;
+    assert!(refused.is_err());
+    rename::execute(&base, &format!("drop database {db} with (force)"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+}
