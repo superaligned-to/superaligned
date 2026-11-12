@@ -525,7 +525,7 @@ pub(crate) const FIELDS: [Field; 74] = [
         key: "recall_prompt_min_similarity",
         mutability: Mutability::Mutable { settings: 26 },
         scope: Scope::Config,
-        default: Default::Ratio(0.6),
+        default: Default::Ratio(0.55),
         validator: Validator::Ratio,
     },
     Field {

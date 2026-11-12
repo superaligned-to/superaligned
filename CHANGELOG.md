@@ -20,6 +20,7 @@ The OSS repository is currently private.
 
 ### Changed
 
+- `recall_prompt_min_similarity` defaults to 0.55, down from 0.6. On a 30k and a 150k synthetic store of 65 realistic questions the hook surface recalled 54 to 55 of them with the closest-turn check, against 44 to 45 at 0.6, and injected 4 of 42 unrelated or near-miss prompts against 2 to 3. Floors do not transfer between embedding models.
 - Prompt-time recall (the hook and ACLP surfaces) now counts the closest source turn as well as the closest memory when it decides to abstain, so a prompt that matches a stored turn is no longer dropped. Default recall is unchanged.
 - The GitHub repositories are renamed: `superaligned-to/memory` is `superaligned-to/bfm`, `memory-website` is `bfm-website` and `membench` is `bfm-bench`. GitHub redirects the old URLs, so existing clones keep working. Point a remote at the new URL with `git remote set-url origin https://github.com/superaligned-to/bfm.git`.
 - The crates are `bfm-cli`, `bfm-core`, `bfm-server`, `bfm-service`, `bfm-store` and `bfm-tests` (Rust paths `bfm_*`), and the packages are `bfm-ui` and `@superaligned-to/bfm-openclaw`, with the root package `bfm`. The `bfm` and `memory` binaries, the MCP tool names and the REST paths do not change. Repository links point to `superaligned-to/bfm`; GitHub redirects the old `superaligned-to/memory` address once the repository is renamed. The `memory-ui` browser storage keys keep their names so existing caches and preferences survive.
