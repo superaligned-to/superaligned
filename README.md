@@ -193,6 +193,32 @@ Anything else can feed BFM through `POST /v1/ingest` (a batch) and `POST /v1/ing
 
 Reads are `GET`; ids go in the path (`/v1/memories/{id}`) and the namespace in `?namespace=`. Lists answer `{items, nextCursor, total?}` and take `?limit=&cursor=`. Errors answer `{error: {code, message}}` with a stable `code`; an enterprise-only route answers `404 not_available_on_edition`. `GET /v1/capabilities` lists the routes and MCP tools this server serves; the table is `crates/bfm-server/src/routes.rs`.
 
+## SDKs
+
+Clients for TypeScript, Rust and Python live in [`sdks/`](sdks/README.md). None is published yet; install from a checkout.
+
+```bash
+pnpm add ./sdks/typescript          # @superaligned-to/bfm
+cargo add bfm --path sdks/rust      # crate bfm
+pip install ./sdks/python           # bfm
+```
+
+Recall with each one:
+
+```ts
+const recall = yield* bfm.recalls.run({ prompt: "Which datastore do we use?" });
+```
+
+```rust
+let recall = client.recalls().run(&Recall::new("Which datastore do we use?")).await?;
+```
+
+```python
+recall = client.recalls.run(prompt="Which datastore do we use?")
+```
+
+See [sdks/typescript](sdks/typescript/README.md), [sdks/rust](sdks/rust/README.md) and [sdks/python](sdks/python/README.md) for full examples.
+
 ## Configuration
 
 Every config file of a local install is TOML: `bfm.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI, API or dashboard), `~/.bfm/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.bfm/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.

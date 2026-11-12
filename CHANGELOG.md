@@ -10,6 +10,8 @@ The OSS repository is currently private.
 
 ### Added
 
+- `sdks/typescript` (`@superaligned-to/bfm`, on Effect), `sdks/rust` (crate `bfm`) and `sdks/python` (`bfm`, sync and async), clients for the HTTP API with health, namespaces, memories, recalls, turns and ingest. Each is an independent project with its own toolchain, lockfile, gate, tag prefix (`sdk-ts-v`, `sdk-rs-v`, `sdk-py-v`) and path-filtered CI workflow with a live lane against a server built from the same tree; release workflows build and check the packages and publish nothing. `scripts/sync-sdk-contracts.mjs` copies `docs/openapi.json` into each SDK's `contracts/` and `pnpm check:guards` fails when a copy differs. None is published yet. See `sdks/README.md`.
+
 - `docs/openapi.json`, an OpenAPI 3.1 description of the HTTP API generated from the route table (`ROUTES` and `EE_ROUTES`) and written to the file by `bfm openapi --write docs/openapi.json`; `bfm openapi` prints it. Every route has its method, path, `?namespace=`, query parameters, request body, response schemas and error envelope; enterprise routes carry `x-edition: ee`. Twenty-four routes have full schemas and twenty-two are described at their top level. A test fails when the committed file differs from what the route table generates, and another runs a live server and checks each response against its schema. The SDKs vendor this file.
 
 - The `bfm` command, built from the same code as `memory`; both stay installed. `BFM_*` environment variables, `~/.bfm`, `bfm.toml` and `x-bfm-*` headers are read first, and the `MEMORY_*` variables, an existing `~/.memory`, `memory.toml` and `x-memory-*` headers keep working. Responses carry both cache headers for one release.

@@ -43,6 +43,18 @@ should run it as a separate macOS job, not in the Linux gate. The updater
 stays behind the `updater` cargo feature until a signing key and endpoint
 exist. Never commit the key: pass it through `TAURI_SIGNING_PRIVATE_KEY`.
 
+## SDKs
+
+`sdks/typescript`, `sdks/rust` and `sdks/python` are independent projects, not
+part of `check:all` or the root Cargo workspace. Run each gate from its own
+directory: `pnpm install --frozen-lockfile && pnpm run check` for TypeScript,
+`scripts/check` for Rust and for Python. Add `--live` to the Python gate, or set
+`BFM_LIVE_BIN` for the other two, to run the live lane against a server built
+with `cargo build -p bfm-cli --bin bfm`. `docs/openapi.json` is the one
+contract: after a route change run `bfm openapi --write docs/openapi.json`,
+then `node scripts/sync-sdk-contracts.mjs`. `pnpm check:guards` fails when the
+SDK copies differ. See `sdks/README.md`.
+
 ## Adding a setting
 
 `crates/bfm-service/src/config/schema.rs` owns every key. Add one `Field`
