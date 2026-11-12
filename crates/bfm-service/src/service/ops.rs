@@ -199,7 +199,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         if !report.failed.is_empty() {
             eprintln!(
-                "memory: purge could not remove every candidate namespace={namespace} failed={}",
+                "bfm: purge could not remove every candidate namespace={namespace} failed={}",
                 report.failed.len()
             );
         }

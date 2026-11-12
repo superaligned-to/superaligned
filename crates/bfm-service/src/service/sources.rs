@@ -140,17 +140,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let text = sources::clean(&turn.text, never_store)?;
         let ns = turn.namespace.clone();
         if let Err(e) = self.sources.load(&self.data_dir, &ns).await {
-            eprintln!("memory: source turns not loaded namespace={ns} reason={e}");
+            eprintln!("bfm: source turns not loaded namespace={ns} reason={e}");
             return None;
         }
         let turn = self.sources.add(SourceTurn { text, ..turn });
         if let Err(e) = sources::append(&self.data_dir, &ns, std::slice::from_ref(&turn)).await {
-            eprintln!("memory: source turn not saved namespace={ns} reason={e}");
+            eprintln!("bfm: source turn not saved namespace={ns} reason={e}");
         }
         if let Some(emb) = self.embeddings.as_deref() {
             let item = [(turn.id.clone(), turn.text.clone())];
             if let Err(e) = sources::embed(&self.data_dir, emb, &ns, &item).await {
-                eprintln!("memory: source turn not embedded namespace={ns} reason={e}");
+                eprintln!("bfm: source turn not embedded namespace={ns} reason={e}");
             }
         }
         Some(turn)
@@ -186,7 +186,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let corpus = match self.storage.read_all_memories(Some(namespace)).await {
             Ok(corpus) => corpus,
             Err(e) => {
-                eprintln!("memory: source turns not pruned namespace={namespace} reason={e}");
+                eprintln!("bfm: source turns not pruned namespace={namespace} reason={e}");
                 return;
             }
         };
@@ -208,7 +208,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         )
         .await;
         if let Err(e) = removed {
-            eprintln!("memory: source turns not removed namespace={namespace} reason={e}");
+            eprintln!("bfm: source turns not removed namespace={namespace} reason={e}");
             return;
         }
         self.sources.remove(namespace, &orphans);
@@ -217,7 +217,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub(crate) async fn turn_index(&self, set: &[String]) -> Option<Arc<TurnIndex>> {
         for ns in set {
             if let Err(e) = self.sources.load(&self.data_dir, ns).await {
-                eprintln!("memory: source turns not loaded namespace={ns} reason={e}");
+                eprintln!("bfm: source turns not loaded namespace={ns} reason={e}");
                 return None;
             }
         }

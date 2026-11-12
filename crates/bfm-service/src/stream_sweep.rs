@@ -158,7 +158,7 @@ pub async fn sweep(target: &Path, mark: &Path, plan: &Plan<'_>) -> Result<Counts
         return Ok(Counts::default());
     };
     if lo == 0 {
-        eprintln!("memory: {key} is still held whole; its retention waits for the next open");
+        eprintln!("bfm: {key} is still held whole; its retention waits for the next open");
         return Ok(Counts::default());
     }
     let mut run = Run {

@@ -486,7 +486,7 @@ async fn append_state(target: &Path, body: &str) -> Result<(), bfm_store::port::
 pub async fn append_audit(data_dir: &str, entry: &AuditEntry) {
     if let Err(error) = append_audit_strict(data_dir, entry).await {
         eprintln!(
-            "memory: audit append dropped: key={} reason={}",
+            "bfm: audit append dropped: key={} reason={}",
             entry.key,
             error.text()
         );
@@ -570,7 +570,7 @@ pub async fn sweep_audit(
         match write_state_file(&target, &body).await {
             Ok(()) => Ok(removed),
             Err(error) => {
-                eprintln!("memory: audit sweep left the file untouched: reason={error}");
+                eprintln!("bfm: audit sweep left the file untouched: reason={error}");
                 Ok(0)
             }
         }

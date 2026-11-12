@@ -285,7 +285,7 @@ pub async fn run_import(
                 }
             }
             Err(err) => eprintln!(
-                "memory: import chunk failed slug={slug} chunk={} error={err}",
+                "bfm: import chunk failed slug={slug} chunk={} error={err}",
                 chunk.index
             ),
         }
@@ -302,7 +302,7 @@ pub async fn run_import(
     }
 
     eprintln!(
-        "memory: import complete slug={slug} chunks={total} unchanged={skipped} written={} restated={} retired={}",
+        "bfm: import complete slug={slug} chunks={total} unchanged={skipped} written={} restated={} retired={}",
         written_ids.len(),
         restated_ids.len(),
         retired_ids.len()

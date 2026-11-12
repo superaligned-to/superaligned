@@ -295,7 +295,7 @@ pub async fn rename_log_keys(client: &Client, schema: &str) -> Result<(), StoreE
                 .await
                 .map_err(fail)?;
             if taken.is_some() {
-                eprintln!("memory: {}", conflict(&old, &new));
+                eprintln!("bfm: {}", conflict(&old, &new));
                 continue;
             }
             client

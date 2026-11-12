@@ -180,7 +180,7 @@ async fn relocate_vectors(
     }
     .await;
     if let Err(reason) = result {
-        eprintln!("memory: vector transfer skipped for {id}: {reason}");
+        eprintln!("bfm: vector transfer skipped for {id}: {reason}");
     }
 }
 

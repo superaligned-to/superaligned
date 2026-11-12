@@ -609,7 +609,7 @@ impl<X, E: From<StoreError>> LockFailed for Result<X, E> {
 
 /// Background passes with no error channel skip the round and say so.
 pub fn skipped_round(err: &StoreError) {
-    eprintln!("memory: state lock unavailable, round skipped: {err}");
+    eprintln!("bfm: state lock unavailable, round skipped: {err}");
 }
 
 impl LockFailed for () {

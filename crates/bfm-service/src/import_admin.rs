@@ -358,7 +358,7 @@ async fn run_job(
             j.progress = JobProgress::Done(outcome);
         }),
         Err(err) => {
-            eprintln!("memory: import failed slug={slug} error={err}");
+            eprintln!("bfm: import failed slug={slug} error={err}");
             with_job(&jobs, &id, |j| {
                 j.state = JobState::Failed;
                 j.error = Some(err);

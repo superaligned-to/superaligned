@@ -113,7 +113,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let has_text = !js_trim(&req.content).is_empty();
         let dup = has_text && {
             if let Err(e) = self.sources.load(&self.data_dir, &namespace).await {
-                eprintln!("memory: source turns not loaded namespace={namespace} reason={e}");
+                eprintln!("bfm: source turns not loaded namespace={namespace} reason={e}");
             }
             self.sources
                 .has(&namespace, &sources::turn_id(&observation_id))
@@ -293,7 +293,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub(crate) async fn log_entry(&self, entry: LogEntry) {
         let stage = entry.stage.clone();
         if let Err(reason) = (self.sink)(entry).await {
-            eprintln!("memory: ingest log entry dropped stage={stage} reason={reason}");
+            eprintln!("bfm: ingest log entry dropped stage={stage} reason={reason}");
         }
     }
 

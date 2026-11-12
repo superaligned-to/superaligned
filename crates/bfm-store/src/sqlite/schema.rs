@@ -127,7 +127,7 @@ fn rename_keys(tx: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
             )
             .optional()?;
         if taken.is_some() {
-            eprintln!("memory: {}", conflict(&old, &new));
+            eprintln!("bfm: {}", conflict(&old, &new));
             continue;
         }
         tx.execute("update documents set key = ?2 where key = ?1", [&old, &new])?;

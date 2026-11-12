@@ -109,7 +109,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         Ok(_) => true,
                         Err(err) => {
                             eprintln!(
-                                "memory: idle flush failed sessionKey={} error={err}",
+                                "bfm: idle flush failed sessionKey={} error={err}",
                                 req.session_key
                             );
                             false

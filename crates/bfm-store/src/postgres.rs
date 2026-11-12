@@ -509,7 +509,7 @@ impl Backend {
             if let Err(error) = b.build_list_indexes().await
                 && !b.is_closed()
             {
-                eprintln!("memory: list indexes not built: {error}");
+                eprintln!("bfm: list indexes not built: {error}");
             }
         });
     }
