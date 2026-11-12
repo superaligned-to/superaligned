@@ -118,32 +118,22 @@ Claude: No. Your tests run against a real Postgres 16 container. I'll use that.
 
 Both recalls took under 90 ms at 30,000 memories, not counting the embedding call. Nothing was added to the prompt by hand, and the agent never decided to call a memory tool.
 
-On public data, a question whose answer lives in four different sessions:
+A fact that changed keeps both dates. Asking "Which CI do our repos build on?" returns:
 
 ```text
-> What activities does Melanie partake in?
-
-BFM adds, before the model runs:
-- Melanie: ... Last Fri I finally took my kids to a pottery workshop. We all made our own pots, it was fun and therapeutic!
-- Melanie: ... We even went on another camping trip in the forest.
-- Melanie shared a photo of a horse painting she made recently.
+- CI runs on Basalt CI up to and including 3 June 2026 (Wednesday 3 June 2026)
+- From 4 June 2026 all 31 repositories build on Ember CI; the Basalt CI contract ends on 1 July 2026 (Thursday 4 June 2026)
 ```
 
-These are real `POST /v1/recalls` lines on a public conversation (LoCoMo `conv-26`). It found three of the four activities, and swimming was missed.
-
-Dates keep both days:
-
-```text
-### Sunday 7 May 2023
-- (said Monday 8 May 2023) Caroline attended an LGBTQ support group and found it powerful
-```
-
-Unrelated prompts get nothing, not ten loose lines:
+An unrelated prompt gets nothing, not ten loose lines:
 
 ```json
+"prompt": "Who won the football match last night?",
 "context": "",
-"abstained": { "similarity": 0.1338, "floor": 0.6 }
+"abstained": { "similarity": 0.3189, "floor": 0.6 }
 ```
+
+These are real `POST /v1/recalls` results on the same generated store.
 
 ## Quickstart
 
