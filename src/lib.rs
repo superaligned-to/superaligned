@@ -1,6 +1,8 @@
 //! Rust client for the BFM HTTP API.
 
 mod client;
+#[cfg(test)]
+mod contract;
 mod error;
 mod health;
 mod ingest;
