@@ -120,3 +120,9 @@ chrono = { version = "0.4", features = ["serde"] }
 inquire = "0.9"
 # `setsid` for the background daemon; pid liveness probes.
 libc = "0.2"
+
+[profile.dev]
+debug = 0
+incremental = false
+opt-level = "s"
+codegen-units = 1
