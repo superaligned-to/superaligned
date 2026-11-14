@@ -108,6 +108,30 @@ impl Backend<String> for WhoAmI {
     }
 }
 
+struct Cold;
+
+impl Backend<String> for Cold {
+    fn ready(&self) -> Fut<'_, Vec<&'static str>> {
+        Box::pin(async { vec!["database_unreachable", "embeddings_warming"] })
+    }
+
+    fn refresh(&self) -> Fut<'_, Result<(), Fail>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn routes(&self) -> &[&str] {
+        &EXTRA_ROUTES
+    }
+
+    fn call<'a>(&'a self, _call: &'a Call<'a, String>) -> Fut<'a, Result<Out, Fail>> {
+        Box::pin(async { Err(Fail::new(500, "unused")) })
+    }
+
+    fn mcp<'a>(&'a self, _call: &'a McpCall<'a, String>) -> Fut<'a, Result<JsonValue, Fail>> {
+        Box::pin(async { Err(Fail::new(500, "unused")) })
+    }
+}
+
 async fn request(port: u16, host: &str, spec: serde_json::Value) -> bfm_tests::http_bridge::Parsed {
     parse(&exchange(port, wire(&spec, host)).await, host)
 }
@@ -286,4 +310,27 @@ async fn allowed_origins_receive_the_gate_cors_headers() {
             .map(String::as_str),
         Some("authorization, content-type")
     );
+}
+
+#[tokio::test]
+async fn readyz_answers_without_a_credential_and_healthz_ignores_it() {
+    let doc = fixture();
+    let cold = boot(BearerGate, Arc::new(Cold), server_cfg(&doc)).await;
+    let host = format!("127.0.0.1:{}", cold.port);
+    let get = |t: &'static str| serde_json::json!({"method": "GET", "target": t, "headers": [["Host", "{host}"]]});
+
+    let res = request(cold.port, &host, get("/readyz")).await;
+    assert_eq!(res.status, 503);
+    assert_eq!(
+        res.body,
+        r#"{"ok":false,"reasons":["database_unreachable","embeddings_warming"]}"#
+    );
+    let health = request(cold.port, &host, get("/healthz")).await;
+    assert_eq!(health.status, 200);
+
+    let warm = boot(BearerGate, Arc::new(WhoAmI), server_cfg(&doc)).await;
+    let host = format!("127.0.0.1:{}", warm.port);
+    let res = request(warm.port, &host, get("/readyz")).await;
+    assert_eq!(res.status, 200);
+    assert_eq!(res.body, r#"{"ok":true}"#);
 }

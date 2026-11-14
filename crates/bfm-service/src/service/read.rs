@@ -45,6 +45,8 @@ pub struct CountRequest {
     pub until: Option<JsonValue>,
 }
 
+const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn locator_contained(locator: &str) -> bool {
     let absolute = locator.starts_with('/');
     let bad = locator.split('/').any(|s| s == ".." || s.is_empty());
@@ -200,8 +202,50 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(())
     }
 
+    async fn db_state(&self) -> (bool, JsonValue) {
+        let kv = |k: &str, v: JsonValue| (k.to_owned(), v);
+        match tokio::time::timeout(READY_TIMEOUT, self.storage.schema_version()).await {
+            Ok(Ok(ver)) => {
+                let cur = ver.is_none_or(|(have, want)| have == want);
+                let mut db = vec![kv("ok", JsonValue::Bool(cur))];
+                if let Some((have, want)) = ver {
+                    db.push(kv("schemaVersion", JsonValue::Number(have as f64)));
+                    db.push(kv("currentSchemaVersion", JsonValue::Number(want as f64)));
+                }
+                (cur, JsonValue::Object(db))
+            }
+            _ => (
+                false,
+                JsonValue::Object(vec![
+                    kv("ok", JsonValue::Bool(false)),
+                    kv(
+                        "error",
+                        JsonValue::String("database unreachable".to_owned()),
+                    ),
+                ]),
+            ),
+        }
+    }
+
+    pub async fn readiness(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        match tokio::time::timeout(READY_TIMEOUT, self.storage.schema_version()).await {
+            Ok(Ok(Some((have, want)))) if have != want => out.push("schema_stale"),
+            Ok(Ok(_)) => {}
+            _ => out.push("database_unreachable"),
+        }
+        if self.embeddings.is_some() && self.is_warming() {
+            out.push("embeddings_warming");
+        }
+        out
+    }
+
     pub async fn health(&self) -> JsonValue {
-        JsonValue::Object(vec![("ok".to_owned(), JsonValue::Bool(true))])
+        let (ok, db) = self.db_state().await;
+        JsonValue::Object(vec![
+            ("ok".to_owned(), JsonValue::Bool(ok)),
+            ("database".to_owned(), db),
+        ])
     }
 
     pub async fn list_namespaces(&self, context: &AccessContext<'_>) -> Result<Vec<String>, Fault> {

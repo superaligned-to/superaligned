@@ -195,6 +195,27 @@ impl<G: Gate> Server<G> {
             return Reply::json(200, &ok);
         }
 
+        if url.pathname == "/readyz" && (method == "GET" || method == "HEAD") {
+            let why = self.backend.ready().await;
+            if why.is_empty() {
+                return Reply::json(
+                    200,
+                    &JsonValue::Object(vec![("ok".to_owned(), JsonValue::Bool(true))]),
+                );
+            }
+            let why = why
+                .into_iter()
+                .map(|r| JsonValue::String(r.to_owned()))
+                .collect();
+            return Reply::json(
+                503,
+                &JsonValue::Object(vec![
+                    ("ok".to_owned(), JsonValue::Bool(false)),
+                    ("reasons".to_owned(), JsonValue::Array(why)),
+                ]),
+            );
+        }
+
         if self.gate.claims(&method, &url.pathname) {
             let bytes = capped_bytes(body).await;
             let reply = self.gate.exempt(&head, &bytes).await;

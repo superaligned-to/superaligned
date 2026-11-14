@@ -171,6 +171,12 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         let (status, health) = call(port, "GET", "/v1/health", None).await;
         assert_eq!(status, 200, "{health}");
         assert_eq!(health["ok"], true);
+        assert_eq!(health["database"]["ok"], true, "{health}");
+        assert_eq!(health["database"]["schemaVersion"], 4, "{health}");
+        assert_eq!(health["database"]["currentSchemaVersion"], 4, "{health}");
+        let (status, ready) = call(port, "GET", "/readyz", None).await;
+        assert_eq!(status, 200, "{ready}");
+        assert_eq!(ready, json!({"ok": true}));
         assert!(health["alerts"]["providers"].is_object(), "{health}");
 
         let (status, caps) = call(port, "GET", "/v1/capabilities", None).await;

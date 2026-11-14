@@ -76,6 +76,10 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceB
         })
     }
 
+    fn ready(&self) -> Fut<'_, Vec<&'static str>> {
+        Box::pin(self.svc.readiness())
+    }
+
     fn routes(&self) -> &[&str] {
         &crate::routes::ROUTES
     }

@@ -588,3 +588,39 @@ async fn the_default_schema_is_bfm_unless_only_an_old_store_exists_and_both_are_
         .await
         .unwrap_or_else(|e| panic!("{e}"));
 }
+
+#[tokio::test]
+async fn schema_version_reports_current_stale_and_closed() {
+    let Some(url) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL schema_version test skipped: BFM_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_schema_version_{}", uuid::Uuid::new_v4().simple());
+    let store = open_postgres_storage(PostgresOptions {
+        url: url.clone(),
+        schema: Some(schema.clone()),
+        cache: None,
+    })
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        store.storage().schema_version().await.ok(),
+        Some(Some((6, 6)))
+    );
+    store
+        .backend()
+        .work_client()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+        .client()
+        .execute("update schema_version set version = 5 where singleton", &[])
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        store.storage().schema_version().await.ok(),
+        Some(Some((5, 6)))
+    );
+    store.close().await.unwrap_or_else(|err| panic!("{err}"));
+    assert!(store.storage().schema_version().await.is_err());
+    crate::tests_support::drop_schema(&url, &schema).await;
+}

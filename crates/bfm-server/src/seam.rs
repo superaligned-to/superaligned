@@ -92,6 +92,11 @@ pub struct McpCall<'a, P = ()> {
 pub trait Backend<P = ()>: Send + Sync + 'static {
     fn refresh(&self) -> Fut<'_, Result<(), Fail>>;
 
+    /// Why this backend cannot serve yet; empty means ready.
+    fn ready(&self) -> Fut<'_, Vec<&'static str>> {
+        Box::pin(std::future::ready(Vec::new()))
+    }
+
     /// The `METHOD /path` patterns this backend serves; any other `/v1` key is a 404.
     fn routes(&self) -> &[&str];
 
