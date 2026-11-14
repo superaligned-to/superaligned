@@ -67,23 +67,148 @@ fn sslmode_follows_the_node_default_and_rejects_unknown_values() {
 
 #[test]
 fn sslmode_is_split_out_of_both_dsn_forms() {
-    let (cleaned, mode) =
-        take_sslmode("postgres://u:p@h:5432/db?sslmode=require&application_name=x");
+    let (cleaned, mode) = take_param(
+        "postgres://u:p@h:5432/db?sslmode=require&application_name=x",
+        "sslmode",
+    );
     assert_eq!(cleaned, "postgres://u:p@h:5432/db?application_name=x");
     assert_eq!(mode.as_deref(), Some("require"));
 
-    let (cleaned, mode) =
-        take_sslmode("postgres://u:p@h:5432/db?application_name=x&sslmode=prefer");
+    let (cleaned, mode) = take_param(
+        "postgres://u:p@h:5432/db?application_name=x&sslmode=prefer",
+        "sslmode",
+    );
     assert_eq!(cleaned, "postgres://u:p@h:5432/db?application_name=x");
     assert_eq!(mode.as_deref(), Some("prefer"));
 
-    let (cleaned, mode) = take_sslmode("postgres://u:p@h:5432/db");
+    let (cleaned, mode) = take_param("postgres://u:p@h:5432/db", "sslmode");
     assert_eq!(cleaned, "postgres://u:p@h:5432/db");
     assert_eq!(mode, None);
 
-    let (cleaned, mode) = take_sslmode("sslmode=require host=box user=otto");
+    let (cleaned, mode) = take_param("sslmode=require host=box user=otto", "sslmode");
     assert_eq!(cleaned, "host=box user=otto");
     assert_eq!(mode.as_deref(), Some("require"));
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/postgres/fixtures/tls")
+        .join(name)
+}
+
+fn handshake(verified: bool, root: Option<&str>) -> Result<(), rustls::Error> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(fixture("server.pem"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .collect::<Result<_, _>>()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let key = rustls::pki_types::PrivateKeyDer::from_pem_file(fixture("server.key"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let scfg = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
+        .with_safe_default_protocol_versions()
+        .and_then(|b| b.with_no_client_auth().with_single_cert(certs, key))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let path = root.map(fixture);
+    let ccfg = tls_config(verified, path.as_deref()).unwrap_or_else(|e| panic!("{e}"));
+    let name =
+        rustls::pki_types::ServerName::try_from("localhost").unwrap_or_else(|e| panic!("{e}"));
+    let mut c =
+        rustls::ClientConnection::new(Arc::new(ccfg), name).unwrap_or_else(|e| panic!("{e}"));
+    let mut s = rustls::ServerConnection::new(Arc::new(scfg)).unwrap_or_else(|e| panic!("{e}"));
+    let mut buf = Vec::new();
+    for _ in 0..16 {
+        if !c.is_handshaking() && !s.is_handshaking() {
+            return Ok(());
+        }
+        buf.clear();
+        while c.wants_write() {
+            c.write_tls(&mut buf).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let mut rd = buf.as_slice();
+        while !rd.is_empty() {
+            s.read_tls(&mut rd).unwrap_or_else(|e| panic!("{e}"));
+            s.process_new_packets()?;
+        }
+        buf.clear();
+        while s.wants_write() {
+            s.write_tls(&mut buf).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let mut rd = buf.as_slice();
+        while !rd.is_empty() {
+            c.read_tls(&mut rd).unwrap_or_else(|e| panic!("{e}"));
+            c.process_new_packets()?;
+        }
+    }
+    Err(rustls::Error::General(
+        "handshake did not finish".to_owned(),
+    ))
+}
+
+#[test]
+fn verify_full_accepts_the_declared_root() {
+    assert!(handshake(true, Some("ca.pem")).is_ok());
+}
+
+#[test]
+fn verify_full_rejects_an_unknown_issuer() {
+    let err = handshake(true, Some("other-ca.pem")).err();
+    assert!(
+        matches!(
+            err,
+            Some(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer
+            ))
+        ),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn verify_full_without_a_root_rejects_the_test_ca() {
+    assert!(handshake(true, None).is_err());
+}
+
+#[test]
+fn require_ignores_sslrootcert() {
+    assert!(handshake(false, Some("other-ca.pem")).is_ok());
+}
+
+#[test]
+fn an_unusable_sslrootcert_is_refused() {
+    let missing = Path::new("/nonexistent/ca.pem");
+    let err = tls_config(true, Some(missing)).err().map(|e| e.to_string());
+    assert!(
+        err.as_deref()
+            .is_some_and(|m| m.starts_with("could not load sslrootcert /nonexistent/ca.pem: ")),
+        "{err:?}"
+    );
+    let empty = std::env::temp_dir().join(format!("bfm-empty-{}.pem", std::process::id()));
+    std::fs::write(&empty, "not a pem\n").unwrap_or_else(|e| panic!("{e}"));
+    let err = tls_config(true, Some(&empty)).err().map(|e| e.to_string());
+    let _ = std::fs::remove_file(&empty);
+    assert!(
+        err.as_deref()
+            .is_some_and(|m| m.starts_with("could not load sslrootcert ")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn sslrootcert_is_split_out_of_both_dsn_forms() {
+    let (cleaned, root) = take_param(
+        "postgres://u:p@h/db?sslrootcert=%2Fetc%2Fca.pem&sslmode=verify-full",
+        "sslrootcert",
+    );
+    assert_eq!(cleaned, "postgres://u:p@h/db?sslmode=verify-full");
+    assert_eq!(root.as_deref(), Some("%2Fetc%2Fca.pem"));
+    let (cleaned, _) = take_param(&cleaned, "sslmode");
+    assert_eq!(cleaned, "postgres://u:p@h/db");
+    assert!(cleaned.parse::<Config>().is_ok());
+
+    let (cleaned, root) = take_param("host=box sslrootcert=/etc/ca.pem user=otto", "sslrootcert");
+    assert_eq!(cleaned, "host=box user=otto");
+    assert_eq!(root.as_deref(), Some("/etc/ca.pem"));
+    assert!(cleaned.parse::<Config>().is_ok());
 }
 
 #[test]
