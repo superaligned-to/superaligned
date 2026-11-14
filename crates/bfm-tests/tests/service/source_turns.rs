@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 use bfm_core::js_json::JsonValue;
 use bfm_service::buffer::Role;
 use bfm_service::service::Clock;
