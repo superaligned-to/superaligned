@@ -16,9 +16,7 @@ None is published yet.
 import { makeBfmClient, runPromise } from "@superaligned-to/bfm";
 
 // 1. Connect
-const bfm = await runPromise(
-  makeBfmClient({ baseUrl: "http://127.0.0.1:8787", namespace: "team" }),
-);
+const bfm = await runPromise(makeBfmClient({ baseUrl: "http://127.0.0.1:8787", namespace: "team" }));
 
 // 2. Write a memory
 await runPromise(
@@ -30,9 +28,7 @@ await runPromise(
 );
 
 // 3. Recall
-const recall = await runPromise(
-  bfm.recalls.run({ prompt: "Which datastore do we use?" }),
-);
+const recall = await runPromise(bfm.recalls.run({ prompt: "Which datastore do we use?" }));
 console.log(recall.context);
 ```
 
