@@ -126,6 +126,7 @@ async fn same_key_waiters_never_starve_the_lock_holder_of_connections() {
             url: url.clone(),
             schema: Some(schema.clone()),
             cache: None,
+            pool_max: None,
         })
         .await
         .unwrap_or_else(|err| panic!("{err}")),
@@ -190,6 +191,7 @@ async fn an_exhausted_pool_fails_locked_work_without_running_it() {
         url: url.clone(),
         schema: Some(schema.clone()),
         cache: None,
+        pool_max: None,
     })
     .await
     .unwrap_or_else(|err| panic!("{err}"));
@@ -229,6 +231,7 @@ async fn pg_test_store(url: &str, schema: &str) -> PostgresStore {
         url: url.to_owned(),
         schema: Some(schema.to_owned()),
         cache: None,
+        pool_max: None,
     })
     .await
     .unwrap_or_else(|err| panic!("{err}"))
@@ -434,6 +437,7 @@ async fn the_default_schema_is_bfm_unless_only_an_old_store_exists_and_both_are_
             url: url.clone(),
             schema: schema.map(str::to_owned),
             cache: None,
+            pool_max: None,
         })
     };
     let fresh = open(None).await.unwrap_or_else(|e| panic!("{e}"));

@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[[bin]]
+name = "bfm-server"
+path = "src/main.rs"
+
 [lints]
 workspace = true
 

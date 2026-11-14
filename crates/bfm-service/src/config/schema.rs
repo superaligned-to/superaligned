@@ -154,7 +154,7 @@ const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const LLM_PROVIDERS: [&str; 5] = ["codex", "openai", "claude", "opencode", "chatgpt"];
 const BACKUP_DRIVERS: [&str; 3] = ["none", "filesystem", "s3"];
 
-pub(crate) const FIELDS: [Field; 74] = [
+pub(crate) const FIELDS: [Field; 76] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -705,6 +705,20 @@ pub(crate) const FIELDS: [Field; 74] = [
         scope: Scope::Config,
         default: Default::Int(365),
         validator: Validator::Intish { min: 1, max: 36500 },
+    },
+    Field {
+        key: "pg_pool_max",
+        mutability: Mutability::ReadOnly { registry: 41 },
+        scope: Scope::Config,
+        default: Default::Int(10),
+        validator: Validator::Intish { min: 4, max: 1000 },
+    },
+    Field {
+        key: "http_max_connections",
+        mutability: Mutability::ReadOnly { registry: 42 },
+        scope: Scope::Config,
+        default: Default::Int(64),
+        validator: Validator::Intish { min: 1, max: 65535 },
     },
     // The settings store's own keys: they never appear in the config file,
     // and their defaults are computed at runtime rather than read from here.

@@ -13,6 +13,7 @@ async fn open_at(url: &str, schema: &str) -> PostgresStore {
         url: url.to_owned(),
         schema: Some(schema.to_owned()),
         cache: None,
+        pool_max: None,
     })
     .await
     .unwrap_or_else(|err| panic!("{err}"))

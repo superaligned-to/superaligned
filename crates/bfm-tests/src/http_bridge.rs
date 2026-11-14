@@ -151,6 +151,7 @@ pub async fn boot<G: Gate>(
         listener,
         Arc::new(server),
         std::future::pending(),
+        64,
     ));
     Live { port, task }
 }

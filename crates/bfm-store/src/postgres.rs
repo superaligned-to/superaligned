@@ -321,13 +321,13 @@ struct Pool {
 }
 
 impl Pool {
-    fn new(url: String, schema: String) -> Self {
+    fn new(url: String, schema: String, max: usize) -> Self {
         Self {
             url,
             schema,
             idle: std::sync::Mutex::new(Vec::new()),
             tasks: std::sync::Mutex::new(Vec::new()),
-            permits: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+            permits: Arc::new(Semaphore::new(max)),
             closed: AtomicBool::new(false),
         }
     }
@@ -1170,6 +1170,7 @@ pub struct PostgresOptions {
     pub url: String,
     pub schema: Option<String>,
     pub cache: Option<Arc<AnyCache>>,
+    pub pool_max: Option<usize>,
 }
 
 /// An open PostgreSQL installation: the memory storage, the state store, and
@@ -1208,7 +1209,11 @@ impl PostgresStore {
 }
 
 async fn default_schema(url: &str) -> Result<String, StoreError> {
-    let pool = Arc::new(Pool::new(url.to_owned(), "public".to_owned()));
+    let pool = Arc::new(Pool::new(
+        url.to_owned(),
+        "public".to_owned(),
+        MAX_CONNECTIONS,
+    ));
     let conn = pool.acquire().await?;
     let found = schema::resolve_default(conn.client()).await;
     drop(conn);
@@ -1221,13 +1226,19 @@ async fn default_schema(url: &str) -> Result<String, StoreError> {
 /// the migration advisory lock, and a newer stored version refuses startup
 /// with the same message shape.
 pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
-    let PostgresOptions { url, schema, cache } = options;
+    let PostgresOptions {
+        url,
+        schema,
+        cache,
+        pool_max,
+    } = options;
+    let max = pool_max.unwrap_or(MAX_CONNECTIONS);
     let schema = match schema {
         Some(schema) => schema,
         None => default_schema(&url).await?,
     };
     schema::validate_schema_name(&schema)?;
-    let pool = Arc::new(Pool::new(url, schema.clone()));
+    let pool = Arc::new(Pool::new(url, schema.clone(), max));
     // The migration runs on the first pooled connection inside its own
     // transaction; the same connection becomes the pool's first reusable one.
     let mut migration = pool.acquire().await?;
@@ -1258,7 +1269,7 @@ pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresS
         cache,
         identity,
         key_turns: std::sync::Mutex::new(HashMap::new()),
-        locked: Arc::new(Semaphore::new(MAX_CONNECTIONS - LOCKED_RESERVE)),
+        locked: Arc::new(Semaphore::new(max - LOCKED_RESERVE)),
         list_indexes: AtomicBool::new(false),
         changes: crate::changes::ChangeLog::default(),
     });

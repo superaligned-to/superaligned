@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::{Pool, store_error};
+use super::{MAX_CONNECTIONS, Pool, store_error};
 use crate::port::StoreError;
 use crate::schema::{DEFAULT_SCHEMA, OLD_SCHEMA, migrate_lock_key, quote_schema};
 
@@ -19,7 +19,11 @@ async fn with_client<T>(
     url: &str,
     work: impl AsyncFnOnce(&tokio_postgres::Client) -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
-    let pool = Arc::new(Pool::new(url.to_owned(), "public".to_owned()));
+    let pool = Arc::new(Pool::new(
+        url.to_owned(),
+        "public".to_owned(),
+        MAX_CONNECTIONS,
+    ));
     let client = pool.connect().await?;
     let out = work(&client).await;
     drop(client);

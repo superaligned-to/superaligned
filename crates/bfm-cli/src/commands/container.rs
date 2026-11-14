@@ -2,11 +2,9 @@ use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::Path;
 
 use bfm_core::compat::{Env, env_value};
-use bfm_core::js_json::JsonValue;
-use bfm_service::config::{LlmProvider, load_config_file, parse_config};
+use bfm_service::config::{env_config, load_config_file, parse_config};
 
 use super::serve::{ServeOpts, run_serve};
-use super::store_write::{obj, str_val};
 use crate::harness::plan::path_join;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -17,39 +15,6 @@ fn trimmed(env: &Env, name: &str) -> Option<String> {
     env_value(env, name)
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty())
-}
-
-pub fn container_config(env: &Env, data_dir: &str) -> JsonValue {
-    let namespace = trimmed(env, "BFM_NAMESPACE").unwrap_or_else(|| "default".to_owned());
-    let provider =
-        trimmed(env, "BFM_LLM_PROVIDER").unwrap_or_else(|| LlmProvider::OpenAi.as_str().to_owned());
-    let mut m: Vec<(String, JsonValue)> = vec![
-        ("data_dir".to_owned(), str_val(data_dir)),
-        ("storage_driver".to_owned(), str_val("sqlite")),
-        ("default_namespace".to_owned(), str_val(&namespace)),
-        (
-            "namespaces".to_owned(),
-            JsonValue::Array(vec![obj(vec![("name", str_val(&namespace))])]),
-        ),
-        ("listen_address".to_owned(), str_val("0.0.0.0")),
-        ("listen_port".to_owned(), JsonValue::Number(8787.0)),
-        ("llm_provider".to_owned(), str_val(&provider)),
-        (
-            "codex_home".to_owned(),
-            str_val(&path_join(&[data_dir, "codex"])),
-        ),
-    ];
-    for (key, name) in [
-        ("model_fast", "BFM_MODEL_FAST"),
-        ("model_deep", "BFM_MODEL_DEEP"),
-        ("llm_base_url", "BFM_LLM_BASE_URL"),
-        ("embedding_model", "BFM_EMBEDDING_MODEL"),
-    ] {
-        if let Some(v) = trimmed(env, name) {
-            m.push((key.to_owned(), str_val(&v)));
-        }
-    }
-    JsonValue::Object(m)
 }
 
 pub fn ensure_container_config(data_dir: &str) -> Result<(String, bool), String> {
@@ -66,7 +31,7 @@ fn write_container_config(env: &Env, data_dir: &str, file: &str) -> Result<(), S
         .mode(0o700)
         .create(data_dir)
         .map_err(|e| e.to_string())?;
-    let body = bfm_core::toml_json::to_string(&container_config(env, data_dir));
+    let body = bfm_core::toml_json::to_string(&env_config(env, data_dir, "sqlite"));
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -102,7 +67,7 @@ async fn container(env: &Env, home: &str) -> Result<CommandResult, String> {
     let postgres = env_value(env, "BFM_STORAGE_DRIVER").as_deref() == Some("postgres");
     let mut created: Option<String> = None;
     let cfg = if postgres {
-        parse_config(&container_config(env, &data_dir), env, home)
+        parse_config(&env_config(env, &data_dir, "sqlite"), env, home)
             .map_err(|e| e.text().to_owned())?
     } else {
         let file = match ensure_container_config(&data_dir) {
@@ -141,6 +106,8 @@ async fn container(env: &Env, home: &str) -> Result<CommandResult, String> {
 
 #[cfg(test)]
 mod tests {
+    use bfm_core::js_json::JsonValue;
+
     use super::*;
 
     fn cfg_of(raw: &str) -> bfm_service::config::Config {
@@ -167,20 +134,20 @@ mod tests {
     use bfm_core::compat::env_of;
 
     #[test]
-    fn container_config_uses_personal_default_namespace_unless_selected() {
+    fn env_config_uses_personal_default_namespace_unless_selected() {
         assert_eq!(
-            container_config(&Env::new(), "/data")
+            env_config(&Env::new(), "/data", "sqlite")
                 .get("default_namespace")
                 .and_then(JsonValue::as_str),
             Some("default")
         );
         assert_eq!(
-            container_config(&env_of([("BFM_NAMESPACE", "work")]), "/data")
+            env_config(&env_of([("BFM_NAMESPACE", "work")]), "/data", "sqlite")
                 .get("default_namespace")
                 .and_then(JsonValue::as_str),
             Some("work")
         );
-        let cfg = container_config(&Env::new(), "/data");
+        let cfg = env_config(&Env::new(), "/data", "sqlite");
         let namespaces = cfg
             .get("namespaces")
             .and_then(JsonValue::as_array)

@@ -389,6 +389,7 @@ mod tests {
             url: url.to_owned(),
             schema: Some(schema.to_owned()),
             cache: None,
+            pool_max: None,
         })
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -405,6 +406,7 @@ mod tests {
             url: url.to_owned(),
             schema: None,
             cache: None,
+            pool_max: None,
         })
         .await
         .unwrap_or_else(|e| panic!("{e}"));

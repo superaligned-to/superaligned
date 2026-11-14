@@ -77,6 +77,7 @@ async fn open(url: &str, schema: &str) -> PostgresStore {
             url: url.to_owned(),
             schema: Some(schema.to_owned()),
             cache: None,
+            pool_max: None,
         })
         .await,
         "open",
