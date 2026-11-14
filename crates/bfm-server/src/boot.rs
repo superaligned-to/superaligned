@@ -30,11 +30,11 @@ use crate::backend::ServiceBackend;
 use crate::boot_llm::{build_client, models_cell, sync_models};
 use crate::boot_observe;
 use crate::local::LocalGate;
-use crate::log;
 use crate::pipeline::{Server, ServerCfg};
 use crate::seam::{Backend, Gate};
 use crate::serve::{listen, serve};
 use crate::transport::{GuardPolicy, guard_policy_for};
+use bfm_core::log;
 
 const WORKER_STACK: usize = 64 * 1024 * 1024;
 
@@ -44,6 +44,7 @@ const RECORD_DRAIN: Duration = Duration::from_secs(4);
 fn phase(name: &str, at: &mut std::time::Instant) {
     let ms = at.elapsed().as_secs_f64() * 1000.0;
     log::info(
+        "server",
         "startup phase",
         &[
             ("phase", JsonValue::String(name.to_owned())),
@@ -233,6 +234,7 @@ pub fn admit_unauthenticated(cfg: &Config, container: bool, env: &Env) -> Result
     }
     if crate::transport::is_exposed(&cfg.listen_address, container) && acknowledged {
         log::warn(
+            "server",
             "serving without authentication on an exposed local server as acknowledged",
             &[],
         );
@@ -270,6 +272,7 @@ pub async fn boot_with<E: Edition>(
     edition: E,
 ) -> Result<Booted, BootError> {
     log::reset_problems();
+    log::set_level(log::Level::parse(cfg.log_level.as_str()).unwrap_or(log::Level::Info));
     let env = opts.env.clone().unwrap_or_else(process_env);
     edition.admit_exposure(&cfg, opts.container, &env)?;
     bfm_service::backup::open_sink(&cfg).map_err(BootError)?;
@@ -374,7 +377,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     let read_namespaces = edition.namespaces(&entries);
     assert_namespace_dirs_stable(&read_namespaces).map_err(fail)?;
     if let Some(note) = keyless_public_endpoint(&cfg) {
-        log::warn(&note, &[]);
+        log::warn("server", &note, &[]);
     }
     let cell = models_cell(&cfg);
     sync_models(&cell, &entries);
@@ -507,6 +510,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
             let mut started = std::time::Instant::now();
             for (name, ms) in svc.warm(&warm_namespaces).await {
                 log::info(
+                    "server",
                     "startup phase",
                     &[
                         ("phase", JsonValue::String(format!("warm {name}"))),
@@ -520,7 +524,11 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> = Box::new(move || {
         tokio::spawn(async move {
             if !svc.drain_records(RECORD_DRAIN).await {
-                log::warn("recall records still queued at shutdown were dropped", &[]);
+                log::warn(
+                    "server",
+                    "recall records still queued at shutdown were dropped",
+                    &[],
+                );
             }
             let _ = closer().await;
         })

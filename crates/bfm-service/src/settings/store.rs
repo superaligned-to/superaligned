@@ -1,5 +1,6 @@
 //! The settings store's mechanics: resolve, read, seed, write, audit, describe.
 
+use bfm_core::log;
 use std::path::{Path, PathBuf};
 
 use bfm_core::js_json::JsonValue;
@@ -485,10 +486,13 @@ async fn append_state(target: &Path, body: &str) -> Result<(), bfm_store::port::
 /// Never throws: a lost audit line must not fail the write it describes.
 pub async fn append_audit(data_dir: &str, entry: &AuditEntry) {
     if let Err(error) = append_audit_strict(data_dir, entry).await {
-        eprintln!(
-            "bfm: audit append dropped: key={} reason={}",
-            entry.key,
-            error.text()
+        log::warn(
+            "service",
+            "audit append dropped",
+            &[
+                ("key", JsonValue::String(entry.key.to_string())),
+                ("reason", JsonValue::String(error.text().to_string())),
+            ],
         );
     }
 }
@@ -570,7 +574,11 @@ pub async fn sweep_audit(
         match write_state_file(&target, &body).await {
             Ok(()) => Ok(removed),
             Err(error) => {
-                eprintln!("bfm: audit sweep left the file untouched: reason={error}");
+                log::warn(
+                    "service",
+                    "audit sweep left the file untouched",
+                    &[("reason", JsonValue::String(error.to_string()))],
+                );
                 Ok(0)
             }
         }

@@ -62,6 +62,7 @@ enum_field!(
     OpenCode => "opencode",
     ChatGpt => "chatgpt",
 );
+enum_field!(LogLevel, Error => "error", Warn => "warn", Info => "info");
 enum_field!(BackupDriver, None => "none", Filesystem => "filesystem", S3 => "s3");
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +76,7 @@ pub struct Config {
     pub listen_port: u32,
     pub aclp_listen_port: Option<u32>,
     pub storage_driver: StorageDriver,
+    pub log_level: LogLevel,
     pub database_url: Option<String>,
     pub cache_driver: CacheDriver,
     pub embedding_driver: EmbeddingDriver,
@@ -228,6 +230,7 @@ impl Config {
             aclp_listen_port: optional_number_of(object, "aclp_listen_port"),
             storage_driver: StorageDriver::parse(enum_of("storage_driver"))
                 .unwrap_or(StorageDriver::PostgresEmbedded),
+            log_level: LogLevel::parse(enum_of("log_level")).unwrap_or(LogLevel::Info),
             database_url: optional_string_of(object, "database_url"),
             cache_driver: CacheDriver::parse(enum_of("cache_driver")).unwrap_or(CacheDriver::None),
             embedding_driver: EmbeddingDriver::parse(enum_of("embedding_driver"))
@@ -545,7 +548,7 @@ fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
 // earlier release carries some of them; refusing them as unrecognized would
 // stop each existing install from starting, so they are discarded on read and
 // never written.
-pub const LEGACY_KEYS: [&str; 25] = [
+pub const LEGACY_KEYS: [&str; 24] = [
     "token_store_path",
     "public_url",
     "retention_archive_days",
@@ -570,7 +573,6 @@ pub const LEGACY_KEYS: [&str; 25] = [
     "decision_model",
     "decision_api_key",
     "decision_timeout_ms",
-    "log_level",
 ];
 
 pub const RENAMED_KEYS: [(&str, &str); 7] = [
@@ -636,6 +638,9 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
     }
     if let Some(value) = env_value(env, "BFM_STORAGE_DRIVER") {
         set_key(&mut merged, "storage_driver", JsonValue::String(value));
+    }
+    if let Some(value) = env_value(env, "BFM_LOG_LEVEL") {
+        set_key(&mut merged, "log_level", JsonValue::String(value));
     }
     if let Some(value) = env_value(env, "BFM_CACHE_DRIVER") {
         set_key(&mut merged, "cache_driver", JsonValue::String(value));
@@ -925,6 +930,10 @@ impl Config {
         ] {
             put(key, JsonValue::Number(f64::from(val)));
         }
+        put(
+            "log_level",
+            JsonValue::String(self.log_level.as_str().to_owned()),
+        );
         put(
             "observability_interval_minutes",
             JsonValue::Number(f64::from(self.observability_interval_minutes)),
@@ -1301,6 +1310,32 @@ mod tests {
             config.database_url.as_deref(),
             Some("postgres://user@host/db")
         );
+    }
+
+    #[test]
+    fn log_level_comes_from_config_or_env_and_rejects_unknown_values() {
+        assert_eq!(
+            parse("{}").unwrap_or_else(|e| panic!("{e}")).log_level,
+            LogLevel::Info
+        );
+        let cfg = parse(r#"{"log_level":"error"}"#).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.log_level, LogLevel::Error);
+        let env = env_of([("BFM_LOG_LEVEL", "warn")]);
+        let cfg = parse_config(
+            &JsonValue::from_json_str("{}").unwrap_or_else(|e| panic!("{e}")),
+            &env,
+            "/fixture-home",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.log_level, LogLevel::Warn);
+        let env = env_of([("BFM_LOG_LEVEL", "debug")]);
+        let res = parse_config(
+            &JsonValue::from_json_str("{}").unwrap_or_else(|e| panic!("{e}")),
+            &env,
+            "/fixture-home",
+        );
+        assert!(res.is_err());
+        assert!(parse(r#"{"log_level":"debug"}"#).is_err());
     }
 
     #[test]

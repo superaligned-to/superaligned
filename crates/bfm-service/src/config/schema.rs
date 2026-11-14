@@ -149,12 +149,13 @@ pub const NEVER_STORE_PATTERN_MAX: usize = 256;
 pub(crate) const NAMESPACE_PROPERTIES: [&str; 2] = ["name", "profiles"];
 
 const STORAGE_DRIVERS: [&str; 3] = ["sqlite", "postgres", "postgres-embedded"];
+const LOG_LEVELS: [&str; 3] = ["error", "warn", "info"];
 const NONE_MEMORY: [&str; 2] = ["none", "memory"];
 const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const LLM_PROVIDERS: [&str; 5] = ["codex", "openai", "claude", "opencode", "chatgpt"];
 const BACKUP_DRIVERS: [&str; 3] = ["none", "filesystem", "s3"];
 
-pub(crate) const FIELDS: [Field; 74] = [
+pub(crate) const FIELDS: [Field; 75] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -643,6 +644,13 @@ pub(crate) const FIELDS: [Field; 74] = [
             min: 1,
             max: 100_000_000,
         },
+    },
+    Field {
+        key: "log_level",
+        mutability: Mutability::ReadOnly { registry: 41 },
+        scope: Scope::Config,
+        default: Default::Str("info"),
+        validator: Validator::Enum(&LOG_LEVELS),
     },
     Field {
         key: "observability_interval_minutes",

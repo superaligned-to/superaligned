@@ -1,3 +1,5 @@
+use bfm_core::js_json::JsonValue;
+use bfm_core::log;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -113,7 +115,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let has_text = !js_trim(&req.content).is_empty();
         let dup = has_text && {
             if let Err(e) = self.sources.load(&self.data_dir, &namespace).await {
-                eprintln!("bfm: source turns not loaded namespace={namespace} reason={e}");
+                log::warn(
+                    "service",
+                    "source turns not loaded",
+                    &[
+                        ("namespace", JsonValue::String(namespace.to_string())),
+                        ("reason", JsonValue::String(e.to_string())),
+                    ],
+                );
             }
             self.sources
                 .has(&namespace, &sources::turn_id(&observation_id))
@@ -293,7 +302,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub(crate) async fn log_entry(&self, entry: LogEntry) {
         let stage = entry.stage.clone();
         if let Err(reason) = (self.sink)(entry).await {
-            eprintln!("bfm: ingest log entry dropped stage={stage} reason={reason}");
+            log::warn(
+                "service",
+                "ingest log entry dropped",
+                &[
+                    ("stage", JsonValue::String(stage.to_string())),
+                    ("reason", JsonValue::String(reason.to_string())),
+                ],
+            );
         }
     }
 

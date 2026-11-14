@@ -1,3 +1,4 @@
+use bfm_core::log;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -358,7 +359,14 @@ async fn run_job(
             j.progress = JobProgress::Done(outcome);
         }),
         Err(err) => {
-            eprintln!("bfm: import failed slug={slug} error={err}");
+            log::warn(
+                "service",
+                "import failed",
+                &[
+                    ("slug", JsonValue::String(slug.to_string())),
+                    ("error", JsonValue::String(err.to_string())),
+                ],
+            );
             with_job(&jobs, &id, |j| {
                 j.state = JobState::Failed;
                 j.error = Some(err);

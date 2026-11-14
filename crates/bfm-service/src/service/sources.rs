@@ -1,3 +1,5 @@
+use bfm_core::js_json::JsonValue;
+use bfm_core::log;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -140,17 +142,38 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let text = sources::clean(&turn.text, never_store)?;
         let ns = turn.namespace.clone();
         if let Err(e) = self.sources.load(&self.data_dir, &ns).await {
-            eprintln!("bfm: source turns not loaded namespace={ns} reason={e}");
+            log::warn(
+                "service",
+                "source turns not loaded",
+                &[
+                    ("namespace", JsonValue::String(ns.to_string())),
+                    ("reason", JsonValue::String(e.to_string())),
+                ],
+            );
             return None;
         }
         let turn = self.sources.add(SourceTurn { text, ..turn });
         if let Err(e) = sources::append(&self.data_dir, &ns, std::slice::from_ref(&turn)).await {
-            eprintln!("bfm: source turn not saved namespace={ns} reason={e}");
+            log::warn(
+                "service",
+                "source turn not saved",
+                &[
+                    ("namespace", JsonValue::String(ns.to_string())),
+                    ("reason", JsonValue::String(e.to_string())),
+                ],
+            );
         }
         if let Some(emb) = self.embeddings.as_deref() {
             let item = [(turn.id.clone(), turn.text.clone())];
             if let Err(e) = sources::embed(&self.data_dir, emb, &ns, &item).await {
-                eprintln!("bfm: source turn not embedded namespace={ns} reason={e}");
+                log::warn(
+                    "service",
+                    "source turn not embedded",
+                    &[
+                        ("namespace", JsonValue::String(ns.to_string())),
+                        ("reason", JsonValue::String(e.to_string())),
+                    ],
+                );
             }
         }
         Some(turn)
@@ -186,7 +209,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let corpus = match self.storage.read_all_memories(Some(namespace)).await {
             Ok(corpus) => corpus,
             Err(e) => {
-                eprintln!("bfm: source turns not pruned namespace={namespace} reason={e}");
+                log::warn(
+                    "service",
+                    "source turns not pruned",
+                    &[
+                        ("namespace", JsonValue::String(namespace.to_string())),
+                        ("reason", JsonValue::String(e.to_string())),
+                    ],
+                );
                 return;
             }
         };
@@ -208,7 +238,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         )
         .await;
         if let Err(e) = removed {
-            eprintln!("bfm: source turns not removed namespace={namespace} reason={e}");
+            log::warn(
+                "service",
+                "source turns not removed",
+                &[
+                    ("namespace", JsonValue::String(namespace.to_string())),
+                    ("reason", JsonValue::String(e.to_string())),
+                ],
+            );
             return;
         }
         self.sources.remove(namespace, &orphans);
@@ -217,7 +254,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub(crate) async fn turn_index(&self, set: &[String]) -> Option<Arc<TurnIndex>> {
         for ns in set {
             if let Err(e) = self.sources.load(&self.data_dir, ns).await {
-                eprintln!("bfm: source turns not loaded namespace={ns} reason={e}");
+                log::warn(
+                    "service",
+                    "source turns not loaded",
+                    &[
+                        ("namespace", JsonValue::String(ns.to_string())),
+                        ("reason", JsonValue::String(e.to_string())),
+                    ],
+                );
                 return None;
             }
         }

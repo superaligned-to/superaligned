@@ -184,7 +184,7 @@ impl Pattern {
 
     /// `RegExp.prototype.exec` with `lastIndex = start` (character index): the
     /// next match at or after `start`. The global replace in
-    /// `bfm_service::log_scrub::scrub_text` uses this scan via
+    /// `bfm_core::log_scrub::scrub_text` uses this scan via
     /// [`Pattern::find_in_chars`].
     #[must_use]
     pub fn find_from(&self, text: &str, start: usize) -> Option<(usize, usize)> {

@@ -1,3 +1,4 @@
+use bfm_core::log;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
@@ -198,9 +199,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             self.reindex(&namespace).await;
         }
         if !report.failed.is_empty() {
-            eprintln!(
-                "bfm: purge could not remove every candidate namespace={namespace} failed={}",
-                report.failed.len()
+            log::warn(
+                "service",
+                "purge could not remove every candidate",
+                &[
+                    ("namespace", JsonValue::String(namespace.to_string())),
+                    ("failed", JsonValue::String(report.failed.len().to_string())),
+                ],
             );
         }
         Ok(report)

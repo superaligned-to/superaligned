@@ -11,7 +11,7 @@ use bfm_service::settings::{StoreEntries, read_store_async};
 use bfm_store::backup::{BackupSink, SharedSink};
 
 use crate::boot::Edition;
-use crate::log;
+use bfm_core::log;
 
 fn now_ms() -> f64 {
     std::time::SystemTime::now()
@@ -96,6 +96,7 @@ pub async fn pass<E: Edition>(cfg: &Config, edition: &E, scheduled: bool) {
         }
         Err(e) => {
             log::warn(
+                "server",
                 "queue sweep skipped: the backup sink is unusable",
                 &[("error", JsonValue::String(e))],
             );
@@ -110,6 +111,6 @@ pub async fn pass<E: Edition>(cfg: &Config, edition: &E, scheduled: bool) {
 async fn warn_stale_backup(sink: &SharedSink, at: f64) {
     let last = bfm_service::backup::last_backup_ms(sink, at).await;
     if bfm_service::backup::stale(last, at) {
-        log::warn("no recent backup", &[]);
+        log::warn("server", "no recent backup", &[]);
     }
 }

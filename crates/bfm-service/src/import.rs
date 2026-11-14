@@ -1,3 +1,4 @@
+use bfm_core::log;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
@@ -284,9 +285,14 @@ pub async fn run_import(
                     push_unique(&mut restated_ids, id);
                 }
             }
-            Err(err) => eprintln!(
-                "bfm: import chunk failed slug={slug} chunk={} error={err}",
-                chunk.index
+            Err(err) => log::warn(
+                "service",
+                "import chunk failed",
+                &[
+                    ("slug", JsonValue::String(slug.to_string())),
+                    ("chunk", JsonValue::String(chunk.index.to_string())),
+                    ("error", JsonValue::String(err.to_string())),
+                ],
             ),
         }
         done += 1;
@@ -301,11 +307,20 @@ pub async fn run_import(
         retired_ids.push(id.clone());
     }
 
-    eprintln!(
-        "bfm: import complete slug={slug} chunks={total} unchanged={skipped} written={} restated={} retired={}",
-        written_ids.len(),
-        restated_ids.len(),
-        retired_ids.len()
+    log::info(
+        "service",
+        "import complete",
+        &[
+            ("slug", JsonValue::String(slug.to_string())),
+            ("chunks", JsonValue::String(total.to_string())),
+            ("unchanged", JsonValue::String(skipped.to_string())),
+            ("written", JsonValue::String(written_ids.len().to_string())),
+            (
+                "restated",
+                JsonValue::String(restated_ids.len().to_string()),
+            ),
+            ("retired", JsonValue::String(retired_ids.len().to_string())),
+        ],
     );
 
     Ok(ImportOutcome {

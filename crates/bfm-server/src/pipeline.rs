@@ -8,13 +8,13 @@ use bfm_core::js_json::JsonValue;
 use http_body_util::{BodyExt as _, Limited};
 use hyper::body::Incoming;
 
-use crate::log;
 use crate::reply::{Reply, err_body, err_reply, fail_reply, not_found};
 use crate::routes::{EE_ROUTES, HEALTHZ_PRODUCT, MAX_BODY, match_route};
 use crate::seam::{
     AccessRequest, Backend, Call, Fail, Gate, McpCall, NOT_AVAILABLE_ON_EDITION, Out,
 };
 use crate::swr::{Swr, ttl_of};
+use bfm_core::log;
 
 pub struct ServerCfg {
     pub policy: GuardPolicy,
@@ -261,6 +261,7 @@ impl<G: Gate> Server<G> {
             Err(fail) => {
                 if fail.status >= 500 {
                     log::warn(
+                        "server",
                         "request failed",
                         &[
                             ("route", JsonValue::String(key)),
@@ -409,6 +410,7 @@ impl<G: Gate> Server<G> {
 
 pub fn panic_reply(msg: &str, key: &str) -> Reply {
     log::error(
+        "server",
         "request panicked",
         &[
             ("route", JsonValue::String(key.to_owned())),

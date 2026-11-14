@@ -1,3 +1,4 @@
+use bfm_core::log;
 use std::path::Path;
 
 use bfm_core::access::AccessContext;
@@ -180,7 +181,14 @@ async fn relocate_vectors(
     }
     .await;
     if let Err(reason) = result {
-        eprintln!("bfm: vector transfer skipped for {id}: {reason}");
+        log::warn(
+            "service",
+            "vector transfer skipped",
+            &[
+                ("id", JsonValue::String(id.to_string())),
+                ("reason", JsonValue::String(reason.to_string())),
+            ],
+        );
     }
 }
 

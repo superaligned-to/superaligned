@@ -1,6 +1,7 @@
 //! The ingest log's retention sweep: retained text expires first, whole
 //! lines later, and what goes is archived before it is gone.
 
+use bfm_core::log;
 use std::path::Path;
 
 use bfm_core::js_json::JsonValue;
@@ -209,7 +210,14 @@ pub async fn sweep_namespace_into(
             removed: counts.removed,
         }),
         Err(e) => {
-            eprintln!("bfm: ingest log sweep for {namespace} stopped: {e}");
+            log::warn(
+                "service",
+                "ingest log sweep stopped",
+                &[
+                    ("namespace", JsonValue::String(namespace.to_string())),
+                    ("error", JsonValue::String(e.to_string())),
+                ],
+            );
             None
         }
     }

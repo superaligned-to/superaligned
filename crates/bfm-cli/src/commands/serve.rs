@@ -6,7 +6,6 @@ use bfm_service::config::Config;
 use crate::pg_embedded::resolve;
 use crate::result::CommandResult;
 use crate::server_guard::hold_serve_lock;
-use crate::sys::{iso_time, now_ms};
 
 #[derive(Clone, Debug, Default)]
 pub struct ServeOpts {
@@ -17,17 +16,10 @@ pub struct ServeOpts {
     pub config_path: Option<String>,
 }
 
-fn warn_line(msg: &str, fields: Vec<(&str, JsonValue)>) -> String {
-    let mut m = vec![
-        ("ts".to_owned(), JsonValue::String(iso_time(now_ms()))),
-        ("level".to_owned(), JsonValue::String("warn".to_owned())),
-        ("msg".to_owned(), JsonValue::String(msg.to_owned())),
-    ];
-    m.extend(fields.into_iter().map(|(k, v)| (k.to_owned(), v)));
-    JsonValue::Object(m).to_json_string()
-}
-
 pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
+    bfm_core::log::set_level(
+        bfm_core::log::Level::parse(cfg.log_level.as_str()).unwrap_or(bfm_core::log::Level::Info),
+    );
     let _lock = match opts.serve_lock.as_deref().map(hold_serve_lock) {
         Some(Ok(Some(f))) => Some(f),
         Some(Ok(None)) => {
@@ -36,12 +28,10 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
             ]);
         }
         Some(Err(e)) => {
-            eprintln!(
-                "{}",
-                warn_line(
-                    "serve.lock is unavailable, so a home migration cannot see this server",
-                    vec![("error", JsonValue::String(e.to_string()))],
-                )
+            bfm_core::log::warn(
+                "cli",
+                "serve.lock is unavailable, so a home migration cannot see this server",
+                &[("error", JsonValue::String(e.to_string()))],
             );
             None
         }
@@ -57,7 +47,8 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
         None => None,
     };
     if pg.is_some() {
-        bfm_server::log::info(
+        bfm_core::log::info(
+            "cli",
             "startup phase",
             &[
                 ("phase", JsonValue::String("embedded cluster".to_owned())),
@@ -79,12 +70,10 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
     if let Some(r) = pg
         && let Err(e) = r.stop_if_started().await
     {
-        eprintln!(
-            "{}",
-            warn_line(
-                "could not stop the embedded PostgreSQL",
-                vec![("error", JsonValue::String(e))],
-            )
+        bfm_core::log::warn(
+            "cli",
+            "could not stop the embedded PostgreSQL",
+            &[("error", JsonValue::String(e))],
         );
     }
     res

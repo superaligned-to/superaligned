@@ -19,8 +19,8 @@ use bfm_store::ledger::{
 };
 use bfm_store::port::StoreError;
 
-use crate::log_scrub::scrub_text;
 use crate::sanitize::{NeverStoreRule, screen_content};
+use bfm_core::log_scrub::scrub_text;
 
 /// The verdicts a buffer entry can carry.
 pub const BUFFER_VERDICTS: [&str; 5] = ["queued", "held", "below_min_chars", "deduped", "empty"];

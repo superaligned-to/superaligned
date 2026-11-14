@@ -1,6 +1,7 @@
 use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::js_json::JsonValue;
 use bfm_core::js_text::js_trim;
+use bfm_core::log;
 use bfm_core::source_turn::SourceTurn;
 use bfm_core::temporal::{iso_instant, parse_instant};
 use bfm_store::ingest_queue::{
@@ -567,7 +568,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 {
                     Ok(items) => items,
                     Err(e) => {
-                        eprintln!("bfm: ingest queue claim failed: {e}");
+                        log::warn(
+                            "service",
+                            "ingest queue claim failed",
+                            &[("error", JsonValue::String(e.to_string()))],
+                        );
                         break;
                     }
                 };
@@ -590,13 +595,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         match outcome {
             Ok(()) => {
                 if let Err(e) = store.complete(&ids, now).await {
-                    eprintln!("bfm: ingest queue complete failed: {e}");
+                    log::warn(
+                        "service",
+                        "ingest queue complete failed",
+                        &[("error", JsonValue::String(e.to_string()))],
+                    );
                 }
             }
             Err(reason) => {
                 let (max, _, base) = self.queue_limits();
                 if let Err(e) = store.fail(&ids, &reason, now, max, base).await {
-                    eprintln!("bfm: ingest queue fail update failed: {e}");
+                    log::warn(
+                        "service",
+                        "ingest queue fail update failed",
+                        &[("error", JsonValue::String(e.to_string()))],
+                    );
                 }
             }
         }

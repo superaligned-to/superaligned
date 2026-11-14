@@ -10,9 +10,9 @@ use bfm_store::registry::{with_state_lock_result, write_state_file};
 
 use crate::costs::with_cost_stage;
 use crate::embeddings::{EmbedOpts, Embeddings};
-use crate::log_scrub::scrub_text;
 use crate::sanitize::{NeverStoreRule, screen_content};
 use crate::vector_store::vector_store_for;
+use bfm_core::log_scrub::scrub_text;
 
 pub const FILE: &str = "source-turns.jsonl";
 pub const MAX_TURN_CHARS: usize = 8000;

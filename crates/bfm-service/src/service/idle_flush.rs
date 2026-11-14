@@ -1,3 +1,5 @@
+use bfm_core::js_json::JsonValue;
+use bfm_core::log;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -108,9 +110,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     match self.observe(&access.context(), req).await {
                         Ok(_) => true,
                         Err(err) => {
-                            eprintln!(
-                                "bfm: idle flush failed sessionKey={} error={err}",
-                                req.session_key
+                            log::warn(
+                                "service",
+                                "idle flush failed",
+                                &[
+                                    ("sessionKey", JsonValue::String(req.session_key.to_string())),
+                                    ("error", JsonValue::String(err.to_string())),
+                                ],
                             );
                             false
                         }
