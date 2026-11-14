@@ -1,14 +1,11 @@
 //! The one resolver for the product's names: environment variables, the state
-//! directory, the config file and request headers. Each takes the `bfm` name
-//! first and falls back to the earlier `memory` name.
+//! directory, the config file and request headers. The state directory and the
+//! config file fall back to the earlier `memory` name.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 pub type Env = BTreeMap<String, String>;
-
-const NEW_ENV: &str = "BFM_";
-const OLD_ENV: &str = "MEMORY_";
 
 #[must_use]
 pub fn env_of<const N: usize>(pairs: [(&str, &str); N]) -> Env {
@@ -24,15 +21,8 @@ pub fn process_env() -> Env {
 }
 
 #[must_use]
-fn old_env_name(name: &str) -> Option<String> {
-    name.strip_prefix(NEW_ENV)
-        .map(|rest| format!("{OLD_ENV}{rest}"))
-}
-
-#[must_use]
 pub fn env_value(env: &Env, name: &str) -> Option<String> {
-    let set = |k: &str| env.get(k).filter(|v| !v.is_empty()).cloned();
-    set(name).or_else(|| old_env_name(name).and_then(|old| set(&old)))
+    env.get(name).filter(|v| !v.is_empty()).cloned()
 }
 
 #[must_use]
@@ -92,19 +82,12 @@ pub fn header_name(suffix: &str) -> String {
 }
 
 #[must_use]
-pub fn old_header_name(suffix: &str) -> String {
-    format!("x-memory-{suffix}")
-}
-
-#[must_use]
 pub fn header_value<'a>(headers: &'a [(String, String)], suffix: &str) -> Option<&'a str> {
-    let find = |n: String| {
-        headers
-            .iter()
-            .find(|(k, _)| *k == n)
-            .map(|(_, v)| v.as_str())
-    };
-    find(header_name(suffix)).or_else(|| find(old_header_name(suffix)))
+    let n = header_name(suffix);
+    headers
+        .iter()
+        .find(|(k, _)| *k == n)
+        .map(|(_, v)| v.as_str())
 }
 
 #[cfg(test)]
@@ -119,14 +102,8 @@ mod tests {
     ];
 
     #[test]
-    fn every_old_name_has_a_new_twin_and_both_resolve() {
+    fn a_bfm_name_resolves() {
         for name in SAMPLE {
-            let old = old_env_name(name).unwrap_or_default();
-            assert!(old.starts_with(OLD_ENV), "{name}");
-            assert_eq!(
-                env_value(&env_of([(old.as_str(), "o")]), name).as_deref(),
-                Some("o")
-            );
             assert_eq!(
                 env_value(&env_of([(name, "n")]), name).as_deref(),
                 Some("n")
@@ -135,13 +112,12 @@ mod tests {
     }
 
     #[test]
-    fn the_new_name_wins_over_the_old_one() {
+    fn the_old_env_name_is_ignored() {
         let env = env_of([("BFM_X", "new"), ("MEMORY_X", "old")]);
         assert_eq!(env_value(&env, "BFM_X").as_deref(), Some("new"));
         let env = env_of([("BFM_X", ""), ("MEMORY_X", "old")]);
-        assert_eq!(env_value(&env, "BFM_X").as_deref(), Some("old"));
+        assert_eq!(env_value(&env, "BFM_X"), None);
         assert_eq!(env_value(&env, "BFM_Y"), None);
-        assert_eq!(env_value(&env, "MEMORY_X").as_deref(), Some("old"));
     }
 
     #[test]
@@ -191,15 +167,10 @@ mod tests {
     }
 
     #[test]
-    fn a_header_resolves_under_either_name() {
+    fn a_header_resolves_under_the_bfm_name_only() {
         let h = |k: &str| vec![(k.to_owned(), "5".to_owned())];
         assert_eq!(header_value(&h("x-bfm-stale-ok"), "stale-ok"), Some("5"));
-        assert_eq!(header_value(&h("x-memory-stale-ok"), "stale-ok"), Some("5"));
+        assert_eq!(header_value(&h("x-memory-stale-ok"), "stale-ok"), None);
         assert_eq!(header_value(&h("x-other"), "stale-ok"), None);
-        let both = vec![
-            ("x-memory-cache".to_owned(), "old".to_owned()),
-            ("x-bfm-cache".to_owned(), "new".to_owned()),
-        ];
-        assert_eq!(header_value(&both, "cache"), Some("new"));
     }
 }

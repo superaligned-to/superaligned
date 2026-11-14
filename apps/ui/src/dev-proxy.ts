@@ -6,5 +6,4 @@ export const sameSite = (headers: Headers): false | undefined => {
   return site === undefined || site === "same-origin" || site === "none" ? undefined : false;
 };
 
-export const proxyTarget = (env: Record<string, string | undefined>): string =>
-  env.BFM_URL ?? env.MEMORY_URL ?? "http://127.0.0.1:8787";
+export const proxyTarget = (env: Record<string, string | undefined>): string => env.BFM_URL ?? "http://127.0.0.1:8787";

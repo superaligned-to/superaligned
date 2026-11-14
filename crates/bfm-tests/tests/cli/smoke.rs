@@ -442,7 +442,7 @@ async fn a_new_dir_holding_only_the_old_config_name_is_read() {
 }
 
 #[tokio::test]
-async fn the_bfm_env_name_wins_and_the_memory_name_still_works() {
+async fn the_memory_env_name_is_ignored_and_the_bfm_name_is_read() {
     let home = temp_dir("cli-names-home-");
     let cwd = temp_dir("cli-names-cwd-");
     let new = home.path().join(".bfm");
@@ -453,12 +453,7 @@ async fn the_bfm_env_name_wins_and_the_memory_name_still_works() {
         &[("MEMORY_STORAGE_DRIVER", "filesystem")],
     )
     .await;
-    assert_eq!(old_only.exit_code, 1);
-    assert!(
-        joined(&old_only.err).contains("filesystem"),
-        "{:?}",
-        old_only.err
-    );
+    assert_eq!(old_only.exit_code, 0, "{:?}", old_only.err);
     let new_only = exports(
         home.path(),
         cwd.path(),
@@ -466,16 +461,11 @@ async fn the_bfm_env_name_wins_and_the_memory_name_still_works() {
     )
     .await;
     assert_eq!(new_only.exit_code, 1);
-    let both = exports(
-        home.path(),
-        cwd.path(),
-        &[
-            ("BFM_STORAGE_DRIVER", "sqlite"),
-            ("MEMORY_STORAGE_DRIVER", "filesystem"),
-        ],
-    )
-    .await;
-    assert_eq!(both.exit_code, 0, "{:?}", both.err);
+    assert!(
+        joined(&new_only.err).contains("filesystem"),
+        "{:?}",
+        new_only.err
+    );
 }
 
 #[tokio::test]

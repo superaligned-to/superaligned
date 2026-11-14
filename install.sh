@@ -2,10 +2,10 @@
 set -euo pipefail
 
 REPO_URL="https://github.com/superaligned-to/bfm"
-VERSION="${BFM_VERSION:-${MEMORY_VERSION:-latest}}"
-INSTALL_DIR="${BFM_INSTALL_DIR:-${MEMORY_INSTALL_DIR:-${HOME}/.local/bin}}"
-RELEASE_BASE_URL="${BFM_RELEASE_BASE_URL:-${MEMORY_RELEASE_BASE_URL:-}}"
-NO_PROMPT="${BFM_NO_PROMPT:-${MEMORY_NO_PROMPT:-}}"
+VERSION="${BFM_VERSION:-latest}"
+INSTALL_DIR="${BFM_INSTALL_DIR:-${HOME}/.local/bin}"
+RELEASE_BASE_URL="${BFM_RELEASE_BASE_URL:-}"
+NO_PROMPT="${BFM_NO_PROMPT:-}"
 
 if [ -n "${RELEASE_BASE_URL}" ]; then
   BASE_URL="${RELEASE_BASE_URL%/}"
@@ -48,7 +48,7 @@ if ! command -v curl >/dev/null 2>&1; then
   exit 1
 fi
 
-archive="memory-${target}.tar.gz"
+archive="bfm-${target}.tar.gz"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 
@@ -67,12 +67,11 @@ if [ "${actual}" != "${expected}" ]; then
   exit 1
 fi
 
-tar -xzf "${tmp}/${archive}" -C "${tmp}" bfm memory
+tar -xzf "${tmp}/${archive}" -C "${tmp}" bfm
 mkdir -p "${INSTALL_DIR}"
 install -m 0755 "${tmp}/bfm" "${INSTALL_DIR}/bfm"
-install -m 0755 "${tmp}/memory" "${INSTALL_DIR}/memory"
 
-echo "installed ${INSTALL_DIR}/bfm (and ${INSTALL_DIR}/memory as an alias)"
+echo "installed ${INSTALL_DIR}/bfm"
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*)
     ;;

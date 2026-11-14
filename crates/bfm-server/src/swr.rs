@@ -58,8 +58,7 @@ impl Swr {
             let age = at.elapsed().as_secs().to_string();
             return reply
                 .clone()
-                .with_header(&bfm_core::compat::header_name("cache"), &age)
-                .with_header(&bfm_core::compat::old_header_name("cache"), &age);
+                .with_header(&bfm_core::compat::header_name("cache"), &age);
         }
         let reply = fill().await;
         if reply.status == 200 {

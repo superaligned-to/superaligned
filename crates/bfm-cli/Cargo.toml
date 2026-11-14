@@ -1,6 +1,6 @@
 [package]
 name = "bfm-cli"
-description = "The `bfm` binary (also installed as `memory`): command table, serve/daemon, hook and mcp-bridge modes, harness install plans."
+description = "The `bfm` binary: command table, serve/daemon, hook and mcp-bridge modes, harness install plans."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,10 +10,6 @@ repository.workspace = true
 [[bin]]
 name = "bfm"
 path = "src/main.rs"
-
-[[bin]]
-name = "memory"
-path = "src/bin/memory.rs"
 
 [lints]
 workspace = true

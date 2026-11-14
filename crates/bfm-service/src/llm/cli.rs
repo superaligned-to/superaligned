@@ -21,7 +21,7 @@ use crate::config::{default_home, expand_tilde};
 
 /// The only parent variables a CLI backend inherits: enough to find its
 /// binary, its home, its login and the network. Every key, token and
-/// `BFM_*` or `MEMORY_*` setting the host holds stays behind.
+/// `BFM_*` setting the host holds stays behind.
 pub const ENV_ALLOWLIST: [&str; 22] = [
     "PATH",
     "HOME",
