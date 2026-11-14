@@ -1553,6 +1553,21 @@ impl StorageLike for PostgresStorage {
     fn memory_changes(&self, from: &str, to: &str) -> Option<Vec<String>> {
         self.backend.changes.since(from, to)
     }
+
+    async fn schema_version(&self) -> Result<Option<(i64, i64)>, StoreError> {
+        let row = self
+            .backend
+            .work_client()
+            .await?
+            .client()
+            .query_one(
+                "select version::bigint from schema_version where singleton",
+                &[],
+            )
+            .await
+            .map_err(store_error)?;
+        Ok(Some((row.get(0), i64::from(schema::CURRENT_VERSION))))
+    }
 }
 
 #[cfg(test)]

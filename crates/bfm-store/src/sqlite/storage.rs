@@ -604,4 +604,18 @@ impl StorageLike for SqliteStorage {
     fn memory_changes(&self, from: &str, to: &str) -> Option<Vec<String>> {
         self.db.changes.since(from, to)
     }
+
+    async fn schema_version(&self) -> Result<Option<(i64, i64)>, StoreError> {
+        let v = self
+            .db
+            .call(|conn| {
+                Ok(conn.query_row(
+                    "select version from schema_version where singleton = 1",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?)
+            })
+            .await?;
+        Ok(Some((v, super::schema::VERSION)))
+    }
 }

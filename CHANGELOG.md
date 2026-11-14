@@ -10,6 +10,8 @@ The OSS repository is currently private.
 
 ### Added
 
+- `GET /readyz` and `HEAD /readyz`, answered before authentication: 200 `{"ok":true}` when the database answers within two seconds, its schema version is current and semantic search is warm, otherwise 503 `{"ok":false,"reasons":[...]}` with `database_unreachable`, `schema_stale` or `embeddings_warming`. `GET /v1/health` now carries `database` (`ok`, `schemaVersion`, `currentSchemaVersion`) and its `ok` is false when the schema is stale or the database is unreachable. `/healthz` is unchanged.
+
 - `sslrootcert` in a PostgreSQL DSN (URL query or keyword form): with `sslmode=verify-ca` or `verify-full` the server certificate is verified against the PEM bundle at that path instead of the platform trust store. An unreadable or empty bundle is refused.
 
 - `sdks/typescript` (`@superaligned-to/bfm`, on Effect), `sdks/rust` (crate `bfm`) and `sdks/python` (`bfm`, sync and async), clients for the HTTP API with health, namespaces, memories, recalls, turns and ingest. Each is an independent project with its own toolchain, lockfile, gate, tag prefix (`sdk-ts-v`, `sdk-rs-v`, `sdk-py-v`) and path-filtered CI workflow with a live lane against a server built from the same tree; release workflows build and check the packages and publish nothing. `scripts/sync-sdk-contracts.mjs` copies `docs/openapi.json` into each SDK's `contracts/` and `pnpm check:guards` fails when a copy differs. None is published yet. See `sdks/README.md`.

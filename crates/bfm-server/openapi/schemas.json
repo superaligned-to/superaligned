@@ -61,6 +61,16 @@
     "required": ["ok"],
     "properties": {
       "ok": { "type": "boolean" },
+      "database": {
+        "type": "object",
+        "required": ["ok"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "schemaVersion": { "type": "integer" },
+          "currentSchemaVersion": { "type": "integer" },
+          "error": { "type": "string" }
+        }
+      },
       "alerts": {
         "type": "object",
         "description": "Present for callers that may see operational detail.",

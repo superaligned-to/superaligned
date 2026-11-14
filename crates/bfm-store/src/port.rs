@@ -426,6 +426,14 @@ pub trait StorageLike: Send + Sync {
     fn memory_revision(&self) -> impl Future<Output = Result<Option<String>, StoreError>> + Send {
         std::future::ready(Ok(None))
     }
+
+    /// The stored schema version and the one this engine writes. `None` means
+    /// the backend keeps no versioned schema.
+    fn schema_version(
+        &self,
+    ) -> impl Future<Output = Result<Option<(i64, i64)>, StoreError>> + Send {
+        std::future::ready(Ok(None))
+    }
 }
 
 /// Carries the static half of the contract (`clearAllStaticCaches`), so the

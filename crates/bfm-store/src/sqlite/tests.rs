@@ -25,6 +25,26 @@ fn sqlite_urls_name_a_file() {
 }
 
 #[tokio::test]
+async fn schema_version_reports_current_and_stale() {
+    let dir = crate::tests_support::temp_dir("memory-sqlite-");
+    let store = open(dir.path());
+    let storage = store.storage();
+    assert_eq!(
+        storage.schema_version().await.ok(),
+        Some(Some((schema::VERSION, schema::VERSION)))
+    );
+    store
+        .db
+        .call(|conn| Ok(conn.execute("update schema_version set version = 3", [])?))
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        storage.schema_version().await.ok(),
+        Some(Some((3, schema::VERSION)))
+    );
+}
+
+#[tokio::test]
 async fn a_reopened_file_keeps_its_identity_and_refuses_a_newer_schema() {
     let dir = crate::tests_support::temp_dir("memory-sqlite-");
     let first = open(dir.path()).identity().to_owned();
