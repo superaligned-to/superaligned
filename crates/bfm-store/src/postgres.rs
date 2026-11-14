@@ -49,6 +49,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_postgres::config::SslMode;
 use tokio_postgres::row::Row;
@@ -121,17 +123,16 @@ pub(crate) fn store_error(error: tokio_postgres::Error) -> StoreError {
     StoreError::message(error.to_string())
 }
 
-/// Splits `sslmode` out of a DSN (URL query or libpq keyword form) so the
-/// value can be translated to a `tokio-postgres` mode; answers the DSN
-/// without it and the declared value.
+/// Splits one parameter (`sslmode`, `sslrootcert`) out of a DSN (URL query or
+/// libpq keyword form); answers the DSN without it and the declared value.
 #[must_use]
-pub fn take_sslmode(dsn: &str) -> (String, Option<String>) {
+pub fn take_param(dsn: &str, key: &str) -> (String, Option<String>) {
     if let Some((base, query)) = dsn.split_once('?') {
         let mut kept: Vec<&str> = Vec::new();
-        let mut mode = None;
+        let mut val = None;
         for pair in query.split('&') {
             match pair.split_once('=') {
-                Some(("sslmode", value)) => mode = Some(value.to_owned()),
+                Some((k, v)) if k == key => val = Some(v.to_owned()),
                 _ if !pair.is_empty() => kept.push(pair),
                 _ => {}
             }
@@ -141,17 +142,17 @@ pub fn take_sslmode(dsn: &str) -> (String, Option<String>) {
         } else {
             format!("{base}?{}", kept.join("&"))
         };
-        (cleaned, mode)
+        (cleaned, val)
     } else {
         let mut kept: Vec<&str> = Vec::new();
-        let mut mode = None;
+        let mut val = None;
         for token in dsn.split_whitespace() {
             match token.split_once('=') {
-                Some(("sslmode", value)) => mode = Some(value.to_owned()),
+                Some((k, v)) if k == key => val = Some(v.to_owned()),
                 _ => kept.push(token),
             }
         }
-        (kept.join(" "), mode)
+        (kept.join(" "), val)
     }
 }
 
@@ -233,9 +234,9 @@ impl rustls::client::danger::ServerCertVerifier for UnverifiedCertificates {
 }
 
 /// The rustls client configuration for a DSN that asks for TLS: the ring
-/// provider this workspace pins, and — for `verify-ca`/`verify-full` — the
-/// platform's trust store.
-fn tls_connector(verified: bool) -> Result<MakeRustlsConnect, StoreError> {
+/// provider this workspace pins, and, for `verify-ca`/`verify-full`, the
+/// certificates of `sslrootcert` when declared, else the platform trust store.
+fn tls_config(verified: bool, rootcert: Option<&Path>) -> Result<rustls::ClientConfig, StoreError> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -243,10 +244,26 @@ fn tls_connector(verified: bool) -> Result<MakeRustlsConnect, StoreError> {
             StoreError::message(format!("could not build the TLS configuration: {error}"))
         })?;
     let config = if verified {
-        let loaded = rustls_native_certs::load_native_certs();
         let mut roots = rustls::RootCertStore::empty();
-        for certificate in loaded.certs {
-            let _ = roots.add(certificate);
+        if let Some(path) = rootcert {
+            let bad = |err: String| {
+                StoreError::message(format!(
+                    "could not load sslrootcert {}: {err}",
+                    path.display()
+                ))
+            };
+            let iter = CertificateDer::pem_file_iter(path).map_err(|err| bad(err.to_string()))?;
+            for cert in iter {
+                let cert = cert.map_err(|err| bad(err.to_string()))?;
+                roots.add(cert).map_err(|err| bad(err.to_string()))?;
+            }
+            if roots.is_empty() {
+                return Err(bad("no certificates found".to_owned()));
+            }
+        } else {
+            for certificate in rustls_native_certs::load_native_certs().certs {
+                let _ = roots.add(certificate);
+            }
         }
         builder.with_root_certificates(roots).with_no_client_auth()
     } else {
@@ -260,7 +277,7 @@ fn tls_connector(verified: bool) -> Result<MakeRustlsConnect, StoreError> {
             .with_custom_certificate_verifier(Arc::new(UnverifiedCertificates))
             .with_no_client_auth()
     };
-    Ok(MakeRustlsConnect::new(config))
+    Ok(config)
 }
 
 /// A connection the pool can hand out.
@@ -413,8 +430,14 @@ impl Pool {
         })
     }
 
-    fn config(&self) -> Result<(Config, bool), StoreError> {
-        let (cleaned, declared) = take_sslmode(&self.url);
+    fn config(&self) -> Result<(Config, bool, Option<PathBuf>), StoreError> {
+        let (cleaned, declared) = take_param(&self.url, "sslmode");
+        let (cleaned, rootcert) = take_param(&cleaned, "sslrootcert");
+        let rootcert = match rootcert {
+            Some(v) if cleaned.contains("://") => Some(decode_uri_component(&v)?),
+            v => v,
+        }
+        .map(PathBuf::from);
         let mut config: Config = cleaned
             .parse()
             .map_err(|error| StoreError::message(format!("invalid PostgreSQL DSN: {error}")))?;
@@ -424,11 +447,11 @@ impl Pool {
         // The Node client sets `search_path` at connection time; this is the
         // same startup parameter. The schema name is validated first.
         config.options(format!("-c search_path={}", self.schema));
-        Ok((config, verified))
+        Ok((config, verified, rootcert))
     }
 
     async fn connect(&self) -> Result<Client, StoreError> {
-        let (config, verified) = self.config()?;
+        let (config, verified, rootcert) = self.config()?;
         match config.get_ssl_mode() {
             SslMode::Disable => {
                 let (client, connection) = config.connect(NoTls).await.map_err(store_error)?;
@@ -436,7 +459,7 @@ impl Pool {
                 Ok(client)
             }
             _ => {
-                let connector = tls_connector(verified)?;
+                let connector = MakeRustlsConnect::new(tls_config(verified, rootcert.as_deref())?);
                 let (client, connection) = config.connect(connector).await.map_err(store_error)?;
                 self.spawn_connection(connection);
                 Ok(client)
