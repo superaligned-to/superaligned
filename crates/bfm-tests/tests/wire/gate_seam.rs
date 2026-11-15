@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use bfm_core::access::Capabilities;
-use bfm_core::js_json::JsonValue;
 use bfm_server::reply::err_reply;
 use bfm_server::transport::ParsedUrl;
 use bfm_server::{
     AccessRequest, Admitted, Backend, Call, Fail, Fut, Gate, Grant, Head, McpCall, Out, Reply,
 };
 use bfm_tests::http_bridge::{boot, exchange, fixture, parse, server_cfg, wire};
+use serde_json::Value;
 
 const EXTRA_ROUTES: [&str; 3] = ["GET /v1/health", "GET /v1/whoami", "POST /v1/whoami"];
 
@@ -25,10 +25,11 @@ impl Gate for BearerGate {
             (head.target == "/auth/status").then(|| {
                 Reply::json(
                     200,
-                    &JsonValue::Object(vec![(
-                        "mode".to_owned(),
-                        JsonValue::String("test".to_owned()),
-                    )]),
+                    &Value::Object(
+                        vec![("mode".to_owned(), Value::String("test".to_owned()))]
+                            .into_iter()
+                            .collect(),
+                    ),
                 )
             })
         })
@@ -90,21 +91,25 @@ impl Backend<String> for WhoAmI {
 
     fn call<'a>(&'a self, call: &'a Call<'a, String>) -> Fut<'a, Result<Out, Fail>> {
         Box::pin(async move {
-            Ok(Out::Json(JsonValue::Object(vec![
-                (
-                    "principal".to_owned(),
-                    JsonValue::String(call.principal.clone()),
-                ),
-                (
-                    "token".to_owned(),
-                    JsonValue::String(call.access.token_id.to_owned()),
-                ),
-            ])))
+            Ok(Out::Json(Value::Object(
+                vec![
+                    (
+                        "principal".to_owned(),
+                        Value::String(call.principal.clone()),
+                    ),
+                    (
+                        "token".to_owned(),
+                        Value::String(call.access.token_id.to_owned()),
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            )))
         })
     }
 
-    fn mcp<'a>(&'a self, call: &'a McpCall<'a, String>) -> Fut<'a, Result<JsonValue, Fail>> {
-        Box::pin(async move { Ok(JsonValue::String(call.principal.clone())) })
+    fn mcp<'a>(&'a self, call: &'a McpCall<'a, String>) -> Fut<'a, Result<Value, Fail>> {
+        Box::pin(async move { Ok(Value::String(call.principal.clone())) })
     }
 }
 
@@ -127,7 +132,7 @@ impl Backend<String> for Cold {
         Box::pin(async { Err(Fail::new(500, "unused")) })
     }
 
-    fn mcp<'a>(&'a self, _call: &'a McpCall<'a, String>) -> Fut<'a, Result<JsonValue, Fail>> {
+    fn mcp<'a>(&'a self, _call: &'a McpCall<'a, String>) -> Fut<'a, Result<Value, Fail>> {
         Box::pin(async { Err(Fail::new(500, "unused")) })
     }
 }

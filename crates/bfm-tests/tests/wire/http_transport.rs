@@ -176,8 +176,8 @@ async fn cors_allows_only_content_type_and_rejects_foreign_origins() {
 
 #[tokio::test]
 async fn a_panic_in_a_handler_answers_the_same_500_shape() {
-    use bfm_core::js_json::JsonValue;
     use bfm_server::{Backend, Call, Fail, Fut, McpCall, Out};
+    use serde_json::Value;
 
     struct Panics(Stub);
     impl Backend for Panics {
@@ -190,7 +190,7 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
         fn call<'a>(&'a self, _call: &'a Call<'a>) -> Fut<'a, Result<Out, Fail>> {
             Box::pin(async { panic!("handler exploded") })
         }
-        fn mcp<'a>(&'a self, call: &'a McpCall<'a>) -> Fut<'a, Result<JsonValue, Fail>> {
+        fn mcp<'a>(&'a self, call: &'a McpCall<'a>) -> Fut<'a, Result<Value, Fail>> {
             self.0.mcp(call)
         }
     }

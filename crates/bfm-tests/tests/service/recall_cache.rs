@@ -3,7 +3,6 @@ use std::path::Path;
 
 use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::entity_alias::{AliasEntry, Verdict};
-use bfm_core::js_json::JsonValue;
 use bfm_core::recall::RecallResult;
 use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
 use bfm_service::embeddings::Embeddings as _;
@@ -17,6 +16,7 @@ use bfm_service::vector_store::vector_store_for;
 use bfm_store::port::{MemoryPatch, StorageLike};
 use bfm_tests::recall_bench::{Bench, Prompt, open_bench};
 use bfm_tests::temp_dir;
+use serde_json::Value;
 
 #[path = "semantic_budget.rs"]
 mod semantic_budget;
@@ -172,10 +172,7 @@ async fn every_write_path_is_seen_by_the_next_recall() {
 
     bench
         .svc
-        .forget(
-            &bench.access_context(),
-            &JsonValue::String(written.id.clone()),
-        )
+        .forget(&bench.access_context(), &Value::String(written.id.clone()))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!ids(&bench, "zephyrine gateway").await.contains(&written.id));
@@ -354,8 +351,10 @@ async fn transfer_enforces_read_scope_and_moves_memory_vectors_and_projection() 
         frontmatter_patch: Some(FrontmatterPatch {
             set: vec![(
                 "updated".to_owned(),
-                bfm_core::js_json::JsonValue::String("2026-06-02T00:00:00.000Z".to_owned()),
-            )],
+                serde_json::Value::String("2026-06-02T00:00:00.000Z".to_owned()),
+            )]
+            .into_iter()
+            .collect(),
             clear: vec!["privateRef".to_owned()],
         }),
     };
@@ -423,7 +422,7 @@ async fn transfer_enforces_read_scope_and_moves_memory_vectors_and_projection() 
         moved
             .frontmatter
             .get("namespace")
-            .and_then(bfm_core::js_json::JsonValue::as_str),
+            .and_then(serde_json::Value::as_str),
         Some("ops")
     );
     assert_eq!(moved.content, content);
@@ -431,7 +430,7 @@ async fn transfer_enforces_read_scope_and_moves_memory_vectors_and_projection() 
         moved
             .frontmatter
             .get("updated")
-            .and_then(bfm_core::js_json::JsonValue::as_str),
+            .and_then(serde_json::Value::as_str),
         Some("2026-06-02T00:00:00.000Z")
     );
     assert!(moved.frontmatter.get("privateRef").is_none());
@@ -584,7 +583,7 @@ async fn with_memories_returns_the_packed_records_in_packed_order() {
     let json = out.to_json();
     let listed = json
         .get("memories")
-        .and_then(JsonValue::as_array)
-        .map_or(0, <[JsonValue]>::len);
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
     assert_eq!(listed, packed.len());
 }

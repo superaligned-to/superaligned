@@ -7,30 +7,31 @@
 //!   reload's ranked search and `missing`, and the space-mismatch refusal with
 //!   the bytes after the re-embed rewrite.
 
-use bfm_core::js_json::JsonValue;
 use bfm_service::embeddings::make_space;
 use bfm_service::vector_store::VectorStore;
 use bfm_tests::temp_dir;
+use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/curation/curation-cases.json");
 
-fn fixture() -> JsonValue {
-    JsonValue::from_json_str(FIXTURE).unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
+fn fixture() -> Value {
+    serde_json::from_str::<Value>(FIXTURE)
+        .unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     value
         .get(key)
         .unwrap_or_else(|| panic!("fixture has no {key}"))
 }
 
-fn array<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     field(value, key)
         .as_array()
         .unwrap_or_else(|| panic!("{key} is not an array"))
 }
 
-fn text<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     field(value, key)
         .as_str()
         .unwrap_or_else(|| panic!("{key} is not a string"))
@@ -46,9 +47,7 @@ async fn the_recorded_vectors_rank_and_report_missing_the_same_way() {
         field(field(case, "space"), "dimensions")
             .as_f64()
             .unwrap_or(0.0),
-        field(case, "space")
-            .get("revision")
-            .and_then(JsonValue::as_str),
+        field(case, "space").get("revision").and_then(Value::as_str),
     )
     .unwrap_or_else(|error| panic!("{error}"));
 
@@ -147,9 +146,7 @@ async fn the_recorded_space_mismatch_replays() {
         field(field(case, "space"), "dimensions")
             .as_f64()
             .unwrap_or(0.0),
-        field(case, "space")
-            .get("revision")
-            .and_then(JsonValue::as_str),
+        field(case, "space").get("revision").and_then(Value::as_str),
     )
     .unwrap_or_else(|error| panic!("{error}"));
     let other = VectorStore::open(dir.path(), "team", &other_space);

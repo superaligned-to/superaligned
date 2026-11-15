@@ -25,7 +25,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bfm_core::graph::build::{GraphFacts, graph_facts};
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions};
 use bfm_store::port::{MemoryPatch, StateStore, StorageLike, StoreError};
@@ -33,6 +32,7 @@ use bfm_store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage}
 use bfm_store::registry::{
     AnyStateStore, bind_state_store, list_state_files, read_state, write_state_file,
 };
+use serde_json::Value;
 use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
 
@@ -97,7 +97,7 @@ fn write(id: &str, namespace: &str, content: &str) -> MemoryWrite {
     }
 }
 
-fn patch(entries: &[(&str, JsonValue)]) -> MemoryPatch {
+fn patch(entries: &[(&str, Value)]) -> MemoryPatch {
     let mut patch = MemoryPatch::new();
     for (key, value) in entries {
         patch.set(*key, value.clone());
@@ -132,7 +132,7 @@ async fn access_count(store: &PostgresStore, id: &str) -> f64 {
         .unwrap_or_else(|| panic!("{id} must exist"));
     file.frontmatter
         .get("accessCount")
-        .and_then(JsonValue::as_f64)
+        .and_then(Value::as_f64)
         .unwrap_or(0.0)
 }
 
@@ -236,8 +236,8 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
             .update_memory(
                 "one",
                 &patch(&[
-                    ("tags", JsonValue::Array(vec![JsonValue::from("fresh")])),
-                    ("supersededBy", JsonValue::from("other")),
+                    ("tags", Value::Array(vec![Value::from("fresh")])),
+                    ("supersededBy", Value::from("other")),
                 ]),
                 &[],
             )
@@ -247,11 +247,8 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
     let patched = ok(a.storage().get_memory_by_id("one", None).await, "get")
         .unwrap_or_else(|| panic!("one must exist"));
     assert_eq!(
-        patched
-            .frontmatter
-            .get("tags")
-            .and_then(JsonValue::as_array),
-        Some([JsonValue::from("fresh")].as_slice())
+        patched.frontmatter.get("tags").and_then(Value::as_array),
+        Some(&vec![Value::from("fresh")])
     );
     ok(
         b.storage()
@@ -834,7 +831,7 @@ async fn a_bound_postgres_state_store_serves_registry_access() {
     );
     let queue = root.join("state").join("ingest-log.jsonl");
     assert!(
-        bfm_store::ledger::read_jsonl_window::<JsonValue>(&queue, 10)
+        bfm_store::ledger::read_jsonl_window::<Value>(&queue, 10)
             .await
             .is_err(),
         "a closed database must not read as an empty queue"

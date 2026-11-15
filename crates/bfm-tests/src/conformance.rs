@@ -6,10 +6,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::{MemoryCategory, MemoryFile, MemoryFrontmatter, MemoryWrite};
 use bfm_store::port::{MemoryPatch, StateStore, StorageFactory, StorageLike, StoreError};
 use bfm_store::vectors::{AnyVectorStore, SpaceHeader, VectorRow};
+use serde_json::Value;
 
 pub fn ok<T>(res: Result<T, StoreError>, what: &str) -> T {
     match res {
@@ -44,7 +44,7 @@ pub fn write(id: &str) -> MemoryWrite {
 }
 
 #[must_use]
-pub fn patch(entries: &[(&str, JsonValue)]) -> MemoryPatch {
+pub fn patch(entries: &[(&str, Value)]) -> MemoryPatch {
     let mut p = MemoryPatch::new();
     for (k, v) in entries {
         p.set(*k, v.clone());
@@ -90,10 +90,10 @@ pub async fn a_written_memory_is_retrievable_by_id<F: StorageFactory>(f: &F, dir
 pub async fn structured_attributes_round_trip<F: StorageFactory>(f: &F, dir: &Path) {
     let s = fresh(f, dir).await;
     let attrs = |pairs: [(&str, &str); 2]| {
-        JsonValue::Object(
+        Value::Object(
             pairs
                 .iter()
-                .map(|(k, v)| ((*k).to_owned(), JsonValue::from(*v)))
+                .map(|(k, v)| ((*k).to_owned(), Value::from(*v)))
                 .collect(),
         )
     };
@@ -126,12 +126,12 @@ pub async fn structured_attributes_round_trip<F: StorageFactory>(f: &F, dir: &Pa
     let of = |file: Option<MemoryFile>| {
         file.as_ref()
             .and_then(|file| file.frontmatter.get("structuredAttributes"))
-            .and_then(JsonValue::as_object)
+            .and_then(Value::as_object)
             .map(|entries| {
                 entries
                     .iter()
-                    .cloned()
-                    .collect::<std::collections::BTreeMap<String, JsonValue>>()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect::<std::collections::BTreeMap<String, Value>>()
             })
             .unwrap_or_default()
     };
@@ -196,7 +196,7 @@ pub async fn update_patches_frontmatter_only<F: StorageFactory>(f: &F, dir: &Pat
     let updated = ok(
         s.update_memory(
             "mem-round-trip",
-            &patch(&[("status", JsonValue::from("superseded"))]),
+            &patch(&[("status", Value::from("superseded"))]),
             &[],
         )
         .await,
@@ -241,7 +241,7 @@ pub async fn reads_are_scoped_by_namespace<F: StorageFactory>(f: &F, dir: &Path)
         again[0]
             .frontmatter
             .get("namespace")
-            .and_then(JsonValue::as_str),
+            .and_then(Value::as_str),
         Some(ns)
     );
 }
@@ -301,12 +301,8 @@ pub async fn a_previous_instance_writes_are_read<F: StorageFactory>(f: &F, dir: 
 pub async fn updating_an_unknown_id_creates_nothing<F: StorageFactory>(f: &F, dir: &Path) {
     let s = fresh(f, dir).await;
     let res = ok(
-        s.update_memory(
-            "ghost",
-            &patch(&[("status", JsonValue::from("archived"))]),
-            &[],
-        )
-        .await,
+        s.update_memory("ghost", &patch(&[("status", Value::from("archived"))]), &[])
+            .await,
         "update",
     );
     assert_eq!(res, None);
@@ -345,13 +341,13 @@ pub async fn record_recurrence_counts_and_leaves_the_rest<F: StorageFactory>(f: 
         .frontmatter
         .get("recurrence")
         .unwrap_or_else(|| panic!("the bump must be stored"));
-    assert_eq!(rec.get("count").and_then(JsonValue::as_f64), Some(2.0));
+    assert_eq!(rec.get("count").and_then(Value::as_f64), Some(2.0));
     assert_eq!(
-        rec.get("firstSeen").and_then(JsonValue::as_str),
+        rec.get("firstSeen").and_then(Value::as_str),
         Some("2026-03-02T00:00:00.000Z")
     );
     assert_eq!(
-        rec.get("lastSeen").and_then(JsonValue::as_str),
+        rec.get("lastSeen").and_then(Value::as_str),
         Some("2026-03-03T00:00:00.000Z")
     );
     assert_eq!(
@@ -360,17 +356,14 @@ pub async fn record_recurrence_counts_and_leaves_the_rest<F: StorageFactory>(f: 
     );
     assert_eq!(after.content, before.content);
     assert_eq!(
-        after
-            .frontmatter
-            .get("accessCount")
-            .and_then(JsonValue::as_f64),
+        after.frontmatter.get("accessCount").and_then(Value::as_f64),
         Some(3.0)
     );
     assert_eq!(
         after
             .frontmatter
             .get("lastAccessed")
-            .and_then(JsonValue::as_str),
+            .and_then(Value::as_str),
         Some("2026-02-01T00:00:00.000Z")
     );
 }
@@ -409,9 +402,9 @@ where
         .get("recurrence")
         .cloned()
         .unwrap_or_else(|| panic!("the bumps must be stored"));
-    assert_eq!(rec.get("count").and_then(JsonValue::as_f64), Some(20.0));
+    assert_eq!(rec.get("count").and_then(Value::as_f64), Some(20.0));
     assert_eq!(
-        rec.get("firstSeen").and_then(JsonValue::as_str),
+        rec.get("firstSeen").and_then(Value::as_str),
         Some("2026-03-04T00:00:00.000Z")
     );
 }
@@ -431,9 +424,9 @@ where
             .update_memory(
                 "mem-1",
                 &patch(&[
-                    ("status", JsonValue::from("superseded")),
-                    ("supersededBy", JsonValue::from("mem-2")),
-                    ("updated", JsonValue::from("2026-03-01T00:00:00.000Z")),
+                    ("status", Value::from("superseded")),
+                    ("supersededBy", Value::from("mem-2")),
+                    ("updated", Value::from("2026-03-01T00:00:00.000Z")),
                 ]),
                 &[],
             )
@@ -457,7 +450,7 @@ where
             .frontmatter
             .get("recurrence")
             .and_then(|r| r.get("count"))
-            .and_then(JsonValue::as_f64),
+            .and_then(Value::as_f64),
         Some(1.0),
         "the bump must survive"
     );
@@ -503,7 +496,7 @@ pub async fn clear_removes_fields<F: StorageFactory>(f: &F, dir: &Path) {
     let updated = ok(
         s.update_memory(
             "mem-1",
-            &patch(&[("status", JsonValue::from("active"))]),
+            &patch(&[("status", Value::from("active"))]),
             &["supersededBy"],
         )
         .await,
@@ -529,12 +522,8 @@ where
         let s = Arc::clone(&s);
         tasks.push(tokio::spawn(async move {
             let k = format!("k{i}");
-            s.update_memory(
-                "mem-1",
-                &patch(&[(k.as_str(), JsonValue::from("set"))]),
-                &[],
-            )
-            .await
+            s.update_memory("mem-1", &patch(&[(k.as_str(), Value::from("set"))]), &[])
+                .await
         }));
     }
     for t in tasks {
@@ -547,7 +536,7 @@ where
     for i in 0..10 {
         assert_eq!(
             after.frontmatter.get(&format!("k{i}")),
-            Some(&JsonValue::from("set")),
+            Some(&Value::from("set")),
             "k{i} was lost to a concurrent patch"
         );
     }

@@ -10,7 +10,7 @@ use bfm_core::graph::build::GraphFacts;
 use bfm_core::graph::store::{
     build_view, corpus_as_of, facts_as_of, facts_view, live_corpus, live_facts, source_facts,
 };
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::search::bm25::Bm25Index;
 use bfm_core::source::MapSource;
 use bfm_core::source::MemorySource;
@@ -18,6 +18,7 @@ use bfm_core::temporal::is_indexable;
 use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
 use bfm_service::service::projection::Projections;
 use bfm_store::port::{MemoryPatch, StorageLike};
+use serde_json::Value;
 
 const NAMESPACES: [&str; 2] = ["alpha", "beta"];
 const IDS: u64 = 14;
@@ -59,47 +60,51 @@ impl Rng {
     }
 }
 
-fn graph_fields(rng: &mut Rng) -> Vec<(&'static str, JsonValue)> {
+fn graph_fields(rng: &mut Rng) -> Vec<(&'static str, Value)> {
     let mut out = Vec::new();
     if rng.chance(70) {
-        out.push(("entityRef", JsonValue::from(rng.pick(&ENTITIES))));
+        out.push(("entityRef", Value::from(rng.pick(&ENTITIES))));
     }
     if rng.chance(50) {
-        out.push(("threadId", JsonValue::from(rng.pick(&["t1", "t2", " "]))));
+        out.push(("threadId", Value::from(rng.pick(&["t1", "t2", " "]))));
     }
     if rng.chance(50) {
         let n = rng.below(3);
         let links = (0..n)
             .map(|_| {
-                JsonValue::Object(vec![
-                    ("kind".to_owned(), JsonValue::from(rng.pick(&KINDS))),
-                    ("targetId".to_owned(), JsonValue::from(rng.id())),
-                ])
+                Value::Object(
+                    vec![
+                        ("kind".to_owned(), Value::from(rng.pick(&KINDS))),
+                        ("targetId".to_owned(), Value::from(rng.id())),
+                    ]
+                    .into_iter()
+                    .collect(),
+                )
             })
             .collect();
-        out.push(("links", JsonValue::Array(links)));
+        out.push(("links", Value::Array(links)));
     }
     if rng.chance(30) {
-        out.push(("supersededBy", JsonValue::from(rng.id())));
+        out.push(("supersededBy", Value::from(rng.id())));
     }
     if rng.chance(40) {
-        out.push(("status", JsonValue::from(rng.pick(&STATUSES))));
+        out.push(("status", Value::from(rng.pick(&STATUSES))));
     }
     if rng.chance(50) {
         let score = rng.below(100) as f64 / 100.0;
         out.push((
             "importance",
-            JsonValue::Object(vec![("score".to_owned(), JsonValue::Number(score))]),
+            Value::Object(vec![("score".to_owned(), num(score))].into_iter().collect()),
         ));
     }
     if rng.chance(30) {
-        out.push(("confidence", JsonValue::Number(rng.below(10) as f64 / 10.0)));
+        out.push(("confidence", num(rng.below(10) as f64 / 10.0)));
     }
     if rng.chance(30) {
-        out.push(("valid_at", JsonValue::from("2026-02-01T00:00:00.000Z")));
+        out.push(("valid_at", Value::from("2026-02-01T00:00:00.000Z")));
     }
     if rng.chance(20) {
-        out.push(("invalid_at", JsonValue::from("2026-05-01T00:00:00.000Z")));
+        out.push(("invalid_at", Value::from("2026-05-01T00:00:00.000Z")));
     }
     out
 }
@@ -249,7 +254,7 @@ pub async fn run<S: StorageLike>(storage: &S, seed: u64, steps: usize) {
                 let ns = current
                     .as_ref()
                     .and_then(|f| f.frontmatter.get("namespace"))
-                    .and_then(JsonValue::as_str)
+                    .and_then(Value::as_str)
                     .map_or_else(|| rng.pick(&NAMESPACES).to_owned(), str::to_owned);
                 storage
                     .write_memory(MemoryWrite {
@@ -282,7 +287,7 @@ pub async fn run<S: StorageLike>(storage: &S, seed: u64, steps: usize) {
                 let ns = src
                     .frontmatter
                     .get("namespace")
-                    .and_then(JsonValue::as_str)
+                    .and_then(Value::as_str)
                     .unwrap_or_default();
                 let to = if ns == NAMESPACES[0] {
                     NAMESPACES[1]

@@ -10,91 +10,92 @@
 mod common;
 
 use bfm_core::graph::store::{build_view, live_corpus};
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::recall::{GraphRecallOptions, RecallDeps};
 use bfm_core::search::local::LocalSearchBackend;
 use bfm_core::source::MapSource;
 use bfm_service::sweep::{Combination, SweepReport, SweepRequest, run_sweep};
 use bfm_store::port::StorageLike as _;
-use common::{array, canonical, field, fixture, num, open_store, seed_all, text};
+use common::{array, canonical, field, fixture, num_of, open_store, seed_all, text};
+use serde_json::Value;
 
-fn options_of(val: &JsonValue, as_of_ms: f64) -> GraphRecallOptions {
+fn options_of(val: &Value, as_of_ms: f64) -> GraphRecallOptions {
     GraphRecallOptions {
-        max_hops: num(val, "maxHops") as i64,
-        beam_width: num(val, "beamWidth") as usize,
-        min_score: num(val, "minScore"),
-        max_nodes: num(val, "maxNodes") as usize,
-        hop_decay: num(val, "hopDecay"),
+        max_hops: num_of(val, "maxHops") as i64,
+        beam_width: num_of(val, "beamWidth") as usize,
+        min_score: num_of(val, "minScore"),
+        max_nodes: num_of(val, "maxNodes") as usize,
+        hop_decay: num_of(val, "hopDecay"),
         as_of_ms,
     }
 }
 
-fn combination_of(val: &JsonValue, as_of_ms: f64) -> Combination {
+fn combination_of(val: &Value, as_of_ms: f64) -> Combination {
     Combination {
         id: text(val, "id").to_owned(),
-        limit: num(val, "limit") as i64,
-        budget_tokens: num(val, "budgetTokens") as i64,
+        limit: num_of(val, "limit") as i64,
+        budget_tokens: num_of(val, "budgetTokens") as i64,
         graph_options: options_of(field(val, "graphOptions"), as_of_ms),
-        mmr_lambda: num(val, "mmrLambda"),
+        mmr_lambda: num_of(val, "mmrLambda"),
     }
 }
 
-fn slim(rep: &SweepReport) -> JsonValue {
-    let str_val = |text: &str| JsonValue::String(text.to_owned());
+fn slim(rep: &SweepReport) -> Value {
+    let str_val = |text: &str| Value::String(text.to_owned());
     let combos = rep
         .combinations
         .iter()
         .map(|combo| {
             let res = &combo.result;
-            JsonValue::Object(vec![
-                ("id".to_owned(), str_val(&combo.id)),
-                ("clamped".to_owned(), JsonValue::Bool(combo.clamped)),
-                ("context".to_owned(), str_val(&res.context)),
-                ("truncated".to_owned(), JsonValue::Bool(res.truncated)),
-                ("degraded".to_owned(), JsonValue::Bool(res.degraded)),
-                (
-                    "seedCount".to_owned(),
-                    JsonValue::Number(res.seed_count as f64),
-                ),
-                (
-                    "expandedCount".to_owned(),
-                    JsonValue::Number(res.expanded_count as f64),
-                ),
-                (
-                    "includedIds".to_owned(),
-                    JsonValue::Array(
-                        res.included_memories
-                            .iter()
-                            .map(|mem| str_val(&mem.id))
-                            .collect(),
+            Value::Object(
+                vec![
+                    ("id".to_owned(), str_val(&combo.id)),
+                    ("clamped".to_owned(), Value::Bool(combo.clamped)),
+                    ("context".to_owned(), str_val(&res.context)),
+                    ("truncated".to_owned(), Value::Bool(res.truncated)),
+                    ("degraded".to_owned(), Value::Bool(res.degraded)),
+                    ("seedCount".to_owned(), num(res.seed_count as f64)),
+                    ("expandedCount".to_owned(), num(res.expanded_count as f64)),
+                    (
+                        "includedIds".to_owned(),
+                        Value::Array(
+                            res.included_memories
+                                .iter()
+                                .map(|mem| str_val(&mem.id))
+                                .collect(),
+                        ),
                     ),
-                ),
-            ])
+                ]
+                .into_iter()
+                .collect(),
+            )
         })
         .collect();
     let influence = rep
         .influence
         .iter()
         .map(|inf| {
-            JsonValue::Object(vec![
-                ("knob".to_owned(), str_val(&inf.knob)),
-                ("influential".to_owned(), JsonValue::Bool(inf.influential)),
-                (
-                    "comparisons".to_owned(),
-                    JsonValue::Number(inf.comparisons as f64),
-                ),
-                ("detail".to_owned(), str_val(&inf.detail)),
-            ])
+            Value::Object(
+                vec![
+                    ("knob".to_owned(), str_val(&inf.knob)),
+                    ("influential".to_owned(), Value::Bool(inf.influential)),
+                    ("comparisons".to_owned(), num(inf.comparisons as f64)),
+                    ("detail".to_owned(), str_val(&inf.detail)),
+                ]
+                .into_iter()
+                .collect(),
+            )
         })
         .collect();
-    JsonValue::Object(vec![
-        (
-            "searches".to_owned(),
-            JsonValue::Number(rep.searches as f64),
-        ),
-        ("influence".to_owned(), JsonValue::Array(influence)),
-        ("combinations".to_owned(), JsonValue::Array(combos)),
-    ])
+    Value::Object(
+        vec![
+            ("searches".to_owned(), num(rep.searches as f64)),
+            ("influence".to_owned(), Value::Array(influence)),
+            ("combinations".to_owned(), Value::Array(combos)),
+        ]
+        .into_iter()
+        .collect(),
+    )
 }
 
 #[tokio::test]
@@ -102,7 +103,7 @@ async fn the_recorded_sweep_replays() {
     let fixture = fixture();
     let fx = field(&fixture, "sweep");
     let namespace = text(fx, "namespace");
-    let as_of_ms = num(fx, "asOfMs");
+    let as_of_ms = num_of(fx, "asOfMs");
     let (_dir, storage) = open_store("memory-sweep-").await;
     seed_all(&storage, array(fx, "seeds")).await;
     let mut source = MapSource::new();

@@ -4,12 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_server::boot::{BootOpts, boot, runtime};
 use bfm_service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::temp_dir;
-use serde_json::{Value, json};
+use serde_json::Value;
+use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -80,7 +80,7 @@ fn recall_semantic_budget_validation_over_http_and_mcp() {
         .expect("create wire test runtime")
         .block_on(async {
             let dir = temp_dir("memory-recall-budget-wire-");
-            let config = JsonValue::from_json_str(
+            let config = serde_json::from_str::<Value>(
                 &json!({
                     "data_dir": dir.path(),
                     "storage_driver": "sqlite",
@@ -232,7 +232,7 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
             })
         };
         let dir = temp_dir("memory-budget-propagation-");
-        let config = JsonValue::from_json_str(
+        let config = serde_json::from_str::<Value>(
             &json!({
                 "data_dir": dir.path(),
                 "storage_driver": "sqlite",

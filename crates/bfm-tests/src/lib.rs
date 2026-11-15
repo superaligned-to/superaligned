@@ -14,8 +14,8 @@ pub mod stored_graph;
 
 use std::path::{Path, PathBuf};
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::MemoryFrontmatter;
+use serde_json::Value;
 
 pub fn install_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -32,31 +32,31 @@ pub use bfm_store::testing::{TempDir, bound_dir, temp_dir};
 /// Reads a JSON manifest through the core JSON value (the same parser both
 /// engines' writers feed).
 #[must_use]
-pub fn read_manifest(path: &Path) -> JsonValue {
+pub fn read_manifest(path: &Path) -> Value {
     let raw = std::fs::read_to_string(path)
         .unwrap_or_else(|error| panic!("could not read {}: {error}", path.display()));
-    JsonValue::from_json_str(&raw)
+    serde_json::from_str::<Value>(&raw)
         .unwrap_or_else(|error| panic!("{} is not JSON: {error}", path.display()))
 }
 
 #[must_use]
-pub fn json_str<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+pub fn json_str<'a>(value: &'a Value, key: &str) -> &'a str {
     value
         .get(key)
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .unwrap_or_else(|| panic!("{key} is missing or not a string in {value}"))
 }
 
 #[must_use]
-pub fn json_array<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+pub fn json_array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value
         .get(key)
-        .and_then(JsonValue::as_array)
+        .and_then(Value::as_array)
         .unwrap_or_else(|| panic!("{key} is missing or not an array"))
 }
 
 #[must_use]
-pub fn memory_frontmatter_entries(frontmatter: &MemoryFrontmatter) -> Vec<(String, JsonValue)> {
+pub fn memory_frontmatter_entries(frontmatter: &MemoryFrontmatter) -> Vec<(String, Value)> {
     frontmatter
         .entries()
         .map(|(key, value)| (key.to_owned(), value.clone()))

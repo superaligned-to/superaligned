@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_server::backend::agent_conv::list_response;
 use bfm_server::transport::guard_policy_for;
 use bfm_server::{Backend, Call, Fail, Fut, Gate, LocalGate, McpCall, Out, Server, ServerCfg};
@@ -15,12 +14,12 @@ use tokio::task::JoinHandle;
 use crate::repo_root;
 
 pub struct Stub;
-fn s(text: &str) -> JsonValue {
-    JsonValue::String(text.to_owned())
+fn s(text: &str) -> Value {
+    Value::String(text.to_owned())
 }
 
-fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(
+fn obj(entries: Vec<(&str, Value)>) -> Value {
+    Value::Object(
         entries
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
@@ -57,21 +56,21 @@ impl Backend for Stub {
                 "GET /v1/health" => Ok(Out::Json(obj(vec![("status", s("ok"))]))),
                 "POST /v1/memories" => Ok(Out::Json(obj(vec![("echo", call.body.clone())]))),
                 "DELETE /v1/memories/{id}" => {
-                    Ok(Out::Json(obj(vec![("forgotten", JsonValue::Bool(true))])))
+                    Ok(Out::Json(obj(vec![("forgotten", Value::Bool(true))])))
                 }
                 "GET /v1/memories/{id}" => {
                     let id = call.id;
                     if let Some(fail) = id.and_then(failure_for) {
                         return Err(fail);
                     }
-                    Ok(Out::Json(obj(vec![("id", id.map_or(JsonValue::Null, s))])))
+                    Ok(Out::Json(obj(vec![("id", id.map_or(Value::Null, s))])))
                 }
                 "GET /v1/graph" => {
                     let opts = ["namespace", "asOf"]
                         .iter()
                         .filter_map(|name| call.url.get(name).map(|v| ((*name).to_owned(), s(v))))
                         .collect();
-                    Ok(Out::Json(obj(vec![("opts", JsonValue::Object(opts))])))
+                    Ok(Out::Json(obj(vec![("opts", Value::Object(opts))])))
                 }
                 "GET /v1/namespaces" => {
                     let items: Vec<String> = ["alpha", "beta", "gamma"]
@@ -79,7 +78,7 @@ impl Backend for Stub {
                         .map(|n| (*n).to_owned())
                         .collect();
                     list_response(call, &items, Clone::clone, false, |page| {
-                        JsonValue::Array(page.iter().map(|n| s(n)).collect())
+                        Value::Array(page.iter().map(|n| s(n)).collect())
                     })
                 }
                 other => Err(Fail::new(404, format!("no stub for {other}"))),
@@ -87,7 +86,7 @@ impl Backend for Stub {
         })
     }
 
-    fn mcp<'a>(&'a self, _call: &'a McpCall<'a>) -> Fut<'a, Result<JsonValue, Fail>> {
+    fn mcp<'a>(&'a self, _call: &'a McpCall<'a>) -> Fut<'a, Result<Value, Fail>> {
         Box::pin(async { Err(Fail::other("no stub for mcp")) })
     }
 }
@@ -100,7 +99,7 @@ pub fn fixture() -> Value {
 }
 
 pub fn server_cfg(doc: &Value) -> ServerCfg {
-    let origins: Vec<JsonValue> = doc["uiOrigins"]
+    let origins: Vec<Value> = doc["uiOrigins"]
         .as_array()
         .into_iter()
         .flatten()
@@ -108,7 +107,7 @@ pub fn server_cfg(doc: &Value) -> ServerCfg {
         .collect();
     let raw = obj(vec![
         ("data_dir", s("/tmp/memory-http-bridge")),
-        ("ui_origins", JsonValue::Array(origins)),
+        ("ui_origins", Value::Array(origins)),
     ]);
     let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|err| panic!("{err:?}"));
     ServerCfg {

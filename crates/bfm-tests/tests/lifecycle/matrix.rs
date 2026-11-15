@@ -15,43 +15,43 @@
 //! runner differs in shape (outcomes returned instead of a test
 //! framework registering them), not in what it guarantees.
 
-use bfm_core::js_json::JsonValue;
 use bfm_tests::lifecycle::{
     Flush, MATRIX_ROWS, MatrixRow, ProviderIdentity, RowOutcome, Stage, lifecycle_test_name,
     run_lifecycle_matrix,
 };
+use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/lifecycle-matrix.json");
 
-fn fixture() -> JsonValue {
-    match JsonValue::from_json_str(FIXTURE) {
+fn fixture() -> Value {
+    match serde_json::from_str::<Value>(FIXTURE) {
         Ok(value) => value,
         Err(error) => panic!("fixture is not JSON: {error}"),
     }
 }
 
-fn array<'a>(value: &'a JsonValue, path: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, path: &str) -> &'a [Value] {
     match value.as_array() {
         Some(items) => items,
         None => panic!("{path} is not an array"),
     }
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str, path: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str, path: &str) -> &'a Value {
     match value.get(key) {
         Some(field) => field,
         None => panic!("{path}.{key} is missing"),
     }
 }
 
-fn text_of(value: &JsonValue, path: &str) -> String {
+fn text_of(value: &Value, path: &str) -> String {
     match value.as_str() {
         Some(text) => text.to_owned(),
         None => panic!("{path} is not a string"),
     }
 }
 
-fn bool_of(value: &JsonValue, path: &str) -> bool {
+fn bool_of(value: &Value, path: &str) -> bool {
     match value.as_bool() {
         Some(flag) => flag,
         None => panic!("{path} is not a boolean"),

@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::types::MemoryFile;
 use bfm_service::buffer::{Role, Turn};
 use bfm_service::chunk::Chunk;
@@ -40,38 +40,40 @@ use bfm_service::persist::PersistDeps;
 use bfm_store::port::StorageLike as _;
 use bfm_store::sqlite::SqliteStorage;
 use bfm_tests::temp_dir;
+use serde_json::Value;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/curation/import-cases.json");
 
-fn fixture() -> JsonValue {
-    JsonValue::from_json_str(FIXTURE).unwrap_or_else(|err| panic!("fixture is not JSON: {err}"))
+fn fixture() -> Value {
+    serde_json::from_str::<Value>(FIXTURE)
+        .unwrap_or_else(|err| panic!("fixture is not JSON: {err}"))
 }
 
-fn field<'a>(val: &'a JsonValue, key: &str) -> &'a JsonValue {
+fn field<'a>(val: &'a Value, key: &str) -> &'a Value {
     val.get(key)
         .unwrap_or_else(|| panic!("fixture has no {key}"))
 }
 
-fn array<'a>(val: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+fn array<'a>(val: &'a Value, key: &str) -> &'a [Value] {
     field(val, key)
         .as_array()
         .unwrap_or_else(|| panic!("{key} is not an array"))
 }
 
-fn text<'a>(val: &'a JsonValue, key: &str) -> &'a str {
+fn text<'a>(val: &'a Value, key: &str) -> &'a str {
     field(val, key)
         .as_str()
         .unwrap_or_else(|| panic!("{key} is not a string"))
 }
 
-fn opt_str(val: &JsonValue, key: &str) -> Option<String> {
-    val.get(key).and_then(JsonValue::as_str).map(str::to_owned)
+fn opt_str(val: &Value, key: &str) -> Option<String> {
+    val.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
-fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(
+fn obj(entries: Vec<(&str, Value)>) -> Value {
+    Value::Object(
         entries
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
@@ -79,42 +81,42 @@ fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
     )
 }
 
-fn s(val: &str) -> JsonValue {
-    JsonValue::String(val.to_owned())
+fn s(val: &str) -> Value {
+    Value::String(val.to_owned())
 }
 
-fn canonical(val: &JsonValue) -> JsonValue {
+fn canonical(val: &Value) -> Value {
     match val {
-        JsonValue::Array(items) => JsonValue::Array(items.iter().map(canonical).collect()),
-        JsonValue::Object(entries) => {
-            let mut sorted: Vec<(String, JsonValue)> = entries
+        Value::Array(items) => Value::Array(items.iter().map(canonical).collect()),
+        Value::Object(entries) => {
+            let mut sorted: Vec<(String, Value)> = entries
                 .iter()
                 .map(|(k, v)| (k.clone(), canonical(v)))
                 .collect();
             sorted.sort_by(|a, b| a.0.cmp(&b.0));
-            JsonValue::Object(sorted)
+            Value::Object(sorted.into_iter().collect())
         }
         other => other.clone(),
     }
 }
 
-fn to_json<T: serde::Serialize>(val: &T) -> JsonValue {
+fn to_json<T: serde::Serialize>(val: &T) -> Value {
     let line = serde_json::to_string(val).unwrap_or_else(|err| panic!("{err}"));
-    JsonValue::from_json_str(&line).unwrap_or_else(|err| panic!("{err}"))
+    serde_json::from_str::<Value>(&line).unwrap_or_else(|err| panic!("{err}"))
 }
 
-fn uint(val: &JsonValue, key: &str) -> Option<usize> {
-    val.get(key).and_then(JsonValue::as_f64).map(|n| n as usize)
+fn uint(val: &Value, key: &str) -> Option<usize> {
+    val.get(key).and_then(Value::as_f64).map(|n| n as usize)
 }
 
-fn result_of<T>(res: Result<T, String>, ok: impl FnOnce(T) -> JsonValue) -> JsonValue {
+fn result_of<T>(res: Result<T, String>, ok: impl FnOnce(T) -> Value) -> Value {
     match res {
         Ok(v) => obj(vec![("ok", ok(v))]),
         Err(msg) => obj(vec![("error", s(&msg))]),
     }
 }
 
-fn source_result(res: Result<String, ImportSourceError>) -> JsonValue {
+fn source_result(res: Result<String, ImportSourceError>) -> Value {
     match res {
         Ok(v) => obj(vec![("ok", s(&v))]),
         Err(err) => obj(vec![
@@ -130,7 +132,7 @@ fn source_result(res: Result<String, ImportSourceError>) -> JsonValue {
     }
 }
 
-fn expect_result(case: &JsonValue, actual: &JsonValue, name: &str) {
+fn expect_result(case: &Value, actual: &Value, name: &str) {
     for key in ["ok", "error", "code"] {
         assert_eq!(
             case.get(key).map(canonical),
@@ -145,16 +147,16 @@ fn slugs_normalise_like_node() {
     for case in array(&fixture(), "slugs") {
         let input = field(case, "input");
         let actual = result_of(normalise_slug(input).map_err(|e| e.0), |v| s(&v));
-        expect_result(case, &actual, &input.to_json_string());
+        expect_result(case, &actual, &input.to_string());
     }
 }
 
-fn chunk_json(c: &Chunk) -> JsonValue {
+fn chunk_json(c: &Chunk) -> Value {
     obj(vec![
-        ("index", JsonValue::Number(c.index as f64)),
+        ("index", num(c.index as f64)),
         (
             "breadcrumb",
-            JsonValue::Array(c.breadcrumb.iter().map(|b| s(b)).collect()),
+            Value::Array(c.breadcrumb.iter().map(|b| s(b)).collect()),
         ),
         ("text", s(&c.text)),
         ("hash", s(&c.hash)),
@@ -171,7 +173,7 @@ fn chunks_split_like_node() {
         };
         let actual = result_of(
             chunk_document(text(case, "text"), &opts).map_err(|e| e.0),
-            |v| JsonValue::Array(v.iter().map(chunk_json).collect()),
+            |v| Value::Array(v.iter().map(chunk_json).collect()),
         );
         expect_result(case, &actual, name);
     }
@@ -213,7 +215,7 @@ impl Transport for ModelStub {
     }
 }
 
-fn model_answers(fx: &JsonValue) -> BTreeMap<String, String> {
+fn model_answers(fx: &Value) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let legacy = obj(vec![(
         "modelCalls",
@@ -227,11 +229,11 @@ fn model_answers(fx: &JsonValue) -> BTreeMap<String, String> {
     for step in groups.iter().flatten() {
         for call in step
             .get("modelCalls")
-            .and_then(JsonValue::as_array)
-            .unwrap_or(&[])
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
         {
             if let Some(answer) = call.get("answer") {
-                out.insert(text(call, "user").to_owned(), answer.to_json_string());
+                out.insert(text(call, "user").to_owned(), answer.to_string());
             }
         }
     }
@@ -250,7 +252,7 @@ fn stub_client(stub: Arc<ModelStub>) -> LlmClient {
 struct JsonSchema;
 
 impl Schema for JsonSchema {
-    fn parse(&self, val: &JsonValue) -> Result<JsonValue, String> {
+    fn parse(&self, val: &Value) -> Result<Value, String> {
         parse_extraction_output(val)
             .map(|out| out.to_json())
             .map_err(|issues| issues.message())
@@ -414,7 +416,7 @@ async fn md_files(storage: &SqliteStorage) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn seen_json(stub: &ModelStub, from: usize) -> Vec<JsonValue> {
+fn seen_json(stub: &ModelStub, from: usize) -> Vec<Value> {
     let seen = stub.seen.lock().unwrap_or_else(|e| e.into_inner());
     seen[from..]
         .iter()
@@ -422,7 +424,7 @@ fn seen_json(stub: &ModelStub, from: usize) -> Vec<JsonValue> {
         .collect()
 }
 
-fn expected_calls(step: &JsonValue) -> Vec<JsonValue> {
+fn expected_calls(step: &Value) -> Vec<Value> {
     array(step, "modelCalls")
         .iter()
         .map(|c| {
@@ -465,12 +467,12 @@ async fn the_recorded_imports_replay() {
             ..ImportRequest::default()
         };
         req.chunk_options.max_chunks = uint(step, "maxChunks");
-        let mut progress: Vec<JsonValue> = Vec::new();
+        let mut progress: Vec<Value> = Vec::new();
         let res = run_import(&deps, &req, &mut |p| progress.push(to_json(p))).await;
         let actual = result_of(res.map_err(|e| e.0), |o| to_json(&o));
         expect_result(step, &actual, name);
         assert_eq!(
-            canonical(&JsonValue::Array(progress)),
+            canonical(&Value::Array(progress)),
             canonical(field(step, "progress")),
             "{name}: progress"
         );
@@ -487,7 +489,7 @@ async fn the_recorded_imports_replay() {
     }
 }
 
-async fn settle(jobs: &ImportJobs, id: &str) -> JsonValue {
+async fn settle(jobs: &ImportJobs, id: &str) -> Value {
     for _ in 0..500 {
         if let Some(job) = jobs.get(id)
             && job.state != JobState::Running
@@ -527,7 +529,7 @@ async fn the_recorded_jobs_and_manifest_replay() {
             "url" => ImportSourceKind::Url,
             _ => ImportSourceKind::Text,
         };
-        let throws = run.get("afterThrows").and_then(JsonValue::as_bool) == Some(true);
+        let throws = run.get("afterThrows").and_then(Value::as_bool) == Some(true);
         let calls = Arc::clone(&after_calls);
         let id = jobs.start(ImportJobStart {
             namespace: ns.to_owned(),
@@ -557,7 +559,7 @@ async fn the_recorded_jobs_and_manifest_replay() {
         assert_eq!(made, array(run, "modelCalls").len(), "{name}: model calls");
     }
     assert_eq!(
-        canonical(&JsonValue::Array(
+        canonical(&Value::Array(
             after_calls
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -607,7 +609,7 @@ async fn the_recorded_jobs_and_manifest_replay() {
             .ok()
             .flatten()
             .is_some(),
-        jobs_fx.get("legacyManifest").and_then(JsonValue::as_bool) == Some(true)
+        jobs_fx.get("legacyManifest").and_then(Value::as_bool) == Some(true)
     );
     for (ns, key) in [
         ("main", "listMain"),
@@ -643,7 +645,7 @@ fn source_bodies_parse_like_node() {
             )]),
             Err(err) => source_result(Err(err)),
         };
-        expect_result(case, &actual, &field(case, "body").to_json_string());
+        expect_result(case, &actual, &field(case, "body").to_string());
     }
 }
 
@@ -689,10 +691,9 @@ async fn the_path_guard_replays() {
         let raw = text(case, "value");
         let val = raw.replace("<T>", &base.to_string_lossy());
         let actual = match read_path_source(&val, &data).await {
-            Ok(body) if body.len() > 100 => obj(vec![(
-                "ok",
-                obj(vec![("length", JsonValue::Number(body.len() as f64))]),
-            )]),
+            Ok(body) if body.len() > 100 => {
+                obj(vec![("ok", obj(vec![("length", num(body.len() as f64))]))])
+            }
             other => source_result(other),
         };
         expect_result(case, &actual, raw);
@@ -707,7 +708,7 @@ fn json_str(val: &str) -> String {
     serde_json::to_string(val).unwrap_or_default()
 }
 
-async fn respond(mut sock: tokio::net::TcpStream, specs: Arc<JsonValue>) {
+async fn respond(mut sock: tokio::net::TcpStream, specs: Arc<Value>) {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 2048];
     while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -743,7 +744,7 @@ async fn respond(mut sock: tokio::net::TcpStream, specs: Arc<JsonValue>) {
             .await;
         return;
     };
-    if spec.get("mode").and_then(JsonValue::as_str) == Some("echo") {
+    if spec.get("mode").and_then(Value::as_str) == Some("echo") {
         let body = format!(
             "{{\"host\":{},\"url\":{},\"accept\":{}}}",
             json_str(&hdr("host")),
@@ -757,7 +758,7 @@ async fn respond(mut sock: tokio::net::TcpStream, specs: Arc<JsonValue>) {
         let _ = sock.write_all(out.as_bytes()).await;
         return;
     }
-    if spec.get("hang").and_then(JsonValue::as_bool) == Some(true) {
+    if spec.get("hang").and_then(Value::as_bool) == Some(true) {
         tokio::time::sleep(Duration::from_secs(60)).await;
         return;
     }
@@ -765,18 +766,19 @@ async fn respond(mut sock: tokio::net::TcpStream, specs: Arc<JsonValue>) {
     let mut out = format!("HTTP/1.1 {status} X\r\n");
     for (k, v) in spec
         .get("headers")
-        .and_then(JsonValue::as_object)
-        .unwrap_or(&[])
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
     {
         out.push_str(&format!("{k}: {}\r\n", v.as_str().unwrap_or_default()));
     }
-    if let Some(chunks) = spec.get("chunks").and_then(JsonValue::as_array) {
+    if let Some(chunks) = spec.get("chunks").and_then(Value::as_array) {
         out.push_str("transfer-encoding: chunked\r\nconnection: close\r\n\r\n");
         for c in chunks {
             let c = c.as_str().unwrap_or_default();
             out.push_str(&format!("{:x}\r\n{c}\r\n", c.len()));
         }
-        if spec.get("stall").and_then(JsonValue::as_bool) != Some(true) {
+        if spec.get("stall").and_then(Value::as_bool) != Some(true) {
             out.push_str("0\r\n\r\n");
             let _ = sock.write_all(out.as_bytes()).await;
             return;
@@ -785,10 +787,7 @@ async fn respond(mut sock: tokio::net::TcpStream, specs: Arc<JsonValue>) {
         tokio::time::sleep(Duration::from_secs(60)).await;
         return;
     }
-    let body = spec
-        .get("body")
-        .and_then(JsonValue::as_str)
-        .unwrap_or_default();
+    let body = spec.get("body").and_then(Value::as_str).unwrap_or_default();
     if status != 204 {
         out.push_str(&format!("content-length: {}\r\n", body.len()));
     }
@@ -796,7 +795,7 @@ async fn respond(mut sock: tokio::net::TcpStream, specs: Arc<JsonValue>) {
     let _ = sock.write_all(out.as_bytes()).await;
 }
 
-async fn serve(listener: TcpListener, specs: Arc<JsonValue>) {
+async fn serve(listener: TcpListener, specs: Arc<Value>) {
     loop {
         let Ok((sock, _)) = listener.accept().await else {
             return;
@@ -828,7 +827,7 @@ async fn the_url_fetch_guards_replay() {
             .replace("<DEAD>", &dead.to_string());
         let mut opts = UrlFetchOptions::default();
         match case.get("resolve") {
-            Some(JsonValue::Array(addrs)) => {
+            Some(Value::Array(addrs)) => {
                 let addrs: Vec<String> = addrs
                     .iter()
                     .filter_map(|a| a.as_str().map(str::to_owned))
@@ -851,9 +850,9 @@ async fn the_url_fetch_guards_replay() {
         opts.cap = uint(case, "cap");
         opts.deadline_ms = uint(case, "deadlineMs").map(|n| n as u64);
         let actual = source_result(fetch_url_source(&url, &opts).await);
-        let normalised = JsonValue::from_json_str(
+        let normalised = serde_json::from_str::<Value>(
             &actual
-                .to_json_string()
+                .to_string()
                 .replace(&port.to_string(), "<PORT>")
                 .replace(&dead.to_string(), "<DEAD>"),
         )

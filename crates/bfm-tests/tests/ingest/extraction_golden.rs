@@ -9,45 +9,46 @@
 //!   and every refusal with zod's own issue paths and messages;
 //! - the verdict cases and the fail-open sentence shape.
 
-use bfm_core::js_json::JsonValue;
 use bfm_service::extraction::{ExtractionOutput, extraction_instruction, parse_extraction_output};
 use bfm_service::judge::{JUDGE_SYSTEM, build_judge_messages, parse_verdict};
+use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/ingest/extraction-cases.json");
 
-fn fixture() -> JsonValue {
-    JsonValue::from_json_str(FIXTURE).unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
+fn fixture() -> Value {
+    serde_json::from_str::<Value>(FIXTURE)
+        .unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     value
         .get(key)
         .unwrap_or_else(|| panic!("fixture has no {key}"))
 }
 
-fn array<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     field(value, key)
         .as_array()
         .unwrap_or_else(|| panic!("{key} is not an array"))
 }
 
-fn text<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     field(value, key)
         .as_str()
         .unwrap_or_else(|| panic!("{key} is not a string"))
 }
 
 /// Key order is not part of the contract: canonicalize before comparing.
-fn canonical(value: &JsonValue) -> JsonValue {
+fn canonical(value: &Value) -> Value {
     match value {
-        JsonValue::Array(items) => JsonValue::Array(items.iter().map(canonical).collect()),
-        JsonValue::Object(entries) => {
-            let mut sorted: Vec<(String, JsonValue)> = entries
+        Value::Array(items) => Value::Array(items.iter().map(canonical).collect()),
+        Value::Object(entries) => {
+            let mut sorted: Vec<(String, Value)> = entries
                 .iter()
                 .map(|(key, value)| (key.clone(), canonical(value)))
                 .collect();
             sorted.sort_by(|left, right| left.0.cmp(&right.0));
-            JsonValue::Object(sorted)
+            Value::Object(sorted.into_iter().collect())
         }
         other => other.clone(),
     }
@@ -66,7 +67,7 @@ fn the_recorded_output_cases_replay() {
     assert!(!cases.is_empty());
     for case in cases {
         let name = text(case, "name");
-        let input = JsonValue::from_json_str(&field(case, "input").to_json_string())
+        let input = serde_json::from_str::<Value>(&field(case, "input").to_string())
             .unwrap_or_else(|error| panic!("{name}: input: {error}"));
         let output = parse_extraction_output(&input);
         let recorded_ok = field(case, "ok").as_bool().unwrap_or(false);
@@ -103,7 +104,7 @@ fn the_recorded_judge_text_and_verdict_cases_replay() {
     assert_eq!(JUDGE_SYSTEM, text(judge, "system"));
     for case in array(judge, "cases") {
         let name = text(case, "name");
-        let input = JsonValue::from_json_str(&field(case, "input").to_json_string())
+        let input = serde_json::from_str::<Value>(&field(case, "input").to_string())
             .unwrap_or_else(|error| panic!("{name}: input: {error}"));
         let verdict = parse_verdict(&input);
         let recorded_ok = field(case, "ok").as_bool().unwrap_or(false);
@@ -167,7 +168,7 @@ fn an_empty_output_serializes_as_the_schema_would() {
         corrections: Vec::new(),
     };
     assert_eq!(
-        output.to_json().to_json_string(),
+        output.to_json().to_string(),
         r#"{"facts":[],"corrections":[]}"#
     );
 }

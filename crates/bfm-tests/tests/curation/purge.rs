@@ -11,15 +11,15 @@ mod common;
 
 use std::path::Path;
 
-use bfm_core::js_json::JsonValue;
 use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space};
 use bfm_service::llm::TransportFuture;
 use bfm_service::purge::{PurgeDeps, PurgeOptions, purge_candidates, run_purge};
 use bfm_service::vector_store::vector_store_for;
 use common::{
-    FaultyRemove, array, assert_bytes, canonical, field, file_bytes, fixture, flag, num,
+    FaultyRemove, array, assert_bytes, canonical, field, file_bytes, fixture, flag, num_of,
     open_store, put_file, seed_all, snapshot_namespaces, text, to_json,
 };
+use serde_json::Value;
 
 struct Stub {
     space: EmbeddingSpace,
@@ -44,15 +44,15 @@ impl Embeddings for Stub {
     }
 }
 
-async fn replay(fx: &JsonValue, run: &JsonValue) {
+async fn replay(fx: &Value, run: &Value) {
     let name = text(run, "name");
     let namespace = text(fx, "namespace");
     let now = text(fx, "now");
-    let space = make_space(text(fx, "model"), num(fx, "dimensions"), None)
+    let space = make_space(text(fx, "model"), num_of(fx, "dimensions"), None)
         .unwrap_or_else(|err| panic!("{err}"));
     let (dir, storage) = open_store("memory-purge-").await;
     seed_all(&storage, array(fx, "seeds")).await;
-    let files = field(fx, "files").as_object().unwrap_or(&[]);
+    let files = field(fx, "files").as_object().into_iter().flatten();
     for (rel, body) in files {
         if !rel.ends_with("vectors.jsonl") {
             put_file(dir.path(), rel, body.as_str().unwrap_or_default()).await;
@@ -103,7 +103,7 @@ async fn replay(fx: &JsonValue, run: &JsonValue) {
         embeddings: if with_embeddings { Some(&stub) } else { None },
     };
     let opts = PurgeOptions {
-        window_days: num(run, "windowDays"),
+        window_days: num_of(run, "windowDays"),
         apply: flag(run, "apply"),
     };
     let report = run_purge(&deps, namespace, &opts)
@@ -119,7 +119,7 @@ async fn replay(fx: &JsonValue, run: &JsonValue) {
         canonical(field(run, "memories")),
         "{name}: memories"
     );
-    for (rel, expected) in field(run, "files").as_object().unwrap_or(&[]) {
+    for (rel, expected) in field(run, "files").as_object().into_iter().flatten() {
         if rel.ends_with("vectors.jsonl") {
             if with_embeddings {
                 let mut want: Vec<String> = expected
@@ -127,8 +127,8 @@ async fn replay(fx: &JsonValue, run: &JsonValue) {
                     .unwrap_or_default()
                     .lines()
                     .skip(1)
-                    .filter_map(|line| JsonValue::from_json_str(line).ok())
-                    .filter_map(|row| row.get("id").and_then(JsonValue::as_str).map(str::to_owned))
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .filter_map(|row| row.get("id").and_then(Value::as_str).map(str::to_owned))
                     .collect();
                 want.sort();
                 let db = bfm_store::registry::vector_store_at(dir.path())

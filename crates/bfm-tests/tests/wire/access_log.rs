@@ -1,9 +1,9 @@
 use std::sync::{Arc, Mutex};
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::log;
 use bfm_server::{Backend, Call, Fail, Fut, McpCall, Out};
 use bfm_tests::http_bridge::{Stub, boot, exchange, fixture, local_gate, parse, server_cfg, wire};
+use serde_json::Value;
 
 static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -36,7 +36,7 @@ impl Backend for Logs {
             self.0.call(call).await
         })
     }
-    fn mcp<'a>(&'a self, call: &'a McpCall<'a>) -> Fut<'a, Result<JsonValue, Fail>> {
+    fn mcp<'a>(&'a self, call: &'a McpCall<'a>) -> Fut<'a, Result<Value, Fail>> {
         self.0.mcp(call)
     }
 }

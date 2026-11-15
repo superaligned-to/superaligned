@@ -7,43 +7,43 @@
 //! token list (case folding, length filtering, non-ASCII runs), and the collapse
 //! cases assert membership and the absorbed duplicate ids.
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::search::bm25::{Bm25Index, tokenize};
 use bfm_core::search::collapse::{
     CollapseOptions, CollapsibleRow, collapse_near_duplicates, token_similarity,
 };
+use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/search/ranking-vectors.json");
 
-fn fixture() -> JsonValue {
-    match JsonValue::from_json_str(FIXTURE) {
+fn fixture() -> Value {
+    match serde_json::from_str::<Value>(FIXTURE) {
         Ok(value) => value,
         Err(error) => panic!("fixture is not JSON: {error}"),
     }
 }
 
-fn array<'a>(value: &'a JsonValue, path: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, path: &str) -> &'a [Value] {
     match value.as_array() {
         Some(items) => items,
         None => panic!("{path} is not an array"),
     }
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str, path: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str, path: &str) -> &'a Value {
     match value.get(key) {
         Some(field) => field,
         None => panic!("{path}.{key} is missing"),
     }
 }
 
-fn text(value: &JsonValue, path: &str) -> String {
+fn text(value: &Value, path: &str) -> String {
     match value.as_str() {
         Some(text) => text.to_owned(),
         None => panic!("{path} is not a string"),
     }
 }
 
-fn number(value: &JsonValue, path: &str) -> f64 {
+fn number(value: &Value, path: &str) -> f64 {
     match value.as_f64() {
         Some(number) => number,
         None => panic!("{path} is not a number"),
@@ -70,7 +70,7 @@ fn within_one_ulp(actual: f64, expected: f64) -> bool {
     actual.to_bits().abs_diff(expected.to_bits()) <= 1
 }
 
-fn corpus_of(node: &JsonValue, path: &str) -> Vec<(String, String)> {
+fn corpus_of(node: &Value, path: &str) -> Vec<(String, String)> {
     array(field(node, "corpus", path), path)
         .iter()
         .enumerate()

@@ -8,8 +8,8 @@
 
 use bfm_core::content_hash::compute_hash;
 use bfm_core::frontmatter::{parse_memory, serialize_frontmatter, serialize_memory};
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::MemoryFrontmatter;
+use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/store/frontmatter-shapes.json");
 
@@ -28,24 +28,24 @@ const NOT_A_FIXED_POINT: [&str; 7] = [
     "whitespace-only-required-field",
 ];
 
-fn fixture() -> JsonValue {
-    match JsonValue::from_json_str(FIXTURE) {
+fn fixture() -> Value {
+    match serde_json::from_str::<Value>(FIXTURE) {
         Ok(value) => value,
         Err(error) => panic!("fixture is not JSON: {error}"),
     }
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str, shape: &str) -> &'a str {
-    match value.get(key).and_then(JsonValue::as_str) {
+fn field<'a>(value: &'a Value, key: &str, shape: &str) -> &'a str {
+    match value.get(key).and_then(Value::as_str) {
         Some(text) => text,
         None => panic!("{shape}: {key} is missing or not a string"),
     }
 }
 
-fn shape_entries(shape: &JsonValue) -> Vec<(String, JsonValue)> {
-    match shape.get("fields").and_then(JsonValue::as_str) {
-        Some(fields) => match JsonValue::from_json_str(fields) {
-            Ok(JsonValue::Object(entries)) => entries,
+fn shape_entries(shape: &Value) -> serde_json::Map<String, Value> {
+    match shape.get("fields").and_then(Value::as_str) {
+        Some(fields) => match serde_json::from_str::<Value>(fields) {
+            Ok(Value::Object(entries)) => entries,
             Ok(_) => panic!("fields is not an object"),
             Err(error) => panic!("fields is not JSON: {error}"),
         },
@@ -53,9 +53,9 @@ fn shape_entries(shape: &JsonValue) -> Vec<(String, JsonValue)> {
     }
 }
 
-fn named_shapes() -> Vec<(String, JsonValue)> {
+fn named_shapes() -> Vec<(String, Value)> {
     let fixture = fixture();
-    let shapes = match fixture.get("shapes").and_then(JsonValue::as_array) {
+    let shapes = match fixture.get("shapes").and_then(Value::as_array) {
         Some(shapes) => shapes,
         None => panic!("fixture has no shapes array"),
     };
@@ -150,7 +150,7 @@ fn every_recorded_shape_parses_re_serialises_and_hashes() {
 #[test]
 fn every_recorded_refusal_keeps_its_message() {
     let fixture = fixture();
-    let rejected = match fixture.get("rejected").and_then(JsonValue::as_array) {
+    let rejected = match fixture.get("rejected").and_then(Value::as_array) {
         Some(rejected) => rejected,
         None => panic!("fixture has no rejected array"),
     };

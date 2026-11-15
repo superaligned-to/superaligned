@@ -3,12 +3,12 @@
 use std::time::{Duration, Instant};
 
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_server::boot::{BootOpts, Booted, boot, runtime};
 use bfm_service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::temp_dir;
-use serde_json::{Value, json};
+use serde_json::Value;
+use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
@@ -62,7 +62,7 @@ async fn start(extra: Value) -> Daemon {
             base.insert(k.clone(), v.clone());
         }
     }
-    let raw = JsonValue::from_json_str(&cfg.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    let raw = serde_json::from_str::<Value>(&cfg.to_string()).unwrap_or_else(|e| panic!("{e}"));
     let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
         cfg,

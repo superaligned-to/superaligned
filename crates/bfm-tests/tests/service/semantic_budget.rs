@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::recall::Surface;
 use bfm_core::types::{MemoryCategory, MemoryFile, MemoryFrontmatter, MemoryWrite};
 use bfm_service::config::parse_config;
@@ -32,6 +32,8 @@ use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
+use serde_json::Map;
+use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -226,7 +228,7 @@ async fn service<S: StorageLike + 'static>(
         .ensure_directories()
         .await
         .expect("initialize memory storage");
-    let raw = JsonValue::from_json_str(&serde_json::json!({
+    let raw = serde_json::from_str::<Value>(&serde_json::json!({
         "data_dir": dir.to_string_lossy(), "storage_driver": "sqlite", "listen_address": "127.0.0.1",
         "namespaces": [{"name": "team"}, {"name": "archive"}]
     }).to_string()).expect("service config JSON");
@@ -246,7 +248,7 @@ async fn service<S: StorageLike + 'static>(
 
 fn request(prompt: &str, budget: Option<f64>) -> RecallIn {
     let mut req = RecallIn::new(prompt);
-    req.semantic_budget_ms = budget.map(JsonValue::Number);
+    req.semantic_budget_ms = budget.map(num);
     req.overrides.trace = true;
     req.overrides.max_hops = Some(2.0);
     req.overrides.beam_width = Some(10.0);
@@ -458,18 +460,18 @@ async fn invalid_raw_budgets_are_refused_at_entry_before_scope_resolution_or_emb
     let storage = Arc::new(dir.storage());
     let svc = service(dir.path(), storage, provider.embeddings()).await;
     for value in [
-        JsonValue::Null,
-        JsonValue::Bool(true),
-        JsonValue::String("100".to_owned()),
-        JsonValue::Array(vec![]),
-        JsonValue::Object(vec![]),
-        JsonValue::Number(0.0),
-        JsonValue::Number(-1.0),
-        JsonValue::Number(1.5),
-        JsonValue::Number(30_001.0),
-        JsonValue::Number(f64::NAN),
-        JsonValue::Number(f64::INFINITY),
-        JsonValue::Number(f64::NEG_INFINITY),
+        Value::Null,
+        Value::Bool(true),
+        Value::String("100".to_owned()),
+        Value::Array(vec![]),
+        Value::Object(Map::new()),
+        num(0.0),
+        num(-1.0),
+        num(1.5),
+        num(30_001.0),
+        num(f64::NAN),
+        num(f64::INFINITY),
+        num(f64::NEG_INFINITY),
     ] {
         let mut req = request("quartz gateway", None);
         req.semantic_budget_ms = Some(value.clone());

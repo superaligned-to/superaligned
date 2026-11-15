@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_server::boot::{BootOpts, boot, runtime};
 use bfm_service::config::parse_config;
 use bfm_store::port::StateStore as _;
@@ -12,6 +11,7 @@ use bfm_store::registry::{AnyStateStore, bind_state_store};
 use bfm_store::sqlite::{DEFAULT_FILE, open_sqlite};
 use bfm_store::vectors::AnyVectorStore;
 use bfm_tests::http_bridge::{exchange, parse, wire};
+use serde_json::Value;
 use serde_json::json;
 
 const NS: &str = "team";
@@ -181,7 +181,7 @@ fn queue_reads_on_a_large_store() {
                 return;
             }
         }
-        let raw = JsonValue::from_json_str(
+        let raw = serde_json::from_str::<Value>(
             &json!({
                 "data_dir": dir.to_string_lossy(),
                 "storage_driver": "sqlite",

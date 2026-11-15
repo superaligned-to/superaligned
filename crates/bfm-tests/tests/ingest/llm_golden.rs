@@ -22,7 +22,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use bfm_core::js_json::JsonValue;
 use bfm_service::llm::codex::{
     CodexTransport, CodexTransportOptions, LoginStatus, ProbeLoginOptions, ProcessSpawner,
     SpawnResult, Spawner, parse_usage, probe_login, summarize_failure, summarize_stderr,
@@ -37,38 +36,37 @@ use bfm_service::llm::{
     extract_json,
 };
 use bfm_tests::temp_dir;
+use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/ingest/llm-cases.json");
 
-fn fixture() -> JsonValue {
-    JsonValue::from_json_str(FIXTURE).unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
+fn fixture() -> Value {
+    serde_json::from_str::<Value>(FIXTURE)
+        .unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     value
         .get(key)
         .unwrap_or_else(|| panic!("fixture has no {key}"))
 }
 
-fn array<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     field(value, key)
         .as_array()
         .unwrap_or_else(|| panic!("{key} is not an array"))
 }
 
-fn text<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     field(value, key)
         .as_str()
         .unwrap_or_else(|| panic!("{key} is not a string"))
 }
 
-fn opt_number(value: &JsonValue, key: &str) -> Option<f64> {
-    match value.get(key) {
-        Some(JsonValue::Number(number)) => Some(*number),
-        _ => None,
-    }
+fn opt_number(value: &Value, key: &str) -> Option<f64> {
+    value.get(key).and_then(Value::as_f64)
 }
 
 fn role_of(text: &str) -> ChatRole {
@@ -90,8 +88,8 @@ fn the_recorded_extract_json_cases_replay() {
         if recorded_ok {
             let value = result.unwrap_or_else(|error| panic!("{input}: {error}"));
             assert_eq!(
-                value.to_json_string(),
-                field(case, "value").to_json_string(),
+                value.to_string(),
+                field(case, "value").to_string(),
                 "{input}"
             );
         } else {
@@ -269,8 +267,8 @@ fn the_recorded_openai_pure_cases_replay() {
         let recorded = field(case, "headers");
         let expected: Vec<(String, String)> = recorded
             .as_object()
-            .unwrap_or(&[])
-            .iter()
+            .into_iter()
+            .flatten()
             .map(|(name, value)| (name.clone(), value.as_str().unwrap_or_default().to_owned()))
             .collect();
         let mut actual = build_headers(key);
@@ -298,7 +296,7 @@ fn the_recorded_openai_pure_cases_replay() {
         let usage = read_usage(field(case, "payload"));
         let recorded = field(case, "usage");
         let expected = match recorded {
-            JsonValue::Null => None,
+            Value::Null => None,
             other => Some(CompletionUsage {
                 input_tokens: opt_number(other, "inputTokens"),
                 output_tokens: opt_number(other, "outputTokens"),
@@ -439,7 +437,7 @@ async fn the_recorded_openai_requests_go_out_over_a_real_socket() {
             "{name}"
         );
         let recorded_headers = field(recorded_sent, "headers");
-        for (header, value) in recorded_headers.as_object().unwrap_or(&[]) {
+        for (header, value) in recorded_headers.as_object().into_iter().flatten() {
             let expected = format!(
                 "{header}: {value}",
                 value = value.as_str().unwrap_or_default()
@@ -450,11 +448,11 @@ async fn the_recorded_openai_requests_go_out_over_a_real_socket() {
             assert!(found, "{name}: header {expected} not sent");
         }
         let body_start = captured.find("\r\n\r\n").unwrap_or(0) + 4;
-        let body = JsonValue::from_json_str(captured[body_start..].trim())
+        let body = serde_json::from_str::<Value>(captured[body_start..].trim())
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         assert_eq!(
-            body.to_json_string(),
-            field(recorded_sent, "body").to_json_string(),
+            body.to_string(),
+            field(recorded_sent, "body").to_string(),
             "{name}: body"
         );
     }

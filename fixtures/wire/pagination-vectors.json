@@ -56,13 +56,8 @@
     },
     {
       "limit": true,
-      "refused": null,
-      "accepted": {
-        "limit": 1,
-        "items": [
-          "d"
-        ]
-      }
+      "refused": "RangeError: limit must be an integer from 1 to 100",
+      "accepted": null
     },
     {
       "limit": null,

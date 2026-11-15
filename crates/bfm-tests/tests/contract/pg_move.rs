@@ -9,10 +9,10 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
 use bfm_store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
+use serde_json::Value;
 use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
 
@@ -120,9 +120,7 @@ async fn move_memory_retargets_the_namespace_in_one_transaction() {
     let read = ok(storage.get_memory_by_id("mem-1", None).await, "get")
         .unwrap_or_else(|| panic!("the record must exist"));
     assert_eq!(
-        read.frontmatter
-            .get("namespace")
-            .and_then(JsonValue::as_str),
+        read.frontmatter.get("namespace").and_then(Value::as_str),
         Some("destination-space")
     );
     assert!(

@@ -1,4 +1,3 @@
-use bfm_core::js_json::JsonValue;
 use bfm_core::recall::{RecallDeps, RecallRequest, TurnSeeds, assembly_sourced, seed_stage};
 use bfm_core::search::local::LocalSearchBackend;
 use bfm_core::search::port::SearchHit;
@@ -22,9 +21,9 @@ fn fact(v: &Value, ns: &str) -> MemoryFile {
     if let Some(ids) = v["sourceTurnIds"].as_array() {
         let ids = ids
             .iter()
-            .map(|i| JsonValue::String(i.as_str().unwrap_or_default().to_owned()))
+            .map(|i| Value::String(i.as_str().unwrap_or_default().to_owned()))
             .collect();
-        fm.set("sourceTurnIds", JsonValue::Array(ids));
+        fm.set("sourceTurnIds", Value::Array(ids));
     }
     MemoryFile {
         locator: format!("{ns}/memories/2026-03-02/{}.md", text(v, "id")),

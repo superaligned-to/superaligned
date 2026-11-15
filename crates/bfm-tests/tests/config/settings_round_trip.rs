@@ -8,52 +8,53 @@
 use std::path::Path;
 
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_service::config::{Config, parse_config};
 use bfm_service::settings::{
     audit_path, describe_settings, read_store_async, seed_store, settings_path, write_store,
 };
 use bfm_tests::temp_dir;
+use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/config/settings-cases.json");
 const FIXTURE_HOME: &str = "/fixture-home";
 
-fn fixture() -> JsonValue {
-    match JsonValue::from_json_str(FIXTURE) {
+fn fixture() -> Value {
+    match serde_json::from_str::<Value>(FIXTURE) {
         Ok(value) => value,
         Err(error) => panic!("fixture is not JSON: {error}"),
     }
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     value
         .get(key)
         .unwrap_or_else(|| panic!("fixture has no {key}"))
 }
 
-fn text<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     field(value, key)
         .as_str()
         .unwrap_or_else(|| panic!("{key} is not a string"))
 }
 
-fn array<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     field(value, key)
         .as_array()
         .unwrap_or_else(|| panic!("{key} is not an array"))
 }
 
 fn config_for(data_dir: &str) -> Config {
-    let raw = JsonValue::Object(vec![
-        (
-            "data_dir".to_owned(),
-            JsonValue::String(data_dir.to_owned()),
-        ),
-        (
-            "storage_driver".to_owned(),
-            JsonValue::String("sqlite".to_owned()),
-        ),
-    ]);
+    let raw = Value::Object(
+        vec![
+            ("data_dir".to_owned(), Value::String(data_dir.to_owned())),
+            (
+                "storage_driver".to_owned(),
+                Value::String("sqlite".to_owned()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
     match parse_config(&raw, &Env::new(), FIXTURE_HOME) {
         Ok(config) => config,
         Err(error) => panic!("{error}"),
@@ -76,7 +77,7 @@ async fn generic_setting_patch_is_retained_and_resolved() {
     seed_store(&config)
         .await
         .unwrap_or_else(|error| panic!("seed: {error}"));
-    let patch = JsonValue::from_json_str(r#"{"mmr_lambda":0.5}"#)
+    let patch = serde_json::from_str::<Value>(r#"{"mmr_lambda":0.5}"#)
         .unwrap_or_else(|error| panic!("patch: {error}"));
     let outcome = write_store(&config, &patch, "test:actor", "test-time")
         .await
@@ -135,17 +136,18 @@ async fn settings_description_masks_secrets() {
     let secret = "postgres://mask-user:mask-password@database.example.test/memory";
     let dir = temp_dir("memory-settings-mask-");
     let data_dir = dir.path().to_string_lossy().into_owned();
-    let raw = JsonValue::Object(vec![
-        ("data_dir".to_owned(), JsonValue::String(data_dir)),
-        (
-            "storage_driver".to_owned(),
-            JsonValue::String("postgres".to_owned()),
-        ),
-        (
-            "database_url".to_owned(),
-            JsonValue::String(secret.to_owned()),
-        ),
-    ]);
+    let raw = Value::Object(
+        vec![
+            ("data_dir".to_owned(), Value::String(data_dir)),
+            (
+                "storage_driver".to_owned(),
+                Value::String("postgres".to_owned()),
+            ),
+            ("database_url".to_owned(), Value::String(secret.to_owned())),
+        ]
+        .into_iter()
+        .collect(),
+    );
     let config =
         parse_config(&raw, &Env::new(), FIXTURE_HOME).unwrap_or_else(|error| panic!("{error}"));
     let view = describe_settings(&config, &Env::new())

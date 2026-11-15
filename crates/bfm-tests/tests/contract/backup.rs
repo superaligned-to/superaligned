@@ -17,7 +17,7 @@ use bfm_cli::commands::migrate_store::verify::{Digest, compare, digest};
 use bfm_cli::sys::Sys;
 use bfm_cli::tree;
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_service::config::{Config, parse_config};
 use bfm_service::ingest_log_sweep::sweep_logs;
 use bfm_service::settings::SECRET_KEYS;
@@ -25,6 +25,7 @@ use bfm_store::backup::{BackupSink as _, FsSink, SharedSink};
 use bfm_store::sqlite::DEFAULT_FILE;
 use bfm_tests::conformance::write_in;
 use bfm_tests::temp_dir;
+use serde_json::Value;
 
 const SIDECAR: &str = concat!(
     r#"{"version":2,"space":{"id":"m3@3","model":"m3","dimensions":3}}"#,
@@ -49,23 +50,20 @@ fn secret(k: &str) -> String {
 /// Every secret settings key at the top and nested, a token store, and an
 /// `llmBaseUrl` the restore tests follow.
 fn as_toml(json: &str) -> String {
-    bfm_core::toml_json::to_string(&JsonValue::from_json_str(json).unwrap_or(JsonValue::Null))
+    bfm_core::toml_json::to_string(&serde_json::from_str::<Value>(json).unwrap_or(Value::Null))
 }
 
 fn settings_with_secrets() -> String {
-    let mut top: Vec<(String, JsonValue)> = SECRET_KEYS
+    let mut top: Vec<(String, Value)> = SECRET_KEYS
         .iter()
-        .map(|k| ((*k).to_owned(), JsonValue::String(secret(k))))
+        .map(|k| ((*k).to_owned(), Value::String(secret(k))))
         .collect();
     top.push((
         "llm_base_url".to_owned(),
-        JsonValue::String("https://llm.source.example/v1".to_owned()),
+        Value::String("https://llm.source.example/v1".to_owned()),
     ));
-    top.push((
-        "model_fast".to_owned(),
-        JsonValue::String("m-fast".to_owned()),
-    ));
-    JsonValue::Object(top).to_json_string()
+    top.push(("model_fast".to_owned(), Value::String("m-fast".to_owned())));
+    Value::Object(top.into_iter().collect()).to_string()
 }
 
 async fn fixture(data: &Path, secrets: bool) {
@@ -118,43 +116,42 @@ fn free_port() -> u16 {
         .map_or(1, |a| a.port())
 }
 
-fn raw_config(data: &Path, driver: &str, backups: &Path) -> JsonValue {
-    JsonValue::Object(vec![
-        (
-            "data_dir".into(),
-            JsonValue::String(data.to_string_lossy().into()),
-        ),
-        ("storage_driver".into(), JsonValue::String(driver.into())),
-        ("embedding_driver".into(), JsonValue::String("none".into())),
-        (
-            "listen_address".into(),
-            JsonValue::String("127.0.0.1".into()),
-        ),
-        (
-            "listen_port".into(),
-            JsonValue::Number(f64::from(free_port())),
-        ),
-        ("default_namespace".into(), JsonValue::String("team".into())),
-        (
-            "namespaces".into(),
-            JsonValue::Array(
-                ["team", "ops"]
-                    .iter()
-                    .map(|n| {
-                        JsonValue::Object(vec![("name".into(), JsonValue::String((*n).into()))])
-                    })
-                    .collect(),
+fn raw_config(data: &Path, driver: &str, backups: &Path) -> Value {
+    Value::Object(
+        vec![
+            (
+                "data_dir".into(),
+                Value::String(data.to_string_lossy().into()),
             ),
-        ),
-        (
-            "backup_driver".into(),
-            JsonValue::String("filesystem".into()),
-        ),
-        (
-            "backup_dir".into(),
-            JsonValue::String(backups.to_string_lossy().into()),
-        ),
-    ])
+            ("storage_driver".into(), Value::String(driver.into())),
+            ("embedding_driver".into(), Value::String("none".into())),
+            ("listen_address".into(), Value::String("127.0.0.1".into())),
+            ("listen_port".into(), num(f64::from(free_port()))),
+            ("default_namespace".into(), Value::String("team".into())),
+            (
+                "namespaces".into(),
+                Value::Array(
+                    ["team", "ops"]
+                        .iter()
+                        .map(|n| {
+                            Value::Object(
+                                vec![("name".into(), Value::String((*n).into()))]
+                                    .into_iter()
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
+                ),
+            ),
+            ("backup_driver".into(), Value::String("filesystem".into())),
+            (
+                "backup_dir".into(),
+                Value::String(backups.to_string_lossy().into()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    )
 }
 
 fn config(home: &Path, name: &str, data: &Path, driver: &str, backups: &Path) -> String {
@@ -212,11 +209,11 @@ fn every_file(root: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn settings_at(data: &Path) -> JsonValue {
+fn settings_at(data: &Path) -> Value {
     bfm_core::toml_json::parse(
         &std::fs::read_to_string(data.join("state/settings.toml")).unwrap_or_default(),
     )
-    .unwrap_or(JsonValue::Null)
+    .unwrap_or(Value::Null)
 }
 
 #[tokio::test]
@@ -298,13 +295,17 @@ async fn backups_are_off_until_configured() {
     put(
         home.path(),
         "bfm.toml",
-        &bfm_core::toml_json::to_string(&JsonValue::Object(vec![
-            (
-                "data_dir".into(),
-                JsonValue::String(data.to_string_lossy().into()),
-            ),
-            ("storage_driver".into(), JsonValue::String("sqlite".into())),
-        ])),
+        &bfm_core::toml_json::to_string(&Value::Object(
+            vec![
+                (
+                    "data_dir".into(),
+                    Value::String(data.to_string_lossy().into()),
+                ),
+                ("storage_driver".into(), Value::String("sqlite".into())),
+            ]
+            .into_iter()
+            .collect(),
+        )),
     );
     use std::os::unix::fs::PermissionsExt as _;
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
@@ -483,11 +484,8 @@ async fn a_restore_keeps_the_targets_endpoints_unless_asked() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
         let s = settings_at(&dst);
-        assert_eq!(
-            s.get("model_fast").and_then(JsonValue::as_str),
-            Some("m-fast")
-        );
-        let url = s.get("llm_base_url").and_then(JsonValue::as_str);
+        assert_eq!(s.get("model_fast").and_then(Value::as_str), Some("m-fast"));
+        let url = s.get("llm_base_url").and_then(Value::as_str);
         if keep {
             assert_eq!(url, Some("https://llm.source.example/v1"));
         } else {

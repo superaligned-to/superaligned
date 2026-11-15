@@ -11,9 +11,9 @@ use bfm_cli::pg_embedded::{
 };
 use bfm_cli::sys::Sys;
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_service::config::{Config, StorageDriver, parse_config};
 use bfm_tests::{TempDir, temp_dir};
+use serde_json::Value;
 use tokio_postgres::NoTls;
 
 const PG17: [(&str, &str); 6] = [
@@ -102,7 +102,7 @@ fn home_of(d: &TempDir) -> String {
 }
 
 fn config(home: &str, driver: &str) -> Config {
-    let raw = JsonValue::from_json_str(&format!(
+    let raw = serde_json::from_str::<Value>(&format!(
         r#"{{"data_dir":"{home}/data","storage_driver":"{driver}","embedding_api_key":"sk-test","namespaces":[{{"name":"team"}}]}}"#
     ))
     .unwrap_or_else(|e| panic!("{e}"));

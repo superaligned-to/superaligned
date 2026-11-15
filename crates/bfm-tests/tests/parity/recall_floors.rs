@@ -22,11 +22,11 @@
 
 use bfm_core::graph::store::{build_view, live_corpus};
 use bfm_core::graph::traverse::TraversalOptions;
-use bfm_core::js_json::JsonValue;
 use bfm_core::recall::{RecallDeps, RecallRequest, recall};
 use bfm_core::search::local::LocalSearchBackend;
 use bfm_core::source::MapSource;
 use bfm_core::types::{MemoryCategory, MemoryFile, MemoryFrontmatter};
+use serde_json::Value;
 
 const QUERIES: &str = include_str!("../../../../fixtures/parity/queries.json");
 const BASELINE: &str = include_str!("../../../../fixtures/parity/baseline.json");
@@ -43,42 +43,42 @@ const AS_OF: &str = "2026-03-01T00:00:00.000Z";
 /// carries the number with the wall-clock value named next to it.
 const AS_OF_MS: f64 = 1_772_323_200_000.0;
 
-fn json(text: &str, what: &str) -> JsonValue {
-    match JsonValue::from_json_str(text) {
+fn json(text: &str, what: &str) -> Value {
+    match serde_json::from_str::<Value>(text) {
         Ok(value) => value,
         Err(error) => panic!("{what} is not JSON: {error}"),
     }
 }
 
-fn array<'a>(value: &'a JsonValue, path: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, path: &str) -> &'a [Value] {
     match value.as_array() {
         Some(items) => items,
         None => panic!("{path} is not an array"),
     }
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str, path: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str, path: &str) -> &'a Value {
     match value.get(key) {
         Some(field) => field,
         None => panic!("{path}.{key} is missing"),
     }
 }
 
-fn text_of(value: &JsonValue, path: &str) -> String {
+fn text_of(value: &Value, path: &str) -> String {
     match value.as_str() {
         Some(text) => text.to_owned(),
         None => panic!("{path} is not a string"),
     }
 }
 
-fn bool_of(value: &JsonValue, path: &str) -> bool {
+fn bool_of(value: &Value, path: &str) -> bool {
     match value.as_bool() {
         Some(flag) => flag,
         None => panic!("{path} is not a boolean"),
     }
 }
 
-fn number_of(value: &JsonValue, path: &str) -> f64 {
+fn number_of(value: &Value, path: &str) -> f64 {
     match value.as_f64() {
         Some(number) => number,
         None => panic!("{path} is not a number"),

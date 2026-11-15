@@ -2,68 +2,70 @@
 
 use std::path::{Path, PathBuf};
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
 use bfm_store::sqlite::SqliteStorage;
 use bfm_tests::{TempDir, memory_frontmatter_entries, temp_dir};
+use serde_json::Value;
 
 pub const FIXTURE: &str = include_str!("../../../../fixtures/curation/memory-ops-cases.json");
 
-pub fn fixture() -> JsonValue {
-    JsonValue::from_json_str(FIXTURE).unwrap_or_else(|err| panic!("fixture is not JSON: {err}"))
+pub fn fixture() -> Value {
+    serde_json::from_str::<Value>(FIXTURE)
+        .unwrap_or_else(|err| panic!("fixture is not JSON: {err}"))
 }
 
-pub fn field<'a>(val: &'a JsonValue, key: &str) -> &'a JsonValue {
+pub fn field<'a>(val: &'a Value, key: &str) -> &'a Value {
     val.get(key)
         .unwrap_or_else(|| panic!("fixture has no {key}"))
 }
 
-pub fn array<'a>(val: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+pub fn array<'a>(val: &'a Value, key: &str) -> &'a [Value] {
     field(val, key)
         .as_array()
         .unwrap_or_else(|| panic!("{key} is not an array"))
 }
 
-pub fn text<'a>(val: &'a JsonValue, key: &str) -> &'a str {
+pub fn text<'a>(val: &'a Value, key: &str) -> &'a str {
     field(val, key)
         .as_str()
         .unwrap_or_else(|| panic!("{key} is not a string"))
 }
 
-pub fn opt_text<'a>(val: &'a JsonValue, key: &str) -> Option<&'a str> {
-    val.get(key).and_then(JsonValue::as_str)
+pub fn opt_text<'a>(val: &'a Value, key: &str) -> Option<&'a str> {
+    val.get(key).and_then(Value::as_str)
 }
 
-pub fn num(val: &JsonValue, key: &str) -> f64 {
+pub fn num_of(val: &Value, key: &str) -> f64 {
     field(val, key)
         .as_f64()
         .unwrap_or_else(|| panic!("{key} is not a number"))
 }
 
-pub fn flag(val: &JsonValue, key: &str) -> bool {
-    val.get(key).and_then(JsonValue::as_bool).unwrap_or(false)
+pub fn flag(val: &Value, key: &str) -> bool {
+    val.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-pub fn canonical(val: &JsonValue) -> JsonValue {
+pub fn canonical(val: &Value) -> Value {
     match val {
-        JsonValue::Array(items) => JsonValue::Array(items.iter().map(canonical).collect()),
-        JsonValue::Object(entries) => {
-            let mut sorted: Vec<(String, JsonValue)> = entries
+        Value::Array(items) => Value::Array(items.iter().map(canonical).collect()),
+        Value::Object(entries) => {
+            let mut sorted: Vec<(String, Value)> = entries
                 .iter()
-                .filter(|(key, _)| key != "locator")
+                .filter(|(key, _)| *key != "locator")
                 .map(|(key, val)| (key.clone(), canonical(val)))
                 .collect();
             sorted.sort_by(|a, b| a.0.cmp(&b.0));
-            JsonValue::Object(sorted)
+            Value::Object(sorted.into_iter().collect())
         }
+        Value::Number(n) => bfm_core::json::num(n.as_f64().unwrap_or_default()),
         other => other.clone(),
     }
 }
 
-pub fn to_json<T: serde::Serialize>(val: &T) -> JsonValue {
+pub fn to_json<T: serde::Serialize>(val: &T) -> Value {
     let line = serde_json::to_string(val).unwrap_or_else(|err| panic!("{err}"));
-    JsonValue::from_json_str(&line).unwrap_or_else(|err| panic!("{err}"))
+    serde_json::from_str::<Value>(&line).unwrap_or_else(|err| panic!("{err}"))
 }
 
 pub fn ok<T>(res: Result<T, StoreError>, what: &str) -> T {
@@ -73,13 +75,15 @@ pub fn ok<T>(res: Result<T, StoreError>, what: &str) -> T {
     }
 }
 
-pub fn entries_of(val: &JsonValue) -> Vec<(String, JsonValue)> {
+pub fn entries_of(val: &Value) -> Vec<(String, Value)> {
     val.as_object()
         .unwrap_or_else(|| panic!("not an object"))
-        .to_vec()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
 }
 
-pub fn write_of(seed: &JsonValue) -> MemoryWrite {
+pub fn write_of(seed: &Value) -> MemoryWrite {
     MemoryWrite {
         frontmatter: MemoryFrontmatter::from_entries(entries_of(field(seed, "frontmatter"))),
         content: text(seed, "content").to_owned(),
@@ -94,7 +98,7 @@ pub async fn open_store(prefix: &str) -> (TempDir, SqliteStorage) {
     (dir, storage)
 }
 
-pub async fn seed_all<S: StorageLike>(storage: &S, seeds: &[JsonValue]) {
+pub async fn seed_all<S: StorageLike>(storage: &S, seeds: &[Value]) {
     for seed in seeds {
         ok(storage.write_memory(write_of(seed)).await, "write_memory");
     }
@@ -106,10 +110,10 @@ pub async fn put_file(dir: &Path, rel: &str, body: &str) {
         .unwrap_or_else(|err| panic!("{err}"));
 }
 
-pub async fn file_bytes(dir: &Path, rel: &str) -> JsonValue {
+pub async fn file_bytes(dir: &Path, rel: &str) -> Value {
     match bfm_store::registry::read_state(&dir.join(rel)).await {
-        Ok(Some(body)) => JsonValue::String(body),
-        _ => JsonValue::Null,
+        Ok(Some(body)) => Value::String(body),
+        _ => Value::Null,
     }
 }
 
@@ -121,7 +125,7 @@ fn sorted_lines(body: &str) -> Vec<String> {
     lines
 }
 
-pub fn assert_bytes(name: &str, rel: &str, actual: &JsonValue, expected: &JsonValue) {
+pub fn assert_bytes(name: &str, rel: &str, actual: &Value, expected: &Value) {
     if rel.ends_with("vectors.jsonl")
         && let (Some(a), Some(e)) = (actual.as_str(), expected.as_str())
     {
@@ -131,35 +135,37 @@ pub fn assert_bytes(name: &str, rel: &str, actual: &JsonValue, expected: &JsonVa
     assert_eq!(actual, expected, "{name}: bytes of {rel}");
 }
 
-pub fn snapshot_of(files: &[MemoryFile]) -> JsonValue {
-    let mut out: Vec<JsonValue> = files
+pub fn snapshot_of(files: &[MemoryFile]) -> Value {
+    let mut out: Vec<Value> = files
         .iter()
         .map(|file| {
-            JsonValue::Object(vec![
-                (
-                    "id".to_owned(),
-                    JsonValue::String(file.frontmatter.id().unwrap_or_default().to_owned()),
-                ),
-                (
-                    "locator".to_owned(),
-                    JsonValue::String(file.locator.clone()),
-                ),
-                (
-                    "frontmatter".to_owned(),
-                    JsonValue::Object(memory_frontmatter_entries(&file.frontmatter)),
-                ),
-                (
-                    "content".to_owned(),
-                    JsonValue::String(file.content.clone()),
-                ),
-            ])
+            Value::Object(
+                vec![
+                    (
+                        "id".to_owned(),
+                        Value::String(file.frontmatter.id().unwrap_or_default().to_owned()),
+                    ),
+                    ("locator".to_owned(), Value::String(file.locator.clone())),
+                    (
+                        "frontmatter".to_owned(),
+                        Value::Object(
+                            memory_frontmatter_entries(&file.frontmatter)
+                                .into_iter()
+                                .collect(),
+                        ),
+                    ),
+                    ("content".to_owned(), Value::String(file.content.clone())),
+                ]
+                .into_iter()
+                .collect(),
+            )
         })
         .collect();
     out.sort_by(|a, b| text(a, "id").cmp(text(b, "id")));
-    JsonValue::Array(out)
+    Value::Array(out)
 }
 
-pub async fn snapshot_namespaces<S: StorageLike>(storage: &S, namespaces: &[&str]) -> JsonValue {
+pub async fn snapshot_namespaces<S: StorageLike>(storage: &S, namespaces: &[&str]) -> Value {
     let mut all: Vec<MemoryFile> = Vec::new();
     for ns in namespaces {
         all.extend(ok(storage.read_all_memories(Some(ns)).await, "read_all"));

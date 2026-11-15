@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bfm_core::access::{AccessContext, Capabilities};
-use bfm_core::js_json::JsonValue;
 use bfm_service::agent::{Event, Session, ToolReply};
 use bfm_service::buffer::Role;
 use bfm_service::llm::{
@@ -15,6 +14,7 @@ use bfm_service::service::{MemoryService, ObserveRequest};
 use bfm_store::port::StorageLike as _;
 use bfm_store::postgres::{PostgresOptions, PostgresStorage, open_postgres_storage};
 use bfm_store::registry::{AnyStateStore, bind_state_store, read_state};
+use serde_json::Value;
 use tokio::sync::Semaphore;
 use tokio_postgres::NoTls;
 
@@ -172,7 +172,7 @@ async fn fixture(hold: Hold) -> Option<Fx> {
     .unwrap_or_else(|e| panic!("{e}"));
     let dir = bfm_tests::temp_dir("memory-overlap-");
     let binding = bind_state_store(dir.path(), AnyStateStore::Postgres(store.state()), None);
-    let raw = JsonValue::from_json_str(&format!(
+    let raw = serde_json::from_str::<Value>(&format!(
         r#"{{"data_dir":"{}","embedding_api_key":"sk-test","namespaces":[{{"name":"alpha"}}],"buffer_max_minutes":15}}"#,
         dir.path().display()
     ))

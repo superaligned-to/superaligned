@@ -18,47 +18,48 @@
 
 use std::sync::{Arc, Mutex};
 
-use bfm_core::js_json::JsonValue;
 use bfm_service::embeddings::{
     EmbedOpts, EmbeddingFailure, Embeddings, OpenAiEmbeddingConfig, OpenAiEmbeddings,
     assert_same_space, assert_uniform_width, backoff_ms, describe_space, is_retryable, make_space,
     read_vectors, space_id,
 };
+use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/ingest/embeddings-cases.json");
 
-fn fixture() -> JsonValue {
-    JsonValue::from_json_str(FIXTURE).unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
+fn fixture() -> Value {
+    serde_json::from_str::<Value>(FIXTURE)
+        .unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     value
         .get(key)
         .unwrap_or_else(|| panic!("fixture has no {key}"))
 }
 
-fn array<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     field(value, key)
         .as_array()
         .unwrap_or_else(|| panic!("{key} is not an array"))
 }
 
-fn text<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     field(value, key)
         .as_str()
         .unwrap_or_else(|| panic!("{key} is not a string"))
 }
 
-fn vectors_of(value: &JsonValue) -> Vec<Vec<f64>> {
+fn vectors_of(value: &Value) -> Vec<Vec<f64>> {
     value
         .as_array()
-        .unwrap_or(&[])
+        .map_or(&[][..], Vec::as_slice)
         .iter()
         .map(|row| {
             row.as_array()
-                .unwrap_or(&[])
+                .map_or(&[][..], Vec::as_slice)
                 .iter()
                 .map(|number| number.as_f64().unwrap_or(0.0))
                 .collect()
@@ -169,7 +170,7 @@ enum Answer {
 }
 
 /// A local stub that answers each request in turn and records what it saw.
-async fn start_script_server(answers: Vec<Answer>) -> (String, Arc<Mutex<Vec<JsonValue>>>) {
+async fn start_script_server(answers: Vec<Answer>) -> (String, Arc<Mutex<Vec<Value>>>) {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
@@ -212,7 +213,7 @@ async fn start_script_server(answers: Vec<Answer>) -> (String, Arc<Mutex<Vec<Jso
             }
             let header_end = request.find("\r\n\r\n").unwrap_or(request.len()) + 4;
             let body = request.get(header_end..).unwrap_or("").trim().to_owned();
-            let parsed = JsonValue::from_json_str(&body).unwrap_or(JsonValue::Null);
+            let parsed = serde_json::from_str::<Value>(&body).unwrap_or(Value::Null);
             if let Ok(mut seen) = seen_for_task.lock() {
                 seen.push(parsed);
             }
@@ -239,7 +240,7 @@ async fn start_script_server(answers: Vec<Answer>) -> (String, Arc<Mutex<Vec<Jso
 /// answers are reconstructed from its message/vectors because the fixture
 /// records what Node *saw*, not the script (the script is deterministic in the
 /// generator).
-fn script_from_fixture(case: &JsonValue) -> Vec<Answer> {
+fn script_from_fixture(case: &Value) -> Vec<Answer> {
     let name = text(case, "name");
     let call_count = array(case, "calls").len();
     let mut answers = Vec::new();
@@ -368,7 +369,7 @@ async fn the_recorded_embed_calls_replay_against_a_scripted_server() {
                 f64::from(space.dimensions),
                 recorded_before
                     .get("dimensions")
-                    .and_then(JsonValue::as_f64)
+                    .and_then(Value::as_f64)
                     .unwrap_or(0.0),
                 "{name}: dimensions before"
             );
@@ -378,7 +379,7 @@ async fn the_recorded_embed_calls_replay_against_a_scripted_server() {
                 .unwrap_or_else(|| panic!("{name}: space known"));
             assert_eq!(
                 Some(error.message.as_str()),
-                recorded_before.get("refused").and_then(JsonValue::as_str),
+                recorded_before.get("refused").and_then(Value::as_str),
                 "{name}: space refusal"
             );
         }
@@ -400,8 +401,8 @@ async fn the_recorded_embed_calls_replay_against_a_scripted_server() {
                 .cloned()
                 .unwrap_or_else(|| panic!("{name}: no request {index}"));
             assert_eq!(
-                body.to_json_string(),
-                field(recorded, "body").to_json_string(),
+                body.to_string(),
+                field(recorded, "body").to_string(),
                 "{name}: request {index} body"
             );
             assert!(
@@ -429,7 +430,7 @@ async fn the_recorded_embed_calls_replay_against_a_scripted_server() {
                     ),
                     Err(error) => assert_eq!(
                         Some(error.message.as_str()),
-                        recorded_after.get("refused").and_then(JsonValue::as_str),
+                        recorded_after.get("refused").and_then(Value::as_str),
                         "{name}: space refusal after"
                     ),
                 }

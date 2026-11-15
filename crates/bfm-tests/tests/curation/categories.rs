@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use bfm_core::category_vocab::{CategoryDef, CategoryVocab};
-use bfm_core::js_json::JsonValue;
 use bfm_service::extraction::ExtractedFact;
 use bfm_service::llm::{
     CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
@@ -10,6 +9,7 @@ use bfm_service::llm::{
 use bfm_service::persist::{PersistDeps, PersistOutcome, PersistRequest, persist_facts};
 use bfm_store::port::StorageLike;
 use bfm_tests::temp_dir;
+use serde_json::Value;
 
 const AT: &str = "2026-03-01T10:00:00.000Z";
 const PLAIN: &str = "a plain statement about the billing module that is long enough to count";
@@ -64,7 +64,7 @@ fn score_of(file: &bfm_core::types::MemoryFile) -> f64 {
     file.frontmatter
         .get("importance")
         .and_then(|value| value.get("score"))
-        .and_then(JsonValue::as_f64)
+        .and_then(Value::as_f64)
         .unwrap_or(-1.0)
 }
 
@@ -251,22 +251,19 @@ async fn relations_and_links_of_a_fact_are_stored_with_the_note() {
     let rel = read
         .frontmatter
         .get("relations")
-        .and_then(JsonValue::as_array)
+        .and_then(Value::as_array)
         .and_then(|a| a.first())
         .cloned()
-        .unwrap_or(JsonValue::Null);
+        .unwrap_or(Value::Null);
     let links = read
         .frontmatter
         .get("links")
-        .map(JsonValue::to_json_string)
+        .map(Value::to_string)
         .unwrap_or_default();
 
+    assert_eq!(rel.get("type").and_then(Value::as_str), Some("depends_on"));
     assert_eq!(
-        rel.get("type").and_then(JsonValue::as_str),
-        Some("depends_on")
-    );
-    assert_eq!(
-        rel.get("target").and_then(JsonValue::as_str),
+        rel.get("target").and_then(Value::as_str),
         Some("module:auth")
     );
     assert!(
