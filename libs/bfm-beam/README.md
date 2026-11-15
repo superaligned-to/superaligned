@@ -1,26 +1,13 @@
 # bfm-beam
 
-Best-first graph traversal with a bounded frontier. You implement `Graph` for
-your own node ids and edge labels; `search` walks it from a set of scored seeds
-and returns the nodes it reached, best first.
+Best-first graph walk with a bounded frontier. Implement `Graph` for your own
+ids and edge labels; `search` expands from scored seeds and returns what it
+reached, best first.
 
-Selection is the beam (`beam_width`) and the score floor (`min_score`), not
-depth. `max_hops` and `max_nodes` only bound worst-case work. A path scores
-`seed score * edge weight * hop_decay` per hop, and a `Telemetry` sink records
-whether the floor, the beam, the node budget or the graph itself ended the
-walk.
-
-The crate has no dependencies.
-
-## Guarantees
-
-- Deterministic: the same graph and seeds give the same result, whatever order
-  `Graph::edges` yields edges in. Ties break on id.
-- Bounded: at most `max_nodes` nodes are expanded and at most `max_nodes`
-  non-seed nodes are returned. Seeds are never dropped.
-- Terminating on cycles and self-loops.
-
-## Example
+Deterministic (ties break on id, whatever order you yield edges in), bounded by
+`max_nodes`, safe on cycles. A hop scores `parent * weight * hop_decay`. The beam
+width and the score floor decide what you get, while `max_hops` and `max_nodes`
+only cap the work. No dependencies. It is not a shortest-path library.
 
 ```rust
 use bfm_beam::{Edge, Graph, Options, Seed, search};
@@ -43,6 +30,7 @@ let hits = search(&Chain, &[Seed { id: 0, score: 1.0 }], &opts, None);
 assert_eq!(hits.iter().map(|h| h.id).collect::<Vec<_>>(), [0, 1, 2, 3]);
 ```
 
-## Releases
+BFM uses it to walk from recalled memories to the entities and memories linked
+to them.
 
-Versioned on its own, currently 0.1.0. Tags use the prefix `bfm-beam-v`.
+Tags: `bfm-beam-vX.Y.Z`.

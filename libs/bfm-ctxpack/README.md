@@ -1,7 +1,12 @@
 # bfm-ctxpack
 
-Packs titled sections of text into one string that fits a character budget and
-a token budget at the same time. It has no dependencies.
+Packs titled sections of text into one Markdown string under a character budget
+and a token budget at once. No dependencies.
+
+Items are whole or absent, never cut mid-sentence: an item that doesn't fit is
+skipped, and a later, smaller one may still get in. Tokens are estimated (one
+per four Latin characters, one per CJK character) unless you pass your own
+`Fn(&str) -> usize`. It is not a tokenizer.
 
 ```rust
 use bfm_ctxpack::{Budget, Fill, Heuristic, Item, Section, pack};
@@ -21,39 +26,8 @@ assert!(out.truncated);
 assert_eq!(out.included, [("facts", 0)]);
 ```
 
-## Format
+`Fill::Truncate` cuts a section's text instead. `cap` bounds one section, and
+`reserve` keeps room for at least one item of a later section. BFM uses this to
+build the context a recall returns.
 
-Each non-empty section renders as `## <title>`, a blank line and its body.
-Sections are joined by `\n\n---\n\n` in the order given. An empty section costs
-nothing, not even a separator. A heading and a separator count against the
-budget of the section they belong to.
-
-## Never partial
-
-An `Atomic` item is included whole or not at all. An item that does not fit is
-skipped and a later, smaller one may still fit. `Packed::truncated` is set
-whenever something was left out. When any item of an `Atomic` section has a
-`Group`, the section lists items under a `### <label>` heading per group,
-sorted by group key; a heading counts against the budget when its group is
-first used. `Packed::included` lists the admitted items in admission order as
-`(section key, item index)`.
-
-A `Truncate` section joins its items and cuts the text, ending it with
-`…(trimmed)`.
-
-## Limits
-
-A zero character or token budget omits every section. `Section::cap` bounds
-the characters of one section. A section with `reserve` set holds back room, in
-the sections before it, for its first item that fits the whole budget, so that
-one whole item survives however large the earlier sections are.
-
-## Estimator
-
-Tokens are estimated, not counted. `Heuristic` charges one token per four
-Latin characters and one per CJK or fullwidth character. Pass any
-`Fn(&str) -> usize` to use another estimate.
-
-## Releases
-
-Tags use the prefix `bfm-ctxpack-v`, such as `bfm-ctxpack-v0.1.0`.
+Tags: `bfm-ctxpack-vX.Y.Z`.
