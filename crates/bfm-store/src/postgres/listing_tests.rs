@@ -74,6 +74,7 @@ async fn sql_pages_and_tallies_match_the_rust_current_rule() {
         url: url.clone(),
         schema: Some(schema.clone()),
         cache: None,
+        pool_max: None,
     })
     .await
     .unwrap_or_else(|err| panic!("{err}"));

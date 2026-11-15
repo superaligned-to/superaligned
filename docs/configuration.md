@@ -93,6 +93,25 @@ Profiles can lower recall quality or change recall latency: they change what is 
 | `postgres`                    | The database named by `database_url`                                                         |
 | `sqlite`                      | `<data_dir>/memory.sqlite3`                                                                  |
 
+| Key                    | Default | Meaning                                                          |
+| ---------------------- | ------- | ---------------------------------------------------------------- |
+| `pg_pool_max`          | `10`    | Largest PostgreSQL connection pool, 4 to 1000; read-only         |
+| `http_max_connections` | `64`    | Open HTTP connections `bfm serve` accepts, 1 to 65535; read-only |
+
+`bfm-server` is the Docker image's binary. It runs on PostgreSQL only and exits with an error when `BFM_STORAGE_DRIVER` is `sqlite` or `postgres-embedded`. It reads no config file; these variables build its configuration, and `BFM_DATABASE_URL`, `BFM_LLM_API_KEY` and `BFM_EMBEDDING_API_KEY` supply the secrets. `bfm container` reads the same variables.
+
+| Variable                   | Key                    | Default   |
+| -------------------------- | ---------------------- | --------- |
+| `BFM_LISTEN_ADDRESS`       | `listen_address`       | `0.0.0.0` |
+| `BFM_LISTEN_PORT`          | `listen_port`          | `8787`    |
+| `BFM_PUBLIC_URL`           | `ui_origins` (one URL) | none      |
+| `BFM_EMBEDDING_BASE_URL`   | `embedding_base_url`   | none      |
+| `BFM_EMBEDDING_DIMENSIONS` | `embedding_dimensions` | none      |
+| `BFM_PG_POOL_MAX`          | `pg_pool_max`          | `10`      |
+| `BFM_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`      |
+
+A non-loopback `BFM_LISTEN_ADDRESS` needs `BFM_AUTH_EXPOSURE_ACKNOWLEDGED=1`. Requests are accepted only for loopback hosts and the host of `BFM_PUBLIC_URL`.
+
 `bfm migrate-store --to <driver>` copies and verifies the store before switching. The filesystem store of earlier builds was removed: set `storage_driver` to a driver above, then run `bfm migrate-store --from-tree <data_dir>` to copy its memories and state in. Inference and embedding calls go to the providers you configure; embeddings are optional.
 
 ## Ingest queue

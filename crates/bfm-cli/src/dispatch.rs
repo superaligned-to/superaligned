@@ -141,7 +141,7 @@ pub fn cli_config_for(
                     .map(|d| d.trim().to_owned())
                     .filter(|d| !d.is_empty())
                     .unwrap_or_else(|| "/data".to_owned());
-                let raw: JsonValue = container::container_config(env, &data_dir);
+                let raw: JsonValue = bfm_service::config::env_config(env, &data_dir, "sqlite");
                 return parse_config(&raw, env, home);
             }
             Err(err)

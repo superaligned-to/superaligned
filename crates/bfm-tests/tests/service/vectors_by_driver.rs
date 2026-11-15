@@ -164,6 +164,7 @@ async fn every_driver_answers_like_sqlite() {
         url: url.clone(),
         schema: Some(schema.clone()),
         cache: None,
+        pool_max: None,
     })
     .await
     .unwrap_or_else(|e| panic!("{e}"));
@@ -203,6 +204,7 @@ async fn a_postgres_state_table_sidecar_moves_into_the_vector_tables() {
         url: url.clone(),
         schema: Some(schema.clone()),
         cache: None,
+        pool_max: None,
     })
     .await
     .unwrap_or_else(|e| panic!("{e}"));

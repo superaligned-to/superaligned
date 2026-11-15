@@ -131,6 +131,8 @@ pub struct Config {
     pub backup_keep_weekly: u32,
     pub backup_pg_dump: bool,
     pub backup_ingest_log_archive_days: u32,
+    pub pg_pool_max: u32,
+    pub http_max_connections: u32,
 }
 
 fn field<'a>(object: &'a [(String, JsonValue)], key: &str) -> &'a JsonValue {
@@ -287,6 +289,8 @@ impl Config {
             backup_keep_weekly: number_of(object, "backup_keep_weekly"),
             backup_pg_dump: bool_of(object, "backup_pg_dump"),
             backup_ingest_log_archive_days: number_of(object, "backup_ingest_log_archive_days"),
+            pg_pool_max: number_of(object, "pg_pool_max"),
+            http_max_connections: number_of(object, "http_max_connections"),
         }
     }
 }
@@ -950,6 +954,14 @@ impl Config {
         put(
             "backup_ingest_log_archive_days",
             JsonValue::Number(f64::from(self.backup_ingest_log_archive_days)),
+        );
+        put(
+            "pg_pool_max",
+            JsonValue::Number(f64::from(self.pg_pool_max)),
+        );
+        put(
+            "http_max_connections",
+            JsonValue::Number(f64::from(self.http_max_connections)),
         );
         JsonValue::Object(object)
     }

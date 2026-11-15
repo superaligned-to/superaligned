@@ -283,7 +283,7 @@ pub fn is_loopback_bind(address: &str) -> bool {
 mod tests {
     use super::{
         BrowserGuardInput, GuardPolicy, ParsedUrl, browser_guard_refusal, exposure_refusal,
-        host_refusal, is_api_path,
+        guard_policy_for, host_refusal, is_api_path,
     };
 
     #[test]
@@ -309,6 +309,20 @@ mod tests {
             )
             .is_some()
         );
+    }
+
+    #[test]
+    fn ui_origins_admit_their_host_and_origin() {
+        let raw = bfm_core::toml_json::parse(
+            "data_dir = \"/data\"\nlisten_address = \"127.0.0.1\"\nui_origins = [\"https://bfm.test:8443\"]\n",
+        )
+        .unwrap_or(bfm_core::js_json::JsonValue::Null);
+        let cfg = bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), "/home/x")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let policy = guard_policy_for(&cfg);
+        assert!(host_refusal(Some("bfm.test:8443"), &policy).is_none());
+        assert!(host_refusal(Some("evil.test"), &policy).is_some());
+        assert!(policy.origins.contains("https://bfm.test:8443"));
     }
 
     #[test]

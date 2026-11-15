@@ -98,6 +98,7 @@ impl Side {
             url: url.to_owned(),
             schema: schema.map(str::to_owned),
             cache: None,
+            pool_max: None,
         })
         .await
         .map_err(err)?;

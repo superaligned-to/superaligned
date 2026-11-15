@@ -43,6 +43,7 @@ pub async fn vector_mode(url: &str) -> Result<String, String> {
         url: url.to_owned(),
         schema: None,
         cache: None,
+        pool_max: None,
     })
     .await
     .map_err(|e| e.to_string())?;

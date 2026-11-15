@@ -27,10 +27,6 @@ use crate::stream::{STREAM_PATH, StreamOpen};
 
 type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
-// Limit retained graph responses and file descriptors while allowing the local
-// integration hosts and browser connection pools to share the listener.
-const MAX_CONNECTIONS: usize = 64;
-
 // Leave bounded time for in-flight requests before boot closes database/cache resources.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(15);
 
@@ -196,8 +192,9 @@ pub async fn serve<G: Gate>(
     listener: TcpListener,
     server: Arc<Server<G>>,
     shutdown: impl Future<Output = ()>,
+    max_connections: usize,
 ) {
-    serve_bounded(listener, server, shutdown, MAX_CONNECTIONS, SHUTDOWN_GRACE).await;
+    serve_bounded(listener, server, shutdown, max_connections, SHUTDOWN_GRACE).await;
 }
 
 async fn serve_bounded<G: Gate>(

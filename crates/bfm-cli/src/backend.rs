@@ -54,6 +54,7 @@ pub async fn open_backend(cfg: &Config) -> Result<Backend, String> {
                 url,
                 schema: None,
                 cache: Some(Arc::clone(&cache)),
+                pool_max: None,
             })
             .await
             .map_err(|e| e.to_string())?;

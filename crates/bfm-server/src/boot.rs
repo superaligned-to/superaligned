@@ -299,6 +299,7 @@ pub async fn boot_with<E: Edition>(
                 url,
                 schema: None,
                 cache: Some(Arc::clone(&cache)),
+                pool_max: Some(cfg.pg_pool_max as usize),
             })
             .await
             .map_err(fail)?;
@@ -463,9 +464,14 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     let mut tasks: Vec<JoinHandle<()>> = Vec::new();
     {
         let mut rx = rx.clone();
-        tasks.push(tokio::spawn(serve(listener, http, async move {
-            stopped(&mut rx).await;
-        })));
+        tasks.push(tokio::spawn(serve(
+            listener,
+            http,
+            async move {
+                stopped(&mut rx).await;
+            },
+            cfg.http_max_connections as usize,
+        )));
     }
     {
         let mut rx = rx.clone();

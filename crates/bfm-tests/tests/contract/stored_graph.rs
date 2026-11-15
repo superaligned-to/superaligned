@@ -30,6 +30,7 @@ async fn postgres_keeps_its_graph_rows_in_step_with_the_records() {
             url: url.clone(),
             schema: Some(schema.clone()),
             cache: None,
+            pool_max: None,
         })
         .await
         .unwrap_or_else(|e| panic!("{e}"));

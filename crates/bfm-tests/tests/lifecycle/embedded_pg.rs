@@ -180,6 +180,7 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
         url: first.dsn.clone(),
         schema: Some("stored_graph".to_owned()),
         cache: None,
+        pool_max: None,
     })
     .await
     .unwrap_or_else(|e| panic!("{e}"));

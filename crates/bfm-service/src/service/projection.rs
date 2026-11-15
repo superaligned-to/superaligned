@@ -542,6 +542,7 @@ mod tests {
                 url: url.clone(),
                 schema: Some(schema.clone()),
                 cache: None,
+                pool_max: None,
             })
             .await
             .unwrap_or_else(|e| panic!("{e}"));

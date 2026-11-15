@@ -98,10 +98,12 @@ impl std::fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+mod env;
 mod parse;
 pub(crate) mod schema;
 pub(crate) mod validate;
 
+pub use env::env_config;
 pub use parse::{
     BackupDriver, CacheDriver, Config, EmbeddingDriver, LEGACY_KEYS, LlmProvider, NamespacePolicy,
     RENAMED_KEYS, StorageDriver, config_invariant, home_config_path, is_loopback_host,
