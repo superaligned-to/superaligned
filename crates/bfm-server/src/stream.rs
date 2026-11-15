@@ -5,10 +5,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::log;
 use http_body_util::BodyExt as _;
 use hyper::body::{Body, Bytes, Frame, Incoming};
+use serde_json::Map;
+use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
@@ -144,7 +146,7 @@ fn sent(delivered: bool) -> ControlFlow<Halt> {
 #[derive(Default)]
 struct Intake {
     tally: Tally,
-    batch: Vec<(usize, JsonValue)>,
+    batch: Vec<(usize, Value)>,
     items: usize,
 }
 
@@ -157,8 +159,8 @@ struct Tally {
     retry: usize,
 }
 
-fn row(entries: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(
+fn row(entries: Vec<(&str, Value)>) -> Value {
+    Value::Object(
         entries
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
@@ -166,16 +168,12 @@ fn row(entries: Vec<(&str, JsonValue)>) -> JsonValue {
     )
 }
 
-fn text(v: &str) -> JsonValue {
-    JsonValue::String(v.to_owned())
+fn text(v: &str) -> Value {
+    Value::String(v.to_owned())
 }
 
-fn num(v: usize) -> JsonValue {
-    JsonValue::Number(v as f64)
-}
-
-async fn emit(tx: &mpsc::Sender<Bytes>, val: &JsonValue) -> bool {
-    let mut line = val.to_json_string();
+async fn emit(tx: &mpsc::Sender<Bytes>, val: &Value) -> bool {
+    let mut line = val.to_string();
     line.push('\n');
     tx.send(Bytes::from(line)).await.is_ok()
 }
@@ -227,7 +225,7 @@ impl<G: Gate> Server<G> {
                 ));
             }
         }
-        let empty = JsonValue::Object(Vec::new());
+        let empty = Value::Object(Map::new());
         let req = AccessRequest {
             key: INGEST_KEY,
             head,
@@ -312,12 +310,12 @@ impl<G: Gate> Server<G> {
         }
         let tally = &intake.tally;
         let mut done = vec![
-            ("done", JsonValue::Bool(ended.is_none())),
-            ("lines", num(tally.lines)),
-            ("accepted", num(tally.accepted)),
-            ("duplicate", num(tally.duplicate)),
-            ("rejected", num(tally.rejected)),
-            ("retry", num(tally.retry)),
+            ("done", Value::Bool(ended.is_none())),
+            ("lines", Value::from(tally.lines)),
+            ("accepted", Value::from(tally.accepted)),
+            ("duplicate", Value::from(tally.duplicate)),
+            ("rejected", Value::from(tally.rejected)),
+            ("retry", Value::from(tally.retry)),
         ];
         if let Some(halt) = ended {
             done.push(("error", text(halt.reason())));
@@ -335,7 +333,7 @@ impl<G: Gate> Server<G> {
         let at = intake.tally.lines;
         let reject = |reason: &str| {
             row(vec![
-                ("line", num(at)),
+                ("line", Value::from(at)),
                 ("status", text("rejected")),
                 ("reason", text(reason)),
             ])
@@ -354,8 +352,8 @@ impl<G: Gate> Server<G> {
             return ControlFlow::Break(Halt::ItemLimit);
         }
         intake.items += 1;
-        match JsonValue::from_json_str(raw) {
-            Ok(val @ JsonValue::Object(_)) => intake.batch.push((at, val)),
+        match serde_json::from_str::<Value>(raw) {
+            Ok(val @ Value::Object(_)) => intake.batch.push((at, val)),
             Ok(_) => {
                 intake.tally.rejected += 1;
                 return sent(emit(tx, &reject("item_invalid")).await);
@@ -383,7 +381,7 @@ impl<G: Gate> Server<G> {
         let tally = &mut intake.tally;
         let body = row(vec![(
             "items",
-            JsonValue::Array(pending.iter().map(|(_, v)| v.clone()).collect()),
+            Value::Array(pending.iter().map(|(_, v)| v.clone()).collect()),
         )]);
         let access = grant.context();
         let call = Call {
@@ -401,23 +399,23 @@ impl<G: Gate> Server<G> {
         let mut retry_after = None;
         match out {
             Ok(Out::Json(v) | Out::Accepted(v) | Out::Coded(_, v)) => {
-                credit = v.get("credit").and_then(JsonValue::as_f64).unwrap_or(0.0);
-                let results = v.get("results").and_then(JsonValue::as_array);
+                credit = v.get("credit").and_then(Value::as_f64).unwrap_or(0.0);
+                let results = v.get("results").and_then(Value::as_array);
                 for r in results.into_iter().flatten() {
-                    let idx = r.get("index").and_then(JsonValue::as_f64).unwrap_or(0.0) as usize;
+                    let idx = r.get("index").and_then(Value::as_f64).unwrap_or(0.0) as usize;
                     let Some((at, _)) = pending.get(idx) else {
                         continue;
                     };
                     let status = r
                         .get("status")
-                        .and_then(JsonValue::as_str)
+                        .and_then(Value::as_str)
                         .unwrap_or("rejected");
                     match status {
                         "accepted" => tally.accepted += 1,
                         "duplicate" => tally.duplicate += 1,
                         _ => tally.rejected += 1,
                     }
-                    let mut fields = vec![("line", num(*at)), ("status", text(status))];
+                    let mut fields = vec![("line", Value::from(*at)), ("status", text(status))];
                     if let Some(id) = r.get("id") {
                         fields.push(("id", id.clone()));
                     }
@@ -441,7 +439,7 @@ impl<G: Gate> Server<G> {
                         ("rejected", fail.code)
                     };
                     let fields = vec![
-                        ("line", num(*at)),
+                        ("line", Value::from(*at)),
                         ("status", text(status)),
                         ("reason", text(reason)),
                     ];
@@ -449,9 +447,9 @@ impl<G: Gate> Server<G> {
                 }
             }
         }
-        let mut fields = vec![("credit", JsonValue::Number(credit))];
+        let mut fields = vec![("credit", num(credit))];
         if let Some(secs) = retry_after {
-            fields.push(("retryAfter", JsonValue::Number(secs)));
+            fields.push(("retryAfter", num(secs)));
         }
         sent(emit(tx, &row(fields)).await)
     }

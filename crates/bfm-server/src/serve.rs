@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::metrics;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt as _, Full};
@@ -15,6 +15,7 @@ use hyper::header::HeaderValue;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
+use serde_json::Value;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -182,19 +183,16 @@ async fn observed<G: Gate>(
     let ns = scope
         .as_ref()
         .and_then(|sc| sc.namespace.clone())
-        .map_or(JsonValue::Null, JsonValue::String);
+        .map_or(Value::Null, Value::String);
     log::scoped(&mut scope, || {
         log::info(
             "server",
             "request",
             &[
-                ("method", JsonValue::String(method)),
-                ("route", JsonValue::String(route)),
-                ("status", JsonValue::Number(f64::from(status))),
-                (
-                    "latency_ms",
-                    JsonValue::Number(started.elapsed().as_secs_f64() * 1000.0),
-                ),
+                ("method", Value::String(method)),
+                ("route", Value::String(route)),
+                ("status", num(f64::from(status))),
+                ("latency_ms", num(started.elapsed().as_secs_f64() * 1000.0)),
                 ("namespace", ns),
             ],
         );
@@ -208,8 +206,8 @@ pub async fn listen(addr: &str, port: u16) -> std::io::Result<TcpListener> {
         "server",
         "listening",
         &[
-            ("address", JsonValue::String(addr.to_owned())),
-            ("port", JsonValue::Number(f64::from(port))),
+            ("address", Value::String(addr.to_owned())),
+            ("port", num(f64::from(port))),
         ],
     );
     Ok(listener)
@@ -280,6 +278,7 @@ async fn serve_bounded<G: Gate>(
 mod tests {
     use super::*;
     use crate::seam::{Backend, Call, Fail, Fut, McpCall, Out};
+    use serde_json::Map;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -332,11 +331,11 @@ mod tests {
                 let _active = Active(&self.active);
                 self.entered.add_permits(1);
                 self.release.notified().await;
-                Ok(Out::Json(JsonValue::Null))
+                Ok(Out::Json(Value::Null))
             })
         }
 
-        fn mcp<'a>(&'a self, _call: &'a McpCall<'a>) -> Fut<'a, Result<JsonValue, Fail>> {
+        fn mcp<'a>(&'a self, _call: &'a McpCall<'a>) -> Fut<'a, Result<Value, Fail>> {
             Box::pin(async { Err(Fail::other("unused MCP endpoint")) })
         }
     }
@@ -357,7 +356,7 @@ mod tests {
             active: AtomicUsize::new(0),
         });
         let cfg = bfm_service::config::parse_config(
-            &JsonValue::Object(vec![]),
+            &Value::Object(Map::new()),
             &bfm_core::compat::Env::new(),
             "/home/test",
         )?;

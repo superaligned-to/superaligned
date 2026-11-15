@@ -5,9 +5,11 @@ use crate::transport::{
     BrowserGuardInput, GuardPolicy, ParsedUrl, absolute_form_host, browser_guard_refusal,
     host_refusal, hostname_of, is_api_path, is_json_content_type,
 };
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use http_body_util::{BodyExt as _, Limited};
 use hyper::body::Incoming;
+use serde_json::Map;
+use serde_json::Value;
 
 use crate::reply::{Reply, err_body, err_reply, fail_reply, not_found};
 use crate::routes::{HEALTHZ_PRODUCT, MAX_BODY, match_route};
@@ -77,32 +79,38 @@ fn parse_target(target: &str, host: &str) -> Option<ParsedUrl> {
     ParsedUrl::parse(full.path(), full.query().unwrap_or(""))
 }
 
-fn refuse(rpc: bool, body: &JsonValue, fail: &Fail) -> Reply {
+fn refuse(rpc: bool, body: &Value, fail: &Fail) -> Reply {
     if !rpc {
         return fail_reply(fail);
     }
-    let id = body.get("id").cloned().unwrap_or(JsonValue::Null);
-    let err = JsonValue::Object(vec![
-        ("code".to_owned(), JsonValue::Number(-32602.0)),
-        (
-            "message".to_owned(),
-            JsonValue::String(fail.message.clone()),
-        ),
-        (
-            "data".to_owned(),
-            JsonValue::Object(vec![(
-                "code".to_owned(),
-                JsonValue::String(fail.code.to_owned()),
-            )]),
-        ),
-    ]);
+    let id = body.get("id").cloned().unwrap_or(Value::Null);
+    let err = Value::Object(
+        vec![
+            ("code".to_owned(), num(-32602.0)),
+            ("message".to_owned(), Value::String(fail.message.clone())),
+            (
+                "data".to_owned(),
+                Value::Object(
+                    vec![("code".to_owned(), Value::String(fail.code.to_owned()))]
+                        .into_iter()
+                        .collect(),
+                ),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
     Reply::json(
         200,
-        &JsonValue::Object(vec![
-            ("jsonrpc".to_owned(), JsonValue::String("2.0".to_owned())),
-            ("id".to_owned(), id),
-            ("error".to_owned(), err),
-        ]),
+        &Value::Object(
+            vec![
+                ("jsonrpc".to_owned(), Value::String("2.0".to_owned())),
+                ("id".to_owned(), id),
+                ("error".to_owned(), err),
+            ]
+            .into_iter()
+            .collect(),
+        ),
     )
 }
 
@@ -111,7 +119,7 @@ async fn read_body(
     head: &Head,
     require_json: bool,
     limit: usize,
-) -> Result<JsonValue, Fail> {
+) -> Result<Value, Fail> {
     let bytes = match Limited::new(body, limit).collect().await {
         Ok(c) => c.to_bytes(),
         Err(err)
@@ -124,7 +132,7 @@ async fn read_body(
         Err(_) => return Err(Fail::range("request body is not valid JSON")),
     };
     if bytes.is_empty() {
-        return Ok(JsonValue::Object(Vec::new()));
+        return Ok(Value::Object(Map::new()));
     }
     if require_json && !is_json_content_type(head.header("content-type")) {
         return Err(Fail::range(
@@ -132,7 +140,7 @@ async fn read_body(
         ));
     }
     let text = String::from_utf8_lossy(&bytes);
-    JsonValue::from_json_str(&text).map_err(|_| Fail::range("request body is not valid JSON"))
+    serde_json::from_str::<Value>(&text).map_err(|_| Fail::range("request body is not valid JSON"))
 }
 
 /// An over-limit body becomes `MAX_BODY + 1` bytes so a gate's endpoint can
@@ -187,13 +195,17 @@ impl<G: Gate> Server<G> {
         };
 
         if url.pathname == "/healthz" && (method == "GET" || method == "HEAD") {
-            let ok = JsonValue::Object(vec![
-                ("ok".to_owned(), JsonValue::Bool(true)),
-                (
-                    "product".to_owned(),
-                    JsonValue::String(HEALTHZ_PRODUCT.to_owned()),
-                ),
-            ]);
+            let ok = Value::Object(
+                vec![
+                    ("ok".to_owned(), Value::Bool(true)),
+                    (
+                        "product".to_owned(),
+                        Value::String(HEALTHZ_PRODUCT.to_owned()),
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            );
             return Reply::json(200, &ok);
         }
 
@@ -202,19 +214,27 @@ impl<G: Gate> Server<G> {
             if why.is_empty() {
                 return Reply::json(
                     200,
-                    &JsonValue::Object(vec![("ok".to_owned(), JsonValue::Bool(true))]),
+                    &Value::Object(
+                        vec![("ok".to_owned(), Value::Bool(true))]
+                            .into_iter()
+                            .collect(),
+                    ),
                 );
             }
             let why = why
                 .into_iter()
-                .map(|r| JsonValue::String(r.to_owned()))
+                .map(|r| Value::String(r.to_owned()))
                 .collect();
             return Reply::json(
                 503,
-                &JsonValue::Object(vec![
-                    ("ok".to_owned(), JsonValue::Bool(false)),
-                    ("reasons".to_owned(), JsonValue::Array(why)),
-                ]),
+                &Value::Object(
+                    vec![
+                        ("ok".to_owned(), Value::Bool(false)),
+                        ("reasons".to_owned(), Value::Array(why)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
             );
         }
 
@@ -271,8 +291,8 @@ impl<G: Gate> Server<G> {
                         "server",
                         "request failed",
                         &[
-                            ("route", JsonValue::String(key)),
-                            ("error", JsonValue::String(fail.message.clone())),
+                            ("route", Value::String(key)),
+                            ("error", Value::String(fail.message.clone())),
                         ],
                     );
                 }
@@ -339,23 +359,31 @@ impl<G: Gate> Server<G> {
         let agent = grant.agent.as_ref();
 
         if rpc {
-            let valid = body.get("jsonrpc").and_then(JsonValue::as_str) == Some("2.0")
-                && body.get("method").and_then(JsonValue::as_str).is_some();
+            let valid = body.get("jsonrpc").and_then(Value::as_str) == Some("2.0")
+                && body.get("method").and_then(Value::as_str).is_some();
             if !valid {
-                let err = JsonValue::Object(vec![
-                    ("code".to_owned(), JsonValue::Number(-32600.0)),
-                    (
-                        "message".to_owned(),
-                        JsonValue::String("invalid request".to_owned()),
-                    ),
-                ]);
+                let err = Value::Object(
+                    vec![
+                        ("code".to_owned(), num(-32600.0)),
+                        (
+                            "message".to_owned(),
+                            Value::String("invalid request".to_owned()),
+                        ),
+                    ]
+                    .into_iter()
+                    .collect(),
+                );
                 return Ok(Reply::json(
                     400,
-                    &JsonValue::Object(vec![
-                        ("jsonrpc".to_owned(), JsonValue::String("2.0".to_owned())),
-                        ("id".to_owned(), JsonValue::Null),
-                        ("error".to_owned(), err),
-                    ]),
+                    &Value::Object(
+                        vec![
+                            ("jsonrpc".to_owned(), Value::String("2.0".to_owned())),
+                            ("id".to_owned(), Value::Null),
+                            ("error".to_owned(), err),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    ),
                 ));
             }
             let call = McpCall {
@@ -414,8 +442,8 @@ pub fn panic_reply(msg: &str, route: &str) -> Reply {
         "server",
         "request panicked",
         &[
-            ("route", JsonValue::String(route.to_owned())),
-            ("error", JsonValue::String(msg.to_owned())),
+            ("route", Value::String(route.to_owned())),
+            ("error", Value::String(msg.to_owned())),
         ],
     );
     Reply::json(500, &err_body("internal", msg))

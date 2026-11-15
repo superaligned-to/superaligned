@@ -1,6 +1,5 @@
 use crate::transport::ParsedUrl;
 use bfm_core::access::AccessContext;
-use bfm_core::js_json::JsonValue;
 use bfm_core::pagination::PageRequest;
 use bfm_core::recall::{RecallResult, Surface};
 use bfm_service::admin::changes::{ChangesInput, ChangesRequest, build_changes};
@@ -10,6 +9,7 @@ use bfm_service::service::{
     require_text, resolve_agent_settings,
 };
 use bfm_store::port::StorageLike;
+use serde_json::Value;
 
 use super::agent::{memory_file_json, projected, written_json};
 use super::agent_conv::{fault_of_admin, form_escape, n, obj, s};
@@ -63,15 +63,15 @@ fn fail_err(f: Fail) -> McpError {
     McpError::new(kind, f.message)
 }
 
-fn opt_s(v: &Option<String>) -> Option<JsonValue> {
+fn opt_s(v: &Option<String>) -> Option<Value> {
     v.as_deref().map(s)
 }
 
-fn opt_n(v: Option<f64>) -> Option<JsonValue> {
+fn opt_n(v: Option<f64>) -> Option<Value> {
     v.map(n)
 }
 
-fn put(out: &mut Vec<(&'static str, JsonValue)>, k: &'static str, v: Option<JsonValue>) {
+fn put(out: &mut Vec<(&'static str, Value)>, k: &'static str, v: Option<Value>) {
     if let Some(v) = v {
         out.push((k, v));
     }
@@ -124,14 +124,14 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
         principal: &AccessContext<'_>,
         req: &DiagnoseRecallReq,
     ) -> McpResult {
-        let mut f: Vec<(&'static str, JsonValue)> = Vec::new();
+        let mut f: Vec<(&'static str, Value)> = Vec::new();
         put(&mut f, "prompt", opt_s(&req.prompt));
         put(&mut f, "mode", opt_s(&req.mode));
         put(&mut f, "namespace", opt_s(&req.namespace));
         put(
             &mut f,
             "combinations",
-            req.combinations.clone().map(JsonValue::Array),
+            req.combinations.clone().map(Value::Array),
         );
         self.call(
             principal,
@@ -160,7 +160,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
     }
 
     async fn start_import(&self, principal: &AccessContext<'_>, req: &ImportReq) -> McpResult {
-        let mut f: Vec<(&'static str, JsonValue)> = Vec::new();
+        let mut f: Vec<(&'static str, Value)> = Vec::new();
         put(&mut f, "slug", opt_s(&req.slug));
         put(&mut f, "text", opt_s(&req.text));
         put(&mut f, "title", opt_s(&req.title));
@@ -295,8 +295,8 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             .svc
             .recall_feedback(
                 principal,
-                req.memory_ids.as_ref().unwrap_or(&JsonValue::Null),
-                req.verdict.as_ref().unwrap_or(&JsonValue::Null),
+                req.memory_ids.as_ref().unwrap_or(&Value::Null),
+                req.verdict.as_ref().unwrap_or(&Value::Null),
                 session.as_ref(),
             )
             .await
@@ -308,7 +308,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             cursor: opt_s(&req.cursor),
             text: s(&req.text),
             limit: opt_n(req.limit),
-            verbose: req.verbose.map(JsonValue::Bool),
+            verbose: req.verbose.map(Value::Bool),
             entity_ref: opt_s(&req.entity_ref),
             category: opt_s(&req.category),
             subject: opt_s(&req.subject),
@@ -339,10 +339,10 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             .map_err(fault_err)
     }
 
-    async fn get(&self, principal: &AccessContext<'_>, id: Option<&JsonValue>) -> McpResult {
+    async fn get(&self, principal: &AccessContext<'_>, id: Option<&Value>) -> McpResult {
         self.b
             .svc
-            .get(principal, id.unwrap_or(&JsonValue::Null))
+            .get(principal, id.unwrap_or(&Value::Null))
             .await
             .map(|f| memory_file_json(&f))
             .map_err(fault_err)
@@ -357,11 +357,11 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
     async fn forget(
         &self,
         principal: &AccessContext<'_>,
-        id: Option<&JsonValue>,
+        id: Option<&Value>,
     ) -> Result<(), McpError> {
         self.b
             .svc
-            .forget(principal, id.unwrap_or(&JsonValue::Null))
+            .forget(principal, id.unwrap_or(&Value::Null))
             .await
             .map_err(fault_err)
     }
@@ -426,19 +426,19 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
 pub(super) async fn dispatch<S: StorageLike + 'static>(
     b: &ServiceBackend<S>,
     call: &McpCall<'_>,
-) -> Result<JsonValue, Fail> {
+) -> Result<Value, Fail> {
     let adapter = Adapter {
         b,
         agent: call.agent,
     };
     let rpc = call.rpc;
-    let id = rpc.get("id").cloned().unwrap_or(JsonValue::Null);
+    let id = rpc.get("id").cloned().unwrap_or(Value::Null);
     let method = rpc
         .get("method")
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .unwrap_or_default();
     let params = rpc.get("params");
     let tok = call.access.token_id.to_owned();
     let fut = dispatch_mcp(&adapter, call.access, &id, method, params);
-    Ok(bfm_service::costs::with_request_context("mcp", &tok, &JsonValue::Null, fut).await)
+    Ok(bfm_service::costs::with_request_context("mcp", &tok, &Value::Null, fut).await)
 }

@@ -1,7 +1,7 @@
 //! The OSS gate: every request on the loopback service is the local operator.
 
 use bfm_core::access::Capabilities;
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use crate::pipeline::Head;
 use crate::reply::Reply;
@@ -75,7 +75,7 @@ impl Gate for LocalGate {
 
 fn requested_namespace<'a>(
     url: &'a ParsedUrl,
-    body: &'a JsonValue,
+    body: &'a Value,
     rpc: bool,
 ) -> Result<Option<&'a str>, Fail> {
     if !rpc {
@@ -92,8 +92,8 @@ fn requested_namespace<'a>(
         .and_then(|params| params.get("arguments"))
         .and_then(|args| args.get("namespace"))
     {
-        None | Some(JsonValue::Null) => Ok(url.get("namespace")),
-        Some(JsonValue::String(namespace)) => Ok(Some(namespace)),
+        None | Some(Value::Null) => Ok(url.get("namespace")),
+        Some(Value::String(namespace)) => Ok(Some(namespace)),
         Some(_) => Err(Fail::range("namespace must be a string")),
     }
 }

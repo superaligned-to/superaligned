@@ -75,7 +75,7 @@ mod tests {
     use super::*;
 
     fn ok(body: &str) -> Reply {
-        Reply::json(200, &bfm_core::js_json::JsonValue::String(body.to_owned()))
+        Reply::json(200, &serde_json::Value::String(body.to_owned()))
     }
 
     #[test]

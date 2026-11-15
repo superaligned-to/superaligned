@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use crate::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, McpCall, Out};
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_service::config::Config;
 use bfm_service::embeddings::Embeddings;
 use bfm_service::fault::Fault;
@@ -19,6 +18,7 @@ use bfm_service::llm::LlmClient;
 use bfm_service::service::{Clock, MemoryService};
 use bfm_service::token_usage::TokenUsage;
 use bfm_store::port::StorageLike;
+use serde_json::Value;
 
 pub struct ServiceBackend<S: StorageLike + 'static> {
     pub svc: Arc<MemoryService<S>>,
@@ -117,7 +117,7 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceB
         })
     }
 
-    fn mcp<'a>(&'a self, call: &'a McpCall<'a, P>) -> Fut<'a, Result<JsonValue, Fail>> {
+    fn mcp<'a>(&'a self, call: &'a McpCall<'a, P>) -> Fut<'a, Result<Value, Fail>> {
         Box::pin(async move {
             let call = McpCall {
                 principal: &(),

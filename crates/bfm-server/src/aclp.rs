@@ -10,7 +10,7 @@ use aclp::events::{
 };
 use aclp::{CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
 use bfm_core::access::{AccessContext, Capabilities};
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::net::TcpListener;
@@ -110,12 +110,12 @@ struct Hooks {
     sessions: Sessions,
 }
 
-fn text(v: &str) -> JsonValue {
-    JsonValue::String(v.to_owned())
+fn text(v: &str) -> Value {
+    Value::String(v.to_owned())
 }
 
-fn object(fields: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+fn object(fields: Vec<(&str, Value)>) -> Value {
+    Value::Object(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
 #[must_use]
@@ -260,8 +260,8 @@ pub fn build_items(
     kept
 }
 
-fn memories(result: &JsonValue) -> Vec<ContextItem> {
-    let entries = result.get("memories").and_then(JsonValue::as_array);
+fn memories(result: &Value) -> Vec<ContextItem> {
+    let entries = result.get("memories").and_then(Value::as_array);
 
     entries
         .into_iter()
@@ -276,7 +276,7 @@ fn memories(result: &JsonValue) -> Vec<ContextItem> {
 }
 
 impl Ctx {
-    async fn tool(&self, name: &str, args: JsonValue) -> Result<JsonValue, String> {
+    async fn tool(&self, name: &str, args: Value) -> Result<Value, String> {
         self.backend.refresh().await.map_err(|f| f.message)?;
 
         let access = AccessContext {
@@ -308,7 +308,7 @@ impl Ctx {
             .map_err(|f| f.message)?;
 
         if let Some(err) = out.get("error") {
-            let msg = err.get("message").and_then(JsonValue::as_str);
+            let msg = err.get("message").and_then(Value::as_str);
 
             return Err(format!("{name}: {}", msg.unwrap_or("failed")));
         }
@@ -316,13 +316,13 @@ impl Ctx {
         let body = out
             .get("result")
             .and_then(|r| r.get("content"))
-            .and_then(JsonValue::as_array)
+            .and_then(Value::as_array)
             .and_then(|c| c.first())
             .and_then(|c| c.get("text"))
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .ok_or_else(|| format!("{name}: empty result"))?;
 
-        JsonValue::from_json_str(body).map_err(|e| format!("{name}: {e}"))
+        serde_json::from_str::<Value>(body).map_err(|e| format!("{name}: {e}"))
     }
 
     async fn recall(
@@ -333,10 +333,10 @@ impl Ctx {
     ) -> Result<Vec<ContextItem>, String> {
         let mut args = vec![
             ("prompt", text(prompt)),
-            ("limit", JsonValue::Number(MAX_ITEMS as f64)),
+            ("limit", num(MAX_ITEMS as f64)),
             ("sessionKey", text(session)),
             ("harnessEvent", text(RECALL_EVENT)),
-            ("withMemories", JsonValue::Bool(true)),
+            ("withMemories", Value::Bool(true)),
         ];
 
         if let Some(w) = workspace {
@@ -352,16 +352,16 @@ impl Ctx {
         let mut args = vec![
             ("sessionKey", text(&job.session)),
             ("role", text(job.role)),
-            ("content", JsonValue::String(job.content)),
+            ("content", Value::String(job.content)),
             ("harnessEvent", text(job.event)),
         ];
 
         if job.flush {
-            args.push(("flush", JsonValue::Bool(true)));
+            args.push(("flush", Value::Bool(true)));
         }
 
         if let Some(w) = job.workspace {
-            args.push(("workspace", JsonValue::String(w)));
+            args.push(("workspace", Value::String(w)));
         }
 
         if let Err(err) = self.tool("turn_observe", object(args)).await {

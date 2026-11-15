@@ -1,4 +1,4 @@
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use crate::seam::{Fail, code_of};
 
@@ -20,8 +20,8 @@ impl Reply {
     }
 
     #[must_use]
-    pub fn json(status: u16, val: &JsonValue) -> Self {
-        let body = val.to_json_string().into_bytes();
+    pub fn json(status: u16, val: &Value) -> Self {
+        let body = val.to_string().into_bytes();
         Self {
             status,
             headers: vec![
@@ -40,14 +40,22 @@ impl Reply {
 }
 
 #[must_use]
-pub fn err_body(code: &str, msg: &str) -> JsonValue {
-    JsonValue::Object(vec![(
-        "error".to_owned(),
-        JsonValue::Object(vec![
-            ("code".to_owned(), JsonValue::String(code.to_owned())),
-            ("message".to_owned(), JsonValue::String(msg.to_owned())),
-        ]),
-    )])
+pub fn err_body(code: &str, msg: &str) -> Value {
+    Value::Object(
+        vec![(
+            "error".to_owned(),
+            Value::Object(
+                vec![
+                    ("code".to_owned(), Value::String(code.to_owned())),
+                    ("message".to_owned(), Value::String(msg.to_owned())),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        )]
+        .into_iter()
+        .collect(),
+    )
 }
 
 #[must_use]
