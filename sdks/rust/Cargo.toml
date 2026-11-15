@@ -10,7 +10,7 @@ homepage = "https://github.com/superaligned-to/bfm/tree/main/sdks/rust"
 readme = "README.md"
 keywords = ["bfm", "memory", "recall", "agents", "sdk"]
 categories = ["api-bindings", "asynchronous"]
-publish = false
+documentation = "https://docs.rs/bfm"
 
 [workspace]
 
