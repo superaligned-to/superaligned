@@ -22,7 +22,7 @@ const runMsg = (msg) => {
 
 const runPush = (lines) =>
   spawnSync("bash", [prePush, "origin", "x"], {
-    input: lines.join("\n") + "\n",
+    input: `${lines.join("\n")}\n`,
     encoding: "utf8",
   });
 
