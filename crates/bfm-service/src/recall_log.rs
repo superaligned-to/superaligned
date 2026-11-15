@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::ingest_log::record_dropped;
 use crate::sanitize::{NeverStoreRule, screen_content};
 use crate::stream_sweep::{Plan, Verdict, sweep};
-use bfm_core::log_scrub::scrub_text;
+use bfm_scrub::scrub_text;
 
 /// The recall parameters a line records.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -1,0 +1,14 @@
+[package]
+name = "bfm-scrub"
+description = "Masks credential-shaped tokens, bearer values, URL passwords and secret key=value pairs in log text."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["redaction", "secrets", "logging", "scrub"]
+categories = ["text-processing"]
+
+[lints]
+workspace = true
