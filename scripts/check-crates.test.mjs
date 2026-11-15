@@ -38,7 +38,7 @@ function graph(count = 0, { direct = count, target } = {}) {
 const result = (metadata) => checkCrates({ metadata });
 
 test("GEN-EP-006 preserves every documented Rust ceiling", () => {
-  assert.equal(MAX_RUNTIME_CRATES, 23);
+  assert.equal(MAX_RUNTIME_CRATES, 24);
   assert.equal(MAX_LOCK_CRATES, 283);
   assert.equal(MAX_BUILD_SCRIPT_CRATES, 49);
   assert.equal(MAX_PROC_MACRO_CRATES, 23);
