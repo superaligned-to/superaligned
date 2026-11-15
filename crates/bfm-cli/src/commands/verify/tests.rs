@@ -336,6 +336,14 @@ async fn the_disclosure_names_destination_billing_and_makes_no_call() {
         "{text}"
     );
     assert!(rig.calls().is_empty());
+
+    let c = cfg("llm_provider = \"chatgpt\"\nllm_base_url = \"http://127.0.0.1:11434/v1\"\n");
+    let text = disclose(&c, &items(&c), false, &opts).await.join("\n");
+    assert!(
+        text.contains("via ChatGPT sign-in to OpenAI (remote), billing: subscription"),
+        "{text}"
+    );
+    assert!(!text.contains("127.0.0.1"), "{text}");
 }
 
 #[test]
