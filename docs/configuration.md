@@ -24,7 +24,6 @@ bfm doctor                      # check service, models and hooks
 bfm migrate-store --to sqlite   # move the store
 bfm backup now                  # snapshot
 bfm ingest-queue stats          # work waiting for extraction
-bfm upgrade --dry-run           # from an install called memory
 ```
 
 All keys and defaults: [docs/configuration.md](docs/configuration.md).

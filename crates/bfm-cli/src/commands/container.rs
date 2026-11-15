@@ -18,7 +18,7 @@ fn trimmed(env: &Env, name: &str) -> Option<String> {
 }
 
 pub fn ensure_container_config(data_dir: &str) -> Result<(String, bool), String> {
-    let file = path_join(&[data_dir, bfm_core::compat::config_name_in(data_dir)]);
+    let file = path_join(&[data_dir, "bfm.toml"]);
     if Path::new(&file).exists() {
         return Ok((file, false));
     }

@@ -55,7 +55,7 @@ import { fileURLToPath } from "node:url";
 // crates and proc macros), `sqlite-vec` (registration needs `unsafe`, which
 // the workspace forbids) and `postgresql_embedded`. No `cache` feature, so
 // `hashlink`/`hashbrown`/`foldhash` stay out.
-// Raised to 24 (2026-11-09): `toml_edit` for `memory.toml` and profiles.
+// Raised to 24 (2026-11-09): `toml_edit` for `bfm.toml` and profiles.
 // Rejected: a hand-written reader, and staying on JSON (no comments).
 // Lowered to 23 (2026-11-11): the Redis cache and its client are gone.
 export const MAX_RUNTIME_CRATES = 23;

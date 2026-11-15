@@ -11,8 +11,8 @@ fn open(dir: &Path) -> SqliteStore {
 fn sqlite_urls_name_a_file() {
     for (url, path) in [
         (
-            "sqlite:///Users/me/.memory/data/memory.sqlite3",
-            "/Users/me/.memory/data/memory.sqlite3",
+            "sqlite:///Users/me/.bfm/data/memory.sqlite3",
+            "/Users/me/.bfm/data/memory.sqlite3",
         ),
         ("sqlite:/tmp/a%20b.sqlite3", "/tmp/a b.sqlite3"),
         ("sqlite:rel/x.db?mode=rwc", "rel/x.db"),

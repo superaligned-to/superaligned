@@ -300,7 +300,7 @@ mod tests {
     #[test]
     fn install_converts_a_legacy_harness_json_and_keeps_it_as_migrated() {
         let sys = home("legacy");
-        let memdir = format!("{}/.memory", sys.home);
+        let memdir = format!("{}/.bfm", sys.home);
         std::fs::create_dir_all(&memdir).unwrap_or_else(|e| panic!("{e}"));
         let old = format!("{memdir}/harness.json");
         std::fs::write(

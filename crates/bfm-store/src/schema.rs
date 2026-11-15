@@ -2,8 +2,7 @@
 //! persistent migration-lock identifiers.
 //!
 //! Every migration takes the advisory lock `memory:migrate:<schema>`. The
-//! default schema is `bfm`; a store created before the rename keeps the schema
-//! `memory` until `bfm upgrade` renames it, and opens under that name.
+//! default schema is `bfm`.
 //!
 //! The ladder recognizes versions 1–3 and is idempotent: version 1 creates the
 //! tables, version 2 moves log bodies to `bytea` (log text can carry
@@ -21,34 +20,6 @@ use crate::port::StoreError;
 
 /// The default PostgreSQL schema name.
 pub const DEFAULT_SCHEMA: &str = "bfm";
-
-/// The default schema name before the rename.
-pub const OLD_SCHEMA: &str = "memory";
-
-pub const FIND_DEFAULT_SCHEMA: &str = "select exists(select 1 from pg_namespace where nspname = $1), to_regclass(quote_ident($2) || '.schema_version') is not null";
-
-/// The schema a store opens under when none is named: `bfm`, unless only a
-/// store created under the earlier name exists. Both existing is refused, so
-/// an empty `bfm` never hides the data in `memory`.
-pub async fn resolve_default(client: &Client) -> Result<String, StoreError> {
-    let row = client
-        .query_one(FIND_DEFAULT_SCHEMA, &[&DEFAULT_SCHEMA, &OLD_SCHEMA])
-        .await
-        .map_err(|error| StoreError::message(error.to_string()))?;
-    let new_exists: bool = row.get(0);
-    let old_store: bool = row.get(1);
-    if new_exists && old_store {
-        return Err(StoreError::message(format!(
-            "schema {DEFAULT_SCHEMA} and schema {OLD_SCHEMA} both exist; run `bfm upgrade` or drop the one that is not in use, refusing to pick one"
-        )));
-    }
-    Ok(if !new_exists && old_store {
-        OLD_SCHEMA
-    } else {
-        DEFAULT_SCHEMA
-    }
-    .to_owned())
-}
 
 /// The versions this engine recognizes, and the one a fresh database gets.
 pub const OLDEST_RECOGNIZED_VERSION: i32 = 1;
@@ -374,9 +345,8 @@ mod tests {
     }
 
     #[test]
-    fn the_default_schema_changes_but_migration_lock_prefix_stays_compatible() {
+    fn the_default_schema_is_bfm_and_the_migration_lock_prefix_stays_compatible() {
         assert_eq!(DEFAULT_SCHEMA, "bfm");
-        assert_eq!(OLD_SCHEMA, "memory");
         assert_eq!(migrate_lock_key("bfm"), "memory:migrate:bfm");
     }
 

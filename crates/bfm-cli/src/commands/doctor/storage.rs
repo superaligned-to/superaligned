@@ -61,7 +61,7 @@ fn has_pgvector(dist: &Path) -> bool {
         .any(|d| dist.join(d).join("vector.control").is_file())
 }
 
-/// A cluster left at the pre-`data_dir` location, `~/.memory/postgres/data`, and
+/// A cluster left at the pre-`data_dir` location, `~/.bfm/postgres/data`, and
 /// none where this install now keeps it: the move is the user's to make.
 #[must_use]
 pub fn stranded_cluster(l: &Layout) -> Option<String> {
@@ -131,8 +131,7 @@ async fn embedded(home: &str, data_dir: &str, r: &mut Report) {
         r.out.push("storage: cluster running".to_owned());
         return;
     };
-    let names = cluster::names(&d, &sock).await.unwrap_or(cluster::NEW);
-    match vector_mode(&cluster::dsn(&sock, &names)).await {
+    match vector_mode(&cluster::dsn(&sock, &cluster::NEW)).await {
         Ok(m) => r.out.push(format!(
             "storage: cluster running on {}, vectors {m}",
             sock.display()

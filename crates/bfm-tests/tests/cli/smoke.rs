@@ -59,7 +59,7 @@ impl Ws {
     fn cfg(&self) -> String {
         self.dir
             .path()
-            .join("memory.toml")
+            .join("bfm.toml")
             .to_string_lossy()
             .into_owned()
     }
@@ -76,7 +76,7 @@ fn workspace() -> Ws {
         "data_dir = \"{d}/data\"\nstorage_driver = \"sqlite\"\nembedding_api_key = \"sk-test\"\n\n[[namespaces]]\nname = \"team\"\n",
         d = dir.path().display()
     );
-    let file = dir.path().join("memory.toml");
+    let file = dir.path().join("bfm.toml");
     if let Err(e) = std::fs::write(&file, raw) {
         panic!("{e}");
     }
@@ -87,12 +87,12 @@ fn workspace() -> Ws {
 }
 
 fn use_home_config(ws: &Ws) {
-    let directory = ws.home.path().join(".memory");
+    let directory = ws.home.path().join(".bfm");
     if let Err(e) = std::fs::create_dir_all(&directory) {
         panic!("{e}");
     }
     let raw = std::fs::read_to_string(ws.cfg()).unwrap_or_else(|e| panic!("{e}"));
-    let config = directory.join("memory.toml");
+    let config = directory.join("bfm.toml");
     if let Err(e) = std::fs::write(&config, raw) {
         panic!("{e}");
     }
@@ -159,7 +159,7 @@ async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
         .await;
         assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);
     }
-    let harness = ws.home.path().join(".memory").join("harness.toml");
+    let harness = ws.home.path().join(".bfm").join("harness.toml");
     let body = std::fs::read_to_string(&harness).unwrap_or_default();
     assert!(
         body.contains("version = 2")
@@ -265,7 +265,7 @@ async fn export_writes_a_header_and_a_private_file() {
 async fn removed_commands_are_unknown() {
     let ws = workspace();
     let cfg = ws.cfg();
-    for command in ["queue"] {
+    for command in ["queue", "upgrade"] {
         let res = ws.run(&[command, "--config", &cfg]).await;
         assert_eq!(res.exit_code, 1, "{command}");
         assert!(
@@ -306,7 +306,7 @@ async fn an_unpinned_fresh_install_needs_postgres() {
         "{:?}",
         fresh.err
     );
-    assert!(!ws.home.path().join(".memory/postgres/dist").exists());
+    assert!(!ws.home.path().join(".bfm/postgres/dist").exists());
 }
 
 #[tokio::test]
@@ -359,9 +359,9 @@ fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
 async fn help_and_usage_leave_the_home_untouched() {
     let home = temp_dir("cli-help-home-");
     let cwd = temp_dir("cli-help-cwd-");
-    let dir = home.path().join(".memory");
+    let dir = home.path().join(".bfm");
     let _ = std::fs::create_dir_all(dir.join("data/team"));
-    let cfg = dir.join("memory.toml");
+    let cfg = dir.join("bfm.toml");
     let raw = format!(
         "data_dir = \"{}/data\"\nembedding_api_key = \"sk-test\"\n\n[[namespaces]]\nname = \"team\"\n",
         dir.display()
@@ -403,91 +403,17 @@ async fn exports(home: &Path, cwd: &Path, env: &[(&str, &str)]) -> CommandResult
 }
 
 #[tokio::test]
-async fn a_home_with_only_the_old_dir_keeps_working_without_a_move() {
-    let home = temp_dir("cli-names-home-");
-    let cwd = temp_dir("cli-names-cwd-");
-    let old = home.path().join(".memory");
-    write_cfg(&old.join("memory.toml"), &old.join("data"));
-    let before = std::fs::read(old.join("memory.toml")).unwrap_or_default();
-    let out = exports(home.path(), cwd.path(), &[]).await;
-    assert_eq!(out.exit_code, 0, "{:?}", out.err);
-    assert!(!home.path().join(".bfm").exists());
-    assert_eq!(
-        std::fs::read(old.join("memory.toml")).unwrap_or_default(),
-        before
-    );
-}
-
-#[tokio::test]
-async fn a_home_with_the_new_dir_uses_bfm_toml_and_ignores_the_old_dir() {
+async fn the_bfm_env_name_is_read() {
     let home = temp_dir("cli-names-home-");
     let cwd = temp_dir("cli-names-cwd-");
     let new = home.path().join(".bfm");
     write_cfg(&new.join("bfm.toml"), &new.join("data"));
-    let old = home.path().join(".memory");
-    std::fs::create_dir_all(&old).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::write(old.join("memory.toml"), "not toml [").unwrap_or_else(|e| panic!("{e}"));
-    let out = exports(home.path(), cwd.path(), &[]).await;
-    assert_eq!(out.exit_code, 0, "{:?}", out.err);
-}
-
-#[tokio::test]
-async fn a_new_dir_holding_only_the_old_config_name_is_read() {
-    let home = temp_dir("cli-names-home-");
-    let cwd = temp_dir("cli-names-cwd-");
-    let new = home.path().join(".bfm");
-    write_cfg(&new.join("memory.toml"), &new.join("data"));
-    let out = exports(home.path(), cwd.path(), &[]).await;
-    assert_eq!(out.exit_code, 0, "{:?}", out.err);
-}
-
-#[tokio::test]
-async fn the_memory_env_name_is_ignored_and_the_bfm_name_is_read() {
-    let home = temp_dir("cli-names-home-");
-    let cwd = temp_dir("cli-names-cwd-");
-    let new = home.path().join(".bfm");
-    write_cfg(&new.join("bfm.toml"), &new.join("data"));
-    let old_only = exports(
-        home.path(),
-        cwd.path(),
-        &[("MEMORY_STORAGE_DRIVER", "filesystem")],
-    )
-    .await;
-    assert_eq!(old_only.exit_code, 0, "{:?}", old_only.err);
-    let new_only = exports(
+    let out = exports(
         home.path(),
         cwd.path(),
         &[("BFM_STORAGE_DRIVER", "filesystem")],
     )
     .await;
-    assert_eq!(new_only.exit_code, 1);
-    assert!(
-        joined(&new_only.err).contains("filesystem"),
-        "{:?}",
-        new_only.err
-    );
-}
-
-#[tokio::test]
-async fn an_upgrade_without_the_disk_space_it_needs_stops_before_anything_changes() {
-    let home = temp_dir("cli-upgrade-home-");
-    let cwd = temp_dir("cli-upgrade-cwd-");
-    let old = home.path().join(".memory");
-    write_cfg(&old.join("memory.toml"), &old.join("data"));
-    let before = std::fs::read(old.join("memory.toml")).unwrap_or_default();
-    let mut sys = sys_in(home.path(), cwd.path());
-    sys.env
-        .insert("BFM_UPGRADE_FREE_BYTES".to_owned(), "1048576".to_owned());
-    let out = main_fn(&args(&["upgrade"]), &sys).await;
-    assert_eq!(out.exit_code, 1, "{:?}", out.out);
-    assert!(
-        out.err.iter().any(|l| l.contains("1 MB free")),
-        "{:?}",
-        out.err
-    );
-    assert!(!home.path().join(".bfm").exists());
-    assert_eq!(
-        std::fs::read(old.join("memory.toml")).unwrap_or_default(),
-        before
-    );
+    assert_eq!(out.exit_code, 1);
+    assert!(joined(&out.err).contains("filesystem"), "{:?}", out.err);
 }

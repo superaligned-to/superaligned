@@ -1079,14 +1079,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn no_legacy_key_is_also_a_table_key() {
-        for legacy in crate::config::LEGACY_KEYS {
-            assert!(
-                field_of(legacy).is_none(),
-                "{legacy} is both legacy and live"
-            );
-        }
-    }
 }

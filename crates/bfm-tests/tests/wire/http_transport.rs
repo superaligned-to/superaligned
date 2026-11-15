@@ -263,7 +263,6 @@ async fn the_stale_ok_header_marks_the_hit_under_the_bfm_name_only() {
     let hit = parse(&exchange(live.port, wire(&req, &host)).await, &host);
     assert_eq!(hit.status, 200);
     assert!(hit.headers.contains_key("x-bfm-cache"));
-    assert!(!hit.headers.contains_key("x-memory-cache"));
 }
 
 async fn get_ui(

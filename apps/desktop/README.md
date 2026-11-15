@@ -33,7 +33,7 @@ Run it from `apps/desktop`. `beforeBuildCommand` builds `apps/ui` and the deskto
 
 ## Config
 
-`desktop.toml` in the app config dir (`~/Library/Application Support/to.superaligned.bfm/`). `bfm upgrade` moves the folder over from `to.superaligned.memory`, and the app reads that folder until then. Missing file means defaults.
+`desktop.toml` in the app config dir (`~/Library/Application Support/to.superaligned.bfm/`). The app also reads the earlier `to.superaligned.memory` folder. Missing file means defaults.
 
 ```toml
 api = "http://127.0.0.1:8787"

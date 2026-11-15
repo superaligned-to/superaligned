@@ -93,14 +93,9 @@ pub async fn run(l: &Layout, u: &Upgrade, stamp: &str) -> Result<Vec<String>, St
     }
 
     cluster::start(&old, &data, &l.log(), &sock).await?;
-    let names = cluster::names(&old, &sock).await;
-    let before = match &names {
-        Ok(n) => cluster::fingerprint(&old, &sock, n).await,
-        Err(e) => Err(e.clone()),
-    };
+    let before = cluster::fingerprint(&old, &sock, &cluster::NEW).await;
     cluster::stop(&old, &data).await?;
     let before = before?;
-    let names = names?;
 
     let sums = cluster::checksums(&old, &data).await?;
     let flag = if sums {
@@ -108,7 +103,16 @@ pub async fn run(l: &Layout, u: &Upgrade, stamp: &str) -> Result<Vec<String>, St
     } else {
         "--no-data-checksums"
     };
-    let res = migrate(l, &old, &new, &next, &sock, flag, &(before.clone(), names)).await;
+    let res = migrate(
+        l,
+        &old,
+        &new,
+        &next,
+        &sock,
+        flag,
+        &(before.clone(), cluster::NEW),
+    )
+    .await;
     let _ = std::fs::remove_file(l.cluster.join("delete_old_cluster.sh"));
     if let Err(e) = res {
         let _ = std::fs::remove_dir_all(&next);

@@ -79,7 +79,7 @@ mod tests {
     }
 
     fn write(home: &Path, id: &str, text: &str) {
-        let dir = home.join(".memory").join("profiles");
+        let dir = home.join(".bfm").join("profiles");
 
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
         std::fs::write(dir.join(format!("{id}.toml")), text).unwrap_or_else(|e| panic!("{e}"));

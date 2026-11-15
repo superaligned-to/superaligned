@@ -36,7 +36,6 @@ mod memory_stats;
 mod queue;
 #[cfg(test)]
 mod queue_tests;
-pub mod rename;
 mod state;
 pub use encoding::{decode_uri_component, encode_uri_component};
 pub use state::PostgresStateStore;
@@ -67,7 +66,7 @@ use crate::cache::AnyCache;
 #[cfg(test)]
 use crate::port::StateStore;
 use crate::port::{ListPage, ListQuery, MemoryPatch, StorageLike, StoreError};
-use crate::schema;
+use crate::schema::{self, DEFAULT_SCHEMA};
 
 /// The epoch the Node implementation dates an absent patch `updated` to.
 const EPOCH_ISO: &str = "1970-01-01T00:00:00.000Z";
@@ -1245,19 +1244,6 @@ impl PostgresStore {
     }
 }
 
-async fn default_schema(url: &str) -> Result<String, StoreError> {
-    let pool = Arc::new(Pool::new(
-        url.to_owned(),
-        "public".to_owned(),
-        MAX_CONNECTIONS,
-    ));
-    let conn = pool.acquire().await?;
-    let found = schema::resolve_default(conn.client()).await;
-    drop(conn);
-    pool.close().await;
-    found
-}
-
 /// Opens (or migrates) an installation. Mirrors `openPostgresStorage`: the
 /// schema name is validated first, the ladder runs in one transaction under
 /// the migration advisory lock, and a newer stored version refuses startup
@@ -1270,10 +1256,7 @@ pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresS
         pool_max,
     } = options;
     let max = pool_max.unwrap_or(MAX_CONNECTIONS);
-    let schema = match schema {
-        Some(schema) => schema,
-        None => default_schema(&url).await?,
-    };
+    let schema = schema.unwrap_or_else(|| DEFAULT_SCHEMA.to_owned());
     schema::validate_schema_name(&schema)?;
     let pool = Arc::new(Pool::new(url, schema.clone(), max));
     // The migration runs on the first pooled connection inside its own

@@ -12,7 +12,7 @@ fn mode(p: &Path) -> u32 {
 
 #[test]
 fn binaries_are_shared_and_each_data_dir_gets_its_own_cluster() {
-    let a = Layout::at("/Users/me", "/Users/me/.memory/data");
+    let a = Layout::at("/Users/me", "/Users/me/.bfm/data");
     let b = Layout::at("/Users/me", "/srv/bench/store");
     assert_eq!(a.root, Path::new("/Users/me/.bfm/postgres"));
     assert_eq!(a.root, b.root);
@@ -26,11 +26,11 @@ fn binaries_are_shared_and_each_data_dir_gets_its_own_cluster() {
         Path::new("/Users/me/.bfm/postgres/install.json")
     );
     assert_eq!(a.install_file(), b.install_file());
-    assert_eq!(a.data(), Path::new("/Users/me/.memory/data/postgres/data"));
-    assert_eq!(a.run(), Path::new("/Users/me/.memory/data/postgres/run"));
+    assert_eq!(a.data(), Path::new("/Users/me/.bfm/data/postgres/data"));
+    assert_eq!(a.run(), Path::new("/Users/me/.bfm/data/postgres/run"));
     assert_eq!(
         a.log(),
-        Path::new("/Users/me/.memory/data/postgres/postgres.log")
+        Path::new("/Users/me/.bfm/data/postgres/postgres.log")
     );
     assert_eq!(b.data(), Path::new("/srv/bench/store/postgres/data"));
     assert_eq!(b.run(), Path::new("/srv/bench/store/postgres/run"));

@@ -143,8 +143,8 @@ mod tests {
     #[test]
     fn the_legacy_path_sits_next_to_the_toml_one() {
         assert_eq!(
-            legacy_of("/h/.memory/harness.toml").as_deref(),
-            Some("/h/.memory/harness.json")
+            legacy_of("/h/.bfm/harness.toml").as_deref(),
+            Some("/h/.bfm/harness.json")
         );
         assert_eq!(legacy_of("/custom/file.cfg"), None);
     }

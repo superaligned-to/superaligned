@@ -112,20 +112,15 @@ pub fn effective_get<'a>(effective: &'a StoreEntries, key: &str) -> Option<&'a J
         .map(|(_, value)| value)
 }
 
-/// The keys a previous version wrote and this one no longer has, dropped
-/// before the strict parse so an upgrade does not fail on the key it retired,
-/// and the pre-ACLP observe event names mapped onto their successors.
+/// Strips the namespace principals and the agent override scope a previous
+/// version wrote, and maps the pre-ACLP observe event names onto their
+/// successors, before the strict parse.
 #[must_use]
 pub fn upgraded_store(raw: &JsonValue) -> JsonValue {
     let JsonValue::Object(entries) = raw else {
         return raw.clone();
     };
-    let mut personal: Vec<(String, JsonValue)> = entries
-        .iter()
-        .filter(|(key, _)| !crate::config::LEGACY_KEYS.contains(&key.as_str()))
-        .cloned()
-        .collect();
-    crate::config::rename_legacy_keys(&mut personal);
+    let mut personal = entries.clone();
     for (key, value) in &mut personal {
         match (key.as_str(), value) {
             ("namespaces", JsonValue::Array(namespaces)) => {
@@ -1028,8 +1023,7 @@ mod tests {
         "never_store_patterns": ["secret\\w+"],
         "namespaces": [{"name": "team"}, {"name": "scratch"}],
         "signal_words": {"high": ["decid\\w*"], "medium": [], "low": ["remember"]},
-        "agent_overrides": {"google:1": {"limit": 4, "observeEvents": ["user-prompt-recall"]}},
-        "alarm_window_hours": 24
+        "agent_overrides": {"google:1": {"limit": 4, "observeEvents": ["user-prompt-recall"]}}
     }"#;
 
     #[tokio::test]
@@ -1060,7 +1054,6 @@ mod tests {
         assert_eq!(read_file(&kept).await, LEGACY);
         let path = settings_path(&config.data_dir);
         let body = read_file(&path).await;
-        assert!(!body.contains("alarm_window_hours"), "{body}");
         let stored = toml_json::parse(&body).unwrap_or(JsonValue::Null);
         assert_eq!(
             stored.get("agent_overrides").map(JsonValue::to_json_string),
@@ -1265,12 +1258,7 @@ mod tests {
                 {"name": "team", "readPrincipals": ["alice"], "writePrincipals": ["alice"]},
                 {"name": "scratch", "readPrincipals": [], "writePrincipals": []}
             ],
-            "agent_overrides": {"capture": {"scope": "private", "observeEvents": ["message.received"]}},
-            "privateTiers": true,
-            "identityAllowList": ["alice"],
-            "credentialIndex": {},
-            "tokenLabels": {},
-            "machineClients": {}
+            "agent_overrides": {"capture": {"scope": "private", "observeEvents": ["message.received"]}}
         }"#,
         );
         let store = parse_store(&legacy).unwrap_or_else(|error| panic!("{error}"));
@@ -1292,33 +1280,19 @@ mod tests {
                 r#"{"capture":{"observeEvents":["message.received"]}}"#
             ))
         );
-        assert!(!store.iter().any(|(key, _)| matches!(
-            key.as_str(),
-            "privateTiers"
-                | "identityAllowList"
-                | "credentialIndex"
-                | "tokenLabels"
-                | "machineClients"
-        )));
         assert!(parse_store(&patch(r#"{"unknownFutureSetting":1}"#)).is_err());
     }
 
     #[test]
-    fn a_settings_file_holding_removed_keys_still_loads() {
-        let legacy = patch(
-            r#"{
-            "model_fast": "preserved-fast-model",
-            "maintenance_proposal_only": false,
-            "retention_archive_days": 365,
-            "retention_protected_categories": ["decision"],
-            "alarm_window_hours": 24,
-            "telegram_chat_id": "1"
-        }"#,
-        );
-        let store = parse_store(&legacy).unwrap_or_else(|error| panic!("{error}"));
-        let keys: Vec<&str> = store.iter().map(|(key, _)| key.as_str()).collect();
-        assert_eq!(keys, ["model_fast"]);
+    fn a_settings_file_holding_removed_keys_is_refused() {
+        let err = parse_store(&patch(r#"{"model_fast":"m","privateTiers":true}"#))
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(err.contains("Unrecognized key(s)"), "{err}");
+        assert!(err.contains("privateTiers"), "{err}");
     }
+
     #[tokio::test]
     async fn concurrent_agent_override_updates_and_reset_preserve_other_identities() {
         let dir = temp_dir("memory-settings-agent-overrides-");

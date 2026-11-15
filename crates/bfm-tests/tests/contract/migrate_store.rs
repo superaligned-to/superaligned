@@ -251,7 +251,7 @@ fn free_port() -> u16 {
 }
 
 fn config(home: &Path, data: &Path) -> PathBuf {
-    let path = home.join("memory.toml");
+    let path = home.join("bfm.toml");
     let body = JsonValue::Object(vec![
         (
             "data_dir".into(),
@@ -268,7 +268,7 @@ fn config(home: &Path, data: &Path) -> PathBuf {
             JsonValue::Number(f64::from(free_port())),
         ),
     ]);
-    put(home, "memory.toml", &bfm_core::toml_json::to_string(&body));
+    put(home, "bfm.toml", &bfm_core::toml_json::to_string(&body));
     use std::os::unix::fs::PermissionsExt as _;
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     path

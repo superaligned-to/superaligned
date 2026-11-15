@@ -36,6 +36,8 @@ The OSS repository is currently private.
 
 - `BFM_AUTH_EXPOSURE_ACKNOWLEDGED`. A non-loopback bind, `bfm container` and `bfm-server` now start without it. The open-source edition has no authentication, so every client that can reach the port has full access. Sign-in is part of the EE edition.
 
+- `bfm upgrade`, and everything it migrated from an install called `memory`. Config keys of removed features and earlier key names (such as `token_store_path` and `journal_retention_days`), `~/.memory`, `memory.toml` and the `memory` schema, role and database are no longer read; a config or settings file that holds the old keys is refused as unrecognized. `bfm postgres upgrade` is unchanged. `install.sh` no longer looks for an earlier install.
+
 ### Changed
 
 - Recall latency grows less with store size and the result lists are unchanged. Entity cards come from a per-projection index instead of a corpus scan, vector search keeps a bounded top-k (threaded above 16k rows), BM25 ranks only the documents a query touches, MMR diversification intersects interned token ids, query embeddings are cached in process, and the recall log entry is built off the request. On the 30k synthetic store (Apple M4, 10 cores, 16 GB, macOS, embeddings served from a local cache so the provider round trip is excluded, machine under load average 10 to 68, two interleaved runs against the previous main) CPU per recall went from 109 and 112 ms to 59 ms and p50 latency from 220 and 334 ms to 45 ms; p95 and wall-clock figures swing with load. The 14 demo questions still recall 12 of 14 on the default surface and 5 of 5 abstain, with identical result order after warm-up.

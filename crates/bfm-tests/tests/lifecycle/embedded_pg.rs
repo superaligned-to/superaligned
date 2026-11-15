@@ -240,7 +240,7 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
     );
     restarted.stop().await.unwrap_or_else(|e| panic!("{e}"));
 
-    let cfg_file = Path::new(&home).join("memory.toml");
+    let cfg_file = Path::new(&home).join("bfm.toml");
     let body = config(&home, "postgres-embedded").to_json_value();
     std::fs::write(&cfg_file, bfm_core::toml_json::to_string(&body))
         .unwrap_or_else(|e| panic!("{e}"));
