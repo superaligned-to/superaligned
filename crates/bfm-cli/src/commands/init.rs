@@ -26,9 +26,9 @@ use super::init_plan::{
     CliBackend, InitAnswers, LOCAL_RUNTIMES, QUICK_SETUP_EMBEDDING_ID, QUICK_SETUP_NAMESPACES,
     QuickSetupEnv, StorageChoice, build_config, check_prompt, collected_secrets, defaults,
     directories_to_create, is_loopback_url, keep_prev_embedding, parse_namespaces,
-    quick_setup_models, quick_setup_provider, read_quick_setup_env, same_store, schema_defaults,
-    should_auto_start, space_changed, storage_labels, terms_note, validate_built_config,
-    validate_data_dir, validate_port, validate_postgres_url, validate_url,
+    quick_setup_models, quick_setup_provider, read_quick_setup_env, reembed_prompt, same_store,
+    schema_defaults, should_auto_start, space_changed, storage_labels, terms_note,
+    validate_built_config, validate_data_dir, validate_port, validate_postgres_url, validate_url,
 };
 use super::postgres::{host_pin, run_install};
 use crate::args::{has, index_of};
@@ -871,7 +871,12 @@ async fn rebuild_space(next: &Config, b: Option<&Backend>, sys: &Sys) -> Ask<boo
     )
     .await;
     show(&dry);
-    if dry.exit_code != 0 || !confirm("Re-embed these memories now?", true)? {
+    if dry.exit_code != 0
+        || !confirm(
+            &reembed_prompt(&next.embedding_base_url),
+            is_loopback_url(&next.embedding_base_url),
+        )?
+    {
         return Ok(false);
     }
     let done = embeddings::run(next, &["rebuild".to_owned()], b, &sys.home).await;

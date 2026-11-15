@@ -417,6 +417,19 @@ pub fn check_prompt(raw: &str) -> String {
     }
 }
 
+pub fn reembed_prompt(raw: &str) -> String {
+    let host = Url::parse(raw.trim())
+        .ok()
+        .map_or_else(|| raw.to_owned(), |u| u.origin().ascii_serialization());
+    if is_loopback_url(raw) {
+        format!("Send the text of every stored memory to {host} (this machine) to re-embed them?")
+    } else {
+        format!(
+            "Send the text of every stored memory to {host} (a remote host, which may bill the calls) to re-embed them?"
+        )
+    }
+}
+
 pub fn collected_secrets(a: &InitAnswers) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     if let Some(k) = present(&a.embedding_api_key).filter(|_| !a.keyword_only) {
@@ -713,6 +726,14 @@ mod tests {
         let local = check_prompt("http://localhost:11434/v1");
         assert!(local.contains("http://localhost:11434") && local.contains("this machine"));
         let remote = check_prompt("https://api.openai.com/v1");
+        assert!(remote.contains("https://api.openai.com") && remote.contains("bill"));
+    }
+
+    #[test]
+    fn the_reembed_prompt_names_the_origin_and_the_billing_risk() {
+        let local = reembed_prompt("http://localhost:11434/v1");
+        assert!(local.contains("http://localhost:11434") && local.contains("this machine"));
+        let remote = reembed_prompt("https://api.openai.com/v1");
         assert!(remote.contains("https://api.openai.com") && remote.contains("bill"));
     }
 }
