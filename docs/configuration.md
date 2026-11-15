@@ -89,6 +89,8 @@ Profiles can lower recall quality or change recall latency: they change what is 
 
 `log_level` is `error`, `warn` or `info` (default `info`); `BFM_LOG_LEVEL` overrides it. Every line is a JSON object with `ts`, `level`, `component` and `msg`. Lines below the level are not written. The recent-problems list in `/v1/health` still records every warning and error.
 
+Each request logs one `request` line at `info` with `method`, `route` (the route template, or `other` for an unknown path, never the raw URL), `status`, `latency_ms`, `namespace` (the write namespace, `null` when the request was not authorized) and `request_id`. Lines logged while the request runs carry the same `request_id`. The id is the request's `x-request-id` header when it is 1 to 128 characters from `A-Za-z0-9._-`; otherwise the server generates 32 hex characters. The id is echoed in the response `x-request-id` header.
+
 ## Storage
 
 | `storage_driver`              | Data location                                                                                |

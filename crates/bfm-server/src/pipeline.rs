@@ -342,6 +342,7 @@ impl<G: Gate> Server<G> {
             Ok(grant) => grant,
             Err(fail) => return Ok(refuse(rpc, &body, &fail)),
         };
+        log::set_namespace(&grant.write_namespace);
         let access = grant.context();
         let principal = &admitted.principal;
         let agent = grant.agent.as_ref();
@@ -417,12 +418,12 @@ impl<G: Gate> Server<G> {
     }
 }
 
-pub fn panic_reply(msg: &str, key: &str) -> Reply {
+pub fn panic_reply(msg: &str, route: &str) -> Reply {
     log::error(
         "server",
         "request panicked",
         &[
-            ("route", JsonValue::String(key.to_owned())),
+            ("route", JsonValue::String(route.to_owned())),
             ("error", JsonValue::String(msg.to_owned())),
         ],
     );

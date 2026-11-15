@@ -233,7 +233,9 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
     assert!(
         lines
             .iter()
-            .any(|l| l.contains(r#""msg":"request panicked""#) && l.contains("handler exploded"))
+            .any(|l| l.contains(r#""msg":"request panicked""#)
+                && l.contains("handler exploded")
+                && l.contains(r#""route":"GET /v1/health""#))
     );
     assert!(
         !lines

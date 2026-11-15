@@ -10,6 +10,8 @@ The OSS repository is currently private.
 
 ### Added
 
+- A `request` access log line per HTTP request (`method`, `route` template, `status`, `latency_ms`, `namespace`, `request_id`) and an `x-request-id` response header. A valid incoming `x-request-id` is reused, otherwise one is generated, and every log line written while the request runs carries it. The `request panicked` line now names the route template instead of the raw target.
+
 - A Docker image for the self-hosted server: `Dockerfile` builds `bfm-server` and the UI into a distroless image that runs as 65532 on port 8787, with a `bfm-server probe` healthcheck against `/readyz`. `compose.yml` runs it with `pgvector/pgvector:pg18` (`POSTGRES_PASSWORD` is required, `BFM_EMBEDDING_DRIVER` defaults to `none`). `scripts/image-smoke.sh` brings the stack up and checks `/readyz`, a write and recall, and the UI. `.github/workflows/image.yml` smoke-tests pull requests and, on `v*` tags behind the `release` environment, pushes a multi-arch image to `ghcr.io/superaligned-to/bfm`. `BFM_EMBEDDING_DRIVER` is now read by `bfm-server`.
 
 - `log_level` (`error`, `warn` or `info`, default `info`, also `BFM_LOG_LEVEL`). The leveled JSON logger moved from `bfm-server` into `bfm-core`, every line now carries a `component`, and the store and service layers log through it instead of printing to stderr. `scripts/check-eprintln.mjs`, part of `pnpm check:guards`, fails on `eprintln!` in non-test code of `bfm-service` and `bfm-store`.

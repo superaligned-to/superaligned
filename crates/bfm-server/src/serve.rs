@@ -11,12 +11,14 @@ use bfm_core::metrics;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::{Bytes, Incoming};
+use hyper::header::HeaderValue;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
+use uuid::Uuid;
 
 use crate::pipeline::{Head, Server, panic_reply};
 use crate::reply::Reply;
@@ -80,10 +82,10 @@ async fn respond<G: Gate>(
     server: Arc<Server<G>>,
     req: Request<Incoming>,
     peer: SocketAddr,
+    route: &str,
 ) -> Result<Response<Body>, BoxErr> {
     let head = head_of(&req, peer);
     let head_only = head.method == "HEAD";
-    let key = format!("{} {}", head.method, head.target);
     let body = req.into_body();
     if head.method == "POST" && head.target.split('?').next() == Some(STREAM_PATH) {
         return Ok(match Arc::clone(&server).open_stream(head, body).await {
@@ -116,7 +118,7 @@ async fn respond<G: Gate>(
                 .map(|s| (*s).to_owned())
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "internal error".to_owned());
-            Ok(to_response(panic_reply(&msg, &key), head_only))
+            Ok(to_response(panic_reply(&msg, route), head_only))
         }
     }
 }
@@ -135,14 +137,39 @@ fn route_label<G: Gate>(server: &Server<G>, method: &str, path: &str) -> String 
     }
 }
 
+fn request_id(hv: Option<&HeaderValue>) -> String {
+    let ok = hv
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| {
+            (1..=128).contains(&s.len())
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+        .map(str::to_owned);
+    ok.unwrap_or_else(|| Uuid::new_v4().simple().to_string())
+}
+
 async fn observed<G: Gate>(
     server: Arc<Server<G>>,
     req: Request<Incoming>,
     peer: SocketAddr,
 ) -> Result<Response<Body>, BoxErr> {
     let route = route_label(&server, req.method().as_str(), req.uri().path());
+    let id = request_id(req.headers().get("x-request-id"));
+    let method = req.method().as_str().to_owned();
+    let mut scope = Some(log::Scope {
+        id: id.clone(),
+        namespace: None,
+    });
     let started = Instant::now();
-    let res = respond(server, req, peer).await;
+    let mut res = {
+        let fut = respond(server, req, peer, &route);
+        tokio::pin!(fut);
+        std::future::poll_fn(|cx| log::scoped(&mut scope, || fut.as_mut().poll(cx))).await
+    };
+    if let (Ok(r), Ok(v)) = (res.as_mut(), HeaderValue::from_str(&id)) {
+        r.headers_mut().insert("x-request-id", v);
+    }
     let status = res.as_ref().map_or(500, |r| r.status().as_u16());
     metrics::add(
         "bfm_http_requests_total",
@@ -154,6 +181,26 @@ async fn observed<G: Gate>(
         &[("route", &route)],
         started.elapsed().as_secs_f64(),
     );
+    let ns = scope
+        .as_ref()
+        .and_then(|sc| sc.namespace.clone())
+        .map_or(JsonValue::Null, JsonValue::String);
+    log::scoped(&mut scope, || {
+        log::info(
+            "server",
+            "request",
+            &[
+                ("method", JsonValue::String(method)),
+                ("route", JsonValue::String(route)),
+                ("status", JsonValue::Number(f64::from(status))),
+                (
+                    "latency_ms",
+                    JsonValue::Number(started.elapsed().as_secs_f64() * 1000.0),
+                ),
+                ("namespace", ns),
+            ],
+        );
+    });
     res
 }
 
@@ -239,6 +286,24 @@ mod tests {
     use std::time::Duration;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::sync::{Notify, Semaphore, oneshot};
+
+    #[test]
+    fn request_id_keeps_valid_values_and_generates_otherwise() {
+        let hv = |s: &str| HeaderValue::from_str(s).ok();
+        assert_eq!(request_id(hv("abc-1._Z").as_ref()), "abc-1._Z");
+        let long = "a".repeat(128);
+        assert_eq!(request_id(hv(&long).as_ref()), long);
+        for bad in [
+            Some("a".repeat(129)),
+            Some("a b".to_owned()),
+            Some(String::new()),
+            None,
+        ] {
+            let got = request_id(bad.as_deref().and_then(hv).as_ref());
+            assert_eq!(got.len(), 32);
+            assert!(got.bytes().all(|b| b.is_ascii_hexdigit()));
+        }
+    }
 
     struct Blocking {
         entered: Semaphore,

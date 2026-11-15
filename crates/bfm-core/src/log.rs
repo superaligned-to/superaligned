@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -36,6 +37,35 @@ impl Level {
             Level::Info => "info",
         }
     }
+}
+
+pub struct Scope {
+    pub id: String,
+    pub namespace: Option<String>,
+}
+
+thread_local! {
+    static SCOPE: RefCell<Option<Scope>> = const { RefCell::new(None) };
+}
+
+pub fn scoped<T>(slot: &mut Option<Scope>, f: impl FnOnce() -> T) -> T {
+    struct Restore<'a>(&'a mut Option<Scope>);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            SCOPE.with(|c| std::mem::swap(&mut *c.borrow_mut(), self.0));
+        }
+    }
+    SCOPE.with(|c| std::mem::swap(&mut *c.borrow_mut(), slot));
+    let _restore = Restore(slot);
+    f()
+}
+
+pub fn set_namespace(ns: &str) {
+    SCOPE.with(|c| {
+        if let Some(sc) = c.borrow_mut().as_mut() {
+            sc.namespace = Some(ns.to_owned());
+        }
+    });
 }
 
 static LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
@@ -92,6 +122,10 @@ fn emit(level: Level, component: &str, msg: &str, fields: &[(&str, JsonValue)]) 
             other => other.clone(),
         };
         entries.push(((*k).to_owned(), v));
+    }
+    // Pushed after the scrubbed fields: the scrubber masks 32-hex ids as tokens.
+    if let Some(id) = SCOPE.with(|c| c.borrow().as_ref().map(|sc| sc.id.clone())) {
+        entries.push(("request_id".to_owned(), JsonValue::String(id)));
     }
     if level != Level::Info {
         let fields_only: Vec<(String, JsonValue)> = entries.iter().skip(4).cloned().collect();
@@ -212,6 +246,28 @@ mod tests {
 
         set_sink(None);
         reset_problems();
+    }
+
+    #[test]
+    fn scope_tags_lines_and_restores_on_exit() {
+        let mut slot = Some(Scope {
+            id: "r1".to_owned(),
+            namespace: None,
+        });
+        scoped(&mut slot, || set_namespace("team"));
+        assert_eq!(
+            slot.as_ref().and_then(|sc| sc.namespace.as_deref()),
+            Some("team")
+        );
+        let tagged = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            scoped(&mut slot, || {
+                assert!(SCOPE.with(|c| c.borrow().is_some()));
+                panic!("boom");
+            })
+        }));
+        assert!(tagged.is_err());
+        assert!(slot.is_some());
+        assert!(SCOPE.with(|c| c.borrow().is_none()));
     }
 
     #[test]
