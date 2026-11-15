@@ -6,11 +6,16 @@ It is async on your Tokio runtime and makes one HTTP request per call. It does n
 
 ## Install
 
-`bfm` is not on crates.io yet. Until it is, depend on a checkout of the BFM repository:
+```sh
+cargo add bfm
+cargo add tokio --features macros,rt-multi-thread
+```
+
+Or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-bfm = { path = "../bfm/sdks/rust" }
+bfm = "0.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
