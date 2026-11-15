@@ -14,18 +14,21 @@ docker compose up -d --build --wait
 curl -i http://127.0.0.1:8787/readyz
 ```
 
-`/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. The image is built locally as `ghcr.io/superaligned-to/bfm:local`; edit the `image` tag in `compose.yml` to name another tag. The port is published on loopback only. Edit the `ports` entry in `compose.yml` to use a host port other than `8787`.
+`/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. `--build` builds the image locally as `ghcr.io/superaligned-to/bfm:local`. To run a released image instead, use `BFM_VERSION=0.1.0 docker compose up -d --no-build --wait`; releases are tagged `ghcr.io/superaligned-to/bfm:<version>` for amd64 and arm64. The port is published on loopback only. Edit the `ports` entry in `compose.yml` to use a host port other than `8787`.
 
-Check that it works with a write and a recall:
+Check that it works: link two facts to one entity, look at the graph, and recall through the link.
 
 ```bash
-curl -s http://127.0.0.1:8787/v1/memories \
-  -H 'content-type: application/json' \
-  -d '{"content":"Use PostgreSQL for the project datastore.","category":"decision"}'
-curl -s http://127.0.0.1:8787/v1/recalls \
-  -H 'content-type: application/json' \
-  -d '{"prompt":"Which datastore do we use?"}'
+for fact in 'Orbit stores everything in PostgreSQL 18.' 'Orbit deploys go through Coolify.'; do
+  curl -s http://127.0.0.1:8787/v1/memories -H 'content-type: application/json' \
+    -d "{\"content\":\"$fact\",\"category\":\"fact\",\"entityRef\":\"project:orbit\"}"
+done
+curl -s http://127.0.0.1:8787/v1/graph | jq '.edges'
+curl -s http://127.0.0.1:8787/v1/recalls -H 'content-type: application/json' \
+  -d '{"prompt":"How do we ship Orbit?"}' | jq -r .context
 ```
+
+More calls, including turns and document ingest, are in [api.md](api.md).
 
 The dashboard is served at <http://127.0.0.1:8787/>. Stop the stack with `docker compose down`; add `-v` to delete the database and `/data` volumes.
 
