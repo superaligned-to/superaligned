@@ -113,12 +113,15 @@ pub fn harness_found(
     }
     let mut f = match probed {
         Some(Ok(r)) if r.ready() => found(id, label, State::Authenticated, r.login.detail),
-        Some(Ok(r)) => found(
-            id,
-            label,
-            State::Installed,
-            format!("{}; run `{}`", r.login.detail, sign_in(id)),
-        ),
+        Some(Ok(r)) => {
+            let cmd = sign_in(id);
+            let reason = if r.login.detail.contains(cmd) {
+                r.login.detail
+            } else {
+                format!("{}; run `{cmd}`", r.login.detail)
+            };
+            found(id, label, State::Installed, reason)
+        }
         _ => found(id, label, State::Installed, "unsupported"),
     };
     f.models = hints(id);
@@ -260,6 +263,7 @@ async fn discover_endpoint(id: &str, label: &str, base: &str, key: Option<String
         return found(id, label, State::Unknown, "no HTTP client");
     };
     let shown = origin(base).unwrap_or_else(|| "the configured host".to_owned());
+    let keyed = key.is_some();
     let mut req = c
         .get(format!("{}/models", base.trim_end_matches('/')))
         .timeout(ENDPOINT_TIMEOUT);
@@ -280,7 +284,12 @@ async fn discover_endpoint(id: &str, label: &str, base: &str, key: Option<String
     };
     let code = res.status().as_u16();
     if matches!(code, 401 | 403) {
-        return found(id, label, State::Unknown, "rejected the API key");
+        let why = if keyed {
+            "rejected the API key"
+        } else {
+            "needs an API key to list models; enter the model name"
+        };
+        return found(id, label, State::Unknown, why);
     }
     if !res.status().is_success() {
         return found(id, label, State::Unknown, "enter the model name");
@@ -430,6 +439,10 @@ pub async fn harnesses() -> (Vec<Found>, Option<LoginStatus>) {
     (vec![c, cl, oc], login)
 }
 
+pub fn probe_note(harnesses: bool) -> Option<&'static str> {
+    harnesses.then_some("checking which agent CLIs are signed in on this machine")
+}
+
 pub fn render(items: &[Found]) -> Vec<String> {
     let mut out = Vec::new();
     for f in items {
@@ -477,6 +490,12 @@ mod tests {
         let f = harness_found("claude", Ok("/x".into()), Some(Ok(ready(false))));
         assert_eq!(f.state, State::Installed);
         assert!(f.reason.contains("claude auth login"));
+        let mut signed_out = ready(false);
+        signed_out.login.detail = "not signed in; run `codex login`".to_owned();
+        let f = harness_found("codex", Ok("/x".into()), Some(Ok(signed_out)));
+        assert_eq!(f.reason.matches("codex login").count(), 1);
+        assert_eq!(probe_note(false), None);
+        assert!(probe_note(true).is_some());
         let f = harness_found("claude", Ok("/x".into()), Some(Ok(ready(true))));
         assert_eq!(f.state, State::Authenticated);
         assert_eq!(f.models.map(|m| m[0].kind), Some(Kind::Text));
@@ -565,6 +584,10 @@ mod tests {
         );
         assert!(f.models.is_none());
         assert!(!render(&[f]).join("\n").contains(key));
+
+        let f = discover_endpoint("e", "E", &denied.url, None).await;
+        assert!(f.reason.starts_with("needs an API key"));
+        assert!(!f.reason.contains("rejected"));
 
         let nf = serve(|_| (404, "{}".to_owned())).await;
         let f = discover_endpoint("e", "E", &nf.url, None).await;

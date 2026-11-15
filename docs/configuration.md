@@ -47,6 +47,8 @@ Extraction and the durability judge use `llm_provider` and `model_fast` unless a
 
 Extraction runs tool calls, so `claude` and `opencode` are refused for it. `openai` and `chatgpt` both read `llm_base_url`, so they cannot be mixed across `llm_provider`, `extraction_provider` and `judge_provider`. A job whose route is unavailable fails with that route's error and is never sent to another provider. Embeddings are configured separately and are not affected.
 
+`bfm init` asks `Use this for every text job?` and, on no, a provider and model for each job. It writes a job's key only when it differs from the default, and when the default is `claude` or `opencode` it requires an `extraction_provider` of `openai` or `codex`.
+
 ## Profiles
 
 A profile specializes what BFM extracts for a domain. It adds to the default vocabulary: entity types, memory categories, edge types between entities, and short instructions for the extraction and judge models. A namespace lists the profiles it uses in `bfm.toml`:
