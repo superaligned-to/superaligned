@@ -593,6 +593,7 @@ mod tests {
         let env = env_of([
             ("BFM_LLM_BASE_URL", stub.url.as_str()),
             ("BFM_LLM_API_KEY", "sk-secret-value"),
+            ("OLLAMA_HOST", "127.0.0.1:1"),
         ]);
         assert_eq!(keyed_origins(&env), vec![stub.url.clone()]);
         discover_net(&env, false).await;
