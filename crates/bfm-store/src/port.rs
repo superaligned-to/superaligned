@@ -19,8 +19,8 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use bfm_core::graph::build::GraphFacts;
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::{MemoryFile, MemoryWrite};
+use serde_json::Value;
 
 /// Which backend a store is, as `StateStore.kind` is in the Node port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,10 +72,7 @@ impl StoreError {
     /// `unsafe ${what}: ${JSON.stringify(value)}` — `assertSafeSegment`.
     #[must_use]
     pub fn unsafe_segment(what: &str, value: &str) -> Self {
-        StoreError::message(format!(
-            "unsafe {what}: {}",
-            JsonValue::from(value).to_json_string()
-        ))
+        StoreError::message(format!("unsafe {what}: {}", Value::from(value)))
     }
 
     /// `memory "created" is not an ISO timestamp: ${iso}` — `dayOf`.
@@ -451,7 +448,7 @@ pub trait StorageFactory: Send + Sync {
 /// that shape rather than inventing an `undefined` sentinel.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MemoryPatch {
-    entries: Vec<(String, JsonValue)>,
+    entries: Vec<(String, Value)>,
 }
 
 impl MemoryPatch {
@@ -462,7 +459,7 @@ impl MemoryPatch {
 
     /// Sets a key: a repeated key keeps its first position and takes the last
     /// value, matching an ECMAScript spread of two objects.
-    pub fn set(&mut self, key: impl Into<String>, value: impl Into<JsonValue>) {
+    pub fn set(&mut self, key: impl Into<String>, value: impl Into<Value>) {
         let key = key.into();
         let value = value.into();
         if let Some(slot) = self
@@ -477,14 +474,14 @@ impl MemoryPatch {
     }
 
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<&JsonValue> {
+    pub fn get(&self, key: &str) -> Option<&Value> {
         self.entries
             .iter()
             .find(|(entry_key, _)| entry_key == key)
             .map(|(_, value)| value)
     }
 
-    pub fn entries(&self) -> impl Iterator<Item = (&str, &JsonValue)> {
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &Value)> {
         self.entries
             .iter()
             .map(|(key, value)| (key.as_str(), value))
@@ -618,7 +615,7 @@ pub fn skipped_round(err: &StoreError) {
     log::warn(
         "store",
         "state lock unavailable, round skipped",
-        &[("error", JsonValue::String(err.to_string()))],
+        &[("error", Value::String(err.to_string()))],
     );
 }
 
@@ -733,7 +730,7 @@ mod tests {
         patch.set("status", "superseded");
         patch.set("b", 1.0);
         patch.set("status", "archived");
-        assert_eq!(patch.get("status"), Some(&JsonValue::from("archived")));
+        assert_eq!(patch.get("status"), Some(&Value::from("archived")));
         let keys: Vec<&str> = patch.entries().map(|(key, _)| key).collect();
         assert_eq!(keys, ["status", "b"]);
     }

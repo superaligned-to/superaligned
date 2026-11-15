@@ -1,5 +1,5 @@
-use bfm_core::js_json::JsonValue;
 use bfm_core::log;
+use serde_json::Value;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
@@ -132,10 +132,7 @@ fn rename_keys(tx: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
             log::warn(
                 "store",
                 "schema conflict",
-                &[(
-                    "detail",
-                    JsonValue::String(conflict(&old, &new).to_string()),
-                )],
+                &[("detail", Value::String(conflict(&old, &new).to_string()))],
             );
             continue;
         }

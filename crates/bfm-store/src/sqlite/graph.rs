@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use bfm_core::graph::build::{GraphFacts, graph_facts};
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::{MemoryFile, MemoryLinkKind};
 use rusqlite::{Connection, params};
+use serde_json::Value;
 
 use super::storage::frontmatter_from_json;
 use crate::port::StoreError;
@@ -113,8 +113,7 @@ pub(super) fn read(
     values: &[String],
 ) -> Result<Vec<GraphFacts>, StoreError> {
     let tx = conn.transaction()?;
-    let arg = JsonValue::Array(values.iter().map(|v| JsonValue::from(v.as_str())).collect())
-        .to_json_string();
+    let arg = Value::Array(values.iter().map(|v| Value::from(v.as_str())).collect()).to_string();
     let mut links: HashMap<String, Vec<(MemoryLinkKind, String)>> = HashMap::new();
     let edges: Vec<(String, String, String)> = tx
         .prepare(&format!(

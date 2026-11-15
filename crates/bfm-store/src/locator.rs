@@ -3,9 +3,9 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::namespaces::encode_namespace;
 use bfm_core::types::MemoryFrontmatter;
+use serde_json::Value;
 
 use crate::port::StoreError;
 
@@ -82,7 +82,7 @@ pub fn memory_locator_for(frontmatter: &MemoryFrontmatter) -> Result<String, Sto
     assert_safe_segment(id, "memory id")?;
     let namespace = frontmatter
         .get("namespace")
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .ok_or_else(|| StoreError::message("memory \"namespace\" is not a string"))?;
     let created = frontmatter
         .created()
@@ -104,7 +104,7 @@ pub fn assert_namespace_dirs_stable(namespaces: &[String]) -> Result<(), StoreEr
         .map(|namespace| {
             format!(
                 "{} would be stored as {}",
-                JsonValue::from(namespace.as_str()).to_json_string(),
+                Value::from(namespace.as_str()),
                 encode_namespace(namespace)
             )
         })
