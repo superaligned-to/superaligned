@@ -10,8 +10,7 @@ import { fileURLToPath } from "node:url";
 import { type HookCtx, type PluginApi, type PromptEvent, register } from "../src/index.ts";
 import type { Authority, ProviderRuntime } from "../src/memory.ts";
 
-const bin =
-  process.env.BFM_BIN ?? process.env.MEMORY_BIN ?? fileURLToPath(new URL("../../../target/debug/bfm", import.meta.url));
+const bin = process.env.BFM_BIN ?? fileURLToPath(new URL("../../../target/debug/bfm", import.meta.url));
 const MEMORY = "The amber renderer deploys behind the copper gateway.";
 
 function freePort(): Promise<number> {

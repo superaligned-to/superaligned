@@ -248,11 +248,7 @@ fn refresh(app: &AppHandle) -> Status {
 }
 
 fn env_os(name: &str) -> Option<std::ffi::OsString> {
-    let set = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
-    set(name).or_else(|| {
-        name.strip_prefix("BFM_")
-            .and_then(|rest| set(&format!("MEMORY_{rest}")))
-    })
+    std::env::var_os(name).filter(|v| !v.is_empty())
 }
 
 fn dump(app: &AppHandle) {

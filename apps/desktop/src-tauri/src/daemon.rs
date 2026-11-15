@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const BINARIES: [&str; 2] = ["bfm", "memory"];
+const BINARIES: [&str; 1] = ["bfm"];
 
 pub fn discover(
     configured: &str,
@@ -94,22 +94,22 @@ mod tests {
     #[test]
     fn a_configured_path_wins_when_it_exists() {
         let found = discover(
-            "/opt/m/memory",
+            "/opt/m/bfm",
             Some(Path::new("/h")),
             "/usr/bin",
-            &only(&["/opt/m/memory", "/h/.local/bin/memory"]),
+            &only(&["/opt/m/bfm", "/h/.local/bin/bfm"]),
         );
 
-        assert_eq!(found, Some(PathBuf::from("/opt/m/memory")));
+        assert_eq!(found, Some(PathBuf::from("/opt/m/bfm")));
     }
 
     #[test]
     fn a_configured_path_that_is_missing_is_not_silently_replaced() {
         let found = discover(
-            "/opt/m/memory",
+            "/opt/m/bfm",
             Some(Path::new("/h")),
             "/usr/bin",
-            &only(&["/h/.local/bin/memory"]),
+            &only(&["/h/.local/bin/bfm"]),
         );
 
         assert_eq!(found, None);
@@ -121,40 +121,17 @@ mod tests {
             "",
             Some(Path::new("/h")),
             "/usr/bin:/opt/bin",
-            &only(&["/opt/bin/memory", "/h/.local/bin/memory"]),
+            &only(&["/opt/bin/bfm", "/h/.local/bin/bfm"]),
         );
 
-        assert_eq!(found, Some(PathBuf::from("/h/.local/bin/memory")));
+        assert_eq!(found, Some(PathBuf::from("/h/.local/bin/bfm")));
     }
 
     #[test]
     fn path_is_searched_in_order() {
-        let found = discover("", None, "/a:/b", &only(&["/b/memory", "/a/memory"]));
+        let found = discover("", None, "/a:/b", &only(&["/b/bfm", "/a/bfm"]));
 
-        assert_eq!(found, Some(PathBuf::from("/a/memory")));
-    }
-
-    #[test]
-    fn bfm_comes_before_the_memory_alias_in_each_place() {
-        let h = Some(Path::new("/h"));
-
-        assert_eq!(
-            discover(
-                "",
-                h,
-                "/usr/bin",
-                &only(&["/h/.local/bin/memory", "/h/.local/bin/bfm"])
-            ),
-            Some(PathBuf::from("/h/.local/bin/bfm"))
-        );
-        assert_eq!(
-            discover("", h, "/a:/b", &only(&["/a/memory", "/b/bfm"])),
-            Some(PathBuf::from("/b/bfm"))
-        );
-        assert_eq!(
-            discover("", h, "/a", &only(&["/a/memory"])),
-            Some(PathBuf::from("/a/memory"))
-        );
+        assert_eq!(found, Some(PathBuf::from("/a/bfm")));
     }
 
     #[test]

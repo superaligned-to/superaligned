@@ -58,7 +58,7 @@ body:
     attributes:
       label: Engine
       options:
-        - Rust `memory` binary
+        - Rust `bfm` binary
         - Legacy Node server (`apps/server`)
         - Not sure
     validations:
