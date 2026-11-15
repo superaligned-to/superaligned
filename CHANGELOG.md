@@ -128,6 +128,11 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 - **cli:** Guide setup through per-job inference, embeddings and review
 - **cli:** Verify setup routes with consented synthetic probes
 - **release:** Add workspace version release model
+- **release:** Version publishable crates independently of internal ones
+- **reldate:** Extract relative\_date into the bfm-reldate crate
+- **beam:** Extract the best-first traversal into the bfm-beam crate
+- **scrub:** Extract the log scrubber into the bfm-scrub crate
+- **ctxpack:** Extract the context packer into the bfm-ctxpack crate
 
 ### Fixes
 
@@ -205,6 +210,7 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 - **cli:** Name the embedding host before re-embedding memories
 - **cli:** Keep env-sourced llm api key out of bfm.toml on reconfigure
 - **cli:** Disclose chatgpt route as remote before consent
+- **sdk-rust:** Package the crate archive the release job uploads
 
 ### Performance
 
@@ -284,6 +290,13 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 - **config:** One env table drives env\_config and file overrides
 - **server:** Remove enterprise route stubs and not\_available\_on\_edition
 - **core:** Drop Node text semantics for native char counting and trimming
+- **core:** Replace the hand-written pattern matcher with the regex crate
+- **core:** Replace JsonValue with serde\_json::Value
+- **store:** Replace JsonValue with serde\_json::Value
+- **service:** Replace JsonValue with serde\_json::Value
+- **server:** Replace JsonValue with serde\_json::Value
+- **cli:** Replace JsonValue with serde\_json::Value
+- **tests:** Replace JsonValue with serde\_json::Value
 
 ### Documentation
 
@@ -388,6 +401,7 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 - **config:** Restore the env\_config default namespace test
 - **cli:** Keep the key-consent discovery test off the real Ollama port
 - **release:** Assert check-tag names both versions
+- **crates:** Assert raised runtime crate ceiling of 24
 
 ### Build and CI
 
@@ -436,3 +450,8 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 - Apply biome formatting to two markdown files
 - **docs:** Format the metrics table
 - Remove stale Node-server, alarm and memory\_bin leftovers
+- **git:** Add in-repo commit-msg and pre-push hooks
+- **core:** Delete js\_json
+- **release:** Move the prose changelog to docs/history
+- **release:** Generate the CHANGELOG with git-cliff
+- **sdk-rust:** Prepare bfm for crates.io publishing
