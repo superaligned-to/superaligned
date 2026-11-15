@@ -12,7 +12,9 @@ use super::embedding_catalog::{
     CatalogEntry, EMBEDDING_CATALOG, ProvisionPlan, Provisioner, find_entry, plan_provision,
 };
 use super::init_agent::{harness_menu, harness_of, run_agent_init};
-use super::init_discover::{State, discover_net, harnesses as harnesses_found, render};
+use super::init_discover::{
+    State, discover_net, harnesses as harnesses_found, keyed_origins, render,
+};
 use super::init_plan::{
     CliBackend, InitAnswers, LOCAL_RUNTIMES, QUICK_SETUP_EMBEDDING_ID, QUICK_SETUP_NAMESPACES,
     QuickSetupEnv, StorageChoice, build_config, collected_secrets, defaults, directories_to_create,
@@ -95,7 +97,16 @@ struct Detected {
     codex_login: Option<LoginStatus>,
 }
 
-async fn detect_backends(env: &Env, harnesses: bool) -> Detected {
+async fn detect_backends(env: &Env, harnesses: bool) -> Ask<Detected> {
+    let origins = keyed_origins(env);
+    let send_keys = !origins.is_empty()
+        && confirm(
+            &format!(
+                "Send your API key to {} to list its models?",
+                origins.join(", ")
+            ),
+            false,
+        )?;
     println!("checking which agent CLIs are signed in on this machine");
     let (hs, net) = tokio::join!(
         async {
@@ -105,7 +116,7 @@ async fn detect_backends(env: &Env, harnesses: bool) -> Detected {
                 (Vec::new(), None)
             }
         },
-        discover_net(env)
+        discover_net(env, send_keys)
     );
     let (mut found, codex_login) = hs;
     let ready = CliBackend::ALL
@@ -120,7 +131,7 @@ async fn detect_backends(env: &Env, harnesses: bool) -> Detected {
     for l in render(&found) {
         println!("{l}");
     }
-    Detected { ready, codex_login }
+    Ok(Detected { ready, codex_login })
 }
 
 fn ask_provider(ready: &[CliBackend]) -> Ask<ProviderAnswers> {
@@ -337,7 +348,7 @@ struct Quick {
 async fn collect_quick(sys: &Sys) -> Ask<Quick> {
     let env: QuickSetupEnv = read_quick_setup_env(&sys.env);
     let sd = schema_defaults();
-    let det = detect_backends(&sys.env, !env.has_llm_key).await;
+    let det = detect_backends(&sys.env, !env.has_llm_key).await?;
     let chosen = quick_setup_provider(env.has_llm_key, &det.ready);
     if let Some(p) = &env.llm_base_url_problem {
         println!("{p}");
@@ -675,7 +686,7 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
     let mut answers = match &quick {
         Some(q) => q.answers.clone(),
         None => {
-            let det = detect_backends(&sys.env, true).await;
+            let det = detect_backends(&sys.env, true).await?;
             collect(&det.ready)?
         }
     };

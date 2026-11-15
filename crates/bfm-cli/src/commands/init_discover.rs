@@ -145,8 +145,12 @@ pub fn ollama_base(env: &Env) -> String {
     if bare && u.port().is_none() && u.set_port(Some(11434)).is_err() {
         return OLLAMA_DEFAULT.to_owned();
     }
+    if u.set_username("").is_err() || u.set_password(None).is_err() {
+        return OLLAMA_DEFAULT.to_owned();
+    }
     u.set_path("");
     u.set_query(None);
+    u.set_fragment(None);
     u.to_string().trim_end_matches('/').to_owned()
 }
 
@@ -173,6 +177,7 @@ fn ollama_kind(caps: &[String]) -> Kind {
 
 pub async fn discover_ollama(base: &str) -> Found {
     let label = "Ollama";
+    let shown = origin(base).unwrap_or_else(|| "the configured host".to_owned());
     let Ok(c) = client() else {
         return found("ollama", label, State::Unknown, "no HTTP client");
     };
@@ -188,7 +193,7 @@ pub async fn discover_ollama(base: &str) -> Found {
                 "ollama",
                 label,
                 State::Unreachable,
-                format!("nothing answered at {base}; start Ollama or set OLLAMA_HOST"),
+                format!("nothing answered at {shown}; start Ollama or set OLLAMA_HOST"),
             );
         }
         Err(e) => return found("ollama", label, State::Unknown, failure_text(&e)),
@@ -198,7 +203,7 @@ pub async fn discover_ollama(base: &str) -> Found {
             "ollama",
             label,
             State::Unknown,
-            format!("{base}/api/tags answered {}", res.status().as_u16()),
+            format!("{shown}/api/tags answered {}", res.status().as_u16()),
         );
     }
     let body: Value = res.json().await.unwrap_or(Value::Null);
@@ -244,7 +249,7 @@ pub async fn discover_ollama(base: &str) -> Found {
         "ollama",
         label,
         State::Reachable,
-        format!("{} model(s) at {base}", models.len()),
+        format!("{} model(s) at {shown}", models.len()),
     );
     f.models = Some(models);
     f
@@ -254,6 +259,7 @@ async fn discover_endpoint(id: &str, label: &str, base: &str, key: Option<String
     let Ok(c) = client() else {
         return found(id, label, State::Unknown, "no HTTP client");
     };
+    let shown = origin(base).unwrap_or_else(|| "the configured host".to_owned());
     let mut req = c
         .get(format!("{}/models", base.trim_end_matches('/')))
         .timeout(ENDPOINT_TIMEOUT);
@@ -267,7 +273,7 @@ async fn discover_endpoint(id: &str, label: &str, base: &str, key: Option<String
                 id,
                 label,
                 State::Unreachable,
-                format!("nothing answered at {base}"),
+                format!("nothing answered at {shown}"),
             );
         }
         Err(_) => return found(id, label, State::Unknown, "enter the model name"),
@@ -287,7 +293,7 @@ async fn discover_endpoint(id: &str, label: &str, base: &str, key: Option<String
         id,
         label,
         State::Reachable,
-        format!("{} model(s) at {base}", list.len()),
+        format!("{} model(s) at {shown}", list.len()),
     );
     f.models = Some(
         list.into_iter()
@@ -304,20 +310,32 @@ fn origin(u: &str) -> Option<String> {
     Some(url::Url::parse(u).ok()?.origin().ascii_serialization())
 }
 
-pub async fn discover_net(env: &Env) -> Vec<Found> {
+const KEYED: [(&str, &str); 2] = [
+    ("BFM_LLM_BASE_URL", "llm_api_key"),
+    ("BFM_EMBEDDING_BASE_URL", "embedding_api_key"),
+];
+
+pub fn keyed_origins(env: &Env) -> Vec<String> {
+    let skip = origin(&ollama_base(env));
+    let mut out: Vec<String> = KEYED
+        .into_iter()
+        .filter(|(_, k)| secret_env_value(env, k).is_some())
+        .filter_map(|(u, _)| origin(&env_value(env, u)?))
+        .filter(|o| Some(o) != skip.as_ref())
+        .collect();
+    out.dedup();
+    out
+}
+
+pub async fn discover_net(env: &Env, send_keys: bool) -> Vec<Found> {
     let base = ollama_base(env);
     let skip = origin(&base);
     let ep = |name: &str| env_value(env, name).filter(|u| origin(u) != skip);
+    let key = |name: &str| secret_env_value(env, name).filter(|_| send_keys);
     let llm = async {
         match ep("BFM_LLM_BASE_URL") {
             Some(u) => Some(
-                discover_endpoint(
-                    "llm-endpoint",
-                    "LLM endpoint",
-                    &u,
-                    secret_env_value(env, "llm_api_key"),
-                )
-                .await,
+                discover_endpoint("llm-endpoint", "LLM endpoint", &u, key("llm_api_key")).await,
             ),
             None => None,
         }
@@ -329,7 +347,7 @@ pub async fn discover_net(env: &Env) -> Vec<Found> {
                     "embedding-endpoint",
                     "Embedding endpoint",
                     &u,
-                    secret_env_value(env, "embedding_api_key"),
+                    key("embedding_api_key"),
                 )
                 .await,
             ),
@@ -556,6 +574,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn ollama_base_drops_credentials() {
+        let b = ollama_base(&env_of([("OLLAMA_HOST", "http://u:p@h.test:5/x?t=tok#f")]));
+        assert_eq!(b, "http://h.test:5");
+    }
+
+    #[tokio::test]
+    async fn reasons_hide_endpoint_credentials() {
+        let f = discover_endpoint("e", "E", "http://u:pw@127.0.0.1:1/v1?t=tok", None).await;
+        assert!(!f.reason.contains("pw") && !f.reason.contains("tok"));
+        assert!(f.reason.contains("http://127.0.0.1:1"));
+    }
+
+    #[tokio::test]
+    async fn net_withholds_keys_without_consent() {
+        let stub = serve(|_| (200, r#"{"data":[]}"#.to_owned())).await;
+        let env = env_of([
+            ("BFM_LLM_BASE_URL", stub.url.as_str()),
+            ("BFM_LLM_API_KEY", "sk-secret-value"),
+        ]);
+        assert_eq!(keyed_origins(&env), [stub.url.clone()]);
+        discover_net(&env, false).await;
+        assert!(!stub.requests().join("").contains("sk-secret-value"));
+        discover_net(&env, true).await;
+        assert!(stub.requests().join("").contains("Bearer sk-secret-value"));
+    }
+
     #[tokio::test]
     async fn net_skips_unset_endpoints_and_ollama_origin() {
         let stub = serve(|_| (200, r#"{"models":[]}"#.to_owned())).await;
@@ -563,7 +608,7 @@ mod tests {
             ("OLLAMA_HOST", stub.url.as_str()),
             ("BFM_LLM_BASE_URL", &format!("{}/v1", stub.url)),
         ]);
-        let out = discover_net(&env).await;
+        let out = discover_net(&env, true).await;
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].id, "ollama");
     }
