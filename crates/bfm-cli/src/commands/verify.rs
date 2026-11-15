@@ -242,7 +242,10 @@ pub async fn disclose(cfg: &Config, items: &[Item], rate: bool, opts: &DoctorOpt
         let (model, dest, bill) = match &i.target {
             Target::Text { provider, model } => {
                 let (dest, local) = match provider {
-                    LlmProvider::OpenAi | LlmProvider::ChatGpt => http_dest(&cfg.llm_base_url),
+                    LlmProvider::OpenAi => http_dest(&cfg.llm_base_url),
+                    LlmProvider::ChatGpt => {
+                        ("via ChatGPT sign-in to OpenAI (remote)".to_owned(), false)
+                    }
                     p => (
                         format!("via {} CLI to its provider (remote)", p.as_str()),
                         false,
