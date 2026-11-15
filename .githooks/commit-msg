@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -eu
+
+file="${1:-}"
+if [ -z "$file" ] || [ ! -f "$file" ]; then
+    echo "commit-msg: missing commit message file" >&2
+    exit 1
+fi
+
+lines=""
+n=0
+while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+        '# ------------------------ >8 ------------------------'*) break ;;
+        ''|'#'*) continue ;;
+    esac
+    lines="$line"
+    n=$((n + 1))
+done < "$file"
+
+if [ "$n" -eq 0 ]; then
+    echo "commit-msg: empty commit message" >&2
+    exit 1
+fi
+
+if [ "$n" -gt 1 ]; then
+    echo "commit-msg: the message must be a single title line, no body or trailers" >&2
+    exit 1
+fi
+
+types="feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert"
+if printf '%s' "$lines" | grep -Eq "^(${types})(\([^)]+\))?!?: [^A-Z].*"; then
+    exit 0
+fi
+
+cat >&2 <<MSG
+commit-msg: title does not follow conventional commits.
+
+  Got:      $lines
+  Expected: <type>(<scope>)!: <description starting with a lowercase letter>
+  Types:    feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert
+  Example:  feat(release): add release-prepare script
+MSG
+exit 1

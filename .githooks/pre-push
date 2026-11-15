@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -eu
+
+zero1="0000000000000000000000000000000000000000"
+zero2="0000000000000000000000000000000000000000000000000000000000000000"
+pat="^(feature|feat|bugfix|fix|hotfix|release|chore)/.+"
+invalid=""
+
+while read -r lref loid rref roid; do
+    if [ "$loid" = "$zero1" ] || [ "$loid" = "$zero2" ]; then
+        continue
+    fi
+    case "$rref" in
+        refs/heads/*) ;;
+        *) continue ;;
+    esac
+    branch="${rref#refs/heads/}"
+    if [ "$branch" = "main" ]; then
+        continue
+    fi
+    if ! printf '%s' "$branch" | grep -Eq "$pat"; then
+        invalid="$invalid $branch"
+    fi
+done
+
+if [ -n "$invalid" ]; then
+    cat >&2 <<MSG
+pre-push: branch name does not follow <type>/<description>.
+
+  Invalid:$invalid
+  Types:   feature, feat, bugfix, fix, hotfix, release, chore
+  Example: feat/bfm-versioning
+  Rename:  git branch -m <new-name>
+MSG
+    exit 1
+fi
+exit 0

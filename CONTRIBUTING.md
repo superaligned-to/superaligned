@@ -94,3 +94,14 @@ per commit. Run the gate before review and report any check you could not run.
 Add the test that would fail without the change. Never commit live
 configuration, credentials or data directories. Contributions are accepted
 under the [MIT License](LICENSE).
+
+Enable the in-repo hooks once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+`commit-msg` requires a single conventional title line with no body or
+trailers. `pre-push` requires branches named `<type>/<description>` with type
+`feature`, `feat`, `bugfix`, `fix`, `hotfix`, `release` or `chore`; `main` is
+exempt.
