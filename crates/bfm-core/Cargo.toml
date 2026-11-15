@@ -27,3 +27,4 @@ chrono = { workspace = true }
 # segments the auth surface signs. A hand-rolled encoder was rejected for its
 # padding and alphabet variants.
 base64 = { workspace = true }
+regex = { workspace = true }

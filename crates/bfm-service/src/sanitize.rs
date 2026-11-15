@@ -7,11 +7,20 @@
 //!
 //! Patterns are high-confidence shapes only. A loose matcher here silently
 //! drops real memories, which is the failure nobody notices. The shapes are
-//! the Node regexes, compiled by `crate::pattern` (the engine the never-store
-//! patterns share); each shape's example is asserted in the unit tests, so a
-//! shape the engine cannot express fails here rather than in production.
+//! compiled once; each shape's example is asserted in the unit tests.
 
-use bfm_core::pattern::{Flags, Pattern};
+use std::sync::LazyLock;
+
+use regex::{Regex, RegexBuilder};
+
+/// Compiles an operator-supplied pattern: always case-insensitive, Rust regex
+/// syntax. Look-around and backreferences are refused.
+pub fn operator_regex(src: &str) -> Result<Regex, String> {
+    RegexBuilder::new(src)
+        .case_insensitive(true)
+        .build()
+        .map_err(|err| err.to_string())
+}
 
 /// One matched credential shape. The excerpt names the shape and its first
 /// characters, never the secret.
@@ -58,52 +67,42 @@ const SHAPES: [(&str, &str, bool); 12] = [
     ),
 ];
 
-fn shapes() -> Vec<(&'static str, Pattern)> {
+static SHAPE_RES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     SHAPES
         .iter()
-        .map(|(kind, source, ignore_case)| {
-            let flags = if *ignore_case {
-                Flags::iu()
-            } else {
-                Flags::u()
-            };
-            let pattern = Pattern::compile(source, flags)
-                .unwrap_or_else(|error| panic!("credential shape {kind}: {error}"));
-            (*kind, pattern)
+        .map(|(kind, src, icase)| {
+            let re = RegexBuilder::new(src)
+                .case_insensitive(*icase)
+                .build()
+                .unwrap_or_else(|err| panic!("credential shape {kind}: {err}"));
+            (*kind, re)
         })
         .collect()
-}
+});
 
 /// Every built-in shape that matches `content`, first match per shape.
 #[must_use]
 pub fn find_credentials(content: &str) -> Vec<CredentialMatch> {
-    let mut found = Vec::new();
-    for (kind, pattern) in shapes() {
-        if let Some((start, end)) = pattern.find(content) {
-            let excerpt = excerpt_of(content, start, end);
-            found.push(CredentialMatch {
-                kind: kind.to_owned(),
-                excerpt,
-            });
-        }
-    }
-    found
+    SHAPE_RES
+        .iter()
+        .filter_map(|(kind, re)| {
+            re.find(content).map(|m| CredentialMatch {
+                kind: (*kind).to_owned(),
+                excerpt: excerpt_of(m.as_str()),
+            })
+        })
+        .collect()
 }
 
-/// `m[0].slice(0, 6)` + `…`, in UTF-16 units like the Node slice. A cut that
-/// would split a surrogate pair stops one unit short (a lone surrogate is not
-/// a Rust `char`; credentials are ASCII in every shipped shape).
-fn excerpt_of(content: &str, start: usize, end: usize) -> String {
-    let matched: Vec<char> = content.chars().skip(start).take(end - start).collect();
+fn excerpt_of(matched: &str) -> String {
     let mut excerpt = String::new();
     let mut units = 0;
-    for character in matched {
-        let width = character.len_utf16();
-        if units + width > 6 {
+    for c in matched.chars() {
+        units += c.len_utf16();
+        if units > 6 {
             break;
         }
-        units += width;
-        excerpt.push(character);
+        excerpt.push(c);
     }
     format!("{excerpt}\u{2026}")
 }
@@ -112,11 +111,11 @@ fn excerpt_of(content: &str, start: usize, end: usize) -> String {
 /// refusals and log details.
 #[derive(Clone, Debug)]
 pub struct NeverStoreRule {
-    pub pattern: Pattern,
+    pub pattern: Regex,
     pub source: String,
 }
 
-/// A refused operator pattern; the message is Node's shape.
+/// A refused operator pattern.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NeverStoreError {
     message: String,
@@ -152,7 +151,7 @@ pub fn parse_never_store(text: &str) -> Result<Vec<NeverStoreRule>, NeverStoreEr
             message: format!(
                 "never-store pattern on line {} is not a valid regex: {}",
                 index + 1,
-                error.message()
+                error
             ),
         })?;
         rules.push(rule);
@@ -160,11 +159,11 @@ pub fn parse_never_store(text: &str) -> Result<Vec<NeverStoreRule>, NeverStoreEr
     Ok(rules)
 }
 
-/// One rule from one source line. The low-level engine error carries Node's
-/// message shape; `parse_never_store` and the settings write wrap it.
-pub fn never_store_rule(source: &str) -> Result<NeverStoreRule, bfm_core::pattern::PatternError> {
+/// One rule from one source line; `parse_never_store` and the settings write
+/// wrap the engine detail.
+pub fn never_store_rule(source: &str) -> Result<NeverStoreRule, String> {
     Ok(NeverStoreRule {
-        pattern: Pattern::compile(source, Flags::iu())?,
+        pattern: operator_regex(source)?,
         source: source.to_owned(),
     })
 }
@@ -179,7 +178,7 @@ pub fn compile_never_store(patterns: &[String]) -> Result<Vec<NeverStoreRule>, N
             never_store_rule(source).map_err(|error| NeverStoreError {
                 message: format!(
                     "never_store_patterns[{index}] is not a valid regex: {}",
-                    error.message()
+                    error
                 ),
             })
         })
@@ -205,7 +204,7 @@ pub fn screen_content(content: &str, never_store: &[NeverStoreRule]) -> ScrubVer
         };
     }
     for rule in never_store {
-        if rule.pattern.test(content) {
+        if rule.pattern.is_match(content) {
             return ScrubVerdict {
                 store: false,
                 reason: Some(format!("never-store rule: {}", rule.source)),
@@ -290,14 +289,17 @@ mod tests {
         };
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].source, "secret_\\d+");
-        assert!(rules[0].pattern.test("secret_42"));
+        assert!(rules[0].pattern.is_match("secret_42"));
         let error = match parse_never_store("\n(\n") {
             Err(error) => error,
             Ok(_) => panic!("refused"),
         };
-        assert_eq!(
-            error.message(),
-            "never-store pattern on line 2 is not a valid regex: Invalid regular expression: /(/iu: Unterminated group"
+        assert!(
+            error
+                .message()
+                .starts_with("never-store pattern on line 2 is not a valid regex: "),
+            "{}",
+            error.message()
         );
     }
 
@@ -307,9 +309,13 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("refused"),
         };
-        assert_eq!(
-            error.message(),
-            "never_store_patterns[1] is not a valid regex: Invalid regular expression: /(/iu: Unterminated group"
+        assert!(
+            error
+                .message()
+                .starts_with("never_store_patterns[1] is not a valid regex: "),
+            "{}",
+            error.message()
         );
+        assert!(never_store_rule("(?=x)").is_err());
     }
 }

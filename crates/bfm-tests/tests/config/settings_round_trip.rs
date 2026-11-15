@@ -178,7 +178,11 @@ async fn pattern_compilation_refusal_is_atomic() {
             .await
             .err()
             .unwrap_or_else(|| panic!("{name}: expected pattern refusal"));
-        assert!(!error.to_string().is_empty(), "{name}: refusal reported");
+        let msg = error.to_string();
+        assert!(
+            msg.starts_with(text(case, "message")) && msg.ends_with(text(case, "detail")),
+            "{name}: {msg}"
+        );
         let after = read_store_async(&dir_string)
             .await
             .unwrap_or_else(|error| panic!("{name}: {error}"));
