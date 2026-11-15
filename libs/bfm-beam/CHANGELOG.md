@@ -7,6 +7,7 @@ All notable changes to `bfm-beam`. Generated with git-cliff from commits under `
 ### Documentation
 
 - **libs:** Shorten the crate READMEs
+
 ## [0.1.0] - 2026-11-15
 
 ### Features

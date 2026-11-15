@@ -7,6 +7,7 @@ All notable changes to `bfm-reldate`. Generated with git-cliff from commits unde
 ### Documentation
 
 - **libs:** Shorten the crate READMEs
+
 ## [0.1.0] - 2026-11-15
 
 ### Features
