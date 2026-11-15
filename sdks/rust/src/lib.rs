@@ -4,6 +4,7 @@ mod client;
 #[cfg(test)]
 mod contract;
 mod error;
+mod graph;
 mod health;
 mod ingest;
 mod memories;
@@ -16,6 +17,7 @@ mod turns;
 
 pub use client::{Client, ClientBuilder};
 pub use error::{Error, ErrorKind};
+pub use graph::{Graph, GraphEdge, GraphNode};
 pub use health::{Alerts, Health, Problem};
 pub use ingest::{Ingest, IngestResult, Item, ItemResult, ItemStatus, Kind};
 pub use memories::{

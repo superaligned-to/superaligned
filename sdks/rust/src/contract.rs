@@ -15,7 +15,6 @@ const NOT_YET: &[&str] = &[
     "memories.counts",
     "memories.changes",
     "memories.confirm",
-    "graph",
     "recalls.diagnose",
     "recalls.diagnosis",
     "ingest.stream",

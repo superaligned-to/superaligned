@@ -1,159 +1,123 @@
 # bfm
 
-Rust client for the HTTP API of a BFM (Blazingly Fast Memory) server. Use it from a service or an agent to store memories, recall the context for a prompt and hand items to the server's ingest queue.
-
-It is async on your Tokio runtime and makes one HTTP request per call. It does not retry, follow redirects or run background tasks. It depends on no other BFM crate.
-
-## Install
+Rust client for the HTTP API of a BFM server. Async on your Tokio runtime and
+one request per call: no retries, no background tasks, no hidden state.
 
 ```sh
 cargo add bfm
 cargo add tokio --features macros,rt-multi-thread
+cargo add serde_json
 ```
 
-Or in `Cargo.toml`:
+Start a server with `bfm serve` (or the Docker image), then pick the path that
+fits how your data arrives.
 
-```toml
-[dependencies]
-bfm = "0.1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-```
+## Write facts and link them
 
-## Quickstart
-
-Start a local server with `bfm serve`, then write a memory and recall it for a prompt:
+`entity_ref` ties a memory to an entity node, and every memory about
+`project:orbit` lands on the same node. Recall walks those links, so a question
+about Orbit finds facts that never mention the word.
 
 ```rust,no_run
 use bfm::{Client, Recall, Write};
 
 #[tokio::main]
 async fn main() -> Result<(), bfm::Error> {
-    let client = Client::builder("http://127.0.0.1:8787")
-        .namespace("team")
-        .build()?;
+    let bfm = Client::builder("http://127.0.0.1:8787").namespace("team").build()?;
 
-    client
-        .memories()
-        .write(&Write::new(
-            "Use PostgreSQL for the project datastore.",
-            "decision",
-        ))
-        .await?;
+    for (text, cat) in [
+        ("Orbit stores everything in PostgreSQL 18.", "decision"),
+        ("Orbit's deploys go through Coolify.", "fact"),
+    ] {
+        bfm.memories()
+            .write(
+                &Write::new(text, cat)
+                    .entity_ref("project:orbit")
+                    .attribute("owner", "platform"),
+            )
+            .await?;
+    }
 
-    let recall = client
+    let r = bfm
         .recalls()
-        .run(&Recall::new("Which datastore do we use?").with_memories(true))
+        .run(&Recall::new("How do we ship Orbit?").max_hops(2).with_memories(true))
         .await?;
-
-    println!("{}", recall.context);
-    for memory in recall.memories.unwrap_or_default() {
-        println!("{}  {}", memory.id, memory.content);
-    }
+    println!("{}", r.context);
     Ok(())
 }
 ```
 
-Writing content the server already holds is not an error: the result has the id of the existing memory and `duplicate: true`. An `idempotency_key` also makes a retry of a changed request safe, so this program can run more than once.
+Writing the same content twice returns the existing id with `duplicate: true`.
 
-`recall.context` is Markdown packed under a token budget, ready to put in a prompt. The same program is in `examples/recall.rs`.
+## Ingest raw material
 
-## Recall options
-
-Only the prompt is required. Set the rest when you need them:
-
-```rust,no_run
-use bfm::{Client, Recall};
-
-async fn recall(client: &Client) -> Result<(), bfm::Error> {
-    let recall = client
-        .recalls()
-        .run(
-            &Recall::new("What did we decide about caching?")
-                .budget_tokens(2000)
-                .limit(5)
-                .trace(true),
-        )
-        .await?;
-
-    println!("packed {} memories", recall.included_memories.len());
-    if let Some(trace) = recall.trace {
-        println!("{} candidates were ranked", trace.ranked.len());
-    }
-    Ok(())
-}
-```
-
-A recall that runs out of its semantic budget falls back to text and graph matching and sets `degraded`.
-
-## Namespaces
-
-Pass a namespace to the builder, or get a client for another one. Both share the connection pool:
+Don't write memories by hand when you have the source. Send conversation turns
+or documents and the server extracts memories, entities and relations itself.
 
 ```rust,no_run
-use bfm::{Client, MemoryQuery};
-
-async fn list(client: &Client) -> Result<(), bfm::Error> {
-    let other = client.with_namespace("research");
-    let page = other.memories().list(&MemoryQuery::new().limit(20)).await?;
-    for memory in page.items {
-        println!("{}  {}", memory.id, memory.content);
-    }
-    Ok(())
-}
-```
-
-Without a namespace the server uses its default.
-
-## Ingest
-
-Hand items to the queue and return at once. Send an external id so a retry is safe:
-
-```rust,no_run
-use bfm::{Client, Item, Kind};
+use bfm::{Client, Item, Kind, Role, Turn};
 use serde_json::json;
 
-async fn ingest(client: &Client) -> Result<(), bfm::Error> {
-    let item = Item::new(
-        "billing",
-        Kind::Fact,
-        json!({"content": "The invoice export runs nightly at 02:00.", "category": "fact"}),
-    )
-    .external_id("inv-1");
+async fn feed(bfm: &Client) -> Result<(), bfm::Error> {
+    bfm.turns()
+        .send(&Turn::new("chat-42", Role::User, "We're moving Orbit off Redis, it keeps OOMing.").flush())
+        .await?;
 
-    let result = client.ingest().send(&item).await?;
-    println!("accepted {}, rejected {}", result.accepted, result.rejected);
+    let doc = Item::new(
+        "wiki",
+        Kind::Document,
+        json!({"title": "Orbit runbook", "text": "Orbit is owned by the platform team. Rollbacks use the previous image tag."}),
+    )
+    .external_id("wiki:orbit-runbook");
+    let res = bfm.ingest().send_batch(&[doc]).await?;
+    println!("queued {}, duplicates {}", res.accepted, res.duplicate);
     Ok(())
 }
 ```
 
-A full queue returns `ErrorKind::RateLimited` with the wait in `Error::retry_after`.
+`turns().send` waits and tells you how many memories it extracted.
+`ingest()` queues work and returns at once. Use an `external_id` so a retry is
+a duplicate, not a second copy. A full queue answers `RateLimited` with
+`retry_after`.
+
+## Read the graph
+
+The graph is what recall walks: memory nodes, entity nodes (`entity:<ref>`),
+and the edges between them. Pass an instant to see what was believed then.
+
+```rust,no_run
+use bfm::Client;
+
+async fn orbit(bfm: &Client) -> Result<(), bfm::Error> {
+    let g = bfm.graph(None).await?;
+    let about: Vec<_> = g
+        .edges
+        .iter()
+        .filter(|e| e.to == "entity:project:orbit")
+        .filter_map(|e| g.nodes.iter().find(|n| n.id == e.from))
+        .filter_map(|n| n.content.as_deref())
+        .collect();
+    println!("{} memories about Orbit: {about:#?}", about.len());
+
+    let then = bfm.graph(Some("2026-01-01T00:00:00Z")).await?;
+    println!("graph {} had {} nodes", then.version, then.nodes.len());
+    Ok(())
+}
+```
 
 ## Errors
 
-Every call returns `Result<T, bfm::Error>`. Match on `error.kind()`:
+Every call returns `Result<T, bfm::Error>`. Match on `err.kind()`. Server codes
+map to the kinds of the same name (`InvalidRequest`, `NotFound`, `RateLimited`
+and so on). `Transport` and `Timeout` mean no usable answer, and
+`request_sent()` says whether the request may have arrived. `Display` never
+prints a body, a token or a prompt.
 
-| Kind | When |
-| --- | --- |
-| `InvalidRequest`, `NotFound`, `Conflict`, `TooLarge`, `RateLimited`, `CursorInvalid`, `Unavailable`, `Internal` | The server answered with the error code of the same name. |
-| `Unauthenticated`, `Forbidden` | The token is missing, invalid or not allowed. |
-| `Config` | The client settings are invalid. Nothing was sent. |
-| `Transport`, `Timeout` | No usable response arrived. `request_sent()` says whether the request may have reached the server. |
-| `Decode` | The response did not match the expected shape. |
+A server behind sign-in needs a token: `ClientBuilder::bearer`. Calls time out
+after 30 seconds (`ClientBuilder::timeout`).
 
-`Display` and `Debug` never include a response body, a token or a prompt. `error.message()` returns the server's own message if you choose to show it.
+## Scope
 
-A request body over 1,000,000 bytes fails with `TooLarge` before it is sent. Each call times out after 30 seconds; change it with `ClientBuilder::timeout` or `Client::with_timeout`.
-
-## Hosted edition
-
-The local server needs no token. A hosted server does: pass it with `ClientBuilder::bearer`.
-
-## Compatibility
-
-The client is written against the HTTP API described in `contracts/openapi.json`, taken from the BFM server commit recorded in `contracts/bfm.json`. It covers health, namespaces, memories, recalls, turns and ingest. Other routes are not in the client yet.
-
-Versions before 1.0 can change the public API in a minor release.
-
-## License
-
-MIT. See `LICENSE`.
+Covers health, namespaces, memories, recalls, turns, ingest and the graph, as
+described in `contracts/openapi.json`. Admin and settings routes are not here.
+The API may change in minor releases before 1.0. MIT licensed.
