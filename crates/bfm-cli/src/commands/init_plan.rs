@@ -5,6 +5,7 @@ use bfm_core::js_json::JsonValue;
 use bfm_service::config::{
     Config, EmbeddingDriver, expand_tilde, is_loopback_host, parse_config, secret_env_value,
 };
+use bfm_service::llm::codex::LoginStatus;
 use url::Url;
 
 use super::store_write::{obj, str_val};
@@ -62,39 +63,11 @@ pub struct InitAnswers {
     pub embedding_dimensions: Option<u32>,
     pub embedding_api_key: Option<String>,
     pub keyword_only: bool,
+    pub routes: Vec<(&'static str, String, String)>,
     pub namespaces: Vec<String>,
     pub listen_address: String,
     pub listen_port: u16,
 }
-
-pub struct LocalRuntime {
-    pub label: &'static str,
-    pub base_url: &'static str,
-    pub model_hint: &'static str,
-}
-
-pub const LOCAL_RUNTIMES: [LocalRuntime; 4] = [
-    LocalRuntime {
-        label: "Ollama",
-        base_url: "http://127.0.0.1:11434/v1",
-        model_hint: "qwen2.5:7b",
-    },
-    LocalRuntime {
-        label: "llama.cpp server",
-        base_url: "http://127.0.0.1:8080/v1",
-        model_hint: "local-model",
-    },
-    LocalRuntime {
-        label: "LM Studio",
-        base_url: "http://127.0.0.1:1234/v1",
-        model_hint: "local-model",
-    },
-    LocalRuntime {
-        label: "vLLM",
-        base_url: "http://127.0.0.1:8000/v1",
-        model_hint: "local-model",
-    },
-];
 
 pub fn schema_defaults() -> Config {
     let raw = obj(vec![("embedding_api_key", str_val("x"))]);
@@ -218,9 +191,6 @@ pub fn read_quick_setup_env(env: &Env) -> QuickSetupEnv {
 }
 
 pub fn quick_setup_models(base_url: &str, env: &QuickSetupEnv) -> Option<(String, String)> {
-    if let Some(r) = LOCAL_RUNTIMES.iter().find(|r| r.base_url == base_url) {
-        return Some((r.model_hint.to_owned(), r.model_hint.to_owned()));
-    }
     if let (Some(f), Some(d)) = (&env.model_fast, &env.model_deep) {
         return Some((f.clone(), d.clone()));
     }
@@ -314,6 +284,212 @@ fn present(v: &Option<String>) -> Option<String> {
         .map(str::to_owned)
 }
 
+pub const ROUTE_KEYS: [(&str, &str, &str); 2] = [
+    ("extraction", "extraction_provider", "extraction_model"),
+    ("judge", "judge_provider", "judge_model"),
+];
+
+pub const OWNED_KEYS: [&str; 14] = [
+    "llm_provider",
+    "llm_base_url",
+    "llm_api_key",
+    "model_fast",
+    "model_deep",
+    "extraction_provider",
+    "extraction_model",
+    "judge_provider",
+    "judge_model",
+    "embedding_driver",
+    "embedding_base_url",
+    "embedding_model",
+    "embedding_dimensions",
+    "embedding_api_key",
+];
+
+const SECRET_KEYS: [&str; 2] = ["llm_api_key", "embedding_api_key"];
+
+fn uses_openai(a: &InitAnswers) -> bool {
+    a.llm_provider == "openai" || a.routes.iter().any(|(_, p, _)| p == "openai")
+}
+
+pub fn route_problem(a: &InitAnswers) -> Option<String> {
+    if !matches!(a.llm_provider.as_str(), "claude" | "opencode") {
+        return None;
+    }
+    let ok = a
+        .routes
+        .iter()
+        .any(|(j, p, _)| *j == "extraction" && matches!(p.as_str(), "openai" | "codex"));
+    (!ok).then(|| {
+        format!(
+            "{} cannot run extraction; route extraction to openai or codex",
+            a.llm_provider
+        )
+    })
+}
+
+pub fn merge_config(existing: &JsonValue, built: &JsonValue, owned: &[&str]) -> JsonValue {
+    let JsonValue::Object(old) = existing else {
+        return built.clone();
+    };
+    let mut out: Vec<(String, JsonValue)> = old
+        .iter()
+        .filter(|(k, _)| !owned.contains(&k.as_str()))
+        .cloned()
+        .collect();
+    if let JsonValue::Object(new) = built {
+        out.extend(
+            new.iter()
+                .filter(|(k, _)| owned.contains(&k.as_str()))
+                .cloned(),
+        );
+    }
+    JsonValue::Object(out)
+}
+
+pub fn keep_prev_llm(prev: &Config, a: &mut InitAnswers) {
+    a.llm_provider = prev.llm_provider.as_str().to_owned();
+    a.model_fast.clone_from(&prev.model_fast);
+    a.model_deep.clone_from(&prev.model_deep);
+    a.llm_base_url = Some(prev.llm_base_url.clone());
+    a.llm_api_key.clone_from(&prev.llm_api_key);
+    a.routes.clear();
+    for (job, _, _) in ROUTE_KEYS {
+        let (p, m) = match job {
+            "extraction" => (prev.extraction_provider, prev.extraction_model.as_ref()),
+            _ => (prev.judge_provider, prev.judge_model.as_ref()),
+        };
+        if p.is_some() || m.is_some() {
+            a.routes.push((
+                job,
+                p.map_or_else(|| a.llm_provider.clone(), |p| p.as_str().to_owned()),
+                m.cloned().unwrap_or_else(|| a.model_fast.clone()),
+            ));
+        }
+    }
+}
+
+pub fn restart_hint(running: bool, service: bool) -> Option<&'static str> {
+    if service {
+        return Some("bfm service restart");
+    }
+    running.then_some("bfm restart")
+}
+
+fn shown(v: Option<&JsonValue>) -> String {
+    match v {
+        None | Some(JsonValue::Null) => "unset".to_owned(),
+        Some(JsonValue::String(s)) => s.clone(),
+        Some(o) => o.to_json_string(),
+    }
+}
+
+fn goes(base: &str) -> String {
+    if is_loopback_url(base) {
+        "stays on this machine".to_owned()
+    } else {
+        let o = Url::parse(base.trim())
+            .ok()
+            .map_or_else(|| base.to_owned(), |u| u.origin().ascii_serialization());
+        format!("leaves this machine: {o}")
+    }
+}
+
+pub fn review_lines(
+    a: &InitAnswers,
+    existing: Option<&JsonValue>,
+    login: Option<&LoginStatus>,
+    store_keys: &[String],
+) -> Vec<String> {
+    let mut out = vec!["Review".to_owned()];
+    let base = a
+        .llm_base_url
+        .clone()
+        .unwrap_or_else(|| schema_defaults().llm_base_url);
+    for (job, _, _) in ROUTE_KEYS {
+        let (prov, model) = a.routes.iter().find(|(j, _, _)| *j == job).map_or(
+            (a.llm_provider.clone(), a.model_fast.clone()),
+            |(_, p, m)| (p.clone(), m.clone()),
+        );
+        let (where_to, billing) = if prov == "openai" {
+            (
+                goes(&base),
+                if present(&a.llm_api_key).is_some() {
+                    "API key"
+                } else {
+                    "unknown"
+                },
+            )
+        } else {
+            (
+                format!(
+                    "leaves this machine via the provider {prov} is signed in to (a harness is not local inference)"
+                ),
+                if prov == "codex" && login.is_some_and(|l| l.subscription) {
+                    "subscription"
+                } else {
+                    "unknown"
+                },
+            )
+        };
+        out.push(format!(
+            "  {job}: {prov} / {model}; text {where_to}; billing {billing}"
+        ));
+    }
+    let conc = existing.and_then(|e| e.get("llm_concurrency")).map_or_else(
+        || schema_defaults().llm_concurrency.to_string(),
+        |v| shown(Some(v)),
+    );
+    out.push(format!("  llm_concurrency: {conc}"));
+    if a.keyword_only {
+        out.push("  embeddings: keyword search only".to_owned());
+    } else {
+        out.push(format!(
+            "  embeddings: {}; text {}",
+            a.embedding_model,
+            goes(&a.embedding_base_url)
+        ));
+    }
+    let built = build_config(a);
+    let mut changed = Vec::new();
+    for k in OWNED_KEYS {
+        let (old, new) = (existing.and_then(|e| e.get(k)), built.get(k));
+        if old == new {
+            continue;
+        }
+        changed.push(k);
+        out.push(if SECRET_KEYS.contains(&k) {
+            format!("  {k}: {}", if new.is_some() { "set" } else { "removed" })
+        } else {
+            format!("  {k}: {} -> {}", shown(old), shown(new))
+        });
+    }
+    if let Some(e) = existing
+        && [
+            "embedding_driver",
+            "embedding_model",
+            "embedding_dimensions",
+        ]
+        .iter()
+        .any(|k| e.get(k) != built.get(k))
+    {
+        out.push(
+            "  warning: saving does not re-embed existing vectors; they stay in the old space until `bfm embeddings rebuild` switches them"
+                .to_owned(),
+        );
+    }
+    for k in changed
+        .iter()
+        .filter(|k| store_keys.iter().any(|s| s == *k))
+    {
+        out.push(format!(
+            "  note: state/settings.toml sets {k}, which overrides this value until changed there"
+        ));
+    }
+    out.push("  configured, not verified".to_owned());
+    out
+}
+
 pub fn build_config(a: &InitAnswers) -> JsonValue {
     let d = defaults();
     let mut c: Vec<(&str, JsonValue)> = vec![
@@ -350,7 +526,18 @@ pub fn build_config(a: &InitAnswers) -> JsonValue {
     c.push(("llm_provider", str_val(&a.llm_provider)));
     c.push(("model_fast", str_val(&a.model_fast)));
     c.push(("model_deep", str_val(&a.model_deep)));
-    if a.llm_provider == "openai" {
+    for (job, prov, model) in &a.routes {
+        let Some((_, pkey, mkey)) = ROUTE_KEYS.iter().find(|(j, _, _)| j == job) else {
+            continue;
+        };
+        if *prov != a.llm_provider {
+            c.push((pkey, str_val(prov)));
+        }
+        if *prov != a.llm_provider || *model != a.model_fast {
+            c.push((mkey, str_val(model)));
+        }
+    }
+    if uses_openai(a) {
         c.push((
             "llm_base_url",
             str_val(a.llm_base_url.as_deref().unwrap_or(d.embedding_base_url)),
@@ -360,7 +547,7 @@ pub fn build_config(a: &InitAnswers) -> JsonValue {
         c.push(("embedding_api_key", str_val(&k)));
     }
     if let Some(k) = present(&a.llm_api_key)
-        && a.llm_provider == "openai"
+        && uses_openai(a)
     {
         c.push(("llm_api_key", str_val(&k)));
     }
@@ -436,7 +623,7 @@ pub fn collected_secrets(a: &InitAnswers) -> Vec<(&'static str, String)> {
         out.push(("BFM_EMBEDDING_API_KEY", k));
     }
     if let Some(k) = present(&a.llm_api_key)
-        && a.llm_provider == "openai"
+        && uses_openai(a)
     {
         out.push(("BFM_LLM_API_KEY", k));
     }
@@ -476,6 +663,7 @@ mod tests {
             embedding_dimensions: Some(1536),
             embedding_api_key: Some("sk-emb".to_owned()),
             keyword_only: false,
+            routes: Vec::new(),
             namespaces: vec!["team".to_owned()],
             listen_address: "127.0.0.1".to_owned(),
             listen_port: 8787,
@@ -597,11 +785,7 @@ mod tests {
         let q = read_quick_setup_env(&env);
         assert!(q.has_llm_key && !q.has_embedding_key);
         assert_eq!(q.llm_base_url.as_deref(), Some("http://127.0.0.1:11434/v1"));
-        assert_eq!(
-            quick_setup_models("http://127.0.0.1:11434/v1", &q),
-            Some(("qwen2.5:7b".to_owned(), "qwen2.5:7b".to_owned()))
-        );
-        assert_eq!(quick_setup_models("http://other/v1", &q), None);
+        assert_eq!(quick_setup_models("http://127.0.0.1:11434/v1", &q), None);
         let bad = read_quick_setup_env(&env_of([("BFM_LLM_BASE_URL", "nope")]));
         assert_eq!(
             bad.llm_base_url_problem.as_deref(),
@@ -735,5 +919,144 @@ mod tests {
         assert!(local.contains("http://localhost:11434") && local.contains("this machine"));
         let remote = reembed_prompt("https://api.openai.com/v1");
         assert!(remote.contains("https://api.openai.com") && remote.contains("bill"));
+    }
+
+    fn route(job: &'static str, p: &str, m: &str) -> (&'static str, String, String) {
+        (job, p.to_owned(), m.to_owned())
+    }
+
+    #[test]
+    fn defaults_write_no_route_keys() {
+        let cfg = build_config(&answers());
+        assert_eq!(validate_built_config(&cfg, "/home/x"), None);
+        for (_, p, m) in ROUTE_KEYS {
+            assert!(cfg.get(p).is_none() && cfg.get(m).is_none());
+        }
+        let mut a = answers();
+        a.routes = vec![route("judge", "openai", "m1")];
+        let same = build_config(&a);
+        assert!(same.get("judge_provider").is_none() && same.get("judge_model").is_none());
+    }
+
+    #[test]
+    fn overrides_write_only_the_differing_keys_and_show_two_routes() {
+        let mut a = answers();
+        a.llm_base_url = Some("http://127.0.0.1:11434/v1".to_owned());
+        a.routes = vec![
+            route("judge", "claude", "j"),
+            route("extraction", "codex", "x"),
+        ];
+        let cfg = build_config(&a);
+        assert_eq!(validate_built_config(&cfg, "/home/x"), None);
+        assert_eq!(cfg.get("judge_provider"), Some(&str_val("claude")));
+        assert_eq!(cfg.get("judge_model"), Some(&str_val("j")));
+        assert_eq!(cfg.get("extraction_provider"), Some(&str_val("codex")));
+        assert_eq!(cfg.get("extraction_model"), Some(&str_val("x")));
+        let r = review_lines(&a, None, None, &[]);
+        let ex = r.iter().find(|l| l.contains("extraction: codex / x"));
+        let ju = r.iter().find(|l| l.contains("judge: claude / j"));
+        assert!(ex.is_some_and(|l| l.contains("via the provider codex")));
+        assert!(ju.is_some_and(|l| l.contains("via the provider claude")));
+        a.routes.clear();
+        let local = review_lines(&a, None, None, &[]);
+        assert!(
+            local
+                .iter()
+                .any(|l| l.contains("extraction: openai / m1; text stays on this machine"))
+        );
+    }
+
+    #[test]
+    fn claude_or_opencode_default_needs_an_extraction_route() {
+        let mut a = answers();
+        a.llm_provider = "claude".to_owned();
+        assert!(route_problem(&a).is_some());
+        a.routes = vec![route("judge", "codex", "j")];
+        assert!(route_problem(&a).is_some());
+        a.routes = vec![route("extraction", "claude", "x")];
+        assert!(route_problem(&a).is_some());
+        a.routes = vec![route("extraction", "codex", "x")];
+        assert_eq!(route_problem(&a), None);
+        a.llm_provider = "opencode".to_owned();
+        assert_eq!(route_problem(&a), None);
+        a.routes.clear();
+        assert!(route_problem(&a).is_some());
+        a.llm_provider = "codex".to_owned();
+        assert_eq!(route_problem(&a), None);
+    }
+
+    #[test]
+    fn a_route_to_openai_under_another_default_carries_the_endpoint() {
+        let mut a = answers();
+        a.llm_provider = "claude".to_owned();
+        a.routes = vec![route("extraction", "openai", "gpt")];
+        let cfg = build_config(&a);
+        assert_eq!(validate_built_config(&cfg, "/home/x"), None);
+        assert_eq!(
+            cfg.get("llm_base_url"),
+            Some(&str_val("https://api.openai.com/v1"))
+        );
+        assert_eq!(cfg.get("llm_api_key"), Some(&str_val("sk-llm")));
+    }
+
+    #[test]
+    fn merge_keeps_unowned_keys_and_secrets_byte_for_byte() {
+        let existing = obj(vec![
+            ("data_dir", str_val("/d")),
+            ("database_url", str_val("postgres://u:pw@db/x")),
+            ("model_fast", str_val("old")),
+            ("llm_api_key", str_val("sk-old")),
+            ("embedding_api_key", str_val("sk-emb-old")),
+        ]);
+        let mut a = answers();
+        a.keyword_only = true;
+        a.data_dir = "/other".to_owned();
+        let merged = merge_config(&existing, &build_config(&a), &OWNED_KEYS);
+        assert_eq!(merged.get("data_dir"), Some(&str_val("/d")));
+        assert_eq!(
+            merged.get("database_url"),
+            Some(&str_val("postgres://u:pw@db/x"))
+        );
+        assert_eq!(merged.get("model_fast"), Some(&str_val("m1")));
+        assert_eq!(merged.get("embedding_driver"), Some(&str_val("none")));
+        assert!(merged.get("embedding_api_key").is_none());
+        let other = obj(vec![("webhook_secret", str_val("s3"))]);
+        let m2 = merge_config(&other, &build_config(&answers()), &OWNED_KEYS);
+        assert_eq!(m2.get("webhook_secret"), Some(&str_val("s3")));
+    }
+
+    #[test]
+    fn the_review_is_unverified_unknown_billing_and_warns_on_reembedding() {
+        let existing = obj(vec![
+            ("embedding_model", str_val("nomic-embed-text")),
+            ("llm_api_key", str_val("sk-old")),
+        ]);
+        let mut a = answers();
+        a.llm_api_key = None;
+        a.llm_base_url = Some("http://10.0.0.7:8000/v1".to_owned());
+        let r = review_lines(&a, Some(&existing), None, &["model_fast".to_owned()]).join("\n");
+        assert!(r.contains("configured, not verified"));
+        assert!(r.contains("billing unknown") && !r.contains("billing API key"));
+        assert!(r.contains("embedding_model: nomic-embed-text -> text-embedding-3-small"));
+        assert!(r.contains("does not re-embed"));
+        assert!(r.contains("llm_api_key: removed") && !r.contains("sk-"));
+        assert!(r.contains("settings.toml sets model_fast"));
+        let fresh = review_lines(&a, None, None, &[]).join("\n");
+        assert!(!fresh.contains("does not re-embed"));
+    }
+
+    #[test]
+    fn keeping_the_current_llm_restores_routes_and_a_restart_is_named() {
+        let prev = prev_cfg(&[
+            ("judge_provider", str_val("claude")),
+            ("judge_model", str_val("j")),
+        ]);
+        let mut a = InitAnswers::default();
+        keep_prev_llm(&prev, &mut a);
+        assert_eq!(a.llm_provider, "openai");
+        assert_eq!(a.routes, vec![route("judge", "claude", "j")]);
+        assert_eq!(restart_hint(false, false), None);
+        assert_eq!(restart_hint(true, false), Some("bfm restart"));
+        assert_eq!(restart_hint(true, true), Some("bfm service restart"));
     }
 }
