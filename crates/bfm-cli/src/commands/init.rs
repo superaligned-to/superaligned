@@ -2,31 +2,42 @@ use std::path::Path;
 
 use bfm_core::compat::Env;
 use bfm_core::js_json::JsonValue;
-use bfm_service::config::{expand_tilde, home_config_path, load_config_file};
+use bfm_service::config::{
+    Config, EmbeddingDriver, expand_tilde, home_config_path, load_config_file, parse_config,
+    secret_env_value,
+};
+use bfm_service::embeddings::EmbeddingConfig;
 use bfm_service::llm::codex::LoginStatus;
 use inquire::validator::Validation;
 use inquire::{Confirm, MultiSelect, Password, Select, Text};
 
 use super::doctor::storage::{memory_files, vector_mode};
 use super::embedding_catalog::{
-    CatalogEntry, EMBEDDING_CATALOG, ProvisionPlan, Provisioner, find_entry, plan_provision,
+    CatalogEntry, EMBEDDING_CATALOG, LOCAL_EMBEDDING_ID, ProvisionPlan, Provisioner,
+    check_embedding, find_entry, plan_ollama, plan_provision, same_model,
 };
+use super::embeddings;
 use super::init_agent::{harness_menu, harness_of, run_agent_init};
 use super::init_discover::{
-    State, discover_net, harnesses as harnesses_found, keyed_origins, render,
+    Found, Kind, State, discover_net, discover_ollama, harnesses as harnesses_found, keyed_origins,
+    ollama_base, render,
 };
 use super::init_plan::{
     CliBackend, InitAnswers, LOCAL_RUNTIMES, QUICK_SETUP_EMBEDDING_ID, QUICK_SETUP_NAMESPACES,
-    QuickSetupEnv, StorageChoice, build_config, collected_secrets, defaults, directories_to_create,
-    parse_namespaces, quick_setup_models, quick_setup_provider, read_quick_setup_env,
-    schema_defaults, should_auto_start, storage_labels, terms_note, validate_built_config,
-    validate_data_dir, validate_port, validate_postgres_url, validate_url,
+    QuickSetupEnv, StorageChoice, build_config, check_prompt, collected_secrets, defaults,
+    directories_to_create, is_loopback_url, keep_prev_embedding, parse_namespaces,
+    quick_setup_models, quick_setup_provider, read_quick_setup_env, reembed_prompt, same_store,
+    schema_defaults, should_auto_start, space_changed, storage_labels, terms_note,
+    validate_built_config, validate_data_dir, validate_port, validate_postgres_url, validate_url,
 };
 use super::postgres::{host_pin, run_install};
 use crate::args::{has, index_of};
+use crate::backend::Backend;
+use crate::dispatch::{close_store, open_store};
 use crate::pg_embedded::{Layout, ensure_running, read_install};
 use crate::prompt::{PromptCancelled, can_prompt, cancelled, current_io, missing_flags};
 use crate::result::CommandResult;
+use crate::server_guard::{locked, serve_lock_path};
 use crate::sys::Sys;
 
 type Ask<T> = Result<T, PromptCancelled>;
@@ -94,6 +105,7 @@ fn ask_cli_models(b: CliBackend) -> Ask<ProviderAnswers> {
 
 struct Detected {
     ready: Vec<CliBackend>,
+    ollama: Option<Found>,
     codex_login: Option<LoginStatus>,
 }
 
@@ -127,11 +139,16 @@ async fn detect_backends(env: &Env, harnesses: bool) -> Ask<Detected> {
                 .any(|f| f.id == b.provider() && f.state == State::Authenticated)
         })
         .collect();
+    let ollama = net.iter().find(|f| f.id == "ollama").cloned();
     found.extend(net);
     for l in render(&found) {
         println!("{l}");
     }
-    Ok(Detected { ready, codex_login })
+    Ok(Detected {
+        ready,
+        ollama,
+        codex_login,
+    })
 }
 
 fn ask_provider(ready: &[CliBackend]) -> Ask<ProviderAnswers> {
@@ -224,80 +241,256 @@ fn ask_embedding_key(base_url: &str, likely_hosted: bool) -> Ask<Option<String>>
     Ok(None)
 }
 
-fn embedding_answers(entry: &CatalogEntry, reuse: Option<String>, a: &mut InitAnswers) -> Ask<()> {
+fn embedding_answers(
+    entry: &CatalogEntry,
+    base_url: &str,
+    reuse: Option<String>,
+    a: &mut InitAnswers,
+) -> Ask<()> {
     let key = match reuse {
         Some(k) => Some(k),
-        None => ask_embedding_key(entry.base_url, entry.provisioner == Provisioner::None)?,
+        None => ask_embedding_key(base_url, entry.provisioner == Provisioner::None)?,
     };
-    a.embedding_base_url = entry.base_url.to_owned();
+    a.embedding_base_url = base_url.to_owned();
     a.embedding_model = entry.model.to_owned();
     a.embedding_dimensions = Some(entry.dimensions);
     a.embedding_api_key = key;
     Ok(())
 }
 
-fn ask_embeddings(a: &mut InitAnswers) -> Ask<()> {
-    let mut labels: Vec<String> = EMBEDDING_CATALOG
-        .iter()
-        .map(|e| format!("{}  ({})", e.label, e.note))
-        .collect();
-    labels.push("Something else  (any OpenAI-compatible endpoint)".to_owned());
-    let idx = select("Which embedding model?", labels.clone())?;
-    if idx == labels.len() - 1 {
-        let d = defaults();
-        a.embedding_base_url = text(
-            "Embedding endpoint",
-            Some(d.embedding_base_url),
-            validate_url,
-        )?;
-        a.embedding_model = text("Embedding model", Some(d.embedding_model), plain)?;
-        let width = text(
-            "Dimensions, or blank to adopt whatever the provider returns",
-            None,
-            |v| {
-                if v.trim().is_empty() {
-                    None
-                } else {
-                    validate_port(v)
-                }
-            },
-        )?;
-        a.embedding_dimensions = width.trim().parse::<u32>().ok();
-        a.embedding_api_key = ask_embedding_key(&a.embedding_base_url, false)?;
-        return Ok(());
-    }
-    let entry = &EMBEDDING_CATALOG[idx];
-    match plan_provision(entry, &tool_exists) {
-        ProvisionPlan::Manual { command, missing } => note(
-            &format!(
-                "{}\n\nmemory cannot run this: {missing} is not installed.",
-                command.join(" ")
-            ),
-            &format!("Run this yourself to serve {}", entry.model),
-        ),
-        ProvisionPlan::Run { command, what } => {
-            if confirm(&format!("Let BFM {what} now?"), true)? {
-                println!("{}", command.join(" "));
-                match run_command(&command) {
-                    Ok(()) => println!("{} is ready", entry.model),
-                    Err(d) => {
-                        println!("that did not finish: {d}");
-                        note(
-                            &command.join(" "),
-                            "Run this yourself before starting the service",
-                        );
-                    }
-                }
-            } else {
-                note(&command.join(" "), "Run this before starting the service");
-            }
-        }
-        ProvisionPlan::NothingToDo { .. } => {}
-    }
-    embedding_answers(entry, None, a)
+enum Pick {
+    Keep,
+    Local(String),
+    Catalog(usize),
+    Other,
+    KeywordOnly,
 }
 
-fn collect(ready: &[CliBackend]) -> Ask<InitAnswers> {
+fn embedding_menu(prev: Option<&Config>, ollama: Option<&Found>) -> Vec<(String, Pick)> {
+    let mut menu = Vec::new();
+    if let Some(p) = prev {
+        let cur = if p.embedding_driver == EmbeddingDriver::None {
+            "keyword search only".to_owned()
+        } else {
+            format!("{} at {}", p.embedding_model, p.embedding_base_url)
+        };
+        menu.push((format!("Keep current  ({cur})"), Pick::Keep));
+    }
+    let local: Vec<&str> = ollama
+        .and_then(|f| f.models.as_ref())
+        .into_iter()
+        .flatten()
+        .filter(|m| m.kind == Kind::Embedding)
+        .map(|m| m.name.as_str())
+        .collect();
+    for name in &local {
+        let rec = if same_model(name, LOCAL_EMBEDDING_ID) {
+            ", recommended local"
+        } else {
+            ""
+        };
+        menu.push((
+            format!("{name}  (already downloaded in Ollama{rec})"),
+            Pick::Local((*name).to_owned()),
+        ));
+    }
+    for (i, e) in EMBEDDING_CATALOG.iter().enumerate() {
+        if e.provisioner == Provisioner::Ollama && local.iter().any(|n| same_model(n, e.model)) {
+            continue;
+        }
+        let rec = if e.id == LOCAL_EMBEDDING_ID {
+            "recommended local: "
+        } else {
+            ""
+        };
+        menu.push((format!("{}  ({rec}{})", e.label, e.note), Pick::Catalog(i)));
+    }
+    menu.push((
+        "Something else  (any OpenAI-compatible endpoint)".to_owned(),
+        Pick::Other,
+    ));
+    menu.push((
+        "None  (keyword search only, no embedding model)".to_owned(),
+        Pick::KeywordOnly,
+    ));
+    menu
+}
+
+async fn provision(entry: &CatalogEntry, ollama: &mut Option<Found>, env: &Env) -> Ask<bool> {
+    if entry.provisioner != Provisioner::Ollama {
+        match plan_provision(entry, &tool_exists) {
+            ProvisionPlan::Manual { command, missing } => note(
+                &format!(
+                    "{}\n\nBFM cannot run this: {missing} is not installed.",
+                    command.join(" ")
+                ),
+                &format!("Run this yourself to serve {}", entry.model),
+            ),
+            ProvisionPlan::Run { command, what } => {
+                if confirm(&format!("Let BFM {what} now?"), true)? {
+                    println!("{}", command.join(" "));
+                    match run_command(&command) {
+                        Ok(()) => println!("{} is ready", entry.model),
+                        Err(d) => {
+                            println!("that did not finish: {d}");
+                            note(
+                                &command.join(" "),
+                                "Run this yourself before starting the service",
+                            );
+                        }
+                    }
+                } else {
+                    note(&command.join(" "), "Run this before starting the service");
+                }
+            }
+            ProvisionPlan::NothingToDo { .. } => {}
+        }
+        return Ok(true);
+    }
+    let base = ollama_base(env);
+    loop {
+        let cur = match ollama.clone() {
+            Some(f) => f,
+            None => {
+                let f = discover_ollama(&base).await;
+                *ollama = Some(f.clone());
+                f
+            }
+        };
+        match plan_ollama(entry, &cur, tool_exists("ollama")) {
+            ProvisionPlan::Manual { command, missing } => {
+                note(
+                    &format!("{}\n\n{missing}", command.join(" ")),
+                    &format!("To use {}", entry.model),
+                );
+                let pick = select(
+                    "What now?",
+                    vec!["Check again".to_owned(), "Choose another".to_owned()],
+                )?;
+                if pick != 0 {
+                    return Ok(false);
+                }
+                *ollama = Some(discover_ollama(&base).await);
+            }
+            ProvisionPlan::NothingToDo { .. } | ProvisionPlan::Run { .. } => return Ok(true),
+        }
+    }
+}
+
+async fn verify(a: &mut InitAnswers, env: &Env) -> Ask<bool> {
+    let url = a.embedding_base_url.clone();
+    if !confirm(&check_prompt(&url), is_loopback_url(&url))? {
+        println!("configured, not verified");
+        return Ok(true);
+    }
+    let cfg = EmbeddingConfig {
+        driver: "openai-compatible".to_owned(),
+        base_url: url,
+        api_key: a
+            .embedding_api_key
+            .clone()
+            .or_else(|| secret_env_value(env, "embedding_api_key")),
+        model: a.embedding_model.clone(),
+        dimensions: a.embedding_dimensions,
+        timeout_ms: 15_000,
+        max_retries: 0,
+        client: None,
+        data_dir: None,
+    };
+    match check_embedding(cfg).await {
+        Ok(n) => {
+            println!("verified ({n} dims)");
+            if a.embedding_dimensions.is_none() {
+                a.embedding_dimensions = u32::try_from(n).ok();
+            }
+            Ok(true)
+        }
+        Err(e) => {
+            println!("the check failed: {e}");
+            let pick = select(
+                "What now?",
+                vec!["Choose another".to_owned(), "Keep it unverified".to_owned()],
+            )?;
+            Ok(pick != 0)
+        }
+    }
+}
+
+async fn ask_embeddings(
+    a: &mut InitAnswers,
+    prev: Option<&Config>,
+    ollama: Option<&Found>,
+    env: &Env,
+) -> Ask<()> {
+    let mut ollama = ollama.cloned();
+    let url = format!("{}/v1", ollama_base(env));
+    loop {
+        let menu = embedding_menu(prev, ollama.as_ref());
+        let labels = menu.iter().map(|(l, _)| l.clone()).collect();
+        let idx = select("Which embedding model?", labels)?;
+        a.keyword_only = false;
+        match &menu[idx].1 {
+            Pick::Keep => {
+                if let Some(p) = prev {
+                    keep_prev_embedding(p, env, a);
+                }
+                return Ok(());
+            }
+            Pick::KeywordOnly => {
+                a.keyword_only = true;
+                return Ok(());
+            }
+            Pick::Other => {
+                let d = defaults();
+                a.embedding_base_url = text(
+                    "Embedding endpoint",
+                    Some(d.embedding_base_url),
+                    validate_url,
+                )?;
+                a.embedding_model = text("Embedding model", Some(d.embedding_model), plain)?;
+                let width = text(
+                    "Dimensions, or blank to adopt whatever the provider returns",
+                    None,
+                    |v| {
+                        if v.trim().is_empty() {
+                            None
+                        } else {
+                            validate_port(v)
+                        }
+                    },
+                )?;
+                a.embedding_dimensions = width.trim().parse::<u32>().ok();
+                a.embedding_api_key = ask_embedding_key(&a.embedding_base_url, false)?;
+            }
+            Pick::Local(name) => {
+                a.embedding_base_url.clone_from(&url);
+                a.embedding_model.clone_from(name);
+                a.embedding_dimensions = EMBEDDING_CATALOG
+                    .iter()
+                    .find(|e| same_model(name, e.model))
+                    .map(|e| e.dimensions);
+                a.embedding_api_key = ask_embedding_key(&url, false)?;
+            }
+            Pick::Catalog(i) => {
+                let entry = &EMBEDDING_CATALOG[*i];
+                if !provision(entry, &mut ollama, env).await? {
+                    continue;
+                }
+                let base = if entry.provisioner == Provisioner::Ollama {
+                    url.as_str()
+                } else {
+                    entry.base_url
+                };
+                embedding_answers(entry, base, None, a)?;
+            }
+        }
+        if verify(a, env).await? {
+            return Ok(());
+        }
+    }
+}
+
+async fn collect(det: &Detected, prev: Option<&Config>, env: &Env) -> Ask<InitAnswers> {
     let d = defaults();
     let mut a = InitAnswers {
         data_dir: text(
@@ -307,13 +500,13 @@ fn collect(ready: &[CliBackend]) -> Ask<InitAnswers> {
         )?,
         ..InitAnswers::default()
     };
-    let (prov, base, key, fast, deep) = ask_provider(ready)?;
+    let (prov, base, key, fast, deep) = ask_provider(&det.ready)?;
     a.llm_provider = prov;
     a.llm_base_url = base;
     a.llm_api_key = key;
     a.model_fast = fast;
     a.model_deep = deep;
-    ask_embeddings(&mut a)?;
+    ask_embeddings(&mut a, prev, det.ollama.as_ref(), env).await?;
     let ns = text("Namespaces, comma separated", Some("team"), |v| {
         parse_namespaces(v).err()
     })?;
@@ -345,7 +538,7 @@ struct Quick {
     env_secrets: Vec<&'static str>,
 }
 
-async fn collect_quick(sys: &Sys) -> Ask<Quick> {
+async fn collect_quick(sys: &Sys, prev: Option<&Config>) -> Ask<Quick> {
     let env: QuickSetupEnv = read_quick_setup_env(&sys.env);
     let sd = schema_defaults();
     let det = detect_backends(&sys.env, !env.has_llm_key).await?;
@@ -407,12 +600,14 @@ async fn collect_quick(sys: &Sys) -> Ask<Quick> {
         model_deep: deep,
         ..InitAnswers::default()
     };
-    if env.has_embedding_key {
+    if let Some(p) = prev {
+        keep_prev_embedding(p, &sys.env, &mut a);
+    } else if env.has_embedding_key {
         a.embedding_base_url = entry.base_url.to_owned();
         a.embedding_model = entry.model.to_owned();
         a.embedding_dimensions = Some(entry.dimensions);
     } else {
-        embedding_answers(entry, reuse, &mut a)?;
+        embedding_answers(entry, entry.base_url, reuse, &mut a)?;
     }
     let mut env_secrets = Vec::new();
     if env.has_llm_key {
@@ -663,6 +858,58 @@ fn offer_local_hooks(config_path: &str) -> Ask<()> {
     Ok(())
 }
 
+async fn rebuild_space(next: &Config, b: Option<&Backend>, sys: &Sys) -> Ask<bool> {
+    let show = |r: &CommandResult| r.out.iter().chain(&r.err).for_each(|l| println!("{l}"));
+    println!(
+        "A new embedding model means re-embedding the memories already stored. The old vectors stay until the new ones are complete."
+    );
+    let dry = embeddings::run(
+        next,
+        &["rebuild".to_owned(), "--dry-run".to_owned()],
+        b,
+        &sys.home,
+    )
+    .await;
+    show(&dry);
+    if dry.exit_code != 0
+        || !confirm(
+            &reembed_prompt(&next.embedding_base_url),
+            is_loopback_url(&next.embedding_base_url),
+        )?
+    {
+        return Ok(false);
+    }
+    let done = embeddings::run(next, &["rebuild".to_owned()], b, &sys.home).await;
+    show(&done);
+    Ok(done.exit_code == 0)
+}
+
+async fn switch_space(mut next: Config, sys: &Sys) -> Ask<bool> {
+    let (backend, pg) = match open_store(&mut next, &sys.home, true).await {
+        Ok(s) => s,
+        Err(e) => {
+            println!("could not open the store to re-embed: {e}");
+            return Ok(false);
+        }
+    };
+    let done = rebuild_space(&next, backend.as_ref(), sys).await;
+    close_store(backend, pg.as_ref(), &sys.home).await;
+    done
+}
+
+fn note_after_switch(sys: &Sys) {
+    if locked(&serve_lock_path(&sys.home)) {
+        note(
+            "bfm restart, then bfm embeddings rebuild",
+            "A server is running: restart it, then embed what it wrote during the switch",
+        );
+    }
+    note(
+        "bfm stop\nbfm embeddings rebuild --prune-old",
+        "Optional, later: free the old vectors once you are happy with the new model",
+    );
+}
+
 async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandResult> {
     if Path::new(target).exists()
         && !force
@@ -678,8 +925,13 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
             "Step-by-step  (answer every question)".to_owned(),
         ],
     )? == 0;
+    let prev = if Path::new(target).exists() {
+        load_config_file(target, &sys.env, &sys.home, true).ok()
+    } else {
+        None
+    };
     let quick = if quick_setup {
-        Some(collect_quick(sys).await?)
+        Some(collect_quick(sys, prev.as_ref()).await?)
     } else {
         None
     };
@@ -687,14 +939,14 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
         Some(q) => q.answers.clone(),
         None => {
             let det = detect_backends(&sys.env, true).await?;
-            collect(&det.ready)?
+            collect(&det, prev.as_ref(), &sys.env).await?
         }
     };
     answers.storage = choose_storage(&answers.data_dir, quick_setup, &sys.home).await?;
     if let Some((body, title)) = terms_note(&answers.llm_provider) {
         note(body, title);
     }
-    let cfg = build_config(&answers);
+    let mut cfg = build_config(&answers);
     if let Some(problem) = validate_built_config(&cfg, &sys.home) {
         eprintln!("the answers do not produce a loadable config: {problem}");
         return Ok(CommandResult {
@@ -703,6 +955,22 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
             err: Vec::new(),
             linger: false,
         });
+    }
+    if let Some(p) = prev.as_ref()
+        && let Ok(next) = parse_config(&cfg, &sys.env, &sys.home)
+        && same_store(p, &next)
+        && space_changed(p, &answers)
+    {
+        if switch_space(next, sys).await? {
+            note_after_switch(sys);
+        } else {
+            keep_prev_embedding(p, &sys.env, &mut answers);
+            cfg = build_config(&answers);
+            note(
+                "Run bfm init again to retry the switch.\nbfm embeddings rebuild continues a rebuild that stopped part way.",
+                "The embedding model was not switched; the config keeps the previous one",
+            );
+        }
     }
     for dir in directories_to_create(&answers) {
         if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -806,5 +1074,42 @@ fn cancelled_result() -> CommandResult {
         out: Vec::new(),
         err: Vec::new(),
         linger: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::init_discover::Model;
+
+    #[test]
+    fn the_menu_lists_downloaded_models_before_the_catalogue() {
+        let ollama = Found {
+            id: "ollama".to_owned(),
+            label: "Ollama".to_owned(),
+            state: State::Reachable,
+            reason: String::new(),
+            models: Some(vec![
+                Model {
+                    name: "nomic-embed-text:latest".to_owned(),
+                    kind: Kind::Embedding,
+                },
+                Model {
+                    name: "qwen2.5:7b".to_owned(),
+                    kind: Kind::Text,
+                },
+            ]),
+        };
+        let menu = embedding_menu(None, Some(&ollama));
+        assert!(matches!(&menu[0].1, Pick::Local(n) if n == "nomic-embed-text:latest"));
+        assert!(menu[0].0.contains("recommended local"));
+        let catalog = menu
+            .iter()
+            .filter(|(_, p)| matches!(p, Pick::Catalog(_)))
+            .count();
+        assert_eq!(catalog, EMBEDDING_CATALOG.len() - 1);
+        assert!(matches!(menu.last().map(|m| &m.1), Some(Pick::KeywordOnly)));
+        let bare = embedding_menu(None, None);
+        assert!(bare.iter().any(|(l, _)| l.contains("recommended local")));
     }
 }

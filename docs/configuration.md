@@ -97,6 +97,23 @@ Descriptions stop at 300 characters, the extraction instruction at 2,000 and the
 
 Profiles can lower recall quality or change recall latency: they change what is extracted, how memories are linked and how they are weighted. The recall numbers on this project's benchmark pages are measured on the default profile only. Measure a profile with your own questions before relying on it.
 
+## Local embeddings
+
+Local embeddings go through an OpenAI-compatible endpoint, with Ollama as the supported path. BFM does not run a model in its own process. `bfm init` lists the embedding models Ollama already has, then the catalogue, and the first choice for a local model is `nomic-embed-text` (768 dimensions): it is small, runs on a laptop CPU and is widely used for retrieval. `all-minilm` (384 dimensions) is the smaller option and `mxbai-embed-large` (1024 dimensions) the larger one. Each catalogue entry states its approximate download and RAM size, dimensions, language and license.
+
+BFM never downloads a model. When the model is missing, `bfm init` prints the command to run yourself, for example `ollama pull nomic-embed-text`, and offers to check again. Choose `None` to run on keyword search alone.
+
+Setup can send one short test text to the endpoint to confirm the model answers and to read its vector width. It asks first, and names the host and whether it is local or remote, because a remote host may bill the call.
+
+Changing the model or dimensions changes the embedding space. When `bfm init` runs on an existing config with the same store, it runs `bfm embeddings rebuild`: a dry run first, then the rebuild after you confirm. The old vectors stay in place until the new ones are complete, and the config only changes once the rebuild succeeds. If a server is running, run `bfm restart`, then `bfm embeddings rebuild` to cover memories written during the switch. Free the old vectors later with `bfm embeddings rebuild --prune-old`, with the server stopped.
+
+Recall latency with a local model is not measured: Ollama is not installed on the build machine and no x86 host was available. The only figure on record is the remote baseline of 250-400 ms per recall. To measure on your own machine, start Ollama and run:
+
+```sh
+BFM_SMOKE_EMBEDDING_URL=http://127.0.0.1:11434/v1 BFM_SMOKE_EMBEDDING_MODEL=nomic-embed-text \
+  cargo test -p bfm-cli smoke_local_embedding_latency -- --ignored --nocapture
+```
+
 ## Logging
 
 `log_level` is `error`, `warn` or `info` (default `info`); `BFM_LOG_LEVEL` overrides it. Every line is a JSON object with `ts`, `level`, `component` and `msg`. Lines below the level are not written. The recent-problems list in `/v1/health` still records every warning and error.
