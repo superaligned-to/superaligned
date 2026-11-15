@@ -647,6 +647,46 @@ pub fn should_auto_start(doctor_exit_code: u32) -> bool {
     doctor_exit_code == 0
 }
 
+pub enum Probe {
+    Declined,
+    Passed,
+    Failed(Vec<&'static str>),
+}
+
+pub struct Gate {
+    pub save: bool,
+    pub auto_start: bool,
+}
+
+pub fn gate(p: &Probe, save_anyway: bool) -> Gate {
+    match p {
+        Probe::Failed(_) => Gate {
+            save: save_anyway,
+            auto_start: false,
+        },
+        _ => Gate {
+            save: true,
+            auto_start: true,
+        },
+    }
+}
+
+pub fn models_state(p: &Probe) -> String {
+    match p {
+        Probe::Declined => "models configured, not verified".to_owned(),
+        Probe::Passed => "models verified".to_owned(),
+        Probe::Failed(k) => format!("verification failed: {}", k.join(", ")),
+    }
+}
+
+pub fn final_line(p: &Probe, running: bool) -> String {
+    match (p, running) {
+        (Probe::Failed(_), _) => format!("Server setup complete, but {}", models_state(p)),
+        (_, true) => format!("BFM is running; {}", models_state(p)),
+        (_, false) => "Server setup complete, but BFM is not running yet.".to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1068,5 +1108,36 @@ mod tests {
         assert_eq!(restart_hint(false, false), None);
         assert_eq!(restart_hint(true, false), Some("bfm restart"));
         assert_eq!(restart_hint(true, true), Some("bfm service restart"));
+    }
+
+    #[test]
+    fn a_declined_probe_saves_and_reports_not_verified() {
+        let g = gate(&Probe::Declined, false);
+        assert!(g.save && g.auto_start);
+        assert_eq!(
+            final_line(&Probe::Declined, true),
+            "BFM is running; models configured, not verified"
+        );
+        assert_eq!(
+            final_line(&Probe::Passed, true),
+            "BFM is running; models verified"
+        );
+        assert_eq!(
+            final_line(&Probe::Passed, false),
+            "Server setup complete, but BFM is not running yet."
+        );
+    }
+
+    #[test]
+    fn a_failed_probe_saves_only_when_asked_and_never_auto_starts() {
+        let p = Probe::Failed(vec!["credentials", "incompatible"]);
+        let no = gate(&p, false);
+        assert!(!no.save && !no.auto_start);
+        let yes = gate(&p, true);
+        assert!(yes.save && !yes.auto_start);
+        assert_eq!(
+            final_line(&p, true),
+            "Server setup complete, but verification failed: credentials, incompatible"
+        );
     }
 }

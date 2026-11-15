@@ -24,14 +24,16 @@ use super::init_discover::{
     Found, Kind, Model, State, discover_net, discover_ollama, harnesses as harnesses_found,
     keyed_origins, ollama_base, probe_note, render,
 };
+use super::init_gate::{consent, save, unsaved};
 use super::init_plan::{
     CliBackend, InitAnswers, OWNED_KEYS, QUICK_SETUP_EMBEDDING_ID, QUICK_SETUP_NAMESPACES,
     QuickSetupEnv, ROUTE_KEYS, StorageChoice, build_config, check_prompt, collected_secrets,
-    defaults, directories_to_create, is_loopback_url, keep_prev_embedding, keep_prev_llm,
-    merge_config, parse_namespaces, quick_setup_models, quick_setup_provider, read_quick_setup_env,
-    reembed_prompt, restart_hint, review_lines, route_problem, same_store, schema_defaults,
-    should_auto_start, space_changed, storage_labels, terms_note, validate_built_config,
-    validate_data_dir, validate_port, validate_postgres_url, validate_url,
+    defaults, directories_to_create, final_line, is_loopback_url, keep_prev_embedding,
+    keep_prev_llm, merge_config, models_state, parse_namespaces, quick_setup_models,
+    quick_setup_provider, read_quick_setup_env, reembed_prompt, restart_hint, review_lines,
+    route_problem, same_store, schema_defaults, should_auto_start, space_changed, storage_labels,
+    terms_note, validate_built_config, validate_data_dir, validate_port, validate_postgres_url,
+    validate_url,
 };
 use super::postgres::{host_pin, run_install};
 use crate::args::{has, index_of};
@@ -959,7 +961,7 @@ async fn copy_existing_files(a: &InitAnswers, target: &str, sys: &Sys) -> Ask<()
     Ok(())
 }
 
-fn write_config(target: &str, cfg: &JsonValue, home: &str) -> Result<(), String> {
+pub(super) fn write_config(target: &str, cfg: &JsonValue, home: &str) -> Result<(), String> {
     if let Some(p) = validate_built_config(cfg, home) {
         return Err(p);
     }
@@ -1208,12 +1210,18 @@ async fn run_reconfigure(target: &str, sys: &Sys) -> Ask<CommandResult> {
         return Ok(CommandResult::ok(Vec::new()));
     }
     let merged = merge_config(&existing, &build_config(&a), &OWNED_KEYS);
-    if let Err(e) = write_config(target, &merged, &sys.home) {
-        return Ok(CommandResult::fail(vec![format!(
-            "nothing was written to {target}: {e}"
-        )]));
+    let (probe, g) = consent(&merged, det.codex_login.as_ref(), sys).await?;
+    match save(&g, target, &merged, &sys.home) {
+        Ok(true) => {}
+        Ok(false) => return Ok(unsaved(target)),
+        Err(e) => {
+            return Ok(CommandResult::fail(vec![format!(
+                "nothing was written to {target}: {e}"
+            )]));
+        }
     }
     println!("updated {target}; everything else in it was kept");
+    println!("{}.", models_state(&probe));
     restart_note(sys);
     Ok(CommandResult::ok(Vec::new()))
 }
@@ -1275,6 +1283,10 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
     if !review_and_confirm(&answers, read_existing(target).as_ref(), login.as_ref()).await? {
         return Ok(CommandResult::ok(Vec::new()));
     }
+    let (probe, g) = consent(&cfg, login.as_ref(), sys).await?;
+    if !g.save {
+        return Ok(unsaved(target));
+    }
     if let Some(p) = prev.as_ref()
         && let Ok(next) = parse_config(&cfg, &sys.env, &sys.home)
         && same_store(p, &next)
@@ -1325,6 +1337,11 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
     }
     copy_existing_files(&answers, target, sys).await?;
     offer_local_hooks(target)?;
+    if !g.auto_start {
+        manual_next_steps();
+        println!("{}", final_line(&probe, false));
+        return Ok(CommandResult::ok(Vec::new()));
+    }
     let service = offer_service()?;
     if service {
         offer_linger(sys)?;
@@ -1332,22 +1349,15 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
     if !quick_setup {
         if service {
             let installed = start_service(target, sys).await;
-            println!("Server setup complete.");
+            println!("Server setup complete; {}.", models_state(&probe));
             return Ok(installed);
         }
         manual_next_steps();
-        println!("Server setup complete.");
+        println!("Server setup complete; {}.", models_state(&probe));
         return Ok(CommandResult::ok(Vec::new()));
     }
     let result = auto_start(target, login, service, sys).await;
-    println!(
-        "{}",
-        if result.exit_code == 0 {
-            "BFM is running."
-        } else {
-            "Server setup complete, but BFM is not running yet."
-        }
-    );
+    println!("{}", final_line(&probe, result.exit_code == 0));
     Ok(result)
 }
 
@@ -1399,6 +1409,7 @@ fn cancelled_result() -> CommandResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::init_plan::{Probe, gate};
 
     #[test]
     fn the_menu_lists_downloaded_models_before_the_catalogue() {
@@ -1507,5 +1518,21 @@ mod tests {
         let left = std::fs::read_dir(&home).map_or(0, Iterator::count);
         assert_eq!(left, 1);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_refused_save_leaves_the_prior_config_bytes_alone() {
+        let home = temp_home();
+        let target = format!("{home}/bfm.toml");
+        assert!(write_config(&target, &build_config(&answers()), &home).is_ok());
+        let before = std::fs::read(&target).ok();
+        let mut a = answers();
+        a.llm_provider = "claude".to_owned();
+        let next = build_config(&a);
+        let p = Probe::Failed(vec!["incompatible"]);
+        assert_eq!(save(&gate(&p, false), &target, &next, &home), Ok(false));
+        assert_eq!(std::fs::read(&target).ok(), before);
+        assert_eq!(save(&gate(&p, true), &target, &next, &home), Ok(true));
+        assert_ne!(std::fs::read(&target).ok(), before);
     }
 }

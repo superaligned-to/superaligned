@@ -2,22 +2,17 @@ use std::sync::Arc;
 
 use bfm_core::compat::Env;
 use bfm_core::js_json::JsonValue;
-use bfm_service::agent::backend::chat::probe as probe_chat_tools;
-use bfm_service::agent::backend::codex::probe as probe_codex_tools;
 use bfm_service::config::Config;
 use bfm_service::config::LlmProvider;
 use bfm_service::doctor::{
     ProbeFetch, ProbeOutcome, ProbeRequest, RateSample, ReqwestProbeFetch, error_of,
-    is_throttle_message, namespaces_of, probe_once, refusal, sustained_rate_line,
+    is_throttle_message, namespaces_of, probe_once, refusal,
 };
-use bfm_service::embeddings::{
-    EmbedOpts, EmbeddingConfig, Embeddings, create_embeddings, describe_embeddings,
-};
+use bfm_service::embeddings::{EmbeddingConfig, create_embeddings, describe_embeddings};
 use bfm_service::llm::cli::{ContainedRunner, Readiness, contained_env};
 use bfm_service::llm::codex::{
     LoginStatus, ProbeLoginOptions, ProcessSpawner, Spawner, probe_login,
 };
-use bfm_service::llm::openai::OpenAiTransport;
 use bfm_service::llm::select::{describe_provider, keyless_public_endpoint, select_transport};
 use bfm_service::llm::{
     CompleteRequest, LlmClient, LlmOptions, Tier, create_llm_client, user_message,
@@ -36,6 +31,7 @@ pub mod probe;
 pub mod profiles;
 pub mod storage;
 
+use super::verify;
 use harness::{Install, check_install, is_executable};
 
 type Reader = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -73,19 +69,11 @@ pub fn real_harness_probe(
     })
 }
 
-pub struct ToolsCheck {
-    pub label: String,
-    pub transport: Arc<OpenAiTransport>,
-    pub model: String,
-    pub timeout_ms: u64,
-}
-
 pub struct DoctorOpts {
     pub login: Option<LoginStatus>,
     pub spawner: Option<Arc<dyn Spawner>>,
     pub now: Box<dyn Fn() -> f64 + Send + Sync>,
     pub rate_probe_calls: u32,
-    pub tools: Option<Result<ToolsCheck, String>>,
     pub cli: Option<Result<Readiness, String>>,
     pub ollama_keep_alive: bool,
 }
@@ -97,7 +85,6 @@ impl Default for DoctorOpts {
             spawner: None,
             now: Box::new(now_ms),
             rate_probe_calls: 5,
-            tools: None,
             cli: None,
             ollama_keep_alive: false,
         }
@@ -333,77 +320,6 @@ pub async fn probe_sustained_rate(
     })
 }
 
-fn extraction_route(cfg: &Config) -> Result<bfm_service::llm::select::Route, String> {
-    bfm_service::llm::select::route(
-        &bfm_service::settings::effective_base(cfg),
-        bfm_service::llm::Job::Extraction,
-    )
-    .map_err(|e| e.message)
-}
-
-pub fn tools_check(cfg: &Config) -> Option<Result<ToolsCheck, String>> {
-    let route = match extraction_route(cfg) {
-        Ok(r) => r,
-        Err(e) => return Some(Err(e)),
-    };
-    if route.provider != LlmProvider::OpenAi {
-        return None;
-    }
-
-    bfm_service::tls::install_crypto_provider();
-
-    let transport = match OpenAiTransport::connect(&cfg.llm_base_url, cfg.llm_api_key.clone()) {
-        Ok(t) => t,
-        Err(e) => return Some(Err(e.message)),
-    };
-
-    Some(Ok(ToolsCheck {
-        label: describe_provider(cfg),
-        transport: Arc::new(transport),
-        model: route.model,
-        timeout_ms: u64::from(cfg.llm_timeout_ms),
-    }))
-}
-
-pub async fn check_tools(
-    check: &Result<ToolsCheck, String>,
-    now: &(dyn Fn() -> f64 + Send + Sync),
-    out: &mut Vec<String>,
-    err: &mut Vec<String>,
-) -> bool {
-    let c = match check {
-        Ok(c) => c,
-        Err(e) => {
-            err.push(format!("tool calling: {e}"));
-            return true;
-        }
-    };
-
-    let started = now();
-
-    match probe_chat_tools(&c.transport, &c.model, c.timeout_ms).await {
-        Ok(p) => {
-            let said = if p.called {
-                "the model called the probe tool"
-            } else {
-                "the model answered in text"
-            };
-
-            out.push(format!(
-                "tool calling: {} accepted a tools request in {} ms (model {}, {said})",
-                c.label,
-                (now() - started).round(),
-                c.model
-            ));
-            false
-        }
-        Err(e) => {
-            err.push(format!("tool calling ({}): {e}", c.label));
-            true
-        }
-    }
-}
-
 pub async fn cli_check(cfg: &Config) -> Option<Result<Readiness, String>> {
     let env = contained_env(std::env::vars());
     let r = match cfg.llm_provider {
@@ -462,8 +378,6 @@ fn report_cli(
 
 pub async fn run_doctor_with<F: ProbeFetch>(
     cfg: &Config,
-    client: &LlmClient,
-    embeddings: Option<&dyn Embeddings>,
     opts: &DoctorOpts,
     harness: &HarnessProbe<F>,
 ) -> CommandResult {
@@ -497,10 +411,6 @@ pub async fn run_doctor_with<F: ProbeFetch>(
             if !login.subscription {
                 out.push("warning: authenticated by API key, so calls bill credits rather than the subscription".to_owned());
             }
-            match probe_codex_tools(&*spawner, &cfg.codex_executable, &cfg.codex_home).await {
-                Ok(d) => out.push(format!("codex tools: {d}")),
-                Err(e) => out.push(format!("warning: codex tools: {e}")),
-            }
         }
     }
     if cfg.llm_provider == LlmProvider::ChatGpt {
@@ -514,96 +424,16 @@ pub async fn run_doctor_with<F: ProbeFetch>(
     out.extend(bfm_service::llm::select::describe_routes(
         &bfm_service::settings::effective_base(cfg),
     ));
-    match extraction_route(cfg) {
-        Ok(r) if matches!(r.provider, LlmProvider::Claude | LlmProvider::OpenCode) => {
-            err.push(format!(
-                "provider {} cannot serve extraction tools - use openai or codex",
-                r.provider.as_str()
-            ));
-            failed = true;
-        }
-        Err(e) => {
-            err.push(e);
-            failed = true;
-        }
-        Ok(_) => {}
-    }
-    for tier in [Tier::Fast, Tier::Deep] {
-        let model = if tier == Tier::Fast {
-            &cfg.model_fast
-        } else {
-            &cfg.model_deep
-        };
-        let req = CompleteRequest::new(tier, vec![user_message("reply with the single word: ok")]);
-        match client.complete(&req).await {
-            Ok(r) => out.push(format!(
-                "{} tier ({model}): round-trip ok, {}",
-                tier.as_str(),
-                r.content.trim().chars().take(40).collect::<String>()
-            )),
-            Err(e) => {
-                err.push(format!("{} tier ({model}): {}", tier.as_str(), e.message));
-                failed = true;
-            }
-        }
-    }
-    match embeddings {
-        Some(emb) => {
-            out.push(format!(
-                "embeddings: {}",
-                describe_embeddings(&embedding_config(cfg))
-            ));
-            let texts = vec!["memory embedding check".to_owned()];
-            match emb.embed(&texts, EmbedOpts::default()).await {
-                Ok(v) => {
-                    let width = v.first().map_or(0, Vec::len);
-                    let space = emb.space().map(|s| s.id).unwrap_or_default();
-                    out.push(format!(
-                        "embedding round-trip ok, {width} dimensions (space {space})"
-                    ));
-                    if opts.ollama_keep_alive
-                        && let Some(w) = ollama::keep_alive_warning(
-                            &cfg.embedding_base_url,
-                            &cfg.embedding_model,
-                            (opts.now)(),
-                        )
-                        .await
-                    {
-                        out.push(format!("warning: {w}"));
-                    }
-                }
-                Err(e) => {
-                    err.push(format!("embeddings: {e}"));
-                    failed = true;
-                }
-            }
-        }
-        None => {
-            out.push("embeddings: disabled — recall falls back to lexical search alone".to_owned())
-        }
-    }
-    if !failed {
-        match probe_sustained_rate(client, opts.rate_probe_calls, &*opts.now).await {
-            Ok(s) => {
-                out.push(sustained_rate_line(s));
-                if s.throttled > 0 {
-                    err.push(format!(
-                        "the provider throttled {} of {} calls at the projected extraction cadence",
-                        s.throttled, s.attempted
-                    ));
-                    failed = true;
-                }
-            }
-            Err(m) => {
-                err.push(format!("sustained rate: {m}"));
-                failed = true;
-            }
-        }
-    }
-    if let Some(t) = &opts.tools
-        && check_tools(t, &*opts.now, &mut out, &mut err).await
-    {
-        failed = true;
+    let run = verify::Run::pending(cfg);
+    run.report(&mut out, &mut err);
+    failed |= run.failed();
+    if cfg.embedding_driver.as_str() == "none" {
+        out.push("embeddings: disabled — recall falls back to lexical search alone".to_owned());
+    } else {
+        out.push(format!(
+            "embeddings: {}",
+            describe_embeddings(&embedding_config(cfg))
+        ));
     }
     if check_harness(harness, &mut out, &mut err).await {
         failed = true;
@@ -650,26 +480,16 @@ pub async fn run_doctor_login(
     sys: &Sys,
     login: Option<LoginStatus>,
 ) -> CommandResult {
-    let client = match build_client(cfg) {
-        Ok(c) => c,
-        Err(e) => return CommandResult::fail(vec![e]),
-    };
-    let embeddings = match create_embeddings(embedding_config(cfg)) {
-        Ok(e) => e,
-        Err(e) => return CommandResult::fail(vec![e.to_string()]),
-    };
     let harness = match real_harness_probe(&sys.home, &sys.env) {
         Ok(h) => h,
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let opts = DoctorOpts {
         login,
-        tools: tools_check(cfg),
         cli: cli_check(cfg).await,
-        ollama_keep_alive: true,
         ..DoctorOpts::default()
     };
-    run_doctor_with(cfg, &client, embeddings.as_deref(), &opts, &harness).await
+    run_doctor_with(cfg, &opts, &harness).await
 }
 
 pub async fn run_doctor(cfg: &Config, sys: &Sys) -> CommandResult {
@@ -700,6 +520,43 @@ pub async fn run_doctor_cli(
     sys: &Sys,
 ) -> CommandResult {
     let mut res = run_doctor(cfg, sys).await;
+    if argv.iter().any(|a| a == "--verify") {
+        let code = res.exit_code;
+        crate::emit(&res);
+        res = CommandResult {
+            exit_code: code,
+            out: Vec::new(),
+            err: Vec::new(),
+            linger: false,
+        };
+        let rate = argv.iter().any(|a| a == "--rate");
+        let opts = DoctorOpts {
+            ollama_keep_alive: true,
+            ..DoctorOpts::default()
+        };
+        match create_embeddings(embedding_config(cfg)) {
+            Err(e) => {
+                res.err.push(e.to_string());
+                res.exit_code = 1;
+            }
+            Ok(emb) => {
+                let deps = verify::Deps {
+                    opts: &opts,
+                    client: &build_client,
+                    emb: emb.as_deref(),
+                };
+                let items = verify::items(cfg);
+                for l in verify::disclose(cfg, &items, rate, &opts).await {
+                    println!("{l}");
+                }
+                let run = verify::run(cfg, items, rate, &deps).await;
+                run.report(&mut res.out, &mut res.err);
+                if run.failed() {
+                    res.exit_code = 1;
+                }
+            }
+        }
+    }
     if argv.iter().any(|a| a == "--probe-hooks") {
         let with_prompt = argv.iter().any(|a| a == "--with-prompt");
         let report = probe::run(&probe::real(&sys.home, &sys.env, with_prompt));

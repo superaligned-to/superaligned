@@ -32,6 +32,26 @@ MIT licensed. See [LICENSE](LICENSE).
 
 Every config file of a local install is TOML: `bfm.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI, API or dashboard), `~/.bfm/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.bfm/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.
 
+`bfm doctor` makes no inference or embedding call. For every text route (extraction and judge, shown once when they share a provider and model) and the embedding model it prints `configured, not verified`: the configuration is there, but nothing has proved the model works. Service readiness is not proof of extraction or embedding readiness. The state is computed from the effective config each run, so changing a model never inherits an earlier success.
+
+`bfm doctor --verify` is the opt-in check. It first prints one line per route with the number of calls, the model, the destination (`local`, `remote (<host>)` or `via <cli> CLI to its provider (remote)`) and the billing (`none`, `API key`, `subscription` or `unknown`), plus `synthetic input only; nothing from your memories or files is sent`. It then makes one call per unique route, one after the other: a text route must answer a fixed synthetic note with JSON shaped `{"facts":[{"text":...}]}`; an OpenAI-compatible extraction route also gets one tools request, and a codex extraction route is checked for tool support; the embedding route embeds one fixed sentence and must return finite values of the configured `embedding_dimensions`. The claude and opencode providers cannot serve extraction and fail without a call. Each route ends as `verified`, `failed (<kind>)` or `configured, not verified`, and any failure exits 1. `--verify --rate` adds a 5-call sustained-rate sample. Nothing is changed, re-routed or re-embedded.
+
+| Failure kind   | Meaning                                                 | Fix                                                                               |
+| -------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `config`       | 404, unknown model, bad URL or an unresolvable route    | Check `llm_base_url` and the model name, or run `bfm init`.                       |
+| `credentials`  | 401 or 403, not signed in, bad API key                  | Check the key or sign in again; setup does not change it.                         |
+| `unavailable`  | connection refused, timeout, 5xx                        | Start or reach the service and run `bfm doctor --verify` again.                   |
+| `incompatible` | answer is not the JSON task, tools refused, wrong width | Pick a model that follows JSON instructions and supports tools, or fix the width. |
+| `throttled`    | 429 or a quota message                                  | Wait and run `bfm doctor --verify` again.                                         |
+
+Errors pass through the log scrubber, so a key in a provider message is masked.
+
+`bfm init` offers the same check after the review and before it writes the config: it shows the disclosure, then asks `Send these N synthetic checks now?` (default no). If you decline, the config is saved and reported as `configured, not verified`. If a check fails, it prints the failures and asks `Save anyway?` (default no): no leaves the existing file untouched and exits 1; yes saves the config but does not start BFM.
+
+Manual smoke test of `--verify` without a real provider: put a scratch `bfm.toml` in a temp directory with `llm_base_url = "http://127.0.0.1:9099/v1"`, `llm_api_key = "test"` and `embedding_driver = "none"`, serve any local fake OpenAI-compatible endpoint on that port (one that answers chat completions with `{"facts":[{"text":"standup is at 10am"}]}` and accepts a tools request), and run `bfm --config <tmp>/bfm.toml doctor --verify`. Point `llm_base_url` at a closed port to see `failed (unavailable)`.
+
+Optional disposable end-to-end check, never run during install or against private data: use a scratch `bfm.toml` with its own `data_dir` and a spare listen port, start `bfm serve --config <scratch>/bfm.toml`, send one synthetic turn with `bfm ingest --kind turn --namespace scratch --config <scratch>/bfm.toml` (or `bfm doctor --probe-hooks --with-prompt`), wait for the idle flush to run extraction, check `bfm memories --namespace scratch` and a recall as in [api.md](api.md), then stop the server and delete the scratch directory. That makes real extraction and embedding calls, so it bills like any other run.
+
 `bfm doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to BFM. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest log, which the idle flush sends to extraction.
 
 ## Per-job routing

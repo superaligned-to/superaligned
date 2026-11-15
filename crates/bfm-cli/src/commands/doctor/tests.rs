@@ -7,50 +7,9 @@ use std::time::Duration;
 use bfm_core::js_json::JsonValue;
 use bfm_service::config::{Config, parse_config};
 use bfm_service::doctor::{ProbeError, ProbeRequest, ProbeResponse};
-use bfm_service::llm::{CompletionResult, LlmError, Transport, TransportFuture, TransportRequest};
 
 use super::*;
 use crate::harness::plan::{InstallOpts, plan_for};
-
-struct Stub {
-    fail_after: Option<usize>,
-    calls: std::sync::atomic::AtomicUsize,
-    answer: String,
-}
-
-impl Transport for Stub {
-    fn complete<'a>(
-        &'a self,
-        _request: TransportRequest,
-    ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
-        let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let fail = self.fail_after.is_some_and(|f| n >= f);
-        let answer = self.answer.clone();
-        Box::pin(async move {
-            if fail {
-                Err(LlmError::message("429 too many requests"))
-            } else {
-                Ok(CompletionResult {
-                    content: answer,
-                    usage: None,
-                })
-            }
-        })
-    }
-}
-
-fn client(fail_after: Option<usize>) -> LlmClient {
-    create_llm_client(LlmOptions {
-        transport: Arc::new(Stub {
-            fail_after,
-            calls: std::sync::atomic::AtomicUsize::new(0),
-            answer: "  ok  ".to_owned(),
-        }),
-        max_in_flight: 2,
-        max_queue: 8,
-        models: Box::new(|| ("fast-m".to_owned(), "deep-m".to_owned())),
-    })
-}
 
 fn cfg(extra: &str) -> Config {
     let raw = format!(
@@ -189,13 +148,9 @@ fn ok_answer() -> Answer {
 }
 
 #[tokio::test]
-async fn a_healthy_run_reports_provider_tiers_rate_and_harness() {
+async fn a_default_run_makes_no_calls_and_marks_each_route_not_verified() {
     let h = probe(installed_files(), ok_answer());
-    let opts = DoctorOpts {
-        rate_probe_calls: 3,
-        ..DoctorOpts::default()
-    };
-    let r = run_doctor_with(&cfg(""), &client(None), None, &opts, &h).await;
+    let r = run_doctor_with(&cfg(""), &DoctorOpts::default(), &h).await;
     assert_eq!(r.exit_code, 0, "{:?}", r.err);
     let text = r.out.join("\n");
     assert!(
@@ -203,11 +158,14 @@ async fn a_healthy_run_reports_provider_tiers_rate_and_harness() {
         "{text}"
     );
     assert!(
-        text.contains("fast tier (") && text.contains("round-trip ok, ok"),
+        text.contains("extraction + judge openai/")
+            && text.contains(": configured, not verified (run bfm doctor --verify)"),
         "{text}"
     );
-    assert!(text.contains("deep tier ("), "{text}");
-    assert!(text.contains("sustained rate: 3/3"), "{text}");
+    assert!(
+        !text.contains("round-trip") && !text.contains("sustained rate"),
+        "{text}"
+    );
     assert!(
         text.contains("embeddings: disabled — recall falls back to lexical search alone"),
         "{text}"
@@ -226,47 +184,15 @@ async fn a_keyless_public_endpoint_warns() {
     };
     let h = probe(installed_files(), ok_answer());
     let opts = DoctorOpts {
-        rate_probe_calls: 1,
         ..DoctorOpts::default()
     };
-    let r = run_doctor_with(&c, &client(None), None, &opts, &h).await;
+    let r = run_doctor_with(&c, &opts, &h).await;
     assert!(
         r.out
             .iter()
             .any(|l| l
                 .starts_with("warning: no llm_api_key and api.openai.com is a public endpoint"))
     );
-}
-
-#[tokio::test]
-async fn throttled_calls_fail_the_rate_check() {
-    let h = probe(installed_files(), ok_answer());
-    let opts = DoctorOpts {
-        rate_probe_calls: 3,
-        ..DoctorOpts::default()
-    };
-    let r = run_doctor_with(&cfg(""), &client(Some(2)), None, &opts, &h).await;
-    assert_eq!(r.exit_code, 1);
-    assert!(
-        r.err.contains(
-            &"the provider throttled 3 of 3 calls at the projected extraction cadence".to_owned()
-        ),
-        "{:?}",
-        r.err
-    );
-}
-
-#[tokio::test]
-async fn a_failing_tier_is_reported_and_skips_the_rate() {
-    let h = probe(installed_files(), ok_answer());
-    let c = cfg("");
-    let r = run_doctor_with(&c, &client(Some(0)), None, &DoctorOpts::default(), &h).await;
-    assert_eq!(r.exit_code, 1);
-    assert_eq!(
-        r.err[0],
-        format!("fast tier ({}): 429 too many requests", c.model_fast)
-    );
-    assert!(!r.out.iter().any(|l| l.starts_with("sustained rate")));
 }
 
 #[tokio::test]
@@ -375,98 +301,16 @@ async fn a_socket_failure_names_the_reason() {
     assert!(r.err[0].starts_with("bridge reachability: http://127.0.0.1:8081/v1/namespaces is unreachable - the server answered but the BFM service is not running"), "{:?}", r.err);
 }
 
-fn with_tools(url: &str) -> DoctorOpts {
-    bfm_service::tls::install_crypto_provider();
-    let transport = OpenAiTransport::connect(url, None).expect("connect");
-    DoctorOpts {
-        rate_probe_calls: 1,
-        tools: Some(Ok(ToolsCheck {
-            label: "openai at the stub (m1)".to_owned(),
-            transport: Arc::new(transport),
-            model: "m1".to_owned(),
-            timeout_ms: 5000,
-        })),
-        ..DoctorOpts::default()
-    }
-}
-
-#[tokio::test]
-async fn an_endpoint_that_accepts_tools_passes_the_tool_calling_check() {
-    let stub = super::super::test_http::serve(|_| {
-        (
-            200,
-            r#"{"choices":[{"message":{"content":null,"tool_calls":[{"id":"a","function":{"name":"ping","arguments":"{}"}}]}}]}"#
-                .to_owned(),
-        )
-    })
-    .await;
-    let h = probe(installed_files(), ok_answer());
-    let r = run_doctor_with(&cfg(""), &client(None), None, &with_tools(&stub.url), &h).await;
-    assert_eq!(r.exit_code, 0, "{:?}", r.err);
-    assert!(
-        r.out.iter().any(|l| l
-            .starts_with("tool calling: openai at the stub (m1) accepted a tools request in ")
-            && l.ends_with("(model m1, the model called the probe tool)")),
-        "{:?}",
-        r.out
-    );
-    let sent = stub.requests().join("\n");
-    assert!(sent.contains("\"tool_choice\":\"auto\""), "{sent}");
-    assert!(sent.contains("\"name\":\"ping\""), "{sent}");
-}
-
-#[tokio::test]
-async fn an_endpoint_that_rejects_tools_fails_the_tool_calling_check() {
-    let stub = super::super::test_http::serve(|_| {
-        (
-            400,
-            r#"{"error":{"message":"tools are not supported"}}"#.to_owned(),
-        )
-    })
-    .await;
-    let h = probe(installed_files(), ok_answer());
-    let r = run_doctor_with(&cfg(""), &client(None), None, &with_tools(&stub.url), &h).await;
-    assert_eq!(r.exit_code, 1);
-    assert!(
-        r.err.iter().any(
-            |l| l.starts_with("tool calling (openai at the stub (m1)): ")
-                && l.contains("HTTP 400: tools are not supported")
-        ),
-        "{:?}",
-        r.err
-    );
-}
-
-#[test]
-fn the_tool_calling_check_applies_only_to_openai_compatible_providers() {
-    assert!(tools_check(&cfg("llm_provider = \"claude\"\n")).is_none());
-    assert!(tools_check(&cfg("llm_provider = \"codex\"\n")).is_none());
-    assert!(matches!(tools_check(&cfg("")), Some(Ok(_))));
-}
-
-#[test]
-fn the_tool_calling_check_follows_the_extraction_route() {
-    let c = cfg(
-        "llm_provider = \"claude\"\nextraction_provider = \"openai\"\nextraction_model = \"x1\"\n",
-    );
-    let Some(Ok(t)) = tools_check(&c) else {
-        panic!("the extraction route is openai")
-    };
-    assert_eq!(t.model, "x1");
-    assert!(tools_check(&cfg("extraction_provider = \"codex\"\n")).is_none());
-}
-
 #[tokio::test]
 async fn the_doctor_prints_the_resolved_route_of_each_job() {
     let h = probe(installed_files(), ok_answer());
     let opts = DoctorOpts {
-        rate_probe_calls: 1,
         cli: Some(Ok(ready(true, true))),
         ..DoctorOpts::default()
     };
     let c =
         cfg("llm_provider = \"claude\"\nextraction_provider = \"openai\"\njudge_model = \"j1\"\n");
-    let r = run_doctor_with(&c, &client(None), None, &opts, &h).await;
+    let r = run_doctor_with(&c, &opts, &h).await;
     assert!(
         r.out.iter().any(|l| l.starts_with("extraction: openai (")),
         "{:?}",
@@ -505,21 +349,22 @@ fn ready(authenticated: bool, subscription: bool) -> Readiness {
 async fn doctor_cli(provider: &str, cli: Result<Readiness, String>) -> CommandResult {
     let h = probe(installed_files(), ok_answer());
     let opts = DoctorOpts {
-        rate_probe_calls: 1,
         cli: Some(cli),
         ..DoctorOpts::default()
     };
     let c = cfg(&format!("llm_provider = \"{provider}\"\n"));
-    run_doctor_with(&c, &client(None), None, &opts, &h).await
+    run_doctor_with(&c, &opts, &h).await
 }
 
 #[tokio::test]
 async fn a_ready_claude_backend_reports_its_binary_and_login() {
     let r = doctor_cli("claude", Ok(ready(true, true))).await;
     assert_eq!(r.exit_code, 1);
-    assert_eq!(
-        r.err,
-        ["provider claude cannot serve extraction tools - use openai or codex"]
+    assert_eq!(r.err.len(), 1, "{:?}", r.err);
+    assert!(
+        r.err[0].contains("failed (incompatible): provider claude cannot serve extraction tools"),
+        "{:?}",
+        r.err
     );
     let text = r.out.join("\n");
     assert!(text.contains("provider: claude CLI (claude)"), "{text}");
@@ -566,60 +411,14 @@ async fn a_signed_out_or_missing_cli_fails_the_check() {
     );
 }
 
-struct CodexTools {
-    version: &'static str,
-    schema: bool,
-}
-
-impl Spawner for CodexTools {
-    fn spawn<'a>(
-        &'a self,
-        _executable: &'a str,
-        args: &'a [String],
-        _input: &'a str,
-        _env: &'a BTreeMap<String, String>,
-        _timeout_ms: u64,
-        _signal: Option<tokio::sync::watch::Receiver<bool>>,
-    ) -> TransportFuture<'a, Result<bfm_service::llm::codex::SpawnResult, LlmError>> {
-        Box::pin(async move {
-            let done = |out: &str| bfm_service::llm::codex::SpawnResult {
-                code: Some(0),
-                stdout: out.to_owned(),
-                stderr: String::new(),
-            };
-
-            if args.first().map(String::as_str) == Some("--version") {
-                return Ok(done(self.version));
-            }
-
-            if args.get(1).map(String::as_str) == Some("generate-json-schema") {
-                if self.schema
-                    && let Some(dir) = args.last()
-                {
-                    let _ = std::fs::write(
-                        std::path::Path::new(dir).join("ClientRequest.json"),
-                        "{\"dynamicTools\":true}",
-                    );
-                }
-
-                return Ok(done(""));
-            }
-
-            Ok(done(""))
-        })
-    }
-}
-
-async fn doctor_codex(login: LoginStatus, spawner: CodexTools) -> CommandResult {
+async fn doctor_codex(login: LoginStatus) -> CommandResult {
     let h = probe(installed_files(), ok_answer());
     let opts = DoctorOpts {
-        rate_probe_calls: 1,
         login: Some(login),
-        spawner: Some(Arc::new(spawner)),
         ..DoctorOpts::default()
     };
     let c = cfg("llm_provider = \"codex\"\n");
-    run_doctor_with(&c, &client(None), None, &opts, &h).await
+    run_doctor_with(&c, &opts, &h).await
 }
 
 fn codex_login(authenticated: bool) -> LoginStatus {
@@ -635,80 +434,11 @@ fn codex_login(authenticated: bool) -> LoginStatus {
 }
 
 #[tokio::test]
-async fn a_supported_codex_reports_that_tool_extraction_can_run() {
-    let r = doctor_codex(
-        codex_login(true),
-        CodexTools {
-            version: "codex-cli 0.165.0\n",
-            schema: true,
-        },
-    )
-    .await;
-    assert_eq!(r.exit_code, 0, "{:?}", r.err);
-    assert!(
-        r.out.contains(
-            &"codex tools: codex 0.165.0 app-server accepts dynamicTools and the containment flags"
-                .to_owned()
-        ),
-        "{:?}",
-        r.out
-    );
-}
-
-#[tokio::test]
-async fn an_unsupported_or_incapable_codex_warns_without_failing_doctor() {
-    let r = doctor_codex(
-        codex_login(true),
-        CodexTools {
-            version: "codex-cli 0.200.0\n",
-            schema: true,
-        },
-    )
-    .await;
-    assert_eq!(r.exit_code, 0, "{:?}", r.err);
-    assert!(
-        r.out.iter().any(
-            |l| l.starts_with("warning: codex tools: codex 0.200.0 is not a supported version")
-        ),
-        "{:?}",
-        r.out
-    );
-
-    let r = doctor_codex(
-        codex_login(true),
-        CodexTools {
-            version: "codex-cli 0.165.0\n",
-            schema: false,
-        },
-    )
-    .await;
-    assert_eq!(r.exit_code, 0, "{:?}", r.err);
-    assert!(
-        r.out.contains(
-            &"warning: codex tools: codex 0.165.0 app-server does not accept dynamicTools"
-                .to_owned()
-        ),
-        "{:?}",
-        r.out
-    );
-}
-
-#[tokio::test]
-async fn a_signed_out_codex_is_not_probed_for_tools() {
-    let r = doctor_codex(
-        codex_login(false),
-        CodexTools {
-            version: "codex-cli 0.165.0\n",
-            schema: true,
-        },
-    )
-    .await;
+async fn a_signed_out_codex_fails_and_a_signed_in_one_passes() {
+    let r = doctor_codex(codex_login(false)).await;
     assert_eq!(r.exit_code, 1);
-    assert!(
-        !r.out.iter().any(|l| l.contains("codex tools")),
-        "{:?}",
-        r.out
-    );
+    let r = doctor_codex(codex_login(true)).await;
+    assert_eq!(r.exit_code, 0, "{:?}", r.err);
 }
 
 #[tokio::test]
