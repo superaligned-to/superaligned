@@ -18,6 +18,7 @@ function graph(count = 0, { direct = count, target } = {}) {
     name,
     dependencies: [],
     targets: [],
+    publish: [],
   }));
   const workspace_members = packages.map((pkg) => pkg.id);
   const nodes = packages.map((pkg) => ({ id: pkg.id, deps: [] }));
@@ -141,4 +142,37 @@ test("unpublished tool runtime dependencies never consume shipped ceilings", () 
   assert.equal(checked.counts.runtime, 0);
   assert.equal(checked.counts.lock, 0);
   assert.equal(checked.counts.tools, MAX_RUNTIME_CRATES + 1);
+});
+
+function withLib(manifest) {
+  const metadata = graph();
+  metadata.packages.push({ id: "bfm-x", name: "bfm-x", dependencies: [], targets: [], publish: null });
+  metadata.workspace_members.push("bfm-x");
+  metadata.resolve.nodes.push({ id: "bfm-x", deps: [] });
+  return checkCrates({ metadata, manifests: { "bfm-x": manifest } });
+}
+
+test("an internal crate without publish = false fails", () => {
+  const metadata = graph();
+  metadata.packages[0].publish = null;
+  assert.match(result(metadata).errors.join("\n"), /bfm-core is internal and must set publish = false/);
+});
+
+test("a publishable member must not inherit the workspace version", () => {
+  const msg = /bfm-x is publishable and must not inherit the workspace version/;
+  assert.match(withLib('[package]\nname = "bfm-x"\nversion.workspace = true\n').errors.join("\n"), msg);
+  assert.match(withLib('[package]\nname = "bfm-x"\nversion = { workspace = true }\n').errors.join("\n"), msg);
+  assert.equal(withLib('[package]\nname = "bfm-x"\nversion = "0.1.0"\n').ok, true);
+});
+
+test("a shipped crate depending on a workspace member keeps the runtime count", () => {
+  const metadata = graph();
+  metadata.packages.push({ id: "bfm-x", name: "bfm-x", dependencies: [], targets: [], publish: null });
+  metadata.workspace_members.push("bfm-x");
+  metadata.resolve.nodes.push({ id: "bfm-x", deps: [] });
+  metadata.packages[0].dependencies.push({ name: "bfm-x", kind: null });
+  metadata.resolve.nodes[0].deps.push({ name: "bfm-x", pkg: "bfm-x", dep_kinds: [{ kind: null }] });
+  const checked = checkCrates({ metadata, manifests: { "bfm-x": '[package]\nversion = "0.1.0"\n' } });
+  assert.equal(checked.ok, true);
+  assert.equal(checked.counts.runtime, 0);
 });

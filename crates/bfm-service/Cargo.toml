@@ -2,6 +2,7 @@
 name = "bfm-service"
 description = "Generic engine configuration, pipelines, and LLM/embedding clients."
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

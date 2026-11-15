@@ -34,6 +34,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -147,12 +148,21 @@ const isBuildScript = (pkg) => (pkg.targets ?? []).some((t) => (t.kind ?? []).in
 
 const isProcMacro = (pkg) => (pkg.targets ?? []).some((t) => (t.kind ?? []).includes("proc-macro"));
 
-/** Pure checker: takes parsed `cargo metadata --format-version 1 --locked`. */
-export function checkCrates({ metadata = {} } = {}) {
+const inheritsVersion = (text) => {
+  const pkg = text.split(/^\[(?!package\])/m)[0] ?? "";
+  return /^\s*version\.workspace\s*=\s*true\b/m.test(pkg) || /^\s*version\s*=\s*\{\s*workspace\s*=\s*true\b/m.test(pkg);
+};
+
+/**
+ * Pure checker: takes parsed `cargo metadata --format-version 1 --locked` and
+ * `manifests`, the raw Cargo.toml text of each workspace member by name.
+ */
+export function checkCrates({ metadata = {}, manifests = {} } = {}) {
   const errors = [];
   const packages = metadata.packages ?? [];
   const members = new Set(metadata.workspace_members ?? []);
   const memberNames = new Set([...SHIPPED_CRATES, ...TOOL_CRATES]);
+  const workspaceNames = new Set(packages.filter((p) => members.has(p.id)).map((p) => p.name));
   const byId = new Map(packages.map((p) => [p.id, p]));
   const nodes = new Map((metadata.resolve?.nodes ?? []).map((n) => [n.id, n]));
 
@@ -190,12 +200,25 @@ export function checkCrates({ metadata = {} } = {}) {
     }
   }
 
+  // Internal crates are never published; every other member is a publishable
+  // package and versions on its own, so it must not inherit the product version.
+  for (const pkg of packages) {
+    if (!members.has(pkg.id)) continue;
+    if (memberNames.has(pkg.name)) {
+      if (!Array.isArray(pkg.publish) || pkg.publish.length > 0) {
+        errors.push(`${pkg.name} is internal and must set publish = false`);
+      }
+    } else if (inheritsVersion(manifests[pkg.name] ?? "")) {
+      errors.push(`${pkg.name} is publishable and must not inherit the workspace version`);
+    }
+  }
+
   // 1. Direct runtime dependencies of the shipped crates.
   const runtime = new Set();
   for (const pkg of packages) {
     if (!SHIPPED_CRATES.includes(pkg.name)) continue;
     for (const dep of pkg.dependencies ?? []) {
-      if (normalKind(dep.kind) && !memberNames.has(dep.name)) runtime.add(dep.name);
+      if (normalKind(dep.kind) && !workspaceNames.has(dep.name)) runtime.add(dep.name);
     }
   }
 
@@ -227,7 +250,7 @@ export function checkCrates({ metadata = {} } = {}) {
   for (const pkg of packages) {
     if (!SHIPPED_CRATES.includes(pkg.name)) continue;
     for (const dep of pkg.dependencies ?? []) {
-      if (!normalKind(dep.kind) || memberNames.has(dep.name)) continue;
+      if (!normalKind(dep.kind) || workspaceNames.has(dep.name)) continue;
       const resolved = external.filter((c) => c.name === dep.name);
       if (resolved.some(isBuildScript) && !Object.hasOwn(BUILD_SCRIPT_ALLOWLIST, dep.name)) {
         errors.push(
@@ -278,6 +301,7 @@ export function checkCrates({ metadata = {} } = {}) {
     for (const dep of pkg.dependencies ?? []) {
       const kind = normalKind(dep.kind) ? "normal" : dep.kind;
       if (shipped && kind === "normal") continue;
+      if (workspaceNames.has(dep.name)) continue;
       tools.add(`${kind}:${dep.name}`);
     }
   }
@@ -309,7 +333,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     process.stderr.write(res.stderr ?? "");
     process.exit(1);
   }
-  const { ok, errors, counts } = checkCrates({ metadata: JSON.parse(res.stdout) });
+  const metadata = JSON.parse(res.stdout);
+  const ids = new Set(metadata.workspace_members);
+  const manifests = Object.fromEntries(
+    metadata.packages.filter((p) => ids.has(p.id)).map((p) => [p.name, readFileSync(p.manifest_path, "utf8")]),
+  );
+  const { ok, errors, counts } = checkCrates({ metadata, manifests });
   if (!ok) {
     for (const e of errors) console.error(`check:crates  ${e}`);
     process.exit(1);
