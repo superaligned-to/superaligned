@@ -1,10 +1,9 @@
 use std::path::Path;
 
+use bfm_core::compat::Env;
 use bfm_core::js_json::JsonValue;
 use bfm_service::config::{expand_tilde, home_config_path, load_config_file};
-use bfm_service::llm::cli::{ContainedRunner, contained_env, discover};
-use bfm_service::llm::codex::{LoginStatus, ProbeLoginOptions, ProcessSpawner, probe_login};
-use bfm_service::llm::{claude, opencode};
+use bfm_service::llm::codex::LoginStatus;
 use inquire::validator::Validation;
 use inquire::{Confirm, MultiSelect, Password, Select, Text};
 
@@ -13,6 +12,7 @@ use super::embedding_catalog::{
     CatalogEntry, EMBEDDING_CATALOG, ProvisionPlan, Provisioner, find_entry, plan_provision,
 };
 use super::init_agent::{harness_menu, harness_of, run_agent_init};
+use super::init_discover::{State, discover_net, harnesses as harnesses_found, render};
 use super::init_plan::{
     CliBackend, InitAnswers, LOCAL_RUNTIMES, QUICK_SETUP_EMBEDDING_ID, QUICK_SETUP_NAMESPACES,
     QuickSetupEnv, StorageChoice, build_config, collected_secrets, defaults, directories_to_create,
@@ -95,50 +95,32 @@ struct Detected {
     codex_login: Option<LoginStatus>,
 }
 
-async fn detect_backends() -> Detected {
+async fn detect_backends(env: &Env, harnesses: bool) -> Detected {
     println!("checking which agent CLIs are signed in on this machine");
-    let sd = schema_defaults();
-    let env = contained_env(std::env::vars());
-    let codex = async {
-        let exe = discover(&sd.codex_executable, "codex_executable")
-            .await
-            .ok()?;
-        Some(
-            probe_login(&ProbeLoginOptions {
-                executable: exe,
-                codex_home: sd.codex_home.clone(),
-                spawner: std::sync::Arc::new(ProcessSpawner),
-            })
-            .await,
-        )
-    };
-    let cl = claude::readiness(
-        &ContainedRunner,
-        &sd.claude_executable,
-        sd.claude_home.as_deref(),
-        &env,
+    let (hs, net) = tokio::join!(
+        async {
+            if harnesses {
+                harnesses_found().await
+            } else {
+                (Vec::new(), None)
+            }
+        },
+        discover_net(env)
     );
-    let oc = opencode::readiness(
-        &ContainedRunner,
-        &sd.opencode_executable,
-        &sd.opencode_home,
-        &env,
-    );
-    let (codex, cl, oc) = tokio::join!(codex, cl, oc);
-    let mut ready = Vec::new();
-    if codex.as_ref().is_some_and(|l| l.authenticated) {
-        ready.push(CliBackend::Codex);
+    let (mut found, codex_login) = hs;
+    let ready = CliBackend::ALL
+        .into_iter()
+        .filter(|b| {
+            found
+                .iter()
+                .any(|f| f.id == b.provider() && f.state == State::Authenticated)
+        })
+        .collect();
+    found.extend(net);
+    for l in render(&found) {
+        println!("{l}");
     }
-    if cl.is_ok_and(|r| r.ready()) {
-        ready.push(CliBackend::Claude);
-    }
-    if oc.is_ok_and(|r| r.ready()) {
-        ready.push(CliBackend::OpenCode);
-    }
-    Detected {
-        ready,
-        codex_login: codex,
-    }
+    Detected { ready, codex_login }
 }
 
 fn ask_provider(ready: &[CliBackend]) -> Ask<ProviderAnswers> {
@@ -355,14 +337,7 @@ struct Quick {
 async fn collect_quick(sys: &Sys) -> Ask<Quick> {
     let env: QuickSetupEnv = read_quick_setup_env(&sys.env);
     let sd = schema_defaults();
-    let det = if env.has_llm_key {
-        Detected {
-            ready: Vec::new(),
-            codex_login: None,
-        }
-    } else {
-        detect_backends().await
-    };
+    let det = detect_backends(&sys.env, !env.has_llm_key).await;
     let chosen = quick_setup_provider(env.has_llm_key, &det.ready);
     if let Some(p) = &env.llm_base_url_problem {
         println!("{p}");
@@ -700,7 +675,7 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
     let mut answers = match &quick {
         Some(q) => q.answers.clone(),
         None => {
-            let det = detect_backends().await;
+            let det = detect_backends(&sys.env, true).await;
             collect(&det.ready)?
         }
     };
