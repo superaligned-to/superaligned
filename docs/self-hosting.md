@@ -98,8 +98,8 @@ Add `sslmode` to the URL query.
 | `sslmode`                   | Behavior                                                                                        |
 | --------------------------- | ----------------------------------------------------------------------------------------------- |
 | `disable` (default, absent) | No TLS                                                                                          |
-| `allow`, `prefer`           | TLS, certificate not verified                                                                   |
-| `require`, `no-verify`      | TLS, certificate not verified                                                                   |
+| `allow`, `prefer`           | TLS only if the server offers it, otherwise plaintext; certificate not verified                 |
+| `require`, `no-verify`      | TLS always, connection fails without it; certificate not verified                               |
 | `verify-ca`, `verify-full`  | TLS, chain and host name verified against `sslrootcert`, or the platform trust store when unset |
 
 Any other value is refused at boot. For a provider with a private CA, mount the CA file into the container and give its path, URL-encoded, as `sslrootcert`:
