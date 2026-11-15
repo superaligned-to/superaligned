@@ -7,9 +7,9 @@
 //!
 //! - the built-in and operator word scans, level and matched words in order;
 //! - the pattern contract: accepted patterns answer the recorded samples
-//!   identically, refused patterns refuse with the reference message;
-//! - the documented subset boundary (`knownUnsupported`): constructs the
-//!   reference accepts that the Rust parser refuses, asserted as refusals rather than ignored;
+//!   identically, refused patterns refuse with the recorded message;
+//! - the refused constructs (`knownUnsupported`): look-around and
+//!   backreferences, asserted as refusals rather than ignored;
 //! - the keyed turn-buffer sequences with the recorded injected clock: the
 //!   below-floor hold, the high-signal trigger, the turn-count and elapsed
 //!   triggers, fingerprints and the dedupe suppression after a drain.
@@ -17,8 +17,8 @@
 use std::sync::{Arc, Mutex};
 
 use bfm_core::js_json::JsonValue;
-use bfm_core::pattern::{Flags, Pattern};
 use bfm_service::buffer::{AddReason, BufferPolicy, Role, TriggerDecision, Turn, TurnBuffer};
+use bfm_service::sanitize::operator_regex;
 use bfm_service::signal::{SignalLevel, SignalWords, scan_signals, signal_pattern_source};
 
 const FIXTURE: &str = include_str!("../../../../fixtures/ingest/signal-buffer.json");
@@ -96,22 +96,22 @@ fn the_recorded_patterns_answer_their_samples_identically() {
     for case in array(&fixture, "patterns") {
         let source = text(case, "pattern");
         let accepted = field(case, "accepted").as_bool().unwrap_or(false);
-        match Pattern::compile(&signal_pattern_source(source), Flags::iu()) {
-            Ok(pattern) => {
-                assert!(accepted, "{source}: Node refused this pattern");
+        match operator_regex(&signal_pattern_source(source)) {
+            Ok(re) => {
+                assert!(accepted, "{source}: this pattern must be refused");
                 for sample in array(case, "samples") {
                     let sample_text = text(sample, "text");
                     let expected = field(sample, "matches").as_bool().unwrap_or(false);
                     assert_eq!(
-                        pattern.test(sample_text),
+                        re.is_match(sample_text),
                         expected,
                         "{source} on {sample_text:?}"
                     );
                 }
             }
             Err(error) => {
-                assert!(!accepted, "{source}: the port must accept this pattern");
-                assert_eq!(error.message(), text(case, "message"), "{source}");
+                assert!(!accepted, "{source}: this pattern must be accepted");
+                assert!(error.ends_with(text(case, "message")), "{source}: {error}");
             }
         }
     }
@@ -124,16 +124,9 @@ fn the_recorded_unsupported_constructs_are_refused_not_ignored() {
     assert!(!cases.is_empty());
     for case in cases {
         let source = text(case, "pattern");
-        // The fixture records the difference: Node accepts these, the port's
-        // documented subset refuses them. A store carrying one is refused by
-        // the settings write rather than silently unmatched.
         assert!(
-            field(case, "nodeAccepts").as_bool().unwrap_or(false),
-            "{source}: Node accepts it, which is why it is listed"
-        );
-        assert!(
-            Pattern::compile(source, Flags::iu()).is_err(),
-            "{source}: the documented subset refuses it"
+            operator_regex(source).is_err(),
+            "{source}: look-around and backreferences are refused"
         );
     }
 }

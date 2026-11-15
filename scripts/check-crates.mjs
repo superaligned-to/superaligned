@@ -64,7 +64,12 @@ import { fileURLToPath } from "node:url";
 // Unchanged by `bfm-beam` (2026-11-15): a workspace member with no dependencies.
 // Unchanged by `bfm-scrub` (2026-11-15): a workspace member with no dependencies.
 // Unchanged by `bfm-ctxpack` (2026-11-15): a workspace member with no dependencies.
-export const MAX_RUNTIME_CRATES = 23;
+// Raised to 24 (2026-11-15): `regex` replaces the hand-written operator-pattern
+// matcher (`pattern.rs`, ~1000 lines of ECMAScript-flavoured parsing). It is
+// already in the lock via `jsonschema`, so the lock, build-script and
+// proc-macro ceilings do not move. Rejected: `regex-lite` (a second lock
+// package, ASCII-only `\w`/`\b`/case folding).
+export const MAX_RUNTIME_CRATES = 24;
 
 // First measurement: 262 external packages in the normal-edge closure of the
 // five shipped crates. A ceiling on direct deps alone would let the

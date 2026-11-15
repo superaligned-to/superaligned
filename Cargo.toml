@@ -121,6 +121,7 @@ uuid = { version = "1.28", features = ["v4", "serde"] }
 url = "2"
 form_urlencoded = "1"
 chrono = { version = "0.4", features = ["serde"] }
+regex = "1.13"
 # TTY prompts for `init`/`install` — the `@clack/prompts` replacement; prompt
 # and no-TTY behavior is a tested contract.
 inquire = "0.9"

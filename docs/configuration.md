@@ -203,6 +203,12 @@ Turns from harness hooks and the ACLP endpoint are queued in the store before ex
 
 `bfm ingest-queue stats` shows the depth, `bfm ingest-queue --status failed` lists parked items, and `bfm ingest-queue retry` puts them back.
 
+## Operator patterns
+
+`never_store_patterns` and the `signal_words` lists hold patterns you write. They use [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax) and always match case-insensitively. `\w`, `\d`, `\s` and `\b` follow Unicode, and `\uXXXX`, `\u{...}`, `\p{...}` and named groups `(?<name>x)` work. Look-around and backreferences are not supported.
+
+A pattern that does not compile is refused. A settings write names the field and index, for example `never_store_patterns[0] is not a valid regex`, and leaves the store unchanged. The same pattern in a stored file stops startup with the same message.
+
 ## Metrics
 
 Set the environment variable `BFM_METRICS_LISTEN` to an address such as `127.0.0.1:9464` to serve Prometheus metrics on a separate listener. `GET /metrics` there returns text format 0.0.4; any other path returns 404. With the variable unset, no metrics listener starts. The public listener never serves `/metrics`. Metrics are kept in memory and reset when the server restarts.

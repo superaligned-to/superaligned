@@ -1,10 +1,7 @@
 //! The signal scanner: the built-in lists, their bounds, the levels, and the
-//! `iu`-flag compilation the settings write validates against.
+//! case-insensitive compilation the settings write validates against.
 //!
-//! The scanner and the compilation
-//! live here because both share the workspace's operator-pattern matcher —
-//! `crate::pattern`. Node's memo is reproduced
-//! keyed by the JSON of the word lists: the store re-reads its file per
+//! The memo is keyed by the JSON of the word lists: the store re-reads its file per
 //! request, so the lists arrive as fresh values each time and only content
 //! says whether anything changed.
 //!
@@ -16,7 +13,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use bfm_core::js_json::JsonValue;
 
-use bfm_core::pattern::{Flags, Pattern};
+use regex::Regex;
+
+use crate::sanitize::operator_regex;
 
 /// The closed set of signal levels, strongest first.
 pub const LEVELS: [&str; 3] = ["high", "medium", "low"];
@@ -184,9 +183,9 @@ pub struct SignalScan {
 /// lives in the memo cell, not here.
 #[derive(Debug)]
 pub struct CompiledSignals {
-    high: Vec<(String, Pattern)>,
-    medium: Vec<(String, Pattern)>,
-    low: Vec<(String, Pattern)>,
+    high: Vec<(String, Regex)>,
+    medium: Vec<(String, Regex)>,
+    low: Vec<(String, Regex)>,
 }
 
 /// The word's compiled source: `\b(?:{word})\b`, exactly as Node's
@@ -223,16 +222,15 @@ impl CompiledSignals {
     /// `signal_words.high[0] is not a valid pattern: {engine message}`.
     pub fn compile(words: &SignalWords) -> Result<Self, SignalWordsError> {
         let compile_level =
-            |level: &str, list: &[String]| -> Result<Vec<(String, Pattern)>, SignalWordsError> {
+            |level: &str, list: &[String]| -> Result<Vec<(String, Regex)>, SignalWordsError> {
                 list.iter()
                     .enumerate()
                     .map(|(index, word)| {
-                        Pattern::compile(&signal_pattern_source(word), Flags::iu())
-                            .map(|pattern| (word.clone(), pattern))
-                            .map_err(|error| SignalWordsError {
+                        operator_regex(&signal_pattern_source(word))
+                            .map(|re| (word.clone(), re))
+                            .map_err(|err| SignalWordsError {
                                 message: format!(
-                                    "signal_words.{level}[{index}] is not a valid pattern: {}",
-                                    error.message()
+                                    "signal_words.{level}[{index}] is not a valid pattern: {err}"
                                 ),
                             })
                     })
@@ -276,10 +274,10 @@ impl CompiledSignals {
     }
 }
 
-fn first_matches(text: &str, table: &[(String, Pattern)]) -> Vec<String> {
+fn first_matches(text: &str, table: &[(String, Regex)]) -> Vec<String> {
     table
         .iter()
-        .filter(|(_, pattern)| pattern.test(text))
+        .filter(|(_, re)| re.is_match(text))
         .map(|(word, _)| word.clone())
         .collect()
 }
@@ -379,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn the_recorded_refusal_keeps_nodes_message() {
+    fn a_bad_pattern_names_its_level_and_index() {
         let words = SignalWords {
             high: vec!["(".to_owned()],
             medium: Vec::new(),
@@ -389,9 +387,12 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("refused"),
         };
-        assert_eq!(
-            error.message(),
-            "signal_words.high[0] is not a valid pattern: Invalid regular expression: /\\b(?:()\\b/iu: Unterminated group"
+        assert!(
+            error
+                .message()
+                .starts_with("signal_words.high[0] is not a valid pattern: "),
+            "{}",
+            error.message()
         );
     }
 

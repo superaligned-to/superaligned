@@ -32,8 +32,6 @@
       "storeUntouched": true,
       "audited": false
     },
-
-
     {
       "name": "the-claude-executable-is-read-only",
       "patch": {
@@ -224,7 +222,18 @@
           "("
         ]
       },
-      "message": "never_store_patterns[0] is not a valid regex: Invalid regular expression: /(/iu: Unterminated group"
+      "message": "never_store_patterns[0] is not a valid regex: ",
+      "detail": "unclosed group"
+    },
+    {
+      "name": "never-store-lookaround",
+      "patch": {
+        "never_store_patterns": [
+          "(?=x)"
+        ]
+      },
+      "message": "never_store_patterns[0] is not a valid regex: ",
+      "detail": "look-around, including look-ahead and look-behind, is not supported"
     },
     {
       "name": "signal-word",
@@ -237,7 +246,8 @@
           "low": []
         }
       },
-      "message": "signal_words.high[0] is not a valid pattern: Invalid regular expression: /\\b(?:()\\b/iu: Unterminated group"
+      "message": "signal_words.high[0] is not a valid pattern: ",
+      "detail": "unclosed group"
     }
   ]
 }

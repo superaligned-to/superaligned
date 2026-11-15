@@ -3,13 +3,12 @@
 //! Importance is consulted on every candidate and again on every retention
 //! pass, so paying for inference here would put a model call on the hot path
 //! twice over.
-//!
-//! The patterns run on the workspace's own matcher (`crate::pattern`), which
-//! is the same engine the never-store rules use; the boost/damp tables are the
-//! Node regexes, and every one of them is asserted in the tests below.
+
+use std::sync::LazyLock;
+
+use regex::{Regex, RegexBuilder};
 
 use crate::category_vocab::CategoryVocab;
-use crate::pattern::{Flags, Pattern};
 use crate::types::{ImportanceLevel, ImportanceScore, MemoryCategory};
 
 /// The category weights.
@@ -69,10 +68,24 @@ pub const DAMPS: [(&str, f64, &str); 2] = [
     ),
 ];
 
-fn compiled(source: &str) -> Pattern {
-    Pattern::compile(source, Flags::iu())
-        .unwrap_or_else(|error| panic!("an importance pattern must compile: {error}"))
+fn compile_table<const N: usize>(
+    table: [(&str, f64, &'static str); N],
+) -> Vec<(Regex, f64, &'static str)> {
+    table
+        .into_iter()
+        .map(|(src, delta, why)| {
+            let re = RegexBuilder::new(src)
+                .case_insensitive(true)
+                .build()
+                .unwrap_or_else(|err| panic!("an importance pattern must compile: {err}"));
+            (re, delta, why)
+        })
+        .collect()
 }
+
+static BOOST_RES: LazyLock<Vec<(Regex, f64, &'static str)>> =
+    LazyLock::new(|| compile_table(BOOSTS));
+static DAMP_RES: LazyLock<Vec<(Regex, f64, &'static str)>> = LazyLock::new(|| compile_table(DAMPS));
 
 fn level_for(score: f64) -> ImportanceLevel {
     if score >= 0.8 {
@@ -112,16 +125,16 @@ pub fn score_importance_in(
     let mut reasons = vec![format!("category {name}")];
     let mut score = vocab.base_importance(name);
 
-    for (source, delta, why) in BOOSTS {
-        if compiled(source).test(content) {
-            score += delta;
-            reasons.push(why.to_owned());
+    for (re, delta, why) in BOOST_RES.iter() {
+        if re.is_match(content) {
+            score += *delta;
+            reasons.push((*why).to_owned());
         }
     }
-    for (source, delta, why) in DAMPS {
-        if compiled(source).test(content) {
-            score += delta;
-            reasons.push(why.to_owned());
+    for (re, delta, why) in DAMP_RES.iter() {
+        if re.is_match(content) {
+            score += *delta;
+            reasons.push((*why).to_owned());
         }
     }
     if tags.len() >= 3 {

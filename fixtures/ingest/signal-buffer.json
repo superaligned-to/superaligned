@@ -345,47 +345,63 @@
     {
       "pattern": "(",
       "accepted": false,
-      "message": "Invalid regular expression: /\\b(?:()\\b/iu: Unterminated group",
+      "message": "unclosed group",
       "samples": []
     },
     {
       "pattern": "[",
       "accepted": false,
-      "message": "Invalid regular expression: /\\b(?:[)\\b/iu: Unterminated character class",
+      "message": "unclosed character class",
       "samples": []
     },
     {
       "pattern": "a{2,1}",
       "accepted": false,
-      "message": "Invalid regular expression: /\\b(?:a{2,1})\\b/iu: numbers out of order in {} quantifier",
+      "message": "invalid repetition count range, the start must be <= the end",
       "samples": []
+    },
+    {
+      "pattern": "(?<name>x)",
+      "accepted": true,
+      "samples": [
+        {
+          "text": "an x here",
+          "matches": true
+        },
+        {
+          "text": "xyz",
+          "matches": false
+        }
+      ]
+    },
+    {
+      "pattern": "\\p{L}",
+      "accepted": true,
+      "samples": [
+        {
+          "text": "a b",
+          "matches": true
+        },
+        {
+          "text": "é",
+          "matches": true
+        },
+        {
+          "text": "ab",
+          "matches": false
+        }
+      ]
     }
   ],
   "knownUnsupported": [
     {
-      "pattern": "(?=x)",
-      "nodeAccepts": true,
-      "nodeMessage": null
+      "pattern": "(?=x)"
     },
     {
-      "pattern": "(?<=x)",
-      "nodeAccepts": true,
-      "nodeMessage": null
+      "pattern": "(?<=x)"
     },
     {
-      "pattern": "(?<name>x)",
-      "nodeAccepts": true,
-      "nodeMessage": null
-    },
-    {
-      "pattern": "(a)\\1",
-      "nodeAccepts": true,
-      "nodeMessage": null
-    },
-    {
-      "pattern": "\\p{L}",
-      "nodeAccepts": true,
-      "nodeMessage": null
+      "pattern": "(a)\\1"
     }
   ],
   "buffers": [
