@@ -16,4 +16,16 @@ bfm serve
 
 The service answers at <http://127.0.0.1:8787> with no login, so keep it on loopback. To run BFM as a Docker image instead, see [self-hosting](self-hosting.md).
 
+## Dashboard
+
+A read-only dashboard over the HTTP API:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter bfm-ui build
+pnpm --filter bfm-ui start
+```
+
+Open <http://127.0.0.1:8790>. The desktop app in `apps/desktop` bundles the same UI.
+
 > **Are you an AI agent?** Run `bfm install <your host>`, then `bfm doctor`. The MCP tool schemas are in `crates/bfm-server/src/mcp/tools.json`.

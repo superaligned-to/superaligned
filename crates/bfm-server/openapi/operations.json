@@ -357,7 +357,7 @@
     "tag": "ingest",
     "coverage": "full",
     "summary": "The ingest funnel over a window",
-    "query": [{ "name": "windowHours", "type": "integer", "description": "Defaults to the configured alarm window." }],
+    "query": [{ "name": "windowHours", "type": "integer", "description": "Defaults to 24 hours." }],
     "responses": { "200": { "ref": "IngestLogHealth" } },
     "errors": [400, 403]
   },

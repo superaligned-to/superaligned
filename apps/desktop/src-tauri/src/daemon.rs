@@ -59,7 +59,7 @@ fn run(bin: &Path, args: &[&str]) -> Result<(bool, String), String> {
 
 pub fn start(configured: &str) -> Result<String, String> {
     let bin = find(configured).ok_or_else(|| {
-        "the bfm binary was not found; install it or set memory_bin in desktop.toml".to_owned()
+        "the bfm binary was not found; install it or set bfm_bin in desktop.toml".to_owned()
     })?;
 
     let (ok, text) = run(&bin, &["service", "restart"])?;
