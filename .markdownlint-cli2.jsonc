@@ -8,6 +8,7 @@
   },
   "globs": [
     "README.md",
+    "CHANGELOG.md",
     "CONTRIBUTING.md",
     "RELEASING.md",
     "libs/README.md",

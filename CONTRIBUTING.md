@@ -64,6 +64,14 @@ version runs `release.yml` and `image.yml`; both fail on a mismatch. The
 publishable packages in `libs/` and the SDKs version on their own with
 `<name>-v` tags, such as `sdk-ts-v`. See [RELEASING.md](RELEASING.md).
 
+## Changelog
+
+`git cliff -o CHANGELOG.md` regenerates `CHANGELOG.md` from the commit history
+and reads `cliff.toml`. The `type(scope): summary` commit title becomes the
+changelog line. git-cliff is a developer tool (`brew install git-cliff` or
+`cargo install git-cliff --locked`, tested with 2.14.2). It is not part of the
+Cargo workspace or `package.json`.
+
 ## Adding a setting
 
 `crates/bfm-service/src/config/schema.rs` owns every key. Add one `Field`

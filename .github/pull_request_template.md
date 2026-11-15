@@ -32,7 +32,7 @@ Skipped lanes and why:
 - [ ] No new config key, or one removed
 - [ ] No new MCP tool, or one removed
 - [ ] No new GitHub workflow, or one folded
-- [ ] If a count moved: the rule, the guard and a `CHANGELOG.md` line are in this
+- [ ] If a count moved: the rule, the guard and the commit title are in this
   PR
 
 ## Screenshots
