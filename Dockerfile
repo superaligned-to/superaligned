@@ -24,6 +24,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && install -D target/release/bfm-server /out/bfm-server
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+ARG BFM_VERSION=local
+LABEL org.opencontainers.image.version=$BFM_VERSION \
+      org.opencontainers.image.source=https://github.com/superaligned-to/bfm
 COPY --from=server /out/bfm-server /usr/local/bin/bfm-server
 COPY --from=ui /src/apps/ui/dist /usr/share/bfm/ui
 COPY --from=ui --chown=65532:65532 /empty /data

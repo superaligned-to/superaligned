@@ -7,6 +7,7 @@ on:
       - .dockerignore
       - compose.yml
       - scripts/image-smoke.sh
+      - scripts/release-prepare.mjs
       - crates/**
       - apps/ui/**
       - Cargo.toml
@@ -54,6 +55,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Check the tag matches the workspace version
+        run: node scripts/release-prepare.mjs --check-tag "$GITHUB_REF_NAME"
+
       - name: Log in to GHCR
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -63,9 +67,11 @@ jobs:
       - name: Build and push by digest
         env:
           PLATFORM: ${{ matrix.platform }}
+          TAG: ${{ github.ref_name }}
         run: |
           docker buildx build \
             --platform "$PLATFORM" \
+            --build-arg BFM_VERSION="${TAG#v}" \
             --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
             --metadata-file meta.json .
           mkdir -p digests

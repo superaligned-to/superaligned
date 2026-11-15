@@ -1,8 +1,8 @@
 name: Release artifacts
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Check the tag matches the workspace version
+        if: github.ref_type == 'tag'
+        run: node scripts/release-prepare.mjs --check-tag "$GITHUB_REF_NAME"
+
       - name: Install musl tools
         if: contains(matrix.triple, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
@@ -47,7 +51,7 @@ jobs:
         run: cargo build --release --locked -p bfm-cli --target "${{ matrix.triple }}"
 
       - name: Smoke the built binary
-        run: target/${{ matrix.triple }}/release/bfm --help
+        run: target/${{ matrix.triple }}/release/bfm --help && target/${{ matrix.triple }}/release/bfm --version
 
       - name: Archive
         run: |
@@ -62,7 +66,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name == 'release'
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -77,4 +81,4 @@ jobs:
         run: |
           cd out
           cat darwin-arm64.sha256 linux-x86_64.sha256 linux-aarch64.sha256 > checksums.txt
-          gh release upload "${{ github.event.release.tag_name }}" *.tar.gz checksums.txt --repo "${{ github.repository }}" --clobber
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes *.tar.gz checksums.txt --repo "${{ github.repository }}"

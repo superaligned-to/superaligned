@@ -87,6 +87,10 @@ fn run() -> Result<(), String> {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("bfm-server {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("probe") {
         std::process::exit(i32::from(!probe::ready(probe::port_of(&process_env()))));
     }

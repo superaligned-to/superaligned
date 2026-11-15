@@ -21,6 +21,7 @@ pub fn usage() -> Vec<String> {
     let mut v: Vec<String> = [
         "usage: bfm <command> [options]",
         "",
+        "  --version                 print the bfm version",
         "  init                      interactive setup, writes bfm.toml",
         "  serve                     start the local HTTP and MCP server in the foreground",
         "  start|stop|restart        run that server as a background daemon",
@@ -162,6 +163,9 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     };
     if command == "--help" || command == "-h" {
         return CommandResult::ok(usage());
+    }
+    if command == "--version" {
+        return CommandResult::ok(vec![format!("bfm {}", env!("CARGO_PKG_VERSION"))]);
     }
     let usage = usage_only(command, &argv[1..]);
     if command == "init" {
@@ -326,6 +330,13 @@ async fn run_bound(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn version_flag_prints_the_crate_version() {
+        let res = main_fn(&["--version".to_owned()], &Sys::process()).await;
+        assert_eq!(res.exit_code, 0);
+        assert_eq!(res.out, vec![format!("bfm {}", env!("CARGO_PKG_VERSION"))]);
+    }
+
     #[test]
     fn container_is_not_a_command() {
         assert!(usage_only("container", &[]));

@@ -55,6 +55,15 @@ contract: after a route change run `bfm openapi --write docs/openapi.json`,
 then `node scripts/sync-sdk-contracts.mjs`. `pnpm check:guards` fails when the
 SDK copies differ. See `sdks/README.md`.
 
+## Releases
+
+`node scripts/release-prepare.mjs X.Y.Z` bumps the one workspace version in
+`Cargo.toml`, refreshes `Cargo.lock` and commits `chore(release): prepare
+X.Y.Z`. It does not tag or push. A `vX.Y.Z` tag that equals the workspace
+version runs `release.yml` and `image.yml`; both fail on a mismatch. The
+publishable packages in `libs/` and the SDKs version on their own with
+`<name>-v` tags, such as `sdk-ts-v`.
+
 ## Adding a setting
 
 `crates/bfm-service/src/config/schema.rs` owns every key. Add one `Field`

@@ -3,6 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+export BFM_VERSION="${BFM_VERSION:-$(node scripts/release-prepare.mjs --current)}"
 export BFM_PORT="${BFM_PORT:-18787}"
 POSTGRES_PASSWORD="$(openssl rand -hex 16)"
 export POSTGRES_PASSWORD
@@ -12,6 +13,12 @@ marker="smoke-$(openssl rand -hex 8)"
 trap 'docker compose down -v' EXIT
 
 docker compose up -d --build --wait
+
+image="ghcr.io/superaligned-to/bfm:${BFM_VERSION}"
+label="$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')"
+[ "$label" = "$BFM_VERSION" ] || { echo "image label is $label, want $BFM_VERSION" >&2; exit 1; }
+ver="$(docker run --rm --entrypoint /usr/local/bin/bfm-server "$image" --version)"
+[ "$ver" = "bfm-server $BFM_VERSION" ] || { echo "bfm-server --version printed $ver" >&2; exit 1; }
 
 ready=0
 for _ in $(seq 1 60); do
