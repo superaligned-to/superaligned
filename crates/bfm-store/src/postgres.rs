@@ -320,6 +320,7 @@ impl Drop for PooledConn {
         // A connection that was not kept is dropped: it is the only handle, so
         // the socket closes and the server rolls any open transaction back.
         drop(self.permit.take());
+        bfm_core::metrics::add("bfm_pg_pool_connections_in_use", &[], -1.0);
     }
 }
 
@@ -398,6 +399,7 @@ impl Pool {
         if self.is_closed() {
             return Err(closed_error());
         }
+        let waited = std::time::Instant::now();
         let permit =
             tokio::time::timeout(POOL_ACQUIRE_TIMEOUT, self.permits.clone().acquire_owned())
                 .await
@@ -408,12 +410,18 @@ impl Pool {
                     ))
                 })?
                 .map_err(|_| closed_error())?;
+        bfm_core::metrics::observe(
+            "bfm_pg_pool_wait_seconds",
+            &[],
+            waited.elapsed().as_secs_f64(),
+        );
         if self.is_closed() {
             return Err(closed_error());
         }
         if let Some(client) = self.idle().pop()
             && !client.is_closed()
         {
+            bfm_core::metrics::add("bfm_pg_pool_connections_in_use", &[], 1.0);
             return Ok(PooledConn {
                 pool: Arc::clone(self),
                 client: Some(client),
@@ -422,6 +430,7 @@ impl Pool {
             });
         }
         let client = self.connect().await?;
+        bfm_core::metrics::add("bfm_pg_pool_connections_in_use", &[], 1.0);
         Ok(PooledConn {
             pool: Arc::clone(self),
             client: Some(Arc::new(client)),

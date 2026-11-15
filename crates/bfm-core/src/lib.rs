@@ -23,6 +23,7 @@ pub mod graph;
 pub mod importance;
 pub mod js_json;
 pub mod js_text;
+pub mod metrics;
 pub mod namespaces;
 pub mod pagination;
 pub mod pattern;

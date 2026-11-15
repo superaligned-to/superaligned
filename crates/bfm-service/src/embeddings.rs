@@ -748,6 +748,24 @@ impl CachedEmbeddings {
     }
 }
 
+async fn timed_embed(
+    inner: &dyn Embeddings,
+    texts: &[String],
+    opts: EmbedOpts,
+) -> Result<Vec<Vec<f64>>, EmbeddingError> {
+    let started = std::time::Instant::now();
+    let out = inner.embed(texts, opts).await;
+    bfm_core::metrics::observe(
+        "bfm_embedding_duration_seconds",
+        &[],
+        started.elapsed().as_secs_f64(),
+    );
+    if out.is_err() {
+        bfm_core::metrics::add("bfm_embedding_errors_total", &[], 1.0);
+    }
+    out
+}
+
 impl Embeddings for CachedEmbeddings {
     fn space(&self) -> Result<EmbeddingSpace, EmbeddingError> {
         self.inner.space()
@@ -760,7 +778,7 @@ impl Embeddings for CachedEmbeddings {
     ) -> TransportFuture<'a, Result<Vec<Vec<f64>>, EmbeddingError>> {
         Box::pin(async move {
             let [text] = texts else {
-                return self.inner.embed(texts, opts).await;
+                return timed_embed(self.inner.as_ref(), texts, opts).await;
             };
             let key = (opts.model.clone(), opts.dimensions, text.clone());
             if let Some(hit) = self
@@ -769,9 +787,11 @@ impl Embeddings for CachedEmbeddings {
                 .unwrap_or_else(|p| p.into_inner())
                 .get(&key)
             {
+                bfm_core::metrics::add("bfm_embedding_cache_hits_total", &[], 1.0);
                 return Ok(vec![hit]);
             }
-            let out = self.inner.embed(texts, opts).await?;
+            bfm_core::metrics::add("bfm_embedding_cache_misses_total", &[], 1.0);
+            let out = timed_embed(self.inner.as_ref(), texts, opts).await?;
             if let [vector] = out.as_slice() {
                 self.cache
                     .lock()

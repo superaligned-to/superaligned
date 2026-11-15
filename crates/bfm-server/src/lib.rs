@@ -4,6 +4,7 @@
 pub mod aclp;
 pub mod local;
 pub mod log;
+pub mod metrics;
 pub mod openapi;
 pub mod pipeline;
 pub mod reply;

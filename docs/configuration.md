@@ -113,6 +113,30 @@ Turns from harness hooks and the ACLP endpoint are queued in the store before ex
 
 `bfm ingest-queue stats` shows the depth, `bfm ingest-queue --status failed` lists parked items, and `bfm ingest-queue retry` puts them back.
 
+## Metrics
+
+Set the environment variable `BFM_METRICS_LISTEN` to an address such as `127.0.0.1:9464` to serve Prometheus metrics on a separate listener. `GET /metrics` there returns text format 0.0.4; any other path returns 404. With the variable unset, no metrics listener starts. The public listener never serves `/metrics`. Metrics are kept in memory and reset when the server restarts.
+
+| Family                                                                 | Type               | Labels                                         |
+| ---------------------------------------------------------------------- | ------------------ | ---------------------------------------------- |
+| `bfm_build_info`                                                       | gauge              | `version`                                      |
+| `bfm_http_requests_total`                                              | counter            | `route` (route template, or `other`), `status` |
+| `bfm_http_request_duration_seconds`                                    | histogram          | `route`                                        |
+| `bfm_pg_pool_wait_seconds`                                             | histogram          |                                                |
+| `bfm_pg_pool_connections_in_use`                                       | gauge              |                                                |
+| `bfm_llm_request_duration_seconds`, `bfm_llm_errors_total`             | histogram, counter | `tier`                                         |
+| `bfm_llm_tokens_total`                                                 | counter            | `tier`, `direction` (`input` or `output`)      |
+| `bfm_embedding_cache_hits_total`, `bfm_embedding_cache_misses_total`   | counter            |                                                |
+| `bfm_embedding_duration_seconds`, `bfm_embedding_errors_total`         | histogram, counter |                                                |
+| `bfm_recall_duration_seconds`                                          | histogram          |                                                |
+| `bfm_recall_abstained_total`, `bfm_recall_packed_tokens_total`         | counter            |                                                |
+| `bfm_projection_builds_total`, `bfm_projection_build_duration_seconds` | counter, histogram | `kind` (`delta` or `full`)                     |
+| `bfm_memories`                                                         | gauge              | `namespace`                                    |
+| `bfm_ingest_retries_total`, `bfm_ingest_failures_total`                | counter            |                                                |
+| `bfm_ingest_queue_depth`, `bfm_ingest_queue_oldest_queued_age_seconds` | gauge              |                                                |
+
+Only `bfm_memories` carries a namespace label. Duration histograms share one set of buckets, from 5 ms to 30 s.
+
 ## Backups
 
 Backups are off until `backup_driver` is set.

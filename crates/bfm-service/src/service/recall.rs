@@ -365,6 +365,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             latency_ms: latency,
             never_store: policy.never_store,
         };
+        bfm_core::metrics::observe(
+            "bfm_recall_duration_seconds",
+            &[],
+            entered.elapsed().as_secs_f64(),
+        );
+        if abstained.is_some() {
+            bfm_core::metrics::add("bfm_recall_abstained_total", &[], 1.0);
+        }
+        bfm_core::metrics::add("bfm_recall_packed_tokens_total", &[], input.packed_tokens);
         self.recorder.record(Served {
             ids: accessed_ids,
             at: accessed,

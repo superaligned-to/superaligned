@@ -4,9 +4,10 @@ use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::task::Poll;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bfm_core::js_json::JsonValue;
+use bfm_core::metrics;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::{Bytes, Incoming};
@@ -20,6 +21,7 @@ use tokio::task::JoinSet;
 use crate::log;
 use crate::pipeline::{Head, Server, panic_reply};
 use crate::reply::Reply;
+use crate::routes::{EE_ROUTES, match_route};
 use crate::seam::Gate;
 use crate::stream::{STREAM_PATH, StreamOpen};
 
@@ -123,6 +125,42 @@ async fn respond<G: Gate>(
     }
 }
 
+fn route_label<G: Gate>(server: &Server<G>, method: &str, path: &str) -> String {
+    let method = if method == "HEAD" { "GET" } else { method };
+    let key = format!("{method} {path}");
+    if let Some((tpl, _)) =
+        match_route(server.backend.routes(), &key).or_else(|| match_route(&EE_ROUTES, &key))
+    {
+        return tpl.to_owned();
+    }
+    match key.as_str() {
+        "POST /mcp" | "POST /v1/ingest/stream" | "GET /healthz" => key,
+        _ => "other".to_owned(),
+    }
+}
+
+async fn observed<G: Gate>(
+    server: Arc<Server<G>>,
+    req: Request<Incoming>,
+    peer: SocketAddr,
+) -> Result<Response<Body>, BoxErr> {
+    let route = route_label(&server, req.method().as_str(), req.uri().path());
+    let started = Instant::now();
+    let res = respond(server, req, peer).await;
+    let status = res.as_ref().map_or(500, |r| r.status().as_u16());
+    metrics::add(
+        "bfm_http_requests_total",
+        &[("route", &route), ("status", &status.to_string())],
+        1.0,
+    );
+    metrics::observe(
+        "bfm_http_request_duration_seconds",
+        &[("route", &route)],
+        started.elapsed().as_secs_f64(),
+    );
+    res
+}
+
 pub async fn listen(addr: &str, port: u16) -> std::io::Result<TcpListener> {
     let listener = TcpListener::bind((addr, port)).await?;
     log::info(
@@ -141,7 +179,7 @@ async fn conn<G: Gate>(
     peer: SocketAddr,
     mut shutdown: watch::Receiver<bool>,
 ) {
-    let svc = service_fn(move |req| respond(Arc::clone(&server), req, peer));
+    let svc = service_fn(move |req| observed(Arc::clone(&server), req, peer));
     let connection =
         hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(stream), svc);
     tokio::pin!(connection);
@@ -290,6 +328,36 @@ mod tests {
             .write_all(format!("GET /v1/health HTTP/1.1\r\nHost: {address}\r\n\r\n").as_bytes())
             .await?;
         Ok(stream)
+    }
+
+    #[tokio::test]
+    async fn health_is_counted_by_template_and_metrics_is_not_public() -> Result<(), BoxErr> {
+        let (address, backend, stop, task) = start(2, Duration::from_secs(1)).await?;
+        let mut stream = request(address).await?;
+        backend.entered.acquire().await?.forget();
+        backend.release.notify_one();
+        let mut buf = [0; 1024];
+        let n = stream.read(&mut buf).await?;
+        assert!(buf[..n].starts_with(b"HTTP/1.1 200"));
+        let mut other = TcpStream::connect(address).await?;
+        other
+            .write_all(
+                format!("GET /metrics HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await?;
+        let mut res = String::new();
+        other.read_to_string(&mut res).await?;
+        assert!(res.starts_with("HTTP/1.1 404"), "{res}");
+        let text = metrics::render();
+        assert!(
+            text.contains("bfm_http_requests_total{route=\"GET /v1/health\",status=\"200\"}"),
+            "{text}"
+        );
+        assert!(!text.contains("route=\"GET /metrics\""));
+        assert!(stop.send(()).is_ok());
+        tokio::time::timeout(Duration::from_secs(1), task).await??;
+        Ok(())
     }
 
     #[tokio::test]
