@@ -1,7 +1,7 @@
 [package]
 name = "bfm-beam"
 description = "Deterministic best-first graph traversal with a bounded beam, a score floor and a node budget."
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
