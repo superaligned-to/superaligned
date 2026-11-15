@@ -9,6 +9,8 @@
   "globs": [
     "README.md",
     "CONTRIBUTING.md",
+    "RELEASING.md",
+    "libs/README.md",
     "docs/self-hosting.md",
     "sdks/README.md",
     "sdks/*/README.md",

@@ -2,6 +2,7 @@
 name = "bfm-server"
 description = "The HTTP and MCP surfaces for Memory: route table, guards, boot and exposure gates."
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -3,7 +3,8 @@
 # One workspace at the repository root, beside `apps/` (pnpm's workspace glob
 # `apps/*` never sees `crates/`). Five shipped crates in dependency order —
 # `core` <- `store` <- `service` <- `server` <- `cli` — plus two unpublished
-# tool crates. One lockfile, one `target/`, one toolchain pin.
+# tool crates, and the independently versioned publishable crates in `libs/`.
+# One lockfile, one `target/`, one toolchain pin.
 #
 # The dependency table below is the single place versions live. Each entry
 # names the crate that consumes it, with its reason and rejected alternative
@@ -19,6 +20,7 @@ members = [
   "crates/bfm-server",
   "crates/bfm-cli",
   "crates/bfm-tests",
+  "libs/*",
 ]
 
 [workspace.package]

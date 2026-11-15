@@ -62,7 +62,7 @@ SDK copies differ. See `sdks/README.md`.
 X.Y.Z`. It does not tag or push. A `vX.Y.Z` tag that equals the workspace
 version runs `release.yml` and `image.yml`; both fail on a mismatch. The
 publishable packages in `libs/` and the SDKs version on their own with
-`<name>-v` tags, such as `sdk-ts-v`.
+`<name>-v` tags, such as `sdk-ts-v`. See [RELEASING.md](RELEASING.md).
 
 ## Adding a setting
 
