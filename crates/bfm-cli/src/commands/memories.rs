@@ -157,10 +157,10 @@ mod tests {
 
     fn home_with(url: Option<&str>) -> std::path::PathBuf {
         let h = std::env::temp_dir().join(format!("nm-mem-{}", uuid::Uuid::new_v4()));
-        let _ = std::fs::create_dir_all(h.join(".memory"));
+        let _ = std::fs::create_dir_all(h.join(".bfm"));
         if let Some(u) = url {
             let _ = std::fs::write(
-                h.join(".memory/harness.json"),
+                h.join(".bfm/harness.json"),
                 format!(r#"{{"url":"{u}","namespace":"team"}}"#),
             );
         }

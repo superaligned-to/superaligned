@@ -190,7 +190,6 @@ mod tests {
             assert!(allowed(k, &ns), "{k}");
         }
         for k in [
-            "memory.toml",
             "bfm.toml",
             "codex/auth.json",
             "claude/.credentials.json",

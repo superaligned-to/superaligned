@@ -5,9 +5,9 @@ use bfm_core::compat::env_of;
 
 fn fixture(url: &str, prompts: &[&str]) -> (String, String) {
     let h = std::env::temp_dir().join(format!("nm-replay-{}", uuid::Uuid::new_v4()));
-    let _ = std::fs::create_dir_all(h.join(".memory"));
+    let _ = std::fs::create_dir_all(h.join(".bfm"));
     let _ = std::fs::write(
-        h.join(".memory/harness.json"),
+        h.join(".bfm/harness.json"),
         format!(r#"{{"url":"{url}","namespace":"team"}}"#),
     );
     let proj = h.join("claude/p");

@@ -97,7 +97,7 @@ fn a_rust_written_config_reads_back_identically() {
     .unwrap_or_else(|error| panic!("{error}"));
     let config = parse_config(&raw, &empty, FIXTURE_HOME).unwrap_or_else(|error| panic!("{error}"));
     let dir = temp_dir("bfm-config-rust-");
-    let file = dir.path().join("memory.toml");
+    let file = dir.path().join("bfm.toml");
     std::fs::write(
         &file,
         bfm_core::toml_json::to_string(&config.to_json_value()),

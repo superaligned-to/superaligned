@@ -1,6 +1,6 @@
 //! The configuration surface: schema, env chains, discovery and the loader.
 //!
-//! The config file is TOML (`bfm.toml` (or the earlier `memory.toml`)). `schema` is the one field table,
+//! The config file is TOML (`bfm.toml`). `schema` is the one field table,
 //! `validate` is the validator the file and the settings patch path share, and
 //! `parse` is the reader, the loader and the discovery chains.
 
@@ -105,9 +105,8 @@ pub(crate) mod validate;
 
 pub use env::env_config;
 pub use parse::{
-    BackupDriver, CacheDriver, Config, EmbeddingDriver, LEGACY_KEYS, LlmProvider, LogLevel,
-    NamespacePolicy, RENAMED_KEYS, StorageDriver, config_invariant, home_config_path,
-    is_loopback_host, is_private_host, load_config_file, parse_config, read_config_path,
-    rename_legacy_keys,
+    BackupDriver, CacheDriver, Config, EmbeddingDriver, LlmProvider, LogLevel, NamespacePolicy,
+    StorageDriver, config_invariant, home_config_path, is_loopback_host, is_private_host,
+    load_config_file, parse_config, read_config_path,
 };
 pub use schema::{SchemaField, config_key_count, config_keys, schema_shape};

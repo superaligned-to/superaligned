@@ -463,17 +463,18 @@ pub async fn run_service(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daemon::{Health, Ops};
 
     #[test]
     fn the_plist_names_the_binary_serve_and_escapes_xml() {
         let p = render_plist(
             "/opt/memory",
-            "/etc/a&b/memory.toml",
+            "/etc/a&b/bfm.toml",
             "/var/log/s.log",
             "/usr/bin:/bin",
         );
         assert!(p.contains("<key>Label</key><string>com.superaligned.bfm.server</string>"));
-        assert!(p.contains("    <string>/opt/memory</string>\n    <string>serve</string>\n    <string>--config</string>\n    <string>/etc/a&amp;b/memory.toml</string>"));
+        assert!(p.contains("    <string>/opt/memory</string>\n    <string>serve</string>\n    <string>--config</string>\n    <string>/etc/a&amp;b/bfm.toml</string>"));
         assert!(p.contains("<key>WorkingDirectory</key><string>/etc/a&amp;b</string>"));
         assert!(p.ends_with("</plist>\n"));
         assert_eq!(
@@ -489,11 +490,37 @@ mod tests {
         assert_eq!(parse_print("nothing"), (None, None));
     }
 
+    struct NoOps;
+
+    impl Ops for NoOps {
+        fn identify(&self, _pid: u32) -> Option<String> {
+            None
+        }
+        fn signal(&self, _pid: u32, _sig: &str) {}
+        fn launch(&self, _args: &[String], _log: &str, _cwd: &str) -> Option<u32> {
+            None
+        }
+        async fn probe(&self, _a: &str, _p: u16) -> Health {
+            Health::Silent
+        }
+        async fn free(&self, _a: &str, _p: u16) -> bool {
+            true
+        }
+        fn log_tail(&self, _l: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn now(&self) -> f64 {
+            static CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            CLOCK.fetch_add(5_000, std::sync::atomic::Ordering::SeqCst) as f64
+        }
+        async fn wait(&self, _ms: u64) {}
+    }
+
     fn ctx<'a>(
         h: &str,
         run: &'a (dyn Fn(&[String]) -> Exec + Sync),
-        ops: &'a crate::commands::upgrade::tests::NoOps,
-    ) -> SvcCtx<'a, crate::commands::upgrade::tests::NoOps> {
+        ops: &'a NoOps,
+    ) -> SvcCtx<'a, NoOps> {
         SvcCtx {
             home: h.to_owned(),
             uid: "501".to_owned(),
@@ -549,7 +576,7 @@ mod tests {
             .into_owned();
         let _ = std::fs::create_dir_all(format!("{h}/Library/LaunchAgents"));
         let _ = std::fs::write(old_plist_path(&h), "x");
-        let ops = crate::commands::upgrade::tests::NoOps;
+        let ops = NoOps;
         let c = ctx(&h, &run, &ops);
         let st = run_service_with(&cfg(), &["status".to_owned()], "/x.toml", &c).await;
         assert!(st.out[0].contains(OLD_LABEL), "{:?}", st.out);

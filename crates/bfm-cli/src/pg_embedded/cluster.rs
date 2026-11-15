@@ -6,8 +6,6 @@ use tokio::process::Command;
 
 pub const USER: &str = "bfm";
 pub const DB: &str = "bfm";
-pub const OLD_USER: &str = "memory";
-pub const OLD_DB: &str = "memory";
 pub const PORT: u16 = 5432;
 pub const SOCKET_MAX: usize = 103;
 pub const CONF: &str = "memory.conf";
@@ -20,11 +18,6 @@ pub struct Names {
 }
 
 pub const NEW: Names = Names { user: USER, db: DB };
-
-pub const OLD: Names = Names {
-    user: OLD_USER,
-    db: OLD_DB,
-};
 
 #[must_use]
 pub fn socket_len(dir: &Path) -> usize {
@@ -178,53 +171,26 @@ pub async fn psql(
     .await
 }
 
-async fn user_of(dist: &Path, sock: &Path) -> Result<&'static str, String> {
-    let first = psql(dist, sock, USER, "postgres", "select 1").await;
-    if first.is_ok() {
-        return Ok(USER);
-    }
-    match psql(dist, sock, OLD_USER, "postgres", "select 1").await {
-        Ok(_) => Ok(OLD_USER),
-        Err(_) => first.map(|_| USER),
-    }
-}
-
-pub async fn names(dist: &Path, sock: &Path) -> Result<Names, String> {
-    let user = user_of(dist, sock).await?;
-    let found = psql(
-        dist,
-        sock,
-        user,
-        "postgres",
-        &format!("select datname from pg_database where datname in ('{DB}', '{OLD_DB}')"),
-    )
-    .await?;
-    let has = |n: &str| found.lines().any(|l| l.trim() == n);
-    let db = if has(DB) || !has(OLD_DB) { DB } else { OLD_DB };
-    Ok(Names { user, db })
-}
-
 pub async fn ensure_db(dist: &Path, sock: &Path) -> Result<Names, String> {
-    let n = names(dist, sock).await?;
     let found = psql(
         dist,
         sock,
-        n.user,
+        NEW.user,
         "postgres",
-        &format!("select 1 from pg_database where datname = '{}'", n.db),
+        &format!("select 1 from pg_database where datname = '{}'", NEW.db),
     )
     .await?;
     if found.trim() != "1" {
         psql(
             dist,
             sock,
-            n.user,
+            NEW.user,
             "postgres",
-            &format!("create database {}", n.db),
+            &format!("create database {}", NEW.db),
         )
         .await?;
     }
-    Ok(n)
+    Ok(NEW)
 }
 
 pub async fn checksums(dist: &Path, data: &Path) -> Result<bool, String> {
@@ -258,10 +224,10 @@ mod tests {
 
     #[test]
     fn the_socket_falls_back_to_tmp_when_the_home_path_is_too_long() {
-        let short = Path::new("/Users/me/.memory/postgres/run");
+        let short = Path::new("/Users/me/.bfm/postgres/run");
         let tmp = Path::new("/var/folders/ab/cdefgh/T");
         assert_eq!(socket_dir(short, tmp, 501), short);
-        let long = PathBuf::from(format!("/Users/{}/.memory/postgres/run", "x".repeat(70)));
+        let long = PathBuf::from(format!("/Users/{}/.bfm/postgres/run", "x".repeat(70)));
         assert!(socket_len(&long) > SOCKET_MAX);
         let fallback = socket_dir(&long, tmp, 501);
         assert_eq!(fallback.parent(), Some(tmp));
@@ -273,7 +239,7 @@ mod tests {
             name.starts_with("memory-501-") && name.len() == 19,
             "{name}"
         );
-        let other = PathBuf::from(format!("/Users/{}/.memory/postgres/run", "y".repeat(70)));
+        let other = PathBuf::from(format!("/Users/{}/.bfm/postgres/run", "y".repeat(70)));
         assert_ne!(socket_dir(&other, tmp, 501), fallback);
         let long_tmp = PathBuf::from(format!("/var/{}", "t".repeat(100)));
         assert_eq!(
@@ -291,12 +257,8 @@ mod tests {
     #[test]
     fn the_dsn_names_the_socket_directory_and_no_tcp() {
         assert_eq!(
-            dsn(Path::new("/Users/me/.memory/postgres/run"), &NEW),
-            "postgresql://bfm@/bfm?host=%2FUsers%2Fme%2F.memory%2Fpostgres%2Frun&port=5432&sslmode=disable"
-        );
-        assert_eq!(
-            dsn(Path::new("/r"), &OLD),
-            "postgresql://memory@/memory?host=%2Fr&port=5432&sslmode=disable"
+            dsn(Path::new("/Users/me/.bfm/postgres/run"), &NEW),
+            "postgresql://bfm@/bfm?host=%2FUsers%2Fme%2F.bfm%2Fpostgres%2Frun&port=5432&sslmode=disable"
         );
         let body = conf_body(Path::new("/tmp/it's"));
         assert!(body.contains("listen_addresses = ''"));

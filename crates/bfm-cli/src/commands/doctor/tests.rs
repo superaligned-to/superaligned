@@ -54,7 +54,7 @@ fn client(fail_after: Option<usize>) -> LlmClient {
 
 fn cfg(extra: &str) -> Config {
     let raw = format!(
-        "data_dir = \"/tmp/nm-doctor-none\"\ntoken_store_path = \"/tmp/nm-doctor-none/t.json\"\nembedding_api_key = \"sk\"\nllm_api_key = \"k\"\nembedding_driver = \"none\"\n{extra}"
+        "data_dir = \"/tmp/nm-doctor-none\"\nembedding_api_key = \"sk\"\nllm_api_key = \"k\"\nembedding_driver = \"none\"\n{extra}"
     );
     let v = bfm_core::toml_json::parse(&raw).unwrap_or(JsonValue::Null);
     match parse_config(&v, &Env::new(), "/home/x") {
@@ -218,7 +218,7 @@ async fn a_healthy_run_reports_provider_tiers_rate_and_harness() {
 
 #[tokio::test]
 async fn a_keyless_public_endpoint_warns() {
-    let raw = "data_dir = \"/tmp/nm-doctor-none\"\ntoken_store_path = \"/tmp/nm-doctor-none/t.json\"\nembedding_api_key = \"sk\"\nembedding_driver = \"none\"\n";
+    let raw = "data_dir = \"/tmp/nm-doctor-none\"\nembedding_api_key = \"sk\"\nembedding_driver = \"none\"\n";
     let v = bfm_core::toml_json::parse(raw).unwrap_or(JsonValue::Null);
     let c = match parse_config(&v, &Env::new(), "/home/x") {
         Ok(c) => c,

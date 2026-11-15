@@ -80,11 +80,6 @@ case ":${PATH}:" in
     ;;
 esac
 
-if { [ -d "${HOME}/.memory" ] && [ ! -L "${HOME}/.memory" ]; } || [ -f "${HOME}/Library/LaunchAgents/com.superaligned.memory.server.plist" ] || [ -f "${HOME}/.config/systemd/user/memory.service" ]; then
-  echo "an earlier memory install was found; moving it to the bfm names (preview with: ${INSTALL_DIR}/bfm upgrade --dry-run)"
-  "${INSTALL_DIR}/bfm" upgrade || echo "bfm upgrade did not finish; fix what it printed and run: ${INSTALL_DIR}/bfm upgrade" >&2
-fi
-
 if [ "${NO_PROMPT}" = "1" ]; then
   echo "skipping init (BFM_NO_PROMPT=1); run: ${INSTALL_DIR}/bfm init"
   exit 0

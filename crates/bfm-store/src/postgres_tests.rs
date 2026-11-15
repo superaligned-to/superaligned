@@ -541,56 +541,23 @@ async fn seek_and_tail_reads_match_a_full_scan() {
     crate::tests_support::drop_schema(&url, &schema).await;
 }
 
-fn url_in(base: &str, db: &str) -> String {
-    let (head, _) = base.rsplit_once('/').unwrap_or((base, ""));
-    format!("{head}/{db}")
-}
-
 #[tokio::test]
-async fn the_default_schema_is_bfm_unless_only_an_old_store_exists_and_both_are_refused() {
-    let Some(base) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+async fn the_default_schema_is_bfm() {
+    let Some(url) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
         eprintln!("default schema test skipped: BFM_TEST_DATABASE_URL is unset");
         return;
     };
-    let db = format!("bfm_default_{}", uuid::Uuid::new_v4().simple());
-    rename::execute(&base, &format!("create database {db}"))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let url = url_in(&base, &db);
-    let open = |schema: Option<&str>| {
-        open_postgres_storage(PostgresOptions {
-            url: url.clone(),
-            schema: schema.map(str::to_owned),
-            cache: None,
-            pool_max: None,
-        })
-    };
-    let fresh = open(None).await.unwrap_or_else(|e| panic!("{e}"));
+    let fresh = open_postgres_storage(PostgresOptions {
+        url: url.clone(),
+        schema: None,
+        cache: None,
+        pool_max: None,
+    })
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(fresh.backend().schema(), "bfm");
     fresh.close().await.unwrap_or_else(|e| panic!("{e}"));
-    rename::execute(&url, "alter schema bfm rename to memory")
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let old = open(None).await.unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(old.backend().schema(), "memory");
-    old.close().await.unwrap_or_else(|e| panic!("{e}"));
-    let found = rename::inspect(&url)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert!(found.old_store && !found.new_exists);
-    rename::execute(&url, "create schema bfm")
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let both = open(None).await.err().map(|e| e.to_string());
-    assert!(
-        both.is_some_and(|m| m.contains("both exist")),
-        "both schemas must be refused"
-    );
-    let refused = rename::rename_schema(&url).await;
-    assert!(refused.is_err());
-    rename::execute(&base, &format!("drop database {db} with (force)"))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    crate::tests_support::drop_schema(&url, "bfm").await;
 }
 
 #[tokio::test]

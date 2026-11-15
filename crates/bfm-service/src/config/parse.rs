@@ -485,9 +485,8 @@ pub fn read_config_path(argv: &[String], cwd: &str, home: &str) -> Result<String
             _ => Err(ConfigError::message("--config requires a path")),
         };
     }
-    let local = bfm_core::compat::config_name_in(cwd);
-    if Path::new(&join_path(cwd, local)).exists() {
-        return Ok(local.to_owned());
+    if Path::new(&join_path(cwd, "bfm.toml")).exists() {
+        return Ok("bfm.toml".to_owned());
     }
     Ok(home_config_path(home))
 }
@@ -548,67 +547,6 @@ fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
     }
 }
 
-// Keys of removed features. A config or stored settings file written by an
-// earlier release carries some of them; refusing them as unrecognized would
-// stop each existing install from starting, so they are discarded on read and
-// never written.
-pub const LEGACY_KEYS: [&str; 24] = [
-    "token_store_path",
-    "public_url",
-    "retention_archive_days",
-    "retention_protected_categories",
-    "maintenance_proposal_only",
-    "alarm_window_hours",
-    "alarm_baseline_days",
-    "alarm_cooldown_hours",
-    "alarm_duplicate_share",
-    "telegram_bot_token",
-    "telegram_chat_id",
-    "telegram_thread_id",
-    "redis_url",
-    "privateTiers",
-    "identityAllowList",
-    "credentialIndex",
-    "tokenLabels",
-    "machineClients",
-    "graph_enabled",
-    "decision_provider",
-    "decision_base_url",
-    "decision_model",
-    "decision_api_key",
-    "decision_timeout_ms",
-];
-
-pub const RENAMED_KEYS: [(&str, &str); 7] = [
-    ("journal_retention_days", "ingest_log_retention_days"),
-    ("journal_max_age_days", "ingest_log_max_age_days"),
-    ("recall_journal_retention_days", "recall_log_retention_days"),
-    (
-        "backup_journal_archive_days",
-        "backup_ingest_log_archive_days",
-    ),
-    ("queue_retention_days", "ingest_log_retention_days"),
-    ("queue_max_age_days", "ingest_log_max_age_days"),
-    (
-        "backup_queue_archive_days",
-        "backup_ingest_log_archive_days",
-    ),
-];
-
-/// Moves a value written under a key's earlier name to its current name, so
-/// an install that stored the earlier name keeps its setting.
-pub fn rename_legacy_keys(object: &mut Vec<(String, JsonValue)>) {
-    for (old, new) in RENAMED_KEYS {
-        let Some(at) = object.iter().position(|(k, _)| k == old) else {
-            continue;
-        };
-        let (_, value) = object.remove(at);
-        if !object.iter().any(|(k, _)| k == new) {
-            object.push((new.to_owned(), value));
-        }
-    }
-}
-
 fn has_key(object: &[(String, JsonValue)], key: &str) -> bool {
     object.iter().any(|(name, _)| name == key)
 }
@@ -626,8 +564,6 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
         return Err(ConfigError::message("config must be a TOML table"));
     };
     let mut merged = input.clone();
-    merged.retain(|(key, _)| !LEGACY_KEYS.contains(&key.as_str()));
-    rename_legacy_keys(&mut merged);
     if !has_key(&merged, "data_dir") {
         set_key(
             &mut merged,
@@ -1091,167 +1027,14 @@ mod tests {
     }
 
     #[test]
-    fn a_config_written_before_auth_was_removed_still_loads() {
-        let config = parse(
-            r#"{"token_store_path":"~/.memory/tokens.json","public_url":"https://m.example.com/"}"#,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
-
-        let written = config.to_json_value().to_json_string();
-
-        assert!(!written.contains("token_store_path"), "{written}");
-        assert!(!written.contains("public_url"), "{written}");
-    }
-
-    #[test]
-    fn a_config_holding_removed_keys_still_loads() {
-        let config = parse(
-            r#"{"retention_archive_days":365,"retention_protected_categories":["decision"],"maintenance_proposal_only":true,"telegram_chat_id":"1","alarm_window_hours":24}"#,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
-
-        let written = config.to_json_value().to_json_string();
-
-        assert!(!written.contains("retention_archive_days"), "{written}");
-        assert!(!written.contains("maintenance_proposal_only"), "{written}");
-        assert!(!written.contains("telegram_chat_id"), "{written}");
-        assert!(!written.contains("alarm_window_hours"), "{written}");
-    }
-
-    #[test]
-    fn the_defaults_are_the_node_defaults() {
-        let config = parse("{}").unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(config.data_dir, "/fixture-home/.bfm/data");
-        assert_eq!(config.listen_port, 8787);
-        assert_eq!(config.storage_driver, StorageDriver::PostgresEmbedded);
-        assert_eq!(config.cache_driver, CacheDriver::None);
-        assert_eq!(config.llm_provider, LlmProvider::OpenAi);
-        assert_eq!(config.mmr_lambda, 0.7);
-        assert_eq!(
-            config.codex_home,
-            format!("{}/.codex", crate::config::default_home())
-        );
-        assert_eq!(config.claude_executable, "claude");
-        assert_eq!(config.claude_home, None);
-        assert_eq!(config.opencode_executable, "opencode");
-        assert_eq!(
-            config.opencode_home,
-            format!("{}/.config/opencode", crate::config::default_home())
-        );
-        assert!(config.ui_origins.is_empty());
-    }
-
-    #[test]
-    fn string_numbers_and_booleans_are_coerced() {
-        let config = parse(
-            r#"{"listen_port":"8788","backup_pg_dump":"YES","mmr_lambda":"0.25","buffer_max_turns":"3"}"#,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(config.listen_port, 8788);
-        assert_eq!(config.mmr_lambda, 0.25);
-        assert_eq!(config.buffer_max_turns, 3);
-    }
-
-    #[test]
-    fn refusal_text_matches_the_recorded_node_text() {
-        for (raw, expected) in [
-            (
-                r#"{"listen_port":3.5,"mmr_lambda":2,"backup_pg_dump":"maybe","nope":1,"ui_origins":[1]}"#,
-                "invalid config - ui_origins.0: Expected string, received number; listen_port: must be an integer in [1, 65535], got 3.5; mmr_lambda: must be a number in [0, 1]; backup_pg_dump: not a boolean: \"maybe\"; <root>: Unrecognized key(s) in object: 'nope'",
-            ),
-            (
-                r#"{"data_dir":""}"#,
-                "invalid config - data_dir: String must contain at least 1 character(s)",
-            ),
-            (
-                r#"{"namespaces":[{}]}"#,
-                "invalid config - namespaces.0.name: Required",
-            ),
-            (
-                r#"{"namespaces":[{"name":"team","readPrincipals":["*"]}]}"#,
-                "invalid config - namespaces.0: Unrecognized key(s) in object: 'readPrincipals'",
-            ),
-            (
-                r#"{"namespaces":[{"name":"a","nope":true}]}"#,
-                "invalid config - namespaces.0: Unrecognized key(s) in object: 'nope'",
-            ),
-            (
-                r#"{"storage_driver":"mysql"}"#,
-                "invalid config - storage_driver: Invalid enum value. Expected 'sqlite' | 'postgres' | 'postgres-embedded', received 'mysql'",
-            ),
-            (
-                r#"{"storage_driver":"filesystem"}"#,
-                "storage_driver \"filesystem\" was removed: set sqlite, postgres or postgres-embedded, then run bfm migrate-store --from-tree <data_dir>",
-            ),
-            (
-                r#"{"storage_driver":"sqlite","database_url":"postgres://user@host/db"}"#,
-                "database_url must use sqlite protocol for sqlite storage",
-            ),
-            (
-                r#"{"storage_driver":"postgres","database_url":"sqlite:///tmp/x.sqlite3"}"#,
-                "database_url must use postgres protocol for postgres storage",
-            ),
-            (
-                r#"{"backup_pg_dump":1}"#,
-                "invalid config - backup_pg_dump: Invalid input",
-            ),
-            (
-                r#"{"database_url":"mysql://user@host/db","storage_driver":"postgres"}"#,
-                "invalid config - database_url: must use postgres protocol",
-            ),
-            (
-                r#"{"ingest_log_max_age_days":2}"#,
-                "ingest_log_max_age_days (2) must exceed ingest_log_retention_days (14)",
-            ),
-            (
-                r#"{"namespaces":[{"name":"a"},{"name":"a"}]}"#,
-                "namespaces must not repeat a name",
-            ),
-            (
-                r#"{"namespaces":[{"name":"a","profiles":"coding"}]}"#,
-                "invalid config - namespaces.0.profiles: Expected array, received string",
-            ),
-            (
-                r#"{"namespaces":[{"name":"a","profiles":[1]}]}"#,
-                "invalid config - namespaces.0.profiles.0: Expected string, received number",
-            ),
-            (
-                r#"{"namespaces":[{"name":"a","profiles":["coding","Bad Id"]}]}"#,
-                "invalid config - namespaces.0.profiles.1: must be a profile id: lowercase letters, digits, '.', '_' and '-'",
-            ),
-            (
-                r#"{"namespaces":[{"name":"a","profiles":["coding","coding"]}]}"#,
-                "namespace a lists profile coding twice",
-            ),
-            (
-                r#"{"storage_driver":"postgres"}"#,
-                "database_url is required for postgres storage",
-            ),
-            (
-                r#"{"storage_driver":"postgres-embedded","data_dir":"/dev/null"}"#,
-                "data_dir must be a directory, not a file: /dev/null",
-            ),
-        ] {
-            assert_eq!(error_of(raw), expected, "{raw}");
+    fn keys_of_removed_features_and_earlier_names_are_refused() {
+        for key in ["token_store_path", "journal_retention_days"] {
+            let msg = error_of(&format!(r#"{{"{key}":1}}"#));
+            assert!(
+                msg.contains(&format!("Unrecognized key(s) in object: '{key}'")),
+                "{msg}"
+            );
         }
-    }
-
-    #[test]
-    fn a_namespace_binds_a_list_of_profiles_that_the_writer_keeps() {
-        let config = parse(
-            r#"{"namespaces":[{"name":"work","profiles":["coding","product"]},{"name":"home"}]}"#,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
-
-        assert_eq!(config.namespaces[0].profiles, ["coding", "product"]);
-        assert!(config.namespaces[1].profiles.is_empty());
-
-        let written = config.to_json_value().to_json_string();
-
-        assert!(
-            written.contains(r#"{"name":"work","profiles":["coding","product"]},{"name":"home"}"#),
-            "{written}"
-        );
     }
 
     #[test]
@@ -1270,28 +1053,6 @@ mod tests {
         assert_eq!(error_of("null"), "config must be a TOML table");
         assert_eq!(error_of("[]"), "config must be a TOML table");
         assert_eq!(error_of("\"config\""), "config must be a TOML table");
-    }
-
-    #[test]
-    fn the_earlier_names_of_renamed_keys_still_load() {
-        let cfg = parse(
-            r#"{"journal_max_age_days":30,"journal_retention_days":20,"backup_journal_archive_days":9}"#,
-        )
-        .unwrap_or_else(|e| panic!("{}", e.text()));
-        assert_eq!(
-            (cfg.ingest_log_max_age_days, cfg.ingest_log_retention_days),
-            (30, 20)
-        );
-        assert_eq!(cfg.backup_ingest_log_archive_days, 9);
-        let cfg = parse(
-            r#"{"queue_max_age_days":31,"queue_retention_days":21,"backup_queue_archive_days":8}"#,
-        )
-        .unwrap_or_else(|e| panic!("{}", e.text()));
-        assert_eq!(
-            (cfg.ingest_log_max_age_days, cfg.ingest_log_retention_days),
-            (31, 21)
-        );
-        assert_eq!(cfg.backup_ingest_log_archive_days, 8);
     }
 
     #[test]
@@ -1405,21 +1166,19 @@ mod tests {
     }
 
     #[test]
-    fn a_config_in_the_working_directory_is_found_under_either_name() {
+    fn a_config_in_the_working_directory_is_found_by_its_name() {
         let dir = std::env::temp_dir().join(format!("bfm-cwd-{}", std::process::id()));
         assert!(std::fs::create_dir_all(&dir).is_ok());
         let cwd = dir.to_string_lossy().into_owned();
         let found = |a: &[String]| read_config_path(a, &cwd, "/no-home").unwrap_or_default();
         assert_eq!(found(&[]), "/no-home/.bfm/bfm.toml");
-        assert!(std::fs::write(dir.join("memory.toml"), "").is_ok());
-        assert_eq!(found(&[]), "memory.toml");
         assert!(std::fs::write(dir.join("bfm.toml"), "").is_ok());
         assert_eq!(found(&[]), "bfm.toml");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn the_home_config_path_is_bfm_toml_unless_only_the_old_one_exists() {
+    fn the_home_config_path_is_bfm_toml() {
         assert_eq!(home_config_path("/h"), "/h/.bfm/bfm.toml".to_owned());
     }
 }

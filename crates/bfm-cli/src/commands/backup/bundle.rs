@@ -154,16 +154,8 @@ pub async fn dump_url(raw: &str, out: &Path) -> Result<(), String> {
     let pass = url.password().map(str::to_owned);
     let _ = url.set_password(None);
     let mut cmd = tokio::process::Command::new("pg_dump");
-    cmd.args([
-        "-Fc",
-        "-Z",
-        "6",
-        "-n",
-        bfm_store::schema::DEFAULT_SCHEMA,
-        "-n",
-        bfm_store::schema::OLD_SCHEMA,
-    ])
-    .arg(format!("--dbname={url}"));
+    cmd.args(["-Fc", "-Z", "6", "-n", bfm_store::schema::DEFAULT_SCHEMA])
+        .arg(format!("--dbname={url}"));
     if let Some(p) = pass {
         cmd.env("PGPASSWORD", p);
     }

@@ -65,13 +65,6 @@ fn settings_with_secrets() -> String {
         "model_fast".to_owned(),
         JsonValue::String("m-fast".to_owned()),
     ));
-    top.push((
-        "credentialIndex".to_owned(),
-        JsonValue::Object(vec![(
-            "x".to_owned(),
-            JsonValue::String(secret("credentialIndex")),
-        )]),
-    ));
     JsonValue::Object(top).to_json_string()
 }
 
@@ -232,7 +225,7 @@ async fn a_backup_restores_into_sqlite_with_the_digest_it_was_taken_with() {
     let (data, backups) = (home.path().join("data"), home.path().join("backups"));
     fixture(&data, true).await;
     into_sqlite(&data, &[]).await;
-    let c = config(home.path(), "memory.toml", &data, "sqlite", &backups);
+    let c = config(home.path(), "bfm.toml", &data, "sqlite", &backups);
 
     let (code, out, err) = cli(home.path(), &["backup", "now", "--config", &c]).await;
     assert_eq!(code, 0, "{err:?}");
@@ -301,10 +294,10 @@ async fn backups_are_off_until_configured() {
     let home = temp_dir("memory-backup-off-");
     let data = home.path().join("data");
     fixture(&data, false).await;
-    let path = home.path().join("memory.toml");
+    let path = home.path().join("bfm.toml");
     put(
         home.path(),
-        "memory.toml",
+        "bfm.toml",
         &bfm_core::toml_json::to_string(&JsonValue::Object(vec![
             (
                 "data_dir".into(),
@@ -353,7 +346,7 @@ async fn no_secret_reaches_a_backup_or_the_queue_archive() {
             .is_empty()
     );
 
-    let c = config(home.path(), "memory.toml", &data, "sqlite", &backups);
+    let c = config(home.path(), "bfm.toml", &data, "sqlite", &backups);
     let (code, out, err) = cli(home.path(), &["backup", "now", "--config", &c]).await;
     assert_eq!(code, 0, "{err:?}");
     assert!(
@@ -363,7 +356,7 @@ async fn no_secret_reaches_a_backup_or_the_queue_archive() {
     let files = every_file(&backups);
     assert!(files.len() > 3, "{files:?}");
     let mut wanted: Vec<String> = SECRET_KEYS.iter().map(|k| secret(k)).collect();
-    wanted.extend([secret("tokens"), secret("credentialIndex")]);
+    wanted.push(secret("tokens"));
     for f in files {
         let text = String::from_utf8_lossy(&std::fs::read(&f).unwrap_or_default()).into_owned();
         for s in &wanted {
@@ -398,7 +391,7 @@ async fn only_allow_listed_files_are_bundled() {
         "team/documents.json",
     ];
     let denied = [
-        "memory.toml",
+        "bfm.toml",
         "harness.json",
         "harness.toml",
         "harness-credential.json",
