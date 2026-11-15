@@ -103,11 +103,11 @@ async fn remove(dir: &Path, ns: &str, name: &str) -> CommandResult {
 mod tests {
     use super::*;
     use bfm_core::compat::Env;
-    use bfm_core::js_json::JsonValue;
     use bfm_service::config::parse_config;
+    use serde_json::{Map, Value};
 
     fn cfg_in(dir: &Path) -> Config {
-        let mut cfg = parse_config(&JsonValue::Object(Vec::new()), &Env::new(), "/home/x")
+        let mut cfg = parse_config(&Value::Object(Map::new()), &Env::new(), "/home/x")
             .unwrap_or_else(|e| panic!("{e}"));
 
         cfg.data_dir = dir.to_string_lossy().into_owned();

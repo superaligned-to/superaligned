@@ -14,11 +14,12 @@ use bfm_cli::commands::migrate_store::verify::{compare, digest};
 use bfm_cli::sys::Sys;
 use bfm_cli::tree;
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_store::port::StoreError;
 use bfm_store::sqlite::DEFAULT_FILE;
 use bfm_tests::conformance::{ok, write_in};
 use bfm_tests::temp_dir;
+use serde_json::Value;
 use tokio_postgres::NoTls;
 
 const TEAM_SIDECAR: &str = concat!(
@@ -252,22 +253,20 @@ fn free_port() -> u16 {
 
 fn config(home: &Path, data: &Path) -> PathBuf {
     let path = home.join("bfm.toml");
-    let body = JsonValue::Object(vec![
-        (
-            "data_dir".into(),
-            JsonValue::String(data.to_string_lossy().into()),
-        ),
-        ("storage_driver".into(), JsonValue::String("sqlite".into())),
-        ("embedding_driver".into(), JsonValue::String("none".into())),
-        (
-            "listen_address".into(),
-            JsonValue::String("127.0.0.1".into()),
-        ),
-        (
-            "listen_port".into(),
-            JsonValue::Number(f64::from(free_port())),
-        ),
-    ]);
+    let body = Value::Object(
+        vec![
+            (
+                "data_dir".into(),
+                Value::String(data.to_string_lossy().into()),
+            ),
+            ("storage_driver".into(), Value::String("sqlite".into())),
+            ("embedding_driver".into(), Value::String("none".into())),
+            ("listen_address".into(), Value::String("127.0.0.1".into())),
+            ("listen_port".into(), num(f64::from(free_port()))),
+        ]
+        .into_iter()
+        .collect(),
+    );
     put(home, "bfm.toml", &bfm_core::toml_json::to_string(&body));
     use std::os::unix::fs::PermissionsExt as _;
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));

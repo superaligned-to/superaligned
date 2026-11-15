@@ -3,13 +3,13 @@
 use std::collections::BTreeSet;
 
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_server::boot::{BootOpts, boot};
 use bfm_server::routes::ROUTES;
 use bfm_service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::temp_dir;
-use serde_json::{Value, json};
+use serde_json::Value;
+use serde_json::json;
 
 fn doc() -> Value {
     serde_json::from_str(bfm_server::openapi::COMMITTED).unwrap_or_else(|e| panic!("{e}"))
@@ -154,7 +154,7 @@ async fn start() -> (bfm_server::boot::Booted, bfm_tests::TempDir) {
         "default_namespace": "alpha",
         "namespaces": [{"name": "alpha"}],
     });
-    let raw = JsonValue::from_json_str(&cfg.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    let raw = serde_json::from_str::<Value>(&cfg.to_string()).unwrap_or_else(|e| panic!("{e}"));
     let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
         cfg,

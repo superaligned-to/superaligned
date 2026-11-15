@@ -2,7 +2,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use super::eff::{n, obj, s};
 use super::probe_set::Probe;
@@ -50,7 +50,7 @@ struct Job {
 }
 
 impl Job {
-    fn to_json(&self) -> JsonValue {
+    fn to_json(&self) -> Value {
         let per = self
             .per_probe
             .iter()
@@ -61,7 +61,7 @@ impl Job {
                 }
                 f.push((
                     "scores",
-                    JsonValue::Array(
+                    Value::Array(
                         p.scores
                             .iter()
                             .map(|c| {
@@ -83,12 +83,12 @@ impl Job {
             ("startedAt", s(self.started_at.clone())),
             ("probesTotal", n(self.probes_total as f64)),
             ("probesDone", n(self.per_probe.len() as f64)),
-            ("perProbe", JsonValue::Array(per)),
+            ("perProbe", Value::Array(per)),
         ];
         if let Some(a) = &self.aggregate {
             f.push((
                 "aggregate",
-                JsonValue::Array(
+                Value::Array(
                     a.iter()
                         .map(|(id, wins)| {
                             obj(vec![("id", s(id.clone())), ("wins", n(*wins as f64))])
@@ -217,7 +217,7 @@ impl ProbeJobs {
         (id, total)
     }
 
-    pub fn get(&self, id: &str) -> Option<JsonValue> {
+    pub fn get(&self, id: &str) -> Option<Value> {
         let jobs = lock(&self.jobs);
         let (_, job) = jobs.iter().find(|(k, _)| k == id)?;
         Some(lock(job).to_json())

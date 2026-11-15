@@ -1,7 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Map;
+use serde_json::Value;
 use tokio::sync::watch::Receiver;
 
 use super::chatgpt_auth::AccessToken;
@@ -61,11 +62,11 @@ impl ChatGptTransport {
 
     pub async fn call(
         &self,
-        body: &JsonValue,
+        body: &Value,
         timeout_ms: u64,
         signal: Option<&Receiver<bool>>,
     ) -> Result<Reply, LlmError> {
-        let text = body.to_json_string();
+        let text = body.to_string();
         let mut refreshed = false;
         let mut tries = 0_usize;
 
@@ -248,7 +249,7 @@ impl Transport for ChatGptTransport {
     ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
         Box::pin(async move {
             let mut system: Vec<&str> = Vec::new();
-            let mut input: Vec<JsonValue> = Vec::new();
+            let mut input: Vec<Value> = Vec::new();
 
             for m in &request.messages {
                 if m.role == ChatRole::System {
@@ -292,49 +293,44 @@ impl Transport for ChatGptTransport {
 }
 
 #[must_use]
-pub fn request_body(
-    model: &str,
-    instructions: &str,
-    input: &[JsonValue],
-    tools: &[ToolSpec],
-) -> JsonValue {
+pub fn request_body(model: &str, instructions: &str, input: &[Value], tools: &[ToolSpec]) -> Value {
     let mut entries = vec![("model".to_owned(), s(model))];
 
     if !instructions.is_empty() {
         entries.push(("instructions".to_owned(), s(instructions)));
     }
 
-    entries.push(("input".to_owned(), JsonValue::Array(input.to_vec())));
-    entries.push(("stream".to_owned(), JsonValue::Bool(true)));
-    entries.push(("store".to_owned(), JsonValue::Bool(false)));
+    entries.push(("input".to_owned(), Value::Array(input.to_vec())));
+    entries.push(("stream".to_owned(), Value::Bool(true)));
+    entries.push(("store".to_owned(), Value::Bool(false)));
 
     if !tools.is_empty() {
         entries.push((
             "tools".to_owned(),
-            JsonValue::Array(tools.iter().map(tool_json).collect()),
+            Value::Array(tools.iter().map(tool_json).collect()),
         ));
     }
 
-    JsonValue::Object(entries)
+    Value::Object(entries.into_iter().collect())
 }
 
 #[must_use]
-pub fn item(role: &str, text: &str) -> JsonValue {
+pub fn item(role: &str, text: &str) -> Value {
     obj(vec![("role", s(role)), ("content", s(text))])
 }
 
-fn tool_json(t: &ToolSpec) -> JsonValue {
+fn tool_json(t: &ToolSpec) -> Value {
     obj(vec![
         ("type", s("function")),
         ("name", s(&t.name)),
         ("description", s(&t.desc)),
         ("parameters", t.schema.clone()),
-        ("strict", JsonValue::Bool(false)),
+        ("strict", Value::Bool(false)),
     ])
 }
 
-pub(crate) fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(
+pub(crate) fn obj(entries: Vec<(&str, Value)>) -> Value {
+    Value::Object(
         entries
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
@@ -342,8 +338,8 @@ pub(crate) fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
     )
 }
 
-pub(crate) fn s(text: &str) -> JsonValue {
-    JsonValue::String(text.to_owned())
+pub(crate) fn s(text: &str) -> Value {
+    Value::String(text.to_owned())
 }
 
 async fn changed(rx: &mut Receiver<bool>) {
@@ -367,12 +363,12 @@ async fn read_capped(mut res: reqwest::Response) -> Result<String, String> {
 }
 
 fn error_code(raw: &str) -> Option<String> {
-    if let Ok(v) = JsonValue::from_json_str(raw) {
+    if let Ok(v) = serde_json::from_str::<Value>(raw) {
         let code = v
             .get("error")
             .and_then(|e| e.get("code"))
             .or_else(|| v.get("code"))
-            .and_then(JsonValue::as_str);
+            .and_then(Value::as_str);
 
         if let Some(c) = code {
             return Some(c.to_owned());
@@ -397,7 +393,7 @@ struct Acc {
     text: String,
     partials: Vec<Partial>,
     usage: Option<CompletionUsage>,
-    output: Vec<JsonValue>,
+    output: Vec<Value>,
     completed: bool,
     failure: Option<String>,
 }
@@ -414,16 +410,16 @@ impl Acc {
             return;
         }
 
-        let Ok(ev) = JsonValue::from_json_str(data) else {
+        let Ok(ev) = serde_json::from_str::<Value>(data) else {
             return;
         };
 
         self.event(&ev);
     }
 
-    fn event(&mut self, ev: &JsonValue) {
-        let kind = ev.get("type").and_then(JsonValue::as_str).unwrap_or("");
-        let text = |key: &str| ev.get(key).and_then(JsonValue::as_str).unwrap_or("");
+    fn event(&mut self, ev: &Value) {
+        let kind = ev.get("type").and_then(Value::as_str).unwrap_or("");
+        let text = |key: &str| ev.get(key).and_then(Value::as_str).unwrap_or("");
 
         match kind {
             "response.output_text.delta" => self.text.push_str(text("delta")),
@@ -453,8 +449,8 @@ impl Acc {
                     self.usage = usage_of(r);
                     self.output = r
                         .get("output")
-                        .and_then(JsonValue::as_array)
-                        .map(<[JsonValue]>::to_vec)
+                        .and_then(Value::as_array)
+                        .cloned()
                         .unwrap_or_default();
                 }
             }
@@ -469,7 +465,7 @@ impl Acc {
                     .get("response")
                     .and_then(|r| r.get("incomplete_details"))
                     .and_then(|d| d.get("reason"))
-                    .and_then(JsonValue::as_str)
+                    .and_then(Value::as_str)
                     .unwrap_or("unknown");
 
                 self.failure = Some(format!("the response was cut short ({why})"));
@@ -479,17 +475,12 @@ impl Acc {
         }
     }
 
-    fn item(&mut self, it: &JsonValue, done: bool) {
-        if it.get("type").and_then(JsonValue::as_str) != Some("function_call") {
+    fn item(&mut self, it: &Value, done: bool) {
+        if it.get("type").and_then(Value::as_str) != Some("function_call") {
             return;
         }
 
-        let field = |k: &str| {
-            it.get(k)
-                .and_then(JsonValue::as_str)
-                .unwrap_or("")
-                .to_owned()
-        };
+        let field = |k: &str| it.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
         let id = field("id");
         let found = self
             .partials
@@ -568,20 +559,17 @@ impl Acc {
     }
 }
 
-fn parse_args(raw: &str) -> JsonValue {
+fn parse_args(raw: &str) -> Value {
     if raw.trim().is_empty() {
-        return JsonValue::Object(Vec::new());
+        return Value::Object(Map::new());
     }
 
-    JsonValue::from_json_str(raw).unwrap_or_else(|_| JsonValue::String(raw.to_owned()))
+    serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_owned()))
 }
 
-fn usage_of(r: &JsonValue) -> Option<CompletionUsage> {
+fn usage_of(r: &Value) -> Option<CompletionUsage> {
     let u = r.get("usage")?;
-    let n = |k: &str| match u.get(k) {
-        Some(JsonValue::Number(v)) if v.is_finite() => Some(*v),
-        _ => None,
-    };
+    let n = |k: &str| u.get(k).and_then(Value::as_f64);
     let (input, output) = (n("input_tokens"), n("output_tokens"));
 
     if input.is_none() && output.is_none() {
@@ -594,12 +582,12 @@ fn usage_of(r: &JsonValue) -> Option<CompletionUsage> {
     })
 }
 
-fn failure_text(v: &JsonValue, fallback: &str) -> String {
+fn failure_text(v: &Value, fallback: &str) -> String {
     let m = v
         .get("error")
         .and_then(|e| e.get("message"))
         .or_else(|| v.get("message"))
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .unwrap_or(fallback);
     let head: String = m.chars().take(400).collect();
 
@@ -785,7 +773,7 @@ pub(crate) mod testing {
         (format!("http://127.0.0.1:{port}"), seen)
     }
 
-    pub fn body_of(seen: &Arc<Mutex<Vec<String>>>, i: usize) -> JsonValue {
+    pub fn body_of(seen: &Arc<Mutex<Vec<String>>>, i: usize) -> Value {
         let raw = seen
             .lock()
             .ok()
@@ -793,7 +781,7 @@ pub(crate) mod testing {
             .unwrap_or_default();
         let body = raw.split("\r\n\r\n").nth(1).unwrap_or("");
 
-        JsonValue::from_json_str(body).unwrap_or(JsonValue::Null)
+        serde_json::from_str::<Value>(body).unwrap_or(Value::Null)
     }
 
     pub fn auth_of(seen: &Arc<Mutex<Vec<String>>>, i: usize) -> String {
@@ -838,7 +826,7 @@ mod tests {
         }
     }
 
-    fn keys(v: &JsonValue) -> Vec<String> {
+    fn keys(v: &Value) -> Vec<String> {
         v.as_object()
             .map(|o| o.iter().map(|(k, _)| k.clone()).collect())
             .unwrap_or_default()
@@ -865,12 +853,9 @@ mod tests {
 
         let b = body_of(&seen, 0);
 
-        assert_eq!(b.get("store"), Some(&JsonValue::Bool(false)));
-        assert_eq!(b.get("stream"), Some(&JsonValue::Bool(true)));
-        assert_eq!(
-            b.get("instructions").and_then(JsonValue::as_str),
-            Some("sys")
-        );
+        assert_eq!(b.get("store"), Some(&Value::Bool(false)));
+        assert_eq!(b.get("stream"), Some(&Value::Bool(true)));
+        assert_eq!(b.get("instructions").and_then(Value::as_str), Some("sys"));
         assert_eq!(
             keys(&b),
             ["model", "instructions", "input", "stream", "store"]
@@ -878,10 +863,10 @@ mod tests {
 
         let roles: Vec<&str> = b
             .get("input")
-            .and_then(JsonValue::as_array)
+            .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
-                    .filter_map(|m| m.get("role").and_then(JsonValue::as_str))
+                    .filter_map(|m| m.get("role").and_then(Value::as_str))
                     .collect()
             })
             .unwrap_or_default();
@@ -1088,7 +1073,7 @@ mod tests {
         assert_eq!(r.calls[0].id, "c1");
         assert_eq!(r.calls[0].name, "add");
         assert_eq!(
-            r.calls[0].args.get("text").and_then(JsonValue::as_str),
+            r.calls[0].args.get("text").and_then(Value::as_str),
             Some("a")
         );
     }
@@ -1098,7 +1083,7 @@ mod tests {
         let tool = ToolSpec {
             name: "add".to_owned(),
             desc: "d".to_owned(),
-            schema: JsonValue::Object(Vec::new()),
+            schema: Value::Object(Map::new()),
         };
         let b = request_body("m", "sys", &[item("user", "hi")], &[tool]);
 
@@ -1113,13 +1098,13 @@ mod tests {
 
         let t = b
             .get("tools")
-            .and_then(JsonValue::as_array)
+            .and_then(Value::as_array)
             .and_then(|a| a.first())
             .cloned()
-            .unwrap_or(JsonValue::Null);
+            .unwrap_or(Value::Null);
 
-        assert_eq!(t.get("type").and_then(JsonValue::as_str), Some("function"));
-        assert_eq!(t.get("name").and_then(JsonValue::as_str), Some("add"));
-        assert_eq!(t.get("strict"), Some(&JsonValue::Bool(false)));
+        assert_eq!(t.get("type").and_then(Value::as_str), Some("function"));
+        assert_eq!(t.get("name").and_then(Value::as_str), Some("add"));
+        assert_eq!(t.get("strict"), Some(&Value::Bool(false)));
     }
 }

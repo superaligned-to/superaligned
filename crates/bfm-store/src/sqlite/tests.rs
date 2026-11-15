@@ -1,7 +1,7 @@
 use super::*;
 use crate::port::{StateStore, StorageLike};
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+use serde_json::Value;
 
 fn open(dir: &Path) -> SqliteStore {
     open_sqlite(&dir.join(DEFAULT_FILE)).unwrap_or_else(|err| panic!("{err}"))
@@ -111,15 +111,11 @@ async fn counters_bump_in_sql_and_move_only_the_plain_revision() {
         .unwrap_or_else(|| panic!("the record must exist"));
     assert_eq!(got.content, "body");
     assert_eq!(
-        got.frontmatter
-            .get("accessCount")
-            .and_then(JsonValue::as_f64),
+        got.frontmatter.get("accessCount").and_then(Value::as_f64),
         Some(5.0)
     );
     assert_eq!(
-        got.frontmatter
-            .get("lastAccessed")
-            .and_then(JsonValue::as_str),
+        got.frontmatter.get("lastAccessed").and_then(Value::as_str),
         Some("2026-03-02T00:00:00.000Z")
     );
     assert_eq!(storage.memory_revision().await.ok().flatten(), proj);
@@ -369,14 +365,18 @@ fn related(id: &str, items: &[(&str, &str)]) -> MemoryWrite {
     fm.set("entityRef", "module:billing");
     fm.set(
         "relations",
-        JsonValue::Array(
+        Value::Array(
             items
                 .iter()
                 .map(|(kind, target)| {
-                    JsonValue::Object(vec![
-                        ("type".to_owned(), (*kind).into()),
-                        ("target".to_owned(), (*target).into()),
-                    ])
+                    Value::Object(
+                        vec![
+                            ("type".to_owned(), (*kind).into()),
+                            ("target".to_owned(), (*target).into()),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    )
                 })
                 .collect(),
         ),

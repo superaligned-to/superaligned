@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_service::config::Config;
 use bfm_service::config::LlmProvider;
 use bfm_service::doctor::{
@@ -18,6 +17,7 @@ use bfm_service::llm::{
     CompleteRequest, LlmClient, LlmOptions, Tier, create_llm_client, user_message,
 };
 use bfm_service::llm::{claude, opencode};
+use serde_json::Value;
 use url::Url;
 
 use crate::harness::settings::{parse_settings, read_text_or_legacy, settings_path};
@@ -167,7 +167,7 @@ async fn check_bridge<F: ProbeFetch>(
         Err(_) => {
             err.push(format!(
                 "bridge reachability: {configured} carries url {}, which is not a URL (a scheme such as http:// is required), so the bridge has nothing to call",
-                JsonValue::String(base).to_json_string()
+                Value::String(base)
             ));
             return true;
         }

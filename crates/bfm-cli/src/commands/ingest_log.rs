@@ -1,4 +1,3 @@
-use bfm_core::js_json::JsonValue;
 use bfm_core::temporal::parse_instant;
 use bfm_service::config::Config;
 use bfm_service::ingest_log::{
@@ -46,7 +45,7 @@ fn filters(parsed: &[(String, String)]) -> Result<LogMatch, String> {
     }
     let mut limit = DEFAULT_LIMIT;
     if let Some(raw) = last_of(parsed, "--limit") {
-        let n = JsonValue::String(raw.to_owned()).to_number();
+        let n = raw.trim().parse::<f64>().unwrap_or(f64::NAN);
         if !n.is_finite() || n.fract() != 0.0 || n < 1.0 {
             return Err("--limit takes a whole number of entries, at least 1".to_owned());
         }

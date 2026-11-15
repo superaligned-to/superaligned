@@ -1,4 +1,4 @@
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::temporal::{is_indexable, iso_instant, parse_instant};
 use bfm_service::config::Config;
 use bfm_service::correction_ledger::read_corrections;
@@ -6,6 +6,7 @@ use bfm_service::ingest_log::read_log;
 use bfm_service::recall_feedback::read_recall_feedback;
 use bfm_service::recall_log::read_recall_log;
 use bfm_store::port::StorageLike;
+use serde_json::Value;
 use std::path::Path;
 
 use super::store_write::{now_iso, obj, str_val};
@@ -68,13 +69,13 @@ async fn read_stream<S: StorageLike>(
                 in_window(
                     f.frontmatter
                         .get("updated")
-                        .and_then(JsonValue::as_str)
+                        .and_then(Value::as_str)
                         .unwrap_or(""),
                     b,
                 )
             })
             .map(|f| {
-                let mut m: Vec<(String, JsonValue)> = f
+                let mut m: Vec<(String, Value)> = f
                     .frontmatter
                     .entries()
                     .filter(|(k, _)| *k != "current" && *k != "content")
@@ -82,10 +83,10 @@ async fn read_stream<S: StorageLike>(
                     .collect();
                 m.push((
                     "current".to_owned(),
-                    JsonValue::Bool(is_indexable(&f.frontmatter)),
+                    Value::Bool(is_indexable(&f.frontmatter)),
                 ));
                 m.push(("content".to_owned(), str_val(&f.content)));
-                JsonValue::Object(m).to_json_string()
+                Value::Object(m.into_iter().collect()).to_string()
             })
             .collect(),
         "ingest-log" => {
@@ -123,8 +124,8 @@ async fn read_stream<S: StorageLike>(
     })
 }
 
-fn ns_arr(items: &[String]) -> JsonValue {
-    JsonValue::Array(items.iter().map(|s| str_val(s)).collect())
+fn ns_arr(items: &[String]) -> Value {
+    Value::Array(items.iter().map(|s| str_val(s)).collect())
 }
 
 pub async fn run_export_with<S: StorageLike>(
@@ -198,23 +199,17 @@ pub async fn run_export_with<S: StorageLike>(
             Err(e) => return CommandResult::fail(vec![format!("export failed reading {s}: {e}")]),
         }
     }
-    let mut counts: Vec<(String, JsonValue)> = Vec::new();
+    let mut counts: Vec<(String, Value)> = Vec::new();
     let mut total = 0usize;
     for (s, r) in streams.iter().zip(&records) {
-        counts.push((s.clone(), JsonValue::Number(r.len() as f64)));
+        counts.push((s.clone(), num(r.len() as f64)));
         total += r.len();
     }
-    let iso = |v: Option<f64>| {
-        v.and_then(iso_instant)
-            .map_or(JsonValue::Null, |s| str_val(&s))
-    };
+    let iso = |v: Option<f64>| v.and_then(iso_instant).map_or(Value::Null, |s| str_val(&s));
     let header = obj(vec![
         ("type", str_val("export-header")),
         ("tool", str_val("memory")),
-        (
-            "version",
-            JsonValue::Number(f64::from(EXPORT_FORMAT_VERSION)),
-        ),
+        ("version", num(f64::from(EXPORT_FORMAT_VERSION))),
         ("at", str_val(&at)),
         ("namespace", str_val(&ns)),
         ("streams", ns_arr(&streams)),
@@ -225,8 +220,8 @@ pub async fn run_export_with<S: StorageLike>(
         (
             "coverage",
             obj(vec![
-                ("records", JsonValue::Number(total as f64)),
-                ("streams", JsonValue::Object(counts)),
+                ("records", num(total as f64)),
+                ("streams", Value::Object(counts.into_iter().collect())),
                 (
                     "note",
                     str_val("expired lines and purged records are absent"),
@@ -234,7 +229,7 @@ pub async fn run_export_with<S: StorageLike>(
             ]),
         ),
     ]);
-    let mut lines = vec![header.to_json_string()];
+    let mut lines = vec![header.to_string()];
     for r in records {
         lines.extend(r);
     }
@@ -271,7 +266,7 @@ async fn export_markdown<S: StorageLike>(
             in_window(
                 f.frontmatter
                     .get("updated")
-                    .and_then(JsonValue::as_str)
+                    .and_then(Value::as_str)
                     .unwrap_or(""),
                 b,
             )
@@ -283,7 +278,7 @@ async fn export_markdown<S: StorageLike>(
         .map(|f| {
             f.frontmatter
                 .get("namespace")
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
                 .unwrap_or_default()
         })
         .collect::<std::collections::HashSet<_>>()

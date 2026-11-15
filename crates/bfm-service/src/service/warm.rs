@@ -1,5 +1,5 @@
-use bfm_core::js_json::JsonValue;
 use bfm_core::log;
+use serde_json::Value;
 use std::sync::atomic::Ordering;
 
 use bfm_core::namespaces::namespace_set;
@@ -37,7 +37,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             log::warn(
                 "service",
                 "warm-up projection failed",
-                &[("error", JsonValue::String(err.to_string()))],
+                &[("error", Value::String(err.to_string()))],
             );
         }
         let now = mono();
@@ -51,7 +51,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 log::warn(
                     "service",
                     "warm-up vector load failed",
-                    &[("error", JsonValue::String(err.to_string()))],
+                    &[("error", Value::String(err.to_string()))],
                 );
             }
         }

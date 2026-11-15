@@ -1,43 +1,43 @@
-use bfm_core::js_json::JsonValue;
 use bfm_service::activity::{ActivityRequest, UnlinkedInput};
 use bfm_service::service::{
     ConfirmRequest, Diagnosis, IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn, StartImport,
     Verdict,
 };
 use bfm_store::port::StorageLike;
+use serde_json::Value;
 
 use super::agent::recall_in;
 use super::agent_conv::{bflag, bnum, braw, bstr, json_of, list_response, n, obj, qstr, s};
 use super::{ServiceBackend, fail_of};
 use crate::seam::{Call, Fail, Out};
 
-fn to_value(v: &JsonValue) -> serde_json::Value {
-    serde_json::from_str(&v.to_json_string()).unwrap_or(serde_json::Value::Null)
+fn to_value(v: &Value) -> serde_json::Value {
+    serde_json::from_str(&v.to_string()).unwrap_or(serde_json::Value::Null)
 }
 
 fn q_num(c: &Call<'_>, k: &str) -> Option<f64> {
     c.url
         .get(k)
-        .map(|v| JsonValue::String(v.to_owned()).to_number())
+        .map(|v| v.trim().parse::<f64>().unwrap_or(f64::NAN))
 }
 
 const HEAVY_RECALL_FIELDS: [&str; 4] = ["context", "seeds", "walk", "scores"];
 
-fn slim_recalls(v: JsonValue) -> JsonValue {
-    let JsonValue::Object(fields) = v else {
+fn slim_recalls(v: Value) -> Value {
+    let Value::Object(fields) = v else {
         return v;
     };
-    JsonValue::Object(
+    Value::Object(
         fields
             .into_iter()
             .map(|(k, val)| match (k.as_str(), val) {
-                ("items", JsonValue::Array(items)) => (
+                ("items", Value::Array(items)) => (
                     k,
-                    JsonValue::Array(
+                    Value::Array(
                         items
                             .into_iter()
                             .map(|item| match item {
-                                JsonValue::Object(f) => JsonValue::Object(
+                                Value::Object(f) => Value::Object(
                                     f.into_iter()
                                         .filter(|(name, _)| {
                                             !HEAVY_RECALL_FIELDS.contains(&name.as_str())
@@ -55,10 +55,10 @@ fn slim_recalls(v: JsonValue) -> JsonValue {
     )
 }
 
-fn undo_json(o: &bfm_service::correction_apply::CorrectionUndoOutcome) -> JsonValue {
+fn undo_json(o: &bfm_service::correction_apply::CorrectionUndoOutcome) -> Value {
     let mut out = vec![
-        ("undone", JsonValue::Bool(o.undone)),
-        ("noop", JsonValue::Bool(o.noop)),
+        ("undone", Value::Bool(o.undone)),
+        ("noop", Value::Bool(o.noop)),
     ];
     if let Some(r) = &o.reason {
         out.push(("reason", s(r)));
@@ -76,7 +76,7 @@ fn undo_json(o: &bfm_service::correction_apply::CorrectionUndoOutcome) -> JsonVa
         out.push(("restored", json_of(r)));
     }
     if o.ledger_dropped {
-        out.push(("ledgerDropped", JsonValue::Bool(true)));
+        out.push(("ledgerDropped", Value::Bool(true)));
     }
     obj(out)
 }
@@ -89,8 +89,8 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     let p = c.access;
     let body = c.body;
     let url = c.url;
-    let null = JsonValue::Null;
-    let id = || c.id.map_or(JsonValue::Null, s);
+    let null = Value::Null;
+    let id = || c.id.map_or(Value::Null, s);
     let out: Result<Out, Fail> = match c.key {
         "GET /v1/ingest-log/health" => svc
             .ingest_health(p, q_num(c, "windowHours"))
@@ -121,7 +121,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         "POST /v1/ingest" => {
             async {
                 let items: Vec<serde_json::Value> = match body.get("items") {
-                    Some(JsonValue::Array(list)) => list.iter().map(to_value).collect(),
+                    Some(Value::Array(list)) => list.iter().map(to_value).collect(),
                     Some(_) => return Err(Fail::new(400, "items must be an array")),
                     None => vec![to_value(body)],
                 };
@@ -252,14 +252,14 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 &docs,
                 |d| format!("{}:{}", d.imported_at, d.slug),
                 true,
-                |page| JsonValue::Array(page.iter().map(json_of).collect()),
+                |page| Value::Array(page.iter().map(json_of).collect()),
             ),
         },
         "POST /v1/memories/confirm" => svc
             .confirm(
                 p,
                 &ConfirmRequest {
-                    ids: braw(body, "ids").unwrap_or(JsonValue::Null),
+                    ids: braw(body, "ids").unwrap_or(Value::Null),
                 },
             )
             .await
@@ -292,11 +292,11 @@ mod tests {
 
     #[test]
     fn the_summary_view_drops_the_heavy_recall_fields() {
-        let src = JsonValue::from_json_str(
+        let src = serde_json::from_str::<Value>(
             r#"{"namespace":"a","items":[{"at":"t","prompt":"p","context":"c","seeds":[1],"walk":[],"scores":{},"selectedIds":["x"]}],"nextCursor":null}"#,
         )
         .unwrap_or_else(|err| panic!("{err}"));
-        let out = slim_recalls(src).to_json_string();
+        let out = slim_recalls(src).to_string();
         assert_eq!(
             out,
             r#"{"namespace":"a","items":[{"at":"t","prompt":"p","selectedIds":["x"]}],"nextCursor":null}"#

@@ -1,5 +1,5 @@
-use bfm_core::js_json::JsonValue;
 use bfm_core::log;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -114,8 +114,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                                 "service",
                                 "idle flush failed",
                                 &[
-                                    ("sessionKey", JsonValue::String(req.session_key.to_string())),
-                                    ("error", JsonValue::String(err.to_string())),
+                                    ("sessionKey", Value::String(req.session_key.to_string())),
+                                    ("error", Value::String(err.to_string())),
                                 ],
                             );
                             false

@@ -12,7 +12,9 @@ use std::path::Path;
 
 use serde::de::DeserializeOwned;
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
+use serde_json::Map;
+use serde_json::Value;
 
 use crate::port::{LockFailed, StoreError};
 use crate::registry::{
@@ -303,7 +305,7 @@ pub struct DroppedRead {
 
 #[must_use]
 fn parse_dropped(raw: &str) -> Option<u64> {
-    let value = JsonValue::from_json_str(raw).ok()?;
+    let value = serde_json::from_str::<Value>(raw).ok()?;
     let dropped = value.get("dropped")?.as_f64()?;
     if dropped.is_finite() && dropped >= 0.0 {
         // Dropped counts are written as integers; a corrupt fractional value
@@ -348,9 +350,9 @@ pub async fn record_dropped(target: &Path) -> Result<(), StoreError> {
     one_per_file(target, || async {
         let read = read_dropped_count(target).await?;
         let next = read.count + 1;
-        let mut counter = JsonValue::Object(Vec::new());
-        counter.object_insert("dropped", JsonValue::Number(next as f64));
-        let body = format!("{}\n", counter.to_json_string());
+        let mut counter = Value::Object(Map::new());
+        counter["dropped"] = num(next as f64);
+        let body = format!("{}\n", counter);
         match write_state_file(target, &body).await {
             Ok(()) => Ok(()),
             Err(error) if error.is_persistence() => Err(error),

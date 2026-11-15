@@ -2,9 +2,10 @@ use std::sync::Arc;
 
 use bfm_core::access::AccessContext;
 use bfm_core::graph::store::GraphStore;
-use bfm_core::js_json::JsonValue;
 use bfm_core::recall::RecallDeps;
 use bfm_store::port::StorageLike;
+use serde_json::Map;
+use serde_json::Value;
 
 use crate::admin::eff::{n, obj, s};
 use crate::admin::probe_jobs::{ProbeJobStart, SweepFn, SweepScore, SweepSummary};
@@ -20,11 +21,11 @@ use super::agent::{RecallOverrides, graph_options_of, resolve_agent_settings};
 use super::settings::SharedSettings;
 use super::vectors::{ArmedSearch, arm_one, snapshot};
 
-fn num_of(v: &JsonValue, key: &str) -> Option<f64> {
-    v.get(key).and_then(JsonValue::as_f64)
+fn num_of(v: &Value, key: &str) -> Option<f64> {
+    v.get(key).and_then(Value::as_f64)
 }
 
-fn overrides_of(c: &JsonValue) -> RecallOverrides {
+fn overrides_of(c: &Value) -> RecallOverrides {
     RecallOverrides {
         limit: num_of(c, "limit"),
         budget_tokens: num_of(c, "budgetTokens"),
@@ -38,11 +39,11 @@ fn overrides_of(c: &JsonValue) -> RecallOverrides {
     }
 }
 
-fn ser<T: serde::Serialize>(v: &T) -> JsonValue {
+fn ser<T: serde::Serialize>(v: &T) -> Value {
     serde_json::to_string(v)
         .ok()
-        .and_then(|t| JsonValue::from_json_str(&t).ok())
-        .unwrap_or(JsonValue::Null)
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .unwrap_or(Value::Null)
 }
 
 pub(crate) struct SweepEnv<S: StorageLike + 'static> {
@@ -58,20 +59,20 @@ async fn sweep_json<S: StorageLike + 'static>(
     access: &AccessContext<'_>,
     prompt: &str,
     ns: &str,
-    combos: &JsonValue,
-) -> Result<JsonValue, Fault> {
-    let list = combos.as_array().unwrap_or(&[]);
+    combos: &Value,
+) -> Result<Value, Fault> {
+    let list = combos.as_array().map_or(&[][..], Vec::as_slice);
     if list.is_empty() {
         return Err(Fault::bad_request("combinations must not be empty"));
     }
     let eff = env.settings.read().await;
     let base = resolve_agent_settings(&eff, access.token_id, &RecallOverrides::default());
-    let empty = JsonValue::Object(Vec::new());
+    let empty = Value::Object(Map::new());
     let combinations: Vec<Combination> = list
         .iter()
         .enumerate()
         .map(|(i, raw)| {
-            let c = if matches!(raw, JsonValue::Object(_)) {
+            let c = if matches!(raw, Value::Object(_)) {
                 raw
             } else {
                 &empty
@@ -79,7 +80,7 @@ async fn sweep_json<S: StorageLike + 'static>(
             let r = resolve_agent_settings(&eff, access.token_id, &overrides_of(c));
             Combination {
                 id: match c.get("id") {
-                    Some(JsonValue::String(id)) => id.clone(),
+                    Some(Value::String(id)) => id.clone(),
                     _ => format!("c{i}"),
                 },
                 limit: r.limit as i64,
@@ -176,19 +177,19 @@ async fn sweep_json<S: StorageLike + 'static>(
                     _ => Some(c),
                 },
             );
-    let influence: Vec<JsonValue> = report
+    let influence: Vec<Value> = report
         .influence
         .iter()
         .map(|i| {
             obj(vec![
                 ("knob", s(i.knob.clone())),
-                ("influential", JsonValue::Bool(i.influential)),
+                ("influential", Value::Bool(i.influential)),
                 ("comparisons", n(i.comparisons as f64)),
                 ("detail", s(i.detail.clone())),
             ])
         })
         .collect();
-    let rows: Vec<JsonValue> = report
+    let rows: Vec<Value> = report
         .combinations
         .iter()
         .map(|c| {
@@ -214,18 +215,18 @@ async fn sweep_json<S: StorageLike + 'static>(
                         ),
                     ]),
                 ),
-                ("bind", c.result.bind.as_ref().map_or(JsonValue::Null, ser)),
+                ("bind", c.result.bind.as_ref().map_or(Value::Null, ser)),
                 ("selectedCount", n(c.result.included_memories.len() as f64)),
-                ("truncated", JsonValue::Bool(c.result.truncated)),
-                ("clamped", JsonValue::Bool(c.clamped)),
+                ("truncated", Value::Bool(c.result.truncated)),
+                ("clamped", Value::Bool(c.clamped)),
             ])
         })
         .collect();
     let mut out = vec![
         ("mode", s("sweep")),
         ("searches", n(report.searches as f64)),
-        ("influence", JsonValue::Array(influence)),
-        ("combinations", JsonValue::Array(rows)),
+        ("influence", Value::Array(influence)),
+        ("combinations", Value::Array(rows)),
     ];
     if let Some(w) = winner {
         out.push((
@@ -234,7 +235,7 @@ async fn sweep_json<S: StorageLike + 'static>(
                 ("id", s(w.id.clone())),
                 (
                     "selected",
-                    JsonValue::Array(
+                    Value::Array(
                         w.result
                             .included_memories
                             .iter()
@@ -248,30 +249,30 @@ async fn sweep_json<S: StorageLike + 'static>(
     Ok(obj(out))
 }
 
-fn summary_of(report: &JsonValue) -> SweepSummary {
+fn summary_of(report: &Value) -> SweepSummary {
     let rows = report
         .get("combinations")
-        .and_then(JsonValue::as_array)
-        .unwrap_or(&[]);
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
     SweepSummary {
         combinations: rows
             .iter()
             .map(|c| SweepScore {
                 id: c
                     .get("id")
-                    .and_then(JsonValue::as_str)
+                    .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned(),
                 selected: c
                     .get("selectedCount")
-                    .and_then(JsonValue::as_f64)
+                    .and_then(Value::as_f64)
                     .unwrap_or(0.0) as usize,
             })
             .collect(),
         winner: report
             .get("winner")
             .and_then(|w| w.get("id"))
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .map(str::to_owned),
     }
 }
@@ -291,8 +292,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         access: &AccessContext<'_>,
         prompt: &str,
-        combos: &JsonValue,
-    ) -> Result<JsonValue, Fault> {
+        combos: &Value,
+    ) -> Result<Value, Fault> {
         if !access.capabilities.admin {
             return Err(Fault::service(
                 ServiceCode::Forbidden,
@@ -312,8 +313,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn start_probe(
         &self,
         access: &AccessContext<'_>,
-        combos: &JsonValue,
-    ) -> Result<JsonValue, Fault> {
+        combos: &Value,
+    ) -> Result<Value, Fault> {
         if !access.capabilities.admin {
             return Err(Fault::service(
                 ServiceCode::Forbidden,
@@ -328,7 +329,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 set.reason.unwrap_or_else(|| "nothing to run".to_owned()),
             ));
         }
-        if combos.as_array().is_none_or(<[JsonValue]>::is_empty) {
+        if combos.as_array().is_none_or(Vec::is_empty) {
             return Err(Fault::bad_request("combinations must not be empty"));
         }
         let env = Arc::new(self.sweep_env());
@@ -367,16 +368,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn probe_status(
         &self,
         access: &AccessContext<'_>,
-        raw_id: &JsonValue,
-    ) -> Result<JsonValue, Fault> {
-        let JsonValue::String(id) = raw_id else {
+        raw_id: &Value,
+    ) -> Result<Value, Fault> {
+        let Value::String(id) = raw_id else {
             return Err(Fault::bad_request("jobId must be a string"));
         };
         let missing = || Fault::not_found(format!("no such probe run: {id}"));
         let job = self.probes.get(id).ok_or_else(missing)?;
         let ns = job
             .get("namespace")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .unwrap_or_default();
         if !access.can_read(ns) {
             return Err(missing());
@@ -425,7 +426,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(())
     }
 
-    pub async fn overview(&self, access: &AccessContext<'_>) -> Result<JsonValue, Fault> {
+    pub async fn overview(&self, access: &AccessContext<'_>) -> Result<Value, Fault> {
         if !access.capabilities.admin {
             return Err(Fault::service(
                 ServiceCode::Forbidden,

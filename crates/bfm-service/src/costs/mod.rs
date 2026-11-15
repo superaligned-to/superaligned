@@ -17,7 +17,7 @@ pub mod summary;
 
 use serde::{Deserialize, Serialize};
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 /// `TokenCounts`: absent fields are absent, not zero.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,11 +183,11 @@ pub async fn with_cost_stage<T>(stage: &str, work: impl std::future::Future<Outp
 pub async fn with_request_context<T>(
     operation: &str,
     token_id: &str,
-    body: &JsonValue,
+    body: &Value,
     work: impl std::future::Future<Output = T>,
 ) -> T {
     let namespace = match body.get("namespace") {
-        Some(JsonValue::String(s)) => Some(s.clone()),
+        Some(Value::String(s)) => Some(s.clone()),
         _ => None,
     };
     let context = CostContext {
@@ -235,7 +235,7 @@ pub struct UsageAttempt {
     #[serde(rename = "durationMs", skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<i64>,
     #[serde(rename = "rawUsage", skip_serializing_if = "Option::is_none")]
-    pub raw_usage: Option<JsonValue>,
+    pub raw_usage: Option<Value>,
     #[serde(rename = "returnedModel", skip_serializing_if = "Option::is_none")]
     pub returned_model: Option<String>,
     #[serde(rename = "serviceTier", skip_serializing_if = "Option::is_none")]
@@ -282,17 +282,17 @@ pub fn set_clock(now: Option<NowFn>) {
 /// The wire view of a ledger type: `serde_json` once, through the core value,
 /// so callers (and lanes) need no serde of their own.
 #[must_use]
-pub fn to_json_value<T: serde::Serialize>(value: &T) -> JsonValue {
+pub fn to_json_value<T: serde::Serialize>(value: &T) -> Value {
     match serde_json::to_string(value) {
-        Ok(raw) => JsonValue::from_json_str(&raw).unwrap_or(JsonValue::Null),
-        Err(_) => JsonValue::Null,
+        Ok(raw) => serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null),
+        Err(_) => Value::Null,
     }
 }
 
 /// `value.to_json()`: the wire view for every serialize-able ledger type.
 pub trait Wire: serde::Serialize {
     #[must_use]
-    fn to_json(&self) -> JsonValue
+    fn to_json(&self) -> Value
     where
         Self: Sized,
     {
@@ -303,19 +303,19 @@ pub trait Wire: serde::Serialize {
 impl<T: serde::Serialize + Sized> Wire for T {}
 
 /// The inverse of [`to_json_value`], for fixtures and lanes.
-pub fn from_json_value<T: serde::de::DeserializeOwned>(value: &JsonValue) -> Result<T, String> {
-    serde_json::from_str(&value.to_json_string()).map_err(|error| error.to_string())
+pub fn from_json_value<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T, String> {
+    serde_json::from_str(&value.to_string()).map_err(|error| error.to_string())
 }
 
 impl UsageAttempt {
     /// Deserialize one attempt from a fixture/ledger value.
-    pub fn from_value(value: &JsonValue) -> Result<Self, String> {
+    pub fn from_value(value: &Value) -> Result<Self, String> {
         from_json_value(value)
     }
 
     /// The wire view.
     #[must_use]
-    pub fn to_value(&self) -> JsonValue {
+    pub fn to_value(&self) -> Value {
         to_json_value(self)
     }
 }
@@ -326,10 +326,11 @@ mod carried_tests {
 
     #[tokio::test]
     async fn spawned_work_keeps_the_request_attribution_and_spend() {
-        let body = JsonValue::Object(vec![(
-            "namespace".to_owned(),
-            JsonValue::String("ns".to_owned()),
-        )]);
+        let body = Value::Object(
+            vec![("namespace".to_owned(), Value::String("ns".to_owned()))]
+                .into_iter()
+                .collect(),
+        );
         let (seen, spend) = capture_spend(with_request_context("recalls", "tok", &body, async {
             tokio::spawn(carried(async {
                 CAPTURED_SPEND

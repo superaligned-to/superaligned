@@ -98,7 +98,7 @@ fn main() {
         bfm_core::log::error(
             "server",
             "bfm-server failed to start",
-            &[("error", bfm_core::js_json::JsonValue::String(e))],
+            &[("error", serde_json::Value::String(e))],
         );
         std::process::exit(1);
     }

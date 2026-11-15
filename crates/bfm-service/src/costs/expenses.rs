@@ -5,9 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use bfm_core::js_json::JsonValue;
 use bfm_store::port::StoreError;
 use bfm_store::registry::{read_state, with_state_lock, write_state_file};
+use serde_json::Value;
 
 use super::now_iso;
 use super::pricing::usd;
@@ -117,12 +117,12 @@ fn valid_amount(amount: &str) -> bool {
     }
 }
 
-fn text_field<'a>(body: &'a JsonValue, key: &str) -> Option<&'a str> {
-    body.get(key).and_then(JsonValue::as_str)
+fn text_field<'a>(body: &'a Value, key: &str) -> Option<&'a str> {
+    body.get(key).and_then(Value::as_str)
 }
 
 /// `addExpense`: validate, then the locked idempotent insert.
-pub async fn add_expense(data_dir: &Path, body: &JsonValue) -> Result<Expense, ExpenseError> {
+pub async fn add_expense(data_dir: &Path, body: &Value) -> Result<Expense, ExpenseError> {
     let Some(id) = text_field(body, "id").filter(|id| valid_id(id)) else {
         return Err(refuse("A unique expense ID is required"));
     };
@@ -204,7 +204,7 @@ pub async fn add_expense(data_dir: &Path, body: &JsonValue) -> Result<Expense, E
 }
 
 /// `voidExpense`: stamps `voidedAt` once.
-pub async fn void_expense(data_dir: &Path, id: &JsonValue) -> Result<(), ExpenseError> {
+pub async fn void_expense(data_dir: &Path, id: &Value) -> Result<(), ExpenseError> {
     let Some(id) = id.as_str() else {
         return Err(refuse("Expense ID is required"));
     };
@@ -235,8 +235,8 @@ mod tests {
         crate::test_support::bound_dir(prefix)
     }
 
-    fn body(id: &str, date: &str, label: &str, category: &str, amount: &str) -> JsonValue {
-        JsonValue::from_json_str(&format!(
+    fn body(id: &str, date: &str, label: &str, category: &str, amount: &str) -> Value {
+        serde_json::from_str::<Value>(&format!(
             r#"{{"id":"{id}","date":"{date}","label":"{label}","category":"{category}","amountUsd":"{amount}"}}"#
         ))
         .unwrap_or_else(|error| panic!("{error}"))
@@ -307,7 +307,7 @@ mod tests {
             .unwrap_or_else(|| panic!("{case} refused"));
             assert_eq!(error.message, message, "{case}");
         }
-        void_expense(&dir, &JsonValue::String("exp-2026-03-01-a".to_owned()))
+        void_expense(&dir, &Value::String("exp-2026-03-01-a".to_owned()))
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         let entries = read_expenses(&dir)
@@ -329,7 +329,7 @@ mod tests {
         .err()
         .unwrap_or_else(|| panic!("refused"));
         assert_eq!(error.message, "Expense ID is already used");
-        let error = void_expense(&dir, &JsonValue::String("nope".to_owned()))
+        let error = void_expense(&dir, &Value::String("nope".to_owned()))
             .await
             .err()
             .unwrap_or_else(|| panic!("refused"));

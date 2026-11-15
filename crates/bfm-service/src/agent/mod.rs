@@ -7,7 +7,7 @@ mod tool;
 use std::collections::HashSet;
 use std::time::Duration;
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::llm::{CompletionUsage, LlmError};
@@ -154,13 +154,13 @@ fn call<D>(
     draft: &mut D,
     seen: &mut HashSet<(String, String)>,
     name: &str,
-    args: &JsonValue,
+    args: &Value,
 ) -> Result<String, String> {
     let tool = tools
         .find(name)
         .ok_or_else(|| format!("unknown tool {name}"))?;
 
-    let raw = args.to_json_string();
+    let raw = args.to_string();
 
     if raw.len() > MAX_ARGS_BYTES {
         return Err(format!(
@@ -292,8 +292,8 @@ mod tests {
         }
     }
 
-    fn json(s: &str) -> JsonValue {
-        JsonValue::from_json_str(s).unwrap_or(JsonValue::Null)
+    fn json(s: &str) -> Value {
+        serde_json::from_str::<Value>(s).unwrap_or(Value::Null)
     }
 
     fn lim() -> Limits {
@@ -335,11 +335,8 @@ mod tests {
                 schema: schema.clone(),
             },
             true,
-            |d: &mut Vec<String>, a: &JsonValue| {
-                let t = a
-                    .get("text")
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or_default();
+            |d: &mut Vec<String>, a: &Value| {
+                let t = a.get("text").and_then(Value::as_str).unwrap_or_default();
 
                 if t == "boom" {
                     return Err("boom is refused".to_owned());
@@ -357,11 +354,8 @@ mod tests {
                 schema,
             },
             false,
-            |d: &mut Vec<String>, a: &JsonValue| {
-                let t = a
-                    .get("text")
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or_default();
+            |d: &mut Vec<String>, a: &Value| {
+                let t = a.get("text").and_then(Value::as_str).unwrap_or_default();
 
                 d.push(format!("n:{t}"));
                 Ok("noted".to_owned())

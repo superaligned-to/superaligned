@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use super::cli::{CliCall, CliRunner, Readiness, discover, probe_flags, workspace};
 use super::codex::{LoginStatus, build_prompt, summarize_stderr};
@@ -75,26 +75,30 @@ pub fn read_session_list(stdout: &str) -> Vec<String> {
 /// The generated config: the operator's `providers` (custom gateways live
 /// there) and nothing else they configured, plus a rule denying every action.
 #[must_use]
-pub fn contained_config(user: Option<&str>) -> JsonValue {
+pub fn contained_config(user: Option<&str>) -> Value {
     let mut out = vec![(
         "$schema".to_owned(),
-        JsonValue::String(CONFIG_SCHEMA.to_owned()),
+        Value::String(CONFIG_SCHEMA.to_owned()),
     )];
     if let Some(p) = user
-        .and_then(|t| JsonValue::from_json_str(t).ok())
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
         .and_then(|v| v.get("providers").cloned())
     {
         out.push(("providers".to_owned(), p));
     }
     out.push((
         "permissions".to_owned(),
-        JsonValue::Array(vec![JsonValue::Object(vec![
-            ("action".to_owned(), JsonValue::String("*".to_owned())),
-            ("effect".to_owned(), JsonValue::String("deny".to_owned())),
-            ("resource".to_owned(), JsonValue::String("*".to_owned())),
-        ])]),
+        Value::Array(vec![Value::Object(
+            vec![
+                ("action".to_owned(), Value::String("*".to_owned())),
+                ("effect".to_owned(), Value::String("deny".to_owned())),
+                ("resource".to_owned(), Value::String("*".to_owned())),
+            ]
+            .into_iter()
+            .collect(),
+        )]),
     ));
-    JsonValue::Object(out)
+    Value::Object(out.into_iter().collect())
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -105,11 +109,11 @@ pub struct Events {
     pub usage: Option<CompletionUsage>,
 }
 
-fn tokens(part: &JsonValue, key: &str) -> f64 {
-    match part.get("tokens").and_then(|t| t.get(key)) {
-        Some(JsonValue::Number(n)) if n.is_finite() => *n,
-        _ => 0.0,
-    }
+fn tokens(part: &Value, key: &str) -> f64 {
+    part.get("tokens")
+        .and_then(|t| t.get(key))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
 }
 
 /// The `--format json` event stream: text parts concatenated in order, the
@@ -122,19 +126,19 @@ pub fn read_events(stdout: &str) -> Events {
         if !line.starts_with('{') {
             continue;
         }
-        let Ok(v) = JsonValue::from_json_str(line) else {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
         };
         if ev.session.is_none() {
             ev.session = v
                 .get("sessionID")
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
                 .map(str::to_owned);
         }
         let part = v.get("part");
-        match v.get("type").and_then(JsonValue::as_str) {
+        match v.get("type").and_then(Value::as_str) {
             Some("text") => {
-                if let Some(t) = part.and_then(|p| p.get("text")).and_then(JsonValue::as_str) {
+                if let Some(t) = part.and_then(|p| p.get("text")).and_then(Value::as_str) {
                     ev.text.push_str(t);
                 }
             }
@@ -142,8 +146,8 @@ pub fn read_events(stdout: &str) -> Events {
                 let e = v.get("error");
                 ev.error = Some(
                     e.and_then(|e| e.get("message"))
-                        .and_then(JsonValue::as_str)
-                        .or_else(|| e.and_then(|e| e.get("type")).and_then(JsonValue::as_str))
+                        .and_then(Value::as_str)
+                        .or_else(|| e.and_then(|e| e.get("type")).and_then(Value::as_str))
                         .unwrap_or("opencode reported an error")
                         .to_owned(),
                 );
@@ -197,7 +201,7 @@ async fn contain(home: &str, base: &BTreeMap<String, String>) -> Result<Containe
         let cfg = contained_config(user.as_deref());
         tokio::fs::write(
             config_home.join("opencode").join("opencode.json"),
-            cfg.to_json_string(),
+            cfg.to_string(),
         )
         .await
     }
@@ -411,7 +415,7 @@ mod tests {
         let user = r#"{"model":"x/y","mcp":{"servers":{"a":{}}},"plugins":["p"],"permissions":[{"action":"*","effect":"allow","resource":"*"}],"providers":{"gw":{"settings":{"baseURL":"https://gw"}}}}"#;
         let c = contained_config(Some(user));
         assert_eq!(
-            c.to_json_string(),
+            c.to_string(),
             r#"{"$schema":"https://opencode.ai/config.json","providers":{"gw":{"settings":{"baseURL":"https://gw"}}},"permissions":[{"action":"*","effect":"deny","resource":"*"}]}"#
         );
         let bare = contained_config(Some("// jsonc is skipped\n{}"));

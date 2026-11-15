@@ -2,14 +2,14 @@ use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use crate::js_json::JsonValue;
 use bfm_scrub::scrub_text;
+use serde_json::{Map, Value};
 
 pub type Sink = fn(&str);
 
 static SINK: Mutex<Option<Sink>> = Mutex::new(None);
 
-static RING: Mutex<Vec<JsonValue>> = Mutex::new(Vec::new());
+static RING: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 const RING_MAX: usize = 50;
 
@@ -74,12 +74,12 @@ pub fn set_level(level: Level) {
     LEVEL.store(level as u8, Ordering::Relaxed);
 }
 
-pub fn recent_problems() -> JsonValue {
+pub fn recent_problems() -> Value {
     let g = match RING.lock() {
         Ok(g) => g,
         Err(p) => p.into_inner(),
     };
-    JsonValue::Array(g.iter().rev().cloned().collect())
+    Value::Array(g.iter().rev().cloned().collect())
 }
 
 pub fn reset_problems() {
@@ -96,45 +96,40 @@ pub fn set_sink(sink: Option<Sink>) {
     }
 }
 
-fn emit(level: Level, component: &str, msg: &str, fields: &[(&str, JsonValue)]) {
+fn emit(level: Level, component: &str, msg: &str, fields: &[(&str, Value)]) {
     let write = (level as u8) <= LEVEL.load(Ordering::Relaxed);
     if !write && level == Level::Info {
         return;
     }
-    let mut entries = vec![
-        (
-            "ts".to_owned(),
-            JsonValue::String(crate::iso_instant(now_ms()).unwrap_or_default()),
-        ),
-        (
-            "level".to_owned(),
-            JsonValue::String(level.as_str().to_owned()),
-        ),
-        (
-            "component".to_owned(),
-            JsonValue::String(component.to_owned()),
-        ),
-        ("msg".to_owned(), JsonValue::String(scrub_text(msg))),
-    ];
+    let mut entries = Map::new();
+    entries.insert(
+        "ts".to_owned(),
+        Value::String(crate::iso_instant(now_ms()).unwrap_or_default()),
+    );
+    entries.insert("level".to_owned(), Value::String(level.as_str().to_owned()));
+    entries.insert("component".to_owned(), Value::String(component.to_owned()));
+    entries.insert("msg".to_owned(), Value::String(scrub_text(msg)));
+    let mut fields_only = Map::new();
     for (k, v) in fields {
         let v = match v {
-            JsonValue::String(s) => JsonValue::String(scrub_text(s)),
+            Value::String(s) => Value::String(scrub_text(s)),
             other => other.clone(),
         };
-        entries.push(((*k).to_owned(), v));
+        fields_only.insert((*k).to_owned(), v.clone());
+        entries.insert((*k).to_owned(), v);
     }
     // Pushed after the scrubbed fields: the scrubber masks 32-hex ids as tokens.
     if let Some(id) = SCOPE.with(|c| c.borrow().as_ref().map(|sc| sc.id.clone())) {
-        entries.push(("request_id".to_owned(), JsonValue::String(id)));
+        fields_only.insert("request_id".to_owned(), Value::String(id.clone()));
+        entries.insert("request_id".to_owned(), Value::String(id));
     }
     if level != Level::Info {
-        let fields_only: Vec<(String, JsonValue)> = entries.iter().skip(4).cloned().collect();
-        let item = JsonValue::Object(vec![
-            ("at".to_owned(), entries[0].1.clone()),
-            ("level".to_owned(), entries[1].1.clone()),
-            ("message".to_owned(), entries[3].1.clone()),
-            ("fields".to_owned(), JsonValue::Object(fields_only)),
-        ]);
+        let mut item = Map::new();
+        item.insert("at".to_owned(), entries["ts"].clone());
+        item.insert("level".to_owned(), entries["level"].clone());
+        item.insert("message".to_owned(), entries["msg"].clone());
+        item.insert("fields".to_owned(), Value::Object(fields_only));
+        let item = Value::Object(item);
         let mut g = match RING.lock() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
@@ -147,7 +142,7 @@ fn emit(level: Level, component: &str, msg: &str, fields: &[(&str, JsonValue)]) 
     if !write {
         return;
     }
-    let line = JsonValue::Object(entries).to_json_string();
+    let line = Value::Object(entries).to_string();
     let sink = match SINK.lock() {
         Ok(g) => *g,
         Err(p) => *p.into_inner(),
@@ -164,15 +159,15 @@ fn now_ms() -> f64 {
         .map_or(0.0, |d| d.as_millis() as f64)
 }
 
-pub fn info(component: &str, msg: &str, fields: &[(&str, JsonValue)]) {
+pub fn info(component: &str, msg: &str, fields: &[(&str, Value)]) {
     emit(Level::Info, component, msg, fields);
 }
 
-pub fn warn(component: &str, msg: &str, fields: &[(&str, JsonValue)]) {
+pub fn warn(component: &str, msg: &str, fields: &[(&str, Value)]) {
     emit(Level::Warn, component, msg, fields);
 }
 
-pub fn error(component: &str, msg: &str, fields: &[(&str, JsonValue)]) {
+pub fn error(component: &str, msg: &str, fields: &[(&str, Value)]) {
     emit(Level::Error, component, msg, fields);
 }
 
@@ -216,19 +211,19 @@ mod tests {
         warn(
             "core",
             "hidden",
-            &[("detail", JsonValue::String("x".to_owned()))],
+            &[("detail", Value::String("x".to_owned()))],
         );
         error("core", "shown", &[]);
         let lines = take();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("\"level\":\"error\""));
-        let JsonValue::Array(items) = recent_problems() else {
+        let Value::Array(items) = recent_problems() else {
             panic!("problems is an array");
         };
         assert!(
             items
                 .iter()
-                .any(|i| i.to_json_string().contains("\"message\":\"hidden\""))
+                .any(|i| i.to_string().contains("\"message\":\"hidden\""))
         );
 
         set_level(Level::Info);
@@ -237,7 +232,7 @@ mod tests {
             "token sk-abcdefghijklmnopqrstuvwx",
             &[(
                 "detail",
-                JsonValue::String("sk-zyxwvutsrqponmlkjihgfed".to_owned()),
+                Value::String("sk-zyxwvutsrqponmlkjihgfed".to_owned()),
             )],
         );
         let line = take().remove(0);

@@ -138,7 +138,7 @@ pub struct Route {
 
 fn entry<'a>(entries: &'a StoreEntries, key: &str) -> Option<&'a str> {
     effective_get(entries, key)
-        .and_then(bfm_core::js_json::JsonValue::as_str)
+        .and_then(serde_json::Value::as_str)
         .filter(|v| !v.is_empty())
 }
 
@@ -223,12 +223,7 @@ mod tests {
     fn entries(pairs: &[(&str, &str)]) -> StoreEntries {
         pairs
             .iter()
-            .map(|(k, v)| {
-                (
-                    (*k).to_owned(),
-                    bfm_core::js_json::JsonValue::String((*v).to_owned()),
-                )
-            })
+            .map(|(k, v)| ((*k).to_owned(), serde_json::Value::String((*v).to_owned())))
             .collect()
     }
 
@@ -273,20 +268,20 @@ mod tests {
     fn config_with(provider: &str, base_url: &str) -> Config {
         // A minimal config object, built the way the parser builds one, so the
         // test keeps working if the parser grows a field.
-        let mut raw = bfm_core::js_json::JsonValue::Object(vec![]);
-        if let bfm_core::js_json::JsonValue::Object(entries) = &mut raw {
-            entries.push((
+        let mut raw = serde_json::Value::Object(vec![].into_iter().collect());
+        if let serde_json::Value::Object(entries) = &mut raw {
+            entries.insert(
                 "data_dir".to_owned(),
-                bfm_core::js_json::JsonValue::String("/tmp/memory-select".to_owned()),
-            ));
-            entries.push((
+                serde_json::Value::String("/tmp/memory-select".to_owned()),
+            );
+            entries.insert(
                 "llm_provider".to_owned(),
-                bfm_core::js_json::JsonValue::String(provider.to_owned()),
-            ));
-            entries.push((
+                serde_json::Value::String(provider.to_owned()),
+            );
+            entries.insert(
                 "llm_base_url".to_owned(),
-                bfm_core::js_json::JsonValue::String(base_url.to_owned()),
-            ));
+                serde_json::Value::String(base_url.to_owned()),
+            );
         }
         crate::config::parse_config(&raw, &bfm_core::compat::Env::new(), "/tmp/memory-home")
             .unwrap_or_else(|error| panic!("{error}"))

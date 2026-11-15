@@ -1,14 +1,14 @@
 use std::collections::HashSet;
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::toml_json;
+use serde_json::{Map, Value};
 
 use super::{
     Category, DESC_MAX, EXTRACT_MAX, EdgeType, EntityType, Instructions, JUDGE_MAX, Profile,
     ProfileError, valid_id, valid_name,
 };
 
-type Entries = [(String, JsonValue)];
+type Entries = Map<String, Value>;
 type ItemParser<T> = fn(&Entries, &str) -> Result<(String, T), ProfileError>;
 
 pub fn parse_profile(text: &str, expect_id: Option<&str>) -> Result<Profile, ProfileError> {
@@ -159,7 +159,7 @@ fn edge_type(ent: &Entries, path: &str) -> Result<(String, EdgeType), ProfileErr
 fn prefixes(ent: &Entries, key: &str, path: &str) -> Result<Vec<String>, ProfileError> {
     let here = format!("{path}.{key}");
 
-    let Some(items) = get(ent, key).and_then(JsonValue::as_array) else {
+    let Some(items) = get(ent, key).and_then(Value::as_array) else {
         return fail(&here, "Required, as an array of entity prefixes");
     };
 
@@ -202,7 +202,7 @@ fn name_of(ent: &Entries, key: &str, path: &str) -> Result<String, ProfileError>
 fn unit(ent: &Entries, key: &str, path: &str) -> Result<f64, ProfileError> {
     let here = format!("{path}.{key}");
 
-    match get(ent, key).and_then(JsonValue::as_f64) {
+    match get(ent, key).and_then(Value::as_f64) {
         Some(n) if n.is_finite() && (0.0..=1.0).contains(&n) => Ok(n),
         Some(_) => fail(&here, "must be a number from 0 to 1"),
         None => fail(&here, "Required, as a number from 0 to 1"),
@@ -212,7 +212,7 @@ fn unit(ent: &Entries, key: &str, path: &str) -> Result<f64, ProfileError> {
 fn opt_bool(ent: &Entries, key: &str, path: &str) -> Result<bool, ProfileError> {
     match get(ent, key) {
         None => Ok(false),
-        Some(JsonValue::Bool(b)) => Ok(*b),
+        Some(Value::Bool(b)) => Ok(*b),
         Some(_) => fail(&format!("{path}.{key}"), "must be true or false"),
     }
 }
@@ -263,7 +263,7 @@ fn valid_color(c: &str) -> bool {
     c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|x| x.is_ascii_hexdigit())
 }
 
-fn table<'a>(val: &'a JsonValue, path: &str) -> Result<&'a Entries, ProfileError> {
+fn table<'a>(val: &'a Value, path: &str) -> Result<&'a Entries, ProfileError> {
     match val.as_object() {
         Some(ent) => Ok(ent),
         None => fail(path, "expected a table"),
@@ -280,8 +280,8 @@ fn only_keys(ent: &Entries, allowed: &[&str], path: &str) -> Result<(), ProfileE
     Ok(())
 }
 
-fn get<'a>(ent: &'a Entries, key: &str) -> Option<&'a JsonValue> {
-    ent.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+fn get<'a>(ent: &'a Entries, key: &str) -> Option<&'a Value> {
+    ent.get_key_value(key).map(|(_, v)| v)
 }
 
 fn fail<T>(path: &str, msg: impl AsRef<str>) -> Result<T, ProfileError> {

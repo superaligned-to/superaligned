@@ -3,10 +3,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use bfm_core::access::AccessContext;
-use bfm_core::js_json::JsonValue;
 use bfm_core::source_turn::linked_turn_ids;
 use bfm_core::temporal::is_administratively_removed;
 use bfm_store::port::{MemoryPatch, StorageLike};
+use serde_json::Value;
 
 use super::agent::clamp;
 use super::{MemoryService, assert_safe_id, memory_id_shape, require_text};
@@ -28,7 +28,7 @@ pub const MIN_PURGE_WINDOW_DAYS: f64 = 30.0;
 
 #[derive(Clone, Debug)]
 pub struct ConfirmRequest {
-    pub ids: JsonValue,
+    pub ids: Value,
 }
 
 #[derive(Clone, Debug)]
@@ -89,11 +89,11 @@ fn undo_fault(err: UndoError) -> Fault {
     }
 }
 
-fn json_of<T: serde::Serialize>(val: &T) -> JsonValue {
+fn json_of<T: serde::Serialize>(val: &T) -> Value {
     serde_json::to_string(val)
         .ok()
-        .and_then(|text| JsonValue::from_json_str(&text).ok())
-        .unwrap_or(JsonValue::Null)
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or(Value::Null)
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
@@ -109,7 +109,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ));
         }
         let namespace = access.write_namespace.to_owned();
-        let raw = req.ids.as_array().unwrap_or(&[]);
+        let raw = req.ids.as_array().map_or(&[][..], Vec::as_slice);
         if raw.is_empty() {
             return Err(Fault::bad_request("ids must be a non-empty array"));
         }
@@ -124,7 +124,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 continue;
             };
             let fm = &file.frontmatter;
-            if fm.get("namespace").and_then(JsonValue::as_str) != Some(namespace.as_str()) {
+            if fm.get("namespace").and_then(Value::as_str) != Some(namespace.as_str()) {
                 continue;
             }
             if !is_administratively_removed(fm) {
@@ -203,8 +203,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 "service",
                 "purge could not remove every candidate",
                 &[
-                    ("namespace", JsonValue::String(namespace.to_string())),
-                    ("failed", JsonValue::String(report.failed.len().to_string())),
+                    ("namespace", Value::String(namespace.to_string())),
+                    ("failed", Value::String(report.failed.len().to_string())),
                 ],
             );
         }
@@ -214,7 +214,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn undo_correction(
         &self,
         access: &AccessContext<'_>,
-        id: &JsonValue,
+        id: &Value,
     ) -> Result<CorrectionUndoOutcome, Fault> {
         if !access.capabilities.admin {
             return Err(Fault::service(
@@ -239,17 +239,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let audit = |undo: UndoAudit| -> TransportFuture<'_, Result<(), String>> {
             let token_id = access.token_id.to_owned();
             Box::pin(async move {
-                let from = JsonValue::Object(vec![
-                    ("correctionId".to_owned(), JsonValue::String(undo.id)),
-                    (
-                        "supersededId".to_owned(),
-                        JsonValue::String(undo.superseded_id),
-                    ),
-                    (
-                        "successorId".to_owned(),
-                        JsonValue::String(undo.successor_id),
-                    ),
-                ]);
+                let from = Value::Object(
+                    vec![
+                        ("correctionId".to_owned(), Value::String(undo.id)),
+                        ("supersededId".to_owned(), Value::String(undo.superseded_id)),
+                        ("successorId".to_owned(), Value::String(undo.successor_id)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                );
                 append_audit_strict(
                     &self.cfg.data_dir,
                     &AuditEntry {
@@ -289,10 +287,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn recall_feedback(
         &self,
         access: &AccessContext<'_>,
-        memory_ids: &JsonValue,
-        verdict: &JsonValue,
-        session_key: Option<&JsonValue>,
-    ) -> Result<JsonValue, Fault> {
+        memory_ids: &Value,
+        verdict: &Value,
+        session_key: Option<&Value>,
+    ) -> Result<Value, Fault> {
         let namespace = access.write_namespace;
         let verdict = match verdict.as_str() {
             Some(v) if is_recall_feedback_verdict(v) => v.to_owned(),
@@ -303,7 +301,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 )));
             }
         };
-        let raw = memory_ids.as_array().unwrap_or(&[]);
+        let raw = memory_ids.as_array().map_or(&[][..], Vec::as_slice);
         if raw.is_empty() || raw.len() > RECALL_FEEDBACK_MAX_IDS {
             return Err(Fault::bad_request(format!(
                 "memoryIds must hold 1 to {RECALL_FEEDBACK_MAX_IDS} ids"
@@ -322,7 +320,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         let session = match session_key {
             None => None,
-            Some(JsonValue::String(s)) if !s.trim().is_empty() => Some(s.clone()),
+            Some(Value::String(s)) if !s.trim().is_empty() => Some(s.clone()),
             Some(_) => return Err(Fault::bad_request("sessionKey must be a non-empty string")),
         };
         let mut accepted: Vec<String> = Vec::new();
@@ -333,7 +331,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 let ns = f
                     .frontmatter
                     .get("namespace")
-                    .and_then(JsonValue::as_str)
+                    .and_then(Value::as_str)
                     .unwrap_or_default();
                 access.can_read(ns)
             });
@@ -359,11 +357,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             )
             .await;
         }
-        let list =
-            |v: Vec<String>| JsonValue::Array(v.into_iter().map(JsonValue::String).collect());
-        Ok(JsonValue::Object(vec![
-            ("accepted".to_owned(), list(accepted)),
-            ("dropped".to_owned(), list(dropped)),
-        ]))
+        let list = |v: Vec<String>| Value::Array(v.into_iter().map(Value::String).collect());
+        Ok(Value::Object(
+            vec![
+                ("accepted".to_owned(), list(accepted)),
+                ("dropped".to_owned(), list(dropped)),
+            ]
+            .into_iter()
+            .collect(),
+        ))
     }
 }

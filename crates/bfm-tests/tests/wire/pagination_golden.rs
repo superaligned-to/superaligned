@@ -11,40 +11,41 @@
 //! silently re-baselined.
 
 use bfm_core::content_hash::compute_hash;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::pagination::{PageRequest, paginate, scope_fingerprint};
+use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/wire/pagination-vectors.json");
 
-fn fixture() -> JsonValue {
-    match JsonValue::from_json_str(FIXTURE) {
+fn fixture() -> Value {
+    match serde_json::from_str::<Value>(FIXTURE) {
         Ok(value) => value,
         Err(error) => panic!("fixture is not JSON: {error}"),
     }
 }
 
-fn array<'a>(value: &'a JsonValue, path: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, path: &str) -> &'a [Value] {
     match value.as_array() {
         Some(items) => items,
         None => panic!("{path} is not an array"),
     }
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str, path: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str, path: &str) -> &'a Value {
     match value.get(key) {
         Some(field) => field,
         None => panic!("{path}.{key} is missing"),
     }
 }
 
-fn text_of(value: &JsonValue, path: &str) -> String {
+fn text_of(value: &Value, path: &str) -> String {
     match value.as_str() {
         Some(text) => text.to_owned(),
         None => panic!("{path} is not a string"),
     }
 }
 
-fn rows_of(value: &JsonValue, path: &str) -> Vec<String> {
+fn rows_of(value: &Value, path: &str) -> Vec<String> {
     array(value, path)
         .iter()
         .enumerate()
@@ -72,7 +73,7 @@ fn every_recorded_limit_is_accepted_or_refused_identically() {
         };
         let outcome = paginate(&rows, &request, "a", String::clone, true, 100);
         match field(case, "refused", &at) {
-            JsonValue::Null => {
+            Value::Null => {
                 let page = match outcome {
                     Ok(page) => page,
                     Err(error) => panic!("{at}: expected acceptance, got {error}"),
@@ -82,19 +83,19 @@ fn every_recorded_limit_is_accepted_or_refused_identically() {
                     page.limit as f64,
                     expected
                         .get("limit")
-                        .and_then(JsonValue::as_f64)
+                        .and_then(Value::as_f64)
                         .unwrap_or_default(),
                     "{at}: coerced limit"
                 );
                 assert_eq!(
                     page.items,
-                    rows_of(expected.get("items").unwrap_or(&JsonValue::Null), &at)
+                    rows_of(expected.get("items").unwrap_or(&Value::Null), &at)
                 );
                 accepted += 1;
             }
             other => {
                 assert!(
-                    !matches!(other, JsonValue::Null),
+                    !matches!(other, Value::Null),
                     "{at}: refused is neither null nor a message"
                 );
                 let expected = text_of(other, &format!("{at}.refused"));
@@ -126,7 +127,7 @@ fn every_recorded_cursor_behaviour_replays() {
     let first = match paginate(
         &rows,
         &PageRequest {
-            limit: Some(JsonValue::Number(2.0)),
+            limit: Some(num(2.0)),
             cursor: None,
         },
         "query:a",
@@ -151,7 +152,7 @@ fn every_recorded_cursor_behaviour_replays() {
         rows_of(
             field(cursors, "page", "cursors")
                 .get("items")
-                .unwrap_or(&JsonValue::Null),
+                .unwrap_or(&Value::Null),
             "cursors.page.items"
         ),
         first.items
@@ -190,8 +191,8 @@ fn every_recorded_cursor_behaviour_replays() {
         let outcome = paginate(
             &rows,
             &PageRequest {
-                limit: Some(JsonValue::Number(2.0)),
-                cursor: Some(JsonValue::String(cursor)),
+                limit: Some(num(2.0)),
+                cursor: Some(Value::String(cursor)),
             },
             scope,
             String::clone,
@@ -214,8 +215,8 @@ fn every_recorded_cursor_behaviour_replays() {
     let empty = match paginate(
         &rows,
         &PageRequest {
-            limit: Some(JsonValue::Number(2.0)),
-            cursor: Some(JsonValue::String(String::new())),
+            limit: Some(num(2.0)),
+            cursor: Some(Value::String(String::new())),
         },
         "query:a",
         String::clone,
@@ -240,8 +241,8 @@ fn every_recorded_cursor_behaviour_replays() {
     let second = match paginate(
         &grown,
         &PageRequest {
-            limit: Some(JsonValue::Number(2.0)),
-            cursor: first.next_cursor.clone().map(JsonValue::String),
+            limit: Some(num(2.0)),
+            cursor: first.next_cursor.clone().map(Value::String),
         },
         "query:a",
         String::clone,
@@ -256,7 +257,7 @@ fn every_recorded_cursor_behaviour_replays() {
         rows_of(
             field(cursors, "continuation", "cursors")
                 .get("items")
-                .unwrap_or(&JsonValue::Null),
+                .unwrap_or(&Value::Null),
             "cursors.continuation.items"
         )
     );
@@ -265,7 +266,7 @@ fn every_recorded_cursor_behaviour_replays() {
         second.total as f64,
         field(cursors, "continuation", "cursors")
             .get("total")
-            .and_then(JsonValue::as_f64)
+            .and_then(Value::as_f64)
             .unwrap_or_default()
     );
 
@@ -346,7 +347,7 @@ fn the_recorded_acceptance_case_replays() {
     let first = match paginate(
         &rows,
         &PageRequest {
-            limit: Some(JsonValue::Number(2.0)),
+            limit: Some(num(2.0)),
             cursor: None,
         },
         "query:a",
@@ -366,8 +367,8 @@ fn the_recorded_acceptance_case_replays() {
     let second = match paginate(
         &grown,
         &PageRequest {
-            limit: Some(JsonValue::Number(2.0)),
-            cursor: first.next_cursor.map(JsonValue::String),
+            limit: Some(num(2.0)),
+            cursor: first.next_cursor.map(Value::String),
         },
         "query:a",
         String::clone,

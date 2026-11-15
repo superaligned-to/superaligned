@@ -4,36 +4,36 @@
 use std::path::Path;
 
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_service::config::{
     self, expand_tilde_in, home_config_path, is_loopback_host, is_private_host, load_config_file,
     parse_config,
 };
 use bfm_tests::temp_dir;
+use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/config/config-cases.json");
 const FIXTURE_HOME: &str = "/fixture-home";
 
-fn fixture() -> JsonValue {
-    match JsonValue::from_json_str(FIXTURE) {
+fn fixture() -> Value {
+    match serde_json::from_str::<Value>(FIXTURE) {
         Ok(value) => value,
         Err(error) => panic!("fixture is not JSON: {error}"),
     }
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     value
         .get(key)
         .unwrap_or_else(|| panic!("fixture has no {key}"))
 }
 
-fn text<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     field(value, key)
         .as_str()
         .unwrap_or_else(|| panic!("{key} is not a string"))
 }
 
-fn array<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     field(value, key)
         .as_array()
         .unwrap_or_else(|| panic!("{key} is not an array"))
@@ -82,7 +82,7 @@ fn the_recorded_tilde_and_host_cases_hold() {
 #[test]
 fn a_rust_written_config_reads_back_identically() {
     let empty = Env::new();
-    let raw = JsonValue::from_json_str(
+    let raw = serde_json::from_str::<Value>(
         r#"{
             "default_namespace": "team",
             "namespaces": [{"name": "team", "profiles": ["coding", "product"]}, {"name": "home"}],

@@ -38,7 +38,7 @@ pub fn memory_links(file: &MemoryFile) -> Vec<(MemoryLinkKind, String)> {
     let Some(items) = file
         .frontmatter
         .get("links")
-        .and_then(crate::js_json::JsonValue::as_array)
+        .and_then(serde_json::Value::as_array)
     else {
         return Vec::new();
     };
@@ -57,7 +57,7 @@ pub fn memory_relations(file: &MemoryFile) -> Vec<(String, String)> {
     let Some(items) = file
         .frontmatter
         .get("relations")
-        .and_then(crate::js_json::JsonValue::as_array)
+        .and_then(serde_json::Value::as_array)
     else {
         return Vec::new();
     };
@@ -82,7 +82,7 @@ pub fn importance_of(file: &MemoryFile) -> f64 {
     file.frontmatter
         .get("importance")
         .and_then(|importance| importance.get("score"))
-        .and_then(crate::js_json::JsonValue::as_f64)
+        .and_then(serde_json::Value::as_f64)
         .unwrap_or(0.4)
 }
 
@@ -112,7 +112,7 @@ pub struct GraphFacts {
 
 fn trimmed(fm: &crate::types::MemoryFrontmatter, key: &str) -> Option<String> {
     fm.get(key)
-        .and_then(crate::js_json::JsonValue::as_str)
+        .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(str::to_owned)
@@ -126,7 +126,7 @@ pub fn graph_facts(file: &MemoryFile) -> Option<GraphFacts> {
         id: fm.id()?.to_owned(),
         namespace: fm
             .get("namespace")
-            .and_then(crate::js_json::JsonValue::as_str)
+            .and_then(serde_json::Value::as_str)
             .unwrap_or_default()
             .to_owned(),
         created_ms: fm.created().and_then(crate::temporal::parse_instant),
@@ -136,7 +136,7 @@ pub fn graph_facts(file: &MemoryFile) -> Option<GraphFacts> {
         importance: importance_of(file),
         confidence: fm
             .get("confidence")
-            .and_then(crate::js_json::JsonValue::as_f64)
+            .and_then(serde_json::Value::as_f64)
             .unwrap_or(0.8),
         entity: trimmed(fm, "entityRef"),
         thread: trimmed(fm, "threadId"),
@@ -424,7 +424,7 @@ mod tests {
     use super::*;
     use crate::types::{MemoryCategory, MemoryFrontmatter};
 
-    fn mem(id: &str, over: &[(&str, crate::js_json::JsonValue)]) -> MemoryFile {
+    fn mem(id: &str, over: &[(&str, serde_json::Value)]) -> MemoryFile {
         let mut frontmatter = MemoryFrontmatter::new(
             id,
             MemoryCategory::Fact,
@@ -517,20 +517,20 @@ mod tests {
 
     #[test]
     fn a_memory_link_becomes_an_edge_of_the_matching_kind() {
-        let links = crate::js_json::JsonValue::from_json_str(
+        let links = serde_json::from_str::<serde_json::Value>(
             "[{\"kind\":\"contradicts\",\"targetId\":\"m2\"}]",
         )
-        .unwrap_or(crate::js_json::JsonValue::Null);
+        .unwrap_or(serde_json::Value::Null);
         let g = build_graph(&[mem("m1", &[("links", links)]), mem("m2", &[])], None);
         assert_eq!(kinds_between(&g.edges, "m1", "m2"), [EdgeKind::Contradicts]);
     }
 
     #[test]
     fn a_link_to_a_record_outside_the_corpus_is_dropped() {
-        let links = crate::js_json::JsonValue::from_json_str(
+        let links = serde_json::from_str::<serde_json::Value>(
             "[{\"kind\":\"supports\",\"targetId\":\"not-here\"}]",
         )
-        .unwrap_or(crate::js_json::JsonValue::Null);
+        .unwrap_or(serde_json::Value::Null);
         let g = build_graph(&[mem("m1", &[("links", links)])], None);
         assert!(g.edges.is_empty());
         assert!(!g.nodes.contains_key("not-here"));
@@ -542,10 +542,10 @@ mod tests {
         // wrong-typed member, an unknown kind, a missing target. Each is
         // skipped, the readable one still becomes an edge, and the build never
         // fails on a record.
-        let links = crate::js_json::JsonValue::from_json_str(
+        let links = serde_json::from_str::<serde_json::Value>(
             "[{\"kind\":\"supports\",\"targetId\":\"m2\"},{\"kind\":\"related_to\",\"targetId\":\"m2\"},{\"kind\":\"supports\"},42,{\"kind\":3,\"targetId\":\"m2\"}]",
         )
-        .unwrap_or(crate::js_json::JsonValue::Null);
+        .unwrap_or(serde_json::Value::Null);
         let g = build_graph(&[mem("m1", &[("links", links)]), mem("m2", &[])], None);
         assert_eq!(kinds_between(&g.edges, "m1", "m2"), [EdgeKind::Supports]);
         assert_eq!(g.edges.len(), 1);
@@ -591,9 +591,7 @@ mod tests {
                         ("threadId", "s-1".into()),
                         (
                             "created",
-                            crate::js_json::JsonValue::String(format!(
-                                "2026-03-01T00:00:{index:02}.000Z"
-                            )),
+                            serde_json::Value::String(format!("2026-03-01T00:00:{index:02}.000Z")),
                         ),
                     ],
                 )
@@ -627,9 +625,7 @@ mod tests {
                         ("threadId", "s-1".into()),
                         (
                             "created",
-                            crate::js_json::JsonValue::String(format!(
-                                "2026-03-01T00:00:0{index}.000Z"
-                            )),
+                            serde_json::Value::String(format!("2026-03-01T00:00:0{index}.000Z")),
                         ),
                     ],
                 )
@@ -673,10 +669,10 @@ mod tests {
                     ("threadId", "s".into()),
                     (
                         "links",
-                        crate::js_json::JsonValue::from_json_str(
+                        serde_json::from_str::<serde_json::Value>(
                             "[{\"kind\":\"supports\",\"targetId\":\"m2\"}]",
                         )
-                        .unwrap_or(crate::js_json::JsonValue::Null),
+                        .unwrap_or(serde_json::Value::Null),
                     ),
                 ],
             ),
@@ -702,20 +698,20 @@ mod tests {
 
     #[test]
     fn a_self_referencing_link_produces_no_edge() {
-        let links = crate::js_json::JsonValue::from_json_str(
+        let links = serde_json::from_str::<serde_json::Value>(
             "[{\"kind\":\"supports\",\"targetId\":\"m1\"}]",
         )
-        .unwrap_or(crate::js_json::JsonValue::Null);
+        .unwrap_or(serde_json::Value::Null);
         let g = build_graph(&[mem("m1", &[("links", links)])], None);
         assert!(g.edges.is_empty());
     }
 
     #[test]
     fn every_edge_kind_produced_is_in_the_declared_vocabulary() {
-        let links = crate::js_json::JsonValue::from_json_str(
+        let links = serde_json::from_str::<serde_json::Value>(
             "[{\"kind\":\"elaborates\",\"targetId\":\"m2\"}]",
         )
-        .unwrap_or(crate::js_json::JsonValue::Null);
+        .unwrap_or(serde_json::Value::Null);
         let g = build_graph(
             &[
                 mem(
@@ -745,10 +741,10 @@ mod tests {
 
     #[test]
     fn node_importance_comes_from_the_record_and_defaults_when_absent() {
-        let importance = crate::js_json::JsonValue::from_json_str(
+        let importance = serde_json::from_str::<serde_json::Value>(
             "{\"score\":0.9,\"level\":\"high\",\"reasons\":[]}",
         )
-        .unwrap_or(crate::js_json::JsonValue::Null);
+        .unwrap_or(serde_json::Value::Null);
         let g = build_graph(
             &[mem("m1", &[("importance", importance)]), mem("m2", &[])],
             None,
@@ -759,10 +755,10 @@ mod tests {
 
     #[test]
     fn a_contradicts_link_across_namespaces_is_emitted_one_way() {
-        let links = crate::js_json::JsonValue::from_json_str(
+        let links = serde_json::from_str::<serde_json::Value>(
             "[{\"kind\":\"contradicts\",\"targetId\":\"s\"}]",
         )
-        .unwrap_or(crate::js_json::JsonValue::Null);
+        .unwrap_or(serde_json::Value::Null);
         let g = build_graph(
             &[
                 mem(
@@ -784,10 +780,10 @@ mod tests {
             "nothing leads back across namespaces"
         );
 
-        let same_links = crate::js_json::JsonValue::from_json_str(
+        let same_links = serde_json::from_str::<serde_json::Value>(
             "[{\"kind\":\"contradicts\",\"targetId\":\"b\"}]",
         )
-        .unwrap_or(crate::js_json::JsonValue::Null);
+        .unwrap_or(serde_json::Value::Null);
         let same = build_graph(&[mem("a", &[("links", same_links)]), mem("b", &[])], None);
         assert_eq!(
             same.edges.first().map(|edge| edge.bidirectional),
@@ -1085,15 +1081,19 @@ mod tests {
         );
     }
 
-    fn rels(items: &[(&str, &str)]) -> crate::js_json::JsonValue {
-        crate::js_json::JsonValue::Array(
+    fn rels(items: &[(&str, &str)]) -> serde_json::Value {
+        serde_json::Value::Array(
             items
                 .iter()
                 .map(|(kind, target)| {
-                    crate::js_json::JsonValue::Object(vec![
-                        ("type".to_owned(), (*kind).into()),
-                        ("target".to_owned(), (*target).into()),
-                    ])
+                    serde_json::Value::Object(
+                        vec![
+                            ("type".to_owned(), (*kind).into()),
+                            ("target".to_owned(), (*target).into()),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    )
                 })
                 .collect(),
         )
@@ -1307,16 +1307,28 @@ mod tests {
             "m1",
             &[(
                 "relations",
-                crate::js_json::JsonValue::Array(vec![
-                    crate::js_json::JsonValue::Object(vec![
-                        ("type".to_owned(), " depends_on ".into()),
-                        ("target".to_owned(), " module:auth ".into()),
-                    ]),
-                    crate::js_json::JsonValue::Object(vec![("type".to_owned(), "owned_by".into())]),
-                    crate::js_json::JsonValue::Object(vec![
-                        ("type".to_owned(), "  ".into()),
-                        ("target".to_owned(), "x".into()),
-                    ]),
+                serde_json::Value::Array(vec![
+                    serde_json::Value::Object(
+                        vec![
+                            ("type".to_owned(), " depends_on ".into()),
+                            ("target".to_owned(), " module:auth ".into()),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    ),
+                    serde_json::Value::Object(
+                        vec![("type".to_owned(), "owned_by".into())]
+                            .into_iter()
+                            .collect(),
+                    ),
+                    serde_json::Value::Object(
+                        vec![
+                            ("type".to_owned(), "  ".into()),
+                            ("target".to_owned(), "x".into()),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    ),
                     "stray".into(),
                 ]),
             )],

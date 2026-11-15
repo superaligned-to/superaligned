@@ -1,5 +1,5 @@
-use bfm_core::js_json::JsonValue;
 use bfm_core::log;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -146,8 +146,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 "service",
                 "source turns not loaded",
                 &[
-                    ("namespace", JsonValue::String(ns.to_string())),
-                    ("reason", JsonValue::String(e.to_string())),
+                    ("namespace", Value::String(ns.to_string())),
+                    ("reason", Value::String(e.to_string())),
                 ],
             );
             return None;
@@ -158,8 +158,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 "service",
                 "source turn not saved",
                 &[
-                    ("namespace", JsonValue::String(ns.to_string())),
-                    ("reason", JsonValue::String(e.to_string())),
+                    ("namespace", Value::String(ns.to_string())),
+                    ("reason", Value::String(e.to_string())),
                 ],
             );
         }
@@ -170,8 +170,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     "service",
                     "source turn not embedded",
                     &[
-                        ("namespace", JsonValue::String(ns.to_string())),
-                        ("reason", JsonValue::String(e.to_string())),
+                        ("namespace", Value::String(ns.to_string())),
+                        ("reason", Value::String(e.to_string())),
                     ],
                 );
             }
@@ -213,8 +213,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     "service",
                     "source turns not pruned",
                     &[
-                        ("namespace", JsonValue::String(namespace.to_string())),
-                        ("reason", JsonValue::String(e.to_string())),
+                        ("namespace", Value::String(namespace.to_string())),
+                        ("reason", Value::String(e.to_string())),
                     ],
                 );
                 return;
@@ -242,8 +242,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 "service",
                 "source turns not removed",
                 &[
-                    ("namespace", JsonValue::String(namespace.to_string())),
-                    ("reason", JsonValue::String(e.to_string())),
+                    ("namespace", Value::String(namespace.to_string())),
+                    ("reason", Value::String(e.to_string())),
                 ],
             );
             return;
@@ -258,8 +258,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     "service",
                     "source turns not loaded",
                     &[
-                        ("namespace", JsonValue::String(ns.to_string())),
-                        ("reason", JsonValue::String(e.to_string())),
+                        ("namespace", Value::String(ns.to_string())),
+                        ("reason", Value::String(e.to_string())),
                     ],
                 );
                 return None;

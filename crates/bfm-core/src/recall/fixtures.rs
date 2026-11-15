@@ -18,12 +18,7 @@ pub(super) const JUN: &str = "2026-06-01T00:00:00.000Z";
 pub(super) const JUL_MS: f64 = 1_783_814_400_000.0; // 2026-07-09
 pub(super) const APR_MS: f64 = 1_775_001_600_000.0; // 2026-04-01
 
-pub(super) fn mem(
-    id: &str,
-    content: &str,
-    namespace: &str,
-    over: &[(&str, JsonValue)],
-) -> MemoryFile {
+pub(super) fn mem(id: &str, content: &str, namespace: &str, over: &[(&str, Value)]) -> MemoryFile {
     let mut frontmatter =
         MemoryFrontmatter::new(id, MemoryCategory::Fact, MAR, MAR, "test", namespace);
     for (key, value) in over {

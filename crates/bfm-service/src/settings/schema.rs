@@ -1,6 +1,6 @@
 //! The editable key space and settings-store validation.
 
-use bfm_core::js_json::JsonValue;
+use serde_json::{Map, Value};
 
 use crate::config::schema::field_of;
 use crate::config::validate::{path_label, validate};
@@ -55,10 +55,10 @@ fn joined(issues: &[String]) -> SettingsError {
     SettingsError::message(issues.join("; "))
 }
 
-pub type StoreEntries = Vec<(String, JsonValue)>;
+pub type StoreEntries = Map<String, Value>;
 
-pub fn parse_patch(patch: &JsonValue) -> Result<StoreEntries, SettingsError> {
-    let JsonValue::Object(entries) = patch else {
+pub fn parse_patch(patch: &Value) -> Result<StoreEntries, SettingsError> {
+    let Value::Object(entries) = patch else {
         return Err(SettingsError::message("settings must be a JSON object"));
     };
     refuse_uneditable(entries)?;
@@ -68,13 +68,11 @@ pub fn parse_patch(patch: &JsonValue) -> Result<StoreEntries, SettingsError> {
     }
 }
 
-pub(crate) fn validate_entries(
-    entries: &[(String, JsonValue)],
-) -> Result<StoreEntries, Vec<String>> {
+pub(crate) fn validate_entries(entries: &Map<String, Value>) -> Result<StoreEntries, Vec<String>> {
     let mut issues: Vec<String> = Vec::new();
-    let mut parsed: Vec<(String, JsonValue)> = Vec::new();
+    let mut parsed: Vec<(String, Value)> = Vec::new();
     for key in editable_keys() {
-        let Some((_, value)) = entries.iter().find(|(entry_key, _)| entry_key == key) else {
+        let Some((_, value)) = entries.get_key_value(key) else {
             continue;
         };
         let Some(field) = field_of(key) else {
@@ -103,7 +101,7 @@ pub(crate) fn validate_entries(
         ));
     }
     if issues.is_empty() {
-        Ok(parsed)
+        Ok(parsed.into_iter().collect())
     } else {
         Err(issues)
     }
@@ -112,65 +110,61 @@ pub(crate) fn validate_entries(
 /// The transforms zod applies after the checks, and the *shape* of the parsed
 /// value: a nested object comes back in the order its schema declares, not in
 /// the order the patch wrote it. The stored bytes depend on it.
-fn normalize_store_only(key: &str, value: &JsonValue) -> JsonValue {
-    fn entries_of(value: &JsonValue) -> &[(String, JsonValue)] {
-        value.as_object().unwrap_or(&[])
+fn normalize_store_only(key: &str, value: &Value) -> Value {
+    fn entries_of(value: &Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap_or_default()
     }
-    fn number_or_bool(entries: &[(String, JsonValue)], key: &str) -> Option<JsonValue> {
-        entries
-            .iter()
-            .find(|(entry_key, _)| entry_key == key)
-            .map(|(_, value)| value.clone())
+    fn number_or_bool(entries: &Map<String, Value>, key: &str) -> Option<Value> {
+        entries.get(key).cloned()
     }
     match key {
         "extraction_instruction" => match value {
-            JsonValue::String(text) => JsonValue::String(text.trim().to_owned()),
+            Value::String(text) => Value::String(text.trim().to_owned()),
             other => other.clone(),
         },
         "signal_words" => {
             let entries = entries_of(value);
-            JsonValue::Object(
+            Value::Object(
                 crate::signal::LEVELS
                     .iter()
                     .map(|level| {
                         let list = entries
-                            .iter()
-                            .find(|(entry_key, _)| entry_key == level)
-                            .and_then(|(_, list)| list.as_array())
+                            .get(*level)
+                            .and_then(Value::as_array)
                             .map(|items| {
                                 items
                                     .iter()
                                     .map(|item| match item {
-                                        JsonValue::String(word) => {
-                                            JsonValue::String(word.trim().to_owned())
+                                        Value::String(word) => {
+                                            Value::String(word.trim().to_owned())
                                         }
                                         other => other.clone(),
                                     })
                                     .collect()
                             })
                             .unwrap_or_default();
-                        ((*level).to_owned(), JsonValue::Array(list))
+                        ((*level).to_owned(), Value::Array(list))
                     })
                     .collect(),
             )
         }
         "agent_overrides" => {
             let entries = entries_of(value);
-            JsonValue::Object(
+            Value::Object(
                 entries
                     .iter()
                     .map(|(id, override_value)| {
                         let override_entries = entries_of(override_value);
-                        let mut out: Vec<(String, JsonValue)> = Vec::new();
+                        let mut out: Vec<(String, Value)> = Vec::new();
                         for (setting, ..) in crate::agent_settings::RANGES {
-                            if let Some(found) = number_or_bool(override_entries, setting) {
+                            if let Some(found) = number_or_bool(&override_entries, setting) {
                                 out.push((setting.to_owned(), found));
                             }
                         }
-                        if let Some(found) = number_or_bool(override_entries, "observeEvents") {
+                        if let Some(found) = number_or_bool(&override_entries, "observeEvents") {
                             out.push(("observeEvents".to_owned(), found));
                         }
-                        (id.clone(), JsonValue::Object(out))
+                        (id.clone(), Value::Object(out.into_iter().collect()))
                     })
                     .collect(),
             )
@@ -179,7 +173,7 @@ fn normalize_store_only(key: &str, value: &JsonValue) -> JsonValue {
     }
 }
 
-fn refuse_uneditable(entries: &[(String, JsonValue)]) -> Result<(), SettingsError> {
+fn refuse_uneditable(entries: &Map<String, Value>) -> Result<(), SettingsError> {
     for (key, _) in entries {
         if SECRET_KEYS.contains(&key.as_str()) && !WRITABLE_SECRET_KEYS.contains(&key.as_str()) {
             return Err(SettingsError::message(format!(
@@ -199,8 +193,8 @@ fn refuse_uneditable(entries: &[(String, JsonValue)]) -> Result<(), SettingsErro
 mod tests {
     use super::*;
 
-    fn patch(value: &str) -> JsonValue {
-        match JsonValue::from_json_str(value) {
+    fn patch(value: &str) -> Value {
+        match serde_json::from_str::<Value>(value) {
             Ok(value) => value,
             Err(error) => panic!("{value} is not JSON: {error}"),
         }

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use crate::agent::{Event, Session, SessionSpec, ToolReply, ToolSpec};
 use crate::llm::openai::{OpenAiTransport, Turn, read_turn, read_usage};
@@ -12,7 +12,7 @@ pub struct ChatSession {
     model: String,
     timeout_ms: u64,
     tools: Vec<ToolSpec>,
-    msgs: Vec<JsonValue>,
+    msgs: Vec<Value>,
     queue: VecDeque<Event>,
     waiting: Vec<String>,
     due: bool,
@@ -186,7 +186,7 @@ pub async fn probe(
         schema: obj(vec![
             ("type", s("object")),
             ("properties", obj(Vec::new())),
-            ("additionalProperties", JsonValue::Bool(false)),
+            ("additionalProperties", Value::Bool(false)),
         ]),
     };
     let msgs = vec![text_msg("user", "Call the ping tool.")];
@@ -200,24 +200,24 @@ pub async fn probe(
     })
 }
 
-fn chat_body(model: &str, msgs: &[JsonValue], tools: &[ToolSpec]) -> JsonValue {
+fn chat_body(model: &str, msgs: &[Value], tools: &[ToolSpec]) -> Value {
     let mut entries = vec![
         ("model".to_owned(), s(model)),
-        ("messages".to_owned(), JsonValue::Array(msgs.to_vec())),
+        ("messages".to_owned(), Value::Array(msgs.to_vec())),
     ];
 
     if !tools.is_empty() {
         entries.push((
             "tools".to_owned(),
-            JsonValue::Array(tools.iter().map(tool_json).collect()),
+            Value::Array(tools.iter().map(tool_json).collect()),
         ));
         entries.push(("tool_choice".to_owned(), s("auto")));
     }
 
-    JsonValue::Object(entries)
+    Value::Object(entries.into_iter().collect())
 }
 
-fn tool_json(t: &ToolSpec) -> JsonValue {
+fn tool_json(t: &ToolSpec) -> Value {
     obj(vec![
         ("type", s("function")),
         (
@@ -231,9 +231,9 @@ fn tool_json(t: &ToolSpec) -> JsonValue {
     ])
 }
 
-fn assistant_msg(turn: &Turn) -> JsonValue {
+fn assistant_msg(turn: &Turn) -> Value {
     let content = if turn.text.is_empty() {
-        JsonValue::Null
+        Value::Null
     } else {
         s(&turn.text)
     };
@@ -242,8 +242,8 @@ fn assistant_msg(turn: &Turn) -> JsonValue {
         .iter()
         .map(|c| {
             let args = match &c.args {
-                JsonValue::String(_) => "{}".to_owned(),
-                other => other.to_json_string(),
+                Value::String(_) => "{}".to_owned(),
+                other => other.to_string(),
             };
 
             obj(vec![
@@ -260,16 +260,16 @@ fn assistant_msg(turn: &Turn) -> JsonValue {
     obj(vec![
         ("role", s("assistant")),
         ("content", content),
-        ("tool_calls", JsonValue::Array(calls)),
+        ("tool_calls", Value::Array(calls)),
     ])
 }
 
-fn text_msg(role: &str, content: &str) -> JsonValue {
+fn text_msg(role: &str, content: &str) -> Value {
     obj(vec![("role", s(role)), ("content", s(content))])
 }
 
-fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(
+fn obj(entries: Vec<(&str, Value)>) -> Value {
+    Value::Object(
         entries
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
@@ -277,8 +277,8 @@ fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
     )
 }
 
-fn s(text: &str) -> JsonValue {
-    JsonValue::String(text.to_owned())
+fn s(text: &str) -> Value {
+    Value::String(text.to_owned())
 }
 
 #[cfg(test)]
@@ -417,10 +417,10 @@ mod tests {
         ToolSpec {
             name: name.to_owned(),
             desc: format!("{name} tool"),
-            schema: JsonValue::from_json_str(
+            schema: serde_json::from_str::<Value>(
                 r#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}"#,
             )
-            .unwrap_or(JsonValue::Null),
+            .unwrap_or(Value::Null),
         }
     }
 
@@ -438,22 +438,22 @@ mod tests {
         )
     }
 
-    fn body_of(seen: &Arc<Mutex<Vec<String>>>, i: usize) -> JsonValue {
+    fn body_of(seen: &Arc<Mutex<Vec<String>>>, i: usize) -> Value {
         let raw = seen
             .lock()
             .ok()
             .and_then(|g| g.get(i).cloned())
             .unwrap_or_default();
 
-        JsonValue::from_json_str(&raw).unwrap_or(JsonValue::Null)
+        serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null)
     }
 
-    fn names(v: &JsonValue, key: &str) -> Vec<String> {
+    fn names(v: &Value, key: &str) -> Vec<String> {
         v.get(key)
-            .and_then(JsonValue::as_array)
+            .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
-                    .filter_map(|m| m.get("role").and_then(JsonValue::as_str))
+                    .filter_map(|m| m.get("role").and_then(Value::as_str))
                     .map(str::to_owned)
                     .collect()
             })
@@ -518,17 +518,14 @@ mod tests {
         let two = body_of(&seen, 1);
 
         assert_eq!(names(&one, "messages"), ["system", "user"]);
-        assert_eq!(
-            one.get("tool_choice").and_then(JsonValue::as_str),
-            Some("auto")
-        );
+        assert_eq!(one.get("tool_choice").and_then(Value::as_str), Some("auto"));
         assert_eq!(
             one.get("tools")
-                .and_then(JsonValue::as_array)
+                .and_then(Value::as_array)
                 .and_then(|t| t.first())
                 .and_then(|t| t.get("function"))
                 .and_then(|f| f.get("name"))
-                .and_then(JsonValue::as_str),
+                .and_then(Value::as_str),
             Some("add")
         );
         assert_eq!(
@@ -538,27 +535,24 @@ mod tests {
 
         let msgs = two
             .get("messages")
-            .and_then(JsonValue::as_array)
-            .map(<[JsonValue]>::to_vec)
+            .and_then(Value::as_array)
+            .cloned()
             .unwrap_or_default();
 
         assert_eq!(
-            msgs[3].get("tool_call_id").and_then(JsonValue::as_str),
+            msgs[3].get("tool_call_id").and_then(Value::as_str),
             Some("c1")
         );
+        assert_eq!(msgs[3].get("content").and_then(Value::as_str), Some("r-c1"));
         assert_eq!(
-            msgs[3].get("content").and_then(JsonValue::as_str),
-            Some("r-c1")
-        );
-        assert_eq!(
-            msgs[4].get("content").and_then(JsonValue::as_str),
+            msgs[4].get("content").and_then(Value::as_str),
             Some("error: r-c2")
         );
         assert_eq!(
             msgs[2]
                 .get("tool_calls")
-                .and_then(JsonValue::as_array)
-                .map(<[JsonValue]>::len),
+                .and_then(Value::as_array)
+                .map(Vec::len),
             Some(2)
         );
     }
@@ -589,7 +583,7 @@ mod tests {
 
         assert!(matches!(
             ev,
-            Event::ToolCall { args: JsonValue::String(ref raw), .. } if raw == "{not json"
+            Event::ToolCall { args: Value::String(ref raw), .. } if raw == "{not json"
         ));
     }
 
@@ -607,7 +601,7 @@ mod tests {
 
         assert!(matches!(
             ev,
-            Event::ToolCall { args: JsonValue::Object(ref o), .. } if o.is_empty()
+            Event::ToolCall { args: Value::Object(ref o), .. } if o.is_empty()
         ));
     }
 
@@ -717,11 +711,8 @@ mod tests {
         let tools: ToolSet<Vec<String>> = ToolSet::new(vec![Tool::new(
             spec.clone(),
             false,
-            |draft: &mut Vec<String>, args: &JsonValue| {
-                let text = args
-                    .get("text")
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or_default();
+            |draft: &mut Vec<String>, args: &Value| {
+                let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
 
                 draft.push(text.to_owned());
 

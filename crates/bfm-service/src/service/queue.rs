@@ -1,5 +1,5 @@
-use bfm_core::js_json::JsonValue;
 use bfm_core::log;
+use serde_json::Value;
 use std::collections::HashMap;
 
 use bfm_core::access::{AccessContext, Capabilities};
@@ -216,7 +216,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             log::warn(
                 "service",
                 "ingest queue release failed",
-                &[("error", JsonValue::String(e.to_string()))],
+                &[("error", Value::String(e.to_string()))],
             );
         }
     }
@@ -252,7 +252,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             log::warn(
                 "service",
                 "ingest queue complete failed",
-                &[("error", JsonValue::String(e.to_string()))],
+                &[("error", Value::String(e.to_string()))],
             );
         }
     }
@@ -273,9 +273,9 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
                         "service",
                         "ingest queue failed turns for good",
                         &[
-                            ("turns", JsonValue::String(f.failed.to_string())),
-                            ("attempts", JsonValue::String(max.to_string())),
-                            ("error", JsonValue::String(error.to_string())),
+                            ("turns", Value::String(f.failed.to_string())),
+                            ("attempts", Value::String(max.to_string())),
+                            ("error", Value::String(error.to_string())),
                         ],
                     );
                 }
@@ -283,7 +283,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             Err(e) => log::warn(
                 "service",
                 "ingest queue fail update failed",
-                &[("error", JsonValue::String(e.to_string()))],
+                &[("error", Value::String(e.to_string()))],
             ),
         }
     }
@@ -305,14 +305,14 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             log::warn(
                 "service",
                 "ingest queue lease extension failed",
-                &[("error", JsonValue::String(e.to_string()))],
+                &[("error", Value::String(e.to_string()))],
             );
         }
         if let Err(e) = store.release_expired(now, max).await {
             log::warn(
                 "service",
                 "ingest queue lease sweep failed",
-                &[("error", JsonValue::String(e.to_string()))],
+                &[("error", Value::String(e.to_string()))],
             );
         }
         let mut loaded = 0;
@@ -335,7 +335,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             Err(e) => log::warn(
                 "service",
                 "ingest queue scan failed",
-                &[("error", JsonValue::String(e.to_string()))],
+                &[("error", Value::String(e.to_string()))],
             ),
         }
         let keep = i64::from(self.cfg.ingest_queue_done_retention_days) * 86_400_000;
@@ -343,7 +343,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             log::warn(
                 "service",
                 "ingest queue purge failed",
-                &[("error", JsonValue::String(e.to_string()))],
+                &[("error", Value::String(e.to_string()))],
             );
         }
         loaded
@@ -372,7 +372,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
                 log::warn(
                     "service",
                     "ingest queue claim failed",
-                    &[("error", JsonValue::String(e.to_string()))],
+                    &[("error", Value::String(e.to_string()))],
                 );
                 return false;
             }
@@ -401,7 +401,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             log::warn(
                 "service",
                 "ingest queue could not fail unreadable items",
-                &[("error", JsonValue::String(e.to_string()))],
+                &[("error", Value::String(e.to_string()))],
             );
         }
         let Some(last) = last else { return false };
@@ -525,8 +525,8 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
                     "service",
                     "pending buffer was queued but not removed",
                     &[
-                        ("hash", JsonValue::String(hash.to_string())),
-                        ("error", JsonValue::String(e.to_string())),
+                        ("hash", Value::String(hash.to_string())),
+                        ("error", Value::String(e.to_string())),
                     ],
                 );
             }
@@ -535,9 +535,9 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             "service",
             "pending buffers imported",
             &[
-                ("queued", JsonValue::String(out.queued.to_string())),
-                ("expired", JsonValue::String(out.expired.to_string())),
-                ("unmatched", JsonValue::String(out.unmatched.to_string())),
+                ("queued", Value::String(out.queued.to_string())),
+                ("expired", Value::String(out.expired.to_string())),
+                ("unmatched", Value::String(out.unmatched.to_string())),
             ],
         );
         out

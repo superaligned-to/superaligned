@@ -1,7 +1,6 @@
 use std::io::Read as _;
 use std::time::Duration;
 
-use bfm_core::js_json::JsonValue;
 use bfm_service::config::Config;
 use serde_json::{Value, json};
 
@@ -154,19 +153,19 @@ async fn post_batches(
             break (status, text);
         };
         let (status, text) = answer;
-        let Ok(doc) = JsonValue::from_json_str(&text) else {
+        let Ok(doc) = serde_json::from_str::<Value>(&text) else {
             return CommandResult::fail(vec![format!("HTTP {status}: {text}")]);
         };
-        let Some(JsonValue::Array(results)) = doc.get("results") else {
+        let Some(Value::Array(results)) = doc.get("results") else {
             return CommandResult::fail(vec![format!("HTTP {status}: {text}")]);
         };
         for r in results {
-            let idx = r.get("index").and_then(JsonValue::as_f64).unwrap_or(0.0) as usize;
-            let mut line = r.to_json_string();
+            let idx = r.get("index").and_then(Value::as_f64).unwrap_or(0.0) as usize;
+            let mut line = r.to_string();
             if let Some(rest) = line.strip_prefix('{') {
                 line = format!("{{\"item\":{},{rest}", offset + idx);
             }
-            if r.get("status").and_then(JsonValue::as_str) == Some("rejected") {
+            if r.get("status").and_then(Value::as_str) == Some("rejected") {
                 rejected += 1;
             }
             out.push(line);
@@ -219,9 +218,9 @@ async fn post_stream(
         return CommandResult::fail(vec![format!("HTTP {status}: {text}")]);
     }
     let bad_line = lines.iter().any(|l| {
-        JsonValue::from_json_str(l).is_ok_and(|v| {
+        serde_json::from_str::<Value>(l).is_ok_and(|v| {
             matches!(
-                v.get("status").and_then(JsonValue::as_str),
+                v.get("status").and_then(Value::as_str),
                 Some("rejected" | "retry")
             ) || v.get("error").is_some()
         })

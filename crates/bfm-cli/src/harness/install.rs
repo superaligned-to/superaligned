@@ -3,7 +3,7 @@ use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-use bfm_core::js_json::JsonValue;
+use serde_json::{Map, Value};
 
 use super::plan::{InstallError, InstallPlan, InstallTarget, Merge, path_dirname};
 
@@ -17,7 +17,7 @@ fn fail<T>(msg: String) -> Result<T, InstallError> {
     Err(InstallError(msg))
 }
 
-type Read = (Option<Vec<(String, JsonValue)>>, bool);
+type Read = (Option<Map<String, Value>>, bool);
 
 pub(crate) fn read_json_object(target: &str) -> Result<Read, InstallError> {
     let raw = match fs::read_to_string(target) {
@@ -30,11 +30,11 @@ pub(crate) fn read_json_object(target: &str) -> Result<Read, InstallError> {
         }
     };
     if raw.trim().is_empty() {
-        return Ok((Some(Vec::new()), false));
+        return Ok((Some(Map::new()), false));
     }
-    let (parsed, jsonc) = match JsonValue::from_json_str(&raw) {
+    let (parsed, jsonc) = match serde_json::from_str::<Value>(&raw) {
         Ok(v) => (v, false),
-        Err(strict) => match JsonValue::from_json_str(&strip_jsonc(&raw)) {
+        Err(strict) => match serde_json::from_str::<Value>(&strip_jsonc(&raw)) {
             Ok(v) => (v, true),
             Err(_) => {
                 return fail(format!(
@@ -44,7 +44,7 @@ pub(crate) fn read_json_object(target: &str) -> Result<Read, InstallError> {
         },
     };
     match parsed {
-        JsonValue::Object(entries) => Ok((Some(entries), jsonc)),
+        Value::Object(entries) => Ok((Some(entries), jsonc)),
         _ => fail(format!(
             "{target} exists but is not a JSON object. Move it before installing."
         )),
@@ -138,47 +138,35 @@ fn strip_trailing_commas(raw: &str) -> String {
     out
 }
 
-type Obj = Vec<(String, JsonValue)>;
+type Obj = Map<String, Value>;
 
-fn field<'a>(o: &'a [(String, JsonValue)], k: &str) -> Option<&'a JsonValue> {
-    o.iter().rev().find(|(key, _)| key == k).map(|(_, v)| v)
-}
-
-fn set(o: &mut Obj, k: &str, v: JsonValue) {
-    match o.iter_mut().find(|(key, _)| key == k) {
-        Some(slot) => slot.1 = v,
-        None => o.push((k.to_owned(), v)),
-    }
-}
-
-fn write_path(root: &[(String, JsonValue)], path: &[&str], val: JsonValue) -> Obj {
+fn write_path(root: &Obj, path: &[&str], val: Value) -> Obj {
     let Some((head, rest)) = path.split_first() else {
-        return root.to_vec();
+        return root.clone();
     };
-    let mut out = root.to_vec();
+    let mut out = root.clone();
     if rest.is_empty() {
-        set(&mut out, head, val);
+        out.insert((*head).to_owned(), val);
         return out;
     }
-    let base: Obj = match field(root, head) {
-        Some(JsonValue::Object(o)) => o.clone(),
-        _ => Vec::new(),
+    let base: Obj = match root.get(*head) {
+        Some(Value::Object(o)) => o.clone(),
+        _ => Map::new(),
     };
-    set(
-        &mut out,
-        head,
-        JsonValue::Object(write_path(&base, rest, val)),
+    out.insert(
+        (*head).to_owned(),
+        Value::Object(write_path(&base, rest, val)),
     );
     out
 }
 
-pub(crate) fn is_current_mcp_client(entry: &JsonValue) -> bool {
+pub(crate) fn is_current_mcp_client(entry: &Value) -> bool {
     let Some(fields) = entry.as_object() else {
         return false;
     };
-    let command = field(fields, "command").and_then(JsonValue::as_str);
-    let args = field(fields, "args").and_then(JsonValue::as_array);
-    field(fields, "type").and_then(JsonValue::as_str) == Some("stdio")
+    let command = fields.get("command").and_then(Value::as_str);
+    let args = fields.get("args").and_then(Value::as_array);
+    fields.get("type").and_then(Value::as_str) == Some("stdio")
         && command.is_some_and(|command| {
             matches!(
                 command.rsplit('/').next().unwrap_or(command),
@@ -189,41 +177,42 @@ pub(crate) fn is_current_mcp_client(entry: &JsonValue) -> bool {
 }
 
 fn merge_mcp_servers(
-    existing: Option<&[(String, JsonValue)]>,
-    incoming: &[(String, JsonValue)],
+    existing: Option<&Map<String, Value>>,
+    incoming: &Map<String, Value>,
 ) -> Result<Obj, InstallError> {
-    let Some(JsonValue::Object(incoming_servers)) = field(incoming, "mcpServers") else {
+    let Some(Value::Object(incoming_servers)) = incoming.get("mcpServers") else {
         return fail("planned config has no mcpServers object to merge".to_owned());
     };
-    let mut servers: Obj = field(existing.unwrap_or(&[]), "mcpServers")
-        .and_then(JsonValue::as_object)
-        .map(|servers| servers.to_vec())
+    let mut servers: Obj = existing
+        .and_then(|o| o.get("mcpServers"))
+        .and_then(Value::as_object)
+        .cloned()
         .unwrap_or_default();
     for (name, entry) in incoming_servers {
         let mut target = name.clone();
-        if let Some((_, current)) = servers.iter().find(|(key, _)| key == name)
+        if let Some(current) = servers.get(name)
             && !is_current_mcp_client(current)
         {
             target = format!("{name}-local");
             let mut suffix = 2;
-            while servers.iter().any(|(key, _)| key == &target) {
+            while servers.contains_key(&target) {
                 target = format!("{name}-local-{suffix}");
                 suffix += 1;
             }
         }
-        set(&mut servers, &target, entry.clone());
+        servers.insert(target, entry.clone());
         if name == super::plan::MCP_NAME
             && servers
-                .iter()
-                .any(|(key, v)| key == super::plan::OLD_MCP_NAME && is_current_mcp_client(v))
+                .get(super::plan::OLD_MCP_NAME)
+                .is_some_and(is_current_mcp_client)
         {
-            servers.retain(|(key, _)| key != super::plan::OLD_MCP_NAME);
+            servers.shift_remove(super::plan::OLD_MCP_NAME);
         }
     }
     Ok(write_path(
-        existing.unwrap_or(&[]),
+        existing.unwrap_or(&Map::new()),
         &["mcpServers"],
-        JsonValue::Object(servers),
+        Value::Object(servers),
     ))
 }
 
@@ -317,8 +306,8 @@ fn apply_target(t: &InstallTarget) -> Result<Applied, InstallError> {
         return applied(true, note);
     }
     let (existing, jsonc) = read_json_object(&t.path)?;
-    let incoming = match JsonValue::from_json_str(&t.contents) {
-        Ok(JsonValue::Object(o)) => o,
+    let incoming = match serde_json::from_str::<Value>(&t.contents) {
+        Ok(Value::Object(o)) => o,
         _ => {
             return fail(format!(
                 "planned config for {} is not a JSON object",
@@ -327,10 +316,13 @@ fn apply_target(t: &InstallTarget) -> Result<Applied, InstallError> {
         }
     };
     let merged = match t.merge {
-        Merge::JsonMergeMcp => merge_mcp_servers(existing.as_deref(), &incoming)?,
+        Merge::JsonMergeMcp => merge_mcp_servers(existing.as_ref(), &incoming)?,
         Merge::Replace => return fail(format!("invalid JSON merge for {}", t.path)),
     };
-    let out = format!("{}\n", JsonValue::Object(merged).to_json_pretty_string());
+    let out = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&Value::Object(merged)).unwrap_or_default()
+    );
     let note = if jsonc {
         let bak = format!("{}.memory-bak", t.path);
         fs::copy(&t.path, &bak).map_err(|e| io_err(&bak, e))?;
@@ -376,30 +368,36 @@ mod tests {
     use super::*;
 
     const BIN: &str = "/opt/memory/bin/memory";
-    fn mcp_config(servers: Vec<(&str, JsonValue)>) -> Vec<(String, JsonValue)> {
+    fn mcp_config(servers: Vec<(&str, Value)>) -> Map<String, Value> {
         vec![(
             "mcpServers".to_owned(),
-            JsonValue::Object(
+            Value::Object(
                 servers
                     .into_iter()
                     .map(|(name, entry)| (name.to_owned(), entry))
                     .collect(),
             ),
         )]
+        .into_iter()
+        .collect()
     }
 
-    fn server_entry(command: &str, args: &[&str]) -> JsonValue {
-        JsonValue::Object(vec![
-            ("command".to_owned(), JsonValue::String(command.to_owned())),
-            (
-                "args".to_owned(),
-                JsonValue::Array(
-                    args.iter()
-                        .map(|arg| JsonValue::String((*arg).to_owned()))
-                        .collect(),
+    fn server_entry(command: &str, args: &[&str]) -> Value {
+        Value::Object(
+            vec![
+                ("command".to_owned(), Value::String(command.to_owned())),
+                (
+                    "args".to_owned(),
+                    Value::Array(
+                        args.iter()
+                            .map(|arg| Value::String((*arg).to_owned()))
+                            .collect(),
+                    ),
                 ),
-            ),
-        ])
+            ]
+            .into_iter()
+            .collect(),
+        )
     }
 
     #[test]
@@ -410,34 +408,43 @@ mod tests {
             ("memory", foreign.clone()),
             ("other", foreign_old_key.clone()),
         ]);
-        let current = JsonValue::Object(vec![
-            ("type".to_owned(), JsonValue::String("stdio".to_owned())),
-            ("command".to_owned(), JsonValue::String(BIN.to_owned())),
-            (
-                "args".to_owned(),
-                JsonValue::Array(vec![JsonValue::String("mcp-bridge".to_owned())]),
-            ),
-        ]);
+        let current = Value::Object(
+            vec![
+                ("type".to_owned(), Value::String("stdio".to_owned())),
+                ("command".to_owned(), Value::String(BIN.to_owned())),
+                (
+                    "args".to_owned(),
+                    Value::Array(vec![Value::String("mcp-bridge".to_owned())]),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        );
         let incoming = mcp_config(vec![("memory", current)]);
         let merged =
             merge_mcp_servers(Some(&existing), &incoming).unwrap_or_else(|error| panic!("{error}"));
-        let servers = field(&merged, "mcpServers")
-            .and_then(JsonValue::as_object)
+        let servers = merged
+            .get("mcpServers")
+            .and_then(Value::as_object)
             .unwrap_or_else(|| panic!("merged config has no mcpServers object"));
-        assert_eq!(field(servers, "memory"), Some(&foreign));
-        assert_eq!(field(servers, "other"), Some(&foreign_old_key));
-        assert!(field(servers, "memory-local").is_some());
+        assert_eq!(servers.get("memory"), Some(&foreign));
+        assert_eq!(servers.get("other"), Some(&foreign_old_key));
+        assert!(servers.get("memory-local").is_some());
     }
 
-    fn bridge(command: &str) -> JsonValue {
-        JsonValue::Object(vec![
-            ("type".to_owned(), JsonValue::String("stdio".to_owned())),
-            ("command".to_owned(), JsonValue::String(command.to_owned())),
-            (
-                "args".to_owned(),
-                JsonValue::Array(vec![JsonValue::String("mcp-bridge".to_owned())]),
-            ),
-        ])
+    fn bridge(command: &str) -> Value {
+        Value::Object(
+            vec![
+                ("type".to_owned(), Value::String("stdio".to_owned())),
+                ("command".to_owned(), Value::String(command.to_owned())),
+                (
+                    "args".to_owned(),
+                    Value::Array(vec![Value::String("mcp-bridge".to_owned())]),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
     }
 
     #[test]
@@ -450,12 +457,13 @@ mod tests {
         let incoming = mcp_config(vec![("bfm", bridge("/opt/memory/bin/bfm"))]);
         let merged =
             merge_mcp_servers(Some(&existing), &incoming).unwrap_or_else(|error| panic!("{error}"));
-        let servers = field(&merged, "mcpServers")
-            .and_then(JsonValue::as_object)
+        let servers = merged
+            .get("mcpServers")
+            .and_then(Value::as_object)
             .unwrap_or_else(|| panic!("no mcpServers"));
-        assert_eq!(field(servers, "bfm"), Some(&bridge("/opt/memory/bin/bfm")));
-        assert_eq!(field(servers, "memory"), None);
-        assert_eq!(field(servers, "other"), Some(&foreign));
+        assert_eq!(servers.get("bfm"), Some(&bridge("/opt/memory/bin/bfm")));
+        assert_eq!(servers.get("memory"), None);
+        assert_eq!(servers.get("other"), Some(&foreign));
         let again =
             merge_mcp_servers(Some(&merged), &incoming).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(again, merged);
@@ -468,12 +476,13 @@ mod tests {
         let incoming = mcp_config(vec![("bfm", bridge("/opt/bin/bfm"))]);
         let merged =
             merge_mcp_servers(Some(&existing), &incoming).unwrap_or_else(|error| panic!("{error}"));
-        let servers = field(&merged, "mcpServers")
-            .and_then(JsonValue::as_object)
+        let servers = merged
+            .get("mcpServers")
+            .and_then(Value::as_object)
             .unwrap_or_else(|| panic!("no mcpServers"));
-        assert_eq!(field(servers, "memory"), Some(&foreign));
-        assert_eq!(field(servers, "bfm"), Some(&foreign));
-        assert_eq!(field(servers, "bfm-local"), Some(&bridge("/opt/bin/bfm")));
+        assert_eq!(servers.get("memory"), Some(&foreign));
+        assert_eq!(servers.get("bfm"), Some(&foreign));
+        assert_eq!(servers.get("bfm-local"), Some(&bridge("/opt/bin/bfm")));
     }
 
     struct Home(PathBuf);

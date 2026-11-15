@@ -1,4 +1,4 @@
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use super::eff::{n, obj, s};
 
@@ -27,23 +27,23 @@ pub struct LoadedProbeSet {
     pub reason: Option<String>,
 }
 
-fn kind(v: Option<&JsonValue>) -> &'static str {
+fn kind(v: Option<&Value>) -> &'static str {
     match v {
         None => "undefined",
-        Some(JsonValue::Null) => "null",
-        Some(JsonValue::Bool(_)) => "boolean",
-        Some(JsonValue::Number(_)) => "number",
-        Some(JsonValue::String(_)) => "string",
-        Some(JsonValue::Array(_)) => "array",
-        Some(JsonValue::Object(_)) => "object",
+        Some(Value::Null) => "null",
+        Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(_)) => "number",
+        Some(Value::String(_)) => "string",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Object(_)) => "object",
     }
 }
 
-fn path_json(path: &[JsonValue]) -> JsonValue {
-    JsonValue::Array(path.to_vec())
+fn path_json(path: &[Value]) -> Value {
+    Value::Array(path.to_vec())
 }
 
-fn invalid_type(expected: &str, got: Option<&JsonValue>, path: &[JsonValue]) -> JsonValue {
+fn invalid_type(expected: &str, got: Option<&Value>, path: &[Value]) -> Value {
     let received = kind(got);
     let message = if received == "undefined" {
         "Required".to_owned()
@@ -59,7 +59,7 @@ fn invalid_type(expected: &str, got: Option<&JsonValue>, path: &[JsonValue]) -> 
     ])
 }
 
-fn too_small(ty: &str, path: &[JsonValue]) -> JsonValue {
+fn too_small(ty: &str, path: &[Value]) -> Value {
     let message = if ty == "string" {
         "String must contain at least 1 character(s)"
     } else {
@@ -69,24 +69,24 @@ fn too_small(ty: &str, path: &[JsonValue]) -> JsonValue {
         ("code", s("too_small")),
         ("minimum", n(1.0)),
         ("type", s(ty)),
-        ("inclusive", JsonValue::Bool(true)),
-        ("exact", JsonValue::Bool(false)),
+        ("inclusive", Value::Bool(true)),
+        ("exact", Value::Bool(false)),
         ("path", path_json(path)),
         ("message", s(message)),
     ])
 }
 
 fn text_field(
-    parent: &JsonValue,
+    parent: &Value,
     key: &str,
-    path: &[JsonValue],
-    issues: &mut Vec<JsonValue>,
+    path: &[Value],
+    issues: &mut Vec<Value>,
 ) -> Option<String> {
     let mut p = path.to_vec();
     p.push(s(key));
     match parent.get(key) {
-        Some(JsonValue::String(t)) if !t.is_empty() => Some(t.clone()),
-        Some(JsonValue::String(_)) => {
+        Some(Value::String(t)) if !t.is_empty() => Some(t.clone()),
+        Some(Value::String(_)) => {
             issues.push(too_small("string", &p));
             None
         }
@@ -97,14 +97,14 @@ fn text_field(
     }
 }
 
-fn validate(parsed: &JsonValue) -> Result<Vec<Probe>, Vec<JsonValue>> {
+fn validate(parsed: &Value) -> Result<Vec<Probe>, Vec<Value>> {
     let mut issues = Vec::new();
-    if !matches!(parsed, JsonValue::Object(_)) {
+    if !matches!(parsed, Value::Object(_)) {
         issues.push(invalid_type("object", Some(parsed), &[]));
         return Err(issues);
     }
     let path = vec![s("probes")];
-    let Some(JsonValue::Array(items)) = parsed.get("probes") else {
+    let Some(Value::Array(items)) = parsed.get("probes") else {
         issues.push(invalid_type("array", parsed.get("probes"), &path));
         return Err(issues);
     };
@@ -112,15 +112,15 @@ fn validate(parsed: &JsonValue) -> Result<Vec<Probe>, Vec<JsonValue>> {
     for (i, item) in items.iter().enumerate() {
         let mut ip = path.clone();
         ip.push(n(i as f64));
-        if !matches!(item, JsonValue::Object(_)) {
+        if !matches!(item, Value::Object(_)) {
             issues.push(invalid_type("object", Some(item), &ip));
             continue;
         }
         let id = text_field(item, "id", &ip, &mut issues);
         let prompt = text_field(item, "prompt", &ip, &mut issues);
         let note = match item.get("note") {
-            None | Some(JsonValue::Null) => None,
-            Some(JsonValue::String(t)) => Some(t.clone()),
+            None | Some(Value::Null) => None,
+            Some(Value::String(t)) => Some(t.clone()),
             other => {
                 let mut np = ip.clone();
                 np.push(s("note"));
@@ -156,12 +156,12 @@ pub fn load_probe_set(path: Option<&str>) -> Result<LoadedProbeSet, ProbeSetErro
     let Ok(raw) = std::fs::read_to_string(path) else {
         return absent(format!("no probe set at {path}"));
     };
-    let parsed = JsonValue::from_json_str(&raw)
+    let parsed = serde_json::from_str::<Value>(&raw)
         .map_err(|e| ProbeSetError(format!("probe set at {path} is not valid JSON: {e}")))?;
     let probes = validate(&parsed).map_err(|issues| {
         ProbeSetError(format!(
             "probe set at {path} does not match the schema: {}",
-            JsonValue::Array(issues).to_json_pretty_string()
+            serde_json::to_string_pretty(&Value::Array(issues)).unwrap_or_default()
         ))
     })?;
     let mut seen: Vec<&str> = Vec::new();

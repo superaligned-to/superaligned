@@ -20,8 +20,10 @@
 use std::collections::BTreeMap;
 
 use crate::base64url::{base64_url_decode, base64_url_encode};
-use crate::js_json::JsonValue;
+use crate::json::num;
 use crate::types::MemoryFrontmatter;
+use serde_json::Map;
+use serde_json::Value;
 
 pub const SEARCH_CURSOR_MAX_UNITS: usize = 4096;
 
@@ -64,10 +66,10 @@ pub fn sort_order(value: Option<&str>) -> Result<SortOrder, SearchPageError> {
 
 /// `verbose must be a boolean` (the member is refused when present and not a
 /// boolean).
-pub fn validate_verbose(verbose: Option<&JsonValue>) -> Result<(), SearchPageError> {
+pub fn validate_verbose(verbose: Option<&Value>) -> Result<(), SearchPageError> {
     match verbose {
         None => Ok(()),
-        Some(JsonValue::Bool(_)) => Ok(()),
+        Some(Value::Bool(_)) => Ok(()),
         Some(_) => Err(SearchPageError::new("verbose must be a boolean")),
     }
 }
@@ -127,7 +129,7 @@ pub fn matches_filters(frontmatter: Option<&MemoryFrontmatter>, filters: &Search
     let Some(frontmatter) = frontmatter else {
         return false;
     };
-    let text_of = |key: &str| frontmatter.get(key).and_then(JsonValue::as_str);
+    let text_of = |key: &str| frontmatter.get(key).and_then(Value::as_str);
     if let Some(entity_ref) = &filters.entity_ref
         && text_of("entityRef") != Some(entity_ref.as_str())
     {
@@ -181,61 +183,61 @@ pub fn snapshot_scope(
     filters: &SearchFilters,
     sort: SortOrder,
 ) -> String {
-    JsonValue::Array(vec![
-        JsonValue::String(access.token_id.to_owned()),
-        JsonValue::Array(
+    Value::Array(vec![
+        Value::String(access.token_id.to_owned()),
+        Value::Array(
             access
                 .read_namespaces
                 .iter()
-                .map(|namespace| JsonValue::String(namespace.clone()))
+                .map(|namespace| Value::String(namespace.clone()))
                 .collect(),
         ),
-        JsonValue::Bool(access.capabilities.admin),
-        JsonValue::String(text.to_owned()),
+        Value::Bool(access.capabilities.admin),
+        Value::String(text.to_owned()),
         filters
             .entity_ref
             .as_ref()
-            .map_or(JsonValue::Null, |value| JsonValue::String(value.clone())),
+            .map_or(Value::Null, |value| Value::String(value.clone())),
         filters
             .category
             .as_ref()
-            .map_or(JsonValue::Null, |value| JsonValue::String(value.clone())),
+            .map_or(Value::Null, |value| Value::String(value.clone())),
         filters
             .subject
             .as_ref()
-            .map_or(JsonValue::Null, |value| JsonValue::String(value.clone())),
+            .map_or(Value::Null, |value| Value::String(value.clone())),
         filters
             .thread_id
             .as_ref()
-            .map_or(JsonValue::Null, |value| JsonValue::String(value.clone())),
+            .map_or(Value::Null, |value| Value::String(value.clone())),
         filters
             .since
             .as_ref()
-            .map_or(JsonValue::Null, |value| JsonValue::String(value.clone())),
+            .map_or(Value::Null, |value| Value::String(value.clone())),
         filters
             .until
             .as_ref()
-            .map_or(JsonValue::Null, |value| JsonValue::String(value.clone())),
-        JsonValue::String(match sort {
+            .map_or(Value::Null, |value| Value::String(value.clone())),
+        Value::String(match sort {
             SortOrder::Relevance => "relevance".to_owned(),
             SortOrder::Recent => "recent".to_owned(),
         }),
     ])
-    .to_json_string()
+    .to_string()
 }
 
 #[must_use]
 pub fn encode_search_cursor(id: &str, offset: i64) -> String {
-    let mut value = JsonValue::Object(Vec::new());
-    value.object_insert("id", JsonValue::String(id.to_owned()));
-    value.object_insert("offset", JsonValue::Number(offset as f64));
-    base64_url_encode(value.to_json_string().as_bytes())
+    let mut value = Value::Object(Map::new());
+    value["id"] = Value::String(id.to_owned());
+    value["offset"] = num(offset as f64);
+    base64_url_encode(value.to_string().as_bytes())
 }
 
 /// `Invalid search cursor` covers every decode failure: a non-string, an
 /// over-long value, unparseable base64url, unparseable JSON, a missing id and
 /// an offset that is not a non-negative safe integer.
-pub fn decode_search_cursor(cursor: &JsonValue) -> Result<(String, i64), SearchPageError> {
+pub fn decode_search_cursor(cursor: &Value) -> Result<(String, i64), SearchPageError> {
     let invalid = || SearchPageError::new("Invalid search cursor");
     let Some(text) = cursor.as_str() else {
         return Err(invalid());
@@ -244,15 +246,15 @@ pub fn decode_search_cursor(cursor: &JsonValue) -> Result<(String, i64), SearchP
         return Err(invalid());
     }
     let decoded = base64_url_decode(text).map_err(|_| invalid())?;
-    let parsed = JsonValue::from_json_str(&decoded).map_err(|_| invalid())?;
+    let parsed = serde_json::from_str::<Value>(&decoded).map_err(|_| invalid())?;
     let id = parsed
         .get("id")
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .ok_or_else(invalid)?
         .to_owned();
     let offset = parsed
         .get("offset")
-        .and_then(JsonValue::as_f64)
+        .and_then(Value::as_f64)
         .ok_or_else(invalid)?;
     if offset.fract() != 0.0
         || !offset.is_finite()
@@ -349,7 +351,7 @@ mod tests {
     use super::*;
     use crate::types::{MemoryCategory, MemoryFrontmatter};
 
-    fn frontmatter(over: &[(&str, JsonValue)]) -> MemoryFrontmatter {
+    fn frontmatter(over: &[(&str, Value)]) -> MemoryFrontmatter {
         let mut fm = MemoryFrontmatter::new(
             "mem-1",
             MemoryCategory::Fact,
@@ -374,11 +376,10 @@ mod tests {
             Err("sort must be relevance or recent".to_owned())
         );
         assert_eq!(
-            validate_verbose(Some(&JsonValue::String("yes".to_owned())))
-                .map_err(|error| error.message),
+            validate_verbose(Some(&Value::String("yes".to_owned()))).map_err(|error| error.message),
             Err("verbose must be a boolean".to_owned())
         );
-        assert!(validate_verbose(Some(&JsonValue::Bool(true))).is_ok());
+        assert!(validate_verbose(Some(&Value::Bool(true))).is_ok());
         assert!(validate_verbose(None).is_ok());
     }
 
@@ -418,9 +419,9 @@ mod tests {
             ..SearchFilters::default()
         };
         let matching = frontmatter(&[
-            ("entityRef", JsonValue::String("svc".to_owned())),
-            ("subject", JsonValue::String("world".to_owned())),
-            ("threadId", JsonValue::String("th-1".to_owned())),
+            ("entityRef", Value::String("svc".to_owned())),
+            ("subject", Value::String("world".to_owned())),
+            ("threadId", Value::String("th-1".to_owned())),
         ]);
         assert!(matches_filters(Some(&matching), &filters));
         assert!(
@@ -430,7 +431,7 @@ mod tests {
         assert!(!matches_filters(
             Some(&frontmatter(&[(
                 "entityRef",
-                JsonValue::String("other".to_owned())
+                Value::String("other".to_owned())
             )])),
             &filters
         ));
@@ -449,17 +450,17 @@ mod tests {
         };
         let inside = frontmatter(&[(
             "observedAt",
-            JsonValue::String("2026-06-15T00:00:00.000Z".to_owned()),
+            Value::String("2026-06-15T00:00:00.000Z".to_owned()),
         )]);
         assert!(matches_filters(Some(&inside), &filters));
         let before = frontmatter(&[(
             "observedAt",
-            JsonValue::String("2026-05-31T23:59:59.999Z".to_owned()),
+            Value::String("2026-05-31T23:59:59.999Z".to_owned()),
         )]);
         assert!(!matches_filters(Some(&before), &filters));
         let after = frontmatter(&[(
             "observedAt",
-            JsonValue::String("2026-07-01T00:00:00.000Z".to_owned()),
+            Value::String("2026-07-01T00:00:00.000Z".to_owned()),
         )]);
         assert!(!matches_filters(Some(&after), &filters));
         let absent = frontmatter(&[]);
@@ -467,12 +468,12 @@ mod tests {
             !matches_filters(Some(&absent), &filters),
             "no observedAt fails"
         );
-        let corrupt = frontmatter(&[("observedAt", JsonValue::String("not a date".to_owned()))]);
+        let corrupt = frontmatter(&[("observedAt", Value::String("not a date".to_owned()))]);
         assert!(!matches_filters(Some(&corrupt), &filters));
         // The upper bound is inclusive.
         let exactly_until = frontmatter(&[(
             "observedAt",
-            JsonValue::String("2026-06-30T00:00:00.000Z".to_owned()),
+            Value::String("2026-06-30T00:00:00.000Z".to_owned()),
         )]);
         assert!(matches_filters(Some(&exactly_until), &filters));
     }
@@ -500,38 +501,32 @@ mod tests {
     #[test]
     fn a_cursor_round_trips_and_every_decode_failure_shares_the_message() {
         let cursor = encode_search_cursor("snap-1", 2);
-        let decoded = decode_search_cursor(&JsonValue::String(cursor.clone()));
+        let decoded = decode_search_cursor(&Value::String(cursor.clone()));
         assert_eq!(decoded, Ok(("snap-1".to_owned(), 2)));
 
-        let invalid =
-            |value: JsonValue| decode_search_cursor(&value).map_err(|error| error.message);
+        let invalid = |value: Value| decode_search_cursor(&value).map_err(|error| error.message);
+        assert_eq!(invalid(num(42.0)), Err("Invalid search cursor".to_owned()));
         assert_eq!(
-            invalid(JsonValue::Number(42.0)),
+            invalid(Value::String("not-base64!!".to_owned())),
             Err("Invalid search cursor".to_owned())
         );
         assert_eq!(
-            invalid(JsonValue::String("not-base64!!".to_owned())),
+            invalid(Value::String("x".repeat(4097))),
             Err("Invalid search cursor".to_owned())
         );
         assert_eq!(
-            invalid(JsonValue::String("x".repeat(4097))),
-            Err("Invalid search cursor".to_owned())
-        );
-        assert_eq!(
-            invalid(JsonValue::String(base64_url_encode(
-                b"{\"offset\":0}".as_ref()
-            ))),
+            invalid(Value::String(base64_url_encode(b"{\"offset\":0}".as_ref()))),
             Err("Invalid search cursor".to_owned()),
             "an absent id refuses"
         );
         assert_eq!(
-            invalid(JsonValue::String(base64_url_encode(
+            invalid(Value::String(base64_url_encode(
                 b"{\"id\":\"s\",\"offset\":-1}".as_ref()
             ))),
             Err("Invalid search cursor".to_owned())
         );
         assert_eq!(
-            invalid(JsonValue::String(base64_url_encode(
+            invalid(Value::String(base64_url_encode(
                 b"{\"id\":\"s\",\"offset\":1.5}".as_ref()
             ))),
             Err("Invalid search cursor".to_owned())

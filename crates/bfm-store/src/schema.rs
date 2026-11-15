@@ -12,8 +12,8 @@
 //! text, because a schema upgraded by either engine must end up identical
 //! (a v1/v2/v3 schema structure diff is part of the contract lane).
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::log;
+use serde_json::Value;
 use tokio_postgres::Client;
 
 use crate::port::StoreError;
@@ -271,10 +271,7 @@ pub async fn rename_log_keys(client: &Client, schema: &str) -> Result<(), StoreE
                 log::warn(
                     "store",
                     "schema conflict",
-                    &[(
-                        "detail",
-                        JsonValue::String(conflict(&old, &new).to_string()),
-                    )],
+                    &[("detail", Value::String(conflict(&old, &new).to_string()))],
                 );
                 continue;
             }

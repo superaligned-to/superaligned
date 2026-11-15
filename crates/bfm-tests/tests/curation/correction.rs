@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use bfm_core::correction::{CorrectionOutcome, DetectedCorrection, Polarity};
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::search::port::{SearchBackend, SearchHit, SearchOk, SearchOutcome, SearchQuery};
 use bfm_core::types::{MemoryCategory, MemoryFile, MemoryFrontmatter, MemoryWrite};
 use bfm_service::correction::{ApplyRequest, CorrectionDeps, apply_correction};
@@ -30,23 +30,24 @@ use bfm_service::extraction::ExtractedCorrection;
 use bfm_service::llm::TransportFuture;
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
 use common::{
-    array, canonical, entries_of, field, file_bytes, fixture, flag, num, ok, open_store, opt_text,
-    put_file, seed_all, snapshot_namespaces, text, to_json,
+    array, canonical, entries_of, field, file_bytes, fixture, flag, num_of, ok, open_store,
+    opt_text, put_file, seed_all, snapshot_namespaces, text, to_json,
 };
+use serde_json::Value;
 
 const T0: &str = "2026-01-01T00:00:00.000Z";
 
 struct TableSearch {
-    table: Vec<(String, JsonValue)>,
+    table: Vec<(String, Value)>,
 }
 
-fn hits_of(val: Option<&JsonValue>) -> Vec<SearchHit> {
-    val.and_then(JsonValue::as_array)
-        .unwrap_or(&[])
+fn hits_of(val: Option<&Value>) -> Vec<SearchHit> {
+    val.and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
         .iter()
         .map(|hit| SearchHit {
             id: text(hit, "id").to_owned(),
-            score: num(hit, "score"),
+            score: num_of(hit, "score"),
         })
         .collect()
 }
@@ -84,7 +85,7 @@ impl SearchBackend for TableSearch {
     }
 }
 
-fn detected_of(val: &JsonValue) -> DetectedCorrection {
+fn detected_of(val: &Value) -> DetectedCorrection {
     DetectedCorrection {
         target_hint: text(val, "targetHint").to_owned(),
         polarity: if text(val, "polarity") == "retract" {
@@ -92,12 +93,12 @@ fn detected_of(val: &JsonValue) -> DetectedCorrection {
         } else {
             Polarity::Update
         },
-        confidence: num(val, "confidence"),
+        confidence: num_of(val, "confidence"),
         trigger: text(val, "trigger").to_owned(),
     }
 }
 
-fn emitted_of(val: Option<&JsonValue>) -> Option<ExtractedCorrection> {
+fn emitted_of(val: Option<&Value>) -> Option<ExtractedCorrection> {
     val.map(|val| ExtractedCorrection {
         target_hint: text(val, "targetHint").to_owned(),
         corrected_assertion: text(val, "correctedAssertion").to_owned(),
@@ -105,8 +106,8 @@ fn emitted_of(val: Option<&JsonValue>) -> Option<ExtractedCorrection> {
     })
 }
 
-fn strings_of(val: Option<&JsonValue>) -> Option<Vec<String>> {
-    val.and_then(JsonValue::as_array).map(|items| {
+fn strings_of(val: Option<&Value>) -> Option<Vec<String>> {
+    val.and_then(Value::as_array).map(|items| {
         items
             .iter()
             .filter_map(|item| item.as_str().map(str::to_owned))
@@ -114,35 +115,40 @@ fn strings_of(val: Option<&JsonValue>) -> Option<Vec<String>> {
     })
 }
 
-fn outcome_json(out: &CorrectionOutcome) -> JsonValue {
+fn outcome_json(out: &CorrectionOutcome) -> Value {
     match out {
         CorrectionOutcome::Applied {
             superseded_id,
             reason,
-        } => JsonValue::Object(vec![
-            ("applied".to_owned(), JsonValue::Bool(true)),
-            ("supersededId".to_owned(), superseded_id.as_str().into()),
-            ("reason".to_owned(), reason.as_str().into()),
-        ]),
-        CorrectionOutcome::Refused { reason, candidates } => JsonValue::Object(vec![
-            ("applied".to_owned(), JsonValue::Bool(false)),
-            ("reason".to_owned(), reason.as_str().into()),
-            (
-                "candidates".to_owned(),
-                JsonValue::Number(*candidates as f64),
-            ),
-        ]),
+        } => Value::Object(
+            vec![
+                ("applied".to_owned(), Value::Bool(true)),
+                ("supersededId".to_owned(), superseded_id.as_str().into()),
+                ("reason".to_owned(), reason.as_str().into()),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+        CorrectionOutcome::Refused { reason, candidates } => Value::Object(
+            vec![
+                ("applied".to_owned(), Value::Bool(false)),
+                ("reason".to_owned(), reason.as_str().into()),
+                ("candidates".to_owned(), num(*candidates as f64)),
+            ]
+            .into_iter()
+            .collect(),
+        ),
     }
 }
 
-fn snapshot_json(snap: &CorrectionSnapshot) -> JsonValue {
+fn snapshot_json(snap: &CorrectionSnapshot) -> Value {
     to_json(snap)
 }
 
-fn undo_json(out: &CorrectionUndoOutcome) -> JsonValue {
-    let mut entries: Vec<(String, JsonValue)> = vec![
-        ("undone".to_owned(), JsonValue::Bool(out.undone)),
-        ("noop".to_owned(), JsonValue::Bool(out.noop)),
+fn undo_json(out: &CorrectionUndoOutcome) -> Value {
+    let mut entries: Vec<(String, Value)> = vec![
+        ("undone".to_owned(), Value::Bool(out.undone)),
+        ("noop".to_owned(), Value::Bool(out.noop)),
     ];
     let mut push = |key: &str, val: &Option<String>| {
         if let Some(val) = val {
@@ -157,23 +163,24 @@ fn undo_json(out: &CorrectionUndoOutcome) -> JsonValue {
         entries.push(("restored".to_owned(), snapshot_json(restored)));
     }
     if out.ledger_dropped {
-        entries.push(("ledgerDropped".to_owned(), JsonValue::Bool(true)));
+        entries.push(("ledgerDropped".to_owned(), Value::Bool(true)));
     }
-    JsonValue::Object(entries)
+    Value::Object(entries.into_iter().collect())
 }
 
-fn error_json(name: &str, code: Option<&str>, message: String) -> JsonValue {
-    JsonValue::Object(vec![
-        (
-            "code".to_owned(),
-            code.map_or(JsonValue::Null, JsonValue::from),
-        ),
-        ("message".to_owned(), JsonValue::String(message)),
-        ("name".to_owned(), name.into()),
-    ])
+fn error_json(name: &str, code: Option<&str>, message: String) -> Value {
+    Value::Object(
+        vec![
+            ("code".to_owned(), code.map_or(Value::Null, Value::from)),
+            ("message".to_owned(), Value::String(message)),
+            ("name".to_owned(), name.into()),
+        ]
+        .into_iter()
+        .collect(),
+    )
 }
 
-fn undo_error_json(err: &UndoError) -> JsonValue {
+fn undo_error_json(err: &UndoError) -> Value {
     match err {
         UndoError::NotFound(_) => error_json("undo", Some("not_found"), err.to_string()),
         UndoError::Conflict(_) => error_json("undo", Some("conflict"), err.to_string()),
@@ -181,7 +188,7 @@ fn undo_error_json(err: &UndoError) -> JsonValue {
     }
 }
 
-fn store_error_json(err: &StoreError) -> JsonValue {
+fn store_error_json(err: &StoreError) -> Value {
     error_json("other", None, err.to_string())
 }
 
@@ -218,11 +225,15 @@ fn persist_fn<'a, S: StorageLike>(
                 }
                 fm.set(
                     "sources",
-                    JsonValue::Array(vec![JsonValue::Object(vec![
-                        ("sessionKey".to_owned(), "sess-1".into()),
-                        ("observedAt".to_owned(), T0.into()),
-                        ("quote".to_owned(), "q".into()),
-                    ])]),
+                    Value::Array(vec![Value::Object(
+                        vec![
+                            ("sessionKey".to_owned(), "sess-1".into()),
+                            ("observedAt".to_owned(), T0.into()),
+                            ("quote".to_owned(), "q".into()),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    )]),
                 );
                 storage
                     .write_memory(MemoryWrite {
@@ -246,15 +257,16 @@ fn persist_fn<'a, S: StorageLike>(
     }
 }
 
-fn lines_json(body: &JsonValue) -> JsonValue {
-    JsonValue::Array(
+fn lines_json(body: &Value) -> Value {
+    Value::Array(
         body.as_str()
             .unwrap_or_default()
             .split('\n')
             .filter(|line| !line.trim().is_empty())
             .map(|line| {
                 canonical(
-                    &JsonValue::from_json_str(line.trim()).unwrap_or_else(|err| panic!("{err}")),
+                    &serde_json::from_str::<Value>(line.trim())
+                        .unwrap_or_else(|err| panic!("{err}")),
                 )
             })
             .collect(),
@@ -280,7 +292,7 @@ fn audit_fn<'a>(
     }
 }
 
-async fn replay(sc: &JsonValue) {
+async fn replay(sc: &Value) {
     let name = text(sc, "name");
     let now = text(sc, "now").to_owned();
     let (dir, storage) = open_store("memory-correction-").await;
@@ -292,12 +304,12 @@ async fn replay(sc: &JsonValue) {
     let mut search = TableSearch {
         table: field(sc, "search")
             .as_object()
-            .unwrap_or(&[])
-            .iter()
+            .into_iter()
+            .flatten()
             .map(|(hint, val)| (hint.clone(), val.clone()))
             .collect(),
     };
-    let floor = num(sc, "floor");
+    let floor = num_of(sc, "floor");
     let clock = {
         let now = now.clone();
         move || now.clone()
@@ -307,7 +319,7 @@ async fn replay(sc: &JsonValue) {
     for step in array(sc, "steps") {
         let op = text(step, "op");
         let label = format!("{name}/{op}");
-        let mut got: Vec<(String, JsonValue)> = Vec::new();
+        let mut got: Vec<(String, Value)> = Vec::new();
         match op {
             "apply" => {
                 let mut req = ApplyRequest::new(
@@ -371,7 +383,7 @@ async fn replay(sc: &JsonValue) {
                             "successorId".to_owned(),
                             res.successor
                                 .and_then(|file| file.frontmatter.id().map(str::to_owned))
-                                .map_or(JsonValue::Null, JsonValue::from),
+                                .map_or(Value::Null, Value::from),
                         ));
                     }
                     Err(err) => got.push(("error".to_owned(), store_error_json(&err))),
@@ -379,7 +391,7 @@ async fn replay(sc: &JsonValue) {
             }
             "undo" => {
                 let records = ok(read_corrections(dir.path()).await, "read_corrections");
-                let id = match step.get("nth").and_then(JsonValue::as_f64) {
+                let id = match step.get("nth").and_then(Value::as_f64) {
                     Some(nth) => {
                         let kind = opt_text(step, "kind").unwrap_or("applied");
                         records
@@ -435,7 +447,7 @@ async fn replay(sc: &JsonValue) {
         for (key, val) in &got {
             assert_eq!(
                 canonical(val),
-                canonical(step.get(key).unwrap_or(&JsonValue::Null)),
+                canonical(step.get(key).unwrap_or(&Value::Null)),
                 "{label}: {key}"
             );
         }
@@ -446,24 +458,28 @@ async fn replay(sc: &JsonValue) {
         }
     }
 
-    let audits_json: Vec<JsonValue> = audits.lock().map_or(Vec::new(), |held| {
+    let audits_json: Vec<Value> = audits.lock().map_or(Vec::new(), |held| {
         held.iter()
             .map(|entry| {
-                JsonValue::Object(vec![
-                    ("id".to_owned(), entry.id.as_str().into()),
-                    ("namespace".to_owned(), entry.namespace.as_str().into()),
-                    (
-                        "supersededId".to_owned(),
-                        entry.superseded_id.as_str().into(),
-                    ),
-                    ("successorId".to_owned(), entry.successor_id.as_str().into()),
-                    ("restored".to_owned(), snapshot_json(&entry.restored)),
-                ])
+                Value::Object(
+                    vec![
+                        ("id".to_owned(), entry.id.as_str().into()),
+                        ("namespace".to_owned(), entry.namespace.as_str().into()),
+                        (
+                            "supersededId".to_owned(),
+                            entry.superseded_id.as_str().into(),
+                        ),
+                        ("successorId".to_owned(), entry.successor_id.as_str().into()),
+                        ("restored".to_owned(), snapshot_json(&entry.restored)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                )
             })
             .collect()
     });
     assert_eq!(
-        canonical(&JsonValue::Array(audits_json)),
+        canonical(&Value::Array(audits_json)),
         canonical(field(sc, "audits")),
         "{name}: audits"
     );

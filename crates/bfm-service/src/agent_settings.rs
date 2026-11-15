@@ -1,6 +1,6 @@
 //! Generic per-agent recall and observe settings.
 
-use bfm_core::js_json::JsonValue;
+use serde_json::{Map, Value};
 
 use crate::config::schema::{issue, type_name};
 
@@ -22,22 +22,22 @@ const LEGACY_EVENTS: [(&str, &[&str]); 4] = [
     ("session-end", &["session.ended"]),
 ];
 
-fn legacy(ev: &JsonValue) -> Option<&'static [&'static str]> {
+fn legacy(ev: &Value) -> Option<&'static [&'static str]> {
     let name = ev.as_str()?;
     LEGACY_EVENTS
         .iter()
-        .find(|(old, _)| *old == name)
+        .find(|(k, _)| *k == name)
         .map(|(_, new)| *new)
 }
 
 #[must_use]
-pub fn migrate_observe_events(evs: &[JsonValue]) -> Vec<JsonValue> {
-    let mut out: Vec<JsonValue> = Vec::new();
+pub fn migrate_observe_events(evs: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
     for ev in evs {
         let mapped = match legacy(ev) {
             Some(names) => names
                 .iter()
-                .map(|n| JsonValue::String((*n).to_owned()))
+                .map(|n| Value::String((*n).to_owned()))
                 .collect(),
             None => vec![ev.clone()],
         };
@@ -53,43 +53,43 @@ pub fn migrate_observe_events(evs: &[JsonValue]) -> Vec<JsonValue> {
 /// The stored settings with every pre-ACLP `observeEvents` name mapped, or
 /// `None` when nothing needed mapping.
 #[must_use]
-pub fn migrate_stored_settings(raw: &JsonValue) -> Option<JsonValue> {
-    let JsonValue::Object(entries) = raw else {
+pub fn migrate_stored_settings(raw: &Value) -> Option<Value> {
+    let Value::Object(entries) = raw else {
         return None;
     };
     let mut changed = false;
-    let next: Vec<(String, JsonValue)> = entries
+    let next: Map<String, Value> = entries
         .iter()
         .map(|(key, val)| {
-            let (JsonValue::Object(overrides), "agent_overrides") = (val, key.as_str()) else {
+            let (Value::Object(overrides), "agent_overrides") = (val, key.as_str()) else {
                 return (key.clone(), val.clone());
             };
             let migrated = overrides
                 .iter()
                 .map(|(id, layer)| {
-                    let JsonValue::Object(fields) = layer else {
+                    let Value::Object(fields) = layer else {
                         return (id.clone(), layer.clone());
                     };
                     let fields = fields
                         .iter()
                         .map(|(k, v)| match v {
-                            JsonValue::Array(evs)
+                            Value::Array(evs)
                                 if k == "observeEvents"
                                     && evs.iter().any(|e| legacy(e).is_some()) =>
                             {
                                 changed = true;
-                                (k.clone(), JsonValue::Array(migrate_observe_events(evs)))
+                                (k.clone(), Value::Array(migrate_observe_events(evs)))
                             }
                             _ => (k.clone(), v.clone()),
                         })
                         .collect();
-                    (id.clone(), JsonValue::Object(fields))
+                    (id.clone(), Value::Object(fields))
                 })
                 .collect();
-            (key.clone(), JsonValue::Object(migrated))
+            (key.clone(), Value::Object(migrated))
         })
         .collect();
-    changed.then_some(JsonValue::Object(next))
+    changed.then_some(Value::Object(next))
 }
 
 /// The recall parameter ranges: `(key, min, max, integer)`.
@@ -114,7 +114,7 @@ pub fn setting_keys() -> Vec<&'static str> {
 fn number_bounds_issues(
     path: &mut Vec<String>,
     key: &str,
-    value: &JsonValue,
+    value: &Value,
     min: f64,
     max: f64,
     integer: bool,
@@ -122,16 +122,17 @@ fn number_bounds_issues(
 ) {
     path.push(key.to_owned());
     match value {
-        JsonValue::Number(number) => {
+        Value::Number(n) => {
+            let number = n.as_f64().unwrap_or_default();
             // zod appends `.int()` after `.min().max()`, so the bounds report
             // first and the integrality check is last.
-            if *number < min {
+            if number < min {
                 issue(
                     issues,
                     path,
                     format!("Number must be greater than or equal to {min}"),
                 );
-            } else if *number > max {
+            } else if number > max {
                 issue(
                     issues,
                     path,
@@ -141,27 +142,21 @@ fn number_bounds_issues(
                 issue(issues, path, "Expected integer, received float");
             }
         }
-        JsonValue::String(_)
-        | JsonValue::Null
-        | JsonValue::Bool(_)
-        | JsonValue::Array(_)
-        | JsonValue::Object(_) => issue(
-            issues,
-            path,
-            format!("Expected number, received {}", type_name(value)),
-        ),
+        Value::String(_) | Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => {
+            issue(
+                issues,
+                path,
+                format!("Expected number, received {}", type_name(value)),
+            )
+        }
     }
     path.pop();
 }
 
 /// One agent override (or a whole agent-settings object): every member
 /// optional, unknown members refused, the numbers in their ranges.
-pub fn validate_agent_override(
-    path: &mut Vec<String>,
-    value: &JsonValue,
-    issues: &mut Vec<String>,
-) {
-    let JsonValue::Object(entries) = value else {
+pub fn validate_agent_override(path: &mut Vec<String>, value: &Value, issues: &mut Vec<String>) {
+    let Value::Object(entries) = value else {
         issue(
             issues,
             path,
@@ -171,17 +166,14 @@ pub fn validate_agent_override(
     };
     let keys = setting_keys();
     for (key, min, max, integer) in RANGES {
-        if let Some((_, value)) = entries.iter().find(|(entry_key, _)| entry_key == key) {
+        if let Some((_, value)) = entries.get_key_value(key) {
             number_bounds_issues(path, key, value, min, max, integer, issues);
         }
     }
-    if let Some((_, events)) = entries
-        .iter()
-        .find(|(entry_key, _)| entry_key == "observeEvents")
-    {
+    if let Some((_, events)) = entries.get_key_value("observeEvents") {
         path.push("observeEvents".to_owned());
         match events {
-            JsonValue::Array(items) => {
+            Value::Array(items) => {
                 if items.len() > OBSERVE_EVENTS.len() {
                     issue(
                         issues,
@@ -196,10 +188,10 @@ pub fn validate_agent_override(
                 for (index, item) in items.iter().enumerate() {
                     path.push(index.to_string());
                     match item {
-                        JsonValue::String(text) if OBSERVE_EVENTS.contains(&text.as_str()) => {
+                        Value::String(text) if OBSERVE_EVENTS.contains(&text.as_str()) => {
                             seen.push(text);
                         }
-                        JsonValue::String(text) => {
+                        Value::String(text) => {
                             let expected = OBSERVE_EVENTS
                                 .iter()
                                 .map(|event| format!("'{event}'"))
@@ -268,12 +260,8 @@ fn unique(mut values: Vec<&str>) -> usize {
 }
 
 /// The whole per-agent settings map: each key identifies one capture agent.
-pub fn validate_agent_overrides(
-    path: &mut Vec<String>,
-    value: &JsonValue,
-    issues: &mut Vec<String>,
-) {
-    let JsonValue::Object(entries) = value else {
+pub fn validate_agent_overrides(path: &mut Vec<String>, value: &Value, issues: &mut Vec<String>) {
+    let Value::Object(entries) = value else {
         issue(
             issues,
             path,
@@ -293,7 +281,7 @@ mod tests {
     use super::*;
 
     fn issues_of(value: &str) -> Vec<String> {
-        let parsed = match JsonValue::from_json_str(value) {
+        let parsed = match serde_json::from_str::<Value>(value) {
             Ok(parsed) => parsed,
             Err(error) => panic!("{value} is not JSON: {error}"),
         };
@@ -314,8 +302,8 @@ mod tests {
     #[test]
     fn pre_aclp_events_map_onto_aclp_names() {
         let migrate = |raw: &str| {
-            let parsed = JsonValue::from_json_str(raw).unwrap_or(JsonValue::Null);
-            migrate_stored_settings(&parsed).map(|v| v.to_json_string())
+            let parsed = serde_json::from_str::<Value>(raw).unwrap_or(Value::Null);
+            migrate_stored_settings(&parsed).map(|v| v.to_string())
         };
         assert_eq!(
             migrate(r#"{"agent_overrides":{"google:1":{"observeEvents":["user-prompt-recall"],"limit":4}}}"#),

@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
+use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
@@ -307,17 +308,17 @@ pub async fn connect(
 
 enum Msg {
     Response {
-        id: JsonValue,
-        res: Result<JsonValue, String>,
+        id: Value,
+        res: Result<Value, String>,
     },
     Request {
-        id: JsonValue,
+        id: Value,
         method: String,
-        params: JsonValue,
+        params: Value,
     },
     Note {
         method: String,
-        params: JsonValue,
+        params: Value,
     },
 }
 
@@ -329,7 +330,7 @@ pub struct CodexSession<W: Wire> {
     thread: Option<String>,
     turn: Option<String>,
     queue: VecDeque<Result<Event, LlmError>>,
-    calls: HashMap<String, JsonValue>,
+    calls: HashMap<String, Value>,
     seen: (f64, f64),
     failure: Option<String>,
     stopped: bool,
@@ -362,17 +363,17 @@ impl<W: Wire> CodexSession<W> {
         }
     }
 
-    async fn request(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, LlmError> {
+    async fn request(&mut self, method: &str, params: Value) -> Result<Value, LlmError> {
         self.seq += 1;
 
-        let id = JsonValue::Number(f64::from(self.seq));
+        let id = num(f64::from(self.seq));
         let msg = obj(vec![
             ("id", id.clone()),
             ("method", s(method)),
             ("params", params),
         ]);
 
-        self.wire.send(msg.to_json_string()).await?;
+        self.wire.send(msg.to_string()).await?;
 
         loop {
             match self.read().await? {
@@ -397,14 +398,14 @@ impl<W: Wire> CodexSession<W> {
                 ),
                 (
                     "capabilities",
-                    obj(vec![("experimentalApi", JsonValue::Bool(true))]),
+                    obj(vec![("experimentalApi", Value::Bool(true))]),
                 ),
             ]),
         )
         .await?;
 
         self.wire
-            .send(obj(vec![("method", s("initialized"))]).to_json_string())
+            .send(obj(vec![("method", s("initialized"))]).to_string())
             .await?;
 
         let tools = self
@@ -422,12 +423,12 @@ impl<W: Wire> CodexSession<W> {
             .collect();
 
         let mut params = vec![
-            ("dynamicTools", JsonValue::Array(tools)),
+            ("dynamicTools", Value::Array(tools)),
             ("developerInstructions", s(&self.spec.system)),
             ("sandbox", s("read-only")),
             ("approvalPolicy", s("never")),
-            ("ephemeral", JsonValue::Bool(true)),
-            ("environments", JsonValue::Array(Vec::new())),
+            ("ephemeral", Value::Bool(true)),
+            ("environments", Value::Array(Vec::new())),
             ("cwd", s(&self.opts.cwd)),
         ];
 
@@ -475,22 +476,22 @@ impl<W: Wire> CodexSession<W> {
         Ok(())
     }
 
-    async fn reject(&mut self, id: JsonValue, method: &str) -> Result<(), LlmError> {
+    async fn reject(&mut self, id: Value, method: &str) -> Result<(), LlmError> {
         let msg = obj(vec![
             ("id", id),
             (
                 "error",
                 obj(vec![
-                    ("code", JsonValue::Number(f64::from(NOT_HANDLED))),
+                    ("code", num(f64::from(NOT_HANDLED))),
                     ("message", s(&format!("memory does not handle {method}"))),
                 ]),
             ),
         ]);
 
-        self.wire.send(msg.to_json_string()).await
+        self.wire.send(msg.to_string()).await
     }
 
-    fn note(&mut self, method: &str, params: &JsonValue) {
+    fn note(&mut self, method: &str, params: &Value) {
         match method {
             "item/agentMessage/delta" => {
                 if let Some(delta) = text_at(params, &["delta"]) {
@@ -499,7 +500,7 @@ impl<W: Wire> CodexSession<W> {
             }
             "thread/tokenUsage/updated" => self.usage(params),
             "error" => {
-                let retry = matches!(params.get("willRetry"), Some(JsonValue::Bool(true)));
+                let retry = matches!(params.get("willRetry"), Some(Value::Bool(true)));
 
                 if !retry {
                     self.failure = text_at(params, &["error", "message"]).map(str::to_owned);
@@ -510,7 +511,7 @@ impl<W: Wire> CodexSession<W> {
         }
     }
 
-    fn usage(&mut self, params: &JsonValue) {
+    fn usage(&mut self, params: &Value) {
         let total = |key: &str| num_at(params, &["tokenUsage", "total", key]).unwrap_or(0.0);
         let (inp, out) = (total("inputTokens"), total("outputTokens"));
         let (din, dout) = ((inp - self.seen.0).max(0.0), (out - self.seen.1).max(0.0));
@@ -525,7 +526,7 @@ impl<W: Wire> CodexSession<W> {
         }
     }
 
-    fn finish(&mut self, params: &JsonValue) {
+    fn finish(&mut self, params: &Value) {
         if let (Some(mine), Some(theirs)) = (&self.turn, text_at(params, &["turn", "id"]))
             && mine != theirs
         {
@@ -569,7 +570,7 @@ impl<W: Wire> Session for CodexSession<W> {
             let input = obj(vec![
                 ("type", s("text")),
                 ("text", s(&prompt)),
-                ("text_elements", JsonValue::Array(Vec::new())),
+                ("text_elements", Value::Array(Vec::new())),
             ]);
 
             let res = self
@@ -577,7 +578,7 @@ impl<W: Wire> Session for CodexSession<W> {
                     "turn/start",
                     obj(vec![
                         ("threadId", s(&thread)),
-                        ("input", JsonValue::Array(vec![input])),
+                        ("input", Value::Array(vec![input])),
                     ]),
                 )
                 .await?;
@@ -622,13 +623,13 @@ impl<W: Wire> Session for CodexSession<W> {
                 (
                     "result",
                     obj(vec![
-                        ("contentItems", JsonValue::Array(vec![item])),
-                        ("success", JsonValue::Bool(res.ok)),
+                        ("contentItems", Value::Array(vec![item])),
+                        ("success", Value::Bool(res.ok)),
                     ]),
                 ),
             ]);
 
-            self.wire.send(msg.to_json_string()).await
+            self.wire.send(msg.to_string()).await
         })
     }
 
@@ -644,7 +645,7 @@ impl<W: Wire> Session for CodexSession<W> {
                 self.seq += 1;
 
                 let msg = obj(vec![
-                    ("id", JsonValue::Number(f64::from(self.seq))),
+                    ("id", num(f64::from(self.seq))),
                     ("method", s("turn/interrupt")),
                     (
                         "params",
@@ -652,7 +653,7 @@ impl<W: Wire> Session for CodexSession<W> {
                     ),
                 ]);
 
-                let _ = self.wire.send(msg.to_json_string()).await;
+                let _ = self.wire.send(msg.to_string()).await;
             }
 
             self.wire.close().await;
@@ -660,36 +661,36 @@ impl<W: Wire> Session for CodexSession<W> {
     }
 }
 
-fn s(v: &str) -> JsonValue {
-    JsonValue::String(v.to_owned())
+fn s(v: &str) -> Value {
+    Value::String(v.to_owned())
 }
 
-fn obj(pairs: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+fn obj(pairs: Vec<(&str, Value)>) -> Value {
+    Value::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
-fn at<'a>(v: &'a JsonValue, path: &[&str]) -> Option<&'a JsonValue> {
+fn at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a Value> {
     path.iter().try_fold(v, |cur, key| cur.get(key))
 }
 
-fn text_at<'a>(v: &'a JsonValue, path: &[&str]) -> Option<&'a str> {
-    at(v, path).and_then(JsonValue::as_str)
+fn text_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
+    at(v, path).and_then(Value::as_str)
 }
 
-fn num_at(v: &JsonValue, path: &[&str]) -> Option<f64> {
-    at(v, path).and_then(JsonValue::as_f64)
+fn num_at(v: &Value, path: &[&str]) -> Option<f64> {
+    at(v, path).and_then(Value::as_f64)
 }
 
-fn tool_call(params: &JsonValue) -> Option<(String, String, JsonValue)> {
+fn tool_call(params: &Value) -> Option<(String, String, Value)> {
     let call = text_at(params, &["callId"])?.to_owned();
     let name = text_at(params, &["tool"])?.to_owned();
-    let args = params.get("arguments").cloned().unwrap_or(JsonValue::Null);
+    let args = params.get("arguments").cloned().unwrap_or(Value::Null);
 
     Some((call, name, args))
 }
 
 fn parse(line: &str) -> Option<Msg> {
-    let v = JsonValue::from_json_str(line.trim()).ok()?;
+    let v = serde_json::from_str::<Value>(line.trim()).ok()?;
     let method = text_at(&v, &["method"]).map(str::to_owned);
     let id = v.get("id").cloned();
 
@@ -697,18 +698,18 @@ fn parse(line: &str) -> Option<Msg> {
         (Some(method), Some(id)) => Some(Msg::Request {
             id,
             method,
-            params: v.get("params").cloned().unwrap_or(JsonValue::Null),
+            params: v.get("params").cloned().unwrap_or(Value::Null),
         }),
         (Some(method), None) => Some(Msg::Note {
             method,
-            params: v.get("params").cloned().unwrap_or(JsonValue::Null),
+            params: v.get("params").cloned().unwrap_or(Value::Null),
         }),
         (None, Some(id)) => {
             let res = match v.get("error") {
                 Some(e) => Err(text_at(e, &["message"])
                     .unwrap_or("request failed")
                     .to_owned()),
-                None => Ok(v.get("result").cloned().unwrap_or(JsonValue::Null)),
+                None => Ok(v.get("result").cloned().unwrap_or(Value::Null)),
             };
 
             Some(Msg::Response { id, res })
@@ -820,7 +821,7 @@ mod tests {
     use crate::agent::{Failure, Limits, Outcome, Tool, ToolSet, ToolSpec, run};
     use crate::llm::codex::SpawnResult;
 
-    type Sent = Arc<Mutex<Vec<JsonValue>>>;
+    type Sent = Arc<Mutex<Vec<Value>>>;
 
     struct Fake {
         inbox: VecDeque<String>,
@@ -834,7 +835,7 @@ mod tests {
     impl Wire for Fake {
         fn send<'a>(&'a mut self, line: String) -> TransportFuture<'a, Result<(), LlmError>> {
             Box::pin(async move {
-                let Ok(v) = JsonValue::from_json_str(&line) else {
+                let Ok(v) = serde_json::from_str::<Value>(&line) else {
                     return Err(LlmError::message("fake got bad json"));
                 };
 
@@ -889,14 +890,14 @@ mod tests {
         }
     }
 
-    fn reply(id: &JsonValue, result: &str) -> String {
-        format!("{{\"id\":{},\"result\":{result}}}", id.to_json_string())
+    fn reply(id: &Value, result: &str) -> String {
+        format!("{{\"id\":{},\"result\":{result}}}", id)
     }
 
-    fn failure_reply(id: &JsonValue, msg: &str) -> String {
+    fn failure_reply(id: &Value, msg: &str) -> String {
         format!(
             "{{\"id\":{},\"error\":{{\"code\":-32000,\"message\":\"{msg}\"}}}}",
-            id.to_json_string()
+            id
         )
     }
 
@@ -943,10 +944,10 @@ mod tests {
             tools: vec![ToolSpec {
                 name: "add_note".to_owned(),
                 desc: "Record one note.".to_owned(),
-                schema: JsonValue::from_json_str(
+                schema: serde_json::from_str::<Value>(
                     "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"],\"additionalProperties\":false}",
                 )
-                .unwrap_or(JsonValue::Null),
+                .unwrap_or(Value::Null),
             }],
         }
     }
@@ -963,7 +964,7 @@ mod tests {
         ToolSet::new(vec![Tool::new(
             spec().tools.remove(0),
             false,
-            |d: &mut Vec<String>, args: &JsonValue| match text_at(args, &["text"]) {
+            |d: &mut Vec<String>, args: &Value| match text_at(args, &["text"]) {
                 Some("bad") => Err("bad note".to_owned()),
                 Some(t) => {
                     d.push(t.to_owned());
@@ -982,11 +983,11 @@ mod tests {
         }
     }
 
-    fn method_of(v: &JsonValue) -> Option<String> {
+    fn method_of(v: &Value) -> Option<String> {
         text_at(v, &["method"]).map(str::to_owned)
     }
 
-    fn find(sent: &Sent, method: &str) -> JsonValue {
+    fn find(sent: &Sent, method: &str) -> Value {
         let all = sent.lock().map(|g| g.clone()).unwrap_or_default();
 
         all.into_iter()
@@ -994,7 +995,7 @@ mod tests {
             .unwrap_or_else(|| panic!("no {method} was sent"))
     }
 
-    fn responses(sent: &Sent) -> Vec<JsonValue> {
+    fn responses(sent: &Sent) -> Vec<Value> {
         sent.lock()
             .map(|g| g.clone())
             .unwrap_or_default()
@@ -1039,7 +1040,7 @@ mod tests {
         let init = find(&sent, "initialize");
         assert_eq!(
             at(&init, &["params", "capabilities", "experimentalApi"]),
-            Some(&JsonValue::Bool(true))
+            Some(&Value::Bool(true))
         );
         assert!(
             sent.lock()
@@ -1053,8 +1054,8 @@ mod tests {
         let p = |k: &str| at(&thread, &["params", k]).cloned();
         assert_eq!(p("sandbox"), Some(s("read-only")));
         assert_eq!(p("approvalPolicy"), Some(s("never")));
-        assert_eq!(p("ephemeral"), Some(JsonValue::Bool(true)));
-        assert_eq!(p("environments"), Some(JsonValue::Array(Vec::new())));
+        assert_eq!(p("ephemeral"), Some(Value::Bool(true)));
+        assert_eq!(p("environments"), Some(Value::Array(Vec::new())));
         assert_eq!(p("cwd"), Some(s("/work")));
         assert_eq!(p("model"), Some(s("m1")));
         assert_eq!(p("developerInstructions"), Some(s("guidance")));
@@ -1064,7 +1065,7 @@ mod tests {
         );
         assert_eq!(
             at(&thread, &["params", "dynamicTools"])
-                .and_then(JsonValue::as_array)
+                .and_then(Value::as_array)
                 .and_then(|a| a.first())
                 .and_then(|t| text_at(t, &["name"]).map(str::to_owned)),
             Some("add_note".to_owned())
@@ -1074,7 +1075,7 @@ mod tests {
         assert_eq!(text_at(&turn, &["params", "threadId"]), Some("t1"));
         assert_eq!(
             text_at(&turn, &["params", "input"]).or_else(|| at(&turn, &["params", "input"])
-                .and_then(JsonValue::as_array)
+                .and_then(Value::as_array)
                 .and_then(|a| a.first())
                 .and_then(|i| text_at(i, &["text"]))),
             Some("go")
@@ -1083,15 +1084,12 @@ mod tests {
         let rs = responses(&sent);
         let answer = rs
             .iter()
-            .find(|r| r.get("id") == Some(&JsonValue::Number(7.0)))
+            .find(|r| r.get("id") == Some(&num(7.0)))
             .unwrap_or_else(|| panic!("no answer to the tool call"));
-        assert_eq!(
-            at(answer, &["result", "success"]),
-            Some(&JsonValue::Bool(true))
-        );
+        assert_eq!(at(answer, &["result", "success"]), Some(&Value::Bool(true)));
         assert_eq!(
             at(answer, &["result", "contentItems"])
-                .and_then(JsonValue::as_array)
+                .and_then(Value::as_array)
                 .and_then(|a| a.first())
                 .and_then(|i| text_at(i, &["type"]).zip(text_at(i, &["text"]))),
             Some(("inputText", "stored"))
@@ -1130,15 +1128,12 @@ mod tests {
         let rs = responses(&sent);
         let first = rs
             .iter()
-            .find(|r| r.get("id") == Some(&JsonValue::Number(7.0)))
+            .find(|r| r.get("id") == Some(&num(7.0)))
             .unwrap_or_else(|| panic!("no answer to the first call"));
-        assert_eq!(
-            at(first, &["result", "success"]),
-            Some(&JsonValue::Bool(false))
-        );
+        assert_eq!(at(first, &["result", "success"]), Some(&Value::Bool(false)));
         assert_eq!(
             at(first, &["result", "contentItems"])
-                .and_then(JsonValue::as_array)
+                .and_then(Value::as_array)
                 .and_then(|a| a.first())
                 .and_then(|i| text_at(i, &["text"])),
             Some("bad note")
@@ -1176,7 +1171,7 @@ mod tests {
                 r.get("result")
                     .is_some_and(|x| x.get("contentItems").is_some())
             })
-            .filter_map(|r| r.get("id").and_then(JsonValue::as_f64))
+            .filter_map(|r| r.get("id").and_then(Value::as_f64))
             .collect();
         assert_eq!(ids, vec![7.0, 8.0]);
     }
@@ -1251,7 +1246,7 @@ mod tests {
         assert_eq!(
             find(&sent, "turn/interrupt")
                 .get("method")
-                .and_then(JsonValue::as_str),
+                .and_then(Value::as_str),
             Some("turn/interrupt")
         );
     }
@@ -1357,11 +1352,11 @@ mod tests {
         let rs = responses(&sent);
         let refusal = rs
             .iter()
-            .find(|r| r.get("id") == Some(&JsonValue::Number(9.0)))
+            .find(|r| r.get("id") == Some(&num(9.0)))
             .unwrap_or_else(|| panic!("no refusal was sent"));
         assert_eq!(
             at(refusal, &["error", "code"]),
-            Some(&JsonValue::Number(f64::from(NOT_HANDLED)))
+            Some(&num(f64::from(NOT_HANDLED)))
         );
     }
 

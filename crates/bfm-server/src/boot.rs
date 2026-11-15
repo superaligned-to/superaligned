@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::compat::{Env, env_value, process_env};
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_service::admin::eff::Eff;
 use bfm_service::config::{CacheDriver, Config, StorageDriver};
 use bfm_service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
@@ -23,6 +23,7 @@ use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, bind_state_store};
 use bfm_store::sqlite::{open_sqlite, sqlite_file};
 use bfm_store::vectors::AnyVectorStore;
+use serde_json::Value;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -47,8 +48,8 @@ fn phase(name: &str, at: &mut std::time::Instant) {
         "server",
         "startup phase",
         &[
-            ("phase", JsonValue::String(name.to_owned())),
-            ("ms", JsonValue::Number((ms * 10.0).round() / 10.0)),
+            ("phase", Value::String(name.to_owned())),
+            ("ms", num((ms * 10.0).round() / 10.0)),
         ],
     );
     *at = std::time::Instant::now();
@@ -171,7 +172,7 @@ fn configured_namespaces(e: &Eff<'_>) -> Vec<String> {
     let mut namespaces: Vec<String> = e
         .list("namespaces")
         .iter()
-        .filter_map(|namespace| namespace.get("name").and_then(JsonValue::as_str))
+        .filter_map(|namespace| namespace.get("name").and_then(Value::as_str))
         .map(str::to_owned)
         .collect();
     if let Some(default) = e.str("default_namespace")
@@ -482,7 +483,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
                     log::warn(
                         "server",
                         "overview stats refresh failed",
-                        &[("error", JsonValue::String(err.to_string()))],
+                        &[("error", Value::String(err.to_string()))],
                     );
                 }
                 tokio::select! {
@@ -514,8 +515,8 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
                     "server",
                     "startup phase",
                     &[
-                        ("phase", JsonValue::String(format!("warm {name}"))),
-                        ("ms", JsonValue::Number(ms.round())),
+                        ("phase", Value::String(format!("warm {name}"))),
+                        ("ms", num(ms.round())),
                     ],
                 );
             }

@@ -1,8 +1,8 @@
-use bfm_core::js_json::JsonValue;
 use bfm_service::config::parse_config;
 use bfm_service::embeddings::create_embeddings;
 use bfm_service::llm::codex::LoginStatus;
 use inquire::Confirm;
+use serde_json::Value;
 
 use super::doctor::{DoctorOpts, build_client, embedding_config};
 use super::init::write_config;
@@ -18,11 +18,7 @@ fn confirm(msg: &str) -> Ask<bool> {
     cancelled(Confirm::new(msg).with_default(false).prompt())
 }
 
-pub async fn consent(
-    raw: &JsonValue,
-    login: Option<&LoginStatus>,
-    sys: &Sys,
-) -> Ask<(Probe, Gate)> {
+pub async fn consent(raw: &Value, login: Option<&LoginStatus>, sys: &Sys) -> Ask<(Probe, Gate)> {
     let declined = |p: Probe| {
         let g = gate(&p, false);
         (p, g)
@@ -63,7 +59,7 @@ pub async fn consent(
     Ok((p, g))
 }
 
-pub fn save(g: &Gate, target: &str, cfg: &JsonValue, home: &str) -> Result<bool, String> {
+pub fn save(g: &Gate, target: &str, cfg: &Value, home: &str) -> Result<bool, String> {
     if !g.save {
         return Ok(false);
     }

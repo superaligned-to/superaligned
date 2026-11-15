@@ -54,7 +54,7 @@ const ENTITIES: [Option<&str>; 5] = [
 fn text(file: &MemoryFile, key: &str) -> String {
     file.frontmatter
         .get(key)
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned()
 }
@@ -169,7 +169,7 @@ async fn sql_pages_and_tallies_match_the_rust_current_rule() {
     for ns in &both {
         let mut want: BTreeMap<String, usize> = BTreeMap::new();
         for (_, f) in current.iter().filter(|(n, _)| n == ns) {
-            if let Some(e) = f.frontmatter.get("entityRef").and_then(JsonValue::as_str) {
+            if let Some(e) = f.frontmatter.get("entityRef").and_then(Value::as_str) {
                 *want.entry(e.to_owned()).or_default() += 1;
             }
         }

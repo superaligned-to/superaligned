@@ -2,9 +2,9 @@ use bfm_core::log;
 use std::path::Path;
 
 use bfm_core::access::AccessContext;
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::{MemoryFile, MemoryWrite};
 use bfm_store::port::{StorageLike, StoreError};
+use serde_json::{Map, Value};
 
 use crate::costs::with_cost_stage;
 use crate::embeddings::EmbedOpts;
@@ -15,7 +15,7 @@ use super::{MemoryService, assert_safe_id};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrontmatterPatch {
-    pub set: Vec<(String, JsonValue)>,
+    pub set: Map<String, Value>,
     pub clear: Vec<String>,
 }
 
@@ -55,11 +55,7 @@ fn apply_frontmatter_patch(
 
 fn move_matches(file: &MemoryFile, id: &str, namespace: &str) -> bool {
     file.frontmatter.id() == Some(id)
-        && file
-            .frontmatter
-            .get("namespace")
-            .and_then(JsonValue::as_str)
-            == Some(namespace)
+        && file.frontmatter.get("namespace").and_then(Value::as_str) == Some(namespace)
 }
 
 async fn fallback_move<S: StorageLike>(
@@ -144,7 +140,7 @@ async fn relocate_vectors(
             moved
                 .frontmatter
                 .get("namespace")
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
                 .unwrap_or_default(),
             &space,
         );
@@ -185,8 +181,8 @@ async fn relocate_vectors(
             "service",
             "vector transfer skipped",
             &[
-                ("id", JsonValue::String(id.to_string())),
-                ("reason", JsonValue::String(reason.to_string())),
+                ("id", Value::String(id.to_string())),
+                ("reason", Value::String(reason.to_string())),
             ],
         );
     }
@@ -198,7 +194,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         context: &AccessContext<'_>,
         request: &TransferRequest,
     ) -> Result<MemoryFile, Fault> {
-        let id = assert_safe_id(&JsonValue::String(request.id.clone()))?;
+        let id = assert_safe_id(&Value::String(request.id.clone()))?;
         if !context.can_read(&request.source_namespace) {
             return Err(Fault::not_found(format!("no such memory: {id}")));
         }

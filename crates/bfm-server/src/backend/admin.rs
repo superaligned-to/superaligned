@@ -1,41 +1,46 @@
 use bfm_core::access::AccessContext;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_service::admin::connection_test::{ConnectionTarget, ConnectionTestDeps, test_connections};
 use bfm_service::admin::eff::Eff;
 use bfm_service::import_sources::IMPORT_SOURCE_KINDS;
 use bfm_service::settings::describe_settings;
 use bfm_store::port::StorageLike;
+use serde_json::Value;
 
 use super::ServiceBackend;
 use super::admin_views::{diagnostics, settings_json};
 use crate::seam::{Call, Fail, Out};
 use bfm_core::log;
 
-fn s(v: &str) -> JsonValue {
-    JsonValue::String(v.to_owned())
+fn s(v: &str) -> Value {
+    Value::String(v.to_owned())
 }
 
 /// What this server serves, generated from the route table and the MCP tool list
 /// so it cannot drift from them.
-pub fn capabilities(edition: &str, routes: &[&str], tools: &[JsonValue]) -> JsonValue {
+pub fn capabilities(edition: &str, routes: &[&str], tools: &[Value]) -> Value {
     let names = tools
         .iter()
         .filter_map(|t| t.get("name").cloned())
         .collect();
-    JsonValue::Object(vec![
-        ("edition".to_owned(), s(edition)),
-        ("version".to_owned(), s(env!("CARGO_PKG_VERSION"))),
-        ("apiVersion".to_owned(), JsonValue::Number(1.0)),
-        (
-            "routes".to_owned(),
-            JsonValue::Array(routes.iter().map(|r| s(r)).collect()),
-        ),
-        ("mcpTools".to_owned(), JsonValue::Array(names)),
-        (
-            "importSources".to_owned(),
-            JsonValue::Array(IMPORT_SOURCE_KINDS.iter().map(|k| s(k)).collect()),
-        ),
-    ])
+    Value::Object(
+        vec![
+            ("edition".to_owned(), s(edition)),
+            ("version".to_owned(), s(env!("CARGO_PKG_VERSION"))),
+            ("apiVersion".to_owned(), num(1.0)),
+            (
+                "routes".to_owned(),
+                Value::Array(routes.iter().map(|r| s(r)).collect()),
+            ),
+            ("mcpTools".to_owned(), Value::Array(names)),
+            (
+                "importSources".to_owned(),
+                Value::Array(IMPORT_SOURCE_KINDS.iter().map(|k| s(k)).collect()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    )
 }
 
 fn admin_of(access: &AccessContext<'_>, op: &str) -> Result<(), Fail> {
@@ -46,10 +51,10 @@ fn admin_of(access: &AccessContext<'_>, op: &str) -> Result<(), Fail> {
     }
 }
 
-fn target_of(raw: Option<&JsonValue>) -> Result<ConnectionTarget, Fail> {
+fn target_of(raw: Option<&Value>) -> Result<ConnectionTarget, Fail> {
     match raw {
-        None | Some(JsonValue::Null) => Ok(ConnectionTarget::All),
-        Some(JsonValue::String(t)) => match t.as_str() {
+        None | Some(Value::Null) => Ok(ConnectionTarget::All),
+        Some(Value::String(t)) => match t.as_str() {
             "" | "all" => Ok(ConnectionTarget::All),
             "provider" => Ok(ConnectionTarget::Provider),
             "embeddings" => Ok(ConnectionTarget::Embeddings),
@@ -68,7 +73,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     call: &Call<'_>,
 ) -> Option<Result<Out, Fail>> {
     let access = call.access;
-    let json = |r: Result<JsonValue, Fail>| Some(r.map(Out::Json));
+    let json = |r: Result<Value, Fail>| Some(r.map(Out::Json));
     match call.key {
         "GET /v1/capabilities" => json(Ok(capabilities(
             "oss",
@@ -102,7 +107,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 Ok(o) => o,
                 Err(e) => return Some(Err(Fail::new(400, e.text().to_owned()))),
             };
-            let changed = JsonValue::Array(out.changed.iter().map(|c| s(c)).collect());
+            let changed = Value::Array(out.changed.iter().map(|c| s(c)).collect());
             log::info(
                 "server",
                 "settings updated",
@@ -116,7 +121,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 Err(e) => return Some(Err(Fail::other(e.text().to_owned()))),
             };
             let mut body = settings_json(&view);
-            body.object_insert("changed", changed);
+            body["changed"] = changed;
             json(Ok(body))
         }
         "POST /v1/settings/connection-tests" => {

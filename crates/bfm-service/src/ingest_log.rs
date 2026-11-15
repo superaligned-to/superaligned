@@ -12,12 +12,13 @@
 use std::path::{Path, PathBuf};
 
 use bfm_core::content_hash::compute_hash;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_store::ledger::{
     append_line, one_per_file as one_per_file_lock, read_dropped_count, read_jsonl,
     read_jsonl_tail, read_jsonl_window,
 };
 use bfm_store::port::StoreError;
+use serde_json::Value;
 
 use crate::sanitize::{NeverStoreRule, screen_content};
 use bfm_scrub::scrub_text;
@@ -404,8 +405,11 @@ pub async fn record_dropped(target: &Path) -> Result<(), StoreError> {
             &target,
             &format!(
                 "{}\n",
-                JsonValue::Object(vec![("dropped".to_owned(), JsonValue::Number(next),)])
-                    .to_json_string()
+                Value::Object(
+                    vec![("dropped".to_owned(), num(next),)]
+                        .into_iter()
+                        .collect()
+                )
             ),
         )
         .await

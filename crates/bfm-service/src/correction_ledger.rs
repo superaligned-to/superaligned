@@ -10,11 +10,12 @@
 
 use std::path::{Path, PathBuf};
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_store::ledger::one_per_file;
 use bfm_store::port::{LockFailed, StoreError, skipped_round};
 use bfm_store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use crate::random::hex_lower;
@@ -222,22 +223,19 @@ pub fn correction_id(event: &CorrectionEvent) -> String {
     format!("cor_{}", &hex_lower(&hasher.finalize())[..24])
 }
 
-fn text(value: Option<&JsonValue>) -> Option<String> {
+fn text(value: Option<&Value>) -> Option<String> {
     match value {
-        Some(JsonValue::String(text)) if !text.is_empty() => Some(text.clone()),
+        Some(Value::String(text)) if !text.is_empty() => Some(text.clone()),
         _ => None,
     }
 }
 
-fn finite(value: Option<&JsonValue>) -> Option<f64> {
-    match value {
-        Some(JsonValue::Number(number)) if number.is_finite() => Some(*number),
-        _ => None,
-    }
+fn finite(value: Option<&Value>) -> Option<f64> {
+    value.and_then(Value::as_f64)
 }
 
-fn occurrence_of(value: Option<&JsonValue>) -> Option<Vec<CorrectionOccurrence>> {
-    let Some(JsonValue::Array(items)) = value else {
+fn occurrence_of(value: Option<&Value>) -> Option<Vec<CorrectionOccurrence>> {
+    let Some(Value::Array(items)) = value else {
         return None;
     };
     let mut out = Vec::new();
@@ -253,8 +251,8 @@ fn occurrence_of(value: Option<&JsonValue>) -> Option<Vec<CorrectionOccurrence>>
     if out.is_empty() { None } else { Some(out) }
 }
 
-fn snapshot_of(value: Option<&JsonValue>) -> Option<CorrectionSnapshot> {
-    let Some(JsonValue::Object(_)) = value else {
+fn snapshot_of(value: Option<&Value>) -> Option<CorrectionSnapshot> {
+    let Some(Value::Object(_)) = value else {
         return None;
     };
     let snapshot = CorrectionSnapshot {
@@ -279,19 +277,14 @@ pub fn parse_correction_line(line: &str) -> Option<CorrectionRecord> {
     if trimmed.is_empty() {
         return None;
     }
-    let Ok(JsonValue::Object(fields)) = JsonValue::from_json_str(trimmed) else {
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(trimmed) else {
         return None;
     };
-    let field = |key: &str| -> Option<&JsonValue> {
-        fields
-            .iter()
-            .find(|(name, _)| name == key)
-            .map(|(_, value)| value)
-    };
+    let field = |key: &str| -> Option<&Value> { fields.get_key_value(key).map(|(_, value)| value) };
     let at = text(field("at"))?;
     let namespace = text(field("namespace"))?;
     let superseded_id = text(field("supersededId"));
-    let declared = field("kind").and_then(JsonValue::as_str);
+    let declared = field("kind").and_then(Value::as_str);
     let kind = match declared {
         Some("detected") => "detected",
         Some("undone") => "undone",
@@ -299,7 +292,7 @@ pub fn parse_correction_line(line: &str) -> Option<CorrectionRecord> {
         _ if superseded_id.is_some() => "applied",
         _ => "unresolved",
     };
-    let polarity = match field("polarity").and_then(JsonValue::as_str) {
+    let polarity = match field("polarity").and_then(Value::as_str) {
         Some("update") => Some("update".to_owned()),
         Some("retract") => Some("retract".to_owned()),
         _ => None,
@@ -506,10 +499,9 @@ pub async fn read_dropped_correction_appends(data_dir: &Path) -> f64 {
     let Ok(Some(raw)) = read_state(&corrections_dropped_path(data_dir)).await else {
         return 0.0;
     };
-    match JsonValue::from_json_str(&raw) {
-        Ok(JsonValue::Object(entries)) => entries
-            .iter()
-            .find(|(key, _)| key == "dropped")
+    match serde_json::from_str::<Value>(&raw) {
+        Ok(Value::Object(entries)) => entries
+            .get_key_value("dropped")
             .and_then(|(_, value)| value.as_f64())
             .unwrap_or(0.0),
         _ => 0.0,
@@ -525,8 +517,11 @@ pub async fn record_correction_dropped(data_dir: &Path) -> Result<(), StoreError
             &target,
             &format!(
                 "{}\n",
-                JsonValue::Object(vec![("dropped".to_owned(), JsonValue::Number(next))])
-                    .to_json_string()
+                Value::Object(
+                    vec![("dropped".to_owned(), num(next))]
+                        .into_iter()
+                        .collect()
+                )
             ),
         )
         .await

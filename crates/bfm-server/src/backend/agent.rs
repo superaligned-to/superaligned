@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use bfm_core::access::AccessContext;
-use bfm_core::js_json::JsonValue;
 use bfm_core::pagination::PageRequest;
 use bfm_core::recall::Surface;
 use bfm_service::admin::changes::{ChangesInput, ChangesRequest, build_changes};
@@ -14,6 +13,7 @@ use bfm_service::service::{
 };
 use bfm_service::settings::StoreEntries;
 use bfm_store::port::StorageLike;
+use serde_json::Value;
 
 use super::admin_views::alerts;
 use super::agent_conv::{
@@ -25,12 +25,12 @@ use crate::mcp::tools::GET_MANY_MAX;
 use crate::seam::{Call, Fail, Out};
 use crate::transport::ParsedUrl;
 
-pub fn memory_file_json(file: &bfm_core::types::MemoryFile) -> JsonValue {
+pub fn memory_file_json(file: &bfm_core::types::MemoryFile) -> Value {
     obj(vec![
         ("locator", s(&file.locator)),
         (
             "frontmatter",
-            JsonValue::Object(
+            Value::Object(
                 file.frontmatter
                     .entries()
                     .map(|(k, v)| (k.to_owned(), v.clone()))
@@ -41,19 +41,19 @@ pub fn memory_file_json(file: &bfm_core::types::MemoryFile) -> JsonValue {
     ])
 }
 
-fn pairs_of(v: Option<&JsonValue>) -> Option<Vec<(String, String)>> {
-    v.and_then(JsonValue::as_object).map(|o| {
+fn pairs_of(v: Option<&Value>) -> Option<Vec<(String, String)>> {
+    v.and_then(Value::as_object).map(|o| {
         o.iter()
             .map(|(k, i)| (k.clone(), i.as_str().unwrap_or_default().to_owned()))
             .collect()
     })
 }
 
-fn need_text(body: &JsonValue, k: &str) -> Result<String, Fail> {
+fn need_text(body: &Value, k: &str) -> Result<String, Fail> {
     bstr(body, k).ok_or_else(|| Fail::new(400, format!("{k} must be a string")))
 }
 
-pub(super) fn recall_in(body: &JsonValue) -> RecallIn {
+pub(super) fn recall_in(body: &Value) -> RecallIn {
     RecallIn {
         workspace: None,
         prompt: braw(body, "prompt"),
@@ -71,7 +71,7 @@ pub(super) fn recall_in(body: &JsonValue) -> RecallIn {
             trace: bflag(body, "trace"),
             bind: bflag(body, "bind"),
             include_derived: bflag(body, "includeDerived"),
-            include_source: body.get("includeSource").and_then(JsonValue::as_bool),
+            include_source: body.get("includeSource").and_then(Value::as_bool),
         },
         as_of: bstr(body, "asOf"),
         surface: surface_of(body),
@@ -79,14 +79,14 @@ pub(super) fn recall_in(body: &JsonValue) -> RecallIn {
     }
 }
 
-fn surface_of(body: &JsonValue) -> Option<Surface> {
+fn surface_of(body: &Value) -> Option<Surface> {
     (bstr(body, "surface").as_deref() == Some("hook")).then_some(Surface::Hook)
 }
 
-fn qbool(url: &ParsedUrl, k: &str) -> Option<JsonValue> {
+fn qbool(url: &ParsedUrl, k: &str) -> Option<Value> {
     url.get(k).map(|v| match v {
-        "true" => JsonValue::Bool(true),
-        "false" => JsonValue::Bool(false),
+        "true" => Value::Bool(true),
+        "false" => Value::Bool(false),
         other => s(other),
     })
 }
@@ -111,29 +111,26 @@ pub async fn projected<S: StorageLike + 'static>(
     svc: &MemoryService<S>,
     access: &AccessContext<'_>,
     id: &str,
-) -> Result<JsonValue, Fault> {
+) -> Result<Value, Fault> {
     let file = svc.get(access, &s(id)).await?;
     let mut f = vec![
         (
             "id".to_owned(),
-            file.frontmatter
-                .get("id")
-                .cloned()
-                .unwrap_or(JsonValue::Null),
+            file.frontmatter.get("id").cloned().unwrap_or(Value::Null),
         ),
         ("content".to_owned(), s(&file.content)),
     ];
-    if let JsonValue::Object(extra) = memory_fields(&file.frontmatter, access.capabilities.admin) {
+    if let Value::Object(extra) = memory_fields(&file.frontmatter, access.capabilities.admin) {
         f.extend(extra);
     }
-    Ok(JsonValue::Object(f))
+    Ok(Value::Object(f.into_iter().collect()))
 }
 
 pub async fn get_many<S: StorageLike + 'static>(
     svc: &MemoryService<S>,
     access: &AccessContext<'_>,
     ids: &[&str],
-) -> Result<JsonValue, Fault> {
+) -> Result<Value, Fault> {
     if ids.is_empty() || ids.len() > GET_MANY_MAX {
         return Err(Fault::bad_request(format!(
             "ids must hold 1 to {GET_MANY_MAX} memory ids"
@@ -153,20 +150,16 @@ pub async fn get_many<S: StorageLike + 'static>(
         }
     }
     Ok(obj(vec![
-        ("items", JsonValue::Array(items)),
-        ("nextCursor", JsonValue::Null),
-        ("missing", JsonValue::Array(missing)),
+        ("items", Value::Array(items)),
+        ("nextCursor", Value::Null),
+        ("missing", Value::Array(missing)),
     ]))
 }
 
-pub fn health_json(
-    svc_health: JsonValue,
-    eff: &StoreEntries,
-    access: &AccessContext<'_>,
-) -> JsonValue {
+pub fn health_json(svc_health: Value, eff: &StoreEntries, access: &AccessContext<'_>) -> Value {
     let mut out = svc_health;
     if let Ok(alerts) = alerts(eff, access) {
-        out.object_insert("alerts", alerts);
+        out["alerts"] = alerts;
     }
     out
 }
@@ -226,8 +219,8 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         "POST /v1/recalls/feedback" => svc
             .recall_feedback(
                 access,
-                body.get("memoryIds").unwrap_or(&JsonValue::Null),
-                body.get("verdict").unwrap_or(&JsonValue::Null),
+                body.get("memoryIds").unwrap_or(&Value::Null),
+                body.get("verdict").unwrap_or(&Value::Null),
                 body.get("sessionKey"),
             )
             .await
@@ -260,7 +253,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         "DELETE /v1/memories/{id}" => svc
             .forget(access, &id())
             .await
-            .map(|()| Out::Json(obj(vec![("forgotten", JsonValue::Bool(true))])))
+            .map(|()| Out::Json(obj(vec![("forgotten", Value::Bool(true))])))
             .map_err(|f| fail_of(&f)),
         "GET /v1/memories/{id}" => svc
             .get(access, &id())
@@ -279,7 +272,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .count_memories(
                 access,
                 &CountRequest {
-                    group_by: qs(url, "groupBy").unwrap_or(JsonValue::Null),
+                    group_by: qs(url, "groupBy").unwrap_or(Value::Null),
                     namespace: None,
                     category: qs(url, "category"),
                     entity_ref: qs(url, "entityRef"),
@@ -327,17 +320,17 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     Some(out)
 }
 
-pub fn written_json(w: &Written) -> JsonValue {
+pub fn written_json(w: &Written) -> Value {
     obj(vec![
         (
             "id",
             if w.id.is_empty() {
-                JsonValue::Null
+                Value::Null
             } else {
                 s(&w.id)
             },
         ),
-        ("duplicate", JsonValue::Bool(w.duplicate)),
+        ("duplicate", Value::Bool(w.duplicate)),
     ])
 }
 
@@ -345,8 +338,8 @@ pub fn written_json(w: &Written) -> JsonValue {
 mod tests {
     use super::*;
 
-    fn body(json: &str) -> JsonValue {
-        JsonValue::from_json_str(json).unwrap_or(JsonValue::Null)
+    fn body(json: &str) -> Value {
+        serde_json::from_str::<Value>(json).unwrap_or(Value::Null)
     }
 
     #[test]

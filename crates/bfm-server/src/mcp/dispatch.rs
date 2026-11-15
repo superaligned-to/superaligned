@@ -3,9 +3,9 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bfm_core::access::AccessContext;
-use bfm_core::js_json::JsonValue;
 use bfm_core::pagination::{PageRequest, paginate};
 use bfm_service::agent_settings::OBSERVE_EVENTS;
+use serde_json::{Map, Value};
 
 use super::tools::{
     COUNT_GROUPINGS, GET_MANY_MAX, LIST_BUDGET_WINDOW_MS, LIST_PAGE_MAX, LIST_ROW_BUDGET,
@@ -26,11 +26,11 @@ const INVALID_REQUEST: i64 = -32600;
 #[derive(Clone, Debug, PartialEq)]
 pub struct RpcOutcome {
     pub status: u16,
-    pub body: JsonValue,
+    pub body: Value,
 }
 
-fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(
+fn obj(entries: Vec<(&str, Value)>) -> Value {
+    Value::Object(
         entries
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
@@ -38,11 +38,11 @@ fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
     )
 }
 
-fn text(s: &str) -> JsonValue {
-    JsonValue::String(s.to_owned())
+fn text(s: &str) -> Value {
+    Value::String(s.to_owned())
 }
 
-fn reply(id: &JsonValue, result: JsonValue) -> JsonValue {
+fn reply(id: &Value, result: Value) -> Value {
     obj(vec![
         ("jsonrpc", text("2.0")),
         ("id", id.clone()),
@@ -50,14 +50,14 @@ fn reply(id: &JsonValue, result: JsonValue) -> JsonValue {
     ])
 }
 
-fn fail(id: &JsonValue, code: i64, msg: &str, stable: &str) -> JsonValue {
+fn fail(id: &Value, code: i64, msg: &str, stable: &str) -> Value {
     obj(vec![
         ("jsonrpc", text("2.0")),
         ("id", id.clone()),
         (
             "error",
             obj(vec![
-                ("code", JsonValue::from(code)),
+                ("code", Value::from(code)),
                 ("message", text(msg)),
                 ("data", obj(vec![("code", text(stable))])),
             ]),
@@ -186,12 +186,12 @@ async fn run_route<B: McpBackend>(
         .iter()
         .filter_map(|k| {
             a.raw(k).map(|v| match v {
-                JsonValue::String(s) => (*k, s.clone()),
-                other => (*k, other.to_display_string()),
+                Value::String(s) => (*k, s.clone()),
+                other => (*k, other.to_string()),
             })
         })
         .collect();
-    let body = JsonValue::Object(
+    let body = Value::Object(
         tool.body
             .iter()
             .filter_map(|k| a.raw(k).map(|v| ((*k).to_owned(), v.clone())))
@@ -221,48 +221,48 @@ fn error_code(err: &McpError) -> i64 {
 }
 
 enum Args<'a> {
-    Obj(&'a [(String, JsonValue)]),
+    Obj(&'a Map<String, Value>),
     Indexed(usize),
 }
 
 impl<'a> Args<'a> {
-    fn of(val: Option<&'a JsonValue>) -> Self {
+    fn of(val: Option<&'a Value>) -> Self {
         match val {
-            Some(JsonValue::Object(entries)) => Args::Obj(entries),
-            Some(JsonValue::Array(items)) => Args::Indexed(items.len()),
-            Some(JsonValue::String(s)) => Args::Indexed(s.encode_utf16().count()),
-            _ => Args::Obj(&[]),
+            Some(Value::Object(entries)) => Args::Obj(entries),
+            Some(Value::Array(items)) => Args::Indexed(items.len()),
+            Some(Value::String(s)) => Args::Indexed(s.encode_utf16().count()),
+            _ => Args::Indexed(0),
         }
     }
 
     fn keys(&self) -> Vec<String> {
         match self {
-            Args::Obj(entries) => entries.iter().map(|(k, _)| k.clone()).collect(),
+            Args::Obj(entries) => entries.keys().cloned().collect(),
             Args::Indexed(n) => (0..*n).map(|i| i.to_string()).collect(),
         }
     }
 
-    fn raw(&self, key: &str) -> Option<&'a JsonValue> {
+    fn raw(&self, key: &str) -> Option<&'a Value> {
         match self {
-            Args::Obj(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            Args::Obj(entries) => entries.get(key),
             Args::Indexed(_) => None,
         }
     }
 
     fn s(&self, key: &str) -> Option<String> {
-        self.raw(key).and_then(JsonValue::as_str).map(str::to_owned)
+        self.raw(key).and_then(Value::as_str).map(str::to_owned)
     }
 
     fn n(&self, key: &str) -> Option<f64> {
-        self.raw(key).and_then(JsonValue::as_f64)
+        self.raw(key).and_then(Value::as_f64)
     }
 
     fn b(&self, key: &str) -> Option<bool> {
-        self.raw(key).and_then(JsonValue::as_bool)
+        self.raw(key).and_then(Value::as_bool)
     }
 }
 
-fn pairs_of(v: &JsonValue) -> Option<Vec<(String, String)>> {
+fn pairs_of(v: &Value) -> Option<Vec<(String, String)>> {
     v.as_object().map(|o| {
         o.iter()
             .map(|(k, i)| (k.clone(), i.as_str().unwrap_or_default().to_owned()))
@@ -270,7 +270,7 @@ fn pairs_of(v: &JsonValue) -> Option<Vec<(String, String)>> {
     })
 }
 
-pub(crate) fn validate_semantic_budget(value: Option<&JsonValue>) -> Result<(), McpError> {
+pub(crate) fn validate_semantic_budget(value: Option<&Value>) -> Result<(), McpError> {
     if let Some(value) = value {
         let valid = value
             .as_f64()
@@ -287,9 +287,7 @@ pub(crate) fn validate_semantic_budget(value: Option<&JsonValue>) -> Result<(), 
 fn harness_event(a: &Args<'_>) -> Result<Option<String>, McpError> {
     match a.raw("harnessEvent") {
         None => Ok(None),
-        Some(JsonValue::String(ev)) if OBSERVE_EVENTS.contains(&ev.as_str()) => {
-            Ok(Some(ev.clone()))
-        }
+        Some(Value::String(ev)) if OBSERVE_EVENTS.contains(&ev.as_str()) => Ok(Some(ev.clone())),
         Some(_) => Err(McpError::bad_request(format!(
             "harnessEvent must be one of {}",
             OBSERVE_EVENTS.join(", ")
@@ -300,10 +298,10 @@ fn harness_event(a: &Args<'_>) -> Result<Option<String>, McpError> {
 pub async fn dispatch_mcp<B: McpBackend>(
     backend: &B,
     principal: &AccessContext<'_>,
-    id: &JsonValue,
+    id: &Value,
     method: &str,
-    params: Option<&JsonValue>,
-) -> JsonValue {
+    params: Option<&Value>,
+) -> Value {
     if method == "initialize" {
         return reply(
             id,
@@ -318,12 +316,12 @@ pub async fn dispatch_mcp<B: McpBackend>(
         );
     }
     if method == "tools/list" {
-        let listed: Vec<JsonValue> = tools()
+        let listed: Vec<Value> = tools()
             .iter()
             .filter(|t| principal.capabilities.admin || !is_admin_only(t))
             .cloned()
             .collect();
-        return reply(id, obj(vec![("tools", JsonValue::Array(listed))]));
+        return reply(id, obj(vec![("tools", Value::Array(listed))]));
     }
     if method != "tools/call" {
         return fail(
@@ -334,13 +332,16 @@ pub async fn dispatch_mcp<B: McpBackend>(
         );
     }
 
-    let params_obj = params.filter(|p| matches!(p, JsonValue::Object(_)));
+    let params_obj = params.filter(|p| matches!(p, Value::Object(_)));
     let name = params_obj.and_then(|p| p.get("name"));
     let args = Args::of(params_obj.and_then(|p| p.get("arguments")));
-    let canonical = name.and_then(JsonValue::as_str);
+    let canonical = name.and_then(Value::as_str);
     let tool = canonical.and_then(find_tool);
     let (Some(canonical), Some(tool)) = (canonical, tool) else {
-        let shown = name.map_or_else(|| "undefined".to_owned(), JsonValue::to_display_string);
+        let shown = match name {
+            Some(Value::String(s)) => s.clone(),
+            other => other.unwrap_or(&Value::Null).to_string(),
+        };
         return fail(
             id,
             INVALID_PARAMS,
@@ -370,12 +371,12 @@ pub async fn dispatch_mcp<B: McpBackend>(
             obj(vec![
                 (
                     "content",
-                    JsonValue::Array(vec![obj(vec![
+                    Value::Array(vec![obj(vec![
                         ("type", text("text")),
-                        ("text", JsonValue::String(result.to_json_string())),
+                        ("text", Value::String(result.to_string())),
                     ])]),
                 ),
-                ("isError", JsonValue::Bool(false)),
+                ("isError", Value::Bool(false)),
             ]),
         ),
         Err(err) => fail(id, error_code(&err), &err.msg, err.code()),
@@ -386,7 +387,7 @@ pub async fn call_tool<B: McpBackend>(
     backend: &B,
     principal: &AccessContext<'_>,
     name: &str,
-    args: &JsonValue,
+    args: &Value,
 ) -> McpResult {
     run_tool(backend, principal, name, &Args::of(Some(args))).await
 }
@@ -402,7 +403,7 @@ async fn run_tool<B: McpBackend>(
             if let Some(job) = a.s("jobId") {
                 return backend.probe_status(principal, Some(&job)).await;
             }
-            let combinations = a.raw("combinations").and_then(JsonValue::as_array);
+            let combinations = a.raw("combinations").and_then(Value::as_array);
             backend
                 .diagnose_recall(
                     principal,
@@ -410,7 +411,7 @@ async fn run_tool<B: McpBackend>(
                         prompt: a.s("prompt"),
                         mode: a.s("mode"),
                         namespace: a.s("namespace"),
-                        combinations: combinations.map(<[JsonValue]>::to_vec),
+                        combinations: combinations.cloned(),
                     },
                 )
                 .await
@@ -555,17 +556,14 @@ async fn run_tool<B: McpBackend>(
                     },
                 )
                 .await?;
-            let rows = listing
-                .get("items")
-                .and_then(JsonValue::as_array)
-                .map_or_else(
-                    || {
-                        Err(McpError::internal(
-                            "Cannot read properties of undefined (reading 'length')",
-                        ))
-                    },
-                    |items| Ok(items.len()),
-                )?;
+            let rows = listing.get("items").and_then(Value::as_array).map_or_else(
+                || {
+                    Err(McpError::internal(
+                        "Cannot read properties of undefined (reading 'length')",
+                    ))
+                },
+                |items| Ok(items.len()),
+            )?;
             consume_list_budget(principal.token_id, rows, now_ms())?;
             Ok(listing)
         }
@@ -576,7 +574,7 @@ async fn run_tool<B: McpBackend>(
         },
         "memory_forget" => {
             backend.forget(principal, a.raw("id")).await?;
-            Ok(obj(vec![("forgotten", JsonValue::Bool(true))]))
+            Ok(obj(vec![("forgotten", Value::Bool(true))]))
         }
         "namespace_list" => namespace_list(backend, principal, a).await,
         "system_diagnostics" => {
@@ -646,23 +644,23 @@ async fn namespace_list<B: McpBackend>(
     Ok(obj(vec![
         (
             "items",
-            JsonValue::Array(page.items.into_iter().map(JsonValue::String).collect()),
+            Value::Array(page.items.into_iter().map(Value::String).collect()),
         ),
         (
             "nextCursor",
-            page.next_cursor.map_or(JsonValue::Null, JsonValue::String),
+            page.next_cursor.map_or(Value::Null, Value::String),
         ),
-        ("total", JsonValue::from(page.total as u64)),
-        ("limit", JsonValue::from(page.limit as u64)),
+        ("total", Value::from(page.total as u64)),
+        ("limit", Value::from(page.limit as u64)),
     ]))
 }
 
 async fn get_many<B: McpBackend>(
     backend: &B,
     principal: &AccessContext<'_>,
-    raw: Option<&JsonValue>,
+    raw: Option<&Value>,
 ) -> McpResult {
-    let ids = match raw.and_then(JsonValue::as_array) {
+    let ids = match raw.and_then(Value::as_array) {
         Some(ids) if !ids.is_empty() && ids.len() <= GET_MANY_MAX => ids,
         _ => {
             return Err(McpError::bad_request(format!(
@@ -687,9 +685,9 @@ async fn get_many<B: McpBackend>(
         }
     }
     Ok(obj(vec![
-        ("items", JsonValue::Array(items)),
-        ("nextCursor", JsonValue::Null),
-        ("missing", JsonValue::Array(missing)),
+        ("items", Value::Array(items)),
+        ("nextCursor", Value::Null),
+        ("missing", Value::Array(missing)),
     ]))
 }
 
@@ -776,23 +774,23 @@ pub async fn handle_body<B: McpBackend>(
     } else {
         match std::str::from_utf8(raw)
             .ok()
-            .and_then(|s| JsonValue::from_json_str(s).ok())
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
         {
             Some(parsed) => parsed,
             None => return http_error(400, "request body is not valid JSON"),
         }
     };
-    if body == JsonValue::Null {
+    if body == Value::Null {
         return http_error(500, "Cannot read properties of null (reading 'params')");
     }
-    let id = body.get("id").cloned().unwrap_or(JsonValue::Null);
-    let method = body.get("method").and_then(JsonValue::as_str);
-    let versioned = body.get("jsonrpc").and_then(JsonValue::as_str) == Some("2.0");
+    let id = body.get("id").cloned().unwrap_or(Value::Null);
+    let method = body.get("method").and_then(Value::as_str);
+    let versioned = body.get("jsonrpc").and_then(Value::as_str) == Some("2.0");
     let Some(method) = method.filter(|_| versioned) else {
         return RpcOutcome {
             status: 400,
             body: fail(
-                &JsonValue::Null,
+                &Value::Null,
                 INVALID_REQUEST,
                 "invalid request",
                 "invalid_request",

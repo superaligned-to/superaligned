@@ -14,7 +14,6 @@
 
 #![recursion_limit = "256"]
 
-use bfm_core::js_json::JsonValue;
 use bfm_service::costs::catalog::rate_cards;
 use bfm_service::costs::expenses::{add_expense, read_expenses, void_expense};
 use bfm_service::costs::ledger::{
@@ -29,73 +28,73 @@ use bfm_service::costs::{
     AttemptKind, AttemptProvider, AttemptStatus, CostContext, TokenCounts, UsageAttempt, Wire,
 };
 use bfm_tests::temp_dir;
+use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/ingest/costs-cases.json");
 
-fn fixture() -> JsonValue {
-    JsonValue::from_json_str(FIXTURE).unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
+fn fixture() -> Value {
+    serde_json::from_str::<Value>(FIXTURE)
+        .unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     value
         .get(key)
         .unwrap_or_else(|| panic!("fixture has no {key}"))
 }
 
-fn array<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     field(value, key)
         .as_array()
         .unwrap_or_else(|| panic!("{key} is not an array"))
 }
 
-fn text<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     field(value, key)
         .as_str()
         .unwrap_or_else(|| panic!("{key} is not a string"))
 }
 
 /// Key order is not part of the contract: canonicalize before comparing.
-fn canonical(value: &JsonValue) -> JsonValue {
+fn canonical(value: &Value) -> Value {
     match value {
-        JsonValue::Array(items) => JsonValue::Array(items.iter().map(canonical).collect()),
-        JsonValue::Object(entries) => {
-            let mut sorted: Vec<(String, JsonValue)> = entries
+        Value::Array(items) => Value::Array(items.iter().map(canonical).collect()),
+        Value::Object(entries) => {
+            let mut sorted: Vec<(String, Value)> = entries
                 .iter()
                 .map(|(key, value)| (key.clone(), canonical(value)))
                 .collect();
             sorted.sort_by(|left, right| left.0.cmp(&right.0));
-            JsonValue::Object(sorted)
+            Value::Object(sorted.into_iter().collect())
         }
         other => other.clone(),
     }
 }
 
-fn to_json(value: &impl Wire) -> JsonValue {
+fn to_json(value: &impl Wire) -> Value {
     // The service owns the serde boundary; the lane only names the trait.
     value.to_json()
 }
 
-fn attempt_of(value: &JsonValue) -> UsageAttempt {
+fn attempt_of(value: &Value) -> UsageAttempt {
     UsageAttempt::from_value(value).unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// `{id, at}` normalized to placeholders for shape comparison.
-fn normalize_identity(value: &JsonValue) -> JsonValue {
+fn normalize_identity(value: &Value) -> Value {
     match value {
-        JsonValue::Array(items) => JsonValue::Array(items.iter().map(normalize_identity).collect()),
-        JsonValue::Object(entries) => JsonValue::Object(
+        Value::Array(items) => Value::Array(items.iter().map(normalize_identity).collect()),
+        Value::Object(entries) => Value::Object(
             entries
                 .iter()
                 .map(|(key, value)| {
                     let normalized = match (key.as_str(), value) {
-                        ("id", JsonValue::String(_)) => {
-                            JsonValue::String("<volatile:id>".to_owned())
+                        ("id", Value::String(_)) => Value::String("<volatile:id>".to_owned()),
+                        ("at", Value::String(_)) | ("createdAt", Value::String(_)) => {
+                            Value::String("<volatile:timestamp>".to_owned())
                         }
-                        ("at", JsonValue::String(_)) | ("createdAt", JsonValue::String(_)) => {
-                            JsonValue::String("<volatile:timestamp>".to_owned())
-                        }
-                        ("voidedAt", JsonValue::String(_)) => {
-                            JsonValue::String("<volatile:timestamp>".to_owned())
+                        ("voidedAt", Value::String(_)) => {
+                            Value::String("<volatile:timestamp>".to_owned())
                         }
                         _ => normalize_identity(value),
                     };
@@ -110,8 +109,8 @@ fn normalize_identity(value: &JsonValue) -> JsonValue {
 #[test]
 fn the_recorded_cards_are_the_ports() {
     let fixture = fixture();
-    let recorded = JsonValue::Array(array(&fixture, "cards").to_vec());
-    let ours = JsonValue::Array(rate_cards().iter().map(to_json).collect());
+    let recorded = Value::Array(array(&fixture, "cards").to_vec());
+    let ours = Value::Array(rate_cards().iter().map(to_json).collect());
     assert_eq!(canonical(&ours), canonical(&recorded));
 }
 
@@ -121,7 +120,7 @@ fn the_recorded_normalize_usage_cases_replay() {
     for case in array(&fixture, "normalizeUsage") {
         let name = text(case, "name");
         let raw = match field(case, "raw") {
-            JsonValue::Null => None,
+            Value::Null => None,
             other => Some(other.clone()),
         };
         let embedding = field(case, "embedding").as_bool().unwrap_or(false);
@@ -158,7 +157,7 @@ fn the_recorded_price_cases_replay() {
                 canonical(recorded_card),
                 "{name}: card"
             ),
-            (None, None) | (None, Some(JsonValue::Null)) => {}
+            (None, None) | (None, Some(Value::Null)) => {}
             (card, recorded_card) => panic!("{name}: card mismatch {card:?} vs {recorded_card:?}"),
         }
     }
@@ -174,7 +173,7 @@ fn the_recorded_api_equivalent_cases_replay() {
         // `withApiEquivalent` always sets the field (to null when there is no
         // estimate), so the recorded null is `Some(None)` here.
         let recorded_cost = match field(case, "apiEquivalentPicoUsd") {
-            JsonValue::Null => Some(None),
+            Value::Null => Some(None),
             other => Some(Some(other.as_str().unwrap_or_default().to_owned())),
         };
         assert_eq!(equivalent.api_equivalent_pico_usd, recorded_cost, "{name}");
@@ -226,7 +225,7 @@ fn the_recorded_totals_replay() {
         canonical(&to_json(&kind_totals(&attempts))),
         canonical(field(summary, "kinds"))
     );
-    let by_operation: JsonValue = JsonValue::Array(
+    let by_operation: Value = Value::Array(
         group_totals(&attempts, |attempt| {
             attempt
                 .operation
@@ -235,11 +234,15 @@ fn the_recorded_totals_replay() {
         })
         .iter()
         .map(|group| {
-            JsonValue::Object(vec![
-                ("key".to_owned(), JsonValue::String(group.key.clone())),
-                ("totals".to_owned(), to_json(&group.totals)),
-                ("kinds".to_owned(), to_json(&group.kinds)),
-            ])
+            Value::Object(
+                vec![
+                    ("key".to_owned(), Value::String(group.key.clone())),
+                    ("totals".to_owned(), to_json(&group.totals)),
+                    ("kinds".to_owned(), to_json(&group.kinds)),
+                ]
+                .into_iter()
+                .collect(),
+            )
         })
         .collect(),
     );
@@ -248,18 +251,22 @@ fn the_recorded_totals_replay() {
         canonical(field(summary, "byOperation")),
         "groupTotals by operation"
     );
-    let by_kind: JsonValue = JsonValue::Array(
+    let by_kind: Value = Value::Array(
         group_totals(&attempts, |attempt| match attempt.kind {
             AttemptKind::Inference => "inference".to_owned(),
             AttemptKind::Embedding => "embedding".to_owned(),
         })
         .iter()
         .map(|group| {
-            JsonValue::Object(vec![
-                ("key".to_owned(), JsonValue::String(group.key.clone())),
-                ("totals".to_owned(), to_json(&group.totals)),
-                ("kinds".to_owned(), to_json(&group.kinds)),
-            ])
+            Value::Object(
+                vec![
+                    ("key".to_owned(), Value::String(group.key.clone())),
+                    ("totals".to_owned(), to_json(&group.totals)),
+                    ("kinds".to_owned(), to_json(&group.kinds)),
+                ]
+                .into_iter()
+                .collect(),
+            )
         })
         .collect(),
     );
@@ -301,7 +308,7 @@ async fn the_ledger_writes_the_recorded_line_shape_and_node_reads_it_back() {
                 ..TokenCounts::default()
             }),
             raw_usage: Some(
-                JsonValue::from_json_str(r#"{"prompt_tokens":10,"completion_tokens":4}"#)
+                serde_json::from_str::<Value>(r#"{"prompt_tokens":10,"completion_tokens":4}"#)
                     .unwrap_or_else(|error| panic!("{error}")),
             ),
             ..AttemptResult::default()
@@ -327,10 +334,10 @@ async fn the_ledger_writes_the_recorded_line_shape_and_node_reads_it_back() {
     let recorded_lines = array(field(&fixture, "ledger"), "lines");
     // `lines[1]` is the recorded finish of the same begin/finish shape this
     // test performs (lines[2] is the recorder's failure-leg finish).
-    let recorded_finished = JsonValue::from_json_str(
+    let recorded_finished = serde_json::from_str::<Value>(
         recorded_lines
             .get(1)
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .unwrap_or_default(),
     )
     .unwrap_or_else(|error| panic!("{error}"));
@@ -372,11 +379,11 @@ async fn the_recorded_expense_cases_replay() {
         }
     }
     let id = accepted_id.unwrap_or_else(|| panic!("one case accepted"));
-    void_expense(&path, &JsonValue::String(id.clone()))
+    void_expense(&path, &Value::String(id.clone()))
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     // Voiding again is a no-op; the stamp stands.
-    void_expense(&path, &JsonValue::String(id))
+    void_expense(&path, &Value::String(id))
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     let entries = read_expenses(&path)

@@ -123,8 +123,8 @@ pub fn build_client(cfg: &Config, cell: &ModelCell) -> Arc<LlmClient> {
 #[cfg(test)]
 mod tests {
     use bfm_core::compat::Env;
-    use bfm_core::js_json::JsonValue;
     use bfm_service::config::parse_config;
+    use serde_json::Value;
 
     use super::*;
 
@@ -144,7 +144,7 @@ mod tests {
             r#"{{"data_dir":"{}","embedding_driver":"none","llm_provider":"openai","llm_base_url":"http://127.0.0.1:9","llm_api_key":"k"}}"#,
             dir.display()
         );
-        let v = JsonValue::from_json_str(&raw).unwrap_or_else(|e| panic!("{e}"));
+        let v = serde_json::from_str::<Value>(&raw).unwrap_or_else(|e| panic!("{e}"));
         let cfg =
             parse_config(&v, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
         let routed = Routed {
@@ -171,7 +171,7 @@ mod tests {
             r#"{{"data_dir":"{}","embedding_driver":"none","llm_provider":"openai","llm_base_url":"http://127.0.0.1:9","llm_api_key":"k","model_fast":"fast-m"{extra}}}"#,
             dir.display()
         );
-        let v = JsonValue::from_json_str(&raw).unwrap_or_else(|e| panic!("{e}"));
+        let v = serde_json::from_str::<Value>(&raw).unwrap_or_else(|e| panic!("{e}"));
         let cfg =
             parse_config(&v, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
         Routed {
@@ -221,10 +221,10 @@ mod tests {
         let mut store = bfm_service::settings::read_store_async(&dir.to_string_lossy())
             .await
             .unwrap_or_default();
-        store.push((
+        store.insert(
             "judge_provider".to_owned(),
-            JsonValue::String("chatgpt".to_owned()),
-        ));
+            Value::String("chatgpt".to_owned()),
+        );
         let entries = resolve(&routed.cfg, &store);
         let err = route(&entries, Job::Judge).err().map(|e| e.message);
         assert!(err.unwrap_or_default().contains("judge_provider"));
@@ -287,7 +287,7 @@ mod tests {
             r#"{{"data_dir":"{}","embedding_driver":"none","llm_provider":"openai","llm_base_url":"http://127.0.0.1:{port}/v1","llm_api_key":"k","model_fast":"fast-m","judge_model":"jud-m"}}"#,
             dir.display()
         );
-        let v = JsonValue::from_json_str(&raw).unwrap_or_else(|e| panic!("{e}"));
+        let v = serde_json::from_str::<Value>(&raw).unwrap_or_else(|e| panic!("{e}"));
         let cfg =
             parse_config(&v, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
         let routed = Routed {

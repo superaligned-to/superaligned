@@ -2,8 +2,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use bfm_core::access::{AccessContext, Capabilities};
-use bfm_core::js_json::JsonValue;
 use bfm_service::agent_identity::AgentIdentity;
+use serde_json::Value;
 
 use crate::pipeline::Head;
 use crate::reply::Reply;
@@ -63,9 +63,9 @@ impl Fail {
 }
 
 pub enum Out {
-    Json(JsonValue),
-    Accepted(JsonValue),
-    Coded(u16, JsonValue),
+    Json(Value),
+    Accepted(Value),
+    Coded(u16, Value),
 }
 
 pub struct Call<'a, P = ()> {
@@ -75,7 +75,7 @@ pub struct Call<'a, P = ()> {
     pub principal: &'a P,
     pub access: &'a AccessContext<'a>,
     pub agent: Option<&'a AgentIdentity>,
-    pub body: &'a JsonValue,
+    pub body: &'a Value,
     pub url: &'a ParsedUrl,
 }
 
@@ -83,7 +83,7 @@ pub struct McpCall<'a, P = ()> {
     pub principal: &'a P,
     pub access: &'a AccessContext<'a>,
     pub agent: Option<&'a AgentIdentity>,
-    pub rpc: &'a JsonValue,
+    pub rpc: &'a Value,
 }
 
 /// Executes admitted `/v1` and `/mcp` requests for one edition's principal type.
@@ -100,7 +100,7 @@ pub trait Backend<P = ()>: Send + Sync + 'static {
 
     fn call<'a>(&'a self, call: &'a Call<'a, P>) -> Fut<'a, Result<Out, Fail>>;
 
-    fn mcp<'a>(&'a self, call: &'a McpCall<'a, P>) -> Fut<'a, Result<JsonValue, Fail>>;
+    fn mcp<'a>(&'a self, call: &'a McpCall<'a, P>) -> Fut<'a, Result<Value, Fail>>;
 }
 
 /// A caller the gate let through, and whether it presented a bearer credential.
@@ -117,7 +117,7 @@ pub struct AccessRequest<'a> {
     pub key: &'a str,
     pub head: &'a Head,
     pub url: &'a ParsedUrl,
-    pub body: &'a JsonValue,
+    pub body: &'a Value,
     pub rpc: bool,
 }
 

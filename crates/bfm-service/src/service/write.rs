@@ -47,25 +47,23 @@ impl WriteRequest {
 
 pub(crate) fn tag_of(agent: Option<&AgentIdentity>) -> Option<String> {
     agent.map(|a| {
-        bfm_core::js_json::JsonValue::Object(vec![
-            (
-                "kind".to_owned(),
-                bfm_core::js_json::JsonValue::String(a.kind.clone()),
-            ),
-            (
-                "id".to_owned(),
-                bfm_core::js_json::JsonValue::String(a.id.clone()),
-            ),
-            (
-                "display_label".to_owned(),
-                a.display_label
-                    .as_ref()
-                    .map_or(bfm_core::js_json::JsonValue::Null, |label| {
-                        bfm_core::js_json::JsonValue::String(label.clone())
-                    }),
-            ),
-        ])
-        .to_json_string()
+        serde_json::Value::Object(
+            vec![
+                ("kind".to_owned(), serde_json::Value::String(a.kind.clone())),
+                ("id".to_owned(), serde_json::Value::String(a.id.clone())),
+                (
+                    "display_label".to_owned(),
+                    a.display_label
+                        .as_ref()
+                        .map_or(serde_json::Value::Null, |label| {
+                            serde_json::Value::String(label.clone())
+                        }),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
+        .to_string()
     })
 }
 

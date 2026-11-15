@@ -2,12 +2,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use bfm_core::correction::{DetectedCorrection, Polarity};
-use bfm_core::js_json::JsonValue;
 use bfm_core::supersession::supersession_key;
 use bfm_core::supersession::supersession_patch;
 use bfm_core::temporal::{is_current, parse_instant};
 use bfm_core::types::{MemoryFile, MemoryFrontmatter, SupersessionCause};
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
+use serde_json::Value;
 
 use crate::correction::{
     ApplyRequest, CorrectionDeps, CorrectionMatch, NowFn, SearchRef, apply_correction,
@@ -28,7 +28,7 @@ pub struct CorrectionSuccessorFact {
     pub content: String,
     pub category: String,
     pub entity_ref: Option<String>,
-    pub structured_attributes: Option<JsonValue>,
+    pub structured_attributes: Option<Value>,
 }
 
 pub type PersistSuccessor<'a, 'f> = &'a (
@@ -148,11 +148,11 @@ fn names_target(hint: &str, content: &str) -> bool {
 fn sessions_of(file: &MemoryFile) -> Vec<&str> {
     file.frontmatter
         .get("sources")
-        .and_then(JsonValue::as_array)
+        .and_then(Value::as_array)
         .map(|sources| {
             sources
                 .iter()
-                .filter_map(|src| src.get("sessionKey").and_then(JsonValue::as_str))
+                .filter_map(|src| src.get("sessionKey").and_then(Value::as_str))
                 .collect()
         })
         .unwrap_or_default()
@@ -180,10 +180,10 @@ async fn find_direct_relabel<S: StorageLike>(
             if is_current(fm, now_ms) {
                 continue;
             }
-            if fm.get("supersededBy").and_then(JsonValue::as_str) != successor.frontmatter.id() {
+            if fm.get("supersededBy").and_then(Value::as_str) != successor.frontmatter.id() {
                 continue;
             }
-            if fm.get("supersessionCause").and_then(JsonValue::as_str) != Some("direct") {
+            if fm.get("supersessionCause").and_then(Value::as_str) != Some("direct") {
                 continue;
             }
             if supersession_key(fm, None).as_deref() != Some(key.as_str()) {
@@ -220,10 +220,10 @@ async fn direct_closure<S: StorageLike>(
         return Ok(None);
     };
     let fm = &target.frontmatter;
-    if fm.get("supersededBy").and_then(JsonValue::as_str) != successor.frontmatter.id() {
+    if fm.get("supersededBy").and_then(Value::as_str) != successor.frontmatter.id() {
         return Ok(None);
     }
-    if fm.get("supersessionCause").and_then(JsonValue::as_str) != Some("direct") {
+    if fm.get("supersessionCause").and_then(Value::as_str) != Some("direct") {
         return Ok(None);
     }
     let Some(key) = supersession_key(&successor.frontmatter, None) else {
@@ -269,7 +269,7 @@ async fn relabel_direct<S: StorageLike>(
                 .target
                 .frontmatter
                 .get("status")
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
                 .unwrap_or("active")
                 .to_owned(),
         ),
@@ -294,7 +294,7 @@ async fn relabel_direct<S: StorageLike>(
             .frontmatter
             .get("updated")
             .cloned()
-            .unwrap_or(JsonValue::Null),
+            .unwrap_or(Value::Null),
     );
     let (event, patch, target_id, event_id, at) = (&event, &patch, &target_id, &event_id, &at);
     with_corrections_lock(data_dir, |held| async move {
@@ -404,7 +404,7 @@ pub async fn apply_detected_correction<S: StorageLike>(
         category,
         entity_ref: fm
             .get("entityRef")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .map(str::to_owned),
         structured_attributes: fm.get("structuredAttributes").cloned(),
     })
@@ -485,7 +485,7 @@ fn id_event(
         target_key: supersession_key(fm, None),
         previous_status: Some(
             fm.get("status")
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
                 .unwrap_or("active")
                 .to_owned(),
         ),
@@ -552,7 +552,7 @@ pub async fn apply_note_correction<S: StorageLike>(
     };
     let fm = &target.frontmatter;
     let in_namespace =
-        fm.get("namespace").and_then(JsonValue::as_str) == Some(input.namespace.as_str());
+        fm.get("namespace").and_then(Value::as_str) == Some(input.namespace.as_str());
 
     if !in_namespace || !is_current(fm, now_ms) {
         return Ok(result_of(CorrectionApplyOutcome::Unresolved));
@@ -574,7 +574,7 @@ pub async fn apply_note_correction<S: StorageLike>(
             category: successor_category(fm),
             entity_ref: fm
                 .get("entityRef")
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
                 .map(str::to_owned),
             structured_attributes: fm.get("structuredAttributes").cloned(),
         })
@@ -773,7 +773,7 @@ pub async fn undo_correction<S: StorageLike>(
         if target
             .frontmatter
             .get("supersededBy")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             != Some(successor_id.as_str())
         {
             return Err(UndoError::Conflict(
@@ -808,7 +808,7 @@ pub async fn undo_correction<S: StorageLike>(
             .frontmatter
             .get("updated")
             .cloned()
-            .unwrap_or(JsonValue::Null);
+            .unwrap_or(Value::Null);
         let mut patch = MemoryPatch::new();
         patch.set("updated", updated);
         match previous {
@@ -904,7 +904,7 @@ mod category_tests {
     #[test]
     fn a_predecessor_with_no_category_yields_a_fact() {
         let mut fm = frontmatter("fix_pattern");
-        fm.set("category", JsonValue::Null);
+        fm.set("category", Value::Null);
 
         assert_eq!(successor_category(&fm), "fact");
     }

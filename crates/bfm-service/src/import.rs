@@ -4,11 +4,11 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::temporal::is_current;
 use bfm_core::types::MemoryFile;
 use bfm_store::port::{MemoryPatch, StorageLike};
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::agent::extract::run::{Extracted, ToolOptions, extract_via_tools};
 use crate::buffer::{Role, Turn};
@@ -160,8 +160,8 @@ pub async fn persist_via_facts<S: StorageLike>(
     })
 }
 
-pub fn normalise_slug(raw: &JsonValue) -> Result<String, ImportError> {
-    let JsonValue::String(raw) = raw else {
+pub fn normalise_slug(raw: &Value) -> Result<String, ImportError> {
+    let Value::String(raw) = raw else {
         return Err(ImportError("slug must be a string".to_owned()));
     };
     let lowered = raw.trim().to_lowercase();
@@ -208,7 +208,7 @@ pub async fn run_import(
     req: &ImportRequest,
     on_progress: &mut (dyn FnMut(&ImportProgress) + Send),
 ) -> Result<ImportOutcome, ImportError> {
-    let slug = normalise_slug(&JsonValue::String(req.slug.clone()))?;
+    let slug = normalise_slug(&Value::String(req.slug.clone()))?;
     let chunks = chunk_document(&req.text, &req.chunk_options).map_err(|err| ImportError(err.0))?;
     if chunks.is_empty() {
         return Err(ImportError("document is empty".to_owned()));
@@ -221,7 +221,7 @@ pub async fn run_import(
         .map_err(ImportError)?
         .into_iter()
         .filter(|m| {
-            m.frontmatter.get("documentRef").and_then(JsonValue::as_str) == Some(slug.as_str())
+            m.frontmatter.get("documentRef").and_then(Value::as_str) == Some(slug.as_str())
                 && is_current(&m.frontmatter, at_ms)
         })
         .collect();
@@ -233,7 +233,7 @@ pub async fn run_import(
     }
     let mut by_chunk: HashMap<String, Vec<String>> = HashMap::new();
     for m in &prior {
-        let Some(h) = m.frontmatter.get("chunkHash").and_then(JsonValue::as_str) else {
+        let Some(h) = m.frontmatter.get("chunkHash").and_then(Value::as_str) else {
             continue;
         };
         if let Some(id) = m.frontmatter.id() {
@@ -289,9 +289,9 @@ pub async fn run_import(
                 "service",
                 "import chunk failed",
                 &[
-                    ("slug", JsonValue::String(slug.to_string())),
-                    ("chunk", JsonValue::String(chunk.index.to_string())),
-                    ("error", JsonValue::String(err.to_string())),
+                    ("slug", Value::String(slug.to_string())),
+                    ("chunk", Value::String(chunk.index.to_string())),
+                    ("error", Value::String(err.to_string())),
                 ],
             ),
         }
@@ -311,15 +311,12 @@ pub async fn run_import(
         "service",
         "import complete",
         &[
-            ("slug", JsonValue::String(slug.to_string())),
-            ("chunks", JsonValue::String(total.to_string())),
-            ("unchanged", JsonValue::String(skipped.to_string())),
-            ("written", JsonValue::String(written_ids.len().to_string())),
-            (
-                "restated",
-                JsonValue::String(restated_ids.len().to_string()),
-            ),
-            ("retired", JsonValue::String(retired_ids.len().to_string())),
+            ("slug", Value::String(slug.to_string())),
+            ("chunks", Value::String(total.to_string())),
+            ("unchanged", Value::String(skipped.to_string())),
+            ("written", Value::String(written_ids.len().to_string())),
+            ("restated", Value::String(restated_ids.len().to_string())),
+            ("retired", Value::String(retired_ids.len().to_string())),
         ],
     );
 
@@ -340,11 +337,8 @@ pub async fn run_import(
 
 pub async fn retire_memory<S: StorageLike>(storage: &S, id: &str, at: &str) -> Result<(), String> {
     let mut patch = MemoryPatch::new();
-    patch.set("invalid_at", JsonValue::String(at.to_owned()));
-    patch.set(
-        "supersessionCause",
-        JsonValue::String("dependency".to_owned()),
-    );
+    patch.set("invalid_at", Value::String(at.to_owned()));
+    patch.set("supersessionCause", Value::String("dependency".to_owned()));
     storage
         .update_memory(id, &patch, &[])
         .await

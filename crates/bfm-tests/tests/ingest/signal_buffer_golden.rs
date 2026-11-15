@@ -16,36 +16,37 @@
 
 use std::sync::{Arc, Mutex};
 
-use bfm_core::js_json::JsonValue;
 use bfm_service::buffer::{AddReason, BufferPolicy, Role, TriggerDecision, Turn, TurnBuffer};
 use bfm_service::sanitize::operator_regex;
 use bfm_service::signal::{SignalLevel, SignalWords, scan_signals, signal_pattern_source};
+use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/ingest/signal-buffer.json");
 
-fn fixture() -> JsonValue {
-    JsonValue::from_json_str(FIXTURE).unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
+fn fixture() -> Value {
+    serde_json::from_str::<Value>(FIXTURE)
+        .unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     value
         .get(key)
         .unwrap_or_else(|| panic!("fixture has no {key}"))
 }
 
-fn array<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     field(value, key)
         .as_array()
         .unwrap_or_else(|| panic!("{key} is not an array"))
 }
 
-fn text<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     field(value, key)
         .as_str()
         .unwrap_or_else(|| panic!("{key} is not a string"))
 }
 
-fn level_of(value: &JsonValue) -> SignalLevel {
+fn level_of(value: &Value) -> SignalLevel {
     match text(value, "level") {
         "high" => SignalLevel::High,
         "medium" => SignalLevel::Medium,
@@ -55,7 +56,7 @@ fn level_of(value: &JsonValue) -> SignalLevel {
     }
 }
 
-fn matched_of(value: &JsonValue) -> Vec<String> {
+fn matched_of(value: &Value) -> Vec<String> {
     array(value, "matched")
         .iter()
         .map(|item| item.as_str().unwrap_or_else(|| panic!("word")).to_owned())
@@ -131,7 +132,7 @@ fn the_recorded_unsupported_constructs_are_refused_not_ignored() {
     }
 }
 
-fn policy_of(value: &JsonValue) -> BufferPolicy {
+fn policy_of(value: &Value) -> BufferPolicy {
     BufferPolicy {
         buffer_max_turns: field(value, "bufferMaxTurns")
             .as_f64()
@@ -146,19 +147,19 @@ fn policy_of(value: &JsonValue) -> BufferPolicy {
     }
 }
 
-fn turn_of(value: &JsonValue) -> Turn {
+fn turn_of(value: &Value) -> Turn {
     Turn {
         role: Role::parse(text(value, "role")).unwrap_or_else(|| panic!("role")),
         content: text(value, "content").to_owned(),
         at: text(value, "at").to_owned(),
         token_id: value
             .get("tokenId")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .map(str::to_owned),
     }
 }
 
-fn decision_of(value: &JsonValue) -> TriggerDecision {
+fn decision_of(value: &Value) -> TriggerDecision {
     match text(value, "decision") {
         "extract_now" => TriggerDecision::ExtractNow,
         "keep_buffering" => TriggerDecision::KeepBuffering,
@@ -166,7 +167,7 @@ fn decision_of(value: &JsonValue) -> TriggerDecision {
     }
 }
 
-fn reason_of(value: &JsonValue) -> AddReason {
+fn reason_of(value: &Value) -> AddReason {
     match text(value, "reason") {
         "below_min_chars" => AddReason::BelowMinChars,
         "held" => AddReason::Held,
@@ -199,7 +200,7 @@ fn the_recorded_buffer_sequences_replay_under_the_injected_clock() {
                     let key = text(step, "key");
                     let observation_id = step
                         .get("observationId")
-                        .and_then(JsonValue::as_str)
+                        .and_then(Value::as_str)
                         .map(str::to_owned);
                     let result = buffer
                         .add(
@@ -376,7 +377,7 @@ async fn service_with(
     transport: Arc<dyn bfm_service::llm::Transport>,
 ) -> (Svc, Arc<Mutex<Vec<bfm_service::ingest_log::LogEntry>>>) {
     use bfm_store::port::StorageLike as _;
-    let raw = JsonValue::from_json_str(&format!(
+    let raw = serde_json::from_str::<Value>(&format!(
         r#"{{"data_dir":"{}","embedding_api_key":"sk-test","namespaces":[{{"name":"alpha"}}],"buffer_max_minutes":15}}"#,
         dir.display()
     ))
@@ -530,7 +531,7 @@ impl bfm_service::llm::Transport for OneDatedFact {
                 bfm_service::agent::Event::ToolCall {
                     id: "c1".to_owned(),
                     name: "add_note".to_owned(),
-                    args: JsonValue::from_json_str(args).unwrap_or(JsonValue::Null),
+                    args: serde_json::from_str::<Value>(args).unwrap_or(Value::Null),
                 },
                 bfm_service::agent::Event::Done,
             ],
@@ -580,14 +581,14 @@ fn a_backfilled_turn_keeps_the_instant_it_was_said() {
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(stored.len(), 1);
         let fm = &stored[0].frontmatter;
-        assert_eq!(fm.get("observedAt").and_then(JsonValue::as_str), Some(said));
+        assert_eq!(fm.get("observedAt").and_then(Value::as_str), Some(said));
         assert_eq!(fm.valid_at(), None);
         let source = fm
             .get("sources")
-            .and_then(JsonValue::as_array)
+            .and_then(Value::as_array)
             .and_then(|s| s.first())
             .and_then(|s| s.get("observedAt"))
-            .and_then(JsonValue::as_str);
+            .and_then(Value::as_str);
         assert_eq!(source, Some(said));
     });
 }
@@ -619,7 +620,7 @@ impl bfm_service::llm::Transport for NoteAndAlias {
         let call = |id: &str, name: &str, args: &str| bfm_service::agent::Event::ToolCall {
             id: id.to_owned(),
             name: name.to_owned(),
-            args: JsonValue::from_json_str(args).unwrap_or(JsonValue::Null),
+            args: serde_json::from_str::<Value>(args).unwrap_or(Value::Null),
         };
 
         open_script(
@@ -674,7 +675,7 @@ fn a_tool_run_stores_its_note_and_commits_its_aliases() {
             stored[0]
                 .frontmatter
                 .get("entityRef")
-                .and_then(JsonValue::as_str),
+                .and_then(Value::as_str),
             Some("project:billing")
         );
         assert_eq!(log.len(), 1);
@@ -766,7 +767,7 @@ async fn service_with_depth(
     depth: u32,
 ) -> Svc {
     use bfm_store::port::StorageLike as _;
-    let raw = JsonValue::from_json_str(&format!(
+    let raw = serde_json::from_str::<Value>(&format!(
         r#"{{"data_dir":"{}","embedding_api_key":"sk-test","namespaces":[{{"name":"alpha"}}],"buffer_max_minutes":15,"ingest_queue_max_depth":{depth}}}"#,
         dir.display()
     ))

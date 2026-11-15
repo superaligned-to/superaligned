@@ -1,6 +1,5 @@
 use std::path::Path;
 
-use bfm_core::js_json::JsonValue;
 use bfm_service::admin::eff::Eff;
 use bfm_service::config::Config;
 use bfm_service::correction_ledger::{CorrectionRetention, sweep_corrections};
@@ -9,6 +8,7 @@ use bfm_service::recall_feedback::{RecallFeedbackRetention, sweep_recall_feedbac
 use bfm_service::recall_log::{RecallSweepPolicy, sweep_recall_logs};
 use bfm_service::settings::{StoreEntries, read_store_async};
 use bfm_store::backup::{BackupSink, SharedSink};
+use serde_json::Value;
 
 use crate::boot::Edition;
 use bfm_core::log;
@@ -29,12 +29,10 @@ pub async fn sweep_all(
     let dir = Path::new(e.str("data_dir").unwrap_or_default());
     let retention = e.num("ingest_log_retention_days");
     let max_age = e.num("ingest_log_max_age_days");
-    let recall = e
-        .get("recall_log_retention_days")
-        .and_then(JsonValue::as_f64);
+    let recall = e.get("recall_log_retention_days").and_then(Value::as_f64);
     let audit = e
         .get("audit_retention_days")
-        .and_then(JsonValue::as_f64)
+        .and_then(Value::as_f64)
         .map(|d| d.max(0.0) as u32);
     let _ = sweep_logs(
         dir,
@@ -98,7 +96,7 @@ pub async fn pass<E: Edition>(cfg: &Config, edition: &E, scheduled: bool) {
             log::warn(
                 "server",
                 "queue sweep skipped: the backup sink is unusable",
-                &[("error", JsonValue::String(e))],
+                &[("error", Value::String(e))],
             );
             None
         }

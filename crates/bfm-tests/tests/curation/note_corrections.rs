@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use bfm_core::category_vocab::{CategoryDef, CategoryVocab};
 use bfm_core::entity_alias::build_alias_table;
-use bfm_core::js_json::JsonValue;
 use bfm_core::search::port::{SearchBackend, SearchOk, SearchOutcome, SearchQuery};
 use bfm_core::temporal::{is_current, parse_instant};
 use bfm_core::types::MemoryFile;
@@ -21,6 +20,7 @@ use bfm_service::llm::{
 use bfm_service::persist::{PersistDeps, PersistRequest, persist_facts};
 use bfm_store::port::{StorageLike, StoreError};
 use bfm_tests::temp_dir;
+use serde_json::Value;
 
 const AT: &str = "2026-03-01T10:00:00.000Z";
 const LATER: &str = "2026-03-02T10:00:00.000Z";
@@ -238,7 +238,7 @@ async fn read<S: StorageLike>(storage: &S, id: &str) -> MemoryFile {
 fn text_of(file: &MemoryFile, key: &str) -> Option<String> {
     file.frontmatter
         .get(key)
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .map(str::to_owned)
 }
 

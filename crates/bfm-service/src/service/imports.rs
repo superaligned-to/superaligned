@@ -4,9 +4,9 @@ use std::sync::Arc;
 use bfm_core::access::AccessContext;
 use bfm_core::category_vocab::CategoryVocab;
 use bfm_core::entity_alias::AliasBook;
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::MemoryFile;
 use bfm_store::port::StorageLike;
+use serde_json::Value;
 
 use crate::agent::extract::lookup::{Lookup, Snapshot};
 use crate::agent::extract::run::ToolOptions;
@@ -37,7 +37,7 @@ use super::{Clock, MemoryService};
 
 #[derive(Clone, Debug)]
 pub struct StartImport {
-    pub body: JsonValue,
+    pub body: Value,
     pub agent: Option<crate::agent_identity::AgentIdentity>,
 }
 
@@ -211,7 +211,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         context: &AccessContext<'_>,
         req: &StartImport,
     ) -> Result<String, Fault> {
-        let slug = normalise_slug(req.body.get("slug").unwrap_or(&JsonValue::Null))
+        let slug = normalise_slug(req.body.get("slug").unwrap_or(&Value::Null))
             .map_err(|e| Fault::internal(e.0))?;
         let source = parse_import_source(&req.body).map_err(source_fault)?;
         if source.kind != ImportSourceKind::Text {
@@ -229,13 +229,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let policy = self.ingest_policy().await?;
         let text = self.load_import_source(&source, &policy).await?;
         let title = match req.body.get("title") {
-            Some(JsonValue::String(t)) if !t.trim().is_empty() => t.clone(),
+            Some(Value::String(t)) if !t.trim().is_empty() => t.clone(),
             _ => slug.clone(),
         };
         let max_chunks = req
             .body
             .get("maxChunks")
-            .and_then(JsonValue::as_f64)
+            .and_then(Value::as_f64)
             .map(|n| n as usize);
         let doc_source = DocumentSource {
             kind: source.kind,

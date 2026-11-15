@@ -6,9 +6,10 @@ use bfm_core::digest::ingest_summary::{
 };
 use bfm_core::graph::traverse::GraphView;
 use bfm_core::graph::types::edge_id;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_store::port::{StorageLike, StoreError};
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::agent_identity::AgentIdentity;
 use crate::ingest_log::LogEntry;
@@ -86,9 +87,9 @@ pub struct Overview {
 }
 
 impl Overview {
-    pub fn to_json(&self) -> JsonValue {
+    pub fn to_json(&self) -> Value {
         let line = serde_json::to_string(self).unwrap_or_default();
-        JsonValue::from_json_str(&line).unwrap_or(JsonValue::Null)
+        serde_json::from_str::<Value>(&line).unwrap_or(Value::Null)
     }
 }
 
@@ -103,11 +104,7 @@ pub struct OverviewInput {
 }
 
 fn plural(n: f64, word: &str) -> String {
-    format!(
-        "{} {word}{}",
-        JsonValue::Number(n).to_json_string(),
-        if n == 1.0 { "" } else { "s" }
-    )
+    format!("{} {word}{}", num(n), if n == 1.0 { "" } else { "s" })
 }
 
 fn ms_of(at: &str) -> f64 {
@@ -144,7 +141,7 @@ fn summary_entries(entries: &[LogEntry]) -> Vec<SummaryEntry> {
             stage: entry.stage.clone(),
             verdict: entry.verdict.clone(),
             facts: entry.facts.map(|n| n as f64),
-            error: entry.error.clone().map(JsonValue::String),
+            error: entry.error.clone().map(Value::String),
         })
         .collect()
 }

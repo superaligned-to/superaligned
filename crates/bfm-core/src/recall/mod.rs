@@ -30,7 +30,6 @@ use crate::graph::traverse::{
     GraphView, TraversalHit, TraversalOptions, TraversalTelemetry, empty_telemetry, traverse,
 };
 use crate::graph::types::{ENTITY_PREFIX, EdgeKind, NodeKind, is_entity_node};
-use crate::js_json::JsonValue;
 use crate::recall_bind::{BindInput, BindVerdict, analyse_bind};
 use crate::recall_budget::{
     AssembleResult, Budget, SectionBucket, SectionChunk, assemble_sections,
@@ -41,6 +40,7 @@ use crate::search::port::{SearchBackend, SearchHit, SearchOutcome, SearchQuery};
 use crate::source::MemorySource;
 use crate::temporal::{is_current, is_derived, iso_instant, parse_instant};
 use crate::types::MemoryFile;
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -473,7 +473,7 @@ fn rejection(
     let ns = file
         .frontmatter
         .get("namespace")
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .unwrap_or_default();
     if !namespaces.iter().any(|n| n == ns) {
         return Some("other namespace");
@@ -551,7 +551,7 @@ fn day(at: Option<&str>) -> Option<String> {
 fn days_of(file: &MemoryFile) -> (Option<String>, Option<String>) {
     let fm = &file.frontmatter;
     let happened = day(fm.valid_at());
-    let said = day(fm.get("observedAt").and_then(JsonValue::as_str)).or_else(|| day(fm.created()));
+    let said = day(fm.get("observedAt").and_then(Value::as_str)).or_else(|| day(fm.created()));
     match (happened, said) {
         (Some(h), Some(s)) if h != s => (Some(h), Some(s)),
         (Some(h), _) => (Some(h), None),
@@ -605,9 +605,7 @@ const SAME_WORKSPACE: f64 = 1.3;
 fn here(file: &MemoryFile, workspace: Option<&str>) -> f64 {
     match (
         workspace,
-        file.frontmatter
-            .get("workspace")
-            .and_then(JsonValue::as_str),
+        file.frontmatter.get("workspace").and_then(Value::as_str),
     ) {
         (Some(want), Some(got)) if want == got => SAME_WORKSPACE,
         _ => 1.0,
@@ -710,7 +708,7 @@ fn content_tokens(content: &str) -> Vec<String> {
 pub fn substitute_derived(selected: &[Ranked]) -> Vec<Ranked> {
     let mut superseded: BTreeSet<String> = BTreeSet::new();
     for entry in selected {
-        if let Some(JsonValue::Array(items)) = entry.file.frontmatter.get("derivedFrom") {
+        if let Some(Value::Array(items)) = entry.file.frontmatter.get("derivedFrom") {
             for item in items {
                 if let Some(id) = item.as_str() {
                     superseded.insert(id.to_owned());

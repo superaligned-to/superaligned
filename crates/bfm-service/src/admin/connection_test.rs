@@ -1,4 +1,5 @@
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
+use serde_json::Value;
 
 use super::eff::{n, obj, s};
 use crate::embeddings::Embeddings;
@@ -62,12 +63,12 @@ fn check(
     skipped: bool,
     detail: String,
     latency: Option<f64>,
-) -> JsonValue {
+) -> Value {
     let mut f = vec![
         ("target", s(target)),
         ("name", s(name)),
-        ("ok", JsonValue::Bool(ok)),
-        ("skipped", JsonValue::Bool(skipped)),
+        ("ok", Value::Bool(ok)),
+        ("skipped", Value::Bool(skipped)),
         ("detail", s(detail)),
     ];
     if let Some(l) = latency {
@@ -76,7 +77,7 @@ fn check(
     obj(f)
 }
 
-async fn provider_check(deps: &ConnectionTestDeps<'_>, tier: Tier, model: &str) -> JsonValue {
+async fn provider_check(deps: &ConnectionTestDeps<'_>, tier: Tier, model: &str) -> Value {
     let label = if tier == Tier::Fast { "fast" } else { "deep" };
     let name = format!("{} · {model} ({label})", deps.provider);
     let started = (deps.now_ms)();
@@ -107,10 +108,10 @@ async fn provider_check(deps: &ConnectionTestDeps<'_>, tier: Tier, model: &str) 
 }
 
 fn fmt_num(v: f64) -> String {
-    JsonValue::Number(v).to_display_string()
+    num(v).to_string()
 }
 
-async fn embeddings_check(deps: &ConnectionTestDeps<'_>) -> JsonValue {
+async fn embeddings_check(deps: &ConnectionTestDeps<'_>) -> Value {
     let Some(emb) = deps.embeddings else {
         return check(
             "embeddings",
@@ -153,11 +154,8 @@ async fn embeddings_check(deps: &ConnectionTestDeps<'_>) -> JsonValue {
     }
 }
 
-pub async fn test_connections(
-    deps: &ConnectionTestDeps<'_>,
-    target: ConnectionTarget,
-) -> JsonValue {
-    let mut checks: Vec<JsonValue> = Vec::new();
+pub async fn test_connections(deps: &ConnectionTestDeps<'_>, target: ConnectionTarget) -> Value {
+    let mut checks: Vec<Value> = Vec::new();
     if matches!(target, ConnectionTarget::Provider | ConnectionTarget::All) {
         checks.push(provider_check(deps, Tier::Fast, &deps.model_fast).await);
         if deps.model_deep != deps.model_fast {
@@ -168,11 +166,11 @@ pub async fn test_connections(
         checks.push(embeddings_check(deps).await);
     }
     let ok = checks.iter().all(|c| {
-        c.get("ok").and_then(JsonValue::as_bool) == Some(true)
-            || c.get("skipped").and_then(JsonValue::as_bool) == Some(true)
+        c.get("ok").and_then(Value::as_bool) == Some(true)
+            || c.get("skipped").and_then(Value::as_bool) == Some(true)
     });
     obj(vec![
-        ("ok", JsonValue::Bool(ok)),
-        ("checks", JsonValue::Array(checks)),
+        ("ok", Value::Bool(ok)),
+        ("checks", Value::Array(checks)),
     ])
 }

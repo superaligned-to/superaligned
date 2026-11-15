@@ -89,7 +89,7 @@ pub fn collect_entity_cards_in(
         let Some(reference) = memory
             .frontmatter
             .get("entityRef")
-            .and_then(crate::js_json::JsonValue::as_str)
+            .and_then(serde_json::Value::as_str)
             .map(str::trim)
         else {
             continue;
@@ -180,7 +180,7 @@ fn seed_identities(
         let Some(reference) = seed
             .frontmatter
             .get("entityRef")
-            .and_then(crate::js_json::JsonValue::as_str)
+            .and_then(serde_json::Value::as_str)
             .map(str::trim)
             .filter(|reference| !reference.is_empty())
         else {
@@ -220,7 +220,7 @@ impl EntityIndex {
             let Some(reference) = file
                 .frontmatter
                 .get("entityRef")
-                .and_then(crate::js_json::JsonValue::as_str)
+                .and_then(serde_json::Value::as_str)
                 .map(str::trim)
             else {
                 continue;

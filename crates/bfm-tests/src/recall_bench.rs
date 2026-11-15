@@ -4,7 +4,6 @@ use std::sync::Arc;
 use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::compat::Env;
 use bfm_core::graph::store::GraphStore;
-use bfm_core::js_json::JsonValue;
 use bfm_core::recall::{RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width};
 use bfm_service::config::parse_config;
 use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space};
@@ -20,6 +19,7 @@ use bfm_service::service::{
 use bfm_store::port::StorageLike;
 use bfm_store::registry::StateBinding;
 use bfm_store::sqlite::{DEFAULT_FILE, SqliteStorage, SqliteStore, open_sqlite};
+use serde_json::Value;
 
 pub struct HashEmbeddings {
     space: EmbeddingSpace,
@@ -126,14 +126,20 @@ pub async fn open_service<S: StorageLike + 'static>(
     embeddings: Arc<dyn Embeddings>,
     clock: Clock,
 ) -> Result<MemoryService<S>, String> {
-    let s = |v: &str| JsonValue::String(v.to_owned());
-    let raw = JsonValue::Object(vec![
-        ("data_dir".to_owned(), s(&work.to_string_lossy())),
-        (
-            "namespaces".to_owned(),
-            JsonValue::Array(vec![JsonValue::Object(vec![("name".to_owned(), s(ns))])]),
-        ),
-    ]);
+    let s = |v: &str| Value::String(v.to_owned());
+    let raw = Value::Object(
+        vec![
+            ("data_dir".to_owned(), s(&work.to_string_lossy())),
+            (
+                "namespaces".to_owned(),
+                Value::Array(vec![Value::Object(
+                    vec![("name".to_owned(), s(ns))].into_iter().collect(),
+                )]),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
     let cfg = parse_config(&raw, &Env::new(), "/nonexistent-home").map_err(|e| e.to_string())?;
     storage
         .ensure_directories()

@@ -13,10 +13,11 @@
 
 use crate::category_vocab::CategoryVocab;
 use crate::content_hash::compute_hash;
-use crate::js_json::JsonValue;
+use crate::json::num;
 use crate::types::{
     ImportanceScore, MemoryFrontmatter, MemoryLink, MemorySubject, MemoryWrite, ProvenanceSource,
 };
+use serde_json::Value;
 
 /// The write input, one field per Node property.
 #[derive(Clone, Debug, Default)]
@@ -307,7 +308,7 @@ pub fn compose_memory_envelope_in(
     if let Some(tags) = tags {
         frontmatter.set(
             "tags",
-            JsonValue::Array(tags.into_iter().map(JsonValue::String).collect()),
+            Value::Array(tags.into_iter().map(Value::String).collect()),
         );
     }
     if let Some(valid_at) = valid_at {
@@ -322,7 +323,7 @@ pub fn compose_memory_envelope_in(
     if let Some(derived_from) = derived_from {
         frontmatter.set(
             "derivedFrom",
-            JsonValue::Array(derived_from.into_iter().map(JsonValue::String).collect()),
+            Value::Array(derived_from.into_iter().map(Value::String).collect()),
         );
     }
     if let Some(document_ref) = &input.document_ref {
@@ -347,10 +348,10 @@ pub fn compose_memory_envelope_in(
     if let Some(attributes) = &input.structured_attributes {
         frontmatter.set(
             "structuredAttributes",
-            JsonValue::Object(
+            Value::Object(
                 attributes
                     .iter()
-                    .map(|(key, value)| (key.clone(), JsonValue::String(value.clone())))
+                    .map(|(key, value)| (key.clone(), Value::String(value.clone())))
                     .collect(),
             ),
         );
@@ -358,44 +359,48 @@ pub fn compose_memory_envelope_in(
     if let Some(ids) = input.source_turn_ids.as_ref().filter(|ids| !ids.is_empty()) {
         frontmatter.set(
             "sourceTurnIds",
-            JsonValue::Array(ids.iter().cloned().map(JsonValue::String).collect()),
+            Value::Array(ids.iter().cloned().map(Value::String).collect()),
         );
     }
     if let Some(importance) = &input.importance {
         frontmatter.set(
             "importance",
-            JsonValue::Object(vec![
-                ("score".to_owned(), JsonValue::Number(importance.score)),
-                (
-                    "level".to_owned(),
-                    JsonValue::String(importance.level.as_str().to_owned()),
-                ),
-                (
-                    "reasons".to_owned(),
-                    JsonValue::Array(
-                        importance
-                            .reasons
-                            .iter()
-                            .map(|reason| JsonValue::String(reason.clone()))
-                            .collect(),
+            Value::Object(
+                vec![
+                    ("score".to_owned(), num(importance.score)),
+                    (
+                        "level".to_owned(),
+                        Value::String(importance.level.as_str().to_owned()),
                     ),
-                ),
-            ]),
+                    (
+                        "reasons".to_owned(),
+                        Value::Array(
+                            importance
+                                .reasons
+                                .iter()
+                                .map(|reason| Value::String(reason.clone()))
+                                .collect(),
+                        ),
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            ),
         );
     }
     if let Some(sources) = sources {
         frontmatter.set(
             "sources",
-            serde_json::to_string(&sources).map_or(JsonValue::Null, |raw| {
-                JsonValue::from_json_str(&raw).unwrap_or(JsonValue::Null)
+            serde_json::to_string(&sources).map_or(Value::Null, |raw| {
+                serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null)
             }),
         );
     }
     if let Some(links) = &input.links {
         frontmatter.set(
             "links",
-            serde_json::to_string(links).map_or(JsonValue::Null, |raw| {
-                JsonValue::from_json_str(&raw).unwrap_or(JsonValue::Null)
+            serde_json::to_string(links).map_or(Value::Null, |raw| {
+                serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null)
             }),
         );
     }
@@ -464,10 +469,7 @@ mod tests {
         let sealed = compose_memory_envelope(&here, &context(), ComposeOptions::default())
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            sealed
-                .frontmatter
-                .get("workspace")
-                .and_then(JsonValue::as_str),
+            sealed.frontmatter.get("workspace").and_then(Value::as_str),
             Some("atlas")
         );
         let plain = compose_memory_envelope(
@@ -524,17 +526,14 @@ mod tests {
         assert_eq!(envelope.frontmatter.category(), Some(MemoryCategory::Fact));
         assert_eq!(envelope.content, "a durable fact");
         assert_eq!(
-            envelope
-                .frontmatter
-                .get("threadId")
-                .and_then(JsonValue::as_str),
+            envelope.frontmatter.get("threadId").and_then(Value::as_str),
             Some("s1")
         );
         assert_eq!(
             envelope
                 .frontmatter
                 .get("observedAt")
-                .and_then(JsonValue::as_str),
+                .and_then(Value::as_str),
             Some("2026-03-01T10:00:00.000Z")
         );
     }
@@ -584,16 +583,11 @@ mod tests {
         assert_eq!(envelope.frontmatter.get("confidence"), None);
         assert_eq!(envelope.frontmatter.get("sources"), None);
         assert_eq!(
-            envelope
-                .frontmatter
-                .get("tags")
-                .and_then(JsonValue::as_array),
-            Some(
-                &[
-                    JsonValue::String("a".to_owned()),
-                    JsonValue::String("b".to_owned())
-                ][..]
-            )
+            envelope.frontmatter.get("tags").and_then(Value::as_array),
+            Some(&vec![
+                Value::String("a".to_owned()),
+                Value::String("b".to_owned())
+            ])
         );
         assert_eq!(
             envelope.salvage_notes.len(),
@@ -640,17 +634,14 @@ mod tests {
             compose_memory_envelope(&input, &context(), ComposeOptions { salvage: true })
                 .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            envelope
-                .frontmatter
-                .get("valid_at")
-                .and_then(JsonValue::as_str),
+            envelope.frontmatter.get("valid_at").and_then(Value::as_str),
             Some("2026-01-01T00:00:00.000Z")
         );
         assert_eq!(
             envelope
                 .frontmatter
                 .get("invalid_at")
-                .and_then(JsonValue::as_str),
+                .and_then(Value::as_str),
             Some("2026-02-01T00:00:00.000Z")
         );
         assert!(envelope.frontmatter.get("importance").is_some());
@@ -658,8 +649,11 @@ mod tests {
             envelope
                 .frontmatter
                 .get("structuredAttributes")
-                .and_then(JsonValue::as_object),
-            Some(&[("team".to_owned(), JsonValue::String("core".to_owned()))][..])
+                .and_then(Value::as_object),
+            Some(&serde_json::Map::from_iter([(
+                "team".to_owned(),
+                Value::String("core".to_owned())
+            )]))
         );
         assert!(envelope.frontmatter.get("sources").is_some());
 

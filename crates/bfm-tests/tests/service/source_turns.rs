@@ -1,12 +1,12 @@
 #![recursion_limit = "256"]
 
-use bfm_core::js_json::JsonValue;
 use bfm_service::buffer::Role;
 use bfm_service::service::Clock;
 use bfm_service::service::{ObserveRequest, RecallIn};
 use bfm_store::port::StorageLike;
 use bfm_tests::recall_bench::{Bench, open_bench};
 use bfm_tests::temp_dir;
+use serde_json::Value;
 
 const NOW_MS: f64 = 1_790_000_000_000.0;
 const NS: &str = "team";
@@ -113,10 +113,10 @@ async fn cite(bench: &Bench, content: &str, turns: &[&str]) -> String {
     let mut patch = bfm_store::port::MemoryPatch::new();
     patch.set(
         "sourceTurnIds",
-        JsonValue::Array(
+        Value::Array(
             turns
                 .iter()
-                .map(|t| JsonValue::String((*t).to_owned()))
+                .map(|t| Value::String((*t).to_owned()))
                 .collect(),
         ),
     );
@@ -131,7 +131,7 @@ async fn cite(bench: &Bench, content: &str, turns: &[&str]) -> String {
 async fn forget(bench: &Bench, id: &str) {
     bench
         .svc
-        .forget(&bench.access_context(), &JsonValue::String(id.to_owned()))
+        .forget(&bench.access_context(), &Value::String(id.to_owned()))
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()));
 }

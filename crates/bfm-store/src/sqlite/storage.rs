@@ -4,8 +4,8 @@ use std::sync::Arc;
 use rusqlite::{OptionalExtension as _, Row, Transaction};
 
 use bfm_core::graph::build::GraphFacts;
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
+use serde_json::Value;
 
 use super::{Bump, Db};
 use crate::port::{MemoryPatch, StorageLike, StoreError};
@@ -68,17 +68,17 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawRow> {
 }
 
 fn frontmatter_json(fm: &MemoryFrontmatter) -> String {
-    JsonValue::Object(
+    Value::Object(
         fm.entries()
             .map(|(k, v)| (k.to_owned(), v.clone()))
             .collect(),
     )
-    .to_json_string()
+    .to_string()
 }
 
 pub(super) fn frontmatter_from_json(text: &str) -> Result<MemoryFrontmatter, StoreError> {
-    match JsonValue::from_json_str(text).map_err(|err| StoreError::message(err.to_string()))? {
-        JsonValue::Object(entries) => Ok(MemoryFrontmatter::from_entries(entries)),
+    match serde_json::from_str::<Value>(text).map_err(|err| StoreError::message(err.to_string()))? {
+        Value::Object(entries) => Ok(MemoryFrontmatter::from_entries(entries)),
         _ => Err(StoreError::message(
             "SQLite storage row frontmatter is not an object",
         )),
@@ -107,7 +107,7 @@ fn stats_delta(
     let ns = after
         .or(before)
         .and_then(|file| file.frontmatter.get("namespace"))
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .unwrap_or_default();
     let key = crate::stats::key(ns);
     let raw: Option<String> = tx
@@ -214,7 +214,7 @@ impl StorageLike for SqliteStorage {
         let ns = write
             .frontmatter
             .get("namespace")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .filter(|ns| !ns.is_empty())
             .ok_or_else(required)?
             .to_owned();
@@ -255,10 +255,7 @@ impl StorageLike for SqliteStorage {
         Ok(match namespace {
             None => memory,
             Some(ns) => memory.filter(|file| {
-                file.frontmatter
-                    .get("namespace")
-                    .and_then(JsonValue::as_str)
-                    == Some(ns)
+                file.frontmatter.get("namespace").and_then(Value::as_str) == Some(ns)
             }),
         })
     }
@@ -351,7 +348,7 @@ impl StorageLike for SqliteStorage {
                 let updated = patch
                     .get("updated")
                     .cloned()
-                    .unwrap_or_else(|| JsonValue::from(EPOCH_ISO));
+                    .unwrap_or_else(|| Value::from(EPOCH_ISO));
                 merged.set("updated", updated);
                 for field in &clear {
                     if field == "id" || field == "namespace" {
@@ -468,7 +465,7 @@ impl StorageLike for SqliteStorage {
         let ns = write
             .frontmatter
             .get("namespace")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .filter(|ns| !ns.is_empty())
             .ok_or_else(identity)?
             .to_owned();
@@ -486,7 +483,7 @@ impl StorageLike for SqliteStorage {
                 if row.namespace == ns {
                     return Ok((Some(this.file(row)?), None));
                 }
-                let src_ns = src.frontmatter.get("namespace").and_then(JsonValue::as_str);
+                let src_ns = src.frontmatter.get("namespace").and_then(Value::as_str);
                 let cur_ns = row.namespace.clone();
                 let cur = this.file(row)?;
                 if Some(cur_ns.as_str()) != src_ns

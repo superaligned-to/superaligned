@@ -2,9 +2,10 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::temporal::{iso_instant, parse_instant};
 use bfm_service::config::Config;
+use serde_json::Value;
 
 use crate::private_file::write_private;
 use crate::result::CommandResult;
@@ -70,15 +71,16 @@ pub fn server_log_path(data_dir: &str) -> String {
 
 pub fn read_server_record(data_dir: &str) -> Option<ServerRecord> {
     let raw = std::fs::read_to_string(server_record_path(data_dir)).ok()?;
-    let v = JsonValue::from_json_str(&raw).ok()?;
+    let v = serde_json::from_str::<Value>(&raw).ok()?;
     let s = |k: &str| match v.get(k) {
-        Some(JsonValue::String(s)) if !s.is_empty() => Some(s.clone()),
+        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
         _ => None,
     };
     let n = |k: &str| match v.get(k) {
-        Some(JsonValue::Number(n)) if n.fract() == 0.0 && *n > 0.0 && *n <= f64::from(u32::MAX) => {
-            Some(*n as u32)
-        }
+        Some(Value::Number(n)) => n
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0),
         _ => None,
     };
     Some(ServerRecord {
@@ -97,24 +99,28 @@ pub fn write_server_record(data_dir: &str, r: &ServerRecord) -> std::io::Result<
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let body = JsonValue::Object(vec![
-        ("pid".to_owned(), JsonValue::Number(f64::from(r.pid))),
-        ("identity".to_owned(), JsonValue::String(r.identity.clone())),
-        ("address".to_owned(), JsonValue::String(r.address.clone())),
-        ("port".to_owned(), JsonValue::Number(f64::from(r.port))),
-        ("logPath".to_owned(), JsonValue::String(r.log_path.clone())),
-        (
-            "configPath".to_owned(),
-            JsonValue::String(r.config_path.clone()),
-        ),
-        (
-            "startedAt".to_owned(),
-            JsonValue::String(r.started_at.clone()),
-        ),
-    ]);
+    let body = Value::Object(
+        vec![
+            ("pid".to_owned(), num(f64::from(r.pid))),
+            ("identity".to_owned(), Value::String(r.identity.clone())),
+            ("address".to_owned(), Value::String(r.address.clone())),
+            ("port".to_owned(), num(f64::from(r.port))),
+            ("logPath".to_owned(), Value::String(r.log_path.clone())),
+            (
+                "configPath".to_owned(),
+                Value::String(r.config_path.clone()),
+            ),
+            ("startedAt".to_owned(), Value::String(r.started_at.clone())),
+        ]
+        .into_iter()
+        .collect(),
+    );
     write_private(
         &target.to_string_lossy(),
-        &format!("{}\n", body.to_json_pretty_string()),
+        &format!(
+            "{}\n",
+            serde_json::to_string_pretty(&body).unwrap_or_default()
+        ),
     )
 }
 
@@ -199,11 +205,9 @@ impl Ops for RealOps {
             let Ok(body) = res.text().await else {
                 return Health::Foreign;
             };
-            let product = JsonValue::from_json_str(&body).ok().and_then(|v| {
-                v.get("product")
-                    .and_then(JsonValue::as_str)
-                    .map(str::to_owned)
-            });
+            let product = serde_json::from_str::<Value>(&body)
+                .ok()
+                .and_then(|v| v.get("product").and_then(Value::as_str).map(str::to_owned));
             let ours = product.as_deref().is_some_and(|p| {
                 p == bfm_server::routes::HEALTHZ_PRODUCT
                     || p == bfm_server::routes::OLD_HEALTHZ_PRODUCT
@@ -641,16 +645,20 @@ mod tests {
     }
 
     fn cfg(dir: &Path) -> Config {
-        let raw = JsonValue::Object(vec![
-            (
-                "data_dir".to_owned(),
-                JsonValue::String(dir.to_string_lossy().into_owned()),
-            ),
-            (
-                "embedding_api_key".to_owned(),
-                JsonValue::String("sk".to_owned()),
-            ),
-        ]);
+        let raw = Value::Object(
+            vec![
+                (
+                    "data_dir".to_owned(),
+                    Value::String(dir.to_string_lossy().into_owned()),
+                ),
+                (
+                    "embedding_api_key".to_owned(),
+                    Value::String("sk".to_owned()),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        );
         match bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), "/h") {
             Ok(c) => c,
             Err(e) => panic!("{}", e.text()),

@@ -1,8 +1,9 @@
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 
-use crate::js_json::JsonValue;
+use crate::json::num;
+use serde_json::Value as Json;
 
-pub fn parse(text: &str) -> Result<JsonValue, String> {
+pub fn parse(text: &str) -> Result<Json, String> {
     let doc: DocumentMut = text
         .parse()
         .map_err(|e: toml_edit::TomlError| e.to_string())?;
@@ -10,40 +11,40 @@ pub fn parse(text: &str) -> Result<JsonValue, String> {
 }
 
 #[must_use]
-pub fn to_string(val: &JsonValue) -> String {
+pub fn to_string(val: &Json) -> String {
     let mut doc = DocumentMut::new();
-    if let JsonValue::Object(entries) = val {
+    if let Json::Object(entries) = val {
         fill(doc.as_table_mut(), entries);
     }
     doc.to_string()
 }
 
-fn table_to_json(t: &Table) -> JsonValue {
-    JsonValue::Object(
+fn table_to_json(t: &Table) -> Json {
+    Json::Object(
         t.iter()
             .filter_map(|(k, i)| item_to_json(i).map(|v| (k.to_owned(), v)))
             .collect(),
     )
 }
 
-fn item_to_json(i: &Item) -> Option<JsonValue> {
+fn item_to_json(i: &Item) -> Option<Json> {
     match i {
         Item::None => None,
         Item::Value(v) => Some(value_to_json(v)),
         Item::Table(t) => Some(table_to_json(t)),
-        Item::ArrayOfTables(a) => Some(JsonValue::Array(a.iter().map(table_to_json).collect())),
+        Item::ArrayOfTables(a) => Some(Json::Array(a.iter().map(table_to_json).collect())),
     }
 }
 
-fn value_to_json(v: &Value) -> JsonValue {
+fn value_to_json(v: &Value) -> Json {
     match v {
-        Value::String(s) => JsonValue::String(s.value().clone()),
-        Value::Integer(n) => JsonValue::Number(*n.value() as f64),
-        Value::Float(f) => JsonValue::Number(*f.value()),
-        Value::Boolean(b) => JsonValue::Bool(*b.value()),
-        Value::Datetime(d) => JsonValue::String(d.value().to_string()),
-        Value::Array(a) => JsonValue::Array(a.iter().map(value_to_json).collect()),
-        Value::InlineTable(t) => JsonValue::Object(
+        Value::String(s) => Json::String(s.value().clone()),
+        Value::Integer(n) => num(*n.value() as f64),
+        Value::Float(f) => num(*f.value()),
+        Value::Boolean(b) => Json::Bool(*b.value()),
+        Value::Datetime(d) => Json::String(d.value().to_string()),
+        Value::Array(a) => Json::Array(a.iter().map(value_to_json).collect()),
+        Value::InlineTable(t) => Json::Object(
             t.iter()
                 .map(|(k, v)| (k.to_owned(), value_to_json(v)))
                 .collect(),
@@ -51,7 +52,7 @@ fn value_to_json(v: &Value) -> JsonValue {
     }
 }
 
-fn fill(t: &mut Table, entries: &[(String, JsonValue)]) {
+fn fill(t: &mut Table, entries: &serde_json::Map<String, Json>) {
     for (k, v) in entries {
         if let Some(item) = json_to_item(v) {
             t.insert(k, item);
@@ -59,20 +60,20 @@ fn fill(t: &mut Table, entries: &[(String, JsonValue)]) {
     }
 }
 
-fn json_to_item(v: &JsonValue) -> Option<Item> {
+fn json_to_item(v: &Json) -> Option<Item> {
     match v {
-        JsonValue::Null => None,
-        JsonValue::Object(entries) => {
+        Json::Null => None,
+        Json::Object(entries) => {
             let mut t = Table::new();
             fill(&mut t, entries);
             Some(Item::Table(t))
         }
-        JsonValue::Array(items)
-            if !items.is_empty() && items.iter().all(|i| matches!(i, JsonValue::Object(_))) =>
+        Json::Array(items)
+            if !items.is_empty() && items.iter().all(|i| matches!(i, Json::Object(_))) =>
         {
             let mut a = ArrayOfTables::new();
             for i in items {
-                if let JsonValue::Object(entries) = i {
+                if let Json::Object(entries) = i {
                     let mut t = Table::new();
                     fill(&mut t, entries);
                     a.push(t);
@@ -84,20 +85,24 @@ fn json_to_item(v: &JsonValue) -> Option<Item> {
     }
 }
 
-fn json_to_value(v: &JsonValue) -> Value {
+fn json_to_value(v: &Json) -> Value {
     match v {
-        JsonValue::Null => Value::from(""),
-        JsonValue::Bool(b) => Value::from(*b),
-        JsonValue::Number(n) if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 => {
-            Value::from(*n as i64)
-        }
-        JsonValue::Number(n) => Value::from(*n),
-        JsonValue::String(s) => Value::from(s.as_str()),
-        JsonValue::Array(items) => Value::Array(items.iter().map(json_to_value).collect::<Array>()),
-        JsonValue::Object(entries) => {
+        Json::Null => Value::from(""),
+        Json::Bool(b) => Value::from(*b),
+        Json::Number(n) => match (n.as_i64(), n.as_f64()) {
+            (Some(i), _) => Value::from(i),
+            (None, Some(f)) if f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0 => {
+                Value::from(f as i64)
+            }
+            (None, Some(f)) => Value::from(f),
+            (None, None) => Value::from(""),
+        },
+        Json::String(s) => Value::from(s.as_str()),
+        Json::Array(items) => Value::Array(items.iter().map(json_to_value).collect::<Array>()),
+        Json::Object(entries) => {
             let mut t = InlineTable::new();
             for (k, v) in entries {
-                if !matches!(v, JsonValue::Null) {
+                if !matches!(v, Json::Null) {
                     t.insert(k, json_to_value(v));
                 }
             }
@@ -112,29 +117,14 @@ mod tests {
 
     #[test]
     fn round_trips_scalars_tables_and_table_arrays() {
-        let src = JsonValue::Object(vec![
-            ("data_dir".into(), "~/d".into()),
-            ("listen_port".into(), 8080_i64.into()),
-            ("mmr_lambda".into(), 0.7_f64.into()),
-            (
-                "signal_words".into(),
-                JsonValue::Array(vec!["a".into(), "b".into()]),
-            ),
-            (
-                "namespaces".into(),
-                JsonValue::Array(vec![JsonValue::Object(vec![(
-                    "name".into(),
-                    "work".into(),
-                )])]),
-            ),
-            (
-                "agent_overrides".into(),
-                JsonValue::Object(vec![(
-                    "x".into(),
-                    JsonValue::Object(vec![("k".into(), 1_i64.into())]),
-                )]),
-            ),
-        ]);
+        let src = serde_json::json!({
+            "data_dir": "~/d",
+            "listen_port": 8080,
+            "mmr_lambda": 0.7,
+            "signal_words": ["a", "b"],
+            "namespaces": [{"name": "work"}],
+            "agent_overrides": {"x": {"k": 1}},
+        });
         let text = to_string(&src);
         assert_eq!(parse(&text).as_ref(), Ok(&src), "{text}");
     }

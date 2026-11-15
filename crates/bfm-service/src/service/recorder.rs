@@ -1,5 +1,5 @@
-use bfm_core::js_json::JsonValue;
 use bfm_core::log;
+use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,7 +42,7 @@ impl Recorder {
                             log::warn(
                                 "service",
                                 "could not record recall access",
-                                &[("error", JsonValue::String(err.to_string()))],
+                                &[("error", Value::String(err.to_string()))],
                             );
                         }
                         append_recall_entry(&dir, &recall_entry(&s.input)).await;
@@ -88,9 +88,9 @@ impl Recorder {
 mod tests {
     use std::path::Path;
 
-    use bfm_core::js_json::JsonValue;
     use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
     use bfm_store::sqlite::SqliteStorage;
+    use serde_json::Value;
 
     use super::*;
     use crate::recall_log::{RecallParams, read_recall_log};
@@ -170,9 +170,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"))
             .unwrap_or_else(|| panic!("missing"));
         assert_eq!(
-            file.frontmatter
-                .get("accessCount")
-                .and_then(JsonValue::as_f64),
+            file.frontmatter.get("accessCount").and_then(Value::as_f64),
             Some(20.0)
         );
         let want: Vec<String> = (0..20).map(|i| format!("p{i}")).collect();

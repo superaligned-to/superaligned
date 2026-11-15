@@ -6,9 +6,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use bfm_core::js_json::JsonValue;
 use bfm_store::backup::{FsSink, SharedSink};
 use chrono::{DateTime, Datelike as _, Local, NaiveDateTime, TimeZone, Timelike as _, Utc};
+use serde_json::Value;
 
 use crate::config::{BackupDriver, Config};
 
@@ -73,28 +73,42 @@ pub fn stale(last: Option<f64>, now: f64) -> bool {
 }
 
 /// The `backup` block of `ingest_health`.
-pub async fn health(sink: Result<Option<SharedSink>, String>, now: f64) -> JsonValue {
+pub async fn health(sink: Result<Option<SharedSink>, String>, now: f64) -> Value {
     let sink = match sink {
         Ok(Some(s)) => s,
-        Ok(None) => return JsonValue::Object(vec![("enabled".to_owned(), JsonValue::Bool(false))]),
+        Ok(None) => {
+            return Value::Object(
+                vec![("enabled".to_owned(), Value::Bool(false))]
+                    .into_iter()
+                    .collect(),
+            );
+        }
         Err(e) => {
-            return JsonValue::Object(vec![
-                ("enabled".to_owned(), JsonValue::Bool(true)),
-                ("error".to_owned(), JsonValue::String(e)),
-            ]);
+            return Value::Object(
+                vec![
+                    ("enabled".to_owned(), Value::Bool(true)),
+                    ("error".to_owned(), Value::String(e)),
+                ]
+                .into_iter()
+                .collect(),
+            );
         }
     };
     let last = last_backup_ms(&sink, now).await;
-    JsonValue::Object(vec![
-        ("enabled".to_owned(), JsonValue::Bool(true)),
-        ("sink".to_owned(), JsonValue::String(sink.describe())),
-        (
-            "lastBackupAt".to_owned(),
-            last.and_then(bfm_core::iso_instant)
-                .map_or(JsonValue::Null, JsonValue::String),
-        ),
-        ("stale".to_owned(), JsonValue::Bool(stale(last, now))),
-    ])
+    Value::Object(
+        vec![
+            ("enabled".to_owned(), Value::Bool(true)),
+            ("sink".to_owned(), Value::String(sink.describe())),
+            (
+                "lastBackupAt".to_owned(),
+                last.and_then(bfm_core::iso_instant)
+                    .map_or(Value::Null, Value::String),
+            ),
+            ("stale".to_owned(), Value::Bool(stale(last, now))),
+        ]
+        .into_iter()
+        .collect(),
+    )
 }
 
 /// The UTC timestamp part of a snapshot id or archive name.
@@ -468,10 +482,14 @@ mod tests {
     #[tokio::test]
     async fn an_unconfigured_install_has_no_sink() {
         let cfg = crate::config::parse_config(
-            &JsonValue::Object(vec![(
-                "data_dir".to_owned(),
-                JsonValue::String("/tmp/memory-unconfigured/data".to_owned()),
-            )]),
+            &Value::Object(
+                vec![(
+                    "data_dir".to_owned(),
+                    Value::String("/tmp/memory-unconfigured/data".to_owned()),
+                )]
+                .into_iter()
+                .collect(),
+            ),
             &bfm_core::compat::Env::new(),
             "/tmp/memory-unconfigured",
         )
@@ -481,7 +499,11 @@ mod tests {
         assert!(matches!(sink_of_settings(None, None, "/x"), Ok(None)));
         assert_eq!(
             health(open_sink(&cfg), 0.0).await,
-            JsonValue::Object(vec![("enabled".to_owned(), JsonValue::Bool(false))])
+            Value::Object(
+                vec![("enabled".to_owned(), Value::Bool(false))]
+                    .into_iter()
+                    .collect()
+            )
         );
     }
 }

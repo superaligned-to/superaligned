@@ -29,9 +29,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::temporal::iso_instant;
 use bfm_store::port::StorageLike;
+use serde_json::Value;
 
 use crate::config::Config;
 use crate::embeddings::Embeddings;
@@ -174,9 +174,9 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) warming: std::sync::atomic::AtomicBool,
 }
 
-pub fn require_text(field: &str, val: &JsonValue) -> Result<(), Fault> {
+pub fn require_text(field: &str, val: &Value) -> Result<(), Fault> {
     match val {
-        JsonValue::String(s) if !s.trim().is_empty() => Ok(()),
+        Value::String(s) if !s.trim().is_empty() => Ok(()),
         _ => Err(Fault::bad_request(format!(
             "{field} must be a non-empty string"
         ))),
@@ -191,9 +191,9 @@ pub fn memory_id_shape(id: &str) -> bool {
     (8..=64).contains(&hex.len()) && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-pub fn assert_safe_id(id: &JsonValue) -> Result<String, Fault> {
+pub fn assert_safe_id(id: &Value) -> Result<String, Fault> {
     match id {
-        JsonValue::String(s) if memory_id_shape(s) => Ok(s.clone()),
+        Value::String(s) if memory_id_shape(s) => Ok(s.clone()),
         _ => Err(Fault::bad_request("memory id must match mem-<hex>")),
     }
 }
@@ -284,6 +284,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bfm_core::json::num;
 
     #[test]
     fn memory_ids_are_mem_and_eight_to_sixty_four_lowercase_hex() {
@@ -296,9 +297,9 @@ mod tests {
 
     #[test]
     fn required_text_must_be_a_string_with_something_in_it() {
-        assert!(require_text("x", &JsonValue::String(" a ".to_owned())).is_ok());
-        assert!(require_text("x", &JsonValue::String("  ".to_owned())).is_err());
-        assert!(require_text("x", &JsonValue::Number(1.0)).is_err());
+        assert!(require_text("x", &Value::String(" a ".to_owned())).is_ok());
+        assert!(require_text("x", &Value::String("  ".to_owned())).is_err());
+        assert!(require_text("x", &num(1.0)).is_err());
     }
 
     #[test]

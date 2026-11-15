@@ -26,7 +26,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 /// A boxed transport future: the transports are async (HTTP, subprocess
 /// supervision) and the trait stays object-safe without a helper crate.
@@ -180,7 +180,7 @@ impl std::error::Error for SchemaValidationError {}
 
 /// `extractJson`: the model's answer with its optional code fence removed,
 /// falling back to the outermost braces. `Err` carries the raw text.
-pub fn extract_json(raw: &str) -> Result<JsonValue, SchemaValidationError> {
+pub fn extract_json(raw: &str) -> Result<Value, SchemaValidationError> {
     let text = raw.trim();
     let candidate = match fenced_json(text) {
         Some(inner) => inner.trim(),
@@ -219,8 +219,8 @@ fn char_window(text: &str, n: usize) -> &str {
     }
 }
 
-fn parse_json_value(text: &str) -> Option<JsonValue> {
-    JsonValue::from_json_str(text).ok()
+fn parse_json_value(text: &str) -> Option<Value> {
+    serde_json::from_str::<Value>(text).ok()
 }
 
 /// The transport contract: a request in, a completion or an [`LlmError`] out.
@@ -253,7 +253,7 @@ pub struct SessionRequest {
 /// output as JSON (typed structs are the callers' business) or the joined
 /// zod-shaped issue text.
 pub trait Schema: Send + Sync {
-    fn parse(&self, value: &JsonValue) -> Result<JsonValue, String>;
+    fn parse(&self, value: &Value) -> Result<Value, String>;
 }
 
 /// A request in the client's vocabulary.
@@ -437,7 +437,7 @@ impl LlmClient {
         &self,
         request: &CompleteRequest,
         schema: &dyn Schema,
-    ) -> Result<JsonValue, LlmError> {
+    ) -> Result<Value, LlmError> {
         let mut last = String::new();
         for _attempt in 0..2 {
             let result = self.complete(request).await?;
@@ -471,10 +471,7 @@ impl LlmClient {
     /// enum makes it unreachable from Rust call sites.
     #[must_use]
     pub fn unknown_tier_error(tier: &str) -> LlmError {
-        LlmError::message(format!(
-            "unknown tier: {}",
-            JsonValue::String(tier.to_owned()).to_json_string()
-        ))
+        LlmError::message(format!("unknown tier: {}", Value::String(tier.to_owned())))
     }
 }
 
@@ -496,31 +493,29 @@ pub fn create_llm_client(options: LlmOptions) -> LlmClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bfm_core::json::num;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn extract_json_prefers_a_fenced_block_and_falls_back_to_braces() {
         assert_eq!(
             extract_json("```json\n{\"a\":1}\n```").ok(),
-            Some(JsonValue::Object(vec![(
-                "a".to_owned(),
-                JsonValue::Number(1.0)
-            )]))
+            Some(Value::Object(
+                vec![("a".to_owned(), num(1.0))].into_iter().collect()
+            ))
         );
         assert_eq!(
             extract_json("preamble {\"a\": 1} trailing").ok(),
-            Some(JsonValue::Object(vec![(
-                "a".to_owned(),
-                JsonValue::Number(1.0)
-            )]))
+            Some(Value::Object(
+                vec![("a".to_owned(), num(1.0))].into_iter().collect()
+            ))
         );
         assert!(extract_json("no json at all").is_err());
         assert_eq!(
             extract_json("```\n{\"b\":2}\n```").ok(),
-            Some(JsonValue::Object(vec![(
-                "b".to_owned(),
-                JsonValue::Number(2.0)
-            )]))
+            Some(Value::Object(
+                vec![("b".to_owned(), num(2.0))].into_iter().collect()
+            ))
         );
     }
 
@@ -557,9 +552,9 @@ mod tests {
     struct AnyObject;
 
     impl Schema for AnyObject {
-        fn parse(&self, value: &JsonValue) -> Result<JsonValue, String> {
+        fn parse(&self, value: &Value) -> Result<Value, String> {
             match value {
-                JsonValue::Object(_) => Ok(value.clone()),
+                Value::Object(_) => Ok(value.clone()),
                 _ => Err("root: Expected object".to_owned()),
             }
         }
@@ -595,7 +590,7 @@ mod tests {
             .parse_with_schema(&request, &AnyObject)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(value.to_json_string(), "{\"ok\":true}");
+        assert_eq!(value.to_string(), "{\"ok\":true}");
         assert_eq!(transport.calls.load(Ordering::SeqCst), 2, "one retry");
 
         // Twice bad raises with the recorded sentence and the last issue text.
@@ -603,7 +598,7 @@ mod tests {
         let client = client_with(transport.clone(), 2, 8);
         struct NeverOk;
         impl Schema for NeverOk {
-            fn parse(&self, _value: &JsonValue) -> Result<JsonValue, String> {
+            fn parse(&self, _value: &Value) -> Result<Value, String> {
                 Err("facts.0.content: Expected string, received number".to_owned())
             }
         }

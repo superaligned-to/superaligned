@@ -62,7 +62,7 @@ impl MapSource {
         let namespace = file
             .frontmatter
             .get("namespace")
-            .and_then(crate::js_json::JsonValue::as_str)
+            .and_then(serde_json::Value::as_str)
             .unwrap_or_default()
             .to_owned();
         if let Some(id) = file.frontmatter.id() {
@@ -93,7 +93,7 @@ impl MapSource {
             let namespace = file
                 .frontmatter
                 .get("namespace")
-                .and_then(crate::js_json::JsonValue::as_str)
+                .and_then(serde_json::Value::as_str)
                 .unwrap_or_default()
                 .to_owned();
             let bucket = self.by_namespace.entry(namespace).or_default();

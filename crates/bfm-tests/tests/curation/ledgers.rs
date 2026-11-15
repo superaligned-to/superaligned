@@ -14,7 +14,6 @@
 
 #![recursion_limit = "256"]
 
-use bfm_core::js_json::JsonValue;
 use bfm_service::correction_ledger::{
     CorrectionEvent, CorrectionRetention, correction_id, corrections_path, erase_corrections_for,
     read_corrections, read_dropped_correction_appends, sweep_corrections, write_correction,
@@ -29,54 +28,57 @@ use bfm_service::recall_log::{
     without_prompt,
 };
 use bfm_tests::temp_dir;
+use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/curation/curation-cases.json");
 
-fn fixture() -> JsonValue {
-    JsonValue::from_json_str(FIXTURE).unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
+fn fixture() -> Value {
+    serde_json::from_str::<Value>(FIXTURE)
+        .unwrap_or_else(|error| panic!("fixture is not JSON: {error}"))
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     value
         .get(key)
         .unwrap_or_else(|| panic!("fixture has no {key}"))
 }
 
-fn array<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     field(value, key)
         .as_array()
         .unwrap_or_else(|| panic!("{key} is not an array"))
 }
 
-fn text<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     field(value, key)
         .as_str()
         .unwrap_or_else(|| panic!("{key} is not a string"))
 }
 
-fn canonical(value: &JsonValue) -> JsonValue {
+fn canonical(value: &Value) -> Value {
     match value {
-        JsonValue::Array(items) => JsonValue::Array(items.iter().map(canonical).collect()),
-        JsonValue::Object(entries) => {
-            let mut sorted: Vec<(String, JsonValue)> = entries
+        Value::Array(items) => Value::Array(items.iter().map(canonical).collect()),
+        Value::Object(entries) => {
+            let mut sorted: Vec<(String, Value)> = entries
                 .iter()
                 .map(|(key, value)| (key.clone(), canonical(value)))
                 .collect();
             sorted.sort_by(|left, right| left.0.cmp(&right.0));
-            JsonValue::Object(sorted)
+            Value::Object(sorted.into_iter().collect())
         }
+        Value::Number(n) => bfm_core::json::num(n.as_f64().unwrap_or_default()),
         other => other.clone(),
     }
 }
 
 /// One JSON value per line, each canonicalized; empty lines skipped.
-fn lines_json(body: &str) -> JsonValue {
-    JsonValue::Array(
+fn lines_json(body: &str) -> Value {
+    Value::Array(
         body.split('\n')
             .filter(|line| !line.trim().is_empty())
             .map(|line| {
                 canonical(
-                    &JsonValue::from_json_str(line.trim())
+                    &serde_json::from_str::<Value>(line.trim())
                         .unwrap_or_else(|error| panic!("{error}")),
                 )
             })
@@ -84,13 +86,13 @@ fn lines_json(body: &str) -> JsonValue {
     )
 }
 
-fn to_json<T: serde::Serialize>(value: &T) -> JsonValue {
+fn to_json<T: serde::Serialize>(value: &T) -> Value {
     let line = serde_json::to_string(value).unwrap_or_else(|error| panic!("{error}"));
-    JsonValue::from_json_str(&line).unwrap_or_else(|error| panic!("{error}"))
+    serde_json::from_str::<Value>(&line).unwrap_or_else(|error| panic!("{error}"))
 }
 
-fn event_of(value: &JsonValue) -> CorrectionEvent {
-    let line = value.to_json_string();
+fn event_of(value: &Value) -> CorrectionEvent {
+    let line = value.to_string();
     serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}"))
 }
 
@@ -144,7 +146,7 @@ async fn the_recorded_correction_ledger_replays() {
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
-        canonical(&JsonValue::Array(records.iter().map(to_json).collect())),
+        canonical(&Value::Array(records.iter().map(to_json).collect())),
         canonical(field(case, "records")),
         "the read records"
     );
@@ -198,8 +200,8 @@ async fn the_recorded_correction_ledger_replays() {
     );
 }
 
-fn params_of(value: &JsonValue) -> RecallParams {
-    let line = value.to_json_string();
+fn params_of(value: &Value) -> RecallParams {
+    let line = value.to_string();
     serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}"))
 }
 
@@ -255,7 +257,7 @@ async fn the_recorded_recall_log_replays() {
         seeds: Vec::new(),
         selected_ids: Vec::new(),
         walk: None,
-        scores: bfm_core::js_json::JsonValue::Object(Vec::new()),
+        scores: serde_json::Value::Object(Vec::new().into_iter().collect()),
         packed_tokens: 1.0,
         truncated: false,
         latency_ms: 1.0,
@@ -274,7 +276,7 @@ async fn the_recorded_recall_log_replays() {
         seeds: Vec::new(),
         selected_ids: Vec::new(),
         walk: None,
-        scores: bfm_core::js_json::JsonValue::Object(Vec::new()),
+        scores: serde_json::Value::Object(Vec::new().into_iter().collect()),
         packed_tokens: 1.0,
         truncated: false,
         latency_ms: 1.0,
@@ -293,7 +295,7 @@ async fn the_recorded_recall_log_replays() {
         seeds: Vec::new(),
         selected_ids: Vec::new(),
         walk: None,
-        scores: bfm_core::js_json::JsonValue::Object(Vec::new()),
+        scores: serde_json::Value::Object(Vec::new().into_iter().collect()),
         packed_tokens: 1.0,
         truncated: false,
         latency_ms: 1.0,
@@ -364,7 +366,7 @@ async fn the_recorded_recall_feedback_replays() {
     let entries: Vec<RecallFeedbackEntry> = array(case, "entries")
         .iter()
         .map(|entry| {
-            let line = entry.to_json_string();
+            let line = entry.to_string();
             serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}"))
         })
         .collect();
@@ -375,7 +377,7 @@ async fn the_recorded_recall_feedback_replays() {
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
-        canonical(&JsonValue::Array(read_back.iter().map(to_json).collect())),
+        canonical(&Value::Array(read_back.iter().map(to_json).collect())),
         canonical(field(case, "read"))
     );
     let erased = erase_recall_feedback_for(dir.path(), &["mem-1".to_owned()]).await;
@@ -413,7 +415,7 @@ async fn the_recorded_recall_feedback_replays() {
         sweep.removed,
         field(field(case, "sweep"), "outcome")
             .get("removed")
-            .and_then(JsonValue::as_f64)
+            .and_then(Value::as_f64)
             .unwrap_or(0.0) as u64
     );
     assert_eq!(

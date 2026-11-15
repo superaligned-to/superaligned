@@ -3,41 +3,41 @@
 
 use std::time::Duration;
 
-use bfm_core::js_json::JsonValue;
 use bfm_service::doctor::{
     self, ProbeError, ProbeFetch, ProbeOutcome, ProbeRequest, ProbeResponse, RateSample,
     SERVICE_DOWN,
 };
+use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/config/doctor-cases.json");
 
-fn fixture() -> JsonValue {
-    match JsonValue::from_json_str(FIXTURE) {
+fn fixture() -> Value {
+    match serde_json::from_str::<Value>(FIXTURE) {
         Ok(value) => value,
         Err(error) => panic!("fixture is not JSON: {error}"),
     }
 }
 
-fn field<'a>(value: &'a JsonValue, key: &str) -> &'a JsonValue {
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     value
         .get(key)
         .unwrap_or_else(|| panic!("fixture has no {key}"))
 }
 
-fn text<'a>(value: &'a JsonValue, key: &str) -> &'a str {
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     field(value, key)
         .as_str()
         .unwrap_or_else(|| panic!("{key} is not a string"))
 }
 
-fn array<'a>(value: &'a JsonValue, key: &str) -> &'a [JsonValue] {
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     field(value, key)
         .as_array()
         .unwrap_or_else(|| panic!("{key} is not an array"))
 }
 
-fn body_of(body: &str) -> Result<JsonValue, String> {
-    JsonValue::from_json_str(body).map_err(|error| error.to_string())
+fn body_of(body: &str) -> Result<Value, String> {
+    serde_json::from_str::<Value>(body).map_err(|error| error.to_string())
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn the_recorded_error_and_namespace_readers_agree() {
         assert_eq!(
             doctor::error_of(&response),
             case.get("message")
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
                 .map(str::to_owned),
             "{name}"
         );
@@ -93,7 +93,7 @@ fn the_recorded_error_and_namespace_readers_agree() {
         doctor::error_of(&absent),
         recorded
             .get("error")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .map(str::to_owned)
     );
 }

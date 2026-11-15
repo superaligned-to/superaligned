@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use super::plan::shell_quote;
 use super::plan::{obj, s};
@@ -10,11 +10,11 @@ pub const BUNDLE: &str = include_str!("../../assets/openclaw/index.mjs");
 
 pub const PLUGIN_API: &str = ">=2026.10.5";
 
-fn int(v: i64) -> JsonValue {
-    JsonValue::from(v)
+fn int(v: i64) -> Value {
+    Value::from(v)
 }
 
-pub fn package() -> JsonValue {
+pub fn package() -> Value {
     obj(vec![
         ("name", s("@superaligned-to/bfm-openclaw")),
         ("version", s("0.1.0")),
@@ -22,14 +22,14 @@ pub fn package() -> JsonValue {
         (
             "openclaw",
             obj(vec![
-                ("extensions", JsonValue::Array(vec![s("./index.mjs")])),
+                ("extensions", Value::Array(vec![s("./index.mjs")])),
                 ("compat", obj(vec![("pluginApi", s(PLUGIN_API))])),
             ]),
         ),
     ])
 }
 
-pub fn manifest() -> JsonValue {
+pub fn manifest() -> Value {
     let ranged = |max: i64| {
         obj(vec![
             ("type", s("integer")),
@@ -49,7 +49,7 @@ pub fn manifest() -> JsonValue {
             "configSchema",
             obj(vec![
                 ("type", s("object")),
-                ("additionalProperties", JsonValue::Bool(false)),
+                ("additionalProperties", Value::Bool(false)),
                 (
                     "properties",
                     obj(vec![
@@ -63,11 +63,11 @@ pub fn manifest() -> JsonValue {
     ])
 }
 
-fn set(key: &str, val: &JsonValue) -> Vec<String> {
+fn set(key: &str, val: &Value) -> Vec<String> {
     ["openclaw", "config", "set", key]
         .iter()
         .map(|a| (*a).to_owned())
-        .chain([val.to_json_string(), "--strict-json".to_owned()])
+        .chain([val.to_string(), "--strict-json".to_owned()])
         .collect()
 }
 
@@ -75,10 +75,10 @@ pub fn activation(aclp_url: Option<&str>) -> Vec<Vec<String>> {
     let cfg = obj(aclp_url.map(|u| ("aclpUrl", s(u))).into_iter().collect());
     vec![
         set("plugins.slots.memory", &s("memory")),
-        set("plugins.entries.memory.enabled", &JsonValue::Bool(true)),
+        set("plugins.entries.memory.enabled", &Value::Bool(true)),
         set(
             "plugins.entries.memory.hooks.allowConversationAccess",
-            &JsonValue::Bool(true),
+            &Value::Bool(true),
         ),
         set("plugins.entries.memory.config", &cfg),
     ]

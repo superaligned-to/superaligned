@@ -232,7 +232,7 @@ mod tests {
     use crate::source::MapSource;
     use crate::types::{MemoryCategory, MemoryFrontmatter};
 
-    fn mem(id: &str, namespace: &str, over: &[(&str, crate::js_json::JsonValue)]) -> MemoryFile {
+    fn mem(id: &str, namespace: &str, over: &[(&str, serde_json::Value)]) -> MemoryFile {
         let mut frontmatter = MemoryFrontmatter::new(
             id,
             MemoryCategory::Fact,
@@ -459,10 +459,10 @@ mod tests {
 
     #[test]
     fn a_link_across_namespaces_walks_only_from_where_it_was_written() {
-        let links = crate::js_json::JsonValue::from_json_str(
+        let links = serde_json::from_str::<serde_json::Value>(
             "[{\"kind\":\"contradicts\",\"targetId\":\"s\"}]",
         )
-        .unwrap_or(crate::js_json::JsonValue::Null);
+        .unwrap_or(serde_json::Value::Null);
         let mut source = MapSource::new();
         source.push(mem(
             "p",

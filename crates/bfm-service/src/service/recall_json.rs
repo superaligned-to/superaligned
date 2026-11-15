@@ -1,20 +1,21 @@
 use bfm_core::graph::traverse::TraversalHit;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::recall::{DroppedCandidate, RecallResult, RecallTrace, Scored};
 use bfm_core::search::port::SearchHit;
+use serde_json::Value;
 
 use super::agent::ResolvedSettings;
 
-fn s(text: &str) -> JsonValue {
-    JsonValue::String(text.to_owned())
+fn s(text: &str) -> Value {
+    Value::String(text.to_owned())
 }
 
-fn n(val: f64) -> JsonValue {
-    JsonValue::Number(val)
+fn n(val: f64) -> Value {
+    num(val)
 }
 
-fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(
+fn obj(entries: Vec<(&str, Value)>) -> Value {
+    Value::Object(
         entries
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
@@ -22,24 +23,24 @@ fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
     )
 }
 
-fn hits(list: &[SearchHit]) -> JsonValue {
-    JsonValue::Array(
+fn hits(list: &[SearchHit]) -> Value {
+    Value::Array(
         list.iter()
             .map(|h| obj(vec![("id", s(&h.id)), ("score", n(h.score))]))
             .collect(),
     )
 }
 
-fn scored(list: &[Scored]) -> JsonValue {
-    JsonValue::Array(
+fn scored(list: &[Scored]) -> Value {
+    Value::Array(
         list.iter()
             .map(|h| obj(vec![("id", s(&h.id)), ("score", n(h.score))]))
             .collect(),
     )
 }
 
-fn walk(list: &[TraversalHit]) -> JsonValue {
-    JsonValue::Array(
+fn walk(list: &[TraversalHit]) -> Value {
+    Value::Array(
         list.iter()
             .map(|h| {
                 let mut e = vec![
@@ -59,15 +60,15 @@ fn walk(list: &[TraversalHit]) -> JsonValue {
     )
 }
 
-fn dropped(list: &[DroppedCandidate]) -> JsonValue {
-    JsonValue::Array(
+fn dropped(list: &[DroppedCandidate]) -> Value {
+    Value::Array(
         list.iter()
             .map(|d| obj(vec![("id", s(&d.id)), ("reason", s(&d.reason))]))
             .collect(),
     )
 }
 
-fn trace(t: &RecallTrace) -> JsonValue {
+fn trace(t: &RecallTrace) -> Value {
     obj(vec![
         ("lexical", hits(&t.lexical)),
         ("vector", hits(&t.vector)),
@@ -79,24 +80,20 @@ fn trace(t: &RecallTrace) -> JsonValue {
     ])
 }
 
-fn from_serde<T: serde::Serialize>(val: &T) -> JsonValue {
+fn from_serde<T: serde::Serialize>(val: &T) -> Value {
     serde_json::to_string(val)
         .ok()
-        .and_then(|text| JsonValue::from_json_str(&text).ok())
-        .unwrap_or(JsonValue::Null)
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or(Value::Null)
 }
 
-pub fn recall_json(
-    result: &RecallResult,
-    settings: &ResolvedSettings,
-    with_trace: bool,
-) -> JsonValue {
-    let mut out: Vec<(&str, JsonValue)> = vec![
+pub fn recall_json(result: &RecallResult, settings: &ResolvedSettings, with_trace: bool) -> Value {
+    let mut out: Vec<(&str, Value)> = vec![
         ("context", s(&result.context)),
-        ("truncated", JsonValue::Bool(result.truncated)),
+        ("truncated", Value::Bool(result.truncated)),
         (
             "includedMemories",
-            JsonValue::Array(
+            Value::Array(
                 result
                     .included_memories
                     .iter()
@@ -106,10 +103,10 @@ pub fn recall_json(
         ),
         (
             "omitted",
-            JsonValue::Array(result.omitted.iter().map(|o| s(o.as_str())).collect()),
+            Value::Array(result.omitted.iter().map(|o| s(o.as_str())).collect()),
         ),
     ];
-    out.push(("degraded", JsonValue::Bool(result.degraded)));
+    out.push(("degraded", Value::Bool(result.degraded)));
     if let Some(reason) = &result.degraded_reason {
         out.push(("degradedReason", s(reason)));
     }

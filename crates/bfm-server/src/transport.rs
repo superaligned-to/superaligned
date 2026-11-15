@@ -289,7 +289,7 @@ mod tests {
         let raw = bfm_core::toml_json::parse(
             "data_dir = \"/data\"\nlisten_address = \"127.0.0.1\"\nui_origins = [\"https://bfm.test:8443\"]\n",
         )
-        .unwrap_or(bfm_core::js_json::JsonValue::Null);
+        .unwrap_or(serde_json::Value::Null);
         let cfg = bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), "/home/x")
             .unwrap_or_else(|e| panic!("{e}"));
         let policy = guard_policy_for(&cfg);

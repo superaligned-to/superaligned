@@ -2,8 +2,8 @@
 //! whole: the window that needs work is found by sequence, rewritten row by
 //! row, and the rest is never fetched.
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::log;
+use serde_json::Value;
 use std::path::Path;
 
 use bfm_store::backup::BackupSink;
@@ -166,7 +166,7 @@ pub async fn sweep(target: &Path, mark: &Path, plan: &Plan<'_>) -> Result<Counts
         log::warn(
             "service",
             "stream is still held whole; its retention waits for the next open",
-            &[("key", JsonValue::String(key.to_string()))],
+            &[("key", Value::String(key.to_string()))],
         );
         return Ok(Counts::default());
     }

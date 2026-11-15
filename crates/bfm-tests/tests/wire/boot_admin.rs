@@ -1,12 +1,12 @@
 #![recursion_limit = "256"]
 
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_server::boot::{BootOpts, boot, runtime};
 use bfm_service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::temp_dir;
-use serde_json::{Value, json};
+use serde_json::Value;
+use serde_json::json;
 
 async fn call(port: u16, method: &str, target: &str, body: Option<Value>) -> (u16, Value) {
     call_with_headers(port, method, target, json!([["Host", "{host}"]]), body).await
@@ -53,7 +53,7 @@ fn an_unobserved_harness_event_is_a_no_op() {
     let rt = runtime().unwrap_or_else(|error| panic!("{error}"));
     rt.block_on(async {
         let dir = temp_dir("memory-boot-harness-event-");
-        let raw = JsonValue::from_json_str(
+        let raw = serde_json::from_str::<Value>(
             &json!({
                 "data_dir": dir.path().to_string_lossy(),
                 "storage_driver": "sqlite",
@@ -136,7 +136,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         .unwrap_or_else(|error| panic!("{error}"));
     rt.block_on(async {
         let dir = temp_dir("memory-personal-projects-");
-        let raw = JsonValue::from_json_str(
+        let raw = serde_json::from_str::<Value>(
             &json!({
                 "data_dir": dir.path().to_string_lossy(),
                 "storage_driver": "sqlite",

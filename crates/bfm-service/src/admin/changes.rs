@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::{num, to_num};
 use bfm_core::pagination::scope_fingerprint;
 use bfm_core::temporal::{LifecycleKind, lifecycle_of, parse_instant};
 use bfm_core::types::MemoryFile;
+use serde_json::{Map, Value};
 
 use super::eff::{arr_s, n, obj, s};
 use super::error::AdminError;
@@ -38,8 +39,8 @@ fn label(kind: &str) -> &'static str {
 pub struct ChangesRequest {
     pub since: Option<String>,
     pub until: Option<String>,
-    pub limit: Option<JsonValue>,
-    pub cursor: Option<JsonValue>,
+    pub limit: Option<Value>,
+    pub cursor: Option<Value>,
 }
 
 pub struct ChangesInput<'a> {
@@ -69,14 +70,14 @@ fn instant_of(name: &str, val: &str) -> Result<f64, AdminError> {
         .ok_or_else(|| AdminError::Range(format!("{name} takes an ISO instant")))
 }
 
-fn decode_cursor(raw: Option<&JsonValue>) -> Result<Option<Cursor>, AdminError> {
+fn decode_cursor(raw: Option<&Value>) -> Result<Option<Cursor>, AdminError> {
     let Some(raw) = raw else { return Ok(None) };
     match raw {
-        JsonValue::Null => return Ok(None),
-        JsonValue::String(t) if t.is_empty() => return Ok(None),
+        Value::Null => return Ok(None),
+        Value::String(t) if t.is_empty() => return Ok(None),
         _ => {}
     }
-    let JsonValue::String(text) = raw else {
+    let Value::String(text) = raw else {
         return Err(range("Invalid page cursor"));
     };
     if text.chars().count() > 4096 {
@@ -84,23 +85,20 @@ fn decode_cursor(raw: Option<&JsonValue>) -> Result<Option<Cursor>, AdminError> 
     }
     let bad = || range("Invalid page cursor for these filters");
     let decoded = bfm_core::base64_url_decode(text).map_err(|_| bad())?;
-    let parsed = JsonValue::from_json_str(&decoded).map_err(|_| bad())?;
-    let key = parsed
-        .get("key")
-        .and_then(JsonValue::as_str)
-        .ok_or_else(bad)?;
+    let parsed = serde_json::from_str::<Value>(&decoded).map_err(|_| bad())?;
+    let key = parsed.get("key").and_then(Value::as_str).ok_or_else(bad)?;
     let scope = parsed
         .get("scope")
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .ok_or_else(bad)?;
     let from = parsed
         .get("from")
-        .and_then(JsonValue::as_f64)
+        .and_then(Value::as_f64)
         .filter(|v| v.is_finite())
         .ok_or_else(bad)?;
     let to = parsed
         .get("to")
-        .and_then(JsonValue::as_f64)
+        .and_then(Value::as_f64)
         .filter(|v| v.is_finite())
         .ok_or_else(bad)?;
     if from > to {
@@ -118,19 +116,14 @@ fn iso(ms: f64) -> String {
     bfm_core::iso_instant(ms).unwrap_or_default()
 }
 
-fn event_key(e: &JsonValue) -> String {
-    let text = |k: &str| {
-        e.get(k)
-            .and_then(JsonValue::as_str)
-            .unwrap_or("")
-            .to_owned()
-    };
+fn event_key(e: &Value) -> String {
+    let text = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
     let by = e
         .get("contradictedBy")
-        .and_then(JsonValue::as_array)
+        .and_then(Value::as_array)
         .map(|a| {
             a.iter()
-                .filter_map(JsonValue::as_str)
+                .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
                 .join(",")
         })
@@ -138,7 +131,7 @@ fn event_key(e: &JsonValue) -> String {
     [text("at"), text("kind"), text("id"), by].join("\u{0}")
 }
 
-fn base(kind: &str, id: &str, at: &str, namespace: &str) -> Vec<(String, JsonValue)> {
+fn base(kind: &str, id: &str, at: &str, namespace: &str) -> Map<String, Value> {
     vec![
         ("kind".to_owned(), s(kind)),
         ("label".to_owned(), s(label(kind))),
@@ -146,25 +139,27 @@ fn base(kind: &str, id: &str, at: &str, namespace: &str) -> Vec<(String, JsonVal
         ("at".to_owned(), s(at)),
         ("namespace".to_owned(), s(namespace)),
     ]
+    .into_iter()
+    .collect()
 }
 
 fn fm_text<'a>(file: &'a MemoryFile, key: &str) -> &'a str {
     file.frontmatter
         .get(key)
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .unwrap_or("")
 }
 
-fn collect(input: &ChangesInput<'_>, from: f64, to: f64) -> Vec<JsonValue> {
+fn collect(input: &ChangesInput<'_>, from: f64, to: f64) -> Vec<Value> {
     let in_window = |at: f64| at >= from && at <= to;
-    let mut events: Vec<JsonValue> = Vec::new();
+    let mut events: Vec<Value> = Vec::new();
     for file in input.memories {
         let id = fm_text(file, "id");
         let ns = fm_text(file, "namespace");
         if let Some(ms) =
             parse_instant(fm_text(file, "created")).filter(|m| m.is_finite() && in_window(*m))
         {
-            events.push(JsonValue::Object(base("new", id, &iso(ms), ns)));
+            events.push(Value::Object(base("new", id, &iso(ms), ns)));
         }
         let Some(life) = lifecycle_of(&file.frontmatter) else {
             continue;
@@ -182,12 +177,12 @@ fn collect(input: &ChangesInput<'_>, from: f64, to: f64) -> Vec<JsonValue> {
         if kind != "removed"
             && let Some(cause) = file.frontmatter.get("supersessionCause")
         {
-            fields.push(("cause".to_owned(), cause.clone()));
+            fields.insert("cause".to_owned(), cause.clone());
         }
         if let Some(succ) = &life.successor_id {
-            fields.push(("successorId".to_owned(), s(succ.clone())));
+            fields.insert("successorId".to_owned(), s(succ.clone()));
         }
-        events.push(JsonValue::Object(fields));
+        events.push(Value::Object(fields));
     }
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
     for file in input.memories {
@@ -196,14 +191,14 @@ fn collect(input: &ChangesInput<'_>, from: f64, to: f64) -> Vec<JsonValue> {
         else {
             continue;
         };
-        let Some(JsonValue::Array(links)) = file.frontmatter.get("links") else {
+        let Some(Value::Array(links)) = file.frontmatter.get("links") else {
             continue;
         };
         for link in links {
-            if link.get("kind").and_then(JsonValue::as_str) != Some("contradicts") {
+            if link.get("kind").and_then(Value::as_str) != Some("contradicts") {
                 continue;
             }
-            let Some(target_id) = link.get("targetId").and_then(JsonValue::as_str) else {
+            let Some(target_id) = link.get("targetId").and_then(Value::as_str) else {
                 continue;
             };
             let Some(target) = input
@@ -226,11 +221,11 @@ fn collect(input: &ChangesInput<'_>, from: f64, to: f64) -> Vec<JsonValue> {
                 &iso(ms),
                 fm_text(target, "namespace"),
             );
-            fields.push((
+            fields.insert(
                 "contradictedBy".to_owned(),
                 arr_s(&[fm_text(file, "id").to_owned()]),
-            ));
-            events.push(JsonValue::Object(fields));
+            );
+            events.push(Value::Object(fields));
         }
     }
     let wanted: Vec<&str> = match input.namespace {
@@ -245,33 +240,30 @@ fn collect(input: &ChangesInput<'_>, from: f64, to: f64) -> Vec<JsonValue> {
             continue;
         };
         let mut fields = base("correction", &rec.id, &iso(ms), &rec.namespace);
-        fields.push(("outcome".to_owned(), s(rec.kind.clone())));
+        fields.insert("outcome".to_owned(), s(rec.kind.clone()));
         if let Some(v) = &rec.superseded_id {
-            fields.push(("memoryId".to_owned(), s(v.clone())));
+            fields.insert("memoryId".to_owned(), s(v.clone()));
         }
         if let Some(v) = &rec.successor_id {
-            fields.push(("successorId".to_owned(), s(v.clone())));
+            fields.insert("successorId".to_owned(), s(v.clone()));
         }
         if let Some(v) = &rec.polarity {
-            fields.push(("polarity".to_owned(), s(v.clone())));
+            fields.insert("polarity".to_owned(), s(v.clone()));
         }
         if input.admin {
             if let Some(v) = &rec.target_hint {
-                fields.push(("hint".to_owned(), s(v.clone())));
+                fields.insert("hint".to_owned(), s(v.clone()));
             }
             if let Some(v) = &rec.reason {
-                fields.push(("reason".to_owned(), s(v.clone())));
+                fields.insert("reason".to_owned(), s(v.clone()));
             }
         }
-        events.push(JsonValue::Object(fields));
+        events.push(Value::Object(fields));
     }
     events
 }
 
-pub fn build_changes(
-    input: &ChangesInput<'_>,
-    req: &ChangesRequest,
-) -> Result<JsonValue, AdminError> {
+pub fn build_changes(input: &ChangesInput<'_>, req: &ChangesRequest) -> Result<Value, AdminError> {
     let cursor = decode_cursor(req.cursor.as_ref())?;
     let req_from = req
         .since
@@ -298,7 +290,7 @@ pub fn build_changes(
     }
     let limit = match &req.limit {
         None => 50.0,
-        Some(v) => v.to_number(),
+        Some(v) => to_num(v),
     };
     if limit.fract() != 0.0 || !limit.is_finite() || limit < 1.0 || limit > CHANGES_PAGE_MAX as f64
     {
@@ -307,14 +299,14 @@ pub fn build_changes(
         )));
     }
     let limit = limit as usize;
-    let scope_src = JsonValue::Array(vec![
+    let scope_src = Value::Array(vec![
         s(input.token_id),
         arr_s(input.namespaces),
-        input.namespace.map_or(JsonValue::Null, s),
+        input.namespace.map_or(Value::Null, s),
         n(from_ms),
         n(to_ms),
     ])
-    .to_json_string();
+    .to_string();
     let scope = scope_fingerprint(&scope_src);
     if let Some(c) = &cursor
         && c.scope != scope
@@ -327,20 +319,19 @@ pub fn build_changes(
         .map(|k| ((*k).to_owned(), 0.0))
         .collect();
     for e in &events {
-        let kind = e.get("kind").and_then(JsonValue::as_str).unwrap_or("");
+        let kind = e.get("kind").and_then(Value::as_str).unwrap_or("");
         if let Some(slot) = totals.iter_mut().find(|(k, _)| k == kind) {
             slot.1 += 1.0;
         }
     }
-    let mut sorted: Vec<(String, JsonValue)> =
-        events.into_iter().map(|e| (event_key(&e), e)).collect();
+    let mut sorted: Vec<(String, Value)> = events.into_iter().map(|e| (event_key(&e), e)).collect();
     sorted.sort_by(|a, b| b.0.cmp(&a.0));
     let total = sorted.len();
-    let remaining: Vec<&(String, JsonValue)> = match &cursor {
+    let remaining: Vec<&(String, Value)> = match &cursor {
         None => sorted.iter().collect(),
         Some(c) => sorted.iter().filter(|(k, _)| *k < c.key).collect(),
     };
-    let page: Vec<&(String, JsonValue)> = remaining.iter().take(limit).copied().collect();
+    let page: Vec<&(String, Value)> = remaining.iter().take(limit).copied().collect();
     let next = match page.last() {
         Some((key, _)) if remaining.len() > limit => Some(bfm_core::base64_url_encode(
             obj(vec![
@@ -349,7 +340,7 @@ pub fn build_changes(
                 ("from", n(from_ms)),
                 ("to", n(to_ms)),
             ])
-            .to_json_string()
+            .to_string()
             .as_bytes(),
         )),
         _ => None,
@@ -370,31 +361,23 @@ pub fn build_changes(
         ),
         (
             "items",
-            JsonValue::Array(page.iter().map(|(_, e)| e.clone()).collect()),
+            Value::Array(page.iter().map(|(_, e)| e.clone()).collect()),
         ),
         (
             "totals",
-            JsonValue::Object(
-                totals
-                    .into_iter()
-                    .map(|(k, c)| (k, JsonValue::Number(c)))
-                    .collect(),
-            ),
+            Value::Object(totals.into_iter().map(|(k, c)| (k, num(c))).collect()),
         ),
         ("total", n(total as f64)),
         ("limit", n(limit as f64)),
-        (
-            "nextCursor",
-            next.map_or(JsonValue::Null, JsonValue::String),
-        ),
+        ("nextCursor", next.map_or(Value::Null, Value::String)),
         (
             "coverage",
             obj(vec![
-                ("memoriesOnly", JsonValue::Bool(true)),
-                ("queuesRead", JsonValue::Bool(false)),
-                ("restoresRepresented", JsonValue::Bool(false)),
-                ("purgesRepresented", JsonValue::Bool(false)),
-                ("historicalRecordsReadAsNew", JsonValue::Bool(true)),
+                ("memoriesOnly", Value::Bool(true)),
+                ("queuesRead", Value::Bool(false)),
+                ("restoresRepresented", Value::Bool(false)),
+                ("purgesRepresented", Value::Bool(false)),
+                ("historicalRecordsReadAsNew", Value::Bool(true)),
                 (
                     "ledgerHints",
                     s(if input.admin { "admin" } else { "redacted" }),

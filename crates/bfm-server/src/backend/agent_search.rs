@@ -4,7 +4,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bfm_core::access::AccessContext;
 use bfm_core::base64url::{base64_url_decode, base64_url_encode};
-use bfm_core::js_json::JsonValue;
 use bfm_core::pagination::{PageRequest, paginate};
 use bfm_core::temporal::parse_instant;
 use bfm_core::types::MemoryFile;
@@ -14,6 +13,7 @@ use bfm_service::random::{os_randomness, random_id};
 use bfm_service::request_filters::{request_instant, request_text};
 use bfm_service::service::{MemoryService, SearchRequest};
 use bfm_store::port::StorageLike;
+use serde_json::Value;
 
 use super::agent_conv::{n, obj, s};
 
@@ -21,35 +21,35 @@ const TTL_MS: u128 = 600_000;
 const CAP: usize = 100;
 
 pub struct SearchPageReq {
-    pub cursor: Option<JsonValue>,
-    pub text: JsonValue,
-    pub limit: Option<JsonValue>,
-    pub verbose: Option<JsonValue>,
-    pub entity_ref: Option<JsonValue>,
-    pub category: Option<JsonValue>,
-    pub subject: Option<JsonValue>,
-    pub thread_id: Option<JsonValue>,
-    pub since: Option<JsonValue>,
-    pub until: Option<JsonValue>,
-    pub sort: Option<JsonValue>,
+    pub cursor: Option<Value>,
+    pub text: Value,
+    pub limit: Option<Value>,
+    pub verbose: Option<Value>,
+    pub entity_ref: Option<Value>,
+    pub category: Option<Value>,
+    pub subject: Option<Value>,
+    pub thread_id: Option<Value>,
+    pub since: Option<Value>,
+    pub until: Option<Value>,
+    pub sort: Option<Value>,
 }
 
 pub struct SearchPage {
-    pub items: Vec<JsonValue>,
+    pub items: Vec<Value>,
     pub total: usize,
     pub limit: usize,
     pub next_cursor: Option<String>,
 }
 
 impl SearchPage {
-    pub fn into_json(self) -> JsonValue {
+    pub fn into_json(self) -> Value {
         obj(vec![
-            ("items", JsonValue::Array(self.items)),
+            ("items", Value::Array(self.items)),
             ("total", n(self.total as f64)),
             ("limit", n(self.limit as f64)),
             (
                 "nextCursor",
-                self.next_cursor.as_deref().map_or(JsonValue::Null, s),
+                self.next_cursor.as_deref().map_or(Value::Null, s),
             ),
         ])
     }
@@ -98,7 +98,7 @@ fn matches(file: &MemoryFile, f: &Filters) -> bool {
     let fm = &file.frontmatter;
     let eq = |k: &str, want: &Option<String>| {
         want.as_deref()
-            .is_none_or(|w| fm.get(k).and_then(JsonValue::as_str) == Some(w))
+            .is_none_or(|w| fm.get(k).and_then(Value::as_str) == Some(w))
     };
     if !eq("entityRef", &f.entity_ref)
         || !eq("category", &f.category)
@@ -107,7 +107,7 @@ fn matches(file: &MemoryFile, f: &Filters) -> bool {
     {
         return false;
     }
-    let observed = fm.get("observedAt").and_then(JsonValue::as_str);
+    let observed = fm.get("observedAt").and_then(Value::as_str);
     let at = observed.map(|o| parse_instant(o).unwrap_or(f64::NAN));
     if let Some(since) = &f.since {
         let lim = parse_instant(since).unwrap_or(f64::NAN);
@@ -128,43 +128,39 @@ fn matches(file: &MemoryFile, f: &Filters) -> bool {
     true
 }
 
-fn truthy(v: &JsonValue) -> bool {
+fn truthy(v: &Value) -> bool {
     match v {
-        JsonValue::Null => false,
-        JsonValue::Bool(b) => *b,
-        JsonValue::Number(x) => *x != 0.0 && !x.is_nan(),
-        JsonValue::String(t) => !t.is_empty(),
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(x) => x.as_f64().is_some_and(|x| x != 0.0),
+        Value::String(t) => !t.is_empty(),
         _ => true,
     }
 }
 
-fn decode(raw: &JsonValue) -> Result<(String, usize), Fault> {
-    let JsonValue::String(text) = raw else {
+fn decode(raw: &Value) -> Result<(String, usize), Fault> {
+    let Value::String(text) = raw else {
         return Err(invalid());
     };
     if text.len() > 4096 {
         return Err(invalid());
     }
     let decoded = base64_url_decode(text).map_err(|_| invalid())?;
-    let value = JsonValue::from_json_str(&decoded).map_err(|_| invalid())?;
+    let value = serde_json::from_str::<Value>(&decoded).map_err(|_| invalid())?;
     let id = value
         .get("id")
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .ok_or_else(invalid)?;
     let offset = value
         .get("offset")
-        .and_then(JsonValue::as_f64)
+        .and_then(Value::as_f64)
         .filter(|o| o.fract() == 0.0 && *o >= 0.0 && *o <= 9_007_199_254_740_991.0)
         .ok_or_else(invalid)?;
     Ok((id.to_owned(), offset as usize))
 }
 
 fn at_of(file: &MemoryFile) -> f64 {
-    match file
-        .frontmatter
-        .get("observedAt")
-        .and_then(JsonValue::as_str)
-    {
+    match file.frontmatter.get("observedAt").and_then(Value::as_str) {
         None => f64::NEG_INFINITY,
         Some(o) => parse_instant(o).unwrap_or(f64::NAN),
     }
@@ -188,7 +184,7 @@ pub async fn search_page<S: StorageLike + 'static>(
     )?
     .limit;
     if let Some(v) = &req.verbose
-        && !matches!(v, JsonValue::Bool(_))
+        && !matches!(v, Value::Bool(_))
     {
         return Err(Fault::range("verbose must be a boolean"));
     }
@@ -202,16 +198,16 @@ pub async fn search_page<S: StorageLike + 'static>(
     };
     let recent = match &req.sort {
         None => false,
-        Some(JsonValue::String(t)) if t == "relevance" => false,
-        Some(JsonValue::String(t)) if t == "recent" => true,
+        Some(Value::String(t)) if t == "relevance" => false,
+        Some(Value::String(t)) if t == "recent" => true,
         Some(_) => return Err(Fault::range("sort must be relevance or recent")),
     };
-    let opt = |v: &Option<String>| v.as_deref().map_or(JsonValue::Null, s);
-    let scope_key = JsonValue::Array(vec![
+    let opt = |v: &Option<String>| v.as_deref().map_or(Value::Null, s);
+    let scope_key = Value::Array(vec![
         s(access.token_id),
-        JsonValue::Array(access.read_namespaces.iter().map(|n| s(n)).collect()),
+        Value::Array(access.read_namespaces.iter().map(|n| s(n)).collect()),
         s(access.write_namespace),
-        JsonValue::Bool(access.capabilities.admin),
+        Value::Bool(access.capabilities.admin),
         req.text.clone(),
         opt(&filters.entity_ref),
         opt(&filters.category),
@@ -221,7 +217,7 @@ pub async fn search_page<S: StorageLike + 'static>(
         opt(&filters.until),
         s(if recent { "recent" } else { "relevance" }),
     ])
-    .to_json_string();
+    .to_string();
     let key = std::ptr::from_ref(svc) as usize;
     {
         let mut all = SNAPS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -238,8 +234,8 @@ pub async fn search_page<S: StorageLike + 'static>(
                     &SearchRequest {
                         text: req.text.clone(),
                         limit: Some(100.0),
-                        subject: filters.subject.clone().map(JsonValue::String),
-                        thread_id: filters.thread_id.clone().map(JsonValue::String),
+                        subject: filters.subject.clone().map(Value::String),
+                        thread_id: filters.thread_id.clone().map(Value::String),
                     },
                 )
                 .await?;
@@ -253,7 +249,7 @@ pub async fn search_page<S: StorageLike + 'static>(
                         let ns = file
                             .frontmatter
                             .get("namespace")
-                            .and_then(JsonValue::as_str)
+                            .and_then(Value::as_str)
                             .unwrap_or_default()
                             .to_owned();
                         rows.push((found_id.clone(), file.content.clone(), ns, at_of(&file)));
@@ -321,7 +317,7 @@ pub async fn search_page<S: StorageLike + 'static>(
     if offset > ids.len() {
         return Err(invalid());
     }
-    let verbose = req.verbose == Some(JsonValue::Bool(true));
+    let verbose = req.verbose == Some(Value::Bool(true));
     let mut items = Vec::new();
     while offset < ids.len() && items.len() < limit {
         let memory_id = &ids[offset];
@@ -335,23 +331,23 @@ pub async fn search_page<S: StorageLike + 'static>(
                 if let Some(g) = dups.get(memory_id) {
                     f.push((
                         "duplicates".to_owned(),
-                        JsonValue::Array(g.iter().map(|d| s(d)).collect()),
+                        Value::Array(g.iter().map(|d| s(d)).collect()),
                     ));
                 }
                 if verbose
-                    && let JsonValue::Object(extra) =
+                    && let Value::Object(extra) =
                         memory_fields(&file.frontmatter, access.capabilities.admin)
                 {
                     f.extend(extra);
                 }
-                items.push(JsonValue::Object(f));
+                items.push(Value::Object(f.into_iter().collect()));
             }
             Err(Fault::Service(e)) if e.code == ServiceCode::NotFound => {}
             Err(e) => return Err(e),
         }
     }
     let next_cursor = (offset < ids.len()).then(|| {
-        let raw = obj(vec![("id", s(&id)), ("offset", n(offset as f64))]).to_json_string();
+        let raw = obj(vec![("id", s(&id)), ("offset", n(offset as f64))]).to_string();
         base64_url_encode(raw.as_bytes())
     });
     Ok(SearchPage {

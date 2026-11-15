@@ -183,7 +183,7 @@ mod tests {
                 "port forwarding for staging is blocked",
             ),
         ];
-        let linked = JsonValue::Array(vec![JsonValue::String("turn-b".to_owned())]);
+        let linked = Value::Array(vec![Value::String("turn-b".to_owned())]);
         let facts = vec![mem(
             "m1",
             "staging runs on port 3000",

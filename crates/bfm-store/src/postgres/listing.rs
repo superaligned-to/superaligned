@@ -3,9 +3,9 @@ use std::future::Future;
 
 use super::{PostgresStorage, store_error};
 use crate::port::{ListPage, ListQuery, StoreError};
-use bfm_core::js_json::JsonValue;
 use bfm_core::temporal::{is_current, iso_instant};
 use bfm_core::types::MemoryFile;
+use serde_json::Value;
 use tokio_postgres::types::ToSql;
 
 const PLAIN: &str = r#"coalesce((coalesce(frontmatter->'status','null'::jsonb) in ('null'::jsonb,'"active"'::jsonb) and coalesce(btrim(case when jsonb_typeof(frontmatter->'valid_at')='string' then frontmatter->>'valid_at' end),'')='' and coalesce(btrim(case when jsonb_typeof(frontmatter->'invalid_at')='string' then frontmatter->>'invalid_at' end),'')='' and jsonb_typeof(frontmatter->'created')='string' and (frontmatter->>'created') ~ '^[0-9]{4}-(((0[1-9]|1[0-2])-(0[1-9]|1[0-9]|2[0-8]))|((0[13-9]|1[0-2])-(29|30))|((0[13578]|1[02])-31))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$'), false)"#;
@@ -255,7 +255,7 @@ impl PostgresStorage {
             let e = if by_entity {
                 file.frontmatter
                     .get("entityRef")
-                    .and_then(JsonValue::as_str)
+                    .and_then(Value::as_str)
                     .map(str::to_owned)
             } else {
                 None

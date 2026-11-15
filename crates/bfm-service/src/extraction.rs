@@ -14,8 +14,9 @@
 //! polarity aliases normalize before the enum check. The recorded cases in
 //! `fixtures/ingest/extraction-cases.json` pin every one of those behaviours.
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::temporal::{iso_instant, parse_instant};
+use serde_json::Value;
 
 /// The nine categories an extracted fact can carry, in the order the
 /// instruction names them.
@@ -209,19 +210,18 @@ fn issue(path: &str, message: impl Into<String>) -> Issues {
 }
 
 /// The JS `typeof`-flavoured name zod prints for a JSON value.
-fn received_name(value: &JsonValue) -> &'static str {
+fn received_name(value: &Value) -> &'static str {
     match value {
-        JsonValue::Null => "null",
-        JsonValue::Bool(_) => "boolean",
-        JsonValue::Number(number) if number.is_nan() => "nan",
-        JsonValue::Number(_) => "number",
-        JsonValue::String(_) => "string",
-        JsonValue::Array(_) => "array",
-        JsonValue::Object(_) => "object",
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
     }
 }
 
-fn expected(kind: &str, value: &JsonValue) -> Issues {
+fn expected(kind: &str, value: &Value) -> Issues {
     Issues {
         issues: vec![Issue {
             path: String::new(),
@@ -245,21 +245,21 @@ fn at(prefix: &str, mut issues: Issues) -> Issues {
 /// `.nullish()` + the absent-folding transform: `undefined`/`null` pass
 /// through as `None` without the inner schema running; anything else is
 /// validated.
-fn absent(value: &JsonValue) -> Option<&JsonValue> {
+fn absent(value: &Value) -> Option<&Value> {
     match value {
-        JsonValue::Null => None,
+        Value::Null => None,
         other => Some(other),
     }
 }
 
-fn validate_string(value: &JsonValue) -> Result<String, Issues> {
+fn validate_string(value: &Value) -> Result<String, Issues> {
     match value {
-        JsonValue::String(text) => Ok(text.clone()),
+        Value::String(text) => Ok(text.clone()),
         other => Err(expected("string", other)),
     }
 }
 
-fn validate_min_string(value: &JsonValue, min: usize) -> Result<String, Issues> {
+fn validate_min_string(value: &Value, min: usize) -> Result<String, Issues> {
     let text = validate_string(value)?;
     if text.chars().count() < min {
         return Err(issue(
@@ -270,8 +270,8 @@ fn validate_min_string(value: &JsonValue, min: usize) -> Result<String, Issues> 
     Ok(text)
 }
 
-fn validate_string_array(value: &JsonValue) -> Result<Vec<String>, Issues> {
-    let JsonValue::Array(items) = value else {
+fn validate_string_array(value: &Value) -> Result<Vec<String>, Issues> {
+    let Value::Array(items) = value else {
         return Err(expected("array", value));
     };
     let mut out = Vec::with_capacity(items.len());
@@ -282,17 +282,14 @@ fn validate_string_array(value: &JsonValue) -> Result<Vec<String>, Issues> {
     Ok(out)
 }
 
-/// `number` with zod's checks: NaN is refused, infinities are numbers, and
-/// the bounds are inclusive.
-fn validate_number(value: &JsonValue, min: Option<f64>, max: Option<f64>) -> Result<f64, Issues> {
-    let JsonValue::Number(number) = value else {
+/// `number` with zod's checks: the bounds are inclusive.
+fn validate_number(value: &Value, min: Option<f64>, max: Option<f64>) -> Result<f64, Issues> {
+    let Value::Number(n) = value else {
         return Err(expected("number", value));
     };
-    if number.is_nan() {
-        return Err(issue("", "Expected number, received nan"));
-    }
+    let number = n.as_f64().unwrap_or_default();
     if let Some(min) = min
-        && *number < min
+        && number < min
     {
         return Err(issue(
             "",
@@ -303,7 +300,7 @@ fn validate_number(value: &JsonValue, min: Option<f64>, max: Option<f64>) -> Res
         ));
     }
     if let Some(max) = max
-        && *number > max
+        && number > max
     {
         return Err(issue(
             "",
@@ -313,25 +310,25 @@ fn validate_number(value: &JsonValue, min: Option<f64>, max: Option<f64>) -> Res
             ),
         ));
     }
-    Ok(*number)
+    Ok(number)
 }
 
 fn render_js_number(value: f64) -> String {
-    JsonValue::Number(value).to_display_string()
+    num(value).to_string()
 }
 
 /// `attributeValue`: strings, numbers and booleans flatten with `String(v)`;
 /// arrays of those join with ", "; anything else is an invalid union.
-fn validate_attribute_value(value: &JsonValue) -> Result<String, Issues> {
+fn validate_attribute_value(value: &Value) -> Result<String, Issues> {
     match value {
-        JsonValue::String(text) => Ok(text.clone()),
-        JsonValue::Number(_) | JsonValue::Bool(_) => Ok(value.to_display_string()),
-        JsonValue::Array(items) => {
+        Value::String(text) => Ok(text.clone()),
+        Value::Number(_) | Value::Bool(_) => Ok(value.to_string()),
+        Value::Array(items) => {
             let mut out = Vec::with_capacity(items.len());
             for item in items {
                 match item {
-                    JsonValue::String(text) => out.push(text.clone()),
-                    JsonValue::Number(_) | JsonValue::Bool(_) => out.push(item.to_display_string()),
+                    Value::String(text) => out.push(text.clone()),
+                    Value::Number(_) | Value::Bool(_) => out.push(item.to_string()),
                     _ => return Err(invalid_union()),
                 }
             }
@@ -346,8 +343,8 @@ fn invalid_union() -> Issues {
     issue("", "Invalid input")
 }
 
-fn validate_structured_attributes(value: &JsonValue) -> Result<Vec<(String, String)>, Issues> {
-    let JsonValue::Object(entries) = value else {
+fn validate_structured_attributes(value: &Value) -> Result<Vec<(String, String)>, Issues> {
+    let Value::Object(entries) = value else {
         return Err(expected("object", value));
     };
     let mut out = Vec::with_capacity(entries.len());
@@ -379,36 +376,27 @@ impl ExtractedFact {
     /// The output shape, in zod's declaration order and with absent fields
     /// omitted — the same JSON the Node schema would have produced.
     #[must_use]
-    pub fn to_json(&self) -> JsonValue {
+    pub fn to_json(&self) -> Value {
         let mut entries = vec![
-            (
-                "content".to_owned(),
-                JsonValue::String(self.content.clone()),
-            ),
-            (
-                "category".to_owned(),
-                JsonValue::String(self.category.clone()),
-            ),
+            ("content".to_owned(), Value::String(self.content.clone())),
+            ("category".to_owned(), Value::String(self.category.clone())),
         ];
         if let Some(subject) = &self.subject {
-            entries.push(("subject".to_owned(), JsonValue::String(subject.clone())));
+            entries.push(("subject".to_owned(), Value::String(subject.clone())));
         }
         if let Some(confidence) = self.confidence {
-            entries.push(("confidence".to_owned(), JsonValue::Number(confidence)));
+            entries.push(("confidence".to_owned(), num(confidence)));
         }
         if let Some(entity_ref) = &self.entity_ref {
-            entries.push((
-                "entityRef".to_owned(),
-                JsonValue::String(entity_ref.clone()),
-            ));
+            entries.push(("entityRef".to_owned(), Value::String(entity_ref.clone())));
         }
         if let Some(attributes) = &self.structured_attributes {
             entries.push((
                 "structuredAttributes".to_owned(),
-                JsonValue::Object(
+                Value::Object(
                     attributes
                         .iter()
-                        .map(|(key, value)| (key.clone(), JsonValue::String(value.clone())))
+                        .map(|(key, value)| (key.clone(), Value::String(value.clone())))
                         .collect(),
                 ),
             ));
@@ -416,23 +404,19 @@ impl ExtractedFact {
         if let Some(tags) = &self.tags {
             entries.push((
                 "tags".to_owned(),
-                JsonValue::Array(
-                    tags.iter()
-                        .map(|tag| JsonValue::String(tag.clone()))
-                        .collect(),
-                ),
+                Value::Array(tags.iter().map(|tag| Value::String(tag.clone())).collect()),
             ));
         }
         if let Some(when) = &self.when {
-            entries.push(("when".to_owned(), JsonValue::String(when.clone())));
+            entries.push(("when".to_owned(), Value::String(when.clone())));
         }
         if let Some(valid_at) = &self.valid_at {
-            entries.push(("validAt".to_owned(), JsonValue::String(valid_at.clone())));
+            entries.push(("validAt".to_owned(), Value::String(valid_at.clone())));
         }
         if let Some(quote) = &self.quote {
-            entries.push(("quote".to_owned(), JsonValue::String(quote.clone())));
+            entries.push(("quote".to_owned(), Value::String(quote.clone())));
         }
-        JsonValue::Object(entries)
+        Value::Object(entries.into_iter().collect())
     }
 }
 
@@ -446,21 +430,22 @@ pub struct ExtractedCorrection {
 
 impl ExtractedCorrection {
     #[must_use]
-    pub fn to_json(&self) -> JsonValue {
-        JsonValue::Object(vec![
-            (
-                "targetHint".to_owned(),
-                JsonValue::String(self.target_hint.clone()),
-            ),
-            (
-                "correctedAssertion".to_owned(),
-                JsonValue::String(self.corrected_assertion.clone()),
-            ),
-            (
-                "polarity".to_owned(),
-                JsonValue::String(self.polarity.clone()),
-            ),
-        ])
+    pub fn to_json(&self) -> Value {
+        Value::Object(
+            vec![
+                (
+                    "targetHint".to_owned(),
+                    Value::String(self.target_hint.clone()),
+                ),
+                (
+                    "correctedAssertion".to_owned(),
+                    Value::String(self.corrected_assertion.clone()),
+                ),
+                ("polarity".to_owned(), Value::String(self.polarity.clone())),
+            ]
+            .into_iter()
+            .collect(),
+        )
     }
 }
 
@@ -472,37 +457,41 @@ pub struct ExtractionOutput {
 
 impl ExtractionOutput {
     #[must_use]
-    pub fn to_json(&self) -> JsonValue {
-        JsonValue::Object(vec![
-            (
-                "facts".to_owned(),
-                JsonValue::Array(self.facts.iter().map(ExtractedFact::to_json).collect()),
-            ),
-            (
-                "corrections".to_owned(),
-                JsonValue::Array(
-                    self.corrections
-                        .iter()
-                        .map(ExtractedCorrection::to_json)
-                        .collect(),
+    pub fn to_json(&self) -> Value {
+        Value::Object(
+            vec![
+                (
+                    "facts".to_owned(),
+                    Value::Array(self.facts.iter().map(ExtractedFact::to_json).collect()),
                 ),
-            ),
-        ])
+                (
+                    "corrections".to_owned(),
+                    Value::Array(
+                        self.corrections
+                            .iter()
+                            .map(ExtractedCorrection::to_json)
+                            .collect(),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
     }
 }
 
-fn validate_fact(value: &JsonValue) -> Result<ExtractedFact, Issues> {
+fn validate_fact(value: &Value) -> Result<ExtractedFact, Issues> {
     validate_fact_in(value, &CATEGORY)
 }
 
 pub(crate) fn validate_fact_in(
-    value: &JsonValue,
+    value: &Value,
     categories: &[&str],
 ) -> Result<ExtractedFact, Issues> {
-    let JsonValue::Object(_) = value else {
+    let Value::Object(_) = value else {
         return Err(expected("object", value));
     };
-    let field = |key: &str| -> Option<&JsonValue> { value.get(key) };
+    let field = |key: &str| -> Option<&Value> { value.get(key) };
     // Every field-level failure carries the field's name in its path, the way
     // zod's object context does; the caller then prefixes `facts.{index}`.
     let content = match field("content") {
@@ -554,7 +543,7 @@ pub(crate) fn validate_fact_in(
     };
     let when = field("when")
         .and_then(absent)
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .map(str::trim)
         .filter(|w| !w.is_empty())
         .map(str::to_owned);
@@ -581,8 +570,8 @@ pub(crate) fn validate_fact_in(
     })
 }
 
-fn validate_category(value: &JsonValue, names: &[&str]) -> Result<String, Issues> {
-    let JsonValue::String(text) = value else {
+fn validate_category(value: &Value, names: &[&str]) -> Result<String, Issues> {
+    let Value::String(text) = value else {
         return Err(issue("", enum_message(names, value)));
     };
     let lowered = text.trim().to_lowercase();
@@ -600,11 +589,11 @@ fn validate_category(value: &JsonValue, names: &[&str]) -> Result<String, Issues
 }
 
 /// zod's enum message: quoted for strings, JSON for everything else.
-fn enum_message(options: &[&str], value: &JsonValue) -> String {
+fn enum_message(options: &[&str], value: &Value) -> String {
     let expected: Vec<String> = options.iter().map(|option| format!("'{option}'")).collect();
     let received = match value {
-        JsonValue::String(text) => format!("'{text}'"),
-        other => other.to_json_string(),
+        Value::String(text) => format!("'{text}'"),
+        other => other.to_string(),
     };
     format!(
         "Invalid enum value. Expected {}, received {}",
@@ -613,8 +602,8 @@ fn enum_message(options: &[&str], value: &JsonValue) -> String {
     )
 }
 
-fn validate_correction(value: &JsonValue) -> Result<ExtractedCorrection, Issues> {
-    let JsonValue::Object(_) = value else {
+fn validate_correction(value: &Value) -> Result<ExtractedCorrection, Issues> {
+    let Value::Object(_) = value else {
         return Err(expected("object", value));
     };
     let target_hint = match value.get("targetHint") {
@@ -638,33 +627,33 @@ fn validate_correction(value: &JsonValue) -> Result<ExtractedCorrection, Issues>
 
 /// `correctionPolarity`: the alias table normalizes a string before the enum
 /// check; an unrecognized value still fails.
-fn validate_polarity(value: &JsonValue) -> Result<String, Issues> {
+fn validate_polarity(value: &Value) -> Result<String, Issues> {
     let replaced = match value {
-        JsonValue::String(text) => {
+        Value::String(text) => {
             let folded = text.trim().to_lowercase();
             POLARITY_ALIASES
                 .iter()
-                .find(|(alias, _)| *alias == folded)
-                .map(|(_, polarity)| JsonValue::String((*polarity).to_owned()))
+                .find(|(k, _)| *k == folded)
+                .map(|(_, polarity)| Value::String((*polarity).to_owned()))
         }
         _ => None,
     };
     let candidate = replaced.as_ref().unwrap_or(value);
     match candidate {
-        JsonValue::String(text) if text == "update" || text == "retract" => Ok(text.clone()),
+        Value::String(text) if text == "update" || text == "retract" => Ok(text.clone()),
         _ => Err(issue("", enum_message(&["update", "retract"], candidate))),
     }
 }
 
 /// `ExtractionOutput.safeParse`.
-pub fn parse_extraction_output(value: &JsonValue) -> Result<ExtractionOutput, Issues> {
-    let JsonValue::Object(_) = value else {
+pub fn parse_extraction_output(value: &Value) -> Result<ExtractionOutput, Issues> {
+    let Value::Object(_) = value else {
         return Err(expected("object", value));
     };
     let facts = match value.get("facts").and_then(absent) {
         None => Vec::new(),
         Some(value) => {
-            let JsonValue::Array(items) = value else {
+            let Value::Array(items) = value else {
                 return Err(at("facts", expected("array", value)));
             };
             let mut facts = Vec::with_capacity(items.len());
@@ -679,7 +668,7 @@ pub fn parse_extraction_output(value: &JsonValue) -> Result<ExtractionOutput, Is
     let corrections = match value.get("corrections").and_then(absent) {
         None => Vec::new(),
         Some(value) => {
-            let JsonValue::Array(items) = value else {
+            let Value::Array(items) = value else {
                 return Err(at("corrections", expected("array", value)));
             };
             let mut corrections = Vec::with_capacity(items.len());
@@ -704,7 +693,7 @@ fn turn_stamp(at: &str) -> String {
 
 /// The model's validAt as an ISO instant, or `None` when it is not a date.
 /// A slip here drops the field rather than failing the batch.
-fn normalize_valid_at(value: &JsonValue) -> Option<String> {
+fn normalize_valid_at(value: &Value) -> Option<String> {
     let text = value.as_str()?.trim();
     let padded = match text.len() {
         4 => format!("{text}-01-01"),
@@ -912,7 +901,7 @@ mod tests {
 
     #[test]
     fn an_unknown_category_maps_or_falls_back_and_keeps_the_rest_of_the_batch() {
-        let value = JsonValue::from_json_str(
+        let value = serde_json::from_str::<Value>(
             r#"{"facts":[
                 {"content":"a","category":"goal"},
                 {"content":"b","category":"Habit"},
@@ -941,7 +930,7 @@ mod tests {
     #[test]
     fn a_partial_valid_at_widens_and_a_bad_one_drops_without_failing() {
         let parse = |raw: &str| {
-            let value = JsonValue::from_json_str(&format!(
+            let value = serde_json::from_str::<Value>(&format!(
                 r#"{{"facts":[{{"content":"a","category":"moment","validAt":{raw}}}]}}"#
             ))
             .unwrap_or_else(|error| panic!("{error}"));
@@ -971,7 +960,7 @@ mod tests {
 
     #[test]
     fn absent_and_null_fields_fold_away() {
-        let value = JsonValue::from_json_str(
+        let value = serde_json::from_str::<Value>(
             r#"{"facts":[{"content":"a fact","category":"fact","subject":null,"confidence":null,"entityRef":null,"structuredAttributes":null,"tags":null,"validAt":null,"quote":null}]}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
@@ -983,14 +972,14 @@ mod tests {
         assert_eq!(fact.confidence, None);
         assert_eq!(fact.structured_attributes, None);
         assert_eq!(
-            fact.to_json().to_json_string(),
+            fact.to_json().to_string(),
             r#"{"content":"a fact","category":"fact"}"#
         );
     }
 
     #[test]
     fn unknown_keys_are_stripped_and_attributes_flatten() {
-        let value = JsonValue::from_json_str(
+        let value = serde_json::from_str::<Value>(
             r#"{"facts":[{"content":"a","category":"fact","extra":1,"structuredAttributes":{"number":1.5,"bool":true,"list":[1,true,"x"],"zero":0}}]}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
@@ -1005,12 +994,12 @@ mod tests {
                 ("zero".to_owned(), "0".to_owned()),
             ])
         );
-        assert!(!fact.to_json().to_json_string().contains("extra"));
+        assert!(!fact.to_json().to_string().contains("extra"));
     }
 
     #[test]
     fn subject_keeps_only_the_known_vocabulary() {
-        let value = JsonValue::from_json_str(
+        let value = serde_json::from_str::<Value>(
             r#"{"facts":[{"content":"a","category":"fact","subject":" USER "},{"content":"b","category":"fact","subject":"robot"}]}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
@@ -1054,7 +1043,8 @@ mod tests {
             ),
         ];
         for (input, path, message) in cases {
-            let value = JsonValue::from_json_str(input).unwrap_or_else(|error| panic!("{error}"));
+            let value =
+                serde_json::from_str::<Value>(input).unwrap_or_else(|error| panic!("{error}"));
             let issues = parse_extraction_output(&value)
                 .err()
                 .unwrap_or_else(|| panic!("{input}"));
@@ -1065,14 +1055,14 @@ mod tests {
 
     #[test]
     fn polarity_aliases_normalize_before_the_enum() {
-        let value = JsonValue::from_json_str(
+        let value = serde_json::from_str::<Value>(
             r#"{"corrections":[{"targetHint":"the vendor","correctedAssertion":"x","polarity":" CORRECTED "},{"targetHint":"t","correctedAssertion":"","polarity":"delete"}]}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
         let output = parse_extraction_output(&value).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(output.corrections[0].polarity, "update");
         assert_eq!(output.corrections[1].polarity, "retract");
-        let bad = JsonValue::from_json_str(
+        let bad = serde_json::from_str::<Value>(
             r#"{"corrections":[{"targetHint":"x","correctedAssertion":"y","polarity":"maybe"}]}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
@@ -1087,8 +1077,9 @@ mod tests {
 
     #[test]
     fn the_parser_renders_issues_the_way_the_client_reports_them() {
-        let value = JsonValue::from_json_str(r#"{"facts":[{"content":"","category":"fact"}]}"#)
-            .unwrap_or_else(|error| panic!("{error}"));
+        let value =
+            serde_json::from_str::<Value>(r#"{"facts":[{"content":"","category":"fact"}]}"#)
+                .unwrap_or_else(|error| panic!("{error}"));
         let message = parse_extraction_output(&value)
             .err()
             .map(|issues| issues.message())
@@ -1106,7 +1097,7 @@ mod tests {
             corrections: Vec::new(),
         };
         assert_eq!(
-            output.to_json().to_json_string(),
+            output.to_json().to_string(),
             r#"{"facts":[],"corrections":[]}"#
         );
     }

@@ -58,8 +58,8 @@ use tokio_postgres::{Client, Config, NoTls};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
 use bfm_core::graph::build::GraphFacts;
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
+use serde_json::Value;
 
 use crate::cache::AnyCache;
 #[cfg(test)]
@@ -542,7 +542,7 @@ impl Backend {
                 log::warn(
                     "store",
                     "list indexes not built",
-                    &[("error", JsonValue::String(error.to_string()))],
+                    &[("error", Value::String(error.to_string()))],
                 );
             }
         });
@@ -975,10 +975,10 @@ impl Backend {
         let namespace = write
             .frontmatter
             .get("namespace")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .filter(|namespace| !namespace.is_empty())
             .ok_or_else(|| StoreError::message("Memory id and namespace are required"))?;
-        let frontmatter = frontmatter_json(&write.frontmatter).to_json_string();
+        let frontmatter = frontmatter_json(&write.frontmatter).to_string();
         let content = write.content.trim();
         self.transaction_result(|| async {
             let client = self.active_client()?;
@@ -1045,7 +1045,7 @@ impl Backend {
             let updated = patch
                 .get("updated")
                 .cloned()
-                .unwrap_or_else(|| JsonValue::from(EPOCH_ISO));
+                .unwrap_or_else(|| Value::from(EPOCH_ISO));
             merged.set("updated", updated);
             for field in clear {
                 if *field == "id" || *field == "namespace" {
@@ -1053,7 +1053,7 @@ impl Backend {
                 }
                 merged.remove(field);
             }
-            let frontmatter = frontmatter_json(&merged).to_json_string();
+            let frontmatter = frontmatter_json(&merged).to_string();
             client
                 .execute(UPDATE_MEMORY_FRONTMATTER, &[&id, &frontmatter])
                 .await
@@ -1081,7 +1081,7 @@ impl Backend {
         let namespace = write
             .frontmatter
             .get("namespace")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .filter(|namespace| !namespace.is_empty());
         let Some(namespace) = namespace else {
             return Err(StoreError::message("Invalid memory move identity"));
@@ -1090,7 +1090,7 @@ impl Backend {
         {
             return Err(StoreError::message("Invalid memory move identity"));
         }
-        let src_namespace = src.frontmatter.get("namespace").and_then(JsonValue::as_str);
+        let src_namespace = src.frontmatter.get("namespace").and_then(Value::as_str);
         self.transaction_result(|| async {
             let client = self.active_client()?;
             let rows = client
@@ -1114,7 +1114,7 @@ impl Backend {
                 ));
             }
             let content = write.content.trim();
-            let frontmatter = frontmatter_json(&write.frontmatter).to_json_string();
+            let frontmatter = frontmatter_json(&write.frontmatter).to_string();
             client
                 .execute(MOVE_MEMORY, &[&id, &namespace, &frontmatter, &content])
                 .await
@@ -1145,30 +1145,34 @@ impl Backend {
 /// The record as the cache carries it: the same three fields the Node
 /// `JSON.stringify` writes, so either engine can read the other's entries.
 fn file_json(file: &MemoryFile) -> String {
-    JsonValue::Object(vec![
-        ("locator".to_owned(), JsonValue::from(file.locator.clone())),
-        (
-            "frontmatter".to_owned(),
-            frontmatter_json(&file.frontmatter),
-        ),
-        ("content".to_owned(), JsonValue::from(file.content.clone())),
-    ])
-    .to_json_string()
+    Value::Object(
+        vec![
+            ("locator".to_owned(), Value::from(file.locator.clone())),
+            (
+                "frontmatter".to_owned(),
+                frontmatter_json(&file.frontmatter),
+            ),
+            ("content".to_owned(), Value::from(file.content.clone())),
+        ]
+        .into_iter()
+        .collect(),
+    )
+    .to_string()
 }
 
 /// Validates a cached entry exactly as `cachedMemory` does: same locator, the
 /// frontmatter's own id, and a string content.
 fn parse_cached_file(value: &str, locator: &str, id: &str) -> Option<MemoryFile> {
-    let parsed = JsonValue::from_json_str(value).ok()?;
-    if parsed.get("locator").and_then(JsonValue::as_str) != Some(locator) {
+    let parsed = serde_json::from_str::<Value>(value).ok()?;
+    if parsed.get("locator").and_then(Value::as_str) != Some(locator) {
         return None;
     }
     let frontmatter = parsed.get("frontmatter")?;
-    if frontmatter.get("id").and_then(JsonValue::as_str) != Some(id) {
+    if frontmatter.get("id").and_then(Value::as_str) != Some(id) {
         return None;
     }
-    let content = parsed.get("content").and_then(JsonValue::as_str)?;
-    let JsonValue::Object(entries) = frontmatter.clone() else {
+    let content = parsed.get("content").and_then(Value::as_str)?;
+    let Value::Object(entries) = frontmatter.clone() else {
         return None;
     };
     Some(MemoryFile {
@@ -1178,8 +1182,8 @@ fn parse_cached_file(value: &str, locator: &str, id: &str) -> Option<MemoryFile>
     })
 }
 
-fn frontmatter_json(frontmatter: &MemoryFrontmatter) -> JsonValue {
-    JsonValue::Object(
+fn frontmatter_json(frontmatter: &MemoryFrontmatter) -> Value {
+    Value::Object(
         frontmatter
             .entries()
             .map(|(key, value)| (key.to_owned(), value.clone()))
@@ -1188,10 +1192,10 @@ fn frontmatter_json(frontmatter: &MemoryFrontmatter) -> JsonValue {
 }
 
 fn frontmatter_from_json(text: &str) -> Result<MemoryFrontmatter, StoreError> {
-    let value =
-        JsonValue::from_json_str(text).map_err(|error| StoreError::message(error.to_string()))?;
+    let value = serde_json::from_str::<Value>(text)
+        .map_err(|error| StoreError::message(error.to_string()))?;
     match value {
-        JsonValue::Object(entries) => Ok(MemoryFrontmatter::from_entries(entries)),
+        Value::Object(entries) => Ok(MemoryFrontmatter::from_entries(entries)),
         _ => Err(StoreError::message(
             "PostgreSQL storage row frontmatter is not an object",
         )),
@@ -1332,10 +1336,7 @@ impl StorageLike for PostgresStorage {
         Ok(match namespace {
             None => memory,
             Some(namespace) => memory.filter(|file| {
-                file.frontmatter
-                    .get("namespace")
-                    .and_then(JsonValue::as_str)
-                    == Some(namespace)
+                file.frontmatter.get("namespace").and_then(Value::as_str) == Some(namespace)
             }),
         })
     }

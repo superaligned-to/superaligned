@@ -9,13 +9,13 @@ use aclp::events::{
 };
 use aclp::{Client, ClientError, ClientOptions, DiscoverOptions, discover};
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_server::aclp::context_schema;
 use bfm_server::boot::{BootOpts, Booted, boot, runtime};
 use bfm_service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::temp_dir;
-use serde_json::{Value, json};
+use serde_json::Value;
+use serde_json::json;
 
 const MEMORY: &str = "The amber renderer deploys behind the copper gateway.";
 
@@ -37,7 +37,7 @@ async fn tool(port: u16, name: &str, args: Value) -> Value {
 }
 
 async fn start(dir: &Path, settings: Option<Value>) -> Booted {
-    let raw = JsonValue::from_json_str(
+    let raw = serde_json::from_str::<Value>(
         &json!({
             "data_dir": dir.to_string_lossy(),
             "storage_driver": "sqlite",

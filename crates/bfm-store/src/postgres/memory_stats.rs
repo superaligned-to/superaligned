@@ -136,7 +136,7 @@ impl Backend {
         let ns = after
             .or(before)
             .and_then(|file| file.frontmatter.get("namespace"))
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .unwrap_or_default();
         let key = crate::stats::key(ns);
         self.lock(&format!("state:{key}")).await?;

@@ -11,7 +11,7 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use regex::Regex;
 
@@ -130,11 +130,11 @@ impl SignalWords {
     /// Read the lists off a resolved settings value. Missing levels read as
     /// empty, mirroring a store written before the field existed.
     #[must_use]
-    pub fn from_json(value: &JsonValue) -> Self {
+    pub fn from_json(value: &Value) -> Self {
         let list = |level: &str| -> Vec<String> {
             value
                 .get(level)
-                .and_then(JsonValue::as_array)
+                .and_then(Value::as_array)
                 .map(|items| {
                     items
                         .iter()
@@ -288,7 +288,7 @@ pub fn memo_key(words: &SignalWords) -> String {
     let render = |list: &[String]| {
         let body: Vec<String> = list
             .iter()
-            .map(|word| JsonValue::String(word.clone()).to_json_string())
+            .map(|word| Value::String(word.clone()).to_string())
             .collect();
         format!("[{}]", body.join(","))
     };

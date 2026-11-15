@@ -1,7 +1,7 @@
 use std::future::Future;
 
 use bfm_core::access::AccessContext;
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 pub mod dispatch;
 pub mod tools;
@@ -87,7 +87,7 @@ impl std::fmt::Display for McpError {
 
 impl std::error::Error for McpError {}
 
-pub type McpResult = Result<JsonValue, McpError>;
+pub type McpResult = Result<Value, McpError>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -100,7 +100,7 @@ pub struct DiagnoseRecallReq {
     pub prompt: Option<String>,
     pub mode: Option<String>,
     pub namespace: Option<String>,
-    pub combinations: Option<Vec<JsonValue>>,
+    pub combinations: Option<Vec<Value>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -135,8 +135,8 @@ pub struct WriteReq {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RecallReq {
     pub prompt: String,
-    pub session_key: Option<JsonValue>,
-    pub semantic_budget_ms: Option<JsonValue>,
+    pub session_key: Option<Value>,
+    pub semantic_budget_ms: Option<Value>,
     pub as_of: Option<String>,
     pub limit: Option<f64>,
     pub harness_event: Option<String>,
@@ -147,8 +147,8 @@ pub struct RecallReq {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RecallFeedbackReq {
-    pub memory_ids: Option<JsonValue>,
-    pub verdict: Option<JsonValue>,
+    pub memory_ids: Option<Value>,
+    pub verdict: Option<Value>,
     pub session_key: Option<String>,
 }
 
@@ -199,7 +199,7 @@ pub struct RouteCall<'a> {
     pub key: &'static str,
     pub id: Option<&'a str>,
     pub query: Vec<(&'static str, String)>,
-    pub body: JsonValue,
+    pub body: Value,
 }
 
 pub trait McpBackend: Send + Sync {
@@ -256,7 +256,7 @@ pub trait McpBackend: Send + Sync {
     fn get(
         &self,
         access: &AccessContext<'_>,
-        id: Option<&JsonValue>,
+        id: Option<&Value>,
     ) -> impl Future<Output = McpResult> + Send;
     fn get_projected(
         &self,
@@ -266,7 +266,7 @@ pub trait McpBackend: Send + Sync {
     fn forget(
         &self,
         access: &AccessContext<'_>,
-        id: Option<&JsonValue>,
+        id: Option<&Value>,
     ) -> impl Future<Output = Result<(), McpError>> + Send;
     /// Runs one HTTP route for a tool that is a plain view of it.
     fn route(

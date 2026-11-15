@@ -1,7 +1,8 @@
 //! The shared validators: the checks the field table names, for both the
 //! config file and the settings patch path.
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
+use serde_json::Value;
 
 use super::expand_tilde;
 use super::schema::{Default, Field, NAMESPACE_PROPERTIES, Transform, Validator};
@@ -15,14 +16,14 @@ pub(crate) fn path_label(path: &[String]) -> String {
     }
 }
 
-pub(crate) fn type_name(value: &JsonValue) -> &'static str {
+pub(crate) fn type_name(value: &Value) -> &'static str {
     match value {
-        JsonValue::Null => "null",
-        JsonValue::Bool(_) => "boolean",
-        JsonValue::Number(_) => "number",
-        JsonValue::String(_) => "string",
-        JsonValue::Array(_) => "array",
-        JsonValue::Object(_) => "object",
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
     }
 }
 
@@ -82,17 +83,17 @@ fn is_integer(value: f64) -> bool {
 pub(crate) fn validate(
     path: &mut Vec<String>,
     validator: Validator,
-    value: &JsonValue,
+    value: &Value,
     issues: &mut Vec<String>,
-) -> Option<JsonValue> {
+) -> Option<Value> {
     match validator {
         Validator::Str { min1, transform } => match value {
-            JsonValue::String(text) => {
+            Value::String(text) => {
                 if min1 && text.is_empty() {
                     issue(issues, path, "String must contain at least 1 character(s)");
                     return None;
                 }
-                Some(JsonValue::String(apply_transform(transform, text)))
+                Some(Value::String(apply_transform(transform, text)))
             }
             other => {
                 issue(
@@ -104,16 +105,12 @@ pub(crate) fn validate(
             }
         },
         Validator::Boolish => match value {
-            JsonValue::Bool(flag) => Some(JsonValue::Bool(*flag)),
-            JsonValue::String(text) => match text.trim().to_lowercase().as_str() {
-                "true" | "1" | "yes" | "on" => Some(JsonValue::Bool(true)),
-                "false" | "0" | "no" | "off" => Some(JsonValue::Bool(false)),
+            Value::Bool(flag) => Some(Value::Bool(*flag)),
+            Value::String(text) => match text.trim().to_lowercase().as_str() {
+                "true" | "1" | "yes" | "on" => Some(Value::Bool(true)),
+                "false" | "0" | "no" | "off" => Some(Value::Bool(false)),
                 _ => {
-                    issue(
-                        issues,
-                        path,
-                        format!("not a boolean: {}", value.to_json_string()),
-                    );
+                    issue(issues, path, format!("not a boolean: {}", value));
                     None
                 }
             },
@@ -124,8 +121,8 @@ pub(crate) fn validate(
         },
         Validator::Intish { min, max } => {
             let number = match value {
-                JsonValue::Number(number) => Some(*number),
-                JsonValue::String(text) => Some(js_number(text)),
+                Value::Number(number) => number.as_f64(),
+                Value::String(text) => Some(js_number(text)),
                 _ => None,
             };
             let Some(number) = number else {
@@ -136,19 +133,16 @@ pub(crate) fn validate(
                 issue(
                     issues,
                     path,
-                    format!(
-                        "must be an integer in [{min}, {max}], got {}",
-                        value.to_json_string()
-                    ),
+                    format!("must be an integer in [{min}, {max}], got {}", value),
                 );
                 return None;
             }
-            Some(JsonValue::Number(number))
+            Some(num(number))
         }
         Validator::Ratio => {
             let number = match value {
-                JsonValue::Number(number) => Some(*number),
-                JsonValue::String(text) => Some(js_number(text)),
+                Value::Number(number) => number.as_f64(),
+                Value::String(text) => Some(js_number(text)),
                 _ => None,
             };
             let Some(number) = number else {
@@ -159,11 +153,11 @@ pub(crate) fn validate(
                 issue(issues, path, "must be a number in [0, 1]");
                 return None;
             }
-            Some(JsonValue::Number(number))
+            Some(num(number))
         }
         Validator::Url { transform } => match value {
-            JsonValue::String(text) => match url::Url::parse(text) {
-                Ok(_) => Some(JsonValue::String(apply_transform(transform, text))),
+            Value::String(text) => match url::Url::parse(text) {
+                Ok(_) => Some(Value::String(apply_transform(transform, text))),
                 Err(_) => {
                     issue(issues, path, "Invalid url");
                     None
@@ -179,7 +173,7 @@ pub(crate) fn validate(
             }
         },
         Validator::UrlProtocol { prefixes, message } => match value {
-            JsonValue::String(text) => {
+            Value::String(text) => {
                 if url::Url::parse(text).is_err() {
                     issue(issues, path, "Invalid url");
                     return None;
@@ -188,7 +182,7 @@ pub(crate) fn validate(
                     issue(issues, path, message);
                     return None;
                 }
-                Some(JsonValue::String(text.clone()))
+                Some(Value::String(text.clone()))
             }
             other => {
                 issue(
@@ -200,13 +194,13 @@ pub(crate) fn validate(
             }
         },
         Validator::Enum(values) => match value {
-            JsonValue::String(text) if values.contains(&text.as_str()) => {
-                Some(JsonValue::String(text.clone()))
+            Value::String(text) if values.contains(&text.as_str()) => {
+                Some(Value::String(text.clone()))
             }
             // A string outside the set is zod's `invalid_enum_value`, which
             // single-quotes the received text; anything else is its
             // `invalid_type`, which names the type instead.
-            JsonValue::String(text) => {
+            Value::String(text) => {
                 issue(
                     issues,
                     path,
@@ -231,17 +225,17 @@ pub(crate) fn validate(
             }
         },
         Validator::StrList { min1 } => match value {
-            JsonValue::Array(items) => {
+            Value::Array(items) => {
                 let before = issues.len();
                 let mut out = Vec::with_capacity(items.len());
                 for (index, item) in items.iter().enumerate() {
                     path.push(index.to_string());
                     match item {
-                        JsonValue::String(text) => {
+                        Value::String(text) => {
                             if min1 && text.is_empty() {
                                 issue(issues, path, "String must contain at least 1 character(s)");
                             } else {
-                                out.push(JsonValue::String(text.clone()));
+                                out.push(Value::String(text.clone()));
                             }
                         }
                         other => issue(
@@ -253,7 +247,7 @@ pub(crate) fn validate(
                     path.pop();
                 }
                 if issues.len() == before {
-                    Some(JsonValue::Array(out))
+                    Some(Value::Array(out))
                 } else {
                     None
                 }
@@ -268,16 +262,16 @@ pub(crate) fn validate(
             }
         },
         Validator::Namespaces => match value {
-            JsonValue::Array(items) => {
+            Value::Array(items) => {
                 let before = issues.len();
                 let mut out = Vec::with_capacity(items.len());
                 for (index, item) in items.iter().enumerate() {
                     path.push(index.to_string());
-                    if let JsonValue::Object(entries) = item {
+                    if let Value::Object(entries) = item {
                         let element_before = issues.len();
                         let mut name = None;
                         path.push("name".to_owned());
-                        match entries.iter().find(|(key, _)| key == "name") {
+                        match entries.get_key_value("name") {
                             None => issue(issues, path, "Required"),
                             Some((_, value)) => {
                                 name = validate(
@@ -292,21 +286,20 @@ pub(crate) fn validate(
                             }
                         }
                         path.pop();
-                        let mut profiles: Vec<JsonValue> = Vec::new();
-                        if let Some((_, value)) = entries.iter().find(|(key, _)| key == "profiles")
-                        {
+                        let mut profiles: Vec<Value> = Vec::new();
+                        if let Some((_, value)) = entries.get_key_value("profiles") {
                             path.push("profiles".to_owned());
                             match value {
-                                JsonValue::Array(ids) => {
+                                Value::Array(ids) => {
                                     for (at, id) in ids.iter().enumerate() {
                                         path.push(at.to_string());
                                         match id {
-                                            JsonValue::String(text)
+                                            Value::String(text)
                                                 if crate::profile::valid_id(text) =>
                                             {
                                                 profiles.push(id.clone());
                                             }
-                                            JsonValue::String(_) => issue(
+                                            Value::String(_) => issue(
                                                 issues,
                                                 path,
                                                 "must be a profile id: lowercase letters, digits, '.', '_' and '-'",
@@ -345,13 +338,13 @@ pub(crate) fn validate(
                             );
                         }
                         if issues.len() == element_before
-                            && let Some(JsonValue::String(name)) = name
+                            && let Some(Value::String(name)) = name
                         {
-                            let mut object = vec![("name".to_owned(), JsonValue::String(name))];
+                            let mut object = vec![("name".to_owned(), Value::String(name))];
                             if !profiles.is_empty() {
-                                object.push(("profiles".to_owned(), JsonValue::Array(profiles)));
+                                object.push(("profiles".to_owned(), Value::Array(profiles)));
                             }
-                            out.push(JsonValue::Object(object));
+                            out.push(Value::Object(object.into_iter().collect()));
                         }
                     } else {
                         issue(
@@ -363,7 +356,7 @@ pub(crate) fn validate(
                     path.pop();
                 }
                 if issues.len() == before {
-                    Some(JsonValue::Array(out))
+                    Some(Value::Array(out))
                 } else {
                     None
                 }
@@ -415,7 +408,7 @@ pub(crate) fn validate(
     }
 }
 
-fn store_validated(issues: &[String], before: usize, value: &JsonValue) -> Option<JsonValue> {
+fn store_validated(issues: &[String], before: usize, value: &Value) -> Option<Value> {
     if issues.len() == before {
         Some(value.clone())
     } else {
@@ -423,7 +416,7 @@ fn store_validated(issues: &[String], before: usize, value: &JsonValue) -> Optio
     }
 }
 
-pub(crate) fn default_value(field: &Field) -> Option<JsonValue> {
+pub(crate) fn default_value(field: &Field) -> Option<Value> {
     match field.default {
         Default::None => None,
         Default::Str(value) => {
@@ -431,31 +424,32 @@ pub(crate) fn default_value(field: &Field) -> Option<JsonValue> {
                 Validator::Str { transform, .. } | Validator::Url { transform } => transform,
                 _ => Transform::Keep,
             };
-            Some(JsonValue::String(apply_transform(transform, value)))
+            Some(Value::String(apply_transform(transform, value)))
         }
-        Default::Bool(value) => Some(JsonValue::Bool(value)),
-        Default::Int(value) => Some(JsonValue::Number(value as f64)),
-        Default::Ratio(value) => Some(JsonValue::Number(value)),
-        Default::EmptyList => Some(JsonValue::Array(Vec::new())),
+        Default::Bool(value) => Some(Value::Bool(value)),
+        Default::Int(value) => Some(num(value as f64)),
+        Default::Ratio(value) => Some(num(value)),
+        Default::EmptyList => Some(Value::Array(Vec::new())),
     }
 }
 
 fn validate_store_number(
     path: &[String],
-    value: &JsonValue,
+    value: &Value,
     min: f64,
     max: f64,
     issues: &mut Vec<String>,
 ) {
     match value {
-        JsonValue::Number(number) => {
-            if *number < min {
+        Value::Number(n) => {
+            let number = n.as_f64().unwrap_or_default();
+            if number < min {
                 issue(
                     issues,
                     path,
                     format!("Number must be greater than or equal to {min}"),
                 );
-            } else if *number > max {
+            } else if number > max {
                 issue(
                     issues,
                     path,
@@ -473,8 +467,8 @@ fn validate_store_number(
     }
 }
 
-fn validate_store_bool(path: &[String], value: &JsonValue, issues: &mut Vec<String>) {
-    if !matches!(value, JsonValue::Bool(_)) {
+fn validate_store_bool(path: &[String], value: &Value, issues: &mut Vec<String>) {
+    if !matches!(value, Value::Bool(_)) {
         issue(
             issues,
             path,
@@ -485,13 +479,13 @@ fn validate_store_bool(path: &[String], value: &JsonValue, issues: &mut Vec<Stri
 
 fn validate_trimmed_string(
     path: &[String],
-    value: &JsonValue,
+    value: &Value,
     min: usize,
     max: usize,
     issues: &mut Vec<String>,
 ) {
     match value {
-        JsonValue::String(text) => {
+        Value::String(text) => {
             let trimmed = text.trim();
             if trimmed.len() < min {
                 issue(
@@ -517,14 +511,14 @@ fn validate_trimmed_string(
 
 fn validate_string_list(
     path: &mut Vec<String>,
-    value: &JsonValue,
+    value: &Value,
     item_min: usize,
     item_max: usize,
     list_max: usize,
     trim: bool,
     issues: &mut Vec<String>,
 ) {
-    let JsonValue::Array(items) = value else {
+    let Value::Array(items) = value else {
         issue(
             issues,
             path,
@@ -542,7 +536,7 @@ fn validate_string_list(
     for (index, item) in items.iter().enumerate() {
         path.push(index.to_string());
         match item {
-            JsonValue::String(text) => {
+            Value::String(text) => {
                 let checked = if trim { text.trim() } else { text.as_str() };
                 if checked.len() < item_min {
                     issue(
@@ -568,8 +562,8 @@ fn validate_string_list(
     }
 }
 
-fn validate_signal_words(path: &mut Vec<String>, value: &JsonValue, issues: &mut Vec<String>) {
-    let JsonValue::Object(entries) = value else {
+fn validate_signal_words(path: &mut Vec<String>, value: &Value, issues: &mut Vec<String>) {
+    let Value::Object(entries) = value else {
         issue(
             issues,
             path,
@@ -579,7 +573,7 @@ fn validate_signal_words(path: &mut Vec<String>, value: &JsonValue, issues: &mut
     };
     for level in crate::signal::LEVELS {
         path.push(level.to_owned());
-        match entries.iter().find(|(key, _)| key == level) {
+        match entries.get_key_value(level) {
             None => issue(issues, path, "Required"),
             Some((_, list)) => validate_string_list(
                 path,
@@ -611,6 +605,7 @@ fn validate_signal_words(path: &mut Vec<String>, value: &JsonValue, issues: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Map;
 
     #[test]
     fn javascript_number_coercion_matches_number_text() {
@@ -634,11 +629,11 @@ mod tests {
 
     #[test]
     fn type_names_are_zods() {
-        assert_eq!(type_name(&JsonValue::Null), "null");
-        assert_eq!(type_name(&JsonValue::Bool(true)), "boolean");
-        assert_eq!(type_name(&JsonValue::Number(1.0)), "number");
-        assert_eq!(type_name(&JsonValue::String("x".to_owned())), "string");
-        assert_eq!(type_name(&JsonValue::Array(Vec::new())), "array");
-        assert_eq!(type_name(&JsonValue::Object(Vec::new())), "object");
+        assert_eq!(type_name(&Value::Null), "null");
+        assert_eq!(type_name(&Value::Bool(true)), "boolean");
+        assert_eq!(type_name(&num(1.0)), "number");
+        assert_eq!(type_name(&Value::String("x".to_owned())), "string");
+        assert_eq!(type_name(&Value::Array(Vec::new())), "array");
+        assert_eq!(type_name(&Value::Object(Map::new())), "object");
     }
 }

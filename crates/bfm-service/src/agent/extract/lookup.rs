@@ -339,7 +339,7 @@ impl Lookup for Snapshot {
 mod tests {
     use super::*;
     use bfm_core::entity_alias::build_alias_table;
-    use bfm_core::js_json::JsonValue;
+    use bfm_core::json::num;
     use bfm_core::types::MemoryFrontmatter;
 
     fn file(id: &str, category: &str, entity: &str, content: &str) -> MemoryFile {
@@ -352,7 +352,7 @@ mod tests {
             "work",
         );
         fm.set("entityRef", entity);
-        fm.set("confidence", JsonValue::Number(0.9));
+        fm.set("confidence", num(0.9));
 
         MemoryFile {
             locator: format!("{id}.md"),

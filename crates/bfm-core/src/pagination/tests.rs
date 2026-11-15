@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::base64url::base64_url_decode;
+use crate::json::num;
 
-fn request(limit: Option<JsonValue>) -> PageRequest {
+fn request(limit: Option<Value>) -> PageRequest {
     PageRequest {
         limit,
         cursor: None,
@@ -21,7 +22,7 @@ fn rows() -> Vec<String> {
 fn keyset_pagination_survives_new_earlier_items_and_binds_cursors_to_filters() {
     let first = match paginate(
         &rows(),
-        &request(Some(JsonValue::Number(2.0))),
+        &request(Some(num(2.0))),
         "query:a",
         String::clone,
         true,
@@ -38,10 +39,8 @@ fn keyset_pagination_survives_new_earlier_items_and_binds_cursors_to_filters() {
     let second = match paginate(
         &with_new_arrival,
         &PageRequest {
-            limit: Some(JsonValue::Number(2.0)),
-            cursor: Some(JsonValue::String(
-                first.next_cursor.clone().unwrap_or_default(),
-            )),
+            limit: Some(num(2.0)),
+            cursor: Some(Value::String(first.next_cursor.clone().unwrap_or_default())),
         },
         "query:a",
         String::clone,
@@ -58,8 +57,8 @@ fn keyset_pagination_survives_new_earlier_items_and_binds_cursors_to_filters() {
     let wrong_scope = paginate(
         &rows(),
         &PageRequest {
-            limit: Some(JsonValue::Number(2.0)),
-            cursor: first.next_cursor.clone().map(JsonValue::String),
+            limit: Some(num(2.0)),
+            cursor: first.next_cursor.clone().map(Value::String),
         },
         "query:b",
         String::clone,
@@ -75,7 +74,7 @@ fn keyset_pagination_survives_new_earlier_items_and_binds_cursors_to_filters() {
         assert!(
             paginate(
                 &rows(),
-                &request(Some(JsonValue::Number(limit))),
+                &request(Some(num(limit))),
                 "a",
                 String::clone,
                 true,
@@ -88,7 +87,7 @@ fn keyset_pagination_survives_new_earlier_items_and_binds_cursors_to_filters() {
     assert!(
         paginate(
             &rows(),
-            &request(Some(JsonValue::String("x".to_owned()))),
+            &request(Some(Value::String("x".to_owned()))),
             "a",
             String::clone,
             true,
@@ -99,8 +98,8 @@ fn keyset_pagination_survives_new_earlier_items_and_binds_cursors_to_filters() {
 }
 
 #[test]
-fn the_limit_coercion_is_javascripts_number_conversion() {
-    let accepted = |limit: JsonValue| -> Option<usize> {
+fn the_limit_accepts_numbers_and_numeric_strings() {
+    let accepted = |limit: Value| -> Option<usize> {
         paginate(
             &rows(),
             &request(Some(limit)),
@@ -113,30 +112,22 @@ fn the_limit_coercion_is_javascripts_number_conversion() {
         .map(|page| page.limit)
     };
     assert_eq!(
-        accepted(JsonValue::String("  50  ".to_owned())),
+        accepted(Value::String("  50  ".to_owned())),
         Some(50),
         "surrounding whitespace is trimmed"
     );
-    assert_eq!(accepted(JsonValue::String("1e2".to_owned())), Some(100));
-    assert_eq!(accepted(JsonValue::String("+5".to_owned())), Some(5));
-    assert_eq!(accepted(JsonValue::String("5.0".to_owned())), Some(5));
+    assert_eq!(accepted(Value::String("1e2".to_owned())), Some(100));
+    assert_eq!(accepted(Value::String("+5".to_owned())), Some(5));
+    assert_eq!(accepted(Value::String("5.0".to_owned())), Some(5));
+    assert_eq!(accepted(Value::Bool(true)), None, "a boolean is refused");
     assert_eq!(
-        accepted(JsonValue::Bool(true)),
-        Some(1),
-        "Number(true) is 1"
-    );
-    assert_eq!(
-        accepted(JsonValue::String(String::new())),
+        accepted(Value::String(String::new())),
         None,
         "Number(\"\") is 0"
     );
-    assert_eq!(accepted(JsonValue::Null), None, "Number(null) is 0");
-    assert_eq!(
-        accepted(JsonValue::Number(100.0)),
-        Some(100),
-        "the maximum passes"
-    );
-    assert_eq!(accepted(JsonValue::Number(101.0)), None);
+    assert_eq!(accepted(Value::Null), None, "Number(null) is 0");
+    assert_eq!(accepted(num(100.0)), Some(100), "the maximum passes");
+    assert_eq!(accepted(num(101.0)), None);
 }
 
 #[test]
@@ -160,7 +151,7 @@ fn descending_is_the_default_and_ascending_reverses_the_pages() {
 fn a_page_with_exactly_the_limit_left_over_has_no_cursor() {
     let page = match paginate(
         &rows(),
-        &request(Some(JsonValue::Number(4.0))),
+        &request(Some(num(4.0))),
         "a",
         String::clone,
         true,
@@ -175,11 +166,11 @@ fn a_page_with_exactly_the_limit_left_over_has_no_cursor() {
 
 #[test]
 fn an_empty_cursor_is_no_cursor() {
-    for cursor in [JsonValue::String(String::new()), JsonValue::Null] {
+    for cursor in [Value::String(String::new()), Value::Null] {
         let page = match paginate(
             &rows(),
             &PageRequest {
-                limit: Some(JsonValue::Number(2.0)),
+                limit: Some(num(2.0)),
                 cursor: Some(cursor),
             },
             "a",
@@ -214,7 +205,7 @@ fn the_scope_fingerprint_is_the_first_twenty_four_hex_characters() {
 fn a_cursor_carries_its_key_and_its_scope() {
     let page = match paginate(
         &rows(),
-        &request(Some(JsonValue::Number(2.0))),
+        &request(Some(num(2.0))),
         "query:a",
         String::clone,
         true,
@@ -241,7 +232,7 @@ fn a_cursor_longer_than_the_bound_refuses_before_decoding() {
         &rows(),
         &PageRequest {
             limit: None,
-            cursor: Some(JsonValue::String(long)),
+            cursor: Some(Value::String(long)),
         },
         "a",
         String::clone,
@@ -266,7 +257,7 @@ fn a_cursor_longer_than_the_bound_refuses_before_decoding() {
             &rows(),
             &PageRequest {
                 limit: None,
-                cursor: Some(JsonValue::String(at_bound)),
+                cursor: Some(Value::String(at_bound)),
             },
             "a",
             String::clone,
@@ -282,7 +273,7 @@ fn a_cursor_longer_than_the_bound_refuses_before_decoding() {
 fn the_queue_route_lifts_the_limit_ceiling() {
     let error = paginate(
         &rows(),
-        &request(Some(JsonValue::Number(1001.0))),
+        &request(Some(num(1001.0))),
         "a",
         String::clone,
         true,
@@ -297,7 +288,7 @@ fn the_queue_route_lifts_the_limit_ceiling() {
     assert!(
         paginate(
             &rows(),
-            &request(Some(JsonValue::Number(1000.0))),
+            &request(Some(num(1000.0))),
             "a",
             String::clone,
             true,

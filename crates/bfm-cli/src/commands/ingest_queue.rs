@@ -1,4 +1,3 @@
-use bfm_core::js_json::JsonValue;
 use bfm_core::temporal::iso_instant;
 use bfm_service::config::Config;
 use bfm_store::ingest_queue::{IngestQueueStore, Item, Stats, Status};
@@ -31,7 +30,7 @@ fn now_ms() -> i64 {
 }
 
 fn whole(raw: &str, what: &str) -> Result<usize, String> {
-    let n = JsonValue::String(raw.to_owned()).to_number();
+    let n = raw.trim().parse::<f64>().unwrap_or(f64::NAN);
     if !n.is_finite() || n.fract() != 0.0 || n < 1.0 {
         return Err(format!("{what} takes a whole number, at least 1"));
     }

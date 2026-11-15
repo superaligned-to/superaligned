@@ -1,6 +1,6 @@
 use std::fmt;
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use super::openclaw;
 
@@ -177,12 +177,12 @@ fn validate(opts: &InstallOpts) -> Result<(), InstallError> {
     }
 }
 
-pub fn s(v: &str) -> JsonValue {
-    JsonValue::String(v.to_owned())
+pub fn s(v: &str) -> Value {
+    Value::String(v.to_owned())
 }
 
-pub fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(
+pub fn obj(entries: Vec<(&str, Value)>) -> Value {
+    Value::Object(
         entries
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
@@ -202,13 +202,13 @@ pub fn shell_quote(arg: &str, always: bool) -> String {
     format!("'{}'", arg.replace('\'', "'\"'\"'"))
 }
 
-fn pretty(v: &JsonValue) -> String {
-    format!("{}\n", v.to_json_pretty_string())
+fn pretty(v: &Value) -> String {
+    format!("{}\n", serde_json::to_string_pretty(v).unwrap_or_default())
 }
 
 pub fn secret_target(opts: &InstallOpts) -> InstallTarget {
     let mut entries = vec![
-        ("version", JsonValue::from(2_i64)),
+        ("version", Value::from(2_i64)),
         ("url", s(&opts.url)),
         ("namespace", s(&opts.namespace)),
     ];
@@ -228,13 +228,13 @@ pub fn secret_target(opts: &InstallOpts) -> InstallTarget {
 pub const MCP_NAME: &str = "bfm";
 pub const OLD_MCP_NAME: &str = "memory";
 
-pub fn claude_code_mcp_servers(bin: &str) -> JsonValue {
+pub fn claude_code_mcp_servers(bin: &str) -> Value {
     obj(vec![(
         MCP_NAME,
         obj(vec![
             ("type", s("stdio")),
             ("command", s(bin)),
-            ("args", JsonValue::Array(vec![s("mcp-bridge")])),
+            ("args", Value::Array(vec![s("mcp-bridge")])),
         ]),
     )])
 }
@@ -351,7 +351,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
 
         assert_eq!(
-            body.get("aclp_url").and_then(JsonValue::as_str),
+            body.get("aclp_url").and_then(Value::as_str),
             Some("http://127.0.0.1:8788/aclp")
         );
 

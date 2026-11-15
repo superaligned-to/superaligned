@@ -1,13 +1,13 @@
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolSpec {
     pub name: String,
     pub desc: String,
-    pub schema: JsonValue,
+    pub schema: Value,
 }
 
-pub type Handler<D> = Box<dyn Fn(&mut D, &JsonValue) -> Result<String, String> + Send + Sync>;
+pub type Handler<D> = Box<dyn Fn(&mut D, &Value) -> Result<String, String> + Send + Sync>;
 
 pub struct Tool<D> {
     pub spec: ToolSpec,
@@ -18,7 +18,7 @@ pub struct Tool<D> {
 impl<D> Tool<D> {
     pub fn new<F>(spec: ToolSpec, once: bool, handler: F) -> Self
     where
-        F: Fn(&mut D, &JsonValue) -> Result<String, String> + Send + Sync + 'static,
+        F: Fn(&mut D, &Value) -> Result<String, String> + Send + Sync + 'static,
     {
         Self {
             spec,

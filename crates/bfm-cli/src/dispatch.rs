@@ -1,10 +1,10 @@
 use std::path::Path;
 
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_service::config::{
     Config, StorageDriver, load_config_file, parse_config, read_config_path,
 };
+use serde_json::Value;
 
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
@@ -137,7 +137,7 @@ pub fn legacy_tree_notice(config_path: &Path, env: &Env, home: &str) -> Option<S
     }
     let path = std::fs::canonicalize(config_path).ok()?;
     let v = bfm_core::toml_json::parse(&std::fs::read_to_string(&path).ok()?).ok()?;
-    if !matches!(v, JsonValue::Object(_)) || v.get("storage_driver").is_some() {
+    if !matches!(v, Value::Object(_)) || v.get("storage_driver").is_some() {
         return None;
     }
     let cfg = parse_config(&v, env, home).ok()?;
@@ -195,7 +195,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         }
         if command == "postgres" {
             return match bfm_service::config::parse_config(
-                &bfm_core::js_json::JsonValue::Object(Vec::new()),
+                &serde_json::Value::Object(Vec::new().into_iter().collect()),
                 &sys.env,
                 &sys.home,
             ) {
