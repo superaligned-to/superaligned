@@ -756,7 +756,7 @@ pub fn anchor_dates(
                 return fact;
             };
             let body = fact.content.trim_end().trim_end_matches('.').to_owned();
-            match bfm_core::relative_date::resolve(&phrase, base) {
+            match bfm_reldate::resolve(&phrase, base) {
                 Some(r) => {
                     fact.valid_at = r
                         .start
@@ -774,7 +774,7 @@ pub fn anchor_dates(
                 None => {
                     fact.content = format!(
                         "{body} ({phrase}, said {})",
-                        bfm_core::relative_date::date_text(base)
+                        bfm_reldate::english_date(base)
                     );
                 }
             }

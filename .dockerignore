@@ -3,6 +3,7 @@
 !Cargo.lock
 !rust-toolchain.toml
 !crates/
+!libs/
 !docs/openapi.json
 !package.json
 !pnpm-lock.yaml

@@ -1,0 +1,17 @@
+[package]
+name = "bfm-reldate"
+description = "Resolve English relative date phrases such as \"last Sunday\" or \"two weeks ago\" against the date they were said."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["date", "relative-date", "natural-language", "parser"]
+categories = ["date-and-time", "text-processing"]
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["alloc"] }

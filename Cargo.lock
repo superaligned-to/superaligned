@@ -128,11 +128,19 @@ name = "bfm-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "bfm-reldate",
  "chrono",
  "serde",
  "serde_json",
  "sha2",
  "toml_edit",
+]
+
+[[package]]
+name = "bfm-reldate"
+version = "0.1.0"
+dependencies = [
+ "chrono",
 ]
 
 [[package]]
@@ -158,6 +166,7 @@ name = "bfm-service"
 version = "0.1.0"
 dependencies = [
  "bfm-core",
+ "bfm-reldate",
  "bfm-store",
  "chrono",
  "getrandom 0.4.3",

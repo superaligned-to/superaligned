@@ -7,7 +7,7 @@ export const MAX_LINES = 1500;
 // GEN-EP-006: count every nonblank formatted line, including comments.
 // Whitespace-only lines never count; preserve readable grouping.
 export const EXTS = [".ts", ".tsx", ".mts", ".cts", ".mjs", ".js", ".rs"];
-const ROOTS = ["apps", "crates", "scripts", "sdks"];
+const ROOTS = ["apps", "crates", "libs", "scripts", "sdks"];
 const SKIP = ["node_modules", "target", "dist", "build"];
 // Only the generated bundle is exempt; authored native adapters remain in scope.
 export const EXCLUDED_PATHS = ["crates/bfm-cli/assets/openclaw/index.mjs"];

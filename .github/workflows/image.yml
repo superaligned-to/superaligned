@@ -9,6 +9,7 @@ on:
       - scripts/image-smoke.sh
       - scripts/release-prepare.mjs
       - crates/**
+      - libs/**
       - apps/ui/**
       - Cargo.toml
       - Cargo.lock
