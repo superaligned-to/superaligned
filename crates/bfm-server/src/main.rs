@@ -68,7 +68,11 @@ fn run() -> Result<(), String> {
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("bfm-server: {e}");
+        bfm_core::log::error(
+            "server",
+            "bfm-server failed to start",
+            &[("error", bfm_core::js_json::JsonValue::String(e))],
+        );
         std::process::exit(1);
     }
 }

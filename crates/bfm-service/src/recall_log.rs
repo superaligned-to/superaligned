@@ -4,6 +4,7 @@
 //! Prompt and returned context pass the same screening and expiration rules as
 //! retained ingest text; only an admin reads their content back.
 
+use bfm_core::log;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -17,9 +18,9 @@ use bfm_store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
 
 use crate::ingest_log::record_dropped;
-use crate::log_scrub::scrub_text;
 use crate::sanitize::{NeverStoreRule, screen_content};
 use crate::stream_sweep::{Plan, Verdict, sweep};
+use bfm_core::log_scrub::scrub_text;
 
 /// The recall parameters a line records.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -459,7 +460,14 @@ async fn rewrite_namespace(
             removed: u64::try_from(counts.removed).unwrap_or(0),
         }),
         Err(e) => {
-            eprintln!("bfm: recall log sweep for {namespace} stopped: {e}");
+            log::warn(
+                "service",
+                "recall log sweep stopped",
+                &[
+                    ("namespace", JsonValue::String(namespace.to_string())),
+                    ("error", JsonValue::String(e.to_string())),
+                ],
+            );
             None
         }
     }

@@ -1,3 +1,5 @@
+use bfm_core::js_json::JsonValue;
+use bfm_core::log;
 use std::collections::HashMap;
 
 use bfm_core::access::{AccessContext, Capabilities};
@@ -211,7 +213,11 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             return;
         };
         if let Err(e) = store.release(&ids, self.now_ms()).await {
-            eprintln!("bfm: ingest queue release failed: {e}");
+            log::warn(
+                "service",
+                "ingest queue release failed",
+                &[("error", JsonValue::String(e.to_string()))],
+            );
         }
     }
 
@@ -243,7 +249,11 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             return;
         };
         if let Err(e) = store.complete(&ids, self.now_ms()).await {
-            eprintln!("bfm: ingest queue complete failed: {e}");
+            log::warn(
+                "service",
+                "ingest queue complete failed",
+                &[("error", JsonValue::String(e.to_string()))],
+            );
         }
     }
 
@@ -259,13 +269,22 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
                 bfm_core::metrics::add("bfm_ingest_retries_total", &[], f.retried as f64);
                 bfm_core::metrics::add("bfm_ingest_failures_total", &[], f.failed as f64);
                 if f.failed > 0 {
-                    eprintln!(
-                        "bfm: ingest queue failed {} turn(s) for good after {max} attempts: {error}",
-                        f.failed
+                    log::warn(
+                        "service",
+                        "ingest queue failed turns for good",
+                        &[
+                            ("turns", JsonValue::String(f.failed.to_string())),
+                            ("attempts", JsonValue::String(max.to_string())),
+                            ("error", JsonValue::String(error.to_string())),
+                        ],
                     );
                 }
             }
-            Err(e) => eprintln!("bfm: ingest queue fail update failed: {e}"),
+            Err(e) => log::warn(
+                "service",
+                "ingest queue fail update failed",
+                &[("error", JsonValue::String(e.to_string()))],
+            ),
         }
     }
 
@@ -283,10 +302,18 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             .flat_map(|rows| rows.iter().map(|(_, id)| *id))
             .collect();
         if let Err(e) = store.extend(&held, &self.worker, lease, now).await {
-            eprintln!("bfm: ingest queue lease extension failed: {e}");
+            log::warn(
+                "service",
+                "ingest queue lease extension failed",
+                &[("error", JsonValue::String(e.to_string()))],
+            );
         }
         if let Err(e) = store.release_expired(now, max).await {
-            eprintln!("bfm: ingest queue lease sweep failed: {e}");
+            log::warn(
+                "service",
+                "ingest queue lease sweep failed",
+                &[("error", JsonValue::String(e.to_string()))],
+            );
         }
         let mut loaded = 0;
         match store.groups(KIND_TURN, now, GROUPS_PER_TICK).await {
@@ -305,11 +332,19 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
                     }
                 }
             }
-            Err(e) => eprintln!("bfm: ingest queue scan failed: {e}"),
+            Err(e) => log::warn(
+                "service",
+                "ingest queue scan failed",
+                &[("error", JsonValue::String(e.to_string()))],
+            ),
         }
         let keep = i64::from(self.cfg.ingest_queue_done_retention_days) * 86_400_000;
         if let Err(e) = store.purge_done(now - keep).await {
-            eprintln!("bfm: ingest queue purge failed: {e}");
+            log::warn(
+                "service",
+                "ingest queue purge failed",
+                &[("error", JsonValue::String(e.to_string()))],
+            );
         }
         loaded
     }
@@ -334,7 +369,11 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
         {
             Ok(items) => items,
             Err(e) => {
-                eprintln!("bfm: ingest queue claim failed: {e}");
+                log::warn(
+                    "service",
+                    "ingest queue claim failed",
+                    &[("error", JsonValue::String(e.to_string()))],
+                );
                 return false;
             }
         };
@@ -359,7 +398,11 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
                 .fail(&bad, "unreadable payload", now, 1, RETRY_BASE_MS)
                 .await
         {
-            eprintln!("bfm: ingest queue could not fail unreadable items: {e}");
+            log::warn(
+                "service",
+                "ingest queue could not fail unreadable items",
+                &[("error", JsonValue::String(e.to_string()))],
+            );
         }
         let Some(last) = last else { return false };
         let opened = items.iter().map(|i| i.created_ms).min().unwrap_or(now) as f64;
@@ -478,12 +521,24 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
             if self.enqueue_items(&items).await.is_ok()
                 && let Err(e) = remove_state_file(&path).await
             {
-                eprintln!("bfm: pending buffer {hash} was queued but not removed: {e}");
+                log::warn(
+                    "service",
+                    "pending buffer was queued but not removed",
+                    &[
+                        ("hash", JsonValue::String(hash.to_string())),
+                        ("error", JsonValue::String(e.to_string())),
+                    ],
+                );
             }
         }
-        eprintln!(
-            "bfm: pending buffers imported queued={} expired={} unmatched={}",
-            out.queued, out.expired, out.unmatched
+        log::info(
+            "service",
+            "pending buffers imported",
+            &[
+                ("queued", JsonValue::String(out.queued.to_string())),
+                ("expired", JsonValue::String(out.expired.to_string())),
+                ("unmatched", JsonValue::String(out.unmatched.to_string())),
+            ],
         );
         out
     }

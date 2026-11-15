@@ -16,8 +16,8 @@ use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
-use crate::log;
 use crate::seam::{Backend, McpCall};
+use bfm_core::log;
 
 mod session;
 
@@ -365,7 +365,7 @@ impl Ctx {
         }
 
         if let Err(err) = self.tool("turn_observe", object(args)).await {
-            log::warn(&format!("aclp: turn_observe: {err}"), &[]);
+            log::warn("server", &format!("aclp: turn_observe: {err}"), &[]);
         }
     }
 }
@@ -377,7 +377,7 @@ impl Hooks {
         }
 
         if self.jobs.try_send(job).is_err() {
-            log::warn("aclp: capture queue full; dropped", &[]);
+            log::warn("server", "aclp: capture queue full; dropped", &[]);
         }
     }
 
@@ -518,7 +518,7 @@ pub async fn serve(
     });
 
     let mut opts = ServerOptions::new().on_error(|err: &CallbackError| {
-        log::warn(&format!("aclp: {err}"), &[]);
+        log::warn("server", &format!("aclp: {err}"), &[]);
     });
 
     if let Ok(addr) = listener.local_addr() {
@@ -528,7 +528,7 @@ pub async fn serve(
     let schema = match context_schema() {
         Ok(schema) => schema,
         Err(err) => {
-            log::warn(&format!("aclp: server not started: {err}"), &[]);
+            log::warn("server", &format!("aclp: server not started: {err}"), &[]);
             return;
         }
     };
@@ -544,12 +544,12 @@ pub async fn serve(
 
     match Server::new(callbacks, opts) {
         Ok(server) => server.serve(listener, shutdown).await,
-        Err(err) => log::warn(&format!("aclp: server not started: {err}"), &[]),
+        Err(err) => log::warn("server", &format!("aclp: server not started: {err}"), &[]),
     }
 
     if tokio::time::timeout(DRAIN, &mut forward).await.is_err() {
         forward.abort();
-        log::warn("aclp: capture drain deadline elapsed", &[]);
+        log::warn("server", "aclp: capture drain deadline elapsed", &[]);
     }
 }
 

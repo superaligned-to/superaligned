@@ -1,3 +1,5 @@
+use bfm_core::js_json::JsonValue;
+use bfm_core::log;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,7 +39,11 @@ impl Recorder {
                 match job {
                     Job::Served(s) => {
                         if let Err(err) = storage.record_access_many(&s.ids, &s.at).await {
-                            eprintln!("bfm: could not record recall access error={err}");
+                            log::warn(
+                                "service",
+                                "could not record recall access",
+                                &[("error", JsonValue::String(err.to_string()))],
+                            );
                         }
                         append_recall_entry(&dir, &recall_entry(&s.input)).await;
                     }

@@ -1,3 +1,5 @@
+use bfm_core::js_json::JsonValue;
+use bfm_core::log;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
@@ -127,7 +129,14 @@ fn rename_keys(tx: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
             )
             .optional()?;
         if taken.is_some() {
-            eprintln!("bfm: {}", conflict(&old, &new));
+            log::warn(
+                "store",
+                "schema conflict",
+                &[(
+                    "detail",
+                    JsonValue::String(conflict(&old, &new).to_string()),
+                )],
+            );
             continue;
         }
         tx.execute("update documents set key = ?2 where key = ?1", [&old, &new])?;

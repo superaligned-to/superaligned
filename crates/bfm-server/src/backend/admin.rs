@@ -8,8 +8,8 @@ use bfm_store::port::StorageLike;
 
 use super::ServiceBackend;
 use super::admin_views::{diagnostics, settings_json};
-use crate::log;
 use crate::seam::{Call, Fail, Out};
+use bfm_core::log;
 
 fn s(v: &str) -> JsonValue {
     JsonValue::String(v.to_owned())
@@ -104,6 +104,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             };
             let changed = JsonValue::Array(out.changed.iter().map(|c| s(c)).collect());
             log::info(
+                "server",
                 "settings updated",
                 &[
                     ("tokenId", s(access.token_id)),

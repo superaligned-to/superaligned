@@ -3,8 +3,8 @@ use bfm_core::js_json::JsonValue;
 use bfm_service::admin::eff::Eff;
 use bfm_service::settings::{SettingsView, StoreEntries};
 
-use crate::log;
 use crate::seam::Fail;
+use bfm_core::log;
 
 fn s(v: &str) -> JsonValue {
     JsonValue::String(v.to_owned())

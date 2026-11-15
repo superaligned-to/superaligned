@@ -201,7 +201,7 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
             g.push(line.to_owned());
         }
     }
-    bfm_server::log::set_sink(Some(sink));
+    bfm_core::log::set_sink(Some(sink));
 
     let doc = fixture();
     let backend = Arc::new(Panics(Stub));
@@ -240,7 +240,7 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
             .iter()
             .any(|l| l.contains(r#""msg":"request failed""#))
     );
-    bfm_server::log::set_sink(None);
+    bfm_core::log::set_sink(None);
 }
 
 #[tokio::test]

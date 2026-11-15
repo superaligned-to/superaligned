@@ -35,7 +35,6 @@ pub mod ingest_log;
 pub mod ingest_log_sweep;
 pub mod judge;
 pub mod llm;
-pub mod log_scrub;
 pub mod memory_fields;
 pub mod memory_summary;
 pub mod overview;

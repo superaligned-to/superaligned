@@ -41,6 +41,7 @@ mod state;
 pub use encoding::{decode_uri_component, encode_uri_component};
 pub use state::PostgresStateStore;
 
+use bfm_core::log;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
@@ -540,7 +541,11 @@ impl Backend {
             if let Err(error) = b.build_list_indexes().await
                 && !b.is_closed()
             {
-                eprintln!("bfm: list indexes not built: {error}");
+                log::warn(
+                    "store",
+                    "list indexes not built",
+                    &[("error", JsonValue::String(error.to_string()))],
+                );
             }
         });
     }

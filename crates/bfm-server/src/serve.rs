@@ -18,12 +18,12 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use crate::log;
 use crate::pipeline::{Head, Server, panic_reply};
 use crate::reply::Reply;
 use crate::routes::{EE_ROUTES, match_route};
 use crate::seam::Gate;
 use crate::stream::{STREAM_PATH, StreamOpen};
+use bfm_core::log;
 
 type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
@@ -160,6 +160,7 @@ async fn observed<G: Gate>(
 pub async fn listen(addr: &str, port: u16) -> std::io::Result<TcpListener> {
     let listener = TcpListener::bind((addr, port)).await?;
     log::info(
+        "server",
         "listening",
         &[
             ("address", JsonValue::String(addr.to_owned())),

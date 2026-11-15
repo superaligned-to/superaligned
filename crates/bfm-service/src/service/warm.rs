@@ -1,3 +1,5 @@
+use bfm_core::js_json::JsonValue;
+use bfm_core::log;
 use std::sync::atomic::Ordering;
 
 use bfm_core::namespaces::namespace_set;
@@ -32,7 +34,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .get(&*self.storage, &self.data_dir, read)
             .await
         {
-            eprintln!("bfm: warm-up projection failed error={err}");
+            log::warn(
+                "service",
+                "warm-up projection failed",
+                &[("error", JsonValue::String(err.to_string()))],
+            );
         }
         let now = mono();
         laps.push(("projection", now - at));
@@ -42,7 +48,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             if let Err(err) =
                 search_sidecars(&self.data_dir, &namespace_set(read), &space, &probe, 1).await
             {
-                eprintln!("bfm: warm-up vector load failed error={err}");
+                log::warn(
+                    "service",
+                    "warm-up vector load failed",
+                    &[("error", JsonValue::String(err.to_string()))],
+                );
             }
         }
         laps.push(("vectors", mono() - at));

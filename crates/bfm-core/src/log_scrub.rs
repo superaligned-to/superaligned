@@ -8,7 +8,7 @@
 
 use std::sync::OnceLock;
 
-use bfm_core::pattern::{Flags, Pattern};
+use crate::pattern::{Flags, Pattern};
 
 /// The value shapes: the `mn_`/`nr_` bearer, provider keys, compact JWS, and any
 /// base64url high-entropy run — which is what an authorization code, a session

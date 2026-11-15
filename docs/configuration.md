@@ -85,6 +85,10 @@ Descriptions stop at 300 characters, the extraction instruction at 2,000 and the
 
 Profiles can lower recall quality or change recall latency: they change what is extracted, how memories are linked and how they are weighted. The recall numbers on this project's benchmark pages are measured on the default profile only. Measure a profile with your own questions before relying on it.
 
+## Logging
+
+`log_level` is `error`, `warn` or `info` (default `info`); `BFM_LOG_LEVEL` overrides it. Every line is a JSON object with `ts`, `level`, `component` and `msg`. Lines below the level are not written. The recent-problems list in `/v1/health` still records every warning and error.
+
 ## Storage
 
 | `storage_driver`              | Data location                                                                                |

@@ -13,6 +13,7 @@
 //! `-> impl Future<Output = …> + Send` so the `Send` contract is explicit and
 //! the `async_fn_in_trait` lint stays quiet under `-D warnings`.
 
+use bfm_core::log;
 use std::fmt;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -614,7 +615,11 @@ impl<X, E: From<StoreError>> LockFailed for Result<X, E> {
 
 /// Background passes with no error channel skip the round and say so.
 pub fn skipped_round(err: &StoreError) {
-    eprintln!("bfm: state lock unavailable, round skipped: {err}");
+    log::warn(
+        "store",
+        "state lock unavailable, round skipped",
+        &[("error", JsonValue::String(err.to_string()))],
+    );
 }
 
 impl LockFailed for () {
