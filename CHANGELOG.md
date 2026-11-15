@@ -10,6 +10,8 @@ The OSS repository is currently private.
 
 ### Added
 
+- A Docker image for the self-hosted server: `Dockerfile` builds `bfm-server` and the UI into a distroless image that runs as 65532 on port 8787, with a `bfm-server probe` healthcheck against `/readyz`. `compose.yml` runs it with `pgvector/pgvector:pg18` (`POSTGRES_PASSWORD` is required, `BFM_EMBEDDING_DRIVER` defaults to `none`). `scripts/image-smoke.sh` brings the stack up and checks `/readyz`, a write and recall, and the UI. `.github/workflows/image.yml` smoke-tests pull requests and, on `v*` tags behind the `release` environment, pushes a multi-arch image to `ghcr.io/superaligned-to/bfm`. `BFM_EMBEDDING_DRIVER` is now read by `bfm-server`.
+
 - `log_level` (`error`, `warn` or `info`, default `info`, also `BFM_LOG_LEVEL`). The leveled JSON logger moved from `bfm-server` into `bfm-core`, every line now carries a `component`, and the store and service layers log through it instead of printing to stderr. `scripts/check-eprintln.mjs`, part of `pnpm check:guards`, fails on `eprintln!` in non-test code of `bfm-service` and `bfm-store`.
 
 - `GET /readyz` and `HEAD /readyz`, answered before authentication: 200 `{"ok":true}` when the database answers within two seconds, its schema version is current and semantic search is warm, otherwise 503 `{"ok":false,"reasons":[...]}` with `database_unreachable`, `schema_stale` or `embeddings_warming`. `GET /v1/health` now carries `database` (`ok`, `schemaVersion`, `currentSchemaVersion`) and its `ok` is false when the schema is stale or the database is unreachable. `/healthz` is unchanged.

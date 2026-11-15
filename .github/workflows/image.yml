@@ -1,0 +1,126 @@
+name: Image
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - compose.yml
+      - scripts/image-smoke.sh
+      - crates/**
+      - apps/ui/**
+      - Cargo.toml
+      - Cargo.lock
+      - pnpm-lock.yaml
+      - .github/workflows/image.yml
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/superaligned-to/bfm
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build the image and run the compose smoke test
+        run: bash scripts/image-smoke.sh
+
+  build:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: smoke
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+      - name: Build and push by digest
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          docker buildx build \
+            --platform "$PLATFORM" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file meta.json .
+          mkdir -p digests
+          digest="$(jq -r '."containerimage.digest"' meta.json)"
+          touch "digests/${digest#sha256:}"
+
+      - name: Upload the digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-${{ strategy.job-index }}
+          path: digests/*
+          if-no-files-found: error
+
+  merge:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download the digests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: digests-*
+          path: digests
+          merge-multiple: true
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+      - name: Create the version tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          docker buildx imagetools create \
+            --tag "$IMAGE:${TAG#v}" \
+            $(for f in digests/*; do echo "$IMAGE@sha256:$(basename "$f")"; done)
+
+      - name: Record the digest
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          digest="$(docker buildx imagetools inspect "$IMAGE:${TAG#v}" --format '{{json .Manifest}}' | jq -r .digest)"
+          echo "$IMAGE:${TAG#v}@$digest" | tee image-digest.txt
+          echo "$IMAGE:${TAG#v}@$digest" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the digest record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digest
+          path: image-digest.txt
+          if-no-files-found: error

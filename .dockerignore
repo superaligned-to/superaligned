@@ -1,0 +1,15 @@
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates/
+!docs/openapi.json
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/ui/
+!apps/openclaw/package.json
+**/node_modules
+**/target
+apps/ui/dist
+**/.env*

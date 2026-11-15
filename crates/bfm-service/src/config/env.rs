@@ -40,6 +40,7 @@ pub fn env_config(env: &Env, data_dir: &str, storage_driver: &str) -> JsonValue 
         ("model_fast", "BFM_MODEL_FAST"),
         ("model_deep", "BFM_MODEL_DEEP"),
         ("llm_base_url", "BFM_LLM_BASE_URL"),
+        ("embedding_driver", "BFM_EMBEDDING_DRIVER"),
         ("embedding_model", "BFM_EMBEDDING_MODEL"),
         ("embedding_base_url", "BFM_EMBEDDING_BASE_URL"),
         ("embedding_dimensions", "BFM_EMBEDDING_DIMENSIONS"),
@@ -101,6 +102,16 @@ mod tests {
         assert_eq!(cfg.embedding_dimensions, Some(768));
         assert_eq!(cfg.pg_pool_max, 20);
         assert_eq!(cfg.http_max_connections, 128);
+    }
+
+    #[test]
+    fn the_embedding_driver_reaches_its_key() {
+        let cfg = cfg_of(&[("BFM_EMBEDDING_DRIVER", "none")]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.embedding_driver.as_str(), "none");
+        let e = cfg_of(&[("BFM_EMBEDDING_DRIVER", "bogus")])
+            .err()
+            .unwrap_or_default();
+        assert!(e.contains("embedding_driver"), "{e}");
     }
 
     #[test]

@@ -7,6 +7,8 @@ use bfm_core::compat::{Env, env_value, process_env};
 use bfm_server::boot::{BootOpts, boot, runtime};
 use bfm_service::config::{Config, default_home, env_config, parse_config};
 
+mod probe;
+
 fn trimmed(env: &Env, name: &str) -> Option<String> {
     env_value(env, name)
         .map(|v| v.trim().to_owned())
@@ -85,6 +87,9 @@ fn run() -> Result<(), String> {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("probe") {
+        std::process::exit(i32::from(!probe::ready(probe::port_of(&process_env()))));
+    }
     if let Err(e) = run() {
         bfm_core::log::error(
             "server",

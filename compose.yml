@@ -1,0 +1,37 @@
+services:
+  db:
+    image: pgvector/pgvector:pg18@sha256:c29f30688a9ad961691bdf0ec1650717cc132a5814619d80f80463d6e4c42e47
+    environment:
+      POSTGRES_USER: bfm
+      POSTGRES_DB: bfm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bfm -d bfm"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  bfm:
+    build:
+      context: .
+      args:
+        - CARGO_BUILD_JOBS
+    image: ghcr.io/superaligned-to/bfm:${BFM_VERSION:-local}
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      BFM_DATABASE_URL: postgres://bfm:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/bfm
+      BFM_PUBLIC_URL: ${BFM_PUBLIC_URL:-}
+      BFM_AUTH_EXPOSURE_ACKNOWLEDGED: "1"
+      BFM_EMBEDDING_DRIVER: ${BFM_EMBEDDING_DRIVER:-none}
+    ports:
+      - 127.0.0.1:${BFM_PORT:-8787}:8787
+    volumes:
+      - bfm-data:/data
+
+volumes:
+  pgdata:
+  bfm-data:
