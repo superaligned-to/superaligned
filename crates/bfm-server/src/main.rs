@@ -112,6 +112,13 @@ mod tests {
     const URL: (&str, &str) = ("BFM_DATABASE_URL", "postgres://u:p@db/bfm");
 
     #[test]
+    fn a_padded_storage_driver_is_accepted() {
+        let cfg = config_of(&env_of([URL, ("BFM_STORAGE_DRIVER", " postgres ")]))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.storage_driver, StorageDriver::Postgres);
+    }
+
+    #[test]
     fn the_database_url_alone_is_a_config() {
         let cfg = config_of(&env_of([URL])).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.storage_driver, StorageDriver::Postgres);

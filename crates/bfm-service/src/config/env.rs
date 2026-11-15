@@ -2,8 +2,39 @@ use bfm_core::compat::{Env, env_value};
 use bfm_core::js_json::JsonValue;
 
 use super::LlmProvider;
+use super::parse::set_key;
 
-fn trimmed(env: &Env, name: &str) -> Option<String> {
+pub struct EnvKey {
+    pub name: &'static str,
+    pub key: &'static str,
+    pub file: bool,
+}
+
+const fn ek(name: &'static str, key: &'static str, file: bool) -> EnvKey {
+    EnvKey { name, key, file }
+}
+
+pub const ENV_KEYS: [EnvKey; 17] = [
+    ek("BFM_STORAGE_DRIVER", "storage_driver", true),
+    ek("BFM_CACHE_DRIVER", "cache_driver", true),
+    ek("BFM_LOG_LEVEL", "log_level", true),
+    ek("BFM_NAMESPACE", "default_namespace", false),
+    ek("BFM_LISTEN_ADDRESS", "listen_address", false),
+    ek("BFM_LISTEN_PORT", "listen_port", false),
+    ek("BFM_PUBLIC_URL", "ui_origins", false),
+    ek("BFM_LLM_PROVIDER", "llm_provider", false),
+    ek("BFM_LLM_BASE_URL", "llm_base_url", false),
+    ek("BFM_MODEL_FAST", "model_fast", false),
+    ek("BFM_MODEL_DEEP", "model_deep", false),
+    ek("BFM_EMBEDDING_DRIVER", "embedding_driver", false),
+    ek("BFM_EMBEDDING_MODEL", "embedding_model", false),
+    ek("BFM_EMBEDDING_BASE_URL", "embedding_base_url", false),
+    ek("BFM_EMBEDDING_DIMENSIONS", "embedding_dimensions", false),
+    ek("BFM_PG_POOL_MAX", "pg_pool_max", false),
+    ek("BFM_HTTP_MAX_CONNECTIONS", "http_max_connections", false),
+];
+
+pub(super) fn trimmed(env: &Env, name: &str) -> Option<String> {
     env_value(env, name)
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty())
@@ -13,46 +44,37 @@ fn s(v: &str) -> JsonValue {
     JsonValue::String(v.to_owned())
 }
 
+fn named(ns: &str) -> JsonValue {
+    JsonValue::Array(vec![JsonValue::Object(vec![("name".to_owned(), s(ns))])])
+}
+
 #[must_use]
 pub fn env_config(env: &Env, data_dir: &str, storage_driver: &str) -> JsonValue {
-    let ns = trimmed(env, "BFM_NAMESPACE").unwrap_or_else(|| "default".to_owned());
-    let provider =
-        trimmed(env, "BFM_LLM_PROVIDER").unwrap_or_else(|| LlmProvider::OpenAi.as_str().to_owned());
-    let addr = trimmed(env, "BFM_LISTEN_ADDRESS").unwrap_or_else(|| "0.0.0.0".to_owned());
-    let port = trimmed(env, "BFM_LISTEN_PORT").map_or(JsonValue::Number(8787.0), |v| s(&v));
     let mut m: Vec<(String, JsonValue)> = vec![
         ("data_dir".to_owned(), s(data_dir)),
         ("storage_driver".to_owned(), s(storage_driver)),
-        ("default_namespace".to_owned(), s(&ns)),
-        (
-            "namespaces".to_owned(),
-            JsonValue::Array(vec![JsonValue::Object(vec![("name".to_owned(), s(&ns))])]),
-        ),
-        ("listen_address".to_owned(), s(&addr)),
-        ("listen_port".to_owned(), port),
-        ("llm_provider".to_owned(), s(&provider)),
+        ("default_namespace".to_owned(), s("default")),
+        ("namespaces".to_owned(), named("default")),
+        ("listen_address".to_owned(), s("0.0.0.0")),
+        ("listen_port".to_owned(), JsonValue::Number(8787.0)),
+        ("llm_provider".to_owned(), s(LlmProvider::OpenAi.as_str())),
         (
             "codex_home".to_owned(),
             s(&format!("{}/codex", data_dir.trim_end_matches('/'))),
         ),
     ];
-    for (key, name) in [
-        ("model_fast", "BFM_MODEL_FAST"),
-        ("model_deep", "BFM_MODEL_DEEP"),
-        ("llm_base_url", "BFM_LLM_BASE_URL"),
-        ("embedding_driver", "BFM_EMBEDDING_DRIVER"),
-        ("embedding_model", "BFM_EMBEDDING_MODEL"),
-        ("embedding_base_url", "BFM_EMBEDDING_BASE_URL"),
-        ("embedding_dimensions", "BFM_EMBEDDING_DIMENSIONS"),
-        ("pg_pool_max", "BFM_PG_POOL_MAX"),
-        ("http_max_connections", "BFM_HTTP_MAX_CONNECTIONS"),
-    ] {
-        if let Some(v) = trimmed(env, name) {
-            m.push((key.to_owned(), s(&v)));
+    for e in ENV_KEYS.iter().filter(|e| !e.file) {
+        let Some(v) = trimmed(env, e.name) else {
+            continue;
+        };
+        match e.key {
+            "default_namespace" => {
+                set_key(&mut m, "namespaces", named(&v));
+                set_key(&mut m, e.key, s(&v));
+            }
+            "ui_origins" => set_key(&mut m, e.key, JsonValue::Array(vec![s(&v)])),
+            _ => set_key(&mut m, e.key, s(&v)),
         }
-    }
-    if let Some(v) = trimmed(env, "BFM_PUBLIC_URL") {
-        m.push(("ui_origins".to_owned(), JsonValue::Array(vec![s(&v)])));
     }
     JsonValue::Object(m)
 }
@@ -165,5 +187,40 @@ mod tests {
         );
         assert!(namespaces[0].get("readPrincipals").is_none());
         assert!(namespaces[0].get("writePrincipals").is_none());
+    }
+
+    #[test]
+    fn a_padded_storage_driver_is_accepted() {
+        let env = env_of([
+            ("BFM_STORAGE_DRIVER", " postgres "),
+            ("BFM_DATABASE_URL", "postgres://u:p@db/bfm"),
+        ]);
+        let cfg = parse_config(&env_config(&env, "/data", "postgres"), &env, "/home/x")
+            .unwrap_or_else(|e| panic!("{}", e.text()));
+        assert_eq!(cfg.storage_driver, crate::config::StorageDriver::Postgres);
+    }
+
+    #[test]
+    fn env_overrides_the_file_and_blank_env_does_not() {
+        let file = JsonValue::Object(vec![("log_level".to_owned(), s("error"))]);
+        let level = |v: &str| {
+            let env = env_of([("BFM_LOG_LEVEL", v)]);
+            parse_config(&file, &env, "/home/x")
+                .unwrap_or_else(|e| panic!("{}", e.text()))
+                .log_level
+        };
+        assert_eq!(level(" warn "), crate::config::LogLevel::Warn);
+        assert_eq!(level("  "), crate::config::LogLevel::Error);
+    }
+
+    #[test]
+    fn every_variable_is_documented() {
+        let cfg_doc = include_str!("../../../../docs/configuration.md");
+        let host_doc = include_str!("../../../../docs/self-hosting.md");
+        for e in &ENV_KEYS {
+            let tok = format!("`{}`", e.name);
+            assert!(cfg_doc.contains(&tok), "configuration.md lacks {}", e.name);
+            assert!(host_doc.contains(&tok), "self-hosting.md lacks {}", e.name);
+        }
     }
 }

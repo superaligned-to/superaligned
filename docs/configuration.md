@@ -105,15 +105,27 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 
 `bfm-server` is the Docker image's binary. It runs on PostgreSQL only and exits with an error when `BFM_STORAGE_DRIVER` is `sqlite` or `postgres-embedded`. It reads no config file; these variables build its configuration, and `BFM_DATABASE_URL`, `BFM_LLM_API_KEY` and `BFM_EMBEDDING_API_KEY` supply the secrets. The full variable reference and the deployment guide are in [self-hosting.md](self-hosting.md).
 
-| Variable                   | Key                    | Default   |
-| -------------------------- | ---------------------- | --------- |
-| `BFM_LISTEN_ADDRESS`       | `listen_address`       | `0.0.0.0` |
-| `BFM_LISTEN_PORT`          | `listen_port`          | `8787`    |
-| `BFM_PUBLIC_URL`           | `ui_origins` (one URL) | none      |
-| `BFM_EMBEDDING_BASE_URL`   | `embedding_base_url`   | none      |
-| `BFM_EMBEDDING_DIMENSIONS` | `embedding_dimensions` | none      |
-| `BFM_PG_POOL_MAX`          | `pg_pool_max`          | `10`      |
-| `BFM_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`      |
+| Variable                   | Key                    | Default             |
+| -------------------------- | ---------------------- | ------------------- |
+| `BFM_STORAGE_DRIVER`       | `storage_driver`       | none                |
+| `BFM_CACHE_DRIVER`         | `cache_driver`         | none                |
+| `BFM_LOG_LEVEL`            | `log_level`            | `info`              |
+| `BFM_NAMESPACE`            | `default_namespace`    | `default`           |
+| `BFM_LISTEN_ADDRESS`       | `listen_address`       | `0.0.0.0`           |
+| `BFM_LISTEN_PORT`          | `listen_port`          | `8787`              |
+| `BFM_PUBLIC_URL`           | `ui_origins` (one URL) | none                |
+| `BFM_LLM_PROVIDER`         | `llm_provider`         | `openai`            |
+| `BFM_LLM_BASE_URL`         | `llm_base_url`         | none                |
+| `BFM_MODEL_FAST`           | `model_fast`           | none                |
+| `BFM_MODEL_DEEP`           | `model_deep`           | none                |
+| `BFM_EMBEDDING_DRIVER`     | `embedding_driver`     | `openai-compatible` |
+| `BFM_EMBEDDING_MODEL`      | `embedding_model`      | none                |
+| `BFM_EMBEDDING_BASE_URL`   | `embedding_base_url`   | none                |
+| `BFM_EMBEDDING_DIMENSIONS` | `embedding_dimensions` | none                |
+| `BFM_PG_POOL_MAX`          | `pg_pool_max`          | `10`                |
+| `BFM_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`                |
+
+Only `BFM_STORAGE_DRIVER`, `BFM_CACHE_DRIVER` and `BFM_LOG_LEVEL` override a config file; the other variables apply only when `bfm-server` builds its configuration. An empty or whitespace-only value counts as unset.
 
 `BFM_UI_DIR` names a directory with a built UI (`index.html` required); `bfm-server` serves it on non-API GET and HEAD paths and exits with an error when `index.html` is missing, and with it unset those paths answer 404.
 

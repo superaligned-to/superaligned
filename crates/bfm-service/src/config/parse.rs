@@ -6,12 +6,13 @@ use std::path::Path;
 
 use bfm_core::js_json::JsonValue;
 
+use super::env::{ENV_KEYS, trimmed};
 #[cfg(test)]
 use super::schema::Default;
 use super::schema::{FIELDS, config_fields};
 use super::validate::{default_value, validate};
 use super::{ConfigError, SECRET_ENV, expand_tilde, join_path, secret_env_value};
-use bfm_core::compat::{Env, env_value};
+use bfm_core::compat::Env;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamespacePolicy {
@@ -551,7 +552,7 @@ fn has_key(object: &[(String, JsonValue)], key: &str) -> bool {
     object.iter().any(|(name, _)| name == key)
 }
 
-fn set_key(object: &mut Vec<(String, JsonValue)>, key: &str, value: JsonValue) {
+pub(super) fn set_key(object: &mut Vec<(String, JsonValue)>, key: &str, value: JsonValue) {
     if let Some(slot) = object.iter_mut().find(|(name, _)| name == key) {
         slot.1 = value;
         return;
@@ -576,14 +577,10 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
             set_key(&mut merged, entry.key, JsonValue::String(value));
         }
     }
-    if let Some(value) = env_value(env, "BFM_STORAGE_DRIVER") {
-        set_key(&mut merged, "storage_driver", JsonValue::String(value));
-    }
-    if let Some(value) = env_value(env, "BFM_LOG_LEVEL") {
-        set_key(&mut merged, "log_level", JsonValue::String(value));
-    }
-    if let Some(value) = env_value(env, "BFM_CACHE_DRIVER") {
-        set_key(&mut merged, "cache_driver", JsonValue::String(value));
+    for e in ENV_KEYS.iter().filter(|e| e.file) {
+        if let Some(value) = trimmed(env, e.name) {
+            set_key(&mut merged, e.key, JsonValue::String(value));
+        }
     }
     if merged
         .iter()
