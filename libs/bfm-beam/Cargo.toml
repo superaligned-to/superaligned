@@ -1,0 +1,14 @@
+[package]
+name = "bfm-beam"
+description = "Deterministic best-first graph traversal with a bounded beam, a score floor and a node budget."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["graph", "traversal", "beam-search", "best-first"]
+categories = ["algorithms", "data-structures"]
+
+[lints]
+workspace = true
