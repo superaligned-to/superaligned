@@ -52,7 +52,8 @@ Writing the same content twice returns the existing id with `duplicate: true`.
 ## Ingest raw material
 
 Don't write memories by hand when you have the source. Send conversation turns
-or documents and the server extracts memories, entities and relations itself.
+or documents and the server extracts memories, entities and relations itself,
+using the extraction model it is configured with.
 
 ```rust,no_run
 use bfm::{Client, Item, Kind, Role, Turn};
