@@ -59,67 +59,18 @@ pub const SECTIONS: [Section; 4] = [
     },
 ];
 
-pub const MEMORIES_SECTION: SectionId = SectionId::Memories;
-
-#[must_use]
-pub fn section_max_chars(id: SectionId) -> Option<usize> {
-    SECTIONS
-        .iter()
-        .find(|section| section.id == id)
-        .and_then(|section| section.max_chars)
-}
-
-#[must_use]
-pub fn section_title(id: SectionId) -> &'static str {
-    SECTIONS
-        .iter()
-        .find(|section| section.id == id)
-        .map_or(id.as_str(), |section| section.title)
-}
-
-#[must_use]
-pub fn section_order() -> [SectionId; 4] {
-    SECTIONS.map(|s| s.id)
-}
-
-/// Four characters per token for Latin text, closer to one for CJK. Exact
-/// counting would need the model's tokenizer, which is not available offline;
-/// over-estimating CJK is the safe direction for a budget.
-#[must_use]
-pub fn estimate_tokens(text: &str) -> usize {
-    if text.is_empty() {
-        return 0;
-    }
-    let mut latin: usize = 0;
-    let mut wide: usize = 0;
-    for character in text.chars() {
-        if is_wide(character) {
-            wide += 1;
-        } else {
-            latin += 1;
-        }
-    }
-    latin.div_ceil(4) + wide
-}
-
-/// The `/[　-鿿가-힯＀-￯]/u` ranges, verbatim: U+3000–U+9FFF, U+AC00–U+D7AF
-/// and U+FF00–U+FFEF.
-fn is_wide(character: char) -> bool {
-    matches!(
-        character,
-        '\u{3000}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{ff00}'..='\u{ffef}'
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn caps() -> [Option<usize>; 4] {
+        SECTIONS.map(|s| s.max_chars)
+    }
+
     #[test]
     fn the_section_set_is_four_long_and_ordered() {
-        assert_eq!(SECTIONS.len(), 4);
         assert_eq!(
-            section_order(),
+            SECTIONS.map(|s| s.id),
             [
                 SectionId::Profile,
                 SectionId::Entities,
@@ -128,43 +79,27 @@ mod tests {
             ]
         );
         assert_eq!(
-            section_order().map(SectionId::as_str),
+            SECTIONS.map(|s| s.id.as_str()),
             ["profile", "entities", "transcript", "memories"]
         );
     }
 
     #[test]
     fn memories_are_ordered_last_so_the_reserve_has_somewhere_to_spend() {
-        assert_eq!(section_order().last(), Some(&SectionId::Memories));
+        assert_eq!(SECTIONS.last().map(|s| s.id), Some(SectionId::Memories));
     }
 
     #[test]
-    fn the_declared_caps_are_the_node_table() {
-        assert_eq!(section_max_chars(SectionId::Profile), Some(1200));
-        assert_eq!(section_max_chars(SectionId::Entities), Some(2400));
-        assert_eq!(section_max_chars(SectionId::Transcript), None);
-        assert_eq!(section_max_chars(SectionId::Memories), None);
-        assert_eq!(section_title(SectionId::Memories), "Relevant memories");
-        assert_eq!(section_title(SectionId::Profile), "User profile");
-        assert_eq!(section_title(SectionId::Entities), "Related entities");
-        assert_eq!(section_title(SectionId::Transcript), "Source turns");
-    }
-
-    #[test]
-    fn token_estimation_charges_wide_scripts_more_than_latin() {
-        assert!(estimate_tokens("日本語のテキスト") > estimate_tokens("latin text here"));
-        assert_eq!(estimate_tokens(""), 0);
-    }
-
-    #[test]
-    fn token_estimation_is_four_latin_characters_per_token_and_one_per_wide_char() {
-        assert_eq!(estimate_tokens("a"), 1);
-        assert_eq!(estimate_tokens("abcd"), 1);
-        assert_eq!(estimate_tokens("abcde"), 2);
-        assert_eq!(estimate_tokens("日"), 1);
-        assert_eq!(estimate_tokens("日本語"), 3);
-        // The U+FF00 block is wide by the recorded range, not by any script
-        // property; a fullwidth form is one token.
-        assert_eq!(estimate_tokens("\u{ff21}"), 1);
+    fn the_declared_caps_and_titles_are_the_section_table() {
+        assert_eq!(caps(), [Some(1200), Some(2400), None, None]);
+        assert_eq!(
+            SECTIONS.map(|s| s.title),
+            [
+                "User profile",
+                "Related entities",
+                "Source turns",
+                "Relevant memories"
+            ]
+        );
     }
 }

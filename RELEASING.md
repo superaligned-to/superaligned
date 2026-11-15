@@ -27,6 +27,7 @@ Each has a tag prefix: `<crate>-v` for a crate, and `sdk-rs-v`, `sdk-ts-v` or
 | ------------- | ------------------ | --------------- |
 | `bfm-reldate` | `libs/bfm-reldate` | `bfm-reldate-v` |
 | `bfm-beam`    | `libs/bfm-beam`    | `bfm-beam-v`    |
+| `bfm-ctxpack` | `libs/bfm-ctxpack` | `bfm-ctxpack-v` |
 
 ## Internal crates
 

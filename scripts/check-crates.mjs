@@ -63,6 +63,7 @@ import { fileURLToPath } from "node:url";
 // counts, and its only dependency, `chrono`, was already counted.
 // Unchanged by `bfm-beam` (2026-11-15): a workspace member with no dependencies.
 // Unchanged by `bfm-scrub` (2026-11-15): a workspace member with no dependencies.
+// Unchanged by `bfm-ctxpack` (2026-11-15): a workspace member with no dependencies.
 export const MAX_RUNTIME_CRATES = 23;
 
 // First measurement: 262 external packages in the normal-edge closure of the

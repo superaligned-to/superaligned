@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 bfm-beam = { workspace = true }
+bfm-ctxpack = { workspace = true }
 bfm-reldate = { workspace = true }
 bfm-scrub = { workspace = true }
 # Pinned; the reasons and the ceiling live in scripts/check-crates.mjs.

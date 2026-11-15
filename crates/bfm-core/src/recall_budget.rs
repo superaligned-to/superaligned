@@ -7,18 +7,14 @@
 
 use std::collections::BTreeMap;
 
-use crate::recall_sections::{
-    MEMORIES_SECTION, SectionId, estimate_tokens, section_max_chars, section_order, section_title,
-};
+pub use bfm_ctxpack::{Budget, SEPARATOR};
+use bfm_ctxpack::{Fill, Group, Heuristic, Item, Section, pack};
 
-pub const SEPARATOR: &str = "\n\n---\n\n";
-const SEPARATOR_CHARS: usize = SEPARATOR.len();
+use crate::recall_sections::{SECTIONS, SectionId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SectionChunk {
     pub text: String,
-    /// Atomic chunks are included whole or not at all.
-    pub atomic: bool,
     pub id: Option<String>,
     pub locator: Option<String>,
     /// The day a memory chunk is listed under: a sortable key and the heading text.
@@ -30,15 +26,13 @@ impl SectionChunk {
     pub fn text(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            atomic: false,
             id: None,
             locator: None,
             day: None,
         }
     }
 
-    /// A memory chunk: atomic, and carrying the id and locator the result
-    /// reports back.
+    /// A memory chunk: carrying the id and locator the result reports back.
     #[must_use]
     pub fn memory(
         text: impl Into<String>,
@@ -47,7 +41,6 @@ impl SectionChunk {
     ) -> Self {
         Self {
             text: text.into(),
-            atomic: true,
             id: Some(id.into()),
             locator: Some(locator.into()),
             day: None,
@@ -88,315 +81,62 @@ pub struct AssembleResult {
     pub omitted: Vec<SectionId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Budget {
-    pub chars: usize,
-    pub tokens: usize,
-}
-
 #[must_use]
 pub fn assemble_sections(buckets: &[SectionBucket], budget: Budget) -> AssembleResult {
-    // A zero budget omits everything and says so. Coercing it upward would
-    // break the documented contract that zero disables injection.
-    if budget.chars == 0 || budget.tokens == 0 {
-        return AssembleResult {
-            context: String::new(),
-            truncated: true,
-            included_memories: Vec::new(),
-            omitted: buckets
+    let by_id: BTreeMap<SectionId, &SectionBucket> = buckets.iter().map(|b| (b.id, b)).collect();
+    let sections: Vec<Section<SectionId>> = SECTIONS
+        .iter()
+        .filter_map(|s| {
+            let bucket = by_id.get(&s.id)?;
+            let dated = bucket.chunks.iter().any(|c| c.day.is_some());
+            let items = bucket
+                .chunks
                 .iter()
-                .filter(|bucket| !bucket.chunks.is_empty())
-                .map(|bucket| bucket.id)
-                .collect(),
-        };
-    }
-
-    let mut by_id: BTreeMap<SectionId, &SectionBucket> = BTreeMap::new();
-    for bucket in buckets {
-        by_id.insert(bucket.id, bucket);
-    }
-    let order: Vec<SectionId> = section_order()
-        .into_iter()
-        .filter(|id| {
-            by_id
-                .get(id)
-                .is_some_and(|bucket| !bucket.chunks.is_empty())
+                .map(|c| {
+                    let item = Item::new(c.text.as_str());
+                    match &c.day {
+                        Some((k, l)) => item.grouped(Group::new(k.as_str(), l.as_str())),
+                        None if dated => item.grouped(Group::new("~", "Undated")),
+                        None => item,
+                    }
+                })
+                .collect();
+            let atomic = matches!(s.id, SectionId::Memories | SectionId::Transcript);
+            Some(Section {
+                key: s.id,
+                title: s.title.to_owned(),
+                fill: if atomic { Fill::Atomic } else { Fill::Truncate },
+                cap: s.max_chars,
+                reserve: s.id == SectionId::Memories,
+                items,
+            })
         })
         .collect();
-    let memory_index = order.iter().position(|id| *id == MEMORIES_SECTION);
 
-    // The reserve covers the memory, its separator AND the memories heading —
-    // holding back only the memory leaves the heading to eat it.
-    let memories_heading = format!("## {}\n\n", section_title(MEMORIES_SECTION));
-    let reserve = match memory_index {
-        None => None,
-        Some(_) => first_atomic_reserve(by_id.get(&MEMORIES_SECTION).copied(), budget),
-    };
-
-    let mut rendered: Vec<String> = Vec::new();
-    let mut included_memories: Vec<IncludedMemory> = Vec::new();
-    let mut omitted: Vec<SectionId> = Vec::new();
-    let mut used_chars: usize = 0;
-    let mut used_tokens: usize = 0;
-    let mut truncated = false;
-
-    for (position, id) in order.iter().enumerate() {
-        let Some(bucket) = by_id.get(id).copied() else {
-            continue;
-        };
-
-        let separator_chars = if rendered.is_empty() {
-            0
-        } else {
-            SEPARATOR_CHARS
-        };
-        let separator_tokens = if rendered.is_empty() {
-            0
-        } else {
-            estimate_tokens(SEPARATOR)
-        };
-
-        // Sections ordered before memories must leave the reserve on the table,
-        // so at least one whole memory survives however fat they are.
-        let hold_back = reserve.is_some() && memory_index.is_some_and(|index| position < index);
-        let hold_back_chars = if hold_back {
-            reserve.map_or(0, |reserve| reserve.chars)
-                + SEPARATOR_CHARS
-                + memories_heading.chars().count()
-        } else {
-            0
-        };
-        let hold_back_tokens = if hold_back {
-            reserve.map_or(0, |reserve| reserve.tokens)
-                + estimate_tokens(SEPARATOR)
-                + estimate_tokens(&memories_heading)
-        } else {
-            0
-        };
-
-        // The heading is part of what this section costs, so it comes out of
-        // the section's own allocation rather than out of the reserve held for
-        // memories.
-        let heading = format!("## {}\n\n", section_title(*id));
-        let cap = section_max_chars(*id).unwrap_or(usize::MAX);
-        let available_chars = budget
-            .chars
-            .saturating_sub(used_chars)
-            .saturating_sub(separator_chars)
-            .saturating_sub(hold_back_chars)
-            .saturating_sub(heading.chars().count())
-            .min(cap);
-        let available_tokens = budget
-            .tokens
-            .saturating_sub(used_tokens)
-            .saturating_sub(separator_tokens)
-            .saturating_sub(hold_back_tokens)
-            .saturating_sub(estimate_tokens(&heading));
-        if available_chars == 0 || available_tokens == 0 {
-            truncated = true;
-            omitted.push(*id);
-            continue;
-        }
-
-        let body = match *id {
-            MEMORIES_SECTION | SectionId::Transcript => render_memories(
-                bucket,
-                available_chars,
-                available_tokens,
-                &mut included_memories,
-            ),
-            _ => render_truncatable(bucket, available_chars, available_tokens),
-        };
-
-        if body.text.is_empty() {
-            if body.truncated {
-                truncated = true;
-            }
-            omitted.push(*id);
-            continue;
-        }
-        if body.truncated {
-            truncated = true;
-        }
-
-        let block = format!("{heading}{}", body.text);
-        used_chars += block.chars().count() + separator_chars;
-        used_tokens += estimate_tokens(&block) + separator_tokens;
-        rendered.push(block);
-    }
-
-    AssembleResult {
-        context: rendered.join(SEPARATOR),
-        truncated,
-        included_memories,
-        omitted,
-    }
-}
-
-fn first_atomic_reserve(bucket: Option<&SectionBucket>, budget: Budget) -> Option<Reserve> {
-    for chunk in bucket.map_or(&[][..], |bucket| bucket.chunks.as_slice()) {
-        if !chunk.atomic {
-            continue;
-        }
-        let chars = chunk.text.chars().count();
-        let tokens = estimate_tokens(&chunk.text);
-        if chars <= budget.chars && tokens <= budget.tokens {
-            return Some(Reserve { chars, tokens });
-        }
-    }
-    None
-}
-
-#[derive(Clone, Copy)]
-struct Reserve {
-    chars: usize,
-    tokens: usize,
-}
-
-struct Body {
-    text: String,
-    truncated: bool,
-}
-
-const UNDATED: &str = "Undated";
-
-/// Admits memories in rank order, then lists them by day under a heading per day, oldest
-/// first, with undated memories last. Headings count against the budget when first used.
-fn render_by_day(
-    bucket: &SectionBucket,
-    available_chars: usize,
-    available_tokens: usize,
-    included: &mut Vec<IncludedMemory>,
-) -> Body {
-    let mut groups: BTreeMap<String, (String, Vec<&str>)> = BTreeMap::new();
-    let mut chars: usize = 0;
-    let mut tokens: usize = 0;
-    let mut truncated = false;
-    for chunk in &bucket.chunks {
-        let (key, label) = chunk.day.as_ref().map_or_else(
-            || ("~".to_owned(), UNDATED.to_owned()),
-            |(k, l)| (k.clone(), l.clone()),
-        );
-        let heading = format!("### {label}");
-        let new_group = !groups.contains_key(&key);
-        let cost = chunk.text.chars().count()
-            + 2
-            + if new_group {
-                heading.chars().count() + 2
-            } else {
-                0
-            };
-        let cost_tokens = estimate_tokens(&chunk.text)
-            + if new_group {
-                estimate_tokens(&heading)
-            } else {
-                0
-            };
-        if chars + cost > available_chars || tokens + cost_tokens > available_tokens {
-            truncated = true;
-            continue;
-        }
-        chars += cost;
-        tokens += cost_tokens;
-        groups
-            .entry(key)
-            .or_insert_with(|| (heading, Vec::new()))
-            .1
-            .push(&chunk.text);
-        if let (Some(id), Some(locator)) = (&chunk.id, &chunk.locator) {
-            included.push(IncludedMemory {
-                id: id.clone(),
-                locator: locator.clone(),
-            });
-        }
-    }
-    let text = groups
-        .into_values()
-        .map(|(heading, lines)| format!("{heading}\n\n{}", lines.join("\n\n")))
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    Body { text, truncated }
-}
-
-fn render_memories(
-    bucket: &SectionBucket,
-    available_chars: usize,
-    available_tokens: usize,
-    included: &mut Vec<IncludedMemory>,
-) -> Body {
-    if bucket.chunks.iter().any(|c| c.day.is_some()) {
-        return render_by_day(bucket, available_chars, available_tokens, included);
-    }
-    let mut parts: Vec<&str> = Vec::new();
-    let mut chars: usize = 0;
-    let mut tokens: usize = 0;
-    let mut truncated = false;
-
-    for chunk in &bucket.chunks {
-        let join_chars = if parts.is_empty() { 0 } else { 2 };
-        let cost = chunk.text.chars().count() + join_chars;
-        let cost_tokens = estimate_tokens(&chunk.text);
-        if chars + cost > available_chars || tokens + cost_tokens > available_tokens {
-            // A later, smaller memory may still fit; keep going rather than
-            // stopping.
-            truncated = true;
-            continue;
-        }
-        parts.push(&chunk.text);
-        chars += cost;
-        tokens += cost_tokens;
-        if let (Some(id), Some(locator)) = (&chunk.id, &chunk.locator) {
-            included.push(IncludedMemory {
-                id: id.clone(),
-                locator: locator.clone(),
-            });
-        }
-    }
-    Body {
-        text: parts.join("\n\n"),
-        truncated,
-    }
-}
-
-fn render_truncatable(
-    bucket: &SectionBucket,
-    available_chars: usize,
-    available_tokens: usize,
-) -> Body {
-    let joined = bucket
-        .chunks
+    let packed = pack(&sections, budget, &Heuristic);
+    let included_memories = packed
+        .included
         .iter()
-        .map(|chunk| chunk.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    if joined.chars().count() <= available_chars && estimate_tokens(&joined) <= available_tokens {
-        return Body {
-            text: joined,
-            truncated: false,
-        };
-    }
-    let marker = "\n\n…(trimmed)";
-    let mut cut = available_chars.saturating_sub(marker.chars().count());
-    let mut text: String = joined.chars().take(cut).collect();
-    while !text.is_empty() && estimate_tokens(&text) + estimate_tokens(marker) > available_tokens {
-        cut = cut * 9 / 10;
-        text = joined.chars().take(cut).collect();
-    }
-    if text.trim().is_empty() {
-        return Body {
-            text: String::new(),
-            truncated: true,
-        };
-    }
-    Body {
-        text: format!("{text}{marker}"),
-        truncated: true,
+        .filter_map(|(id, n)| {
+            let chunk = by_id.get(id)?.chunks.get(*n)?;
+            Some(IncludedMemory {
+                id: chunk.id.clone()?,
+                locator: chunk.locator.clone()?,
+            })
+        })
+        .collect();
+    AssembleResult {
+        context: packed.text,
+        truncated: packed.truncated,
+        included_memories,
+        omitted: packed.omitted,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bfm_ctxpack::estimate_tokens;
 
     fn memory(id: &str, text: &str) -> SectionChunk {
         SectionChunk::memory(text, id, format!("ns/memories/2026-03-01/{id}.md"))
