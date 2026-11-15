@@ -72,15 +72,18 @@ const HARDENING: [(&str, &str); 3] = [
     ("x-content-type-options", "nosniff"),
 ];
 
-/// The reply for a browser navigation to a path the API does not serve.
-#[must_use]
-pub fn not_found() -> Reply {
-    let mut reply = err_reply(404, "not found");
+pub(crate) fn harden(mut reply: Reply) -> Reply {
     let hardening = HARDENING
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()));
     reply.headers.splice(0..0, hardening);
     reply
+}
+
+/// The reply for a browser navigation to a path the API does not serve.
+#[must_use]
+pub fn not_found() -> Reply {
+    harden(err_reply(404, "not found"))
 }
 
 #[cfg(test)]

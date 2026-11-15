@@ -263,3 +263,129 @@ async fn the_stale_ok_header_marks_the_hit_under_the_bfm_name_only() {
     assert!(hit.headers.contains_key("x-bfm-cache"));
     assert!(!hit.headers.contains_key("x-memory-cache"));
 }
+
+async fn get_ui(
+    live: &bfm_tests::http_bridge::Live,
+    method: &str,
+    target: &str,
+) -> bfm_tests::http_bridge::Parsed {
+    let host = format!("127.0.0.1:{}", live.port);
+    let spec = serde_json::json!({
+        "method": method,
+        "target": target,
+        "headers": [["Host", "{host}"]]
+    });
+    parse(&exchange(live.port, wire(&spec, &host)).await, &host)
+}
+
+fn header<'a>(res: &'a bfm_tests::http_bridge::Parsed, name: &str) -> Option<&'a str> {
+    res.headers.get(name).map(String::as_str)
+}
+
+fn assert_hardened(res: &bfm_tests::http_bridge::Parsed) {
+    assert_eq!(
+        header(res, "content-security-policy"),
+        Some("frame-ancestors 'none'")
+    );
+    assert_eq!(header(res, "x-frame-options"), Some("DENY"));
+    assert_eq!(header(res, "x-content-type-options"), Some("nosniff"));
+}
+
+#[tokio::test]
+async fn a_ui_dir_serves_the_built_ui_with_cache_rules_and_spa_fallback() {
+    let root = std::env::temp_dir().join(format!("bfm-ui-wire-{}", std::process::id()));
+    let ui = root.join("ui");
+    std::fs::create_dir_all(ui.join("assets")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(ui.join("index.html"), "<html>app</html>").unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(ui.join("assets/app-abc123.js"), "let a=1;").unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(ui.join("favicon.svg"), "<svg/>").unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(root.join("secret.txt"), "TOPSECRET").unwrap_or_else(|e| panic!("{e}"));
+
+    let doc = fixture();
+    let mut cfg = server_cfg(&doc);
+    cfg.ui_dir = Some(ui.clone());
+    let live = boot(local_gate(), Arc::new(Stub), cfg).await;
+
+    let index = get_ui(&live, "GET", "/").await;
+    assert_eq!(index.status, 200);
+    assert_eq!(index.body, "<html>app</html>");
+    assert_eq!(
+        header(&index, "content-type"),
+        Some("text/html; charset=utf-8")
+    );
+    assert_eq!(header(&index, "cache-control"), Some("no-cache"));
+    assert_hardened(&index);
+
+    let js = get_ui(&live, "GET", "/assets/app-abc123.js").await;
+    assert_eq!(js.status, 200);
+    assert_eq!(
+        header(&js, "content-type"),
+        Some("text/javascript; charset=utf-8")
+    );
+    assert_eq!(
+        header(&js, "cache-control"),
+        Some("public, max-age=31536000, immutable")
+    );
+    let icon = get_ui(&live, "GET", "/favicon.svg").await;
+    assert_eq!(icon.status, 200);
+    assert_eq!(header(&icon, "cache-control"), Some("no-cache"));
+
+    for path in ["/memories/m_1", "/settings"] {
+        let res = get_ui(&live, "GET", path).await;
+        assert_eq!(res.status, 200, "{path}");
+        assert_eq!(res.body, "<html>app</html>", "{path}");
+        assert_eq!(header(&res, "cache-control"), Some("no-cache"), "{path}");
+    }
+    let missing = get_ui(&live, "GET", "/assets/missing.js").await;
+    assert_eq!(missing.status, 404);
+    assert_hardened(&missing);
+
+    let head = get_ui(&live, "HEAD", "/").await;
+    assert_eq!(head.status, 200);
+    assert_eq!(
+        header(&head, "content-type"),
+        Some("text/html; charset=utf-8")
+    );
+    assert!(head.body.is_empty());
+
+    for path in [
+        "/../secret.txt",
+        "/%2e%2e/secret.txt",
+        "/assets/%2e%2e/%2e%2e/secret.txt",
+        "/..%2fsecret.txt",
+        "/..%5csecret.txt",
+        "/.hidden",
+        "/assets/.%2e/secret.txt",
+    ] {
+        let res = get_ui(&live, "GET", path).await;
+        assert!(!res.body.contains("TOPSECRET"), "{path}");
+    }
+
+    for path in ["/healthz", "/readyz"] {
+        let res = get_ui(&live, "GET", path).await;
+        assert_eq!(
+            header(&res, "content-type"),
+            Some("application/json"),
+            "{path}"
+        );
+    }
+    assert_eq!(get_ui(&live, "GET", "/metrics").await.status, 404);
+    assert_hardened(&get_ui(&live, "GET", "/metrics").await);
+    let api = get_ui(&live, "GET", "/v1/nope").await;
+    assert_eq!(api.status, 404);
+    assert!(api.body.contains("no such route"));
+    assert!(header(&api, "content-security-policy").is_none());
+
+    let host = format!("127.0.0.1:{}", live.port);
+    let rpc = serde_json::json!({
+        "method": "POST",
+        "target": "/mcp",
+        "headers": [["Host", "{host}"], ["Content-Type", "application/json"]],
+        "body": "{}"
+    });
+    let rpc = parse(&exchange(live.port, wire(&rpc, &host)).await, &host);
+    assert_eq!(rpc.status, 400);
+    assert!(rpc.body.contains("jsonrpc"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
