@@ -1,5 +1,5 @@
-use bfm_core::js_json::JsonValue;
 use bfm_core::types::MemoryFrontmatter;
+use serde_json::Value;
 
 const KEYS: [&str; 9] = [
     "category",
@@ -13,8 +13,8 @@ const KEYS: [&str; 9] = [
     "importance",
 ];
 
-pub fn memory_fields(fm: &MemoryFrontmatter, include_quotes: bool) -> JsonValue {
-    let mut out: Vec<(String, JsonValue)> = Vec::new();
+pub fn memory_fields(fm: &MemoryFrontmatter, include_quotes: bool) -> Value {
+    let mut out: Vec<(String, Value)> = Vec::new();
     for key in KEYS {
         if let Some(val) = fm.get(key) {
             out.push((key.to_owned(), val.clone()));
@@ -23,10 +23,10 @@ pub fn memory_fields(fm: &MemoryFrontmatter, include_quotes: bool) -> JsonValue 
     if let Some(val) = fm.get("recurrence") {
         out.push(("recurrence".to_owned(), val.clone()));
     }
-    if let Some(JsonValue::Array(sources)) = fm.get("sources") {
+    if let Some(Value::Array(sources)) = fm.get("sources") {
         out.push((
             "sources".to_owned(),
-            JsonValue::Array(
+            Value::Array(
                 sources
                     .iter()
                     .map(|s| provenance_fields(s, include_quotes))
@@ -37,11 +37,11 @@ pub fn memory_fields(fm: &MemoryFrontmatter, include_quotes: bool) -> JsonValue 
     if let Some(val) = fm.get("tags") {
         out.push(("tags".to_owned(), val.clone()));
     }
-    JsonValue::Object(out)
+    Value::Object(out.into_iter().collect())
 }
 
-fn provenance_fields(src: &JsonValue, include_quote: bool) -> JsonValue {
-    let mut out: Vec<(String, JsonValue)> = Vec::new();
+fn provenance_fields(src: &Value, include_quote: bool) -> Value {
+    let mut out: Vec<(String, Value)> = Vec::new();
     let mut keys = vec!["sessionKey", "observedAt", "charStart", "charEnd"];
     if include_quote {
         keys.push("quote");
@@ -51,7 +51,7 @@ fn provenance_fields(src: &JsonValue, include_quote: bool) -> JsonValue {
             out.push((key.to_owned(), val.clone()));
         }
     }
-    JsonValue::Object(out)
+    Value::Object(out.into_iter().collect())
 }
 
 #[cfg(test)]
@@ -69,13 +69,13 @@ mod tests {
             "t",
             "main",
         );
-        let src = JsonValue::from_json_str(
+        let src = serde_json::from_str::<Value>(
             r#"[{"sessionKey":"s","observedAt":"o","charStart":1,"charEnd":2,"quote":"q"}]"#,
         )
         .unwrap_or_else(|e| panic!("{e}"));
         fm.set("sources", src);
-        let with = memory_fields(&fm, true).to_json_string();
-        let without = memory_fields(&fm, false).to_json_string();
+        let with = memory_fields(&fm, true).to_string();
+        let without = memory_fields(&fm, false).to_string();
         assert!(with.contains("\"quote\":\"q\""));
         assert!(!without.contains("quote"));
         assert!(without.contains("\"charEnd\":2"));

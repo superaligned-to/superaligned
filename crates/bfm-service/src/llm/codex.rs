@@ -15,7 +15,7 @@
 
 use std::collections::BTreeMap;
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use super::{
     ChatMessage, CompletionResult, CompletionUsage, LlmError, Transport, TransportFuture,
@@ -145,22 +145,21 @@ pub fn summarize_failure(stdout: &str, stderr: &str) -> String {
         if !trimmed.starts_with('{') {
             continue;
         }
-        let Ok(event) = JsonValue::from_json_str(trimmed) else {
+        let Ok(event) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
-        if event.get("type").and_then(JsonValue::as_str) == Some("error")
-            && let Some(JsonValue::String(message)) = event.get("message")
+        if event.get("type").and_then(Value::as_str) == Some("error")
+            && let Some(Value::String(message)) = event.get("message")
         {
             ranked.push((2, unwrap_message(message)));
         }
         if let Some(item) = event.get("item")
-            && item.get("type").and_then(JsonValue::as_str) == Some("error")
-            && let Some(JsonValue::String(message)) = item.get("message")
+            && item.get("type").and_then(Value::as_str) == Some("error")
+            && let Some(Value::String(message)) = item.get("message")
         {
             ranked.push((1, unwrap_message(message)));
         }
-        if let Some(JsonValue::String(message)) = event.get("error").and_then(|e| e.get("message"))
-        {
+        if let Some(Value::String(message)) = event.get("error").and_then(|e| e.get("message")) {
             ranked.push((0, unwrap_message(message)));
         }
     }
@@ -187,13 +186,13 @@ fn unwrap_message(raw: &str) -> String {
     if !trimmed.starts_with('{') {
         return trimmed.to_owned();
     }
-    let Ok(inner) = JsonValue::from_json_str(trimmed) else {
+    let Ok(inner) = serde_json::from_str::<Value>(trimmed) else {
         return trimmed.to_owned();
     };
-    if let Some(JsonValue::String(message)) = inner.get("error").and_then(|e| e.get("message")) {
+    if let Some(Value::String(message)) = inner.get("error").and_then(|e| e.get("message")) {
         return message.clone();
     }
-    if let Some(JsonValue::String(message)) = inner.get("message") {
+    if let Some(Value::String(message)) = inner.get("message") {
         return message.clone();
     }
     trimmed.to_owned()
@@ -212,10 +211,10 @@ pub fn turn_failed(stdout: &str) -> bool {
         if !trimmed.starts_with('{') {
             continue;
         }
-        let Ok(event) = JsonValue::from_json_str(trimmed) else {
+        let Ok(event) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
-        match event.get("type").and_then(JsonValue::as_str) {
+        match event.get("type").and_then(Value::as_str) {
             Some("turn.failed") => return true,
             Some("error") => failed = true,
             Some("turn.completed") => completed = true,
@@ -242,18 +241,13 @@ pub fn parse_usage(stdout: &str) -> CodexUsage {
         if !trimmed.starts_with('{') {
             continue;
         }
-        let Ok(event) = JsonValue::from_json_str(trimmed) else {
+        let Ok(event) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
         let Some(usage_value) = event.get("usage") else {
             continue;
         };
-        let number = |key: &str| -> Option<f64> {
-            match usage_value.get(key) {
-                Some(JsonValue::Number(value)) if value.is_finite() => Some(*value),
-                _ => None,
-            }
-        };
+        let number = |key: &str| -> Option<f64> { usage_value.get(key).and_then(Value::as_f64) };
         if let Some(value) = number("cached_input_tokens") {
             usage.cached_input_tokens = Some(value);
         }

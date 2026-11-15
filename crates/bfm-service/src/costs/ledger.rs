@@ -7,12 +7,13 @@
 
 use std::path::{Path, PathBuf};
 
-use bfm_core::js_json::JsonValue;
 use bfm_store::ledger::append_line;
 use bfm_store::port::StoreError;
 use bfm_store::registry::{
     detached, list_state_files, read_state, with_state_lock, write_state_file,
 };
+use serde_json::Map;
+use serde_json::Value;
 
 use super::pricing::{price_attempt, with_api_equivalent};
 use super::{
@@ -120,7 +121,7 @@ pub struct AttemptResult {
     pub http_status: Option<u16>,
     pub duration_ms: Option<i64>,
     pub tokens: Option<TokenCounts>,
-    pub raw_usage: Option<JsonValue>,
+    pub raw_usage: Option<Value>,
     pub returned_model: Option<String>,
     pub service_tier: Option<String>,
     pub provider_request_id: Option<String>,
@@ -248,9 +249,9 @@ fn parse_attempt(line: &str) -> Result<UsageAttempt, CostError> {
     let invalid = || CostError {
         message: "Invalid cost ledger record".to_owned(),
     };
-    let value = JsonValue::from_json_str(line).map_err(|_| invalid())?;
-    if value.get("id").and_then(JsonValue::as_str).is_none()
-        || value.get("at").and_then(JsonValue::as_str).is_none()
+    let value = serde_json::from_str::<Value>(line).map_err(|_| invalid())?;
+    if value.get("id").and_then(Value::as_str).is_none()
+        || value.get("at").and_then(Value::as_str).is_none()
         || value.get("tokens").is_none()
     {
         return Err(invalid());
@@ -266,12 +267,12 @@ pub fn attempt_result_from_response(
     kind: AttemptKind,
     status: u16,
     request_id: Option<&str>,
-    payload: Option<&JsonValue>,
+    payload: Option<&Value>,
     duration_ms: i64,
 ) -> AttemptResult {
-    let empty = JsonValue::Object(Vec::new());
+    let empty = Value::Object(Map::new());
     let payload = payload.unwrap_or(&empty);
-    let raw_usage = super::meter::usage_object(payload.get("usage").unwrap_or(&JsonValue::Null), 0);
+    let raw_usage = super::meter::usage_object(payload.get("usage").unwrap_or(&Value::Null), 0);
     let truncate = |value: &str, limit: usize| -> String {
         let units: usize = value.chars().map(char::len_utf16).sum();
         if units <= limit {
@@ -304,11 +305,11 @@ pub fn attempt_result_from_response(
         raw_usage,
         returned_model: payload
             .get("model")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .map(|model| truncate(model, 200)),
         service_tier: payload
             .get("service_tier")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .map(|tier| truncate(tier, 80)),
         provider_request_id: request_id.map(|request| truncate(request, 200)),
     }

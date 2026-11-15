@@ -10,7 +10,7 @@
 //! disabled judge answers `keep: true, reason: "judge disabled"` without a
 //! call.
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use crate::extraction::{ExtractedFact, Issue, Issues};
 use crate::llm::{
@@ -30,17 +30,21 @@ pub struct Verdict {
 impl Verdict {
     /// The output shape in zod's declaration order.
     #[must_use]
-    pub fn to_json(&self) -> JsonValue {
-        JsonValue::Object(vec![
-            ("keep".to_owned(), JsonValue::Bool(self.keep)),
-            ("reason".to_owned(), JsonValue::String(self.reason.clone())),
-        ])
+    pub fn to_json(&self) -> Value {
+        Value::Object(
+            vec![
+                ("keep".to_owned(), Value::Bool(self.keep)),
+                ("reason".to_owned(), Value::String(self.reason.clone())),
+            ]
+            .into_iter()
+            .collect(),
+        )
     }
 }
 
 /// `Verdict.safeParse`.
-pub fn parse_verdict(value: &JsonValue) -> Result<Verdict, Issues> {
-    let JsonValue::Object(_) = value else {
+pub fn parse_verdict(value: &Value) -> Result<Verdict, Issues> {
+    let Value::Object(_) = value else {
         return Err(Issues {
             issues: vec![Issue {
                 path: String::new(),
@@ -49,7 +53,7 @@ pub fn parse_verdict(value: &JsonValue) -> Result<Verdict, Issues> {
         });
     };
     let keep = match value.get("keep") {
-        Some(JsonValue::Bool(keep)) => *keep,
+        Some(Value::Bool(keep)) => *keep,
         Some(other) => {
             return Err(Issues {
                 issues: vec![Issue {
@@ -68,7 +72,7 @@ pub fn parse_verdict(value: &JsonValue) -> Result<Verdict, Issues> {
         }
     };
     let reason = match value.get("reason") {
-        Some(JsonValue::String(reason)) => reason.clone(),
+        Some(Value::String(reason)) => reason.clone(),
         Some(other) => {
             return Err(Issues {
                 issues: vec![Issue {
@@ -97,15 +101,14 @@ pub fn parse_verdict(value: &JsonValue) -> Result<Verdict, Issues> {
     Ok(Verdict { keep, reason })
 }
 
-fn received_name(value: &JsonValue) -> &'static str {
+fn received_name(value: &Value) -> &'static str {
     match value {
-        JsonValue::Null => "null",
-        JsonValue::Bool(_) => "boolean",
-        JsonValue::Number(number) if number.is_nan() => "nan",
-        JsonValue::Number(_) => "number",
-        JsonValue::String(_) => "string",
-        JsonValue::Array(_) => "array",
-        JsonValue::Object(_) => "object",
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
     }
 }
 
@@ -113,7 +116,7 @@ fn received_name(value: &JsonValue) -> &'static str {
 pub struct VerdictSchema;
 
 impl Schema for VerdictSchema {
-    fn parse(&self, value: &JsonValue) -> Result<JsonValue, String> {
+    fn parse(&self, value: &Value) -> Result<Value, String> {
         parse_verdict(value)
             .map(|verdict| verdict.to_json())
             .map_err(|issues| issues.message())
@@ -269,7 +272,7 @@ mod tests {
 
     #[test]
     fn verdicts_validate_like_the_recorded_cases() {
-        let keep = JsonValue::from_json_str(r#"{"keep":true,"reason":"durable"}"#)
+        let keep = serde_json::from_str::<Value>(r#"{"keep":true,"reason":"durable"}"#)
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             parse_verdict(&keep).unwrap_or_else(|error| panic!("{error}")),
@@ -278,14 +281,14 @@ mod tests {
                 reason: "durable".to_owned()
             }
         );
-        let missing = JsonValue::from_json_str(r#"{"reason":"no keep"}"#)
+        let missing = serde_json::from_str::<Value>(r#"{"reason":"no keep"}"#)
             .unwrap_or_else(|error| panic!("{error}"));
         let issues = parse_verdict(&missing)
             .err()
             .unwrap_or_else(|| panic!("refused"));
         assert_eq!(issues.issues[0].path, "keep");
         assert_eq!(issues.issues[0].message, "Required");
-        let empty = JsonValue::from_json_str(r#"{"keep":true,"reason":""}"#)
+        let empty = serde_json::from_str::<Value>(r#"{"keep":true,"reason":""}"#)
             .unwrap_or_else(|error| panic!("{error}"));
         let issues = parse_verdict(&empty)
             .err()

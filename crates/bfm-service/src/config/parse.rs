@@ -4,7 +4,8 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
+use serde_json::{Map, Value};
 
 use super::env::{ENV_KEYS, trimmed};
 #[cfg(test)]
@@ -142,59 +143,56 @@ pub struct Config {
     pub http_max_connections: u32,
 }
 
-fn field<'a>(object: &'a [(String, JsonValue)], key: &str) -> &'a JsonValue {
-    static NULL: JsonValue = JsonValue::Null;
-    object
-        .iter()
-        .find(|(name, _)| name == key)
-        .map_or(&NULL, |(_, value)| value)
+fn field<'a>(object: &'a Map<String, Value>, key: &str) -> &'a Value {
+    static NULL: Value = Value::Null;
+    object.get(key).unwrap_or(&NULL)
 }
 
-fn string_of(object: &[(String, JsonValue)], key: &str) -> String {
+fn string_of(object: &Map<String, Value>, key: &str) -> String {
     match field(object, key) {
-        JsonValue::String(value) => value.clone(),
+        Value::String(value) => value.clone(),
         _ => String::new(),
     }
 }
 
-fn optional_string_of(object: &[(String, JsonValue)], key: &str) -> Option<String> {
+fn optional_string_of(object: &Map<String, Value>, key: &str) -> Option<String> {
     match field(object, key) {
-        JsonValue::String(value) => Some(value.clone()),
+        Value::String(value) => Some(value.clone()),
         _ => None,
     }
 }
 
-fn bool_of(object: &[(String, JsonValue)], key: &str) -> bool {
-    matches!(field(object, key), JsonValue::Bool(true))
+fn bool_of(object: &Map<String, Value>, key: &str) -> bool {
+    matches!(field(object, key), Value::Bool(true))
 }
 
-fn number_of(object: &[(String, JsonValue)], key: &str) -> u32 {
+fn number_of(object: &Map<String, Value>, key: &str) -> u32 {
     match field(object, key) {
-        JsonValue::Number(value) if *value >= 0.0 => *value as u32,
+        Value::Number(n) => n.as_f64().filter(|v| *v >= 0.0).map_or(0, |v| v as u32),
         _ => 0,
     }
 }
 
-fn optional_number_of(object: &[(String, JsonValue)], key: &str) -> Option<u32> {
+fn optional_number_of(object: &Map<String, Value>, key: &str) -> Option<u32> {
     match field(object, key) {
-        JsonValue::Number(value) if *value >= 0.0 => Some(*value as u32),
+        Value::Number(n) => n.as_f64().filter(|v| *v >= 0.0).map(|v| v as u32),
         _ => None,
     }
 }
 
-fn ratio_of(object: &[(String, JsonValue)], key: &str) -> f64 {
+fn ratio_of(object: &Map<String, Value>, key: &str) -> f64 {
     match field(object, key) {
-        JsonValue::Number(value) => *value,
+        Value::Number(n) => n.as_f64().unwrap_or_default(),
         _ => 0.0,
     }
 }
 
-fn strings_of(object: &[(String, JsonValue)], key: &str) -> Vec<String> {
+fn strings_of(object: &Map<String, Value>, key: &str) -> Vec<String> {
     match field(object, key) {
-        JsonValue::Array(items) => items
+        Value::Array(items) => items
             .iter()
             .filter_map(|item| match item {
-                JsonValue::String(value) => Some(value.clone()),
+                Value::String(value) => Some(value.clone()),
                 _ => None,
             })
             .collect(),
@@ -202,12 +200,12 @@ fn strings_of(object: &[(String, JsonValue)], key: &str) -> Vec<String> {
     }
 }
 
-fn namespaces_of(object: &[(String, JsonValue)]) -> Vec<NamespacePolicy> {
+fn namespaces_of(object: &Map<String, Value>) -> Vec<NamespacePolicy> {
     match field(object, "namespaces") {
-        JsonValue::Array(items) => items
+        Value::Array(items) => items
             .iter()
             .filter_map(|item| match item {
-                JsonValue::Object(entries) => Some(NamespacePolicy {
+                Value::Object(entries) => Some(NamespacePolicy {
                     name: string_of(entries, "name"),
                     profiles: strings_of(entries, "profiles"),
                 }),
@@ -219,10 +217,10 @@ fn namespaces_of(object: &[(String, JsonValue)]) -> Vec<NamespacePolicy> {
 }
 
 impl Config {
-    fn from_object(object: &[(String, JsonValue)]) -> Self {
+    fn from_object(object: &Map<String, Value>) -> Self {
         let enum_of = |key: &str| -> &str {
             match field(object, key) {
-                JsonValue::String(value) => value.as_str(),
+                Value::String(value) => value.as_str(),
                 _ => "",
             }
         };
@@ -558,69 +556,52 @@ fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
     }
 }
 
-fn has_key(object: &[(String, JsonValue)], key: &str) -> bool {
-    object.iter().any(|(name, _)| name == key)
-}
-
-pub(super) fn set_key(object: &mut Vec<(String, JsonValue)>, key: &str, value: JsonValue) {
-    if let Some(slot) = object.iter_mut().find(|(name, _)| name == key) {
-        slot.1 = value;
-        return;
-    }
-    object.push((key.to_owned(), value));
-}
-
-pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, ConfigError> {
-    let JsonValue::Object(input) = raw else {
+pub fn parse_config(raw: &Value, env: &Env, home: &str) -> Result<Config, ConfigError> {
+    let Value::Object(input) = raw else {
         return Err(ConfigError::message("config must be a TOML table"));
     };
     let mut merged = input.clone();
-    if !has_key(&merged, "data_dir") {
-        set_key(
-            &mut merged,
-            "data_dir",
-            JsonValue::String(default_from_home(home, "data")),
+    if !merged.contains_key("data_dir") {
+        merged.insert(
+            "data_dir".to_owned(),
+            Value::String(default_from_home(home, "data")),
         );
     }
     for entry in &SECRET_ENV {
         if let Some(value) = secret_env_value(env, entry.key) {
-            set_key(&mut merged, entry.key, JsonValue::String(value));
+            merged.insert(entry.key.to_owned(), Value::String(value));
         }
     }
     for e in ENV_KEYS.iter().filter(|e| e.file) {
         if let Some(value) = trimmed(env, e.name) {
-            set_key(&mut merged, e.key, JsonValue::String(value));
+            merged.insert(e.key.to_owned(), Value::String(value));
         }
     }
-    if merged
-        .iter()
-        .any(|(k, v)| k == "storage_driver" && v.as_str() == Some("filesystem"))
-    {
+    if merged.get("storage_driver").and_then(Value::as_str) == Some("filesystem") {
         return Err(ConfigError::message(
             "storage_driver \"filesystem\" was removed: set sqlite, postgres or postgres-embedded, then run bfm migrate-store --from-tree <data_dir>",
         ));
     }
 
     let mut issues: Vec<String> = Vec::new();
-    let mut validated: Vec<(String, JsonValue)> = Vec::with_capacity(FIELDS.len());
+    let mut validated = Map::new();
     for field in config_fields() {
-        match merged.iter().find(|(name, _)| name == field.key) {
+        match merged.get_key_value(field.key) {
             Some((_, value)) => {
                 let mut path = vec![field.key.to_owned()];
                 if let Some(value) = validate(&mut path, field.validator, value, &mut issues) {
-                    validated.push((field.key.to_owned(), value));
+                    validated.insert(field.key.to_owned(), value);
                 }
             }
             None => {
                 if let Some(value) = default_value(field) {
-                    validated.push((field.key.to_owned(), value));
+                    validated.insert(field.key.to_owned(), value);
                 }
             }
         }
     }
     let unknown: Vec<String> = merged
-        .iter()
-        .map(|(key, _)| key)
+        .keys()
         .filter(|key| !config_fields().any(|field| field.key == key.as_str()))
         .map(|key| format!("'{key}'"))
         .collect();
@@ -693,61 +674,55 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
 
 impl Config {
     #[must_use]
-    pub fn to_json_value(&self) -> JsonValue {
-        let mut object: Vec<(String, JsonValue)> = Vec::with_capacity(FIELDS.len());
-        let mut put = |key: &str, value: JsonValue| object.push((key.to_owned(), value));
-        put("data_dir", JsonValue::String(self.data_dir.clone()));
+    pub fn to_json_value(&self) -> Value {
+        let mut object: Vec<(String, Value)> = Vec::with_capacity(FIELDS.len());
+        let mut put = |key: &str, value: Value| object.push((key.to_owned(), value));
+        put("data_dir", Value::String(self.data_dir.clone()));
         put(
             "default_namespace",
-            JsonValue::String(self.default_namespace.clone()),
+            Value::String(self.default_namespace.clone()),
         );
         put(
             "namespaces",
-            JsonValue::Array(
+            Value::Array(
                 self.namespaces
                     .iter()
                     .map(|policy| {
                         let mut entries =
-                            vec![("name".to_owned(), JsonValue::String(policy.name.clone()))];
+                            vec![("name".to_owned(), Value::String(policy.name.clone()))];
 
                         if !policy.profiles.is_empty() {
                             entries.push(("profiles".to_owned(), string_array(&policy.profiles)));
                         }
 
-                        JsonValue::Object(entries)
+                        Value::Object(entries.into_iter().collect())
                     })
                     .collect(),
             ),
         );
-        put(
-            "listen_address",
-            JsonValue::String(self.listen_address.clone()),
-        );
+        put("listen_address", Value::String(self.listen_address.clone()));
         put("ui_origins", string_array(&self.ui_origins));
         put_optional(&mut put, "probe_set_path", self.probe_set_path.as_deref());
-        put(
-            "listen_port",
-            JsonValue::Number(f64::from(self.listen_port)),
-        );
+        put("listen_port", num(f64::from(self.listen_port)));
         if let Some(value) = self.aclp_listen_port {
-            put("aclp_listen_port", JsonValue::Number(f64::from(value)));
+            put("aclp_listen_port", num(f64::from(value)));
         }
         put(
             "storage_driver",
-            JsonValue::String(self.storage_driver.as_str().to_owned()),
+            Value::String(self.storage_driver.as_str().to_owned()),
         );
         put_optional(&mut put, "database_url", self.database_url.as_deref());
         put(
             "cache_driver",
-            JsonValue::String(self.cache_driver.as_str().to_owned()),
+            Value::String(self.cache_driver.as_str().to_owned()),
         );
         put(
             "embedding_driver",
-            JsonValue::String(self.embedding_driver.as_str().to_owned()),
+            Value::String(self.embedding_driver.as_str().to_owned()),
         );
         put(
             "embedding_base_url",
-            JsonValue::String(self.embedding_base_url.clone()),
+            Value::String(self.embedding_base_url.clone()),
         );
         put_optional(
             &mut put,
@@ -756,51 +731,42 @@ impl Config {
         );
         put(
             "embedding_model",
-            JsonValue::String(self.embedding_model.clone()),
+            Value::String(self.embedding_model.clone()),
         );
         if let Some(value) = self.embedding_dimensions {
-            put("embedding_dimensions", JsonValue::Number(f64::from(value)));
+            put("embedding_dimensions", num(f64::from(value)));
         }
         put(
             "embedding_timeout_ms",
-            JsonValue::Number(f64::from(self.embedding_timeout_ms)),
+            num(f64::from(self.embedding_timeout_ms)),
         );
         put(
             "embedding_max_retries",
-            JsonValue::Number(f64::from(self.embedding_max_retries)),
+            num(f64::from(self.embedding_max_retries)),
         );
         put(
             "llm_provider",
-            JsonValue::String(self.llm_provider.as_str().to_owned()),
+            Value::String(self.llm_provider.as_str().to_owned()),
         );
-        put("llm_base_url", JsonValue::String(self.llm_base_url.clone()));
+        put("llm_base_url", Value::String(self.llm_base_url.clone()));
         put_optional(&mut put, "llm_api_key", self.llm_api_key.as_deref());
-        put(
-            "llm_concurrency",
-            JsonValue::Number(f64::from(self.llm_concurrency)),
-        );
-        put(
-            "llm_timeout_ms",
-            JsonValue::Number(f64::from(self.llm_timeout_ms)),
-        );
+        put("llm_concurrency", num(f64::from(self.llm_concurrency)));
+        put("llm_timeout_ms", num(f64::from(self.llm_timeout_ms)));
         put(
             "codex_executable",
-            JsonValue::String(self.codex_executable.clone()),
+            Value::String(self.codex_executable.clone()),
         );
-        put("codex_home", JsonValue::String(self.codex_home.clone()));
+        put("codex_home", Value::String(self.codex_home.clone()));
         put(
             "claude_executable",
-            JsonValue::String(self.claude_executable.clone()),
+            Value::String(self.claude_executable.clone()),
         );
         put_optional(&mut put, "claude_home", self.claude_home.as_deref());
         put(
             "opencode_executable",
-            JsonValue::String(self.opencode_executable.clone()),
+            Value::String(self.opencode_executable.clone()),
         );
-        put(
-            "opencode_home",
-            JsonValue::String(self.opencode_home.clone()),
-        );
+        put("opencode_home", Value::String(self.opencode_home.clone()));
         put_optional(
             &mut put,
             "extraction_provider",
@@ -817,54 +783,45 @@ impl Config {
             self.judge_provider.map(LlmProvider::as_str),
         );
         put_optional(&mut put, "judge_model", self.judge_model.as_deref());
-        put("model_fast", JsonValue::String(self.model_fast.clone()));
-        put("model_deep", JsonValue::String(self.model_deep.clone()));
-        put(
-            "buffer_max_turns",
-            JsonValue::Number(f64::from(self.buffer_max_turns)),
-        );
+        put("model_fast", Value::String(self.model_fast.clone()));
+        put("model_deep", Value::String(self.model_deep.clone()));
+        put("buffer_max_turns", num(f64::from(self.buffer_max_turns)));
         put(
             "buffer_max_minutes",
-            JsonValue::Number(f64::from(self.buffer_max_minutes)),
+            num(f64::from(self.buffer_max_minutes)),
         );
         put(
             "extraction_min_chars",
-            JsonValue::Number(f64::from(self.extraction_min_chars)),
+            num(f64::from(self.extraction_min_chars)),
         );
         put(
             "recall_token_budget",
-            JsonValue::Number(f64::from(self.recall_token_budget)),
+            num(f64::from(self.recall_token_budget)),
         );
         put(
             "recall_max_results",
-            JsonValue::Number(f64::from(self.recall_max_results)),
+            num(f64::from(self.recall_max_results)),
         );
         put(
             "recall_include_source",
-            JsonValue::Bool(self.recall_include_source),
+            Value::Bool(self.recall_include_source),
         );
-        put("mmr_lambda", JsonValue::Number(self.mmr_lambda));
-        put(
-            "graph_max_hops",
-            JsonValue::Number(f64::from(self.graph_max_hops)),
-        );
-        put(
-            "graph_beam_width",
-            JsonValue::Number(f64::from(self.graph_beam_width)),
-        );
-        put("graph_min_score", JsonValue::Number(self.graph_min_score));
-        put("graph_hop_decay", JsonValue::Number(self.graph_hop_decay));
+        put("mmr_lambda", num(self.mmr_lambda));
+        put("graph_max_hops", num(f64::from(self.graph_max_hops)));
+        put("graph_beam_width", num(f64::from(self.graph_beam_width)));
+        put("graph_min_score", num(self.graph_min_score));
+        put("graph_hop_decay", num(self.graph_hop_decay));
         put(
             "recall_prompt_min_similarity",
-            JsonValue::Number(self.recall_prompt_min_similarity),
+            num(self.recall_prompt_min_similarity),
         );
         put(
             "semantic_dedup_threshold",
-            JsonValue::Number(self.semantic_dedup_threshold),
+            num(self.semantic_dedup_threshold),
         );
         put(
             "correction_confidence_floor",
-            JsonValue::Number(self.correction_confidence_floor),
+            num(self.correction_confidence_floor),
         );
         put_optional(
             &mut put,
@@ -873,11 +830,11 @@ impl Config {
         );
         put(
             "ingest_log_retention_days",
-            JsonValue::Number(f64::from(self.ingest_log_retention_days)),
+            num(f64::from(self.ingest_log_retention_days)),
         );
         put(
             "ingest_log_max_age_days",
-            JsonValue::Number(f64::from(self.ingest_log_max_age_days)),
+            num(f64::from(self.ingest_log_max_age_days)),
         );
         for (key, val) in [
             ("ingest_queue_max_depth", self.ingest_queue_max_depth),
@@ -893,47 +850,41 @@ impl Config {
             ("ingest_stream_idle_secs", self.ingest_stream_idle_secs),
             ("ingest_stream_max_items", self.ingest_stream_max_items),
         ] {
-            put(key, JsonValue::Number(f64::from(val)));
+            put(key, num(f64::from(val)));
         }
         put(
             "log_level",
-            JsonValue::String(self.log_level.as_str().to_owned()),
+            Value::String(self.log_level.as_str().to_owned()),
         );
         put(
             "observability_interval_minutes",
-            JsonValue::Number(f64::from(self.observability_interval_minutes)),
+            num(f64::from(self.observability_interval_minutes)),
         );
         put(
             "backup_driver",
-            JsonValue::String(self.backup_driver.as_str().to_owned()),
+            Value::String(self.backup_driver.as_str().to_owned()),
         );
         put_optional(&mut put, "backup_dir", self.backup_dir.as_deref());
         put(
             "backup_time_of_day",
-            JsonValue::String(self.backup_time_of_day.clone()),
+            Value::String(self.backup_time_of_day.clone()),
         );
-        put(
-            "backup_keep_daily",
-            JsonValue::Number(f64::from(self.backup_keep_daily)),
-        );
+        put("backup_keep_daily", num(f64::from(self.backup_keep_daily)));
         put(
             "backup_keep_weekly",
-            JsonValue::Number(f64::from(self.backup_keep_weekly)),
+            num(f64::from(self.backup_keep_weekly)),
         );
-        put("backup_pg_dump", JsonValue::Bool(self.backup_pg_dump));
+        put("backup_pg_dump", Value::Bool(self.backup_pg_dump));
         put(
             "backup_ingest_log_archive_days",
-            JsonValue::Number(f64::from(self.backup_ingest_log_archive_days)),
+            num(f64::from(self.backup_ingest_log_archive_days)),
         );
-        put(
-            "pg_pool_max",
-            JsonValue::Number(f64::from(self.pg_pool_max)),
-        );
+        put("pg_pool_max", num(f64::from(self.pg_pool_max)));
         put(
             "http_max_connections",
-            JsonValue::Number(f64::from(self.http_max_connections)),
+            num(f64::from(self.http_max_connections)),
         );
-        JsonValue::Object(object)
+        Value::Object(object.into_iter().collect())
     }
 
     #[must_use]
@@ -945,23 +896,23 @@ impl Config {
     }
 
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<JsonValue> {
+    pub fn get(&self, key: &str) -> Option<Value> {
         self.to_json_value().get(key).cloned()
     }
 }
 
-fn string_array(values: &[String]) -> JsonValue {
-    JsonValue::Array(
+fn string_array(values: &[String]) -> Value {
+    Value::Array(
         values
             .iter()
-            .map(|value| JsonValue::String(value.clone()))
+            .map(|value| Value::String(value.clone()))
             .collect(),
     )
 }
 
-fn put_optional(put: &mut impl FnMut(&str, JsonValue), key: &str, value: Option<&str>) {
+fn put_optional(put: &mut impl FnMut(&str, Value), key: &str, value: Option<&str>) {
     if let Some(value) = value {
-        put(key, JsonValue::String(value.to_owned()));
+        put(key, Value::String(value.to_owned()));
     }
 }
 
@@ -975,7 +926,7 @@ mod tests {
     use bfm_core::compat::env_of;
 
     fn parse(raw: &str) -> Result<Config, ConfigError> {
-        let value = match JsonValue::from_json_str(raw) {
+        let value = match serde_json::from_str::<Value>(raw) {
             Ok(value) => value,
             Err(error) => panic!("{raw} is not JSON: {error}"),
         };
@@ -1061,9 +1012,9 @@ mod tests {
     #[test]
     fn the_defaults_survive_a_write_and_reparse() {
         let first = parse("{}").unwrap_or_else(|error| panic!("{error}"));
-        let written = first.to_json_value().to_json_string();
+        let written = first.to_json_value().to_string();
         let second = parse(&written).unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(second.to_json_value().to_json_string(), written);
+        assert_eq!(second.to_json_value().to_string(), written);
     }
 
     #[test]
@@ -1194,7 +1145,7 @@ mod tests {
         assert_eq!(config.namespaces[0].profiles, ["coding", "product"]);
         assert!(config.namespaces[1].profiles.is_empty());
 
-        let written = config.to_json_value().to_json_string();
+        let written = config.to_json_value().to_string();
 
         assert!(
             written.contains(r#"{"name":"work","profiles":["coding","product"]},{"name":"home"}"#),
@@ -1248,7 +1199,7 @@ mod tests {
             ("BFM_DATABASE_URL", "postgres://user@host/db"),
         ]);
         let config = parse_config(
-            &JsonValue::from_json_str("{}").unwrap_or_else(|error| panic!("{error}")),
+            &serde_json::from_str::<Value>("{}").unwrap_or_else(|error| panic!("{error}")),
             &env,
             "/fixture-home",
         )
@@ -1271,7 +1222,7 @@ mod tests {
         assert_eq!(cfg.log_level, LogLevel::Error);
         let env = env_of([("BFM_LOG_LEVEL", "warn")]);
         let cfg = parse_config(
-            &JsonValue::from_json_str("{}").unwrap_or_else(|e| panic!("{e}")),
+            &serde_json::from_str::<Value>("{}").unwrap_or_else(|e| panic!("{e}")),
             &env,
             "/fixture-home",
         )
@@ -1279,7 +1230,7 @@ mod tests {
         assert_eq!(cfg.log_level, LogLevel::Warn);
         let env = env_of([("BFM_LOG_LEVEL", "debug")]);
         let res = parse_config(
-            &JsonValue::from_json_str("{}").unwrap_or_else(|e| panic!("{e}")),
+            &serde_json::from_str::<Value>("{}").unwrap_or_else(|e| panic!("{e}")),
             &env,
             "/fixture-home",
         );

@@ -9,8 +9,9 @@
 use std::path::Path;
 use std::time::Instant;
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_store::port::StoreError;
+use serde_json::{Map, Value};
 
 use super::ledger::{
     AttemptFields, AttemptResult, attempt_result_from_response, begin_attempt, finish_attempt,
@@ -33,28 +34,28 @@ pub fn classify_provider(url: &str) -> AttemptProvider {
 
 /// `usageObject`: numeric data only, three levels deep, never strings.
 #[must_use]
-pub fn usage_object(value: &JsonValue, depth: usize) -> Option<JsonValue> {
+pub fn usage_object(value: &Value, depth: usize) -> Option<Value> {
     if depth > 3 {
         return None;
     }
-    let JsonValue::Object(entries) = value else {
+    let Value::Object(entries) = value else {
         return None;
     };
-    let mut out = Vec::new();
+    let mut out = Map::new();
     for (key, item) in entries {
         match item {
-            JsonValue::Number(number) if number.is_finite() => {
-                out.push((key.clone(), JsonValue::Number(*number)));
+            Value::Number(_) => {
+                out.insert(key.clone(), item.clone());
             }
-            JsonValue::Object(_) => {
+            Value::Object(_) => {
                 if let Some(nested) = usage_object(item, depth + 1) {
-                    out.push((key.clone(), nested));
+                    out.insert(key.clone(), nested);
                 }
             }
             _ => {}
         }
     }
-    Some(JsonValue::Object(out))
+    Some(Value::Object(out))
 }
 
 /// The start of one metered HTTP call.
@@ -74,13 +75,9 @@ pub async fn begin_metered_call(
     let endpoint = url::Url::parse(url)
         .map(|parsed| parsed.origin().ascii_serialization())
         .unwrap_or_else(|_| url.to_owned());
-    let requested_model = JsonValue::from_json_str(request_body)
+    let requested_model = serde_json::from_str::<Value>(request_body)
         .ok()
-        .and_then(|body| {
-            body.get("model")
-                .and_then(JsonValue::as_str)
-                .map(str::to_owned)
-        })
+        .and_then(|body| body.get("model").and_then(Value::as_str).map(str::to_owned))
         .unwrap_or_else(|| "unknown".to_owned());
     let attempt = begin_attempt(
         data_dir,
@@ -138,9 +135,9 @@ pub async fn finish_opt(
     let (Some(dir), Some(call)) = (data_dir, call) else {
         return;
     };
-    let payload = JsonValue::from_json_str(text)
+    let payload = serde_json::from_str::<Value>(text)
         .ok()
-        .filter(|v| matches!(v, JsonValue::Object(_)));
+        .filter(|v| matches!(v, Value::Object(_)));
     let _ = finish_from_response(dir, call, status, request_id, payload.as_ref()).await;
 }
 
@@ -151,7 +148,7 @@ pub async fn finish_from_response(
     call: MeteredCall,
     status: u16,
     request_id: Option<&str>,
-    payload: Option<&JsonValue>,
+    payload: Option<&Value>,
 ) -> Result<UsageAttempt, StoreError> {
     finish_attempt(
         data_dir,
@@ -171,7 +168,7 @@ pub async fn finish_from_response(
 pub async fn finish_codex_attempt(
     data_dir: &Path,
     attempt: &UsageAttempt,
-    usage: &JsonValue,
+    usage: &Value,
     duration_ms: i64,
     failed: bool,
 ) -> Result<UsageAttempt, StoreError> {
@@ -205,16 +202,14 @@ impl crate::llm::codex::CodexMeter for LedgerCodexMeter {
     fn report(&self, model: &str, usage: &crate::llm::codex::CodexUsage) {
         let data_dir = self.data_dir.clone();
         let model = model.to_owned();
-        let usage = JsonValue::Object(
+        let usage = Value::Object(
             [
                 ("input_tokens", usage.input_tokens),
                 ("output_tokens", usage.output_tokens),
                 ("cached_input_tokens", usage.cached_input_tokens),
             ]
             .into_iter()
-            .filter_map(|(key, value)| {
-                value.map(|value| (key.to_owned(), JsonValue::Number(value)))
-            })
+            .filter_map(|(key, value)| value.map(|value| (key.to_owned(), num(value))))
             .collect(),
         );
         tokio::spawn(async move {
@@ -261,13 +256,13 @@ mod tests {
 
     #[test]
     fn usage_objects_retain_numbers_only() {
-        let raw = JsonValue::from_json_str(
+        let raw = serde_json::from_str::<Value>(
             r#"{"prompt_tokens":10,"note":"drop me","nested":{"cached":3},"flag":true}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
         let kept = usage_object(&raw, 0).unwrap_or_else(|| panic!("kept"));
         assert_eq!(
-            kept.to_json_string(),
+            kept.to_string(),
             r#"{"prompt_tokens":10,"nested":{"cached":3}}"#
         );
     }

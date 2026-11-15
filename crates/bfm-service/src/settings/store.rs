@@ -3,9 +3,11 @@
 use bfm_core::log;
 use std::path::{Path, PathBuf};
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::toml_json;
 use bfm_store::registry::{read_state, remove_state_file, with_state_lock, write_state_file};
+use serde_json::Map;
+use serde_json::Value;
 
 use crate::agent_settings::migrate_stored_settings;
 use crate::config::Config;
@@ -38,48 +40,45 @@ pub fn audit_path(data_dir: &str) -> PathBuf {
 
 #[must_use]
 pub fn store_defaults() -> StoreEntries {
-    let mut entries: Vec<(String, JsonValue)> = Vec::new();
-    let mut put = |key: &str, value: JsonValue| entries.push((key.to_owned(), value));
-    let words: Vec<(String, JsonValue)> = default_signal_words()
+    let mut entries = Map::new();
+    let mut put = |key: &str, value: Value| entries.insert(key.to_owned(), value);
+    let words: Map<String, Value> = default_signal_words()
         .into_iter()
         .map(|(level, words)| {
             (
                 level.to_owned(),
-                JsonValue::Array(
+                Value::Array(
                     words
                         .into_iter()
-                        .map(|word| JsonValue::String(word.to_owned()))
+                        .map(|word| Value::String(word.to_owned()))
                         .collect(),
                 ),
             )
         })
         .collect();
-    put("signal_words", JsonValue::Object(words));
+    put("signal_words", Value::Object(words));
     put(
         "extraction_instruction",
-        JsonValue::String(extraction_instruction()),
+        Value::String(extraction_instruction()),
     );
-    put("judge_enabled", JsonValue::Bool(true));
-    put("corrections_enabled", JsonValue::Bool(true));
-    put("never_store_patterns", JsonValue::Array(Vec::new()));
-    put("recall_log_retention_days", JsonValue::Number(7.0));
-    put("agent_silence_hours", JsonValue::Number(24.0));
-    put("audit_retention_days", JsonValue::Number(90.0));
-    put("agent_overrides", JsonValue::Object(Vec::new()));
+    put("judge_enabled", Value::Bool(true));
+    put("corrections_enabled", Value::Bool(true));
+    put("never_store_patterns", Value::Array(Vec::new()));
+    put("recall_log_retention_days", num(7.0));
+    put("agent_silence_hours", num(24.0));
+    put("audit_retention_days", num(90.0));
+    put("agent_overrides", Value::Object(Map::new()));
     entries
 }
 
 #[must_use]
 pub fn effective_base(config: &Config) -> StoreEntries {
     let mut base = match config.to_json_value() {
-        JsonValue::Object(entries) => entries,
-        _ => Vec::new(),
+        Value::Object(entries) => entries,
+        _ => Map::new(),
     };
     for (key, value) in store_defaults() {
-        match base.iter_mut().find(|(entry_key, _)| *entry_key == key) {
-            Some(slot) => slot.1 = value,
-            None => base.push((key, value)),
-        }
+        base.insert(key, value);
     }
     base
 }
@@ -90,64 +89,57 @@ pub fn effective_base(config: &Config) -> StoreEntries {
 pub fn resolve(config: &Config, store: &StoreEntries) -> StoreEntries {
     let mut out = effective_base(config);
     for (key, value) in store {
-        if matches!(value, JsonValue::String(text) if text.is_empty())
+        if matches!(value, Value::String(text) if text.is_empty())
             && SECRET_KEYS.contains(&key.as_str())
         {
-            out.retain(|(entry_key, _)| entry_key != key);
+            out.shift_remove(key);
             continue;
         }
-        match out.iter_mut().find(|(entry_key, _)| entry_key == key) {
-            Some(slot) => slot.1 = value.clone(),
-            None => out.push((key.clone(), value.clone())),
-        }
+        out.insert(key.clone(), value.clone());
     }
     out
 }
 
 #[must_use]
-pub fn effective_get<'a>(effective: &'a StoreEntries, key: &str) -> Option<&'a JsonValue> {
-    effective
-        .iter()
-        .find(|(entry_key, _)| entry_key == key)
-        .map(|(_, value)| value)
+pub fn effective_get<'a>(effective: &'a StoreEntries, key: &str) -> Option<&'a Value> {
+    effective.get(key)
 }
 
 /// Strips the namespace principals and the agent override scope a previous
 /// version wrote, and maps the pre-ACLP observe event names onto their
 /// successors, before the strict parse.
 #[must_use]
-pub fn upgraded_store(raw: &JsonValue) -> JsonValue {
-    let JsonValue::Object(entries) = raw else {
+pub fn upgraded_store(raw: &Value) -> Value {
+    let Value::Object(entries) = raw else {
         return raw.clone();
     };
     let mut personal = entries.clone();
     for (key, value) in &mut personal {
         match (key.as_str(), value) {
-            ("namespaces", JsonValue::Array(namespaces)) => {
+            ("namespaces", Value::Array(namespaces)) => {
                 for namespace in namespaces {
-                    if let JsonValue::Object(fields) = namespace {
-                        fields
-                            .retain(|(key, _)| key != "readPrincipals" && key != "writePrincipals");
+                    if let Value::Object(fields) = namespace {
+                        fields.retain(|key, _| key != "readPrincipals" && key != "writePrincipals");
                     }
                 }
             }
-            ("agent_overrides", JsonValue::Object(overrides)) => {
+            ("agent_overrides", Value::Object(overrides)) => {
                 for (_, value) in overrides {
-                    if let JsonValue::Object(fields) = value {
-                        fields.retain(|(key, _)| key != "scope");
+                    if let Value::Object(fields) = value {
+                        fields.retain(|key, _| key != "scope");
                     }
                 }
             }
             _ => {}
         }
     }
-    let kept = JsonValue::Object(personal);
+    let kept = Value::Object(personal);
     migrate_stored_settings(&kept).unwrap_or(kept)
 }
 
-pub fn parse_store(raw: &JsonValue) -> Result<StoreEntries, SettingsError> {
+pub fn parse_store(raw: &Value) -> Result<StoreEntries, SettingsError> {
     let stripped = upgraded_store(raw);
-    let JsonValue::Object(entries) = &stripped else {
+    let Value::Object(entries) = &stripped else {
         return Err(SettingsError::message(
             "settings.toml is invalid - <root>: Expected object, received ".to_owned()
                 + type_name(&stripped),
@@ -162,14 +154,14 @@ pub fn parse_store(raw: &JsonValue) -> Result<StoreEntries, SettingsError> {
     }
 }
 
-async fn read_raw(data_dir: &str) -> Result<Option<JsonValue>, SettingsError> {
+async fn read_raw(data_dir: &str) -> Result<Option<Value>, SettingsError> {
     match read_state(&settings_path(data_dir)).await {
         Ok(Some(raw)) => toml_json::parse(&raw)
             .map(Some)
             .map_err(|error| SettingsError::message(format!("settings.toml is invalid - {error}"))),
         Ok(None) => match read_state(&legacy_settings_path(data_dir)).await {
             Ok(Some(raw)) => Ok(Some(
-                JsonValue::from_json_str(&raw).unwrap_or(JsonValue::Null),
+                serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null),
             )),
             Ok(None) => Ok(None),
             Err(error) => Err(SettingsError::message(error.to_string())),
@@ -180,7 +172,7 @@ async fn read_raw(data_dir: &str) -> Result<Option<JsonValue>, SettingsError> {
 
 pub async fn read_store_async(data_dir: &str) -> Result<StoreEntries, SettingsError> {
     match read_raw(data_dir).await? {
-        None => Ok(Vec::new()),
+        None => Ok(Map::new()),
         Some(parsed) => parse_store(&parsed),
     }
 }
@@ -200,14 +192,18 @@ fn editable_of(effective: &StoreEntries) -> StoreEntries {
 
 fn render_store(store: &StoreEntries) -> String {
     let order = editable_keys();
-    let mut sorted = store.to_vec();
+    let mut sorted: Vec<(&String, &Value)> = store.iter().collect();
     sorted.sort_by_key(|(key, _)| {
         order
             .iter()
-            .position(|known| known == key)
+            .position(|known| known == *key)
             .unwrap_or(order.len())
     });
-    toml_json::to_string(&JsonValue::Object(sorted))
+    let sorted = sorted
+        .into_iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    toml_json::to_string(&Value::Object(sorted))
 }
 
 pub async fn seed_store(config: &Config) -> Result<(), SettingsError> {
@@ -220,7 +216,7 @@ pub async fn seed_store(config: &Config) -> Result<(), SettingsError> {
     {
         return Ok(());
     }
-    let seeded = editable_of(&resolve(config, &Vec::new()));
+    let seeded = editable_of(&resolve(config, &Map::new()));
     write_state_file(&path, &render_store(&seeded))
         .await
         .map_err(|error| SettingsError::message(error.to_string()))
@@ -235,22 +231,19 @@ pub struct WriteOutcome {
 
 pub async fn write_store(
     config: &Config,
-    patch: &JsonValue,
+    patch: &Value,
     actor: &str,
     at: &str,
 ) -> Result<WriteOutcome, SettingsError> {
     let parsed = parse_patch(patch)?;
     compile_patch_patterns(&parsed)?;
-    let parsed_obj = JsonValue::Object(parsed);
+    let parsed_obj = Value::Object(parsed);
     let keys = parsed_keys(&parsed_obj);
     update_store_transaction(config, actor, at, move |current| {
         let mut next = current.clone();
-        if let JsonValue::Object(entries) = &parsed_obj {
+        if let Value::Object(entries) = &parsed_obj {
             for (key, value) in entries {
-                match next.iter_mut().find(|(entry_key, _)| entry_key == key) {
-                    Some(slot) => slot.1 = value.clone(),
-                    None => next.push((key.clone(), value.clone())),
-                }
+                next.insert(key.clone(), value.clone());
             }
         }
         Ok((next, keys))
@@ -271,7 +264,7 @@ where
     F: FnOnce(&StoreEntries) -> Result<StoreEntries, SettingsError> + Send,
 {
     update_store_transaction(config, actor, at, move |current| {
-        let candidate = JsonValue::Object(update(current)?);
+        let candidate = Value::Object(update(current)?);
         let next = parse_patch(&candidate)?;
         compile_patch_patterns(&next)?;
         Ok((
@@ -339,7 +332,7 @@ where
     .await
 }
 
-fn parsed_keys(parsed: &JsonValue) -> Vec<String> {
+fn parsed_keys(parsed: &Value) -> Vec<String> {
     match parsed.as_object() {
         Some(entries) => entries.iter().map(|(key, _)| key.clone()).collect(),
         None => Vec::new(),
@@ -349,13 +342,8 @@ fn parsed_keys(parsed: &JsonValue) -> Vec<String> {
 /// Compiled before anything is written, so a pattern the matcher cannot honour is refused
 /// rather than stored. `never_store_patterns` goes before `signal_words`: the order decides which
 /// message a patch with two bad patterns reports.
-fn compile_patch_patterns(parsed: &[(String, JsonValue)]) -> Result<(), SettingsError> {
-    let find = |key: &str| {
-        parsed
-            .iter()
-            .find(|(entry_key, _)| entry_key == key)
-            .map(|(_, value)| value)
-    };
+fn compile_patch_patterns(parsed: &Map<String, Value>) -> Result<(), SettingsError> {
+    let find = |key: &str| parsed.get_key_value(key).map(|(_, value)| value);
     if let Some(value) = find("never_store_patterns")
         && let Some(items) = value.as_array()
     {
@@ -379,30 +367,30 @@ fn invariant_of(effective: &StoreEntries) -> Option<String> {
         return Some(conflict);
     }
     let number = |key: &str| -> u32 {
-        match effective_get(effective, key) {
-            Some(JsonValue::Number(value)) if *value >= 0.0 => *value as u32,
-            _ => 0,
-        }
+        effective_get(effective, key)
+            .and_then(Value::as_f64)
+            .filter(|v| *v >= 0.0)
+            .map_or(0, |v| v as u32)
     };
     let default_namespace = match effective_get(effective, "default_namespace") {
-        Some(JsonValue::String(text)) => text.clone(),
+        Some(Value::String(text)) => text.clone(),
         _ => String::new(),
     };
     let namespaces: Vec<crate::config::NamespacePolicy> =
         match effective_get(effective, "namespaces") {
-            Some(JsonValue::Array(items)) => items
+            Some(Value::Array(items)) => items
                 .iter()
                 .filter_map(|item| match item {
-                    JsonValue::Object(entries) => Some(crate::config::NamespacePolicy {
-                        name: match entries.iter().find(|(key, _)| key == "name") {
-                            Some((_, JsonValue::String(name))) => name.clone(),
+                    Value::Object(entries) => Some(crate::config::NamespacePolicy {
+                        name: match entries.get_key_value("name") {
+                            Some((_, Value::String(name))) => name.clone(),
                             _ => String::new(),
                         },
-                        profiles: match entries.iter().find(|(key, _)| key == "profiles") {
-                            Some((_, JsonValue::Array(ids))) => ids
+                        profiles: match entries.get_key_value("profiles") {
+                            Some((_, Value::Array(ids))) => ids
                                 .iter()
                                 .filter_map(|id| match id {
-                                    JsonValue::String(text) => Some(text.clone()),
+                                    Value::String(text) => Some(text.clone()),
                                     _ => None,
                                 })
                                 .collect(),
@@ -427,23 +415,24 @@ pub struct AuditEntry {
     pub at: String,
     pub token_id: String,
     pub key: String,
-    pub from: JsonValue,
-    pub to: JsonValue,
+    pub from: Value,
+    pub to: Value,
 }
 
 impl AuditEntry {
     #[must_use]
-    pub fn to_json_value(&self) -> JsonValue {
-        JsonValue::Object(vec![
-            ("at".to_owned(), JsonValue::String(self.at.clone())),
-            (
-                "tokenId".to_owned(),
-                JsonValue::String(self.token_id.clone()),
-            ),
-            ("key".to_owned(), JsonValue::String(self.key.clone())),
-            ("from".to_owned(), self.from.clone()),
-            ("to".to_owned(), self.to.clone()),
-        ])
+    pub fn to_json_value(&self) -> Value {
+        Value::Object(
+            vec![
+                ("at".to_owned(), Value::String(self.at.clone())),
+                ("tokenId".to_owned(), Value::String(self.token_id.clone())),
+                ("key".to_owned(), Value::String(self.key.clone())),
+                ("from".to_owned(), self.from.clone()),
+                ("to".to_owned(), self.to.clone()),
+            ]
+            .into_iter()
+            .collect(),
+        )
     }
 }
 
@@ -451,14 +440,14 @@ impl AuditEntry {
 /// set or cleared it — because the audit is read back, shipped and archived
 /// while the secret must not be.
 #[must_use]
-pub fn audit_value(key: &str, value: Option<&JsonValue>) -> JsonValue {
+pub fn audit_value(key: &str, value: Option<&Value>) -> Value {
     if !SECRET_KEYS.contains(&key) {
-        return value.cloned().unwrap_or(JsonValue::Null);
+        return value.cloned().unwrap_or(Value::Null);
     }
     match value {
-        None | Some(JsonValue::Null) => JsonValue::String("unset".to_owned()),
-        Some(JsonValue::String(text)) if text.is_empty() => JsonValue::String("unset".to_owned()),
-        Some(_) => JsonValue::String("set".to_owned()),
+        None | Some(Value::Null) => Value::String("unset".to_owned()),
+        Some(Value::String(text)) if text.is_empty() => Value::String("unset".to_owned()),
+        Some(_) => Value::String("set".to_owned()),
     }
 }
 
@@ -466,7 +455,7 @@ pub fn audit_value(key: &str, value: Option<&JsonValue>) -> JsonValue {
 /// must fail.
 pub async fn append_audit_strict(data_dir: &str, entry: &AuditEntry) -> Result<(), SettingsError> {
     let target = audit_path(data_dir);
-    let line = format!("{}\n", entry.to_json_value().to_json_string());
+    let line = format!("{}\n", entry.to_json_value());
     // The sweep replaces the file from a snapshot, so an append and a rewrite
     // queue on the same chain.
     with_state_lock(&target, || async {
@@ -488,29 +477,26 @@ pub async fn append_audit(data_dir: &str, entry: &AuditEntry) {
             "service",
             "audit append dropped",
             &[
-                ("key", JsonValue::String(entry.key.to_string())),
-                ("reason", JsonValue::String(error.text().to_string())),
+                ("key", Value::String(entry.key.to_string())),
+                ("reason", Value::String(error.text().to_string())),
             ],
         );
     }
 }
 
-fn parse_audit_lines(raw: &str) -> Vec<JsonValue> {
+fn parse_audit_lines(raw: &str) -> Vec<Value> {
     raw.lines()
         .filter_map(|line| {
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 return None;
             }
-            JsonValue::from_json_str(trimmed).ok()
+            serde_json::from_str::<Value>(trimmed).ok()
         })
         .collect()
 }
 
-pub async fn read_audit_tail(
-    data_dir: &str,
-    limit: usize,
-) -> Result<Vec<JsonValue>, SettingsError> {
+pub async fn read_audit_tail(data_dir: &str, limit: usize) -> Result<Vec<Value>, SettingsError> {
     let raw = match read_state(&audit_path(data_dir)).await {
         Ok(Some(raw)) => raw,
         Ok(None) => return Ok(Vec::new()),
@@ -518,7 +504,7 @@ pub async fn read_audit_tail(
     };
     let all = parse_audit_lines(&raw);
     let start = all.len().saturating_sub(limit);
-    let mut tail: Vec<JsonValue> = all[start..].to_vec();
+    let mut tail: Vec<Value> = all[start..].to_vec();
     tail.reverse();
     Ok(tail)
 }
@@ -547,14 +533,9 @@ pub async fn sweep_audit(
             if trimmed.is_empty() {
                 continue;
             }
-            let at = JsonValue::from_json_str(trimmed)
+            let at = serde_json::from_str::<Value>(trimmed)
                 .ok()
-                .and_then(|entry| {
-                    entry
-                        .get("at")
-                        .and_then(JsonValue::as_str)
-                        .map(str::to_owned)
-                })
+                .and_then(|entry| entry.get("at").and_then(Value::as_str).map(str::to_owned))
                 .and_then(|at| parse_iso_ms(&at));
             match at {
                 Some(at) if at >= cutoff => kept.push(trimmed.to_owned()),
@@ -575,7 +556,7 @@ pub async fn sweep_audit(
                 log::warn(
                     "service",
                     "audit sweep left the file untouched",
-                    &[("reason", JsonValue::String(error.to_string()))],
+                    &[("reason", Value::String(error.to_string()))],
                 );
                 Ok(0)
             }
@@ -593,19 +574,19 @@ pub type Source = &'static str;
 
 #[derive(Debug, Clone)]
 pub struct SettingsView {
-    pub values: Vec<(String, JsonValue)>,
+    pub values: Map<String, Value>,
     pub sources: Vec<(String, Source)>,
-    pub read_only: Vec<(String, JsonValue)>,
+    pub read_only: Map<String, Value>,
     pub secrets: Vec<(String, &'static str)>,
     pub narrative: Vec<String>,
-    pub audit: Vec<JsonValue>,
+    pub audit: Vec<Value>,
 }
 
 #[must_use]
 pub fn secret_presence(key: &str, effective: &StoreEntries) -> &'static str {
     match effective_get(effective, key) {
-        None | Some(JsonValue::Null) => "unset",
-        Some(JsonValue::String(text)) if text.is_empty() => "unset",
+        None | Some(Value::Null) => "unset",
+        Some(Value::String(text)) if text.is_empty() => "unset",
         Some(_) => "set",
     }
 }
@@ -617,18 +598,18 @@ pub async fn describe_settings(
     let store = read_store_async(&config.data_dir).await?;
     let effective = resolve(config, &store);
     let config_object = config.to_json_value();
-    let mut values: Vec<(String, JsonValue)> = Vec::new();
+    let mut values = Map::new();
     let mut sources: Vec<(String, Source)> = Vec::new();
     for key in editable_keys() {
         let value = if SECRET_KEYS.contains(&key) {
-            JsonValue::Null
+            Value::Null
         } else {
             effective_get(&effective, key)
                 .cloned()
-                .unwrap_or(JsonValue::Null)
+                .unwrap_or(Value::Null)
         };
-        values.push((key.to_owned(), value));
-        let source = if store.iter().any(|(entry_key, _)| entry_key == key) {
+        values.insert(key.to_owned(), value);
+        let source = if store.contains_key(key) {
             "store"
         } else if config_object.get(key).is_some() {
             "config"
@@ -637,10 +618,10 @@ pub async fn describe_settings(
         };
         sources.push((key.to_owned(), source));
     }
-    let mut read_only: Vec<(String, JsonValue)> = Vec::new();
+    let mut read_only = Map::new();
     for key in super::schema::READ_ONLY_KEYS {
         if let Some(value) = config_object.get(key) {
-            read_only.push((key.to_owned(), value.clone()));
+            read_only.insert(key.to_owned(), value.clone());
         }
     }
     let secrets: Vec<(String, &'static str)> = SECRET_KEYS
@@ -673,22 +654,21 @@ fn plural(n: u32, noun: &str) -> String {
 pub fn narrative(effective: &StoreEntries) -> Vec<String> {
     let text = |key: &str| -> String {
         match effective_get(effective, key) {
-            Some(JsonValue::String(value)) => value.clone(),
+            Some(Value::String(value)) => value.clone(),
             _ => String::new(),
         }
     };
     let number = |key: &str| -> u32 {
-        match effective_get(effective, key) {
-            Some(JsonValue::Number(value)) if *value >= 0.0 => *value as u32,
-            _ => 0,
-        }
+        effective_get(effective, key)
+            .and_then(Value::as_f64)
+            .filter(|v| *v >= 0.0)
+            .map_or(0, |v| v as u32)
     };
-    let flag = |key: &str| -> bool {
-        matches!(effective_get(effective, key), Some(JsonValue::Bool(true)))
-    };
+    let flag =
+        |key: &str| -> bool { matches!(effective_get(effective, key), Some(Value::Bool(true))) };
     let list = |key: &str| -> Vec<String> {
         match effective_get(effective, key) {
-            Some(JsonValue::Array(items)) => items
+            Some(Value::Array(items)) => items
                 .iter()
                 .filter_map(|item| item.as_str().map(str::to_owned))
                 .collect(),
@@ -778,15 +758,14 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
 }
 
 fn list_of_signal<'a>(effective: &'a StoreEntries, level: &str) -> Vec<&'a str> {
-    match effective_get(effective, "signal_words").and_then(JsonValue::as_object) {
+    match effective_get(effective, "signal_words").and_then(Value::as_object) {
         Some(entries) => entries
-            .iter()
-            .find(|(key, _)| key == level)
+            .get_key_value(level)
             .and_then(|(_, value)| value.as_array())
             .map(|items| {
                 items
                     .iter()
-                    .filter_map(JsonValue::as_str)
+                    .filter_map(Value::as_str)
                     .collect::<Vec<&str>>()
             })
             .unwrap_or_default(),
@@ -794,9 +773,9 @@ fn list_of_signal<'a>(effective: &'a StoreEntries, level: &str) -> Vec<&'a str> 
     }
 }
 
-fn render_number(value: Option<&JsonValue>) -> String {
+fn render_number(value: Option<&Value>) -> String {
     match value {
-        Some(JsonValue::Number(number)) => JsonValue::Number(*number).to_json_string(),
+        Some(Value::Number(n)) => n.to_string(),
         _ => "0".to_owned(),
     }
 }
@@ -824,7 +803,7 @@ impl SettingsStore {
 
     pub async fn write(
         &mut self,
-        patch: &JsonValue,
+        patch: &Value,
         actor: &str,
         at: &str,
     ) -> Result<WriteOutcome, SettingsError> {
@@ -861,12 +840,12 @@ async fn migrate_store(config: &Config) -> Result<(), SettingsError> {
         let Some(old) = read_state(&legacy).await.map_err(fail)? else {
             return Ok(());
         };
-        let parsed = JsonValue::from_json_str(&old).unwrap_or(JsonValue::Null);
+        let parsed = serde_json::from_str::<Value>(&old).unwrap_or(Value::Null);
         let upgraded = upgraded_store(&parsed);
-        let JsonValue::Object(entries) = &upgraded else {
+        let Value::Object(entries) = &upgraded else {
             return Ok(());
         };
-        write_state_file(&path, &render_store(&entries.to_vec()))
+        write_state_file(&path, &render_store(entries))
             .await
             .map_err(fail)?;
         write_state_file(&migrated_path(&legacy), &old)
@@ -899,16 +878,16 @@ mod tests {
     use crate::test_support::temp_dir;
 
     fn config_at(data_dir: &str) -> Config {
-        let raw = JsonValue::from_json_str(&format!(r#"{{"data_dir":"{data_dir}"}}"#))
-            .unwrap_or(JsonValue::Null);
+        let raw = serde_json::from_str::<Value>(&format!(r#"{{"data_dir":"{data_dir}"}}"#))
+            .unwrap_or(Value::Null);
         match crate::config::parse_config(&raw, &Env::new(), "/fixture-home") {
             Ok(config) => config,
             Err(error) => panic!("{error}"),
         }
     }
 
-    fn patch(value: &str) -> JsonValue {
-        match JsonValue::from_json_str(value) {
+    fn patch(value: &str) -> Value {
+        match serde_json::from_str::<Value>(value) {
             Ok(value) => value,
             Err(error) => panic!("{value} is not JSON: {error}"),
         }
@@ -928,21 +907,17 @@ mod tests {
             Err(error) => panic!("{error}"),
         };
         let keys: Vec<&str> = match parsed.as_object() {
-            Some(entries) => entries.iter().map(|(key, _)| key.as_str()).collect(),
+            Some(entries) => entries.keys().map(String::as_str).collect(),
             None => panic!("not an object"),
         };
         assert!(!keys.is_empty(), "the seeded key set is nonempty");
-        let entries = parsed.as_object().unwrap_or(&[]);
+        let entries = parsed.as_object().cloned().unwrap_or_default();
         let is_table = |key: &str| {
-            entries
-                .iter()
-                .find(|(k, _)| k == key)
-                .is_some_and(|(_, v)| {
-                    matches!(v, JsonValue::Object(_))
-                        || v.as_array().is_some_and(|a| {
-                            a.first().is_some_and(|f| matches!(f, JsonValue::Object(_)))
-                        })
-                })
+            entries.get_key_value(key).is_some_and(|(_, v)| {
+                matches!(v, Value::Object(_))
+                    || v.as_array()
+                        .is_some_and(|a| a.first().is_some_and(|f| matches!(f, Value::Object(_))))
+            })
         };
         let (scalars, tables): (Vec<&str>, Vec<&str>) =
             keys.iter().copied().partition(|key| !is_table(key));
@@ -1046,25 +1021,25 @@ mod tests {
         let want =
             r#"{"google:1":{"limit":4,"observeEvents":["context.resolve","message.received"]}}"#;
         assert_eq!(
-            effective_get(handle.read(), "agent_overrides").map(JsonValue::to_json_string),
+            effective_get(handle.read(), "agent_overrides").map(Value::to_string),
             Some(want.to_owned())
         );
         assert_eq!(
             effective_get(handle.read(), "model_fast"),
-            Some(&JsonValue::String("m-fast".to_owned()))
+            Some(&Value::String("m-fast".to_owned()))
         );
         assert_eq!(
             effective_get(handle.read(), "judge_enabled"),
-            Some(&JsonValue::Bool(false))
+            Some(&Value::Bool(false))
         );
         assert!(read_file(&legacy).await.is_empty());
         let kept = legacy.with_file_name("settings.json.migrated");
         assert_eq!(read_file(&kept).await, LEGACY);
         let path = settings_path(&config.data_dir);
         let body = read_file(&path).await;
-        let stored = toml_json::parse(&body).unwrap_or(JsonValue::Null);
+        let stored = toml_json::parse(&body).unwrap_or(Value::Null);
         assert_eq!(
-            stored.get("agent_overrides").map(JsonValue::to_json_string),
+            stored.get("agent_overrides").map(Value::to_string),
             Some(want.to_owned())
         );
         assert!(
@@ -1097,7 +1072,7 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             effective_get(handle.read(), "model_fast"),
-            Some(&JsonValue::String("from-toml".to_owned()))
+            Some(&Value::String("from-toml".to_owned()))
         );
         assert!(
             !read_file(&legacy_settings_path(&config.data_dir))
@@ -1108,19 +1083,19 @@ mod tests {
 
     #[tokio::test]
     async fn every_default_and_a_rich_store_survive_the_toml_round_trip() {
-        let rich = JsonValue::from_json_str(LEGACY).unwrap_or(JsonValue::Null);
+        let rich = serde_json::from_str::<Value>(LEGACY).unwrap_or(Value::Null);
         let mut stores = vec![store_defaults()];
         if let Ok(entries) = parse_store(&rich) {
             stores.push(entries);
         }
         for store in stores {
             let text = render_store(&store);
-            let back = toml_json::parse(&text).unwrap_or(JsonValue::Null);
+            let back = toml_json::parse(&text).unwrap_or(Value::Null);
             let reparsed = parse_store(&back).unwrap_or_else(|error| panic!("{error}"));
             let ordered = |entries: &StoreEntries| {
-                let mut v = entries.clone();
-                v.sort_by(|a, b| a.0.cmp(&b.0));
-                JsonValue::Object(v).to_json_string()
+                let mut v: Vec<_> = entries.iter().collect();
+                v.sort_by(|a, b| a.0.cmp(b.0));
+                format!("{v:?}")
             };
             assert_eq!(ordered(&reparsed), ordered(&store), "{text}");
         }
@@ -1147,7 +1122,7 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             effective_get(handle.read(), "judge_enabled"),
-            Some(&JsonValue::Bool(true))
+            Some(&Value::Bool(true))
         );
         handle
             .write(
@@ -1159,7 +1134,7 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             effective_get(handle.read(), "judge_enabled"),
-            Some(&JsonValue::Bool(false)),
+            Some(&Value::Bool(false)),
             "the handle's snapshot follows its own write"
         );
         write_store(
@@ -1172,7 +1147,7 @@ mod tests {
         .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             effective_get(handle.read(), "judge_enabled"),
-            Some(&JsonValue::Bool(false)),
+            Some(&Value::Bool(false)),
             "the snapshot is stale until it is refreshed"
         );
         handle
@@ -1181,7 +1156,7 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             effective_get(handle.read(), "judge_enabled"),
-            Some(&JsonValue::Bool(true))
+            Some(&Value::Bool(true))
         );
     }
 
@@ -1218,19 +1193,21 @@ mod tests {
 
     #[test]
     fn the_narrative_names_the_resolved_route_of_each_job() {
-        let mut effective = vec![
-            ("model_fast".to_owned(), JsonValue::String("f".to_owned())),
-            ("judge_enabled".to_owned(), JsonValue::Bool(true)),
+        let mut effective: StoreEntries = vec![
+            ("model_fast".to_owned(), Value::String("f".to_owned())),
+            ("judge_enabled".to_owned(), Value::Bool(true)),
             (
                 "judge_provider".to_owned(),
-                JsonValue::String("claude".to_owned()),
+                Value::String("claude".to_owned()),
             ),
-            ("judge_model".to_owned(), JsonValue::String("j".to_owned())),
-        ];
-        effective.push((
+            ("judge_model".to_owned(), Value::String("j".to_owned())),
+        ]
+        .into_iter()
+        .collect();
+        effective.insert(
             "llm_provider".to_owned(),
-            JsonValue::String("openai".to_owned()),
-        ));
+            Value::String("openai".to_owned()),
+        );
         let text = narrative(&effective).join("\n");
         assert!(text.contains("Extraction runs on openai (f)"), "{text}");
         assert!(
@@ -1243,14 +1220,16 @@ mod tests {
     async fn the_effective_config_keeps_the_store_wins_the_config_second() {
         let dir = temp_dir("memory-settings-resolve-");
         let config = config_at(&dir.path().to_string_lossy());
-        let store = vec![
-            ("judge_enabled".to_owned(), JsonValue::Bool(false)),
-            ("llm_api_key".to_owned(), JsonValue::String(String::new())),
-        ];
+        let store: StoreEntries = vec![
+            ("judge_enabled".to_owned(), Value::Bool(false)),
+            ("llm_api_key".to_owned(), Value::String(String::new())),
+        ]
+        .into_iter()
+        .collect();
         let effective = resolve(&config, &store);
         assert_eq!(
             effective_get(&effective, "judge_enabled"),
-            Some(&JsonValue::Bool(false))
+            Some(&Value::Bool(false))
         );
         assert_eq!(
             effective_get(&effective, "llm_api_key"),
@@ -1260,7 +1239,7 @@ mod tests {
         assert!(effective_get(&effective, "configKeyPlease").is_none());
         assert_eq!(
             effective_get(&effective, "model_fast"),
-            Some(&JsonValue::String("gpt-5.5".to_owned())),
+            Some(&Value::String("gpt-5.5".to_owned())),
             "the config value is still there"
         );
     }
@@ -1331,21 +1310,18 @@ mod tests {
     async fn concurrent_agent_override_updates_and_reset_preserve_other_identities() {
         let dir = temp_dir("memory-settings-agent-overrides-");
         let config = config_at(&dir.path().to_string_lossy());
-        let set_agent = |id: &'static str, value: Option<JsonValue>| {
+        let set_agent = |id: &'static str, value: Option<Value>| {
             move |current: &StoreEntries| -> Result<StoreEntries, SettingsError> {
                 let mut overrides = effective_get(current, "agent_overrides")
-                    .and_then(JsonValue::as_object)
-                    .map(|fields| fields.to_vec())
+                    .and_then(Value::as_object)
+                    .cloned()
                     .unwrap_or_default();
-                overrides.retain(|(existing, _)| existing != id);
+                overrides.shift_remove(id);
                 if let Some(value) = value {
-                    overrides.push((id.to_owned(), value));
+                    overrides.insert(id.to_owned(), value);
                 }
                 let mut next = current.clone();
-                match next.iter_mut().find(|(key, _)| key == "agent_overrides") {
-                    Some((_, slot)) => *slot = JsonValue::Object(overrides),
-                    None => next.push(("agent_overrides".to_owned(), JsonValue::Object(overrides))),
-                }
+                next.insert("agent_overrides".to_owned(), Value::Object(overrides));
                 Ok(next)
             }
         };

@@ -1,9 +1,9 @@
 use bfm_core::access::AccessContext;
-use bfm_core::js_json::JsonValue;
 use bfm_core::temporal::iso_instant;
 use bfm_store::ingest_queue::{IngestQueueStore, Item, Stats, Status};
 use bfm_store::port::StorageLike;
 use bfm_store::queue_any::queue_store;
+use serde_json::Value;
 
 use crate::admin::eff::{n, obj, s};
 use crate::fault::Fault;
@@ -20,7 +20,7 @@ pub struct IngestQueueIn {
     pub limit: Option<f64>,
 }
 
-fn item_json(item: &Item) -> JsonValue {
+fn item_json(item: &Item) -> Value {
     let at = |ms: i64| s(iso_instant(ms as f64).unwrap_or_default());
     let mut out = vec![
         ("id", n(item.id as f64)),
@@ -48,7 +48,7 @@ fn item_json(item: &Item) -> JsonValue {
     obj(out)
 }
 
-fn stats_json(st: &Stats, now_ms: i64) -> JsonValue {
+fn stats_json(st: &Stats, now_ms: i64) -> Value {
     obj(vec![
         ("queued", n(st.queued as f64)),
         ("claimed", n(st.claimed as f64)),
@@ -57,19 +57,19 @@ fn stats_json(st: &Stats, now_ms: i64) -> JsonValue {
         (
             "oldestQueuedAgeMs",
             st.oldest_queued_ms
-                .map_or(JsonValue::Null, |ms| n((now_ms - ms).max(0) as f64)),
+                .map_or(Value::Null, |ms| n((now_ms - ms).max(0) as f64)),
         ),
     ])
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    pub(crate) async fn queue_health(&self, namespace: &str) -> JsonValue {
+    pub(crate) async fn queue_health(&self, namespace: &str) -> Value {
         let Ok(store) = queue_store(&self.data_dir) else {
-            return JsonValue::Null;
+            return Value::Null;
         };
         match store.stats(Some(namespace)).await {
             Ok(st) => stats_json(&st, self.now_ms()),
-            Err(_) => JsonValue::Null,
+            Err(_) => Value::Null,
         }
     }
 
@@ -87,7 +87,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         bfm_core::metrics::set("bfm_ingest_queue_oldest_queued_age_seconds", &[], age);
     }
 
-    pub async fn ingest_queue_stats(&self, access: &AccessContext<'_>) -> Result<JsonValue, Fault> {
+    pub async fn ingest_queue_stats(&self, access: &AccessContext<'_>) -> Result<Value, Fault> {
         let store = queue_store(&self.data_dir)?;
         let mut total = Stats::default();
         for ns in access.read_namespaces {
@@ -124,7 +124,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         access: &AccessContext<'_>,
         req: &IngestQueueIn,
-    ) -> Result<JsonValue, Fault> {
+    ) -> Result<Value, Fault> {
         let status = match req.status.as_deref() {
             None => None,
             Some(v) => Some(Status::parse(v).ok_or_else(|| {
@@ -156,17 +156,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let next = (items.len() == limit)
             .then(|| items.last().map(|i| s(i.id.to_string())))
             .flatten()
-            .unwrap_or(JsonValue::Null);
+            .unwrap_or(Value::Null);
         Ok(obj(vec![
-            (
-                "items",
-                JsonValue::Array(items.iter().map(item_json).collect()),
-            ),
+            ("items", Value::Array(items.iter().map(item_json).collect())),
             ("nextCursor", next),
         ]))
     }
 
-    pub async fn ingest_queue_retry(&self, access: &AccessContext<'_>) -> Result<JsonValue, Fault> {
+    pub async fn ingest_queue_retry(&self, access: &AccessContext<'_>) -> Result<Value, Fault> {
         let store = queue_store(&self.data_dir)?;
         let retried = store
             .retry_failed(Some(access.write_namespace), self.now_ms())

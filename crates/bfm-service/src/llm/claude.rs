@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use super::cli::{CliCall, CliRunner, Readiness, discover, probe_flags, workspace};
 use super::codex::{LoginStatus, summarize_stderr};
@@ -94,14 +94,11 @@ pub fn split_messages(messages: &[ChatMessage]) -> (String, String) {
     (system, prompt.join("\n\n"))
 }
 
-fn number(v: &JsonValue, key: &str) -> f64 {
-    match v.get(key) {
-        Some(JsonValue::Number(n)) if n.is_finite() => *n,
-        _ => 0.0,
-    }
+fn number(v: &Value, key: &str) -> f64 {
+    v.get(key).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-fn read_usage(res: &JsonValue) -> Option<CompletionUsage> {
+fn read_usage(res: &Value) -> Option<CompletionUsage> {
     let u = res.get("usage")?;
     Some(CompletionUsage {
         input_tokens: Some(
@@ -118,7 +115,7 @@ fn read_usage(res: &JsonValue) -> Option<CompletionUsage> {
 /// text otherwise; `is_error` or a non-success subtype is a failure carrying
 /// the CLI's own sentence.
 pub fn read_result(stdout: &str, stderr: &str) -> Result<CompletionResult, String> {
-    let res = JsonValue::from_json_str(stdout.trim()).map_err(|_| {
+    let res = serde_json::from_str::<Value>(stdout.trim()).map_err(|_| {
         let s = summarize_stderr(stderr);
         if s.is_empty() {
             "no result was reported".to_owned()
@@ -128,15 +125,15 @@ pub fn read_result(stdout: &str, stderr: &str) -> Result<CompletionResult, Strin
     })?;
     let text = res
         .get("result")
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .map(str::trim)
         .unwrap_or("");
-    let failed = matches!(res.get("is_error"), Some(JsonValue::Bool(true)))
-        || res.get("subtype").and_then(JsonValue::as_str) != Some("success");
+    let failed = matches!(res.get("is_error"), Some(Value::Bool(true)))
+        || res.get("subtype").and_then(Value::as_str) != Some("success");
     if failed {
         let subtype = res
             .get("subtype")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .unwrap_or("error");
         return Err(if text.is_empty() {
             subtype.to_owned()
@@ -145,8 +142,8 @@ pub fn read_result(stdout: &str, stderr: &str) -> Result<CompletionResult, Strin
         });
     }
     let content = match res.get("structured_output") {
-        Some(JsonValue::Null) | None => text.to_owned(),
-        Some(v) => v.to_json_string(),
+        Some(Value::Null) | None => text.to_owned(),
+        Some(v) => v.to_string(),
     };
     if content.is_empty() {
         return Err("claude produced no output".to_owned());
@@ -235,19 +232,16 @@ impl Transport for ClaudeTransport {
 /// `claude auth status` prints JSON whether or not a login exists.
 #[must_use]
 pub fn read_login(stdout: &str) -> LoginStatus {
-    let Ok(v) = JsonValue::from_json_str(stdout.trim()) else {
+    let Ok(v) = serde_json::from_str::<Value>(stdout.trim()) else {
         return LoginStatus {
             authenticated: false,
             subscription: false,
             detail: "could not read `claude auth status`".to_owned(),
         };
     };
-    let authenticated = matches!(v.get("loggedIn"), Some(JsonValue::Bool(true)));
-    let method = v
-        .get("authMethod")
-        .and_then(JsonValue::as_str)
-        .unwrap_or("");
-    let plan = v.get("subscriptionType").and_then(JsonValue::as_str);
+    let authenticated = matches!(v.get("loggedIn"), Some(Value::Bool(true)));
+    let method = v.get("authMethod").and_then(Value::as_str).unwrap_or("");
+    let plan = v.get("subscriptionType").and_then(Value::as_str);
     let subscription = authenticated && method == "claude.ai";
     let detail = match (authenticated, subscription, plan) {
         (false, _, _) => "not logged in - run `claude auth login`".to_owned(),

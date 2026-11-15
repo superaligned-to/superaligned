@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
 use bfm_core::access::AccessContext;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::pagination::{page_window, paginate};
 use bfm_core::temporal::{is_current, iso_instant, parse_instant};
 use bfm_core::types::{MemoryFile, MemoryFrontmatter};
 use bfm_store::port::{ListQuery, StorageLike};
+use serde_json::Value;
 
 use crate::fault::Fault;
 use crate::request_filters::{request_instant, request_text};
@@ -39,8 +40,8 @@ struct Item {
 }
 
 impl Item {
-    fn json(&self) -> JsonValue {
-        let s = |v: &str| JsonValue::String(v.to_owned());
+    fn json(&self) -> Value {
+        let s = |v: &str| Value::String(v.to_owned());
         let mut out = vec![
             ("id".to_owned(), s(&self.id)),
             ("title".to_owned(), s(&self.title)),
@@ -48,7 +49,7 @@ impl Item {
             ("kind".to_owned(), s("memory")),
             ("content".to_owned(), s(&self.content)),
             ("category".to_owned(), s(&self.category)),
-            ("importance".to_owned(), JsonValue::Number(self.importance)),
+            ("importance".to_owned(), num(self.importance)),
             ("created".to_owned(), s(&self.created)),
         ];
         if let Some(agent) = &self.agent {
@@ -57,7 +58,7 @@ impl Item {
         if let Some(entity) = &self.entity_ref {
             out.push(("entityRef".to_owned(), s(entity)));
         }
-        JsonValue::Object(out)
+        Value::Object(out.into_iter().collect())
     }
 }
 
@@ -75,7 +76,7 @@ pub fn title_of(content: &str) -> String {
 }
 
 fn text_of(fm: &MemoryFrontmatter, key: &str) -> Option<String> {
-    fm.get(key).and_then(JsonValue::as_str).map(str::to_owned)
+    fm.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
 fn effective_instant(fm: &MemoryFrontmatter) -> Option<f64> {
@@ -104,7 +105,7 @@ fn grouping_keys(group: &str, fm: &MemoryFrontmatter) -> Vec<String> {
         "source" => text_of(fm, "source").into_iter().collect(),
         "tag" => fm
             .get("tags")
-            .and_then(JsonValue::as_array)
+            .and_then(Value::as_array)
             .map(|t| {
                 t.iter()
                     .filter_map(|v| v.as_str().map(str::to_owned))
@@ -135,7 +136,7 @@ fn item_of(file: &MemoryFile, ns: &str) -> Item {
         importance: fm
             .get("importance")
             .and_then(|i| i.get("score"))
-            .and_then(JsonValue::as_f64)
+            .and_then(Value::as_f64)
             .unwrap_or(0.5),
         created: text_of(fm, "created").unwrap_or_default(),
         agent: text_of(fm, "agent").filter(|a| !a.is_empty()),
@@ -143,18 +144,22 @@ fn item_of(file: &MemoryFile, ns: &str) -> Item {
     }
 }
 
-fn list_json(items: &[&Item], total: usize, next: Option<&str>) -> JsonValue {
-    JsonValue::Object(vec![
-        (
-            "items".to_owned(),
-            JsonValue::Array(items.iter().map(|i| i.json()).collect()),
-        ),
-        ("total".to_owned(), JsonValue::Number(total as f64)),
-        (
-            "nextCursor".to_owned(),
-            next.map_or(JsonValue::Null, |c| JsonValue::String(c.to_owned())),
-        ),
-    ])
+fn list_json(items: &[&Item], total: usize, next: Option<&str>) -> Value {
+    Value::Object(
+        vec![
+            (
+                "items".to_owned(),
+                Value::Array(items.iter().map(|i| i.json()).collect()),
+            ),
+            ("total".to_owned(), num(total as f64)),
+            (
+                "nextCursor".to_owned(),
+                next.map_or(Value::Null, |c| Value::String(c.to_owned())),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    )
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
@@ -162,17 +167,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         access: &AccessContext<'_>,
         req: &ListRequest,
-    ) -> Result<JsonValue, Fault> {
+    ) -> Result<Value, Fault> {
         let read = access.read_namespaces;
         if let Some(search) = &req.search {
             match search {
-                JsonValue::String(s) if s.chars().count() <= 2000 => {}
+                Value::String(s) if s.chars().count() <= 2000 => {}
                 _ => return Err(Fault::range("search must be at most 2000 characters")),
             }
         }
         if let Some(entity) = &req.entity_ref {
             match entity {
-                JsonValue::String(s) if !s.is_empty() => {}
+                Value::String(s) if !s.is_empty() => {}
                 _ => return Err(Fault::range("entityRef must be a non-empty string")),
             }
         }
@@ -180,18 +185,18 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let needle = req
             .search
             .as_ref()
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .map_or(String::new(), |s| s.trim().to_lowercase());
-        let entity_filter = req.entity_ref.as_ref().and_then(JsonValue::as_str);
-        let s = |v: &str| JsonValue::String(v.to_owned());
-        let fingerprint = JsonValue::Array(vec![
+        let entity_filter = req.entity_ref.as_ref().and_then(Value::as_str);
+        let s = |v: &str| Value::String(v.to_owned());
+        let fingerprint = Value::Array(vec![
             s(access.token_id),
-            JsonValue::Array(read.iter().map(|r| s(r)).collect()),
+            Value::Array(read.iter().map(|r| s(r)).collect()),
             s(&needle),
-            JsonValue::Null,
-            entity_filter.map_or(JsonValue::Null, s),
+            Value::Null,
+            entity_filter.map_or(Value::Null, s),
         ])
-        .to_json_string();
+        .to_string();
         if needle.is_empty() {
             let window = page_window(&req.page, &fingerprint, 100)?;
             if let Some(p) = self
@@ -259,7 +264,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         access: &AccessContext<'_>,
         req: &CountRequest,
-    ) -> Result<JsonValue, Fault> {
+    ) -> Result<Value, Fault> {
         let group = match req.group_by.as_str() {
             Some(g) if COUNT_GROUPINGS.contains(&g) => g.to_owned(),
             _ => {
@@ -330,24 +335,32 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let mut groups: Vec<(String, usize)> = counts.into_iter().collect();
         groups.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         groups.truncate(COUNT_GROUPS_MAX);
-        Ok(JsonValue::Object(vec![
-            ("groupBy".to_owned(), JsonValue::String(group)),
-            ("total".to_owned(), JsonValue::Number(total as f64)),
-            (
-                "groups".to_owned(),
-                JsonValue::Array(
-                    groups
-                        .into_iter()
-                        .map(|(key, count)| {
-                            JsonValue::Object(vec![
-                                ("key".to_owned(), JsonValue::String(key)),
-                                ("count".to_owned(), JsonValue::Number(count as f64)),
-                            ])
-                        })
-                        .collect(),
+        Ok(Value::Object(
+            vec![
+                ("groupBy".to_owned(), Value::String(group)),
+                ("total".to_owned(), num(total as f64)),
+                (
+                    "groups".to_owned(),
+                    Value::Array(
+                        groups
+                            .into_iter()
+                            .map(|(key, count)| {
+                                Value::Object(
+                                    vec![
+                                        ("key".to_owned(), Value::String(key)),
+                                        ("count".to_owned(), num(count as f64)),
+                                    ]
+                                    .into_iter()
+                                    .collect(),
+                                )
+                            })
+                            .collect(),
+                    ),
                 ),
-            ),
-        ]))
+            ]
+            .into_iter()
+            .collect(),
+        ))
     }
 }
 
@@ -363,11 +376,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn changes_scope(
         &self,
         access: &AccessContext<'_>,
-        namespace: Option<&JsonValue>,
+        namespace: Option<&Value>,
     ) -> Result<ChangesScope, Fault> {
         let namespace = match namespace {
             None => None,
-            Some(JsonValue::String(ns)) if !ns.is_empty() => Some(ns.as_str()),
+            Some(Value::String(ns)) if !ns.is_empty() => Some(ns.as_str()),
             Some(_) => {
                 return Err(Fault::range("namespace must be a non-empty string"));
             }

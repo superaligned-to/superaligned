@@ -3,12 +3,13 @@ use std::path::Path;
 use bfm_core::correction::{
     CorrectionCandidate, CorrectionOutcome, DetectedCorrection, pick_keyed_target, pick_target,
 };
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::search::port::{SearchBackend, SearchOutcome, SearchQuery};
 use bfm_core::supersession::{SupersessionPatch, supersession_key, supersession_patch};
 use bfm_core::temporal::{is_current, parse_instant};
 use bfm_core::types::{MemoryFile, MemoryFrontmatter, SupersessionCause};
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
+use serde_json::Value;
 
 use crate::correction_ledger::{
     CorrectionEvent, CorrectionSnapshot, correction_id, record_correction, with_corrections_lock,
@@ -74,11 +75,11 @@ pub enum CorrectionMatch {
 fn provenance_matches(file: &MemoryFile, sessions: &[String]) -> bool {
     file.frontmatter
         .get("sources")
-        .and_then(JsonValue::as_array)
+        .and_then(Value::as_array)
         .is_some_and(|sources| {
             sources.iter().any(|src| {
                 src.get("sessionKey")
-                    .and_then(JsonValue::as_str)
+                    .and_then(Value::as_str)
                     .is_some_and(|key| sessions.iter().any(|held| held == key))
             })
         })
@@ -101,7 +102,7 @@ pub async fn match_correction_candidates<S: StorageLike>(
         };
         let fm = &file.frontmatter;
         let id = fm.id().unwrap_or_default();
-        if fm.get("namespace").and_then(JsonValue::as_str) != Some(req.namespace.as_str()) {
+        if fm.get("namespace").and_then(Value::as_str) != Some(req.namespace.as_str()) {
             continue;
         }
         if req
@@ -146,7 +147,7 @@ pub fn patch_of(plan: &SupersessionPatch) -> MemoryPatch {
 
 #[must_use]
 pub fn correction_snapshot(fm: &MemoryFrontmatter) -> Option<CorrectionSnapshot> {
-    let text = |key: &str| fm.get(key).and_then(JsonValue::as_str).map(str::to_owned);
+    let text = |key: &str| fm.get(key).and_then(Value::as_str).map(str::to_owned);
     let snap = CorrectionSnapshot {
         status: text("status"),
         superseded_by: text("supersededBy"),
@@ -158,7 +159,7 @@ pub fn correction_snapshot(fm: &MemoryFrontmatter) -> Option<CorrectionSnapshot>
 }
 
 fn render_number(val: f64) -> String {
-    JsonValue::Number(val).to_display_string()
+    num(val).to_string()
 }
 
 pub async fn apply_correction<S: StorageLike>(
@@ -224,7 +225,7 @@ pub async fn apply_correction<S: StorageLike>(
             target
                 .frontmatter
                 .get("status")
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
                 .unwrap_or("active")
                 .to_owned(),
         ),

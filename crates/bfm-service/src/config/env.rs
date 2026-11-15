@@ -1,8 +1,8 @@
 use bfm_core::compat::{Env, env_value};
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
+use serde_json::{Map, Value};
 
 use super::LlmProvider;
-use super::parse::set_key;
 
 pub struct EnvKey {
     pub name: &'static str,
@@ -40,43 +40,51 @@ pub(super) fn trimmed(env: &Env, name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn s(v: &str) -> JsonValue {
-    JsonValue::String(v.to_owned())
+fn s(v: &str) -> Value {
+    Value::String(v.to_owned())
 }
 
-fn named(ns: &str) -> JsonValue {
-    JsonValue::Array(vec![JsonValue::Object(vec![("name".to_owned(), s(ns))])])
+fn named(ns: &str) -> Value {
+    Value::Array(vec![Value::Object(
+        vec![("name".to_owned(), s(ns))].into_iter().collect(),
+    )])
 }
 
 #[must_use]
-pub fn env_config(env: &Env, data_dir: &str, storage_driver: &str) -> JsonValue {
-    let mut m: Vec<(String, JsonValue)> = vec![
+pub fn env_config(env: &Env, data_dir: &str, storage_driver: &str) -> Value {
+    let mut m: Map<String, Value> = vec![
         ("data_dir".to_owned(), s(data_dir)),
         ("storage_driver".to_owned(), s(storage_driver)),
         ("default_namespace".to_owned(), s("default")),
         ("namespaces".to_owned(), named("default")),
         ("listen_address".to_owned(), s("0.0.0.0")),
-        ("listen_port".to_owned(), JsonValue::Number(8787.0)),
+        ("listen_port".to_owned(), num(8787.0)),
         ("llm_provider".to_owned(), s(LlmProvider::OpenAi.as_str())),
         (
             "codex_home".to_owned(),
             s(&format!("{}/codex", data_dir.trim_end_matches('/'))),
         ),
-    ];
+    ]
+    .into_iter()
+    .collect();
     for e in ENV_KEYS.iter().filter(|e| !e.file) {
         let Some(v) = trimmed(env, e.name) else {
             continue;
         };
         match e.key {
             "default_namespace" => {
-                set_key(&mut m, "namespaces", named(&v));
-                set_key(&mut m, e.key, s(&v));
+                m.insert("namespaces".to_owned(), named(&v));
+                m.insert(e.key.to_owned(), s(&v));
             }
-            "ui_origins" => set_key(&mut m, e.key, JsonValue::Array(vec![s(&v)])),
-            _ => set_key(&mut m, e.key, s(&v)),
+            "ui_origins" => {
+                m.insert(e.key.to_owned(), Value::Array(vec![s(&v)]));
+            }
+            _ => {
+                m.insert(e.key.to_owned(), s(&v));
+            }
         }
     }
-    JsonValue::Object(m)
+    Value::Object(m)
 }
 
 #[cfg(test)]
@@ -157,7 +165,7 @@ mod tests {
     fn the_driver_is_the_callers() {
         let raw = env_config(&env_of([]), "/data", "sqlite");
         assert_eq!(
-            raw.get("storage_driver").and_then(JsonValue::as_str),
+            raw.get("storage_driver").and_then(Value::as_str),
             Some("sqlite")
         );
     }
@@ -167,22 +175,22 @@ mod tests {
         assert_eq!(
             env_config(&Env::new(), "/data", "sqlite")
                 .get("default_namespace")
-                .and_then(JsonValue::as_str),
+                .and_then(Value::as_str),
             Some("default")
         );
         assert_eq!(
             env_config(&env_of([("BFM_NAMESPACE", "work")]), "/data", "sqlite")
                 .get("default_namespace")
-                .and_then(JsonValue::as_str),
+                .and_then(Value::as_str),
             Some("work")
         );
         let cfg = env_config(&Env::new(), "/data", "sqlite");
         let namespaces = cfg
             .get("namespaces")
-            .and_then(JsonValue::as_array)
+            .and_then(Value::as_array)
             .unwrap_or_else(|| panic!("container config has no namespaces array"));
         assert_eq!(
-            namespaces[0].get("name").and_then(JsonValue::as_str),
+            namespaces[0].get("name").and_then(Value::as_str),
             Some("default")
         );
         assert!(namespaces[0].get("readPrincipals").is_none());
@@ -202,7 +210,11 @@ mod tests {
 
     #[test]
     fn env_overrides_the_file_and_blank_env_does_not() {
-        let file = JsonValue::Object(vec![("log_level".to_owned(), s("error"))]);
+        let file = Value::Object(
+            vec![("log_level".to_owned(), s("error"))]
+                .into_iter()
+                .collect(),
+        );
         let level = |v: &str| {
             let env = env_of([("BFM_LOG_LEVEL", v)]);
             parse_config(&file, &env, "/home/x")

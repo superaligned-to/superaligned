@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use bfm_core::category_vocab::{CategoryDef, CategoryVocab};
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use crate::buffer::BufferPolicy;
 use crate::config::Config;
@@ -43,8 +43,8 @@ impl PolicyReader {
         let patterns = eff
             .get("never_store_patterns")
             .cloned()
-            .unwrap_or(JsonValue::Array(Vec::new()));
-        let key = patterns.to_json_string();
+            .unwrap_or(Value::Array(Vec::new()));
+        let key = patterns.to_string();
         let mut memo = self.memo.lock().map_err(|e| e.to_string())?;
         let rules = match memo.as_ref() {
             Some((held, rules)) if *held == key => rules.clone(),
@@ -60,11 +60,11 @@ impl PolicyReader {
 
 pub fn never_store_rules(
     file: &[NeverStoreRule],
-    patterns: Option<&JsonValue>,
+    patterns: Option<&Value>,
 ) -> Result<Vec<NeverStoreRule>, String> {
     let list: Vec<String> = patterns
-        .and_then(JsonValue::as_array)
-        .unwrap_or(&[])
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
         .iter()
         .filter_map(|p| p.as_str().map(str::to_owned))
         .collect();
@@ -143,10 +143,10 @@ pub fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> Ingest
 mod tests {
     use super::*;
 
-    fn pats(list: &[&str]) -> JsonValue {
-        JsonValue::Array(
+    fn pats(list: &[&str]) -> Value {
+        Value::Array(
             list.iter()
-                .map(|p| JsonValue::String((*p).to_owned()))
+                .map(|p| Value::String((*p).to_owned()))
                 .collect(),
         )
     }

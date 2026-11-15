@@ -3,19 +3,20 @@ use std::collections::BTreeMap;
 use bfm_core::access::AccessContext;
 use bfm_core::graph::store::{facts_as_of, facts_view};
 use bfm_core::graph::types::{GraphEdge, NodeKind, edge_id};
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::source::MemorySource as _;
 use bfm_core::temporal::parse_as_of_timestamp;
 use bfm_core::types::MemoryFile;
 use bfm_store::port::StorageLike;
+use serde_json::Value;
 
 use crate::fault::Fault;
 use crate::sha1::sha1_hex;
 
 use super::MemoryService;
 
-fn s(v: &str) -> JsonValue {
-    JsonValue::String(v.to_owned())
+fn s(v: &str) -> Value {
+    Value::String(v.to_owned())
 }
 
 fn utf16_cmp(a: &str, b: &str) -> std::cmp::Ordering {
@@ -27,7 +28,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         context: &AccessContext<'_>,
         as_of: Option<&str>,
-    ) -> Result<JsonValue, Fault> {
+    ) -> Result<Value, Fault> {
         let read = context.read_namespaces;
         let namespace = context.write_namespace;
 
@@ -63,9 +64,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 earliest = Some(created);
             }
         }
-        let mut nodes: Vec<(String, JsonValue)> = Vec::new();
+        let mut nodes: Vec<(String, Value)> = Vec::new();
         for n in view.nodes.values() {
-            let mut f: Vec<(String, JsonValue)> = vec![
+            let mut f: Vec<(String, Value)> = vec![
                 ("id".to_owned(), s(&n.id)),
                 (
                     "kind".to_owned(),
@@ -78,7 +79,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             if let Some(sub) = &n.subtype {
                 f.push(("subtype".to_owned(), s(sub.as_str())));
             }
-            f.push(("importance".to_owned(), JsonValue::Number(n.importance)));
+            f.push(("importance".to_owned(), num(n.importance)));
             f.push(("namespace".to_owned(), s(&n.namespace)));
             if let Some(v) = &n.valid_at {
                 f.push(("validAt".to_owned(), s(v)));
@@ -113,10 +114,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     f.push(("agent".to_owned(), v.clone()));
                 }
             }
-            nodes.push((n.id.clone(), JsonValue::Object(f)));
+            nodes.push((n.id.clone(), Value::Object(f.into_iter().collect())));
         }
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut edges: Vec<(String, JsonValue)> = Vec::new();
+        let mut edges: Vec<(String, Value)> = Vec::new();
         for bucket in view.adjacency.values() {
             for e in bucket {
                 let key = edge_id(e);
@@ -134,18 +135,22 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 std::cmp::Ordering::Greater
             }
         });
-        let nodes = JsonValue::Array(nodes.into_iter().map(|(_, v)| v).collect());
-        let edges = JsonValue::Array(edges.into_iter().map(|(_, v)| v).collect());
-        let digest_src = JsonValue::Object(vec![
-            ("nodes".to_owned(), nodes.clone()),
-            ("edges".to_owned(), edges.clone()),
-        ])
-        .to_json_string();
+        let nodes = Value::Array(nodes.into_iter().map(|(_, v)| v).collect());
+        let edges = Value::Array(edges.into_iter().map(|(_, v)| v).collect());
+        let digest_src = Value::Object(
+            vec![
+                ("nodes".to_owned(), nodes.clone()),
+                ("edges".to_owned(), edges.clone()),
+            ]
+            .into_iter()
+            .collect(),
+        )
+        .to_string();
         let version = sha1_hex(digest_src.as_bytes())[..16].to_owned();
-        let mut out: Vec<(String, JsonValue)> = vec![("namespace".to_owned(), s(namespace))];
+        let mut out: Vec<(String, Value)> = vec![("namespace".to_owned(), s(namespace))];
         out.push((
             "namespaces".to_owned(),
-            JsonValue::Array(read.iter().map(|n| s(n)).collect()),
+            Value::Array(read.iter().map(|n| s(n)).collect()),
         ));
         out.push(("version".to_owned(), s(&version)));
         if let Some(e) = earliest {
@@ -156,16 +161,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         out.push(("nodes".to_owned(), nodes));
         out.push(("edges".to_owned(), edges));
-        Ok(JsonValue::Object(out))
+        Ok(Value::Object(out.into_iter().collect()))
     }
 }
 
-fn edge_json(e: &GraphEdge) -> JsonValue {
-    JsonValue::Object(vec![
-        ("from".to_owned(), s(&e.from)),
-        ("to".to_owned(), s(&e.to)),
-        ("kind".to_owned(), s(e.kind.as_str())),
-        ("weight".to_owned(), JsonValue::Number(e.weight_of())),
-        ("confidence".to_owned(), JsonValue::Number(e.confidence)),
-    ])
+fn edge_json(e: &GraphEdge) -> Value {
+    Value::Object(
+        vec![
+            ("from".to_owned(), s(&e.from)),
+            ("to".to_owned(), s(&e.to)),
+            ("kind".to_owned(), s(e.kind.as_str())),
+            ("weight".to_owned(), num(e.weight_of())),
+            ("confidence".to_owned(), num(e.confidence)),
+        ]
+        .into_iter()
+        .collect(),
+    )
 }

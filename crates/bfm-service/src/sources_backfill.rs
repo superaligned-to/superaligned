@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::source_turn::SourceTurn;
 use bfm_store::ledger::read_jsonl;
 use bfm_store::port::{MemoryPatch, StorageLike};
+use serde_json::Value;
 
 use crate::embeddings::Embeddings;
 use crate::ingest_log::{LogEntry, log_path_for};
@@ -23,7 +23,7 @@ pub struct BackfillReport {
 }
 
 fn quote_of(fm: &bfm_core::types::MemoryFrontmatter) -> Option<String> {
-    let JsonValue::Array(items) = fm.get("sources")? else {
+    let Value::Array(items) = fm.get("sources")? else {
         return None;
     };
     items.first()?.get("quote")?.as_str().map(str::to_owned)
@@ -78,7 +78,7 @@ pub async fn backfill<S: StorageLike>(
             if let Some(at) = by_id
                 .get(m)
                 .and_then(|f| f.frontmatter.get("observedAt"))
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
             {
                 batch_date.entry(b).or_insert_with(|| at.to_owned());
             }
@@ -181,7 +181,7 @@ pub async fn backfill<S: StorageLike>(
         let mut patch = MemoryPatch::new();
         patch.set(
             "sourceTurnIds",
-            JsonValue::Array(ids.into_iter().map(JsonValue::String).collect()),
+            Value::Array(ids.into_iter().map(Value::String).collect()),
         );
         storage
             .update_memory(&id, &patch, &[])
@@ -307,9 +307,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"))
             .unwrap_or_else(|| panic!("memory is gone"));
         assert_eq!(
-            fact.frontmatter
-                .get("sourceTurnIds")
-                .map(JsonValue::to_json_string),
+            fact.frontmatter.get("sourceTurnIds").map(Value::to_string),
             Some("[\"turn-o2\"]".to_owned())
         );
 

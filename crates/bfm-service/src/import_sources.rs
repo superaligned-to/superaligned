@@ -5,8 +5,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bfm_core::js_json::JsonValue;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use url::{Host, Url};
 
 pub const IMPORT_SOURCE_KINDS: [&str; 3] = ["text", "path", "url"];
@@ -67,20 +67,20 @@ const NOT_READABLE: &str = "import path is not a readable file";
 const NOT_PUBLIC: &str = "url host must resolve to a public address";
 const NO_RESOLVE: &str = "url host did not resolve";
 
-pub fn parse_import_source(body: &JsonValue) -> Result<ImportSource, ImportSourceError> {
+pub fn parse_import_source(body: &Value) -> Result<ImportSource, ImportSourceError> {
     let Some(src) = body.get("source") else {
         return match body.get("text") {
-            Some(JsonValue::String(t)) if !t.trim().is_empty() => Ok(ImportSource {
+            Some(Value::String(t)) if !t.trim().is_empty() => Ok(ImportSource {
                 kind: ImportSourceKind::Text,
                 val: t.clone(),
             }),
             _ => Err(bad("text must be a non-empty string")),
         };
     };
-    if !matches!(src, JsonValue::Object(_) | JsonValue::Array(_)) {
+    if !matches!(src, Value::Object(_) | Value::Array(_)) {
         return Err(bad("source must be an object with kind and value"));
     }
-    let kind = match src.get("kind").and_then(JsonValue::as_str) {
+    let kind = match src.get("kind").and_then(Value::as_str) {
         Some("text") => ImportSourceKind::Text,
         Some("path") => ImportSourceKind::Path,
         Some("url") => ImportSourceKind::Url,
@@ -92,7 +92,7 @@ pub fn parse_import_source(body: &JsonValue) -> Result<ImportSource, ImportSourc
         }
     };
     match src.get("value") {
-        Some(JsonValue::String(v)) if !v.trim().is_empty() => Ok(ImportSource {
+        Some(Value::String(v)) if !v.trim().is_empty() => Ok(ImportSource {
             kind,
             val: v.clone(),
         }),

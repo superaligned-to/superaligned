@@ -9,12 +9,12 @@ use bfm_core::graph::build::{GraphFacts, graph_facts};
 use bfm_core::graph::live::LiveGraph;
 use bfm_core::graph::store::{live_facts, source_facts};
 use bfm_core::graph::traverse::GraphView;
-use bfm_core::js_json::JsonValue;
 use bfm_core::namespaces::{namespace_set, namespace_set_key};
 use bfm_core::search::bm25::Bm25Index;
 use bfm_core::source::{MapSource, MemorySource};
 use bfm_core::types::MemoryFile;
 use bfm_store::port::StorageLike;
+use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::entity_alias::read_alias_table_for_namespaces;
@@ -207,7 +207,7 @@ impl Projections {
 fn namespace_of(file: &MemoryFile) -> &str {
     file.frontmatter
         .get("namespace")
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .unwrap_or_default()
 }
 

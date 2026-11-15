@@ -1,6 +1,6 @@
 use bfm_core::access::AccessContext;
-use bfm_core::js_json::JsonValue;
 use bfm_store::port::StorageLike;
+use serde_json::Value;
 
 use crate::fault::Fault;
 
@@ -8,7 +8,7 @@ use super::recall::RecallIn;
 use super::{MemoryService, require_text};
 
 pub enum Diagnosis<'a> {
-    Explain(JsonValue),
+    Explain(Value),
     Delegated {
         mode: &'static str,
         diagnostic: AccessContext<'a>,
@@ -19,12 +19,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn diagnose_recall<'a>(
         &self,
         access: &AccessContext<'a>,
-        mode: Option<&JsonValue>,
+        mode: Option<&Value>,
         req: &RecallIn,
     ) -> Result<Diagnosis<'a>, Fault> {
         let mode = match mode {
             None => "explain".to_owned(),
-            Some(m) => m.to_display_string(),
+            Some(Value::String(s)) => s.clone(),
+            Some(m) => m.to_string(),
         };
         let mode: &'static str = match mode.as_str() {
             "explain" => "explain",
@@ -42,7 +43,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         if mode == "probe" {
             return Ok(Diagnosis::Delegated { mode, diagnostic });
         }
-        require_text("prompt", req.prompt.as_ref().unwrap_or(&JsonValue::Null))?;
+        require_text("prompt", req.prompt.as_ref().unwrap_or(&Value::Null))?;
         if mode == "sweep" {
             return Ok(Diagnosis::Delegated { mode, diagnostic });
         }
@@ -54,25 +55,26 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .bind
             .as_ref()
             .and_then(|b| serde_json::to_string(b).ok())
-            .and_then(|t| JsonValue::from_json_str(&t).ok())
-            .unwrap_or(JsonValue::Null);
-        Ok(Diagnosis::Explain(JsonValue::Object(vec![
-            ("mode".to_owned(), JsonValue::String("explain".to_owned())),
-            ("bind".to_owned(), bind),
-            (
-                "selected".to_owned(),
-                JsonValue::Array(
-                    out.result
-                        .included_memories
-                        .iter()
-                        .map(|m| JsonValue::String(m.id.clone()))
-                        .collect(),
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .unwrap_or(Value::Null);
+        Ok(Diagnosis::Explain(Value::Object(
+            vec![
+                ("mode".to_owned(), Value::String("explain".to_owned())),
+                ("bind".to_owned(), bind),
+                (
+                    "selected".to_owned(),
+                    Value::Array(
+                        out.result
+                            .included_memories
+                            .iter()
+                            .map(|m| Value::String(m.id.clone()))
+                            .collect(),
+                    ),
                 ),
-            ),
-            (
-                "truncated".to_owned(),
-                JsonValue::Bool(out.result.truncated),
-            ),
-        ])))
+                ("truncated".to_owned(), Value::Bool(out.result.truncated)),
+            ]
+            .into_iter()
+            .collect(),
+        )))
     }
 }

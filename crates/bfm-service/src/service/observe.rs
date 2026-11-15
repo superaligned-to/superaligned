@@ -1,5 +1,5 @@
-use bfm_core::js_json::JsonValue;
 use bfm_core::log;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -118,8 +118,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     "service",
                     "source turns not loaded",
                     &[
-                        ("namespace", JsonValue::String(namespace.to_string())),
-                        ("reason", JsonValue::String(e.to_string())),
+                        ("namespace", Value::String(namespace.to_string())),
+                        ("reason", Value::String(e.to_string())),
                     ],
                 );
             }
@@ -305,8 +305,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 "service",
                 "ingest log entry dropped",
                 &[
-                    ("stage", JsonValue::String(stage.to_string())),
-                    ("reason", JsonValue::String(reason.to_string())),
+                    ("stage", Value::String(stage.to_string())),
+                    ("reason", Value::String(reason.to_string())),
                 ],
             );
         }

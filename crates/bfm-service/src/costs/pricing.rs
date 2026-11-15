@@ -4,7 +4,7 @@
 //! Integer picodollars throughout (`i128` here, `BigInt` in Node); cached input
 //! and reasoning are subsets of the provider's counts, never additional tokens.
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use super::catalog::rate_cards;
 use super::{AttemptProvider, AttemptStatus, RateCard, TokenCounts, UsageAttempt};
@@ -26,14 +26,11 @@ fn unknown(reason: &str) -> Priced {
 }
 
 /// `count`: only safe, non-negative integers survive; anything else is absent.
-fn count(value: Option<&JsonValue>) -> Option<i64> {
+fn count(value: Option<&Value>) -> Option<i64> {
     match value {
-        Some(JsonValue::Number(number)) => {
-            let value = *number;
-            if value.is_finite()
-                && value.fract() == 0.0
-                && (0.0..=9_007_199_254_740_991.0).contains(&value)
-            {
+        Some(Value::Number(n)) => {
+            let value = n.as_f64().unwrap_or_default();
+            if value.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&value) {
                 Some(value as i64)
             } else {
                 None
@@ -43,32 +40,29 @@ fn count(value: Option<&JsonValue>) -> Option<i64> {
     }
 }
 
-fn field<'a>(raw: &'a JsonValue, key: &str) -> Option<&'a JsonValue> {
+fn field<'a>(raw: &'a Value, key: &str) -> Option<&'a Value> {
     match raw.get(key) {
-        Some(JsonValue::Null) | None => None,
+        Some(Value::Null) | None => None,
         other => other,
     }
 }
 
-fn coalesce<'a>(
-    first: Option<&'a JsonValue>,
-    second: Option<&'a JsonValue>,
-) -> Option<&'a JsonValue> {
+fn coalesce<'a>(first: Option<&'a Value>, second: Option<&'a Value>) -> Option<&'a Value> {
     first.or(second)
 }
 
 /// `normalizeUsage`.
 #[must_use]
-pub fn normalize_usage(raw: Option<&JsonValue>, embedding: bool) -> TokenCounts {
+pub fn normalize_usage(raw: Option<&Value>, embedding: bool) -> TokenCounts {
     let Some(raw) = raw else {
         return TokenCounts::default();
     };
-    if !matches!(raw, JsonValue::Object(_)) {
+    if !matches!(raw, Value::Object(_)) {
         return TokenCounts::default();
     }
     let prompt = field(raw, "prompt_tokens_details");
     let completion = field(raw, "completion_tokens_details");
-    let detail = |value: Option<&JsonValue>, key: &str| -> Option<i64> {
+    let detail = |value: Option<&Value>, key: &str| -> Option<i64> {
         value
             .and_then(|value| field(value, key))
             .and_then(|value| count(Some(value)))
@@ -296,7 +290,7 @@ mod tests {
 
     #[test]
     fn normalization_keeps_only_whole_non_negative_counts() {
-        let raw = JsonValue::from_json_str(
+        let raw = serde_json::from_str::<Value>(
             r#"{"prompt_tokens":10,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":3},"completion_tokens_details":{"reasoning_tokens":2}}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
@@ -308,7 +302,7 @@ mod tests {
         let embedding = normalize_usage(Some(&raw), true);
         assert_eq!(embedding.output, Some(0));
         assert_eq!(embedding.cached_input, Some(0));
-        let junk = JsonValue::from_json_str(r#"{"prompt_tokens":-1,"completion_tokens":1.5}"#)
+        let junk = serde_json::from_str::<Value>(r#"{"prompt_tokens":-1,"completion_tokens":1.5}"#)
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(normalize_usage(Some(&junk), false), TokenCounts::default());
         assert_eq!(normalize_usage(None, false), TokenCounts::default());

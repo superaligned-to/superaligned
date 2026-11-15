@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use bfm_core::access::AccessContext;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::recall::{
     RecallDeps, RecallRequest, RecallResult, Surface, TurnSeeds, abstain_below, assembly_sourced,
     cap_of, seed_stage, seed_width,
@@ -10,6 +10,7 @@ use bfm_core::search::port::SearchHit;
 use bfm_core::source::MemorySource;
 use bfm_core::temporal::{iso_instant, parse_as_of_timestamp};
 use bfm_ctxpack::estimate_tokens;
+use serde_json::Value;
 
 use bfm_store::port::StorageLike;
 
@@ -54,11 +55,11 @@ impl Laps {
 
 #[derive(Clone, Debug)]
 pub struct RecallIn {
-    pub prompt: Option<JsonValue>,
-    pub session_key: Option<JsonValue>,
+    pub prompt: Option<Value>,
+    pub session_key: Option<Value>,
     /// Soft budget for setup and query embedding, in integer milliseconds.
     /// Kept raw so explicit nulls and invalid types cannot bypass validation.
-    pub semantic_budget_ms: Option<JsonValue>,
+    pub semantic_budget_ms: Option<Value>,
 
     pub overrides: RecallOverrides,
     pub as_of: Option<String>,
@@ -73,7 +74,7 @@ impl RecallIn {
     #[must_use]
     pub fn new(prompt: &str) -> Self {
         Self {
-            prompt: Some(JsonValue::String(prompt.to_owned())),
+            prompt: Some(Value::String(prompt.to_owned())),
             session_key: None,
             semantic_budget_ms: None,
 
@@ -101,36 +102,44 @@ pub struct RecallOut {
 
 impl RecallOut {
     #[must_use]
-    pub fn to_json(&self) -> JsonValue {
+    pub fn to_json(&self) -> Value {
         let mut out = recall_json(&self.result, &self.settings, self.trace);
-        if let (Some(list), JsonValue::Object(fields)) = (&self.memories, &mut out) {
+        if let (Some(list), Value::Object(fields)) = (&self.memories, &mut out) {
             let items = list
                 .iter()
                 .map(|(id, content)| {
-                    JsonValue::Object(vec![
-                        ("id".to_owned(), JsonValue::String(id.clone())),
-                        ("content".to_owned(), JsonValue::String(content.clone())),
-                    ])
+                    Value::Object(
+                        vec![
+                            ("id".to_owned(), Value::String(id.clone())),
+                            ("content".to_owned(), Value::String(content.clone())),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    )
                 })
                 .collect();
-            fields.push(("memories".to_owned(), JsonValue::Array(items)));
+            fields.insert("memories".to_owned(), Value::Array(items));
         }
-        if let (Some((similarity, floor)), JsonValue::Object(fields)) = (self.abstained, &mut out) {
-            fields.push((
+        if let (Some((similarity, floor)), Value::Object(fields)) = (self.abstained, &mut out) {
+            fields.insert(
                 "abstained".to_owned(),
-                JsonValue::Object(vec![
-                    ("similarity".to_owned(), JsonValue::Number(similarity)),
-                    ("floor".to_owned(), JsonValue::Number(floor)),
-                ]),
-            ));
+                Value::Object(
+                    vec![
+                        ("similarity".to_owned(), num(similarity)),
+                        ("floor".to_owned(), num(floor)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+            );
         }
-        if let (true, JsonValue::Object(fields)) = (self.trace, &mut out) {
+        if let (true, Value::Object(fields)) = (self.trace, &mut out) {
             let stages = self
                 .stages
                 .iter()
-                .map(|(name, ms)| ((*name).to_owned(), JsonValue::Number(*ms)))
+                .map(|(name, ms)| ((*name).to_owned(), num(*ms)))
                 .collect();
-            fields.push(("stagesMs".to_owned(), JsonValue::Object(stages)));
+            fields.insert("stagesMs".to_owned(), Value::Object(stages));
         }
         out
     }
@@ -145,10 +154,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let entered = tokio::time::Instant::now();
         let semantic_deadline = match req.semantic_budget_ms.as_ref() {
             None => None,
-            Some(JsonValue::Number(ms))
-                if ms.is_finite() && ms.fract() == 0.0 && (1.0..=30_000.0).contains(ms) =>
+            Some(Value::Number(n))
+                if n.as_f64()
+                    .is_some_and(|ms| ms.fract() == 0.0 && (1.0..=30_000.0).contains(&ms)) =>
             {
-                Some(entered + std::time::Duration::from_millis(*ms as u64))
+                Some(entered + std::time::Duration::from_millis(n.as_u64().unwrap_or(1)))
             }
             Some(_) => {
                 return Err(Fault::bad_request(
@@ -156,7 +166,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 ));
             }
         };
-        let missing = JsonValue::Null;
+        let missing = Value::Null;
         require_text("prompt", req.prompt.as_ref().unwrap_or(&missing))?;
         if let Some(key) = &req.session_key {
             require_text("sessionKey", key)?;
@@ -164,7 +174,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let prompt = req
             .prompt
             .as_ref()
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
         let mut laps = Laps::new(&self.clock.mono_ms);
@@ -313,7 +323,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let session_key = req
             .session_key
             .as_ref()
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .map(str::to_owned);
         let latency = ((self.clock.mono_ms)() - started).ceil();
         let policy = self.ingest_policy().await?;

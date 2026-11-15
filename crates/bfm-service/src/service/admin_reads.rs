@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 
 use bfm_core::access::AccessContext;
 use bfm_core::base64url::{base64_url_decode, base64_url_encode};
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::temporal::{iso_instant, parse_instant};
 use bfm_store::port::StorageLike;
+use serde_json::{Map, Value};
 
 use crate::activity::{ActivityError, ActivityRequest, activity_filters, read_activity};
 use crate::admin::eff::{n, obj, s};
@@ -68,14 +69,14 @@ pub struct RecallLogIn {
 }
 
 fn text_of(v: f64) -> String {
-    JsonValue::Number(v).to_json_string()
+    num(v).to_string()
 }
 
-fn ser<T: serde::Serialize>(v: &T) -> JsonValue {
+fn ser<T: serde::Serialize>(v: &T) -> Value {
     serde_json::to_string(v)
         .ok()
-        .and_then(|t| JsonValue::from_json_str(&t).ok())
-        .unwrap_or(JsonValue::Null)
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .unwrap_or(Value::Null)
 }
 
 fn iso(ms: f64) -> String {
@@ -157,8 +158,8 @@ fn at_ms(entry: &LogEntry) -> f64 {
     parse_instant(&entry.at).unwrap_or(f64::NAN)
 }
 
-fn counts_json(keys: &[&str], counts: &BTreeMap<String, f64>) -> JsonValue {
-    JsonValue::Object(
+fn counts_json(keys: &[&str], counts: &BTreeMap<String, f64>) -> Value {
+    Value::Object(
         keys.iter()
             .map(|k| ((*k).to_owned(), n(counts.get(*k).copied().unwrap_or(0.0))))
             .collect(),
@@ -170,7 +171,7 @@ fn summarize_ingest(
     window: (f64, f64),
     dropped: f64,
     base_arrived: f64,
-) -> Vec<(String, JsonValue)> {
+) -> Map<String, Value> {
     let (from, to) = window;
     let mut verdicts: BTreeMap<String, f64> = BTreeMap::new();
     let mut rejected: BTreeMap<String, f64> = BTreeMap::new();
@@ -231,7 +232,7 @@ fn summarize_ingest(
     let dup = rejected.get("duplicate").copied().unwrap_or(0.0)
         + rejected.get("semantic_duplicate").copied().unwrap_or(0.0);
     let series = |m: &BTreeMap<String, f64>, k: &str| {
-        JsonValue::Array(
+        Value::Array(
             days.iter()
                 .map(|d| obj(vec![("day", s(d.clone())), (k, n(m[d]))]))
                 .collect(),
@@ -251,7 +252,7 @@ fn summarize_ingest(
             "rejected".to_owned(),
             counts_json(&REJECT_REASONS, &rejected),
         ),
-        ("lastWriteAt".to_owned(), last_at.map_or(JsonValue::Null, s)),
+        ("lastWriteAt".to_owned(), last_at.map_or(Value::Null, s)),
         (
             "yieldPct".to_owned(),
             n(if facts == 0.0 {
@@ -273,10 +274,10 @@ fn summarize_ingest(
     ];
     out.push(("writtenPerDay".to_owned(), series(&per_day, "written")));
     out.push(("observedPerDay".to_owned(), series(&observed, "observed")));
-    out
+    out.into_iter().collect()
 }
 
-fn window_json(from: f64, to: f64) -> JsonValue {
+fn window_json(from: f64, to: f64) -> Value {
     obj(vec![("from", s(iso(from))), ("to", s(iso(to)))])
 }
 
@@ -298,7 +299,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         access: &AccessContext<'_>,
         hours: Option<f64>,
-    ) -> Result<JsonValue, Fault> {
+    ) -> Result<Value, Fault> {
         let eff = self.settings.read().await;
         let ns = self.writable(access);
         let hours = window_hours(&eff, hours)?;
@@ -334,14 +335,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             crate::backup::health(sink, now_ms).await,
         ));
         out.push(("queue".to_owned(), self.queue_health(&ns).await));
-        Ok(JsonValue::Object(out))
+        Ok(Value::Object(out.into_iter().collect()))
     }
 
     pub async fn ingest_log(
         &self,
         access: &AccessContext<'_>,
         req: &IngestLogIn,
-    ) -> Result<JsonValue, Fault> {
+    ) -> Result<Value, Fault> {
         let ns = self.writable(access);
         let (limit, clamped) = slice_limit(req.limit)?;
         let limit = limit as usize;
@@ -384,7 +385,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             until,
             limit: usize::MAX,
         };
-        let mut scope_parts: Vec<(String, JsonValue)> = Vec::new();
+        let mut scope_parts: Vec<(String, Value)> = Vec::new();
         for (k, v) in [
             ("stage", &req.stage),
             ("reason", &req.reason),
@@ -401,7 +402,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             format!(
                 "{}:{ns}:{}",
                 access.token_id,
-                JsonValue::Object(scope_parts).to_json_string()
+                Value::Object(scope_parts.into_iter().collect())
             )
             .as_bytes(),
         );
@@ -447,7 +448,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 + c.skip
                     .min(rows[newer..].iter().take_while(|e| e.at == c.at).count())
         });
-        let mut items: Vec<JsonValue> = Vec::new();
+        let mut items: Vec<Value> = Vec::new();
         let mut last = None;
         for (i, e) in rows.iter().enumerate().skip(start) {
             if items.len() == limit {
@@ -468,10 +469,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             });
         Ok(obj(vec![
             ("namespace", s(ns)),
-            ("items", JsonValue::Array(items)),
-            ("nextCursor", next.map_or(JsonValue::Null, s)),
+            ("items", Value::Array(items)),
+            ("nextCursor", next.map_or(Value::Null, s)),
             ("limit", n(limit as f64)),
-            ("clamped", JsonValue::Bool(clamped)),
+            ("clamped", Value::Bool(clamped)),
         ]))
     }
 
@@ -479,7 +480,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         access: &AccessContext<'_>,
         req: &RecallLogIn,
-    ) -> Result<JsonValue, Fault> {
+    ) -> Result<Value, Fault> {
         let ns = self.writable(access);
         let (limit, clamped) = slice_limit(req.limit)?;
         let since = req
@@ -533,13 +534,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .filter(|e| matches_recall_entry(e, &m))
             .collect();
         let page = page_recall_log(&matching, cursor.as_ref(), limit as usize);
-        let rows: Vec<JsonValue> = page.entries.iter().map(ser).collect();
+        let rows: Vec<Value> = page.entries.iter().map(ser).collect();
         Ok(obj(vec![
             ("namespace", s(ns)),
-            ("items", JsonValue::Array(rows)),
-            ("nextCursor", page.cursor.map_or(JsonValue::Null, s)),
+            ("items", Value::Array(rows)),
+            ("nextCursor", page.cursor.map_or(Value::Null, s)),
             ("limit", n(limit)),
-            ("clamped", JsonValue::Bool(clamped)),
+            ("clamped", Value::Bool(clamped)),
         ]))
     }
 
@@ -547,7 +548,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         access: &AccessContext<'_>,
         req: &ActivityRequest,
-    ) -> Result<JsonValue, Fault> {
+    ) -> Result<Value, Fault> {
         let ns = self.writable(access);
         let now_ms = parse_instant(&self.now()).unwrap_or(0.0);
         let filters = activity_filters(req).map_err(activity_fault)?;

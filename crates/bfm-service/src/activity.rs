@@ -4,9 +4,10 @@ use std::path::Path;
 
 use bfm_core::access::AccessContext;
 use bfm_core::base64url::{base64_url_decode, base64_url_encode};
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_store::port::StoreError;
 use serde::Serialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::ingest_log::{LogEntry, read_log_since};
@@ -138,9 +139,9 @@ pub struct ActivityResponse {
 }
 
 impl ActivityResponse {
-    pub fn to_json(&self) -> JsonValue {
+    pub fn to_json(&self) -> Value {
         let line = serde_json::to_string(self).unwrap_or_default();
-        JsonValue::from_json_str(&line).unwrap_or(JsonValue::Null)
+        serde_json::from_str::<Value>(&line).unwrap_or(Value::Null)
     }
 }
 
@@ -167,20 +168,16 @@ struct Query {
     scope: String,
 }
 
-fn num(val: f64) -> JsonValue {
-    JsonValue::Number(val)
+fn text(val: &str) -> Value {
+    Value::String(val.to_owned())
 }
 
-fn text(val: &str) -> JsonValue {
-    JsonValue::String(val.to_owned())
+fn opt_text(val: Option<&str>) -> Value {
+    val.map_or(Value::Null, text)
 }
 
-fn opt_text(val: Option<&str>) -> JsonValue {
-    val.map_or(JsonValue::Null, text)
-}
-
-fn digest(items: Vec<JsonValue>) -> String {
-    let body = JsonValue::Array(items).to_json_string();
+fn digest(items: Vec<Value>) -> String {
+    let body = Value::Array(items).to_string();
     Sha256::digest(body.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -194,11 +191,11 @@ fn ms_of(at: &str) -> f64 {
 fn encode(cur: &PageCursor) -> String {
     let body = format!(
         "{{\"at\":{},\"id\":{},\"from\":{},\"to\":{},\"scope\":{}}}",
-        text(&cur.pos.at).to_json_string(),
-        text(&cur.pos.id).to_json_string(),
-        num(cur.from).to_json_string(),
-        num(cur.to).to_json_string(),
-        text(&cur.scope).to_json_string(),
+        text(&cur.pos.at),
+        text(&cur.pos.id),
+        num(cur.from),
+        num(cur.to),
+        text(&cur.scope),
     );
     base64_url_encode(body.as_bytes())
 }
@@ -387,7 +384,7 @@ fn resolve_query(
         num(to),
         opt_text(filters.session.as_deref()),
         opt_text(filters.kind.as_deref()),
-        JsonValue::Bool(filters.unlinked == Some(true)),
+        Value::Bool(filters.unlinked == Some(true)),
     ]);
     if let Some(cur) = &cursor
         && (cur.scope != scope || cur.from != from || cur.to != to)
@@ -545,7 +542,7 @@ fn summarize_events(events: &[ActivityEvent], namespace: &str) -> Summary {
             totals.unlinked += 1;
             continue;
         };
-        let id = JsonValue::Array(vec![text(namespace), text(token), text(key)]).to_json_string();
+        let id = Value::Array(vec![text(namespace), text(token), text(key)]).to_string();
         let idx = match session_idx.get(&id) {
             Some(idx) => *idx,
             None => {

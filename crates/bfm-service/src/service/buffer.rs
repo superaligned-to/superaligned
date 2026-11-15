@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use bfm_core::js_json::JsonValue;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::buffer::TurnBuffer;
 
@@ -21,7 +21,7 @@ pub struct PendingTurn {
 pub struct PendingEntry {
     pub turns: Vec<PendingTurn>,
     pub observation_ids: Vec<String>,
-    pub opened_at_ms: JsonValue,
+    pub opened_at_ms: Value,
 }
 
 pub struct SharedBuffer {

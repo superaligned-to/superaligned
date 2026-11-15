@@ -4,8 +4,8 @@
 use bfm_core::log;
 use std::path::Path;
 
-use bfm_core::js_json::JsonValue;
 use bfm_store::backup::BackupSink;
+use serde_json::{Map, Value};
 
 use crate::ingest_log::{log_path_for, swept_path_for};
 use crate::stream_sweep::{Archive, Plan, Verdict, sweep};
@@ -47,14 +47,14 @@ pub fn sweep_body_archived(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) 
         if trimmed.is_empty() {
             continue;
         }
-        let Ok(entry) = JsonValue::from_json_str(trimmed) else {
+        let Ok(entry) = serde_json::from_str::<Value>(trimmed) else {
             archived.push(trimmed.to_owned());
             removed += 1;
             continue;
         };
         let at = entry
             .get("at")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .and_then(bfm_core::temporal::parse_instant);
         let Some(at) = at else {
             archived.push(trimmed.to_owned());
@@ -66,41 +66,39 @@ pub fn sweep_body_archived(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) 
             removed += 1;
             continue;
         }
-        let detail_is_text = entry.get("stage").and_then(JsonValue::as_str) == Some("persist")
-            && entry.get("verdict").and_then(JsonValue::as_str) == Some("judge")
+        let detail_is_text = entry.get("stage").and_then(Value::as_str) == Some("persist")
+            && entry.get("verdict").and_then(Value::as_str) == Some("judge")
             && entry.get("error").is_none()
             && entry.get("detail").is_some();
         let refused = entry.get("refused");
         let refused_is_text = refused.is_some_and(|refused| {
             refused.get("text").is_some()
-                || (refused.get("verdict").and_then(JsonValue::as_str) == Some("judge")
+                || (refused.get("verdict").and_then(Value::as_str) == Some("judge")
                     && refused.get("detail").is_some())
         });
         if at < text_cutoff_ms && (entry.get("text").is_some() || detail_is_text || refused_is_text)
         {
             // Verbatim except the text fields: a field this module has never
             // heard of still survives.
-            let mut rebuilt: Vec<(String, JsonValue)> = Vec::new();
-            for (key, value) in entry.as_object().unwrap_or(&[]) {
+            let mut rebuilt = Map::new();
+            for (key, value) in entry.as_object().into_iter().flatten() {
                 if key == "text" || (key == "detail" && detail_is_text) {
                     continue;
                 }
                 if key == "refused" {
-                    let refused_entries = value.as_object().unwrap_or(&[]);
-                    let verdict_is_judge = refused_entries
-                        .iter()
-                        .any(|(k, v)| k == "verdict" && v.as_str() == Some("judge"));
-                    let filtered: Vec<(String, JsonValue)> = refused_entries
-                        .iter()
+                    let refused_entries = value.as_object().cloned().unwrap_or_default();
+                    let verdict_is_judge =
+                        refused_entries.get("verdict").and_then(Value::as_str) == Some("judge");
+                    let filtered: Map<String, Value> = refused_entries
+                        .into_iter()
                         .filter(|(k, _)| !(k == "text" || (k == "detail" && verdict_is_judge)))
-                        .cloned()
                         .collect();
-                    rebuilt.push((key.clone(), JsonValue::Object(filtered)));
+                    rebuilt.insert(key.clone(), Value::Object(filtered));
                     continue;
                 }
-                rebuilt.push((key.clone(), value.clone()));
+                rebuilt.insert(key.clone(), value.clone());
             }
-            kept.push((JsonValue::Object(rebuilt).to_json_string(), true));
+            kept.push((Value::Object(rebuilt).to_string(), true));
             archived.push(trimmed.to_owned());
             stripped += 1;
             continue;
@@ -214,8 +212,8 @@ pub async fn sweep_namespace_into(
                 "service",
                 "ingest log sweep stopped",
                 &[
-                    ("namespace", JsonValue::String(namespace.to_string())),
-                    ("error", JsonValue::String(e.to_string())),
+                    ("namespace", Value::String(namespace.to_string())),
+                    ("error", Value::String(e.to_string())),
                 ],
             );
             None

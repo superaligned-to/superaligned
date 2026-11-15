@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use crate::agent::{Event, Session, SessionSpec, ToolReply, ToolSpec};
 use crate::llm::chatgpt::{ChatGptTransport, Reply, item, obj, request_body, s};
@@ -13,7 +13,7 @@ pub struct ResponsesSession {
     timeout_ms: u64,
     system: String,
     tools: Vec<ToolSpec>,
-    input: Vec<JsonValue>,
+    input: Vec<Value>,
     queue: VecDeque<Event>,
     waiting: Vec<String>,
     due: bool,
@@ -76,8 +76,8 @@ impl ResponsesSession {
 
         for call in reply.calls {
             let args = match &call.args {
-                JsonValue::String(_) => "{}".to_owned(),
-                other => other.to_json_string(),
+                Value::String(_) => "{}".to_owned(),
+                other => other.to_string(),
             };
 
             self.input.push(obj(vec![
@@ -194,10 +194,10 @@ mod tests {
         ToolSpec {
             name: name.to_owned(),
             desc: format!("{name} tool"),
-            schema: JsonValue::from_json_str(
+            schema: serde_json::from_str::<Value>(
                 r#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}"#,
             )
-            .unwrap_or(JsonValue::Null),
+            .unwrap_or(Value::Null),
         }
     }
 
@@ -213,15 +213,15 @@ mod tests {
         )
     }
 
-    fn kinds(v: &JsonValue) -> Vec<String> {
+    fn kinds(v: &Value) -> Vec<String> {
         v.get("input")
-            .and_then(JsonValue::as_array)
+            .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
                     .map(|m| {
                         m.get("type")
                             .or_else(|| m.get("role"))
-                            .and_then(JsonValue::as_str)
+                            .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_owned()
                     })
@@ -297,28 +297,22 @@ mod tests {
             ]
         );
         assert_eq!(
-            one.get("instructions").and_then(JsonValue::as_str),
+            one.get("instructions").and_then(Value::as_str),
             Some("be brief")
         );
 
         let items = two
             .get("input")
-            .and_then(JsonValue::as_array)
-            .map(<[JsonValue]>::to_vec)
+            .and_then(Value::as_array)
+            .cloned()
             .unwrap_or_default();
 
+        assert_eq!(items[3].get("output").and_then(Value::as_str), Some("r-c1"));
         assert_eq!(
-            items[3].get("output").and_then(JsonValue::as_str),
-            Some("r-c1")
-        );
-        assert_eq!(
-            items[4].get("output").and_then(JsonValue::as_str),
+            items[4].get("output").and_then(Value::as_str),
             Some("error: r-c2")
         );
-        assert_eq!(
-            items[1].get("call_id").and_then(JsonValue::as_str),
-            Some("c1")
-        );
+        assert_eq!(items[1].get("call_id").and_then(Value::as_str), Some("c1"));
     }
 
     #[tokio::test]
@@ -332,11 +326,8 @@ mod tests {
         let tools: ToolSet<Vec<String>> = ToolSet::new(vec![Tool::new(
             sp.clone(),
             false,
-            |draft: &mut Vec<String>, args: &JsonValue| {
-                let text = args
-                    .get("text")
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or_default();
+            |draft: &mut Vec<String>, args: &Value| {
+                let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
 
                 draft.push(text.to_owned());
 

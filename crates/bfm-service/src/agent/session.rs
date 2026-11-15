@@ -1,4 +1,4 @@
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use crate::llm::{CompletionUsage, LlmError, TransportFuture};
 
@@ -15,7 +15,7 @@ pub enum Event {
     ToolCall {
         id: String,
         name: String,
-        args: JsonValue,
+        args: Value,
     },
     Text(String),
     Usage(CompletionUsage),

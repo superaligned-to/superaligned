@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, HashSet};
 
 use bfm_core::access::AccessContext;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::pagination::PageRequest;
 use bfm_core::search::collapse::{
     COLLAPSE_LEXICAL, CollapseOptions, CollapsibleRow, collapse_near_duplicates,
 };
 use bfm_core::source_turn::linked_turn_ids;
 use bfm_core::temporal::is_current;
+use serde_json::Value;
 
 use bfm_core::types::MemoryFile;
 use bfm_store::port::{MemoryPatch, StorageLike};
@@ -22,27 +23,27 @@ use super::{MemoryService, assert_safe_id, require_text};
 
 #[derive(Clone, Debug)]
 pub struct SearchRequest {
-    pub text: JsonValue,
+    pub text: Value,
     pub limit: Option<f64>,
-    pub subject: Option<JsonValue>,
-    pub thread_id: Option<JsonValue>,
+    pub subject: Option<Value>,
+    pub thread_id: Option<Value>,
 }
 
 #[derive(Clone, Debug)]
 pub struct ListRequest {
     pub page: PageRequest,
-    pub search: Option<JsonValue>,
-    pub entity_ref: Option<JsonValue>,
+    pub search: Option<Value>,
+    pub entity_ref: Option<Value>,
 }
 
 #[derive(Clone, Debug)]
 pub struct CountRequest {
-    pub group_by: JsonValue,
-    pub namespace: Option<JsonValue>,
-    pub category: Option<JsonValue>,
-    pub entity_ref: Option<JsonValue>,
-    pub since: Option<JsonValue>,
-    pub until: Option<JsonValue>,
+    pub group_by: Value,
+    pub namespace: Option<Value>,
+    pub category: Option<Value>,
+    pub entity_ref: Option<Value>,
+    pub since: Option<Value>,
+    pub until: Option<Value>,
 }
 
 const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -53,7 +54,7 @@ fn locator_contained(locator: &str) -> bool {
     !(absolute || bad)
 }
 
-fn text_of(val: &JsonValue) -> String {
+fn text_of(val: &Value) -> String {
     val.as_str().unwrap_or_default().to_owned()
 }
 
@@ -143,7 +144,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn get(
         &self,
         context: &AccessContext<'_>,
-        raw_id: &JsonValue,
+        raw_id: &Value,
     ) -> Result<MemoryFile, Fault> {
         let id = assert_safe_id(raw_id)?;
         let missing = || Fault::not_found(format!("no such memory: {id}"));
@@ -153,7 +154,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let ns = file
             .frontmatter
             .get("namespace")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .unwrap_or_default();
         if !context.can_read(ns) {
             return Err(missing());
@@ -169,16 +170,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(file)
     }
 
-    pub async fn forget(
-        &self,
-        context: &AccessContext<'_>,
-        raw_id: &JsonValue,
-    ) -> Result<(), Fault> {
+    pub async fn forget(&self, context: &AccessContext<'_>, raw_id: &Value) -> Result<(), Fault> {
         let file = self.get(context, raw_id).await?;
         let namespace = file
             .frontmatter
             .get("namespace")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .unwrap_or_default();
         if !context.can_write(namespace) {
             return Err(Fault::service(
@@ -194,7 +191,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let ns = file
             .frontmatter
             .get("namespace")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .unwrap_or_default();
         let turns: HashSet<String> = linked_turn_ids(&file.frontmatter).into_iter().collect();
         self.drop_orphan_turns(ns, &turns).await;
@@ -202,27 +199,28 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(())
     }
 
-    async fn db_state(&self) -> (bool, JsonValue) {
-        let kv = |k: &str, v: JsonValue| (k.to_owned(), v);
+    async fn db_state(&self) -> (bool, Value) {
+        let kv = |k: &str, v: Value| (k.to_owned(), v);
         match tokio::time::timeout(READY_TIMEOUT, self.storage.schema_version()).await {
             Ok(Ok(ver)) => {
                 let cur = ver.is_none_or(|(have, want)| have == want);
-                let mut db = vec![kv("ok", JsonValue::Bool(cur))];
+                let mut db = vec![kv("ok", Value::Bool(cur))];
                 if let Some((have, want)) = ver {
-                    db.push(kv("schemaVersion", JsonValue::Number(have as f64)));
-                    db.push(kv("currentSchemaVersion", JsonValue::Number(want as f64)));
+                    db.push(kv("schemaVersion", num(have as f64)));
+                    db.push(kv("currentSchemaVersion", num(want as f64)));
                 }
-                (cur, JsonValue::Object(db))
+                (cur, Value::Object(db.into_iter().collect()))
             }
             _ => (
                 false,
-                JsonValue::Object(vec![
-                    kv("ok", JsonValue::Bool(false)),
-                    kv(
-                        "error",
-                        JsonValue::String("database unreachable".to_owned()),
-                    ),
-                ]),
+                Value::Object(
+                    vec![
+                        kv("ok", Value::Bool(false)),
+                        kv("error", Value::String("database unreachable".to_owned())),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
             ),
         }
     }
@@ -240,12 +238,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         out
     }
 
-    pub async fn health(&self) -> JsonValue {
+    pub async fn health(&self) -> Value {
         let (ok, db) = self.db_state().await;
-        JsonValue::Object(vec![
-            ("ok".to_owned(), JsonValue::Bool(ok)),
-            ("database".to_owned(), db),
-        ])
+        Value::Object(
+            vec![
+                ("ok".to_owned(), Value::Bool(ok)),
+                ("database".to_owned(), db),
+            ]
+            .into_iter()
+            .collect(),
+        )
     }
 
     pub async fn list_namespaces(&self, context: &AccessContext<'_>) -> Result<Vec<String>, Fault> {
@@ -255,9 +257,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn import_status(
         &self,
         context: &AccessContext<'_>,
-        raw_id: &JsonValue,
+        raw_id: &Value,
     ) -> Result<ImportJob, Fault> {
-        let JsonValue::String(id) = raw_id else {
+        let Value::String(id) = raw_id else {
             return Err(Fault::bad_request("jobId must be a string"));
         };
         let missing = || Fault::not_found(format!("no such import: {id}"));

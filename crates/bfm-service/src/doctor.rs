@@ -25,7 +25,8 @@
 use std::future::Future;
 use std::time::Duration;
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
+use serde_json::Value;
 
 /// What every CLI command answers with, mirroring `cli/result.ts`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,7 +87,7 @@ pub fn reason_for_code(code: &str) -> Option<&'static str> {
 pub struct ProbeResponse {
     pub ok: bool,
     pub status: u16,
-    pub json: Option<Result<JsonValue, String>>,
+    pub json: Option<Result<Value, String>>,
 }
 
 /// A probe request: method, headers and an optional body.
@@ -173,7 +174,7 @@ pub fn error_of(response: &ProbeResponse) -> Option<String> {
     let body = response.json.as_ref()?.as_ref().ok()?;
     body.get("error")
         .and_then(|e| e.get("message"))
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .map(str::to_owned)
 }
 
@@ -185,7 +186,7 @@ pub fn namespaces_of(response: &ProbeResponse) -> Vec<String> {
         .as_ref()
         .and_then(|body| body.as_ref().ok())
         .and_then(|body| body.get("items"))
-        .and_then(JsonValue::as_array)
+        .and_then(Value::as_array)
         .map(|items| {
             items
                 .iter()
@@ -273,7 +274,7 @@ pub fn js_fixed_zero(value: f64) -> String {
 /// JSON.stringify of the elapsed milliseconds, so `1200.0` prints `1200`.
 #[must_use]
 pub fn js_number_text(value: f64) -> String {
-    JsonValue::Number(value).to_json_string()
+    num(value).to_string()
 }
 
 /// The production fetch, over `reqwest`. A TLS connection needs a process
@@ -322,9 +323,9 @@ impl ProbeFetch for ReqwestProbeFetch {
                 // doctor's detail comes from, and a decode failure travels as
                 // the `Err` arm the readers treat as "unusable answer".
                 let json = match response.text().await {
-                    Ok(body) => {
-                        Some(JsonValue::from_json_str(&body).map_err(|error| error.to_string()))
-                    }
+                    Ok(body) => Some(
+                        serde_json::from_str::<Value>(&body).map_err(|error| error.to_string()),
+                    ),
                     Err(error) => Some(Err(error.to_string())),
                 };
                 Ok(ProbeResponse { ok, status, json })

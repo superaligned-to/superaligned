@@ -15,7 +15,7 @@ use std::pin::Pin;
 
 use bfm_core::category_vocab::CategoryVocab;
 use bfm_core::content_hash::compute_hash;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::supersession::{plan_contradictions, plan_supersession};
 use bfm_core::temporal::is_current;
 use bfm_core::types::{MemoryFile, MemoryLink, MemoryLinkKind};
@@ -24,6 +24,7 @@ use bfm_core::write_envelope::{
     sealed_to_memory_write,
 };
 use bfm_store::port::{MemoryPatch, StorageLike};
+use serde_json::Value;
 
 use crate::costs::with_cost_stage;
 use crate::embeddings::Embeddings;
@@ -156,10 +157,7 @@ pub async fn persist_facts<S: StorageLike>(
         }));
     }
     let own = |memory: &MemoryFile| -> bool {
-        memory
-            .frontmatter
-            .get("namespace")
-            .and_then(JsonValue::as_str)
+        memory.frontmatter.get("namespace").and_then(Value::as_str)
             == Some(request.namespace.as_str())
     };
     // Keyed rather than a set: a caller needs to know which record already
@@ -357,14 +355,18 @@ pub async fn persist_facts<S: StorageLike>(
         if !fact.relations.is_empty() {
             envelope.frontmatter.set(
                 "relations",
-                JsonValue::Array(
+                Value::Array(
                     fact.relations
                         .iter()
                         .map(|(ty, target)| {
-                            JsonValue::Object(vec![
-                                ("type".to_owned(), JsonValue::String(ty.clone())),
-                                ("target".to_owned(), JsonValue::String(target.clone())),
-                            ])
+                            Value::Object(
+                                vec![
+                                    ("type".to_owned(), Value::String(ty.clone())),
+                                    ("target".to_owned(), Value::String(target.clone())),
+                                ]
+                                .into_iter()
+                                .collect(),
+                            )
                         })
                         .collect(),
                 ),
@@ -447,10 +449,10 @@ fn frontmatter_for(
     if let Some(attributes) = &fact.structured_attributes {
         frontmatter.set(
             "structuredAttributes",
-            JsonValue::Object(
+            Value::Object(
                 attributes
                     .iter()
-                    .map(|(key, value)| (key.clone(), JsonValue::String(value.clone())))
+                    .map(|(key, value)| (key.clone(), Value::String(value.clone())))
                     .collect(),
             ),
         );
@@ -463,7 +465,7 @@ fn frontmatter_for(
 }
 
 fn render_number(value: f64) -> String {
-    JsonValue::Number(value).to_display_string()
+    num(value).to_string()
 }
 
 /// `supersessionPatch(successorId, invalidAt)` with its default cause.
@@ -519,10 +521,7 @@ async fn bump_recurrence<S: StorageLike>(
     };
     let now_ms = bfm_core::temporal::parse_instant(&(deps.now)()).unwrap_or(f64::NAN);
     if !is_current(&kept.frontmatter, now_ms)
-        || kept
-            .frontmatter
-            .get("namespace")
-            .and_then(JsonValue::as_str)
+        || kept.frontmatter.get("namespace").and_then(Value::as_str)
             != Some(request.namespace.as_str())
     {
         return;

@@ -14,7 +14,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
+use serde_json::Value;
 
 use crate::llm::{LlmError, TransportFuture};
 
@@ -60,7 +61,7 @@ pub fn space_id(
         return Err(EmbeddingSpaceError {
             message: format!(
                 "an embedding space needs a positive integer dimensionality, got {}",
-                JsonValue::Number(dimensions).to_json_string()
+                num(dimensions)
             ),
         });
     }
@@ -321,13 +322,13 @@ pub fn describe_failure(status: u16, body: &str) -> String {
 /// `readVectors`: rows come back with an `index`, and a server is free to
 /// answer out of order; sorting by it keeps a vector attached to the text it
 /// was made from.
-pub fn read_vectors(payload: &JsonValue, expected: usize) -> Result<Vec<Vec<f64>>, EmbeddingError> {
+pub fn read_vectors(payload: &Value, expected: usize) -> Result<Vec<Vec<f64>>, EmbeddingError> {
     let Some(data) = payload.get("data") else {
         return Err(EmbeddingError::malformed(
             "the embedding response carried no data array",
         ));
     };
-    let JsonValue::Array(rows) = data else {
+    let Value::Array(rows) = data else {
         return Err(EmbeddingError::malformed(
             "the embedding response carried no data array",
         ));
@@ -341,14 +342,13 @@ pub fn read_vectors(payload: &JsonValue, expected: usize) -> Result<Vec<Vec<f64>
     let mut indexed: Vec<(usize, Vec<f64>)> = Vec::with_capacity(rows.len());
     for (position, row) in rows.iter().enumerate() {
         let index = match row.get("index") {
-            Some(JsonValue::Number(number))
-                if number.is_finite() && number.fract() == 0.0 && *number >= 0.0 =>
-            {
-                *number as usize
-            }
+            Some(Value::Number(n)) => match n.as_f64() {
+                Some(f) if f.fract() == 0.0 && f >= 0.0 => f as usize,
+                _ => position,
+            },
             _ => position,
         };
-        let Some(JsonValue::Array(vector)) = row.get("embedding") else {
+        let Some(Value::Array(vector)) = row.get("embedding") else {
             return Err(EmbeddingError::malformed(format!(
                 "embedding {index} is not a non-empty array"
             )));
@@ -361,7 +361,7 @@ pub fn read_vectors(payload: &JsonValue, expected: usize) -> Result<Vec<Vec<f64>
         let mut values = Vec::with_capacity(vector.len());
         for value in vector {
             match value {
-                JsonValue::Number(number) if number.is_finite() => values.push(*number),
+                Value::Number(n) => values.push(n.as_f64().unwrap_or_default()),
                 _ => {
                     return Err(EmbeddingError::malformed(format!(
                         "embedding {index} holds a non-finite value"
@@ -469,26 +469,23 @@ impl OpenAiEmbeddings {
         })
     }
 
-    fn request_body(&self, model: &str, dimensions: Option<u32>, batch: &[String]) -> JsonValue {
+    fn request_body(&self, model: &str, dimensions: Option<u32>, batch: &[String]) -> Value {
         let mut entries = vec![
-            ("model".to_owned(), JsonValue::String(model.to_owned())),
+            ("model".to_owned(), Value::String(model.to_owned())),
             (
                 "input".to_owned(),
-                JsonValue::Array(
+                Value::Array(
                     batch
                         .iter()
-                        .map(|text| JsonValue::String(text.clone()))
+                        .map(|text| Value::String(text.clone()))
                         .collect(),
                 ),
             ),
         ];
         if let Some(dimensions) = dimensions {
-            entries.push((
-                "dimensions".to_owned(),
-                JsonValue::Number(f64::from(dimensions)),
-            ));
+            entries.push(("dimensions".to_owned(), num(f64::from(dimensions))));
         }
-        JsonValue::Object(entries)
+        Value::Object(entries.into_iter().collect())
     }
 
     /// One attempt: POST, read the payload, run `readVectors`.
@@ -500,7 +497,7 @@ impl OpenAiEmbeddings {
         let model = opts.model.clone().unwrap_or_else(|| self.model.clone());
         let dimensions = opts.dimensions.or(self.dimensions);
         let body = self.request_body(&model, dimensions, batch);
-        let body_text = body.to_json_string();
+        let body_text = body.to_string();
         let timeout_ms = opts
             .timeout_ms
             .map_or(self.timeout_ms, |ms| ms.min(self.timeout_ms));
@@ -589,7 +586,7 @@ impl OpenAiEmbeddings {
             .with_status(status)
             .with_retry_after(retry_after));
         }
-        let payload = JsonValue::from_json_str(&text).map_err(|error| {
+        let payload = serde_json::from_str::<Value>(&text).map_err(|error| {
             EmbeddingError::malformed(format!("{} returned unparseable JSON", self.url))
                 .with_detail(error.to_string())
         })?;
@@ -905,7 +902,7 @@ mod tests {
 
     #[test]
     fn vectors_sort_by_index_and_refuse_bad_rows() {
-        let payload = JsonValue::from_json_str(
+        let payload = serde_json::from_str::<Value>(
             r#"{"data":[{"index":1,"embedding":[0,1]},{"index":0,"embedding":[1,0]}]}"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
@@ -913,19 +910,19 @@ mod tests {
             read_vectors(&payload, 2).ok(),
             Some(vec![vec![1.0, 0.0], vec![0.0, 1.0]])
         );
-        let wrong = JsonValue::from_json_str(r#"{"data":[{"embedding":[1]}]}"#)
+        let wrong = serde_json::from_str::<Value>(r#"{"data":[{"embedding":[1]}]}"#)
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             read_vectors(&wrong, 3).err().map(|error| error.message),
             Some("asked for 3 embeddings and got 1".to_owned())
         );
-        let empty = JsonValue::from_json_str(r#"{"data":[{"embedding":[]}]}"#)
+        let empty = serde_json::from_str::<Value>(r#"{"data":[{"embedding":[]}]}"#)
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             read_vectors(&empty, 1).err().map(|error| error.message),
             Some("embedding 0 is not a non-empty array".to_owned())
         );
-        let bad = JsonValue::from_json_str(r#"{"data":[{"embedding":[1,"x"]}]}"#)
+        let bad = serde_json::from_str::<Value>(r#"{"data":[{"embedding":[1,"x"]}]}"#)
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             read_vectors(&bad, 1).err().map(|error| error.message),

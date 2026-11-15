@@ -1,5 +1,5 @@
 use bfm_core::access::{AccessContext, Capabilities};
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::log;
 use bfm_core::source_turn::SourceTurn;
 use bfm_core::temporal::{iso_instant, parse_instant};
@@ -125,7 +125,7 @@ pub struct IngestOut {
 
 impl IngestOut {
     #[must_use]
-    pub fn to_json(&self) -> JsonValue {
+    pub fn to_json(&self) -> Value {
         let count = |status: Verdict| self.results.iter().filter(|r| r.status == status).count();
         let rows = self
             .results
@@ -145,7 +145,7 @@ impl IngestOut {
             })
             .collect();
         obj(vec![
-            ("results", JsonValue::Array(rows)),
+            ("results", Value::Array(rows)),
             ("accepted", n(count(Verdict::Accepted) as f64)),
             ("duplicate", n(count(Verdict::Duplicate) as f64)),
             ("rejected", n(count(Verdict::Rejected) as f64)),
@@ -570,7 +570,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         log::warn(
                             "service",
                             "ingest queue claim failed",
-                            &[("error", JsonValue::String(e.to_string()))],
+                            &[("error", Value::String(e.to_string()))],
                         );
                         break;
                     }
@@ -597,7 +597,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     log::warn(
                         "service",
                         "ingest queue complete failed",
-                        &[("error", JsonValue::String(e.to_string()))],
+                        &[("error", Value::String(e.to_string()))],
                     );
                 }
             }
@@ -607,7 +607,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     log::warn(
                         "service",
                         "ingest queue fail update failed",
-                        &[("error", JsonValue::String(e.to_string()))],
+                        &[("error", Value::String(e.to_string()))],
                     );
                 }
             }
@@ -650,17 +650,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     str::to_owned,
                 );
                 let mut body = vec![
-                    ("text".to_owned(), JsonValue::String(text.to_owned())),
-                    ("slug".to_owned(), JsonValue::String(slug)),
+                    ("text".to_owned(), Value::String(text.to_owned())),
+                    ("slug".to_owned(), Value::String(slug)),
                 ];
                 if let Some(title) = text_of(&work.body, "title") {
-                    body.push(("title".to_owned(), JsonValue::String(title.to_owned())));
+                    body.push(("title".to_owned(), Value::String(title.to_owned())));
                 }
                 if let Some(max) = work.body.get("maxChunks").and_then(Value::as_f64) {
-                    body.push(("maxChunks".to_owned(), JsonValue::Number(max)));
+                    body.push(("maxChunks".to_owned(), num(max)));
                 }
                 let req = StartImport {
-                    body: JsonValue::Object(body),
+                    body: Value::Object(body.into_iter().collect()),
                     agent: work.agent.clone(),
                 };
                 self.start_import(&ctx, &req)

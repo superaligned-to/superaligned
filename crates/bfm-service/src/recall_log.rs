@@ -10,11 +10,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bfm_core::base64url::{base64_url_decode, base64_url_encode};
 use bfm_core::content_hash::compute_hash;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_core::namespaces::encode_namespace;
 use bfm_store::port::StoreError;
 use bfm_store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::ingest_log::record_dropped;
 use crate::sanitize::{NeverStoreRule, screen_content};
@@ -70,7 +71,7 @@ pub struct RecallLogEntry {
     pub walk: Option<Vec<RecordedWalk>>,
     /// `{ id: score }`, the shape readers index by id. Kept as raw
     /// JSON so an unknown field still round-trips.
-    pub scores: JsonValue,
+    pub scores: Value,
     pub packed_tokens: f64,
     pub truncated: bool,
     pub latency_ms: f64,
@@ -139,11 +140,11 @@ pub fn recall_entry(input: &RecallInput) -> RecallLogEntry {
 
 /// The `scores` object: one member per ranked id, in rank order.
 #[must_use]
-pub fn scores_json(ranked: &[(String, f64)]) -> JsonValue {
-    JsonValue::Object(
+pub fn scores_json(ranked: &[(String, f64)]) -> Value {
+    Value::Object(
         ranked
             .iter()
-            .map(|(id, score)| (id.clone(), JsonValue::Number(*score)))
+            .map(|(id, score)| (id.clone(), num(*score)))
             .collect(),
     )
 }
@@ -463,8 +464,8 @@ async fn rewrite_namespace(
                 "service",
                 "recall log sweep stopped",
                 &[
-                    ("namespace", JsonValue::String(namespace.to_string())),
-                    ("error", JsonValue::String(e.to_string())),
+                    ("namespace", Value::String(namespace.to_string())),
+                    ("error", Value::String(e.to_string())),
                 ],
             );
             None
@@ -507,6 +508,7 @@ pub async fn sweep_recall_logs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Map;
 
     fn params() -> RecallParams {
         RecallParams {
@@ -535,7 +537,7 @@ mod tests {
             seeds: Vec::new(),
             selected_ids: Vec::new(),
             walk: None,
-            scores: JsonValue::Object(Vec::new()),
+            scores: Value::Object(Map::new()),
             packed_tokens: 10.0,
             truncated: false,
             latency_ms: 5.0,

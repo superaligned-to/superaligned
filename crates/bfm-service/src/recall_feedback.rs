@@ -6,11 +6,11 @@
 
 use std::path::{Path, PathBuf};
 
-use bfm_core::js_json::JsonValue;
 use bfm_store::ledger::one_per_file;
 use bfm_store::port::{LockFailed, StoreError, skipped_round};
 use bfm_store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::ingest_log::record_dropped;
 use crate::ingest_log_sweep::appended_tail;
@@ -50,9 +50,9 @@ pub fn recall_feedback_dropped_path(data_dir: &Path) -> PathBuf {
     data_dir.join("state").join("recall-feedback-dropped.json")
 }
 
-fn text(value: Option<&JsonValue>) -> Option<String> {
+fn text(value: Option<&Value>) -> Option<String> {
     match value {
-        Some(JsonValue::String(text)) if !text.is_empty() => Some(text.clone()),
+        Some(Value::String(text)) if !text.is_empty() => Some(text.clone()),
         _ => None,
     }
 }
@@ -65,15 +65,10 @@ pub fn parse_recall_feedback_line(line: &str) -> Option<RecallFeedbackEntry> {
     if trimmed.is_empty() {
         return None;
     }
-    let Ok(JsonValue::Object(fields)) = JsonValue::from_json_str(trimmed) else {
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(trimmed) else {
         return None;
     };
-    let field = |key: &str| -> Option<&JsonValue> {
-        fields
-            .iter()
-            .find(|(name, _)| name == key)
-            .map(|(_, value)| value)
-    };
+    let field = |key: &str| -> Option<&Value> { fields.get_key_value(key).map(|(_, value)| value) };
     let at = text(field("at"))?;
     let token_id = text(field("tokenId"))?;
     let namespace = text(field("namespace"))?;
@@ -82,7 +77,7 @@ pub fn parse_recall_feedback_line(line: &str) -> Option<RecallFeedbackEntry> {
         return None;
     }
     let memory_ids: Vec<String> = match field("memoryIds") {
-        Some(JsonValue::Array(items)) => items
+        Some(Value::Array(items)) => items
             .iter()
             .filter_map(|item| item.as_str())
             .filter(|id| !id.is_empty())

@@ -1,5 +1,6 @@
 use bfm_core::graph::traverse::TraversalOptions;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
+use serde_json::Value;
 
 use crate::agent_settings::{OBSERVE_EVENTS, RANGES};
 
@@ -21,26 +22,30 @@ pub struct ResolvedSettings {
 
 impl ResolvedSettings {
     #[must_use]
-    pub fn to_json(&self) -> JsonValue {
-        let num = |v: f64| JsonValue::Number(v);
-        JsonValue::Object(vec![
-            ("budgetTokens".to_owned(), num(self.budget_tokens)),
-            ("limit".to_owned(), num(self.limit)),
-            ("maxHops".to_owned(), num(self.max_hops)),
-            ("beamWidth".to_owned(), num(self.beam_width)),
-            ("minScore".to_owned(), num(self.min_score)),
-            ("hopDecay".to_owned(), num(self.hop_decay)),
-            ("mmrLambda".to_owned(), num(self.mmr_lambda)),
-            (
-                "observeEvents".to_owned(),
-                JsonValue::Array(
-                    self.observe_events
-                        .iter()
-                        .map(|e| JsonValue::String(e.clone()))
-                        .collect(),
+    pub fn to_json(&self) -> Value {
+        let num = |v: f64| num(v);
+        Value::Object(
+            vec![
+                ("budgetTokens".to_owned(), num(self.budget_tokens)),
+                ("limit".to_owned(), num(self.limit)),
+                ("maxHops".to_owned(), num(self.max_hops)),
+                ("beamWidth".to_owned(), num(self.beam_width)),
+                ("minScore".to_owned(), num(self.min_score)),
+                ("hopDecay".to_owned(), num(self.hop_decay)),
+                ("mmrLambda".to_owned(), num(self.mmr_lambda)),
+                (
+                    "observeEvents".to_owned(),
+                    Value::Array(
+                        self.observe_events
+                            .iter()
+                            .map(|e| Value::String(e.clone()))
+                            .collect(),
+                    ),
                 ),
-            ),
-        ])
+            ]
+            .into_iter()
+            .collect(),
+        )
     }
 }
 
@@ -88,7 +93,7 @@ fn global_settings(eff: &Eff) -> ResolvedSettings {
     }
 }
 
-fn override_of<'a>(eff: &'a Eff, token_id: &str) -> Option<&'a JsonValue> {
+fn override_of<'a>(eff: &'a Eff, token_id: &str) -> Option<&'a Value> {
     eff.get("agent_overrides").and_then(|o| o.get(token_id))
 }
 
@@ -97,13 +102,9 @@ fn stored(eff: &Eff, token_id: &str) -> ResolvedSettings {
     let Some(over) = override_of(eff, token_id) else {
         return global;
     };
-    let pick = |key: &str, fallback: f64| {
-        over.get(key)
-            .and_then(JsonValue::as_f64)
-            .unwrap_or(fallback)
-    };
+    let pick = |key: &str, fallback: f64| over.get(key).and_then(Value::as_f64).unwrap_or(fallback);
     let events = match over.get("observeEvents") {
-        Some(JsonValue::Array(items)) => items
+        Some(Value::Array(items)) => items
             .iter()
             .filter_map(|i| i.as_str().map(str::to_owned))
             .collect(),
@@ -161,20 +162,22 @@ pub fn graph_options_of(r: &ResolvedSettings, max_nodes: Option<f64>) -> Travers
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Map;
 
-    fn eff(over: &[(&str, JsonValue)]) -> Eff {
+    fn eff(over: &[(&str, Value)]) -> Eff {
         let mut entries = vec![
-            ("recall_token_budget".to_owned(), JsonValue::Number(1000.0)),
-            ("recall_max_results".to_owned(), JsonValue::Number(10.0)),
-            ("graph_max_hops".to_owned(), JsonValue::Number(2.0)),
-            ("graph_beam_width".to_owned(), JsonValue::Number(8.0)),
-            ("graph_min_score".to_owned(), JsonValue::Number(0.1)),
-            ("graph_hop_decay".to_owned(), JsonValue::Number(0.7)),
-            ("mmr_lambda".to_owned(), JsonValue::Number(0.5)),
-        ];
+            ("recall_token_budget".to_owned(), num(1000.0)),
+            ("recall_max_results".to_owned(), num(10.0)),
+            ("graph_max_hops".to_owned(), num(2.0)),
+            ("graph_beam_width".to_owned(), num(8.0)),
+            ("graph_min_score".to_owned(), num(0.1)),
+            ("graph_hop_decay".to_owned(), num(0.7)),
+            ("mmr_lambda".to_owned(), num(0.5)),
+        ]
+        .into_iter()
+        .collect::<Map<String, Value>>();
         for (k, v) in over {
-            entries.retain(|(held, _)| held != k);
-            entries.push(((*k).to_owned(), v.clone()));
+            entries.insert((*k).to_owned(), v.clone());
         }
         Eff(entries)
     }
@@ -189,8 +192,8 @@ mod tests {
 
     #[test]
     fn the_request_wins_over_the_override_which_wins_over_the_global_layer() {
-        let overrides = JsonValue::from_json_str(r#"{"tok-a":{"limit":5,"maxHops":1}}"#)
-            .unwrap_or(JsonValue::Null);
+        let overrides = serde_json::from_str::<Value>(r#"{"tok-a":{"limit":5,"maxHops":1}}"#)
+            .unwrap_or(Value::Null);
         let e = eff(&[("agent_overrides", overrides)]);
         let base = resolve_agent_settings(&e, "tok-a", &RecallOverrides::default());
         assert_eq!(

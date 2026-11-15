@@ -17,7 +17,8 @@
 //! to assert, because nothing executes locally; the trust boundary is the URL,
 //! and choosing it is the operator's decision.
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Map;
+use serde_json::Value;
 
 use super::{
     CompletionResult, CompletionUsage, LlmError, Transport, TransportFuture, TransportRequest,
@@ -48,8 +49,8 @@ pub fn build_headers(api_key: Option<&str>) -> Vec<(String, String)> {
 /// `readContent`: the assistant text, tolerating the two shapes local servers
 /// actually emit — a plain string, and the content-parts array some runtimes
 /// copied from the vision spec.
-pub fn read_content(payload: &JsonValue) -> Result<String, LlmError> {
-    let Some(choices) = payload.get("choices").and_then(JsonValue::as_array) else {
+pub fn read_content(payload: &Value) -> Result<String, LlmError> {
+    let Some(choices) = payload.get("choices").and_then(Value::as_array) else {
         return Err(LlmError::message("response carried no choices"));
     };
     let Some(first) = choices.first() else {
@@ -58,14 +59,14 @@ pub fn read_content(payload: &JsonValue) -> Result<String, LlmError> {
     let content = first
         .get("message")
         .and_then(|message| message.get("content"));
-    if let Some(JsonValue::String(text)) = content {
+    if let Some(Value::String(text)) = content {
         return Ok(text.clone());
     }
-    if let Some(JsonValue::Array(parts)) = content {
+    if let Some(Value::Array(parts)) = content {
         let text: String = parts
             .iter()
             .map(|part| match part.get("text") {
-                Some(JsonValue::String(text)) => text.clone(),
+                Some(Value::String(text)) => text.clone(),
                 _ => String::new(),
             })
             .collect();
@@ -79,17 +80,12 @@ pub fn read_content(payload: &JsonValue) -> Result<String, LlmError> {
 /// `readUsage`: `prompt_tokens`/`completion_tokens` when finite; absent or
 /// non-numeric values are not fabricated.
 #[must_use]
-pub fn read_usage(payload: &JsonValue) -> Option<CompletionUsage> {
+pub fn read_usage(payload: &Value) -> Option<CompletionUsage> {
     let usage = payload.get("usage")?;
-    if matches!(usage, JsonValue::Null) {
+    if matches!(usage, Value::Null) {
         return None;
     }
-    let number = |key: &str| -> Option<f64> {
-        match usage.get(key) {
-            Some(JsonValue::Number(value)) if value.is_finite() => Some(*value),
-            _ => None,
-        }
-    };
+    let number = |key: &str| -> Option<f64> { usage.get(key).and_then(Value::as_f64) };
     let input = number("prompt_tokens");
     let output = number("completion_tokens");
     if input.is_none() && output.is_none() {
@@ -105,7 +101,7 @@ pub fn read_usage(payload: &JsonValue) -> Option<CompletionUsage> {
 pub struct RawCall {
     pub id: String,
     pub name: String,
-    pub args: JsonValue,
+    pub args: Value,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,23 +110,23 @@ pub struct Turn {
     pub calls: Vec<RawCall>,
 }
 
-pub fn read_turn(payload: &JsonValue) -> Result<Turn, LlmError> {
+pub fn read_turn(payload: &Value) -> Result<Turn, LlmError> {
     let msg = payload
         .get("choices")
-        .and_then(JsonValue::as_array)
+        .and_then(Value::as_array)
         .and_then(|choices| choices.first())
         .and_then(|first| first.get("message"))
         .ok_or_else(|| LlmError::message("response carried no choices"))?;
     let text: String = match msg.get("content") {
-        Some(JsonValue::String(text)) => text.clone(),
-        Some(JsonValue::Array(parts)) => parts
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(parts)) => parts
             .iter()
-            .filter_map(|part| part.get("text").and_then(JsonValue::as_str))
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
             .collect(),
         _ => String::new(),
     };
     let calls = match msg.get("tool_calls") {
-        Some(JsonValue::Array(items)) => items
+        Some(Value::Array(items)) => items
             .iter()
             .enumerate()
             .map(|(i, item)| read_call(i, item))
@@ -140,28 +136,28 @@ pub fn read_turn(payload: &JsonValue) -> Result<Turn, LlmError> {
     Ok(Turn { text, calls })
 }
 
-fn read_call(idx: usize, item: &JsonValue) -> Result<RawCall, LlmError> {
+fn read_call(idx: usize, item: &Value) -> Result<RawCall, LlmError> {
     let func = item
         .get("function")
         .ok_or_else(|| LlmError::message("tool call carried no function"))?;
     let name = func
         .get("name")
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .ok_or_else(|| LlmError::message("tool call carried no function name"))?
         .to_owned();
-    let id = match item.get("id").and_then(JsonValue::as_str) {
+    let id = match item.get("id").and_then(Value::as_str) {
         Some(id) if !id.is_empty() => id.to_owned(),
         _ => format!("call_{idx}"),
     };
     let raw = match func.get("arguments") {
-        Some(JsonValue::String(text)) => text.clone(),
-        Some(JsonValue::Null) | None => String::new(),
-        Some(other) => other.to_json_string(),
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
     };
     let args = if raw.trim().is_empty() {
-        JsonValue::Object(Vec::new())
+        Value::Object(Map::new())
     } else {
-        JsonValue::from_json_str(&raw).unwrap_or_else(|_| JsonValue::String(raw.clone()))
+        serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| Value::String(raw.clone()))
     };
     Ok(RawCall { id, name, args })
 }
@@ -174,13 +170,13 @@ pub fn describe_failure(status: u16, body: &str) -> String {
     let detail = if text.is_empty() {
         String::new()
     } else {
-        match JsonValue::from_json_str(text) {
-            Ok(JsonValue::Object(_)) => {
-                let parsed = JsonValue::from_json_str(text).unwrap_or(JsonValue::Null);
+        match serde_json::from_str::<Value>(text) {
+            Ok(Value::Object(_)) => {
+                let parsed = serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
                 match parsed.get("error") {
-                    Some(JsonValue::String(message)) => message.clone(),
+                    Some(Value::String(message)) => message.clone(),
                     Some(error) => match error.get("message") {
-                        Some(JsonValue::String(message)) => message.clone(),
+                        Some(Value::String(message)) => message.clone(),
                         _ => text.to_owned(),
                     },
                     None => text.to_owned(),
@@ -248,31 +244,39 @@ impl OpenAiTransport {
 
     /// The request body, exactly the two fields the call sites rely on.
     #[must_use]
-    pub fn request_body(request: &TransportRequest) -> JsonValue {
-        JsonValue::Object(vec![
-            ("model".to_owned(), JsonValue::String(request.model.clone())),
-            (
-                "messages".to_owned(),
-                JsonValue::Array(
-                    request
-                        .messages
-                        .iter()
-                        .map(|message| {
-                            JsonValue::Object(vec![
-                                (
-                                    "role".to_owned(),
-                                    JsonValue::String(message.role.as_str().to_owned()),
-                                ),
-                                (
-                                    "content".to_owned(),
-                                    JsonValue::String(message.content.clone()),
-                                ),
-                            ])
-                        })
-                        .collect(),
+    pub fn request_body(request: &TransportRequest) -> Value {
+        Value::Object(
+            vec![
+                ("model".to_owned(), Value::String(request.model.clone())),
+                (
+                    "messages".to_owned(),
+                    Value::Array(
+                        request
+                            .messages
+                            .iter()
+                            .map(|message| {
+                                Value::Object(
+                                    vec![
+                                        (
+                                            "role".to_owned(),
+                                            Value::String(message.role.as_str().to_owned()),
+                                        ),
+                                        (
+                                            "content".to_owned(),
+                                            Value::String(message.content.clone()),
+                                        ),
+                                    ]
+                                    .into_iter()
+                                    .collect(),
+                                )
+                            })
+                            .collect(),
+                    ),
                 ),
-            ),
-        ])
+            ]
+            .into_iter()
+            .collect(),
+        )
     }
 }
 
@@ -322,11 +326,11 @@ impl OpenAiTransport {
 
     pub async fn post_json(
         &self,
-        body: JsonValue,
+        body: Value,
         timeout_ms: u64,
         signal: Option<&tokio::sync::watch::Receiver<bool>>,
-    ) -> Result<JsonValue, LlmError> {
-        let body_text = body.to_json_string();
+    ) -> Result<Value, LlmError> {
+        let body_text = body.to_string();
         let dir = self.data_dir.as_deref();
         let call = crate::costs::meter::begin_opt(
             dir,
@@ -402,7 +406,7 @@ impl OpenAiTransport {
                 redact_url(&self.url)
             ))
         })?;
-        let payload = JsonValue::from_json_str(&text).map_err(|error| {
+        let payload = serde_json::from_str::<Value>(&text).map_err(|error| {
             LlmError::message(format!(
                 "{} returned unparseable JSON: {error}",
                 redact_url(&self.url)
@@ -464,9 +468,10 @@ pub fn http_client() -> Result<reqwest::Client, LlmError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bfm_core::json::num;
 
-    fn object(entries: Vec<(&str, JsonValue)>) -> JsonValue {
-        JsonValue::Object(
+    fn object(entries: Vec<(&str, Value)>) -> Value {
+        Value::Object(
             entries
                 .into_iter()
                 .map(|(key, value)| (key.to_owned(), value))
@@ -520,22 +525,22 @@ mod tests {
     fn content_reads_both_shapes() {
         let string = object(vec![(
             "choices",
-            JsonValue::Array(vec![object(vec![(
+            Value::Array(vec![object(vec![(
                 "message",
-                object(vec![("content", JsonValue::String("hello".to_owned()))]),
+                object(vec![("content", Value::String("hello".to_owned()))]),
             )])]),
         )]);
         assert_eq!(read_content(&string).ok(), Some("hello".to_owned()));
         let parts = object(vec![(
             "choices",
-            JsonValue::Array(vec![object(vec![(
+            Value::Array(vec![object(vec![(
                 "message",
                 object(vec![(
                     "content",
-                    JsonValue::Array(vec![
-                        object(vec![("text", JsonValue::String("he".to_owned()))]),
-                        object(vec![("text", JsonValue::String("llo".to_owned()))]),
-                        object(vec![("type", JsonValue::String("image".to_owned()))]),
+                    Value::Array(vec![
+                        object(vec![("text", Value::String("he".to_owned()))]),
+                        object(vec![("text", Value::String("llo".to_owned()))]),
+                        object(vec![("type", Value::String("image".to_owned()))]),
                     ]),
                 )]),
             )])]),
@@ -543,7 +548,7 @@ mod tests {
         assert_eq!(read_content(&parts).ok(), Some("hello".to_owned()));
         let empty = object(vec![(
             "choices",
-            JsonValue::Array(vec![object(vec![("message", object(vec![]))])]),
+            Value::Array(vec![object(vec![("message", object(vec![]))])]),
         )]);
         assert_eq!(
             read_content(&empty).err().map(|error| error.message),
@@ -562,8 +567,8 @@ mod tests {
         let payload = object(vec![(
             "usage",
             object(vec![
-                ("prompt_tokens", JsonValue::Number(10.0)),
-                ("completion_tokens", JsonValue::Number(4.0)),
+                ("prompt_tokens", num(10.0)),
+                ("completion_tokens", num(4.0)),
             ]),
         )]);
         assert_eq!(
@@ -576,15 +581,15 @@ mod tests {
         assert_eq!(read_usage(&object(vec![])), None);
         let partial = object(vec![(
             "usage",
-            object(vec![("prompt_tokens", JsonValue::String("10".to_owned()))]),
+            object(vec![("prompt_tokens", Value::String("10".to_owned()))]),
         )]);
         assert_eq!(read_usage(&partial), None);
     }
 
     fn turn_of(message: &str) -> Result<Turn, LlmError> {
         let payload =
-            JsonValue::from_json_str(&format!(r#"{{"choices":[{{"message":{message}}}]}}"#))
-                .unwrap_or(JsonValue::Null);
+            serde_json::from_str::<Value>(&format!(r#"{{"choices":[{{"message":{message}}}]}}"#))
+                .unwrap_or(Value::Null);
 
         read_turn(&payload)
     }
@@ -606,10 +611,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["one", "two"]
         );
-        assert_eq!(
-            turn.calls[0].args,
-            object(vec![("k", JsonValue::Number(1.0))])
-        );
+        assert_eq!(turn.calls[0].args, object(vec![("k", num(1.0))]));
     }
 
     #[test]
@@ -631,9 +633,9 @@ mod tests {
 
         assert_eq!(
             turn.calls[0].args,
-            object(vec![("k", JsonValue::String("v".to_owned()))])
+            object(vec![("k", Value::String("v".to_owned()))])
         );
-        assert_eq!(turn.calls[1].args, JsonValue::Object(Vec::new()));
+        assert_eq!(turn.calls[1].args, Value::Object(Map::new()));
     }
 
     #[test]
@@ -642,7 +644,7 @@ mod tests {
             turn_of(r#"{"tool_calls":[{"id":"a","function":{"name":"one","arguments":"{oops"}}]}"#)
                 .unwrap_or_else(|e| panic!("{e}"));
 
-        assert_eq!(turn.calls[0].args, JsonValue::String("{oops".to_owned()));
+        assert_eq!(turn.calls[0].args, Value::String("{oops".to_owned()));
     }
 
     #[test]

@@ -1,33 +1,33 @@
-use bfm_core::js_json::JsonValue;
+use serde_json::{Map, Value};
 
-pub fn check(schema: &JsonValue, val: &JsonValue) -> Result<(), String> {
+pub fn check(schema: &Value, val: &Value) -> Result<(), String> {
     walk(schema, val, "$")
 }
 
-fn walk(schema: &JsonValue, val: &JsonValue, path: &str) -> Result<(), String> {
+fn walk(schema: &Value, val: &Value, path: &str) -> Result<(), String> {
     if let Some(ty) = schema.get("type") {
         check_type(ty, val, path)?;
     }
 
-    if let Some(JsonValue::Array(opts)) = schema.get("enum")
+    if let Some(Value::Array(opts)) = schema.get("enum")
         && !opts.contains(val)
     {
         return Err(format!("{path}: not one of {}", list(opts)));
     }
 
     match val {
-        JsonValue::Object(entries) => object(schema, entries, path),
-        JsonValue::Array(items) => array(schema, items, path),
-        JsonValue::String(s) => string(schema, s, path),
-        JsonValue::Number(n) => number(schema, *n, path),
+        Value::Object(entries) => object(schema, entries, path),
+        Value::Array(items) => array(schema, items, path),
+        Value::String(s) => string(schema, s, path),
+        Value::Number(n) => number(schema, n.as_f64().unwrap_or_default(), path),
         _ => Ok(()),
     }
 }
 
-fn check_type(ty: &JsonValue, val: &JsonValue, path: &str) -> Result<(), String> {
+fn check_type(ty: &Value, val: &Value, path: &str) -> Result<(), String> {
     let names: Vec<&str> = match ty {
-        JsonValue::String(s) => vec![s.as_str()],
-        JsonValue::Array(a) => a.iter().filter_map(JsonValue::as_str).collect(),
+        Value::String(s) => vec![s.as_str()],
+        Value::Array(a) => a.iter().filter_map(Value::as_str).collect(),
         _ => return Ok(()),
     };
 
@@ -42,40 +42,42 @@ fn check_type(ty: &JsonValue, val: &JsonValue, path: &str) -> Result<(), String>
     ))
 }
 
-fn is_type(name: &str, val: &JsonValue) -> bool {
+fn is_type(name: &str, val: &Value) -> bool {
     match (name, val) {
-        ("null", JsonValue::Null)
-        | ("boolean", JsonValue::Bool(_))
-        | ("number", JsonValue::Number(_))
-        | ("string", JsonValue::String(_))
-        | ("array", JsonValue::Array(_))
-        | ("object", JsonValue::Object(_)) => true,
-        ("integer", JsonValue::Number(n)) => n.fract() == 0.0,
+        ("null", Value::Null)
+        | ("boolean", Value::Bool(_))
+        | ("number", Value::Number(_))
+        | ("string", Value::String(_))
+        | ("array", Value::Array(_))
+        | ("object", Value::Object(_)) => true,
+        ("integer", Value::Number(n)) => {
+            n.is_i64() || n.is_u64() || n.as_f64().is_some_and(|f| f.fract() == 0.0)
+        }
         _ => false,
     }
 }
 
-fn kind(val: &JsonValue) -> &'static str {
+fn kind(val: &Value) -> &'static str {
     match val {
-        JsonValue::Null => "null",
-        JsonValue::Bool(_) => "boolean",
-        JsonValue::Number(_) => "number",
-        JsonValue::String(_) => "string",
-        JsonValue::Array(_) => "array",
-        JsonValue::Object(_) => "object",
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
     }
 }
 
-fn list(opts: &[JsonValue]) -> String {
+fn list(opts: &[Value]) -> String {
     opts.iter()
-        .map(JsonValue::to_json_string)
+        .map(Value::to_string)
         .collect::<Vec<String>>()
         .join(", ")
 }
 
-fn object(schema: &JsonValue, entries: &[(String, JsonValue)], path: &str) -> Result<(), String> {
-    if let Some(JsonValue::Array(req)) = schema.get("required") {
-        for key in req.iter().filter_map(JsonValue::as_str) {
+fn object(schema: &Value, entries: &Map<String, Value>, path: &str) -> Result<(), String> {
+    if let Some(Value::Array(req)) = schema.get("required") {
+        for key in req.iter().filter_map(Value::as_str) {
             if !entries.iter().any(|(k, _)| k == key) {
                 return Err(format!("{path}: missing required property \"{key}\""));
             }
@@ -83,10 +85,7 @@ fn object(schema: &JsonValue, entries: &[(String, JsonValue)], path: &str) -> Re
     }
 
     let props = schema.get("properties");
-    let closed = matches!(
-        schema.get("additionalProperties"),
-        Some(JsonValue::Bool(false))
-    );
+    let closed = matches!(schema.get("additionalProperties"), Some(Value::Bool(false)));
 
     for (k, v) in entries {
         match props.and_then(|p| p.get(k)) {
@@ -99,7 +98,7 @@ fn object(schema: &JsonValue, entries: &[(String, JsonValue)], path: &str) -> Re
     Ok(())
 }
 
-fn array(schema: &JsonValue, items: &[JsonValue], path: &str) -> Result<(), String> {
+fn array(schema: &Value, items: &[Value], path: &str) -> Result<(), String> {
     let Some(sub) = schema.get("items") else {
         return Ok(());
     };
@@ -111,8 +110,8 @@ fn array(schema: &JsonValue, items: &[JsonValue], path: &str) -> Result<(), Stri
     Ok(())
 }
 
-fn string(schema: &JsonValue, s: &str, path: &str) -> Result<(), String> {
-    let Some(min) = schema.get("minLength").and_then(JsonValue::as_f64) else {
+fn string(schema: &Value, s: &str, path: &str) -> Result<(), String> {
+    let Some(min) = schema.get("minLength").and_then(Value::as_f64) else {
         return Ok(());
     };
 
@@ -123,14 +122,14 @@ fn string(schema: &JsonValue, s: &str, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn number(schema: &JsonValue, n: f64, path: &str) -> Result<(), String> {
-    if let Some(min) = schema.get("minimum").and_then(JsonValue::as_f64)
+fn number(schema: &Value, n: f64, path: &str) -> Result<(), String> {
+    if let Some(min) = schema.get("minimum").and_then(Value::as_f64)
         && n < min
     {
         return Err(format!("{path}: below the minimum {min}"));
     }
 
-    if let Some(max) = schema.get("maximum").and_then(JsonValue::as_f64)
+    if let Some(max) = schema.get("maximum").and_then(Value::as_f64)
         && n > max
     {
         return Err(format!("{path}: above the maximum {max}"));
@@ -143,8 +142,8 @@ fn number(schema: &JsonValue, n: f64, path: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn json(s: &str) -> JsonValue {
-        JsonValue::from_json_str(s).unwrap_or(JsonValue::Null)
+    fn json(s: &str) -> Value {
+        serde_json::from_str::<Value>(s).unwrap_or(Value::Null)
     }
 
     fn fails(schema: &str, val: &str) -> String {

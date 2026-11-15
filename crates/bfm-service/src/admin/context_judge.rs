@@ -1,4 +1,4 @@
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use super::eff::{n, obj, s};
 use crate::extraction::{Issue, Issues};
@@ -18,7 +18,7 @@ pub struct ContextVerdict {
 
 impl ContextVerdict {
     #[must_use]
-    pub fn to_json(&self) -> JsonValue {
+    pub fn to_json(&self) -> Value {
         let mut f = vec![
             ("relevance", n(self.relevance)),
             ("reason", s(self.reason.clone())),
@@ -27,21 +27,20 @@ impl ContextVerdict {
             f.push(("absent", s(a.clone())));
         }
         if let Some(c) = self.corpus_looks_empty {
-            f.push(("corpusLooksEmpty", JsonValue::Bool(c)));
+            f.push(("corpusLooksEmpty", Value::Bool(c)));
         }
         obj(f)
     }
 }
 
-fn kind(v: &JsonValue) -> &'static str {
+fn kind(v: &Value) -> &'static str {
     match v {
-        JsonValue::Null => "null",
-        JsonValue::Bool(_) => "boolean",
-        JsonValue::Number(x) if x.is_nan() => "nan",
-        JsonValue::Number(_) => "number",
-        JsonValue::String(_) => "string",
-        JsonValue::Array(_) => "array",
-        JsonValue::Object(_) => "object",
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
     }
 }
 
@@ -52,9 +51,9 @@ fn push(issues: &mut Vec<Issue>, path: &str, message: impl Into<String>) {
     });
 }
 
-pub fn parse_context_verdict(v: &JsonValue) -> Result<ContextVerdict, Issues> {
+pub fn parse_context_verdict(v: &Value) -> Result<ContextVerdict, Issues> {
     let mut issues = Vec::new();
-    if !matches!(v, JsonValue::Object(_)) {
+    if !matches!(v, Value::Object(_)) {
         push(
             &mut issues,
             "",
@@ -63,21 +62,22 @@ pub fn parse_context_verdict(v: &JsonValue) -> Result<ContextVerdict, Issues> {
         return Err(Issues { issues });
     }
     let relevance = match v.get("relevance") {
-        Some(JsonValue::Number(x)) if !x.is_nan() => {
-            if *x < 0.0 {
+        Some(Value::Number(n)) => {
+            let x = n.as_f64().unwrap_or_default();
+            if x < 0.0 {
                 push(
                     &mut issues,
                     "relevance",
                     "Number must be greater than or equal to 0",
                 );
-            } else if *x > 1.0 {
+            } else if x > 1.0 {
                 push(
                     &mut issues,
                     "relevance",
                     "Number must be less than or equal to 1",
                 );
             }
-            *x
+            x
         }
         Some(other) => {
             push(
@@ -93,7 +93,7 @@ pub fn parse_context_verdict(v: &JsonValue) -> Result<ContextVerdict, Issues> {
         }
     };
     let reason = match v.get("reason") {
-        Some(JsonValue::String(t)) => {
+        Some(Value::String(t)) => {
             if t.is_empty() {
                 push(
                     &mut issues,
@@ -117,8 +117,8 @@ pub fn parse_context_verdict(v: &JsonValue) -> Result<ContextVerdict, Issues> {
         }
     };
     let absent = match v.get("absent") {
-        None | Some(JsonValue::Null) => None,
-        Some(JsonValue::String(t)) => Some(t.clone()),
+        None | Some(Value::Null) => None,
+        Some(Value::String(t)) => Some(t.clone()),
         Some(other) => {
             push(
                 &mut issues,
@@ -129,8 +129,8 @@ pub fn parse_context_verdict(v: &JsonValue) -> Result<ContextVerdict, Issues> {
         }
     };
     let corpus_looks_empty = match v.get("corpusLooksEmpty") {
-        None | Some(JsonValue::Null) => None,
-        Some(JsonValue::Bool(b)) => Some(*b),
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
         Some(other) => {
             push(
                 &mut issues,
@@ -154,7 +154,7 @@ pub fn parse_context_verdict(v: &JsonValue) -> Result<ContextVerdict, Issues> {
 pub struct ContextVerdictSchema;
 
 impl Schema for ContextVerdictSchema {
-    fn parse(&self, value: &JsonValue) -> Result<JsonValue, String> {
+    fn parse(&self, value: &Value) -> Result<Value, String> {
         parse_context_verdict(value)
             .map(|v| v.to_json())
             .map_err(|i| i.message())

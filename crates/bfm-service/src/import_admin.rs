@@ -3,13 +3,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::namespaces::encode_namespace;
 use bfm_core::temporal::is_current;
 use bfm_store::ledger::one_per_file;
 use bfm_store::port::StorageLike;
 use bfm_store::registry::read_state;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::import::{BoxFut, ImportDeps, ImportOutcome, ImportProgress, ImportRequest, run_import};
@@ -196,7 +196,7 @@ pub async fn list_documents<S: StorageLike>(
         .await
         .map_err(|err| err.to_string())?;
     for m in &memories {
-        let Some(slug) = m.frontmatter.get("documentRef").and_then(JsonValue::as_str) else {
+        let Some(slug) = m.frontmatter.get("documentRef").and_then(Value::as_str) else {
             continue;
         };
         if !by_slug.contains_key(slug) {
@@ -209,7 +209,7 @@ pub async fn list_documents<S: StorageLike>(
         });
         if is_current(&m.frontmatter, now_ms) {
             acc.memories += 1;
-            if let Some(h) = m.frontmatter.get("chunkHash").and_then(JsonValue::as_str)
+            if let Some(h) = m.frontmatter.get("chunkHash").and_then(Value::as_str)
                 && !acc.chunks.iter().any(|c| c == h)
             {
                 acc.chunks.push(h.to_owned());
@@ -363,8 +363,8 @@ async fn run_job(
                 "service",
                 "import failed",
                 &[
-                    ("slug", JsonValue::String(slug.to_string())),
-                    ("error", JsonValue::String(err.to_string())),
+                    ("slug", Value::String(slug.to_string())),
+                    ("error", Value::String(err.to_string())),
                 ],
             );
             with_job(&jobs, &id, |j| {

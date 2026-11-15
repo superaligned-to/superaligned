@@ -135,7 +135,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    use bfm_core::js_json::JsonValue;
+    use serde_json::Value;
 
     use super::*;
     use crate::agent::extract::lookup::NoLookup;
@@ -211,7 +211,7 @@ mod tests {
         Event::ToolCall {
             id: format!("c-{name}"),
             name: name.to_owned(),
-            args: JsonValue::from_json_str(args).unwrap_or(JsonValue::Null),
+            args: serde_json::from_str::<Value>(args).unwrap_or(Value::Null),
         }
     }
 

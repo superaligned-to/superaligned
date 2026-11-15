@@ -1,4 +1,4 @@
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::settings::{SettingsError, SettingsStore, StoreEntries, WriteOutcome};
@@ -25,7 +25,7 @@ impl SharedSettings {
 
     pub async fn write(
         &self,
-        patch: &JsonValue,
+        patch: &Value,
         actor: &str,
         at: &str,
     ) -> Result<WriteOutcome, SettingsError> {
@@ -38,27 +38,29 @@ pub struct Eff(pub StoreEntries);
 
 impl Eff {
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<&JsonValue> {
-        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.0.get_key_value(key).map(|(_, v)| v)
     }
 
     #[must_use]
     pub fn str(&self, key: &str) -> Option<&str> {
-        self.get(key).and_then(JsonValue::as_str)
+        self.get(key).and_then(Value::as_str)
     }
 
     #[must_use]
     pub fn num(&self, key: &str) -> f64 {
-        self.get(key).and_then(JsonValue::as_f64).unwrap_or(0.0)
+        self.get(key).and_then(Value::as_f64).unwrap_or(0.0)
     }
 
     #[must_use]
     pub fn flag(&self, key: &str) -> bool {
-        self.get(key).and_then(JsonValue::as_bool).unwrap_or(false)
+        self.get(key).and_then(Value::as_bool).unwrap_or(false)
     }
 
     #[must_use]
-    pub fn list(&self, key: &str) -> &[JsonValue] {
-        self.get(key).and_then(JsonValue::as_array).unwrap_or(&[])
+    pub fn list(&self, key: &str) -> &[Value] {
+        self.get(key)
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
     }
 }

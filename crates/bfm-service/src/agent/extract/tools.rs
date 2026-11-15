@@ -1,19 +1,20 @@
 use std::sync::Arc;
 
 use bfm_core::entity_alias::Stamp;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
+use serde_json::{Map, Value};
 
 use super::draft::{Draft, MAX_ALIASES, MAX_CORRECTIONS, NoteCorrection, prefix_of};
 use super::vocab::{CORE_LINKS, Vocab};
 use crate::agent::{Tool, ToolSet, ToolSpec};
 use crate::extraction::{SUBJECTS, validate_fact_in};
 
-fn s(v: &str) -> JsonValue {
-    JsonValue::String(v.to_owned())
+fn s(v: &str) -> Value {
+    Value::String(v.to_owned())
 }
 
-fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(
+fn obj(entries: Vec<(&str, Value)>) -> Value {
+    Value::Object(
         entries
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))
@@ -21,40 +22,34 @@ fn obj(entries: Vec<(&str, JsonValue)>) -> JsonValue {
     )
 }
 
-fn prop(kind: &str) -> JsonValue {
+fn prop(kind: &str) -> Value {
     obj(vec![("type", s(kind))])
 }
 
-fn text_prop() -> JsonValue {
+fn text_prop() -> Value {
+    obj(vec![("type", s("string")), ("minLength", num(1.0))])
+}
+
+fn choice(names: &[&str]) -> Value {
     obj(vec![
         ("type", s("string")),
-        ("minLength", JsonValue::Number(1.0)),
+        ("enum", Value::Array(names.iter().map(|n| s(n)).collect())),
     ])
 }
 
-fn choice(names: &[&str]) -> JsonValue {
-    obj(vec![
-        ("type", s("string")),
-        (
-            "enum",
-            JsonValue::Array(names.iter().map(|n| s(n)).collect()),
-        ),
-    ])
-}
-
-fn schema(props: Vec<(&str, JsonValue)>, required: &[&str]) -> JsonValue {
+fn schema(props: Vec<(&str, Value)>, required: &[&str]) -> Value {
     obj(vec![
         ("type", s("object")),
         ("properties", obj(props)),
         (
             "required",
-            JsonValue::Array(required.iter().map(|r| s(r)).collect()),
+            Value::Array(required.iter().map(|r| s(r)).collect()),
         ),
-        ("additionalProperties", JsonValue::Bool(false)),
+        ("additionalProperties", Value::Bool(false)),
     ])
 }
 
-fn spec(name: &str, desc: &str, schema: JsonValue) -> ToolSpec {
+fn spec(name: &str, desc: &str, schema: Value) -> ToolSpec {
     ToolSpec {
         name: name.to_owned(),
         desc: desc.to_owned(),
@@ -62,37 +57,34 @@ fn spec(name: &str, desc: &str, schema: JsonValue) -> ToolSpec {
     }
 }
 
-fn req<'a>(args: &'a JsonValue, key: &str) -> Result<&'a str, String> {
+fn req<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args.get(key)
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .ok_or_else(|| format!("{key} is required"))
 }
 
-fn opt<'a>(args: &'a JsonValue, key: &str) -> Option<&'a str> {
+fn opt<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key)
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .map(str::trim)
         .filter(|t| !t.is_empty())
 }
 
-fn recall(d: &mut Draft, args: &JsonValue) -> Result<String, String> {
+fn recall(d: &mut Draft, args: &Value) -> Result<String, String> {
     let q = req(args, "query")?;
     let hops = args
         .get("hops")
-        .and_then(JsonValue::as_f64)
+        .and_then(Value::as_f64)
         .map_or(1, |h| h as u32);
-    let text = args
-        .get("text")
-        .and_then(JsonValue::as_bool)
-        .unwrap_or(false);
+    let text = args.get("text").and_then(Value::as_bool).unwrap_or(false);
     let lookup = Arc::clone(&d.lookup);
 
     lookup.recall(q, hops, text, &mut d.left, &mut d.seen)
 }
 
-fn add_note(d: &mut Draft, v: &Vocab, args: &JsonValue) -> Result<String, String> {
+fn add_note(d: &mut Draft, v: &Vocab, args: &Value) -> Result<String, String> {
     let map = [
         ("text", "content"),
         ("kind", "category"),
@@ -105,12 +97,12 @@ fn add_note(d: &mut Draft, v: &Vocab, args: &JsonValue) -> Result<String, String
         ("valid_at", "validAt"),
         ("quote", "quote"),
     ];
-    let fields: Vec<(String, JsonValue)> = map
+    let fields: Map<String, Value> = map
         .iter()
         .filter_map(|(from, to)| args.get(from).map(|val| ((*to).to_owned(), val.clone())))
         .collect();
 
-    let mut fact = validate_fact_in(&JsonValue::Object(fields), &v.category_names())
+    let mut fact = validate_fact_in(&Value::Object(fields), &v.category_names())
         .map_err(|issues| issues.message())?;
 
     if let Some(e) = fact.entity_ref.take() {
@@ -122,7 +114,7 @@ fn add_note(d: &mut Draft, v: &Vocab, args: &JsonValue) -> Result<String, String
     Ok(format!("n{}", d.notes.len()))
 }
 
-fn link(d: &mut Draft, v: &Vocab, args: &JsonValue) -> Result<String, String> {
+fn link(d: &mut Draft, v: &Vocab, args: &Value) -> Result<String, String> {
     let from = req(args, "from")?;
     let to = req(args, "to")?;
     let ty = req(args, "type")?;
@@ -197,7 +189,7 @@ fn link(d: &mut Draft, v: &Vocab, args: &JsonValue) -> Result<String, String> {
     Ok(format!("{src} {ty} {dst}"))
 }
 
-fn correct(d: &mut Draft, args: &JsonValue) -> Result<String, String> {
+fn correct(d: &mut Draft, args: &Value) -> Result<String, String> {
     let target = req(args, "target")?;
 
     if d.handle(target).is_ok() {
@@ -230,7 +222,7 @@ fn correct(d: &mut Draft, args: &JsonValue) -> Result<String, String> {
     Ok("ok".to_owned())
 }
 
-fn alias(d: &mut Draft, v: &Vocab, args: &JsonValue) -> Result<String, String> {
+fn alias(d: &mut Draft, v: &Vocab, args: &Value) -> Result<String, String> {
     let name = req(args, "name")?;
 
     if d.lookup.has_entity(name)
@@ -287,8 +279,8 @@ pub fn tool_set(vocab: Arc<Vocab>) -> ToolSet<Draft> {
                     "hops",
                     obj(vec![
                         ("type", s("integer")),
-                        ("minimum", JsonValue::Number(0.0)),
-                        ("maximum", JsonValue::Number(2.0)),
+                        ("minimum", num(0.0)),
+                        ("maximum", num(2.0)),
                     ]),
                 ),
                 ("text", prop("boolean")),
@@ -310,8 +302,8 @@ pub fn tool_set(vocab: Arc<Vocab>) -> ToolSet<Draft> {
                     "confidence",
                     obj(vec![
                         ("type", s("number")),
-                        ("minimum", JsonValue::Number(0.0)),
-                        ("maximum", JsonValue::Number(1.0)),
+                        ("minimum", num(0.0)),
+                        ("maximum", num(1.0)),
                     ]),
                 ),
                 ("when", prop("string")),
@@ -364,19 +356,17 @@ pub fn tool_set(vocab: Arc<Vocab>) -> ToolSet<Draft> {
     let va = Arc::clone(&vocab);
 
     ToolSet::new(vec![
-        Tool::new(recall_spec, false, |d: &mut Draft, a: &JsonValue| {
-            recall(d, a)
-        }),
-        Tool::new(note_spec, true, move |d: &mut Draft, a: &JsonValue| {
+        Tool::new(recall_spec, false, |d: &mut Draft, a: &Value| recall(d, a)),
+        Tool::new(note_spec, true, move |d: &mut Draft, a: &Value| {
             add_note(d, &vn, a)
         }),
-        Tool::new(link_spec, false, move |d: &mut Draft, a: &JsonValue| {
+        Tool::new(link_spec, false, move |d: &mut Draft, a: &Value| {
             link(d, &vl, a)
         }),
-        Tool::new(correct_spec, false, |d: &mut Draft, a: &JsonValue| {
+        Tool::new(correct_spec, false, |d: &mut Draft, a: &Value| {
             correct(d, a)
         }),
-        Tool::new(alias_spec, false, move |d: &mut Draft, a: &JsonValue| {
+        Tool::new(alias_spec, false, move |d: &mut Draft, a: &Value| {
             alias(d, &va, a)
         }),
     ])
