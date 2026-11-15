@@ -167,6 +167,10 @@ path = "tests/contract/pg_move.rs"
 
 
 [[test]]
+name = "wire_access_log"
+path = "tests/wire/access_log.rs"
+
+[[test]]
 name = "wire_http_transport"
 path = "tests/wire/http_transport.rs"
 
