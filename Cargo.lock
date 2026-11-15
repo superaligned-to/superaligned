@@ -134,6 +134,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "bfm-beam",
+ "bfm-ctxpack",
  "bfm-reldate",
  "bfm-scrub",
  "chrono",
@@ -142,6 +143,10 @@ dependencies = [
  "sha2",
  "toml_edit",
 ]
+
+[[package]]
+name = "bfm-ctxpack"
+version = "0.1.0"
 
 [[package]]
 name = "bfm-reldate"
@@ -177,6 +182,7 @@ name = "bfm-service"
 version = "0.1.0"
 dependencies = [
  "bfm-core",
+ "bfm-ctxpack",
  "bfm-reldate",
  "bfm-scrub",
  "bfm-store",

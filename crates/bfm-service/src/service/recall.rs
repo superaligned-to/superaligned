@@ -6,10 +6,10 @@ use bfm_core::recall::{
     RecallDeps, RecallRequest, RecallResult, Surface, TurnSeeds, abstain_below, assembly_sourced,
     cap_of, seed_stage, seed_width,
 };
-use bfm_core::recall_sections::estimate_tokens;
 use bfm_core::search::port::SearchHit;
 use bfm_core::source::MemorySource;
 use bfm_core::temporal::{iso_instant, parse_as_of_timestamp};
+use bfm_ctxpack::estimate_tokens;
 
 use bfm_store::port::StorageLike;
 

@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::recall::{Ranked, day, day_label, merge_hits};
 use crate::recall_budget::SectionChunk;
-use crate::recall_sections::estimate_tokens;
 use crate::search::port::SearchHit;
 use crate::source_turn::{SourceTurn, SourceTurns, linked_turn_ids};
+use bfm_ctxpack::estimate_tokens;
 
 pub const SOURCE_RADIUS: u32 = 1;
 pub const SOURCE_SHARE: f64 = 0.5;
@@ -86,7 +86,6 @@ pub(super) fn source_chunks(
         .map(|t| {
             let chunk = SectionChunk {
                 text: line(t),
-                atomic: true,
                 id: None,
                 locator: None,
                 day: None,
@@ -219,7 +218,7 @@ mod tests {
     fn the_sources_never_take_more_than_their_share_of_the_budget() {
         let (turns, facts) = fixture();
         let ctx = recalled(turns, &["turn-x"], &facts, 40);
-        assert!(crate::recall_sections::estimate_tokens(&ctx) <= 40);
+        assert!(bfm_ctxpack::estimate_tokens(&ctx) <= 40);
         assert!(ctx.contains("staging runs on port 3000"));
     }
 }
