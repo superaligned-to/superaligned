@@ -1,5 +1,4 @@
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 
 use super::eff::{n, obj, s};
 
@@ -151,7 +150,7 @@ pub fn load_probe_set(path: Option<&str>) -> Result<LoadedProbeSet, ProbeSetErro
             reason: Some(reason),
         })
     };
-    let Some(path) = path.filter(|p| !js_trim(p).is_empty()) else {
+    let Some(path) = path.filter(|p| !p.trim().is_empty()) else {
         return absent("no probe set is configured".to_owned());
     };
     let Ok(raw) = std::fs::read_to_string(path) else {

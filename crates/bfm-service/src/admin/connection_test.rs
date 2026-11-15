@@ -1,5 +1,4 @@
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::{is_js_whitespace, js_trim};
 
 use super::eff::{n, obj, s};
 use crate::embeddings::Embeddings;
@@ -29,8 +28,8 @@ pub struct ConnectionTestDeps<'a> {
 fn clipped(text: &str) -> String {
     let mut collapsed = String::new();
     let mut gap = false;
-    for ch in js_trim(text).chars() {
-        if is_js_whitespace(ch) {
+    for ch in text.trim().chars() {
+        if ch.is_whitespace() {
             gap = true;
             continue;
         }
@@ -40,14 +39,13 @@ fn clipped(text: &str) -> String {
         gap = false;
         collapsed.push(ch);
     }
-    let units: usize = collapsed.chars().map(char::len_utf16).sum();
-    if units <= DETAIL_LIMIT {
+    if collapsed.chars().count() <= DETAIL_LIMIT {
         return collapsed;
     }
     let mut out = String::new();
     let mut used = 0;
     for ch in collapsed.chars() {
-        used += ch.len_utf16();
+        used += 1;
         if used > DETAIL_LIMIT - 1 {
             break;
         }

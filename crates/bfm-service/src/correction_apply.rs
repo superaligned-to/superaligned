@@ -325,7 +325,7 @@ pub async fn apply_detected_correction<S: StorageLike>(
     let proposal = input
         .emitted
         .as_ref()
-        .map(|emitted| bfm_core::js_text::js_trim(&emitted.corrected_assertion))
+        .map(|emitted| emitted.corrected_assertion.trim())
         .unwrap_or_default();
     if proposal.is_empty() {
         return Ok(result_of(CorrectionApplyOutcome::Skipped));
@@ -541,7 +541,7 @@ pub async fn apply_note_correction<S: StorageLike>(
     let text = input
         .text
         .as_deref()
-        .map(bfm_core::js_text::js_trim)
+        .map(str::trim)
         .filter(|t| !t.is_empty());
 
     let Some(target) = storage

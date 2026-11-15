@@ -5,7 +5,6 @@ use std::path::Path;
 use bfm_core::access::AccessContext;
 use bfm_core::base64url::{base64_url_decode, base64_url_encode};
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 use bfm_store::port::StoreError;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -727,7 +726,7 @@ pub fn activity_filters(req: &ActivityRequest) -> Result<ActivityFilters, Activi
         ("session", &req.session),
         ("cursor", &req.cursor),
     ] {
-        if val.as_deref().is_some_and(|val| js_trim(val).is_empty()) {
+        if val.as_deref().is_some_and(|val| val.trim().is_empty()) {
             return Err(ActivityError::BadRequest(format!(
                 "{name} must not be empty"
             )));

@@ -129,7 +129,7 @@ pub fn score_importance_in(
         reasons.push("richly tagged".to_owned());
     }
     // Very short content rarely carries a durable fact on its own.
-    if crate::js_text::js_trim(content).length_units() < 25 {
+    if content.trim().chars().count() < 25 {
         score -= 0.1;
         reasons.push("very short".to_owned());
     }
@@ -157,18 +157,6 @@ pub fn is_above_importance_threshold(score: &ImportanceScore, threshold: f64) ->
         return true;
     }
     score.score >= threshold
-}
-
-/// `String.prototype.length` on a `&str`: UTF-16 code units, the unit the
-/// short-content rule counts in.
-trait LengthUnits {
-    fn length_units(&self) -> usize;
-}
-
-impl LengthUnits for &str {
-    fn length_units(&self) -> usize {
-        self.chars().map(char::len_utf16).sum()
-    }
 }
 
 #[cfg(test)]

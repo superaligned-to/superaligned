@@ -322,9 +322,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         let session = match session_key {
             None => None,
-            Some(JsonValue::String(s)) if !bfm_core::js_text::js_trim(s).is_empty() => {
-                Some(s.clone())
-            }
+            Some(JsonValue::String(s)) if !s.trim().is_empty() => Some(s.clone()),
             Some(_) => return Err(Fault::bad_request("sessionKey must be a non-empty string")),
         };
         let mut accepted: Vec<String> = Vec::new();

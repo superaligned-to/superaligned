@@ -21,7 +21,6 @@ use std::collections::BTreeMap;
 
 use crate::base64url::{base64_url_decode, base64_url_encode};
 use crate::js_json::JsonValue;
-use crate::js_text::js_length;
 use crate::types::MemoryFrontmatter;
 
 pub const SEARCH_CURSOR_MAX_UNITS: usize = 4096;
@@ -241,7 +240,7 @@ pub fn decode_search_cursor(cursor: &JsonValue) -> Result<(String, i64), SearchP
     let Some(text) = cursor.as_str() else {
         return Err(invalid());
     };
-    if js_length(text) > SEARCH_CURSOR_MAX_UNITS {
+    if text.chars().count() > SEARCH_CURSOR_MAX_UNITS {
         return Err(invalid());
     }
     let decoded = base64_url_decode(text).map_err(|_| invalid())?;

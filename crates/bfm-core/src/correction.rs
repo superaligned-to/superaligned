@@ -22,7 +22,6 @@
 //! next to each one. The recorded vectors in the lane are the spec.
 
 use crate::js_json::JsonValue;
-use crate::js_text::{js_to_lowercase, js_trim, js_utf16_slice};
 use crate::supersession::supersession_key;
 use crate::types::{MemoryFile, MemoryFrontmatter};
 
@@ -50,15 +49,13 @@ pub struct DetectedCorrection {
     pub trigger: String,
 }
 
-/// The longest hint the detector keeps: `slice(0, 120)` counts UTF-16 code
-/// units.
 const HINT_LIMIT: usize = 120;
 
 /// Deliberately conservative: it prefers a missed correction to a false one,
 /// because a false positive retires data the user never asked to lose.
 #[must_use]
 pub fn detect_correction(text: &str) -> Option<DetectedCorrection> {
-    let lowered = js_to_lowercase(text);
+    let lowered = text.to_lowercase();
     for reject in REJECTS {
         if (reject.matches)(&lowered) {
             return None;
@@ -68,7 +65,12 @@ pub fn detect_correction(text: &str) -> Option<DetectedCorrection> {
         if !matches(&lowered) {
             continue;
         }
-        let hint = js_trim(&js_utf16_slice(strip_leading_non_word(text), 0, HINT_LIMIT)).to_owned();
+        let hint = strip_leading_non_word(text)
+            .chars()
+            .take(HINT_LIMIT)
+            .collect::<String>()
+            .trim()
+            .to_owned();
         if hint.is_empty() {
             return None;
         }
@@ -573,7 +575,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hint_strips_leading_punctuation_and_caps_at_120_code_units() {
+    fn the_hint_strips_leading_punctuation_and_caps_at_120_chars() {
         let detected = match detect_correction("!!!actually, it moved") {
             Some(detected) => detected,
             None => panic!("the recorded vector was not detected"),
@@ -586,9 +588,9 @@ mod tests {
             None => panic!("the recorded vector was not detected"),
         };
         assert_eq!(
-            crate::js_text::js_length(&detected.target_hint),
+            detected.target_hint.chars().count(),
             120,
-            "the hint is cut to 120 UTF-16 code units"
+            "the hint is cut to 120 chars"
         );
         assert!(detected.target_hint.starts_with("correction: x"));
     }

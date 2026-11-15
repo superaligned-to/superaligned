@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use bfm_core::base64url::{base64_url_decode, base64_url_encode};
 use bfm_core::content_hash::compute_hash;
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 use bfm_core::namespaces::encode_namespace;
 use bfm_store::port::StoreError;
 use bfm_store::registry::{append_state_file, read_state};
@@ -503,13 +502,6 @@ pub async fn sweep_recall_logs(
         }
     }
     swept
-}
-
-/// `js_trim` is used by callers building prompts; re-exported so the recall
-/// path trims exactly like Node's `String.prototype.trim`.
-#[must_use]
-pub fn trimmed(text: &str) -> &str {
-    js_trim(text)
 }
 
 #[cfg(test)]

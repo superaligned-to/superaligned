@@ -14,7 +14,6 @@
 //! lane compares against them.
 
 use crate::js_json::JsonValue;
-use crate::js_text::{js_trim, js_trim_end};
 use crate::types::{MemoryFrontmatter, REQUIRED_FIELDS};
 
 pub const FENCE: &str = "---";
@@ -82,7 +81,7 @@ pub fn serialize_memory(frontmatter: &MemoryFrontmatter, content: &str) -> Strin
     format!(
         "{}\n\n{}\n",
         serialize_frontmatter(frontmatter),
-        js_trim_end(content)
+        content.trim_end()
     )
 }
 
@@ -92,13 +91,13 @@ pub fn parse_memory(raw: &str) -> Result<ParsedMemory, FrontmatterParseError> {
     let lines: Vec<&str> = text.split('\n').collect();
 
     let first = lines.first().copied().unwrap_or("");
-    if js_trim(first) != FENCE {
+    if first.trim() != FENCE {
         return Err(FrontmatterParseError::MissingOpeningFence);
     }
 
     let mut end = None;
     for (index, line) in lines.iter().enumerate().skip(1) {
-        if js_trim(line) == FENCE {
+        if line.trim() == FENCE {
             end = Some(index);
             break;
         }
@@ -109,7 +108,7 @@ pub fn parse_memory(raw: &str) -> Result<ParsedMemory, FrontmatterParseError> {
 
     let mut entries = Vec::new();
     for line in &lines[1..end] {
-        if js_trim(line).is_empty() {
+        if line.trim().is_empty() {
             continue;
         }
         let Some(separator) = line.find(':') else {
@@ -122,8 +121,8 @@ pub fn parse_memory(raw: &str) -> Result<ParsedMemory, FrontmatterParseError> {
                 line: (*line).to_owned(),
             });
         }
-        let key = js_trim(&line[..separator]).to_owned();
-        let raw_value = js_trim(&line[separator + 1..]);
+        let key = line[..separator].trim().to_owned();
+        let raw_value = line[separator + 1..].trim();
         match JsonValue::from_json_str(raw_value) {
             Ok(value) => entries.push((key, value)),
             Err(_) => {
@@ -147,7 +146,7 @@ pub fn parse_memory(raw: &str) -> Result<ParsedMemory, FrontmatterParseError> {
     }
 
     let body = lines[end + 1..].join("\n");
-    let content = js_trim(&body);
+    let content = body.trim();
     Ok(ParsedMemory {
         frontmatter,
         content: content.to_owned(),

@@ -15,7 +15,6 @@
 //! `fixtures/ingest/extraction-cases.json` pin every one of those behaviours.
 
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 use bfm_core::temporal::{iso_instant, parse_instant};
 
 /// The nine categories an extracted fact can carry, in the order the
@@ -519,7 +518,9 @@ pub(crate) fn validate_fact_in(
     let subject = match field("subject").and_then(absent) {
         None => None,
         Some(value) => {
-            let text = js_trim(&validate_string(value).map_err(|issues| at("subject", issues))?)
+            let text = validate_string(value)
+                .map_err(|issues| at("subject", issues))?
+                .trim()
                 .to_lowercase();
             SUBJECTS
                 .iter()
@@ -554,7 +555,7 @@ pub(crate) fn validate_fact_in(
     let when = field("when")
         .and_then(absent)
         .and_then(JsonValue::as_str)
-        .map(js_trim)
+        .map(str::trim)
         .filter(|w| !w.is_empty())
         .map(str::to_owned);
     let valid_at = field("validAt")
@@ -640,7 +641,7 @@ fn validate_correction(value: &JsonValue) -> Result<ExtractedCorrection, Issues>
 fn validate_polarity(value: &JsonValue) -> Result<String, Issues> {
     let replaced = match value {
         JsonValue::String(text) => {
-            let folded = js_trim(text).to_lowercase();
+            let folded = text.trim().to_lowercase();
             POLARITY_ALIASES
                 .iter()
                 .find(|(alias, _)| *alias == folded)
@@ -704,7 +705,7 @@ fn turn_stamp(at: &str) -> String {
 /// The model's validAt as an ISO instant, or `None` when it is not a date.
 /// A slip here drops the field rather than failing the batch.
 fn normalize_valid_at(value: &JsonValue) -> Option<String> {
-    let text = js_trim(value.as_str()?);
+    let text = value.as_str()?.trim();
     let padded = match text.len() {
         4 => format!("{text}-01-01"),
         7 => format!("{text}-01"),
@@ -724,7 +725,11 @@ fn said_in<'a>(
     fact: &ExtractedFact,
     turns: &'a [crate::buffer::Turn],
 ) -> Option<&'a crate::buffer::Turn> {
-    let quote = fact.quote.as_deref().map(js_trim).filter(|q| !q.is_empty());
+    let quote = fact
+        .quote
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty());
     quote
         .and_then(|q| {
             let q = q.to_lowercase();

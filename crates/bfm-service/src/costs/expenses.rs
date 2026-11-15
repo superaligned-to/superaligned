@@ -6,7 +6,6 @@
 use std::path::{Path, PathBuf};
 
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 use bfm_store::port::StoreError;
 use bfm_store::registry::{read_state, with_state_lock, write_state_file};
 
@@ -133,7 +132,7 @@ pub async fn add_expense(data_dir: &Path, body: &JsonValue) -> Result<Expense, E
     let Some(label) = text_field(body, "label") else {
         return Err(refuse("Label must contain 1–120 characters"));
     };
-    let trimmed_label = js_trim(label);
+    let trimmed_label = label.trim();
     if trimmed_label.is_empty() || label.chars().count() > 120 {
         return Err(refuse("Label must contain 1–120 characters"));
     }

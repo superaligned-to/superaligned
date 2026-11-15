@@ -8,7 +8,6 @@ use std::collections::{BTreeSet, HashMap};
 use crate::entity_type::{
     EntitySubtype, EntityVocab, bare_entity_name_in, classify_entity_subtype_in,
 };
-use crate::js_text::js_trim;
 use crate::source::MemorySource;
 use crate::temporal::{is_current, is_derived};
 use crate::types::MemoryFile;
@@ -91,7 +90,7 @@ pub fn collect_entity_cards_in(
             .frontmatter
             .get("entityRef")
             .and_then(crate::js_json::JsonValue::as_str)
-            .map(js_trim)
+            .map(str::trim)
         else {
             continue;
         };
@@ -182,7 +181,7 @@ fn seed_identities(
             .frontmatter
             .get("entityRef")
             .and_then(crate::js_json::JsonValue::as_str)
-            .map(js_trim)
+            .map(str::trim)
             .filter(|reference| !reference.is_empty())
         else {
             continue;
@@ -222,7 +221,7 @@ impl EntityIndex {
                 .frontmatter
                 .get("entityRef")
                 .and_then(crate::js_json::JsonValue::as_str)
-                .map(js_trim)
+                .map(str::trim)
             else {
                 continue;
             };

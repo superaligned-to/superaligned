@@ -16,7 +16,6 @@
 use std::collections::BTreeMap;
 
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 
 use super::{
     ChatMessage, CompletionResult, CompletionUsage, LlmError, Transport, TransportFuture,
@@ -126,7 +125,7 @@ pub fn build_prompt(messages: &[ChatMessage]) -> String {
 pub fn summarize_stderr(stderr: &str) -> String {
     stderr
         .split('\n')
-        .map(js_trim)
+        .map(str::trim)
         .rfind(|line| !line.is_empty())
         .unwrap_or("")
         .to_owned()
@@ -142,7 +141,7 @@ pub fn summarize_stderr(stderr: &str) -> String {
 pub fn summarize_failure(stdout: &str, stderr: &str) -> String {
     let mut ranked: Vec<(i32, String)> = Vec::new();
     for line in stdout.split('\n') {
-        let trimmed = js_trim(line);
+        let trimmed = line.trim();
         if !trimmed.starts_with('{') {
             continue;
         }
@@ -184,7 +183,7 @@ pub fn summarize_failure(stdout: &str, stderr: &str) -> String {
 
 /// Codex nests the upstream API error as a JSON string inside its own message.
 fn unwrap_message(raw: &str) -> String {
-    let trimmed = js_trim(raw);
+    let trimmed = raw.trim();
     if !trimmed.starts_with('{') {
         return trimmed.to_owned();
     }
@@ -209,7 +208,7 @@ pub fn turn_failed(stdout: &str) -> bool {
     let mut completed = false;
     let mut failed = false;
     for line in stdout.split('\n') {
-        let trimmed = js_trim(line);
+        let trimmed = line.trim();
         if !trimmed.starts_with('{') {
             continue;
         }
@@ -239,7 +238,7 @@ pub struct CodexUsage {
 pub fn parse_usage(stdout: &str) -> CodexUsage {
     let mut usage = CodexUsage::default();
     for line in stdout.split('\n') {
-        let trimmed = js_trim(line);
+        let trimmed = line.trim();
         if !trimmed.starts_with('{') {
             continue;
         }
@@ -417,8 +416,8 @@ impl CodexTransport {
             )));
         }
         let content = match tokio::fs::read_to_string(output_path).await {
-            Ok(text) => js_trim(&text).to_owned(),
-            Err(_) => js_trim(&result.stdout).to_owned(),
+            Ok(text) => text.trim().to_owned(),
+            Err(_) => result.stdout.trim().to_owned(),
         };
         if content.is_empty() {
             return Err(LlmError::message("codex exec produced no output"));

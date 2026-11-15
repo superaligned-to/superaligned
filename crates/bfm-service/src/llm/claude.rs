@@ -12,7 +12,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 
 use super::cli::{CliCall, CliRunner, Readiness, discover, probe_flags, workspace};
 use super::codex::{LoginStatus, summarize_stderr};
@@ -119,7 +118,7 @@ fn read_usage(res: &JsonValue) -> Option<CompletionUsage> {
 /// text otherwise; `is_error` or a non-success subtype is a failure carrying
 /// the CLI's own sentence.
 pub fn read_result(stdout: &str, stderr: &str) -> Result<CompletionResult, String> {
-    let res = JsonValue::from_json_str(js_trim(stdout)).map_err(|_| {
+    let res = JsonValue::from_json_str(stdout.trim()).map_err(|_| {
         let s = summarize_stderr(stderr);
         if s.is_empty() {
             "no result was reported".to_owned()
@@ -130,7 +129,7 @@ pub fn read_result(stdout: &str, stderr: &str) -> Result<CompletionResult, Strin
     let text = res
         .get("result")
         .and_then(JsonValue::as_str)
-        .map(js_trim)
+        .map(str::trim)
         .unwrap_or("");
     let failed = matches!(res.get("is_error"), Some(JsonValue::Bool(true)))
         || res.get("subtype").and_then(JsonValue::as_str) != Some("success");
@@ -236,7 +235,7 @@ impl Transport for ClaudeTransport {
 /// `claude auth status` prints JSON whether or not a login exists.
 #[must_use]
 pub fn read_login(stdout: &str) -> LoginStatus {
-    let Ok(v) = JsonValue::from_json_str(js_trim(stdout)) else {
+    let Ok(v) = JsonValue::from_json_str(stdout.trim()) else {
         return LoginStatus {
             authenticated: false,
             subscription: false,
@@ -451,7 +450,7 @@ mod tests {
             let cwd = recorded(&cli.dir, "cwd");
             assert!(cwd.contains("memory-claude-"), "{cwd}");
             assert!(
-                !std::path::Path::new(js_trim(&cwd)).exists(),
+                !std::path::Path::new(cwd.trim()).exists(),
                 "the workspace is removed"
             );
         }

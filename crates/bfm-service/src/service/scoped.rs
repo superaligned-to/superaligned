@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use bfm_core::access::AccessContext;
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::{js_length, js_to_lowercase, js_trim, js_utf16_slice};
 use bfm_core::pagination::{page_window, paginate};
 use bfm_core::temporal::{is_current, iso_instant, parse_instant};
 use bfm_core::types::{MemoryFile, MemoryFrontmatter};
@@ -66,10 +65,10 @@ impl Item {
 pub fn title_of(content: &str) -> String {
     let line = content
         .split('\n')
-        .find(|l| !js_trim(l).is_empty())
-        .map_or("", js_trim);
-    if js_length(line) > TITLE_MAX {
-        format!("{}…", js_utf16_slice(line, 0, TITLE_MAX - 1))
+        .find(|l| !l.trim().is_empty())
+        .map_or("", str::trim);
+    if line.chars().count() > TITLE_MAX {
+        format!("{}…", line.chars().take(TITLE_MAX - 1).collect::<String>())
     } else {
         line.to_owned()
     }
@@ -167,7 +166,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let read = access.read_namespaces;
         if let Some(search) = &req.search {
             match search {
-                JsonValue::String(s) if js_length(s) <= 2000 => {}
+                JsonValue::String(s) if s.chars().count() <= 2000 => {}
                 _ => return Err(Fault::range("search must be at most 2000 characters")),
             }
         }
@@ -182,7 +181,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .search
             .as_ref()
             .and_then(JsonValue::as_str)
-            .map_or(String::new(), |s| js_to_lowercase(js_trim(s)));
+            .map_or(String::new(), |s| s.trim().to_lowercase());
         let entity_filter = req.entity_ref.as_ref().and_then(JsonValue::as_str);
         let s = |v: &str| JsonValue::String(v.to_owned());
         let fingerprint = JsonValue::Array(vec![
@@ -230,13 +229,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .iter()
             .filter(|item| {
                 entity_filter.is_none_or(|e| item.entity_ref.as_deref() == Some(e))
-                    && js_to_lowercase(&format!(
+                    && format!(
                         "{} {} {} {}",
                         item.id,
                         item.content,
                         item.category,
                         item.agent.as_deref().unwrap_or("")
-                    ))
+                    )
+                    .to_lowercase()
                     .contains(&needle)
             })
             .collect();
@@ -410,7 +410,7 @@ mod tests {
         assert_eq!(title_of(""), "");
         let long = "x".repeat(120);
         let title = title_of(&long);
-        assert_eq!(js_length(&title), TITLE_MAX);
+        assert_eq!(title.chars().count(), TITLE_MAX);
         assert!(title.ends_with('…'));
     }
 

@@ -2,7 +2,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 use tokio::sync::watch::Receiver;
 
 use super::chatgpt_auth::AccessToken;
@@ -46,7 +45,7 @@ pub struct Reply {
 impl ChatGptTransport {
     #[must_use]
     pub fn new(tokens: Arc<dyn AccessToken>, base_url: String, client: reqwest::Client) -> Self {
-        let base = js_trim(&base_url).trim_end_matches('/').to_owned();
+        let base = base_url.trim().trim_end_matches('/').to_owned();
 
         Self {
             tokens,
@@ -570,7 +569,7 @@ impl Acc {
 }
 
 fn parse_args(raw: &str) -> JsonValue {
-    if js_trim(raw).is_empty() {
+    if raw.trim().is_empty() {
         return JsonValue::Object(Vec::new());
     }
 

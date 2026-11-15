@@ -22,7 +22,6 @@
 
 use crate::content_hash::compute_hash;
 use crate::js_json::JsonValue;
-use crate::js_text::js_length;
 
 /// The keyset page a request asked for, as it arrives: the limit and cursor are
 /// raw request values.
@@ -157,7 +156,7 @@ pub fn page_window(
             let Some(cursor) = cursor.as_str() else {
                 return Err(PagingError::cursor_too_long());
             };
-            if js_length(cursor) > 4096 {
+            if cursor.chars().count() > 4096 {
                 return Err(PagingError::cursor_too_long());
             }
             after = Some(decode_cursor(cursor, &fingerprint)?);

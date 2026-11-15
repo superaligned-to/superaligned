@@ -79,7 +79,7 @@ fn decode_cursor(raw: Option<&JsonValue>) -> Result<Option<Cursor>, AdminError> 
     let JsonValue::String(text) = raw else {
         return Err(range("Invalid page cursor"));
     };
-    if bfm_core::js_text::js_length(text) > 4096 {
+    if text.chars().count() > 4096 {
         return Err(range("Invalid page cursor"));
     }
     let bad = || range("Invalid page cursor for these filters");

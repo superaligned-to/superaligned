@@ -31,12 +31,12 @@ use crate::graph::traverse::{
 };
 use crate::graph::types::{ENTITY_PREFIX, EdgeKind, NodeKind, is_entity_node};
 use crate::js_json::JsonValue;
-use crate::js_text::{js_length, js_to_lowercase, split_on_non_word};
 use crate::recall_bind::{BindInput, BindVerdict, analyse_bind};
 use crate::recall_budget::{
     AssembleResult, Budget, SectionBucket, SectionChunk, assemble_sections,
 };
 use crate::recall_sections::SectionId;
+use crate::search::bm25::words;
 use crate::search::port::{SearchBackend, SearchHit, SearchOutcome, SearchQuery};
 use crate::source::MemorySource;
 use crate::temporal::{is_current, is_derived, iso_instant, parse_instant};
@@ -426,8 +426,8 @@ pub fn entity_seeds(
     prompt: &str,
     aliases: Option<&AliasTable>,
 ) -> Vec<SearchHit> {
-    let lowered = js_to_lowercase(prompt);
-    let query = split_on_non_word(&lowered);
+    let lowered = prompt.to_lowercase();
+    let query = words(&lowered);
     let mut names: Vec<String> = graph
         .nodes
         .values()
@@ -459,8 +459,8 @@ pub fn entity_seeds(
 fn named_in(query: &[&str], name: &str) -> bool {
     let bare = name.rsplit_once(':').map_or(name, |(_, rest)| rest);
     [name, bare].into_iter().any(|n| {
-        let toks = split_on_non_word(n);
-        toks.iter().any(|t| js_length(t) > 2) && query.windows(toks.len()).any(|w| w == toks)
+        let toks = words(n);
+        toks.iter().any(|t| t.chars().count() > 2) && query.windows(toks.len()).any(|w| w == toks)
     })
 }
 
@@ -685,14 +685,12 @@ fn sorted_overlap(a: &[u32], b: &[u32]) -> usize {
     n
 }
 
-/// `content.toLowerCase().split(/[^\p{L}\p{N}]+/u)`, unique, longer than two
-/// UTF-16 code units.
 fn content_tokens(content: &str) -> Vec<String> {
-    let lowered = js_to_lowercase(content);
+    let lowered = content.to_lowercase();
     let mut seen: HashSet<&str> = HashSet::new();
     let mut out: Vec<String> = Vec::new();
-    for token in split_on_non_word(&lowered) {
-        if js_length(token) > 2 && seen.insert(token) {
+    for token in words(&lowered) {
+        if token.chars().count() > 2 && seen.insert(token) {
             out.push(token.to_owned());
         }
     }
@@ -958,8 +956,12 @@ pub fn assembly_sourced(
             && keep.is_none_or(|k| file.frontmatter.id().is_some_and(|id| k.contains(id)))
     };
     let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit);
+    let budget = Budget {
+        chars: usize::try_from(request.budget_chars).unwrap_or(0),
+        tokens: usize::try_from(request.budget_tokens).unwrap_or(0),
+    };
     if let Some(seeds) = turns {
-        let chunks = sources::source_chunks(&selected, seeds, request.budget_tokens);
+        let chunks = sources::source_chunks(&selected, seeds, budget.tokens);
         if !chunks.is_empty() {
             buckets.push(SectionBucket::new(SectionId::Transcript, chunks));
         }
@@ -969,10 +971,6 @@ pub fn assembly_sourced(
         buckets.push(SectionBucket::new(SectionId::Memories, memory_chunks));
     }
 
-    let budget = Budget {
-        chars: request.budget_chars,
-        tokens: request.budget_tokens,
-    };
     let mut assembled: AssembleResult = assemble_sections(&buckets, budget);
 
     // Substitution happens before packing, so a conclusion can be cut by the
