@@ -1,7 +1,7 @@
 [package]
 name = "bfm-ctxpack"
 description = "Packs titled sections of text into a character and token budget, never cutting an atomic item in half."
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
