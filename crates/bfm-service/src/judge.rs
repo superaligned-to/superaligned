@@ -14,7 +14,7 @@ use bfm_core::js_json::JsonValue;
 
 use crate::extraction::{ExtractedFact, Issue, Issues};
 use crate::llm::{
-    ChatMessage, CompleteRequest, LlmClient, Schema, Tier, system_message, user_message,
+    ChatMessage, CompleteRequest, Job, LlmClient, Schema, system_message, user_message,
 };
 
 /// The judge's system text, one line per element joined with `\n`.
@@ -165,8 +165,8 @@ pub async fn judge_fact_durability(
             reason: "judge disabled".to_owned(),
         };
     }
-    let mut request = CompleteRequest::new(
-        Tier::Fast,
+    let mut request = CompleteRequest::for_job(
+        Job::Judge,
         build_judge_messages_with(fact, options.fragment.as_deref()),
     );
     request.signal.clone_from(&options.signal);

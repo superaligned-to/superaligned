@@ -1,6 +1,8 @@
 use bfm_core::access::AccessContext;
 use bfm_core::js_json::JsonValue;
 use bfm_service::admin::eff::Eff;
+use bfm_service::llm::Job;
+use bfm_service::llm::select::route;
 use bfm_service::settings::{SettingsView, StoreEntries};
 
 use crate::seam::Fail;
@@ -103,6 +105,7 @@ pub(super) fn alerts(
                         keep(&e, "model_fast", "modelFast"),
                         keep(&e, "model_deep", "modelDeep"),
                         Some(("keySet", JsonValue::Bool(present(&e, "llm_api_key")))),
+                        Some(("routes", routes(entries))),
                     ]
                     .into_iter()
                     .flatten()
@@ -123,4 +126,20 @@ pub(super) fn alerts(
             ]),
         ),
     ]))
+}
+
+fn routes(entries: &StoreEntries) -> JsonValue {
+    obj([Job::Extraction, Job::Judge]
+        .into_iter()
+        .map(|j| {
+            let v = match route(entries, j) {
+                Ok(r) => obj(vec![
+                    ("provider", s(r.provider.as_str())),
+                    ("model", s(&r.model)),
+                ]),
+                Err(err) => obj(vec![("error", s(&err.message))]),
+            };
+            (j.as_str(), v)
+        })
+        .collect())
 }

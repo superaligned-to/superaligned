@@ -444,6 +444,48 @@ fn the_tool_calling_check_applies_only_to_openai_compatible_providers() {
     assert!(matches!(tools_check(&cfg("")), Some(Ok(_))));
 }
 
+#[test]
+fn the_tool_calling_check_follows_the_extraction_route() {
+    let c = cfg(
+        "llm_provider = \"claude\"\nextraction_provider = \"openai\"\nextraction_model = \"x1\"\n",
+    );
+    let Some(Ok(t)) = tools_check(&c) else {
+        panic!("the extraction route is openai")
+    };
+    assert_eq!(t.model, "x1");
+    assert!(tools_check(&cfg("extraction_provider = \"codex\"\n")).is_none());
+}
+
+#[tokio::test]
+async fn the_doctor_prints_the_resolved_route_of_each_job() {
+    let h = probe(installed_files(), ok_answer());
+    let opts = DoctorOpts {
+        rate_probe_calls: 1,
+        cli: Some(Ok(ready(true, true))),
+        ..DoctorOpts::default()
+    };
+    let c =
+        cfg("llm_provider = \"claude\"\nextraction_provider = \"openai\"\njudge_model = \"j1\"\n");
+    let r = run_doctor_with(&c, &client(None), None, &opts, &h).await;
+    assert!(
+        r.out.iter().any(|l| l.starts_with("extraction: openai (")),
+        "{:?}",
+        r.out
+    );
+    assert!(
+        r.out.iter().any(|l| l == "judge: claude (j1)"),
+        "{:?}",
+        r.out
+    );
+    assert!(
+        !r.err
+            .iter()
+            .any(|l| l.contains("cannot serve extraction tools")),
+        "{:?}",
+        r.err
+    );
+}
+
 fn ready(authenticated: bool, subscription: bool) -> Readiness {
     Readiness {
         executable: "/usr/local/bin/claude".to_owned(),

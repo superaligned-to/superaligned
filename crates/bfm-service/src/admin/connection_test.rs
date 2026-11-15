@@ -83,10 +83,8 @@ async fn provider_check(deps: &ConnectionTestDeps<'_>, tier: Tier, model: &str) 
     let name = format!("{} · {model} ({label})", deps.provider);
     let started = (deps.now_ms)();
     let req = CompleteRequest {
-        tier,
-        messages: vec![user_message(TEST_PROMPT)],
         timeout_ms: Some(TEST_TIMEOUT_MS),
-        signal: None,
+        ..CompleteRequest::new(tier, vec![user_message(TEST_PROMPT)])
     };
     match deps.client.complete(&req).await {
         Ok(res) => {

@@ -20,7 +20,7 @@ pub struct IngestPolicy {
     pub judge_enabled: bool,
     pub never_store: Vec<NeverStoreRule>,
     pub semantic_dedup_threshold: f64,
-    pub model_fast: String,
+    pub extraction_model: String,
     pub categories: CategoryVocab,
     pub judge_fragment: Option<String>,
 }
@@ -131,7 +131,9 @@ pub fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> Ingest
         judge_enabled: eff.flag("judge_enabled"),
         never_store,
         semantic_dedup_threshold: eff.num("semantic_dedup_threshold"),
-        model_fast: eff.str("model_fast").unwrap_or_default().to_owned(),
+        extraction_model: crate::llm::select::route(&eff.0, crate::llm::Job::Extraction)
+            .map(|r| r.model)
+            .unwrap_or_default(),
         categories: CategoryVocab::builtin(),
         judge_fragment: None,
     }

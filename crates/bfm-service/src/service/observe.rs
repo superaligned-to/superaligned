@@ -358,7 +358,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             observation_ids: observation_ids.clone(),
             facts: 0,
             corrections: 0,
-            model: policy.model_fast.clone(),
+            model: policy.extraction_model.clone(),
             latency_ms: 0,
         };
         let started = (self.clock.wall_ms)();

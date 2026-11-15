@@ -97,6 +97,10 @@ pub struct Config {
     pub claude_home: Option<String>,
     pub opencode_executable: String,
     pub opencode_home: String,
+    pub extraction_provider: Option<LlmProvider>,
+    pub extraction_model: Option<String>,
+    pub judge_provider: Option<LlmProvider>,
+    pub judge_model: Option<String>,
     pub model_fast: String,
     pub model_deep: String,
     pub buffer_max_turns: u32,
@@ -255,6 +259,12 @@ impl Config {
             claude_home: optional_string_of(object, "claude_home"),
             opencode_executable: string_of(object, "opencode_executable"),
             opencode_home: string_of(object, "opencode_home"),
+            extraction_provider: optional_string_of(object, "extraction_provider")
+                .and_then(|p| LlmProvider::parse(&p)),
+            extraction_model: optional_string_of(object, "extraction_model"),
+            judge_provider: optional_string_of(object, "judge_provider")
+                .and_then(|p| LlmProvider::parse(&p)),
+            judge_model: optional_string_of(object, "judge_model"),
             model_fast: string_of(object, "model_fast"),
             model_deep: string_of(object, "model_deep"),
             buffer_max_turns: number_of(object, "buffer_max_turns"),
@@ -639,6 +649,8 @@ pub fn parse_config(raw: &JsonValue, env: &Env, home: &str) -> Result<Config, Co
             config.data_dir
         )));
     }
+    crate::llm::select::check_routes(&crate::settings::effective_base(&config))
+        .map_err(ConfigError::message)?;
     if !valid_time_of_day(&config.backup_time_of_day) {
         return Err(ConfigError::message(format!(
             "backup_time_of_day must be HH:MM, got {:?}",
@@ -792,6 +804,22 @@ impl Config {
             "opencode_home",
             JsonValue::String(self.opencode_home.clone()),
         );
+        put_optional(
+            &mut put,
+            "extraction_provider",
+            self.extraction_provider.map(LlmProvider::as_str),
+        );
+        put_optional(
+            &mut put,
+            "extraction_model",
+            self.extraction_model.as_deref(),
+        );
+        put_optional(
+            &mut put,
+            "judge_provider",
+            self.judge_provider.map(LlmProvider::as_str),
+        );
+        put_optional(&mut put, "judge_model", self.judge_model.as_deref());
         put("model_fast", JsonValue::String(self.model_fast.clone()));
         put("model_deep", JsonValue::String(self.model_deep.clone()));
         put(
@@ -962,6 +990,21 @@ mod tests {
             Ok(_) => panic!("{raw} should have been refused"),
             Err(error) => error.to_string(),
         }
+    }
+
+    #[test]
+    fn job_routes_parse_and_refuse_unsupported_or_mixed_choices() {
+        let config = parse(r#"{"judge_provider":"claude","judge_model":"j"}"#)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.judge_provider, Some(LlmProvider::Claude));
+        assert_eq!(config.judge_model.as_deref(), Some("j"));
+        assert_eq!(config.extraction_provider, None);
+        assert!(error_of(r#"{"extraction_provider":"claude"}"#).contains("extraction_provider"));
+        let mixed = error_of(r#"{"llm_provider":"openai","judge_provider":"chatgpt"}"#);
+        assert!(
+            mixed.contains("judge_provider") && mixed.contains("llm_provider"),
+            "{mixed}"
+        );
     }
 
     #[test]

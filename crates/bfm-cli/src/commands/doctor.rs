@@ -333,8 +333,20 @@ pub async fn probe_sustained_rate(
     })
 }
 
+fn extraction_route(cfg: &Config) -> Result<bfm_service::llm::select::Route, String> {
+    bfm_service::llm::select::route(
+        &bfm_service::settings::effective_base(cfg),
+        bfm_service::llm::Job::Extraction,
+    )
+    .map_err(|e| e.message)
+}
+
 pub fn tools_check(cfg: &Config) -> Option<Result<ToolsCheck, String>> {
-    if cfg.llm_provider != LlmProvider::OpenAi {
+    let route = match extraction_route(cfg) {
+        Ok(r) => r,
+        Err(e) => return Some(Err(e)),
+    };
+    if route.provider != LlmProvider::OpenAi {
         return None;
     }
 
@@ -348,7 +360,7 @@ pub fn tools_check(cfg: &Config) -> Option<Result<ToolsCheck, String>> {
     Some(Ok(ToolsCheck {
         label: describe_provider(cfg),
         transport: Arc::new(transport),
-        model: cfg.model_fast.clone(),
+        model: route.model,
         timeout_ms: u64::from(cfg.llm_timeout_ms),
     }))
 }
@@ -499,15 +511,22 @@ pub async fn run_doctor_with<F: ProbeFetch>(
     {
         failed = true;
     }
-    if matches!(
-        cfg.llm_provider,
-        LlmProvider::Claude | LlmProvider::OpenCode
-    ) {
-        err.push(format!(
-            "provider {} cannot serve extraction tools - use openai or codex",
-            cfg.llm_provider.as_str()
-        ));
-        failed = true;
+    out.extend(bfm_service::llm::select::describe_routes(
+        &bfm_service::settings::effective_base(cfg),
+    ));
+    match extraction_route(cfg) {
+        Ok(r) if matches!(r.provider, LlmProvider::Claude | LlmProvider::OpenCode) => {
+            err.push(format!(
+                "provider {} cannot serve extraction tools - use openai or codex",
+                r.provider.as_str()
+            ));
+            failed = true;
+        }
+        Err(e) => {
+            err.push(e);
+            failed = true;
+        }
+        Ok(_) => {}
     }
     for tier in [Tier::Fast, Tier::Deep] {
         let model = if tier == Tier::Fast {
