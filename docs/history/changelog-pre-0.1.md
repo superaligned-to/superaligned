@@ -1,4 +1,4 @@
-# Changelog
+# Changelog before 0.1
 
 memory is pre-1.0 and has no tagged release. This file records changes to the
 repository and the state a reader can rely on today. Dated entries before the
