@@ -1,16 +1,15 @@
 use std::path::Path;
 
-use bfm_core::compat::{Env, env_value};
+use bfm_core::compat::Env;
 use bfm_core::js_json::JsonValue;
 use bfm_service::config::{
-    Config, ConfigError, StorageDriver, load_config_file, parse_config, read_config_path,
+    Config, StorageDriver, load_config_file, parse_config, read_config_path,
 };
 
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
-    alias, container, doctor, embeddings, export, ingest, ingest_log, ingest_queue, init, install,
-    login, memories, migrate_store, openapi, postgres, purge, replay, serve, service, sources,
-    stats,
+    alias, doctor, embeddings, export, ingest, ingest_log, ingest_queue, init, install, login,
+    memories, migrate_store, openapi, postgres, purge, replay, serve, service, sources, stats,
 };
 use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
@@ -24,7 +23,6 @@ pub fn usage() -> Vec<String> {
         "",
         "  init                      interactive setup, writes bfm.toml",
         "  serve                     start the local HTTP and MCP server in the foreground",
-        "  container                 run the local service in a container",
         "  start|stop|restart        run that server as a background daemon",
         "  status                    is the background server up, and is it answering",
         "  service install|uninstall|restart|status",
@@ -84,10 +82,9 @@ const STORE_BOUND: [&str; 8] = [
     "embeddings",
     "sources",
 ];
-const COMMANDS: [&str; 27] = [
+const COMMANDS: [&str; 26] = [
     "openapi",
     "init",
-    "container",
     "memories",
     "postgres",
     "install",
@@ -118,32 +115,6 @@ fn usage_only(command: &str, rest: &[String]) -> bool {
     !COMMANDS.contains(&command)
         || rest.iter().any(|a| a == "--help" || a == "-h")
         || (command == "install" && !rest.first().is_some_and(|h| is_harness_id(h)))
-}
-
-pub fn cli_config_for(
-    config_path: &str,
-    explicit: bool,
-    env: &Env,
-    home: &str,
-) -> Result<Config, ConfigError> {
-    match load_config_file(config_path, env, home, true) {
-        Ok(cfg) => Ok(cfg),
-        Err(err) => {
-            let not_found = err.text().starts_with("config file not found");
-            if !explicit
-                && not_found
-                && env_value(env, "BFM_STORAGE_DRIVER").as_deref() == Some("postgres")
-            {
-                let data_dir = env_value(env, "BFM_DATA_DIR")
-                    .map(|d| d.trim().to_owned())
-                    .filter(|d| !d.is_empty())
-                    .unwrap_or_else(|| "/data".to_owned());
-                let raw: JsonValue = bfm_service::config::env_config(env, &data_dir, "sqlite");
-                return parse_config(&raw, env, home);
-            }
-            Err(err)
-        }
-    }
 }
 
 fn resolved(cwd: &str, target: &str) -> std::path::PathBuf {
@@ -200,9 +171,6 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     if command == "openapi" {
         return openapi::run_openapi(&rest);
     }
-    if command == "container" {
-        return container::run_container(sys).await;
-    }
     if command == "memories" {
         return memories::run_memories(&rest, sys).await;
     }
@@ -238,7 +206,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     {
         eprintln!("{line}");
     }
-    let mut cfg = match cli_config_for(&config_path, explicit, &sys.env, &sys.home) {
+    let mut cfg = match load_config_file(&config_path, &sys.env, &sys.home, true) {
         Ok(c) => c,
         Err(err) => {
             let mut e = vec![err.text().to_owned()];
@@ -347,6 +315,12 @@ async fn run_bound(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn container_is_not_a_command() {
+        assert!(usage_only("container", &[]));
+        assert!(!usage().iter().any(|l| l.contains("container")));
+    }
+
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::PathBuf;
 

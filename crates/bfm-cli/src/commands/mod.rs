@@ -1,6 +1,5 @@
 pub mod alias;
 pub mod backup;
-pub mod container;
 pub mod doctor;
 pub mod embedding_catalog;
 pub mod embeddings;
