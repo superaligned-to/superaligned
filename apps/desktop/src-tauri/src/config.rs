@@ -29,7 +29,7 @@ show_dock = true\n\
 poll_secs = 5\n\
 \n\
 # Path to the bfm binary. Empty searches ~/.local/bin and PATH for bfm, then memory.\n\
-memory_bin = \"\"\n";
+bfm_bin = \"\"\n";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -41,7 +41,7 @@ pub struct Config {
     pub shortcut: String,
     pub show_dock: bool,
     pub poll_secs: u64,
-    pub memory_bin: String,
+    pub bfm_bin: String,
 }
 
 impl Default for Config {
@@ -54,7 +54,7 @@ impl Default for Config {
             shortcut: DEFAULT_SHORTCUT.to_owned(),
             show_dock: true,
             poll_secs: 5,
-            memory_bin: String::new(),
+            bfm_bin: String::new(),
         }
     }
 }
@@ -146,6 +146,16 @@ mod tests {
     #[test]
     fn an_empty_file_is_the_defaults() {
         assert_eq!(parse("").ok(), Some(Config::default()));
+    }
+
+    #[test]
+    fn bfm_bin_parses_and_the_old_key_is_refused() {
+        assert_eq!(
+            parse("bfm_bin = \"/opt/bfm\"\n").map(|c| c.bfm_bin).ok(),
+            Some("/opt/bfm".to_owned())
+        );
+        let old = format!("{}_bin = \"/opt/bfm\"\n", "memory");
+        assert!(parse(&old).is_err());
     }
 
     #[test]

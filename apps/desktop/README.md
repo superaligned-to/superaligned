@@ -28,7 +28,7 @@ Run it from `apps/desktop`. `beforeBuildCommand` builds `apps/ui` and the deskto
 - CSP on the app pages and on the embedded server.
 - IPC capabilities are granted to the app's own windows only (`main`, `recall`, `log`, `gpu`). The dashboard origin has none.
 - The opener plugin is limited to loopback and the docs URL. There is no shell plugin.
-- Daemon start runs only the discovered `bfm` binary with fixed arguments (`service restart`, then `start`). Discovery order: `memory_bin` from the config, `~/.local/bin/bfm` then `memory`, `PATH` (`bfm` then `memory`).
+- Daemon start runs only the discovered `bfm` binary with fixed arguments (`service restart`, then `start`). Discovery order: `bfm_bin` from the config, `~/.local/bin/bfm` then `memory`, `PATH` (`bfm` then `memory`).
 - `api` and `dashboard` must be loopback URLs.
 
 ## Config
@@ -43,7 +43,7 @@ start_daemon = false
 shortcut = "CmdOrCtrl+Shift+M"
 show_dock = true
 poll_secs = 5
-memory_bin = ""
+bfm_bin = ""
 ```
 
 Settings opens the file, writing a template first if it does not exist.

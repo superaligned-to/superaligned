@@ -1433,7 +1433,7 @@
             "schema": {
               "type": "integer"
             },
-            "description": "Defaults to the configured alarm window."
+            "description": "Defaults to 24 hours."
           }
         ],
         "responses": {

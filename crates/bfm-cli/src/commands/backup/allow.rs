@@ -195,7 +195,6 @@ mod tests {
             "claude/.credentials.json",
             "logs/server.log",
             "state/audit.jsonl",
-            "state/tokens.json",
             "state/token-usage.json",
             "state/text-read-audit.jsonl",
             "state/server.json",
