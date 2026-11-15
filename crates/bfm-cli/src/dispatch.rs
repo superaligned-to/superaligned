@@ -220,11 +220,22 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         return postgres::run_postgres(&rest, &cfg.data_dir, sys).await;
     }
     let bound = STORE_BOUND.contains(&command);
+    let (backend, pg) = match open_store(&mut cfg, &sys.home, bound).await {
+        Ok(s) => s,
+        Err(err) => return CommandResult::fail(vec![err]),
+    };
+    let res = run_bound(command, &rest, &cfg, &config_path, backend.as_ref(), sys).await;
+    close_store(backend, pg.as_ref(), &sys.home).await;
+    res
+}
+
+pub async fn open_store(
+    cfg: &mut Config,
+    home: &str,
+    bound: bool,
+) -> Result<(Option<Backend>, Option<pg_embedded::Running>), String> {
     let pg = if bound && cfg.storage_driver == StorageDriver::PostgresEmbedded {
-        match pg_embedded::resolve(&mut cfg, &sys.home).await {
-            Ok(r) => r,
-            Err(err) => return CommandResult::fail(vec![err]),
-        }
+        pg_embedded::resolve(cfg, home).await?
     } else {
         None
     };
@@ -232,23 +243,23 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         cfg.storage_driver,
         StorageDriver::Postgres | StorageDriver::Sqlite
     );
-    let backend: Option<Backend> = if db && bound {
-        match open_backend(&cfg).await {
-            Ok(b) => Some(b),
-            Err(err) => {
-                stop_unless_served(pg.as_ref(), &sys.home).await;
-                return CommandResult::fail(vec![err]);
-            }
+    if !(db && bound) {
+        return Ok((None, pg));
+    }
+    match open_backend(cfg).await {
+        Ok(b) => Ok((Some(b), pg)),
+        Err(err) => {
+            stop_unless_served(pg.as_ref(), home).await;
+            Err(err)
         }
-    } else {
-        None
-    };
-    let res = run_bound(command, &rest, &cfg, &config_path, backend.as_ref(), sys).await;
+    }
+}
+
+pub async fn close_store(backend: Option<Backend>, pg: Option<&pg_embedded::Running>, home: &str) {
     if let Some(b) = backend {
         b.close().await;
     }
-    stop_unless_served(pg.as_ref(), &sys.home).await;
-    res
+    stop_unless_served(pg, home).await;
 }
 
 async fn stop_unless_served(pg: Option<&pg_embedded::Running>, home: &str) {

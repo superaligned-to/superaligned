@@ -2,7 +2,9 @@ use std::path::Path;
 
 use bfm_core::compat::{Env, env_value};
 use bfm_core::js_json::JsonValue;
-use bfm_service::config::{Config, expand_tilde, parse_config, secret_env_value};
+use bfm_service::config::{
+    Config, EmbeddingDriver, expand_tilde, is_loopback_host, parse_config, secret_env_value,
+};
 use url::Url;
 
 use super::store_write::{obj, str_val};
@@ -59,6 +61,7 @@ pub struct InitAnswers {
     pub embedding_model: String,
     pub embedding_dimensions: Option<u32>,
     pub embedding_api_key: Option<String>,
+    pub keyword_only: bool,
     pub namespaces: Vec<String>,
     pub listen_address: String,
     pub listen_port: u16,
@@ -335,10 +338,14 @@ pub fn build_config(a: &InitAnswers) -> JsonValue {
     if let StorageChoice::Postgres(url) = &a.storage {
         c.push(("database_url", str_val(url.trim())));
     }
-    c.push(("embedding_base_url", str_val(&a.embedding_base_url)));
-    c.push(("embedding_model", str_val(&a.embedding_model)));
-    if let Some(n) = a.embedding_dimensions {
-        c.push(("embedding_dimensions", JsonValue::Number(f64::from(n))));
+    if a.keyword_only {
+        c.push(("embedding_driver", str_val("none")));
+    } else {
+        c.push(("embedding_base_url", str_val(&a.embedding_base_url)));
+        c.push(("embedding_model", str_val(&a.embedding_model)));
+        if let Some(n) = a.embedding_dimensions {
+            c.push(("embedding_dimensions", JsonValue::Number(f64::from(n))));
+        }
     }
     c.push(("llm_provider", str_val(&a.llm_provider)));
     c.push(("model_fast", str_val(&a.model_fast)));
@@ -349,7 +356,7 @@ pub fn build_config(a: &InitAnswers) -> JsonValue {
             str_val(a.llm_base_url.as_deref().unwrap_or(d.embedding_base_url)),
         ));
     }
-    if let Some(k) = present(&a.embedding_api_key) {
+    if let Some(k) = present(&a.embedding_api_key).filter(|_| !a.keyword_only) {
         c.push(("embedding_api_key", str_val(&k)));
     }
     if let Some(k) = present(&a.llm_api_key)
@@ -360,9 +367,59 @@ pub fn build_config(a: &InitAnswers) -> JsonValue {
     obj(c)
 }
 
+pub fn space_changed(prev: &Config, a: &InitAnswers) -> bool {
+    if a.keyword_only {
+        return false;
+    }
+    prev.embedding_driver == EmbeddingDriver::None
+        || prev.embedding_model != a.embedding_model
+        || prev.embedding_dimensions != a.embedding_dimensions
+}
+
+pub fn same_store(prev: &Config, next: &Config) -> bool {
+    prev.storage_driver == next.storage_driver
+        && prev.data_dir == next.data_dir
+        && prev.database_url == next.database_url
+}
+
+pub fn keep_prev_embedding(prev: &Config, env: &Env, a: &mut InitAnswers) {
+    if prev.embedding_driver == EmbeddingDriver::None {
+        a.keyword_only = true;
+        return;
+    }
+    a.keyword_only = false;
+    a.embedding_base_url.clone_from(&prev.embedding_base_url);
+    a.embedding_model.clone_from(&prev.embedding_model);
+    a.embedding_dimensions = prev.embedding_dimensions;
+    a.embedding_api_key = prev
+        .embedding_api_key
+        .clone()
+        .filter(|_| secret_env_value(env, "embedding_api_key").is_none());
+}
+
+pub fn is_loopback_url(raw: &str) -> bool {
+    Url::parse(raw.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(is_loopback_host))
+        .unwrap_or(false)
+}
+
+pub fn check_prompt(raw: &str) -> String {
+    let host = Url::parse(raw.trim())
+        .ok()
+        .map_or_else(|| raw.to_owned(), |u| u.origin().ascii_serialization());
+    if is_loopback_url(raw) {
+        format!("Send one short test text to {host} (this machine) to check the model answers?")
+    } else {
+        format!(
+            "Send one short test text to {host} (a remote host, which may bill the call) to check the model answers?"
+        )
+    }
+}
+
 pub fn collected_secrets(a: &InitAnswers) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
-    if let Some(k) = present(&a.embedding_api_key) {
+    if let Some(k) = present(&a.embedding_api_key).filter(|_| !a.keyword_only) {
         out.push(("BFM_EMBEDDING_API_KEY", k));
     }
     if let Some(k) = present(&a.llm_api_key)
@@ -405,6 +462,7 @@ mod tests {
             embedding_model: "text-embedding-3-small".to_owned(),
             embedding_dimensions: Some(1536),
             embedding_api_key: Some("sk-emb".to_owned()),
+            keyword_only: false,
             namespaces: vec!["team".to_owned()],
             listen_address: "127.0.0.1".to_owned(),
             listen_port: 8787,
@@ -549,5 +607,112 @@ mod tests {
             quick_setup_provider(false, &[CliBackend::Codex, CliBackend::OpenCode]),
             None
         );
+    }
+
+    fn prev_cfg(extra: &[(&str, JsonValue)]) -> Config {
+        let mut a = answers();
+        a.embedding_base_url = "http://127.0.0.1:11434/v1".to_owned();
+        a.embedding_model = "nomic-embed-text".to_owned();
+        a.embedding_dimensions = Some(768);
+        a.embedding_api_key = Some("sk-file".to_owned());
+        let JsonValue::Object(mut f) = build_config(&a) else {
+            panic!("config is not an object");
+        };
+        for (k, v) in extra {
+            f.retain(|(n, _)| n != k);
+            f.push(((*k).to_owned(), v.clone()));
+        }
+        parse_config(&JsonValue::Object(f), &Env::new(), "/home/x")
+            .unwrap_or_else(|e| panic!("{}", e.text()))
+    }
+
+    #[test]
+    fn keyword_only_writes_no_embedding_endpoint() {
+        let mut a = answers();
+        a.keyword_only = true;
+        let c = build_config(&a);
+        assert_eq!(validate_built_config(&c, "/home/x"), None);
+        assert_eq!(c.get("embedding_driver"), Some(&str_val("none")));
+        for k in [
+            "embedding_model",
+            "embedding_base_url",
+            "embedding_dimensions",
+            "embedding_api_key",
+        ] {
+            assert!(c.get(k).is_none(), "{k}");
+        }
+        assert!(
+            collected_secrets(&a)
+                .iter()
+                .all(|(k, _)| *k != "BFM_EMBEDDING_API_KEY")
+        );
+    }
+
+    #[test]
+    fn only_a_new_model_or_width_changes_the_space() {
+        let prev = prev_cfg(&[]);
+        let mut a = answers();
+        a.embedding_model = "nomic-embed-text".to_owned();
+        a.embedding_dimensions = Some(768);
+        a.embedding_base_url = "http://127.0.0.1:11434/v1".to_owned();
+        assert!(!space_changed(&prev, &a));
+        a.embedding_base_url = "http://10.0.0.7:11434/v1".to_owned();
+        assert!(!space_changed(&prev, &a));
+        a.embedding_model = "mxbai-embed-large".to_owned();
+        assert!(space_changed(&prev, &a));
+        a.embedding_model = "nomic-embed-text".to_owned();
+        a.embedding_dimensions = Some(384);
+        assert!(space_changed(&prev, &a));
+        a.keyword_only = true;
+        assert!(!space_changed(&prev, &a));
+        let none = prev_cfg(&[("embedding_driver", str_val("none"))]);
+        a.keyword_only = false;
+        assert!(space_changed(&none, &a));
+    }
+
+    #[test]
+    fn the_store_is_the_same_only_when_driver_dir_and_url_match() {
+        let a = prev_cfg(&[]);
+        assert!(same_store(&a, &prev_cfg(&[])));
+        assert!(!same_store(
+            &a,
+            &prev_cfg(&[("data_dir", str_val("/elsewhere"))])
+        ));
+        assert!(!same_store(
+            &a,
+            &prev_cfg(&[
+                ("storage_driver", str_val("postgres")),
+                ("database_url", str_val("postgres://u@db/x")),
+            ])
+        ));
+    }
+
+    #[test]
+    fn keeping_the_previous_embedding_restores_it_without_env_keys() {
+        let prev = prev_cfg(&[]);
+        let mut a = answers();
+        a.embedding_model = "mxbai-embed-large".to_owned();
+        a.embedding_dimensions = Some(1024);
+        keep_prev_embedding(&prev, &Env::new(), &mut a);
+        assert_eq!(a.embedding_model, "nomic-embed-text");
+        assert_eq!(a.embedding_dimensions, Some(768));
+        assert_eq!(a.embedding_base_url, "http://127.0.0.1:11434/v1");
+        assert_eq!(a.embedding_api_key.as_deref(), Some("sk-file"));
+        let env = env_of([("BFM_EMBEDDING_API_KEY", "sk-env")]);
+        keep_prev_embedding(&prev, &env, &mut a);
+        assert_eq!(a.embedding_api_key, None);
+        let none = prev_cfg(&[("embedding_driver", str_val("none"))]);
+        keep_prev_embedding(&none, &Env::new(), &mut a);
+        assert!(a.keyword_only);
+    }
+
+    #[test]
+    fn the_check_prompt_names_the_origin_and_the_billing_risk() {
+        assert!(is_loopback_url("http://127.0.0.1:11434/v1"));
+        assert!(!is_loopback_url("https://api.openai.com/v1"));
+        let local = check_prompt("http://localhost:11434/v1");
+        assert!(local.contains("http://localhost:11434") && local.contains("this machine"));
+        let remote = check_prompt("https://api.openai.com/v1");
+        assert!(remote.contains("https://api.openai.com") && remote.contains("bill"));
     }
 }
