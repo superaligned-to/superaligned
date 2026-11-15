@@ -4,7 +4,7 @@ All notable changes to BFM. Generated from conventional commits with `git cliff 
 
 Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/changelog-pre-0.1.md).
 
-## [Unreleased]
+## [0.1.0] - 2026-11-15
 
 ### Features
 
@@ -365,6 +365,8 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 - **self-host:** Apply biome formatting to the env table
 - **config:** Align backup\_dir table row
 - **config:** Format the per-job routing table
+- **changelog:** Regenerate with git-cliff
+- **release:** List bfm-scrub and the Rust SDK in the package table
 
 ### Tests
 
