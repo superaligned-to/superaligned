@@ -5,13 +5,39 @@ use bfm_core::compat::{Env, env_value, process_env};
 use bfm_server::boot::{BootOpts, boot, runtime};
 use bfm_service::config::{Config, default_home, env_config, parse_config};
 
+fn trimmed(env: &Env, name: &str) -> Option<String> {
+    env_value(env, name)
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+}
+
 fn config_of(env: &Env) -> Result<Config, String> {
-    if let Some(driver) = env_value(env, "BFM_STORAGE_DRIVER").filter(|d| d != "postgres") {
+    if let Some(driver) = trimmed(env, "BFM_STORAGE_DRIVER").filter(|d| d != "postgres") {
         return Err(format!(
             "bfm-server runs on Postgres only: BFM_STORAGE_DRIVER \"{driver}\" is not supported, set BFM_DATABASE_URL and drop BFM_STORAGE_DRIVER"
         ));
     }
-    let data_dir = env_value(env, "BFM_DATA_DIR").unwrap_or_else(|| "/data".to_owned());
+    if let Some(addr) = trimmed(env, "BFM_LISTEN_ADDRESS")
+        && addr.parse::<std::net::IpAddr>().is_err()
+    {
+        return Err(format!(
+            "BFM_LISTEN_ADDRESS \"{addr}\" is not an IP address, such as 0.0.0.0 or ::"
+        ));
+    }
+    if let Some(u) = trimmed(env, "BFM_PUBLIC_URL") {
+        let ok = url::Url::parse(&u).is_ok_and(|p| {
+            matches!(p.scheme(), "http" | "https")
+                && p.host_str().is_some()
+                && p.username().is_empty()
+                && p.password().is_none()
+        });
+        if !ok {
+            return Err(format!(
+                "BFM_PUBLIC_URL \"{u}\" must be an http or https URL with a host, such as https://bfm.example.com"
+            ));
+        }
+    }
+    let data_dir = trimmed(env, "BFM_DATA_DIR").unwrap_or_else(|| "/data".to_owned());
     parse_config(
         &env_config(env, &data_dir, "postgres"),
         env,
@@ -92,5 +118,28 @@ mod tests {
         let policy = guard_policy_for(&cfg);
         assert!(host_refusal(Some("bfm.test"), &policy).is_none());
         assert!(host_refusal(Some("evil.test"), &policy).is_some());
+    }
+
+    #[test]
+    fn invalid_listen_address_and_public_url_are_refused() {
+        for (name, val) in [
+            ("BFM_LISTEN_ADDRESS", "not-an-ip"),
+            ("BFM_LISTEN_ADDRESS", "localhost"),
+            ("BFM_PUBLIC_URL", "not a url"),
+            ("BFM_PUBLIC_URL", "ftp://bfm.test"),
+            ("BFM_PUBLIC_URL", "https://user:pw@bfm.test"),
+        ] {
+            let e = config_of(&env_of([URL, (name, val)]))
+                .err()
+                .unwrap_or_default();
+            assert!(e.contains(name), "{name}={val}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_data_dir_is_trimmed() {
+        let cfg = config_of(&env_of([URL, ("BFM_DATA_DIR", " /srv/bfm ")]))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.data_dir, "/srv/bfm");
     }
 }
