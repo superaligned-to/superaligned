@@ -1,19 +1,15 @@
-//! Best-first traversal with a bounded frontier.
+//! Best-first traversal over a memory graph, as of an instant.
 //!
-//! `maxHops` is a safety ceiling on worst-case work, not how candidates are
-//! chosen. Selection is the beam and the score floor: a tenth hop along strong
-//! edges is worth more than a second hop along weak ones, and depth alone
-//! cannot express that. Raising maxHops without widening the beam therefore
-//! changes very little, which is the point.
-//!
-//! Deterministic against a fixed graph. Scores decay monotonically along a
-//! path, so ties break on id and the same snapshot always yields the same
-//! result.
+//! The walk itself lives in `bfm-beam`; this adapter supplies edge validity,
+//! weights and the entity-node filter.
 
 use std::collections::BTreeMap;
 
 use crate::graph::types::{EdgeKind, GraphEdge, GraphNode, NodeInterval, is_entity_node};
 use crate::graph::validity::is_edge_valid_as_of;
+
+pub type Seed = bfm_beam::Seed<String>;
+pub type TraversalTelemetry = bfm_beam::Telemetry;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraversalOptions {
@@ -72,49 +68,41 @@ fn interval_of(view: &GraphView, id: &str) -> NodeInterval {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct Frontier {
-    id: String,
-    score: f64,
-    hops: i64,
-    via: Option<EdgeKind>,
-    from: Option<String>,
+struct AsOf<'a> {
+    view: &'a GraphView,
+    as_of_ms: f64,
 }
 
-fn by_score_then_id(a: &Frontier, b: &Frontier) -> std::cmp::Ordering {
-    b.score
-        .partial_cmp(&a.score)
-        .unwrap_or(std::cmp::Ordering::Equal)
-        .then_with(|| a.id.cmp(&b.id))
-}
+impl bfm_beam::Graph for AsOf<'_> {
+    type Id = String;
+    type Label = EdgeKind;
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Seed {
-    pub id: String,
-    pub score: f64,
-}
+    fn edges(&self, from: &String, out: &mut Vec<bfm_beam::Edge<String, EdgeKind>>) {
+        for edge in self.view.adjacency.get(from).map_or(&[][..], Vec::as_slice) {
+            if !is_edge_valid_as_of(
+                edge,
+                &interval_of(self.view, &edge.from),
+                &interval_of(self.view, &edge.to),
+                self.as_of_ms,
+            ) {
+                continue;
+            }
+            let to = if edge.from == *from {
+                &edge.to
+            } else {
+                &edge.from
+            };
+            out.push(bfm_beam::Edge {
+                to: to.clone(),
+                weight: edge.weight_of() * edge.confidence,
+                label: edge.kind,
+            });
+        }
+    }
 
-/// What the walk refused, and why.
-///
-/// The traversal drops candidates in three different ways and, from the
-/// survivors alone, they are indistinguishable: a walk that ended at hop two
-/// looks the same whether the score floor culled the chain, the beam evicted
-/// it, or the graph simply ran out of edges. A caller diagnosing a thin recall
-/// needs to tell those apart, so the walk records them as it goes.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TraversalTelemetry {
-    /// Candidates rejected for scoring below `min_score`, per hop.
-    pub culled_by_score: Vec<usize>,
-    /// Candidates dropped by the beam when the frontier was cut, per hop.
-    pub evicted_by_beam: Vec<usize>,
-    /// Frontier entries never expanded because the visit budget ran out.
-    pub skipped_by_max_nodes: usize,
-    /// Entries the returned list lost to the `max_nodes` cap.
-    pub capped_by_max_nodes: usize,
-    /// Deepest hop the walk actually reached.
-    pub deepest_hop: i64,
-    /// True when a hop ended with an empty frontier rather than on a ceiling.
-    pub exhausted: bool,
+    fn emits(&self, id: &String) -> bool {
+        !is_entity_node(id)
+    }
 }
 
 #[must_use]
@@ -127,149 +115,29 @@ pub fn traverse(
     view: &GraphView,
     seeds: &[Seed],
     opts: &TraversalOptions,
-    mut telemetry: Option<&mut TraversalTelemetry>,
+    telemetry: Option<&mut TraversalTelemetry>,
 ) -> Vec<TraversalHit> {
-    let mut best: BTreeMap<String, Frontier> = BTreeMap::new();
-    for seed in seeds {
-        let prior = best.get(&seed.id);
-        if prior.is_none_or(|prior| prior.score < seed.score) {
-            best.insert(
-                seed.id.clone(),
-                Frontier {
-                    id: seed.id.clone(),
-                    score: seed.score,
-                    hops: 0,
-                    via: None,
-                    from: None,
-                },
-            );
-        }
-    }
-
-    let mut frontier: Vec<Frontier> = best.values().cloned().collect();
-    frontier.sort_by(by_score_then_id);
-    let mut visited = 0usize;
-
-    let mut hop: i64 = 0;
-    while hop < opts.max_hops && !frontier.is_empty() {
-        let mut next: Vec<Frontier> = Vec::new();
-        let mut culled = 0usize;
-
-        for (position, current) in frontier.iter().enumerate() {
-            if visited >= opts.max_nodes {
-                if let Some(telemetry) = telemetry.as_mut() {
-                    telemetry.skipped_by_max_nodes += frontier.len() - position;
-                }
-                break;
-            }
-            visited += 1;
-
-            for edge in view
-                .adjacency
-                .get(&current.id)
-                .map_or(&[][..], Vec::as_slice)
-            {
-                let other = if edge.from == current.id {
-                    &edge.to
-                } else {
-                    &edge.from
-                };
-                if *other == current.id {
-                    continue;
-                }
-                if !is_edge_valid_as_of(
-                    edge,
-                    &interval_of(view, &edge.from),
-                    &interval_of(view, &edge.to),
-                    opts.as_of_ms,
-                ) {
-                    continue;
-                }
-                let score = current.score * edge.weight_of() * edge.confidence * opts.hop_decay;
-                // `!(score >= min_score)` culls a non-finite score; `score < min_score` would let NaN through.
-                #[allow(clippy::neg_cmp_op_on_partial_ord)]
-                let below_floor = !(score >= opts.min_score);
-                if below_floor {
-                    culled += 1;
-                    continue;
-                }
-
-                let prior = best.get(other);
-                // A node already reached at least this well is not re-expanded;
-                // scores only decay along a path, so a later arrival can never
-                // improve on it.
-                if prior.is_some_and(|prior| prior.score >= score) {
-                    continue;
-                }
-
-                let reached = Frontier {
-                    id: other.clone(),
-                    score,
-                    hops: current.hops + 1,
-                    via: Some(edge.kind),
-                    from: Some(current.id.clone()),
-                };
-                best.insert(other.clone(), reached.clone());
-                next.push(reached);
-            }
-        }
-
-        next.sort_by(by_score_then_id);
-        let sorted_len = next.len();
-        next.truncate(opts.beam_width);
-        frontier = next;
-        if let Some(telemetry) = telemetry.as_mut() {
-            while telemetry.culled_by_score.len() < hop as usize {
-                telemetry.culled_by_score.push(0);
-            }
-            telemetry.culled_by_score.push(culled);
-            while telemetry.evicted_by_beam.len() < hop as usize {
-                telemetry.evicted_by_beam.push(0);
-            }
-            telemetry.evicted_by_beam.push(sorted_len - frontier.len());
-            if !frontier.is_empty() {
-                telemetry.deepest_hop = hop + 1;
-            }
-            // An empty frontier means the graph ran out, not that a ceiling
-            // cut.
-            if frontier.is_empty() && sorted_len == 0 && culled == 0 {
-                telemetry.exhausted = true;
-            }
-        }
-        hop += 1;
-    }
-
-    let seed_ids: Vec<&str> = seeds.iter().map(|seed| seed.id.as_str()).collect();
-    let mut hits: Vec<Frontier> = best
-        .values()
-        .filter(|frontier| !is_entity_node(&frontier.id))
-        .filter(|frontier| !seed_ids.contains(&frontier.id.as_str()) || frontier.hops == 0)
-        .cloned()
-        .collect();
-    hits.sort_by(by_score_then_id);
-
-    // Seeds are never dropped by the ceiling: they outrank anything the walk
-    // found, and losing one would make expansion able to shrink the result.
-    let mut capped = 0usize;
-    let mut kept: Vec<TraversalHit> = Vec::with_capacity(hits.len());
-    for (index, frontier) in hits.into_iter().enumerate() {
-        let keep = index < opts.max_nodes || frontier.hops == 0;
-        if !keep {
-            capped += 1;
-            continue;
-        }
-        kept.push(TraversalHit {
-            id: frontier.id,
-            score: frontier.score,
-            hops: frontier.hops,
-            via: frontier.via,
-            from: frontier.from,
-        });
-    }
-    if let Some(telemetry) = telemetry.as_mut() {
-        telemetry.capped_by_max_nodes += capped;
-    }
-    kept
+    let g = AsOf {
+        view,
+        as_of_ms: opts.as_of_ms,
+    };
+    let beam = bfm_beam::Options {
+        max_hops: usize::try_from(opts.max_hops).unwrap_or(0),
+        beam_width: opts.beam_width,
+        min_score: opts.min_score,
+        max_nodes: opts.max_nodes,
+        hop_decay: opts.hop_decay,
+    };
+    bfm_beam::search(&g, seeds, &beam, telemetry)
+        .into_iter()
+        .map(|h| TraversalHit {
+            id: h.id,
+            score: h.score,
+            hops: i64::try_from(h.hops).unwrap_or(i64::MAX),
+            via: h.via,
+            from: h.from,
+        })
+        .collect()
 }
 
 #[cfg(test)]

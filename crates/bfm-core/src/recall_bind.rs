@@ -177,7 +177,8 @@ fn distribution_of(scores: &[f64]) -> Option<ScoreDistribution> {
 /// Where the walk stopped, distinguishing four reasons that look alike.
 fn traversal_stop(input: &BindInput) -> TraversalStop {
     let telemetry = &input.telemetry;
-    let hops_unspent = (input.max_hops - telemetry.deepest_hop).max(0);
+    let hops_unspent =
+        (input.max_hops - i64::try_from(telemetry.deepest_hop).unwrap_or(i64::MAX)).max(0);
     let culled = sum(&telemetry.culled_by_score);
     let evicted = sum(&telemetry.evicted_by_beam);
 
@@ -195,7 +196,7 @@ fn traversal_stop(input: &BindInput) -> TraversalStop {
     }
 
     TraversalStop {
-        deepest_hop: telemetry.deepest_hop,
+        deepest_hop: i64::try_from(telemetry.deepest_hop).unwrap_or(i64::MAX),
         hops_unspent,
         stopped_by,
     }
