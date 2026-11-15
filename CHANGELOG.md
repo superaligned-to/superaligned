@@ -10,6 +10,8 @@ The OSS repository is currently private.
 
 ### Added
 
+- `bfm doctor --verify` (and `--verify --rate`) and a matching step in `bfm init`: after a disclosure of the calls, destinations and billing, it sends one synthetic call per unique text route and one embedding call, and reports `verified`, `failed (config, credentials, unavailable, incompatible or throttled)` with a fix, or `configured, not verified`. `bfm init` asks before sending (default no) and, if a check fails, asks `Save anyway?` (default no) and does not start BFM. A plain `bfm doctor` no longer makes any inference or embedding call.
+
 - A `request` access log line per HTTP request (`method`, `route` template, `status`, `latency_ms`, `namespace`, `request_id`) and an `x-request-id` response header. A valid incoming `x-request-id` is reused, otherwise one is generated, and every log line written while the request runs carries it. The `request panicked` line now names the route template instead of the raw target.
 
 - A Docker image for the self-hosted server: `Dockerfile` builds `bfm-server` and the UI into a distroless image that runs as 65532 on port 8787, with a `bfm-server probe` healthcheck against `/readyz`. `compose.yml` runs it with `pgvector/pgvector:pg18` (`POSTGRES_PASSWORD` is required, `BFM_EMBEDDING_DRIVER` defaults to `none`). `scripts/image-smoke.sh` brings the stack up and checks `/readyz`, a write and recall, and the UI. `.github/workflows/image.yml` smoke-tests pull requests and, on `v*` tags behind the `release` environment, pushes a multi-arch image to `ghcr.io/superaligned-to/bfm`. `BFM_EMBEDDING_DRIVER` is now read by `bfm-server`.

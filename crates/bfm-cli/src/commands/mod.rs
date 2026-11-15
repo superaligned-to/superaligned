@@ -10,6 +10,7 @@ pub mod ingest_queue;
 pub mod init;
 pub mod init_agent;
 pub mod init_discover;
+pub mod init_gate;
 pub mod init_plan;
 pub mod install;
 pub mod login;
@@ -27,3 +28,4 @@ pub mod store_write;
 pub mod systemd;
 #[cfg(test)]
 pub mod test_http;
+pub mod verify;
