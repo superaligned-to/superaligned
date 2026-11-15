@@ -647,7 +647,7 @@ pub(crate) const FIELDS: [Field; 77] = [
     },
     Field {
         key: "log_level",
-        mutability: Mutability::ReadOnly { registry: 41 },
+        mutability: Mutability::ReadOnly { registry: 43 },
         scope: Scope::Config,
         default: Default::Str("info"),
         validator: Validator::Enum(&LOG_LEVELS),
