@@ -103,7 +103,7 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 | `pg_pool_max`          | `10`    | Largest PostgreSQL connection pool, 4 to 1000; read-only         |
 | `http_max_connections` | `64`    | Open HTTP connections `bfm serve` accepts, 1 to 65535; read-only |
 
-`bfm-server` is the Docker image's binary. It runs on PostgreSQL only and exits with an error when `BFM_STORAGE_DRIVER` is `sqlite` or `postgres-embedded`. It reads no config file; these variables build its configuration, and `BFM_DATABASE_URL`, `BFM_LLM_API_KEY` and `BFM_EMBEDDING_API_KEY` supply the secrets. `bfm container` reads the same variables. The full variable reference and the deployment guide are in [self-hosting.md](self-hosting.md).
+`bfm-server` is the Docker image's binary. It runs on PostgreSQL only and exits with an error when `BFM_STORAGE_DRIVER` is `sqlite` or `postgres-embedded`. It reads no config file; these variables build its configuration, and `BFM_DATABASE_URL`, `BFM_LLM_API_KEY` and `BFM_EMBEDDING_API_KEY` supply the secrets. The full variable reference and the deployment guide are in [self-hosting.md](self-hosting.md).
 
 | Variable                   | Key                    | Default   |
 | -------------------------- | ---------------------- | --------- |
@@ -117,7 +117,7 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 
 `BFM_UI_DIR` names a directory with a built UI (`index.html` required); `bfm-server` serves it on non-API GET and HEAD paths and exits with an error when `index.html` is missing, and with it unset those paths answer 404.
 
-`bfm-server` and `bfm container` have no authentication. Requests are accepted only for loopback hosts and the host of `BFM_PUBLIC_URL`.
+`bfm-server` has no authentication. Requests are accepted only for loopback hosts and the host of `BFM_PUBLIC_URL`.
 
 `bfm migrate-store --to <driver>` copies and verifies the store before switching. The filesystem store of earlier builds was removed: set `storage_driver` to a driver above, then run `bfm migrate-store --from-tree <data_dir>` to copy its memories and state in. Inference and embedding calls go to the providers you configure; embeddings are optional.
 
@@ -170,7 +170,7 @@ Backups are off until `backup_driver` is set.
 | Key                              | Default                     | Meaning                                                                       |
 | -------------------------------- | --------------------------- | ----------------------------------------------------------------------------- |
 | `backup_driver`                  | `none`                      | `none` or `filesystem`                                                        |
-| `backup_dir`                     | `backups` beside `data_dir` | Filesystem sink root; must be outside `data_dir`; required in a container     |
+| `backup_dir`                     | `backups` beside `data_dir` | Filesystem sink root; must be outside `data_dir`    |
 | `backup_time_of_day`             | `03:30`                     | Local time of the daily snapshot taken by `bfm serve`                         |
 | `backup_keep_daily`              | `7`                         | Newest snapshot per local day kept, for this many days                        |
 | `backup_keep_weekly`             | `4`                         | Newest snapshot per ISO week kept, older than the daily ones                  |

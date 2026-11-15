@@ -32,6 +32,8 @@ The OSS repository is currently private.
 
 ### Removed
 
+- `bfm container` and the CLI's env-only configuration fallback (`BFM_STORAGE_DRIVER=postgres` with `BFM_DATA_DIR` and no config file). The CLI now needs a config file; the Docker image runs `bfm-server`.
+
 - The `memory` binary and its `memory-<target>.tar.gz` release archive: releases now ship `bfm-<target>.tar.gz` holding only `bfm`, and `install.sh` installs only `bfm`. The `MEMORY_*` environment variables (including the `install.sh` ones, `MEMORY_URL` and `MEMORY_BIN`), the `x-memory-*` request headers and the `x-memory-cache` response header are no longer read or sent. The desktop app no longer looks for `memory`. `bfm upgrade` still migrates an earlier install, and `~/.memory` and `memory.toml` are still found.
 
 - `BFM_AUTH_EXPOSURE_ACKNOWLEDGED`. A non-loopback bind, `bfm container` and `bfm-server` now start without it. The open-source edition has no authentication, so every client that can reach the port has full access. Sign-in is part of the EE edition.

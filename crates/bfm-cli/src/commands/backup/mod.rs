@@ -1,14 +1,13 @@
 use bfm_service::backup::{
     default_zone, expired, expired_archive, list_snapshots, open_sink, orphans,
 };
-use bfm_service::config::Config;
+use bfm_service::config::{Config, load_config_file};
 use bfm_store::backup::SharedSink;
 
 use crate::args::{last_of, parse_long};
 use crate::commands::migrate_store::side::Side;
 use crate::commands::migrate_store::verify::{compare, digest};
 use crate::commands::migrate_store::{open_side, refuse_if_serving, source_of};
-use crate::dispatch::cli_config_for;
 use crate::result::CommandResult;
 use crate::sys::{Sys, now_ms};
 
@@ -223,7 +222,7 @@ async fn restore(
     let one = |e: String| vec![e];
     let target = match into {
         Some(p) => {
-            cli_config_for(p, true, &sys.env, &sys.home).map_err(|e| vec![e.text().to_owned()])?
+            load_config_file(p, &sys.env, &sys.home, true).map_err(|e| vec![e.text().to_owned()])?
         }
         None => cfg.clone(),
     };

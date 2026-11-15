@@ -9,7 +9,6 @@ use crate::server_guard::hold_serve_lock;
 
 #[derive(Clone, Debug, Default)]
 pub struct ServeOpts {
-    pub container: bool,
     pub env: Option<Env>,
     pub serve_lock: Option<std::path::PathBuf>,
     pub embedded_home: Option<String>,
@@ -81,7 +80,6 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
 
 async fn serve_booted(cfg: &Config, opts: &ServeOpts) -> CommandResult {
     let boot_opts = BootOpts {
-        container: opts.container,
         env: opts.env.clone(),
         ..BootOpts::default()
     };
