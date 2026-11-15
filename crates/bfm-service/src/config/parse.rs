@@ -1027,6 +1027,142 @@ mod tests {
     }
 
     #[test]
+    fn the_defaults_are_the_node_defaults() {
+        let config = parse("{}").unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(config.data_dir, "/fixture-home/.bfm/data");
+        assert_eq!(config.listen_port, 8787);
+        assert_eq!(config.storage_driver, StorageDriver::PostgresEmbedded);
+        assert_eq!(config.cache_driver, CacheDriver::None);
+        assert_eq!(config.llm_provider, LlmProvider::OpenAi);
+        assert_eq!(config.mmr_lambda, 0.7);
+        assert_eq!(
+            config.codex_home,
+            format!("{}/.codex", crate::config::default_home())
+        );
+        assert_eq!(config.claude_executable, "claude");
+        assert_eq!(config.claude_home, None);
+        assert_eq!(config.opencode_executable, "opencode");
+        assert_eq!(
+            config.opencode_home,
+            format!("{}/.config/opencode", crate::config::default_home())
+        );
+        assert!(config.ui_origins.is_empty());
+    }
+
+    #[test]
+    fn string_numbers_and_booleans_are_coerced() {
+        let config = parse(
+            r#"{"listen_port":"8788","backup_pg_dump":"YES","mmr_lambda":"0.25","buffer_max_turns":"3"}"#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(config.listen_port, 8788);
+        assert_eq!(config.mmr_lambda, 0.25);
+        assert_eq!(config.buffer_max_turns, 3);
+    }
+
+    #[test]
+    fn refusal_text_matches_the_recorded_node_text() {
+        for (raw, expected) in [
+            (
+                r#"{"listen_port":3.5,"mmr_lambda":2,"backup_pg_dump":"maybe","nope":1,"ui_origins":[1]}"#,
+                "invalid config - ui_origins.0: Expected string, received number; listen_port: must be an integer in [1, 65535], got 3.5; mmr_lambda: must be a number in [0, 1]; backup_pg_dump: not a boolean: \"maybe\"; <root>: Unrecognized key(s) in object: 'nope'",
+            ),
+            (
+                r#"{"data_dir":""}"#,
+                "invalid config - data_dir: String must contain at least 1 character(s)",
+            ),
+            (
+                r#"{"namespaces":[{}]}"#,
+                "invalid config - namespaces.0.name: Required",
+            ),
+            (
+                r#"{"namespaces":[{"name":"team","readPrincipals":["*"]}]}"#,
+                "invalid config - namespaces.0: Unrecognized key(s) in object: 'readPrincipals'",
+            ),
+            (
+                r#"{"namespaces":[{"name":"a","nope":true}]}"#,
+                "invalid config - namespaces.0: Unrecognized key(s) in object: 'nope'",
+            ),
+            (
+                r#"{"storage_driver":"mysql"}"#,
+                "invalid config - storage_driver: Invalid enum value. Expected 'sqlite' | 'postgres' | 'postgres-embedded', received 'mysql'",
+            ),
+            (
+                r#"{"storage_driver":"filesystem"}"#,
+                "storage_driver \"filesystem\" was removed: set sqlite, postgres or postgres-embedded, then run bfm migrate-store --from-tree <data_dir>",
+            ),
+            (
+                r#"{"storage_driver":"sqlite","database_url":"postgres://user@host/db"}"#,
+                "database_url must use sqlite protocol for sqlite storage",
+            ),
+            (
+                r#"{"storage_driver":"postgres","database_url":"sqlite:///tmp/x.sqlite3"}"#,
+                "database_url must use postgres protocol for postgres storage",
+            ),
+            (
+                r#"{"backup_pg_dump":1}"#,
+                "invalid config - backup_pg_dump: Invalid input",
+            ),
+            (
+                r#"{"database_url":"mysql://user@host/db","storage_driver":"postgres"}"#,
+                "invalid config - database_url: must use postgres protocol",
+            ),
+            (
+                r#"{"ingest_log_max_age_days":2}"#,
+                "ingest_log_max_age_days (2) must exceed ingest_log_retention_days (14)",
+            ),
+            (
+                r#"{"namespaces":[{"name":"a"},{"name":"a"}]}"#,
+                "namespaces must not repeat a name",
+            ),
+            (
+                r#"{"namespaces":[{"name":"a","profiles":"coding"}]}"#,
+                "invalid config - namespaces.0.profiles: Expected array, received string",
+            ),
+            (
+                r#"{"namespaces":[{"name":"a","profiles":[1]}]}"#,
+                "invalid config - namespaces.0.profiles.0: Expected string, received number",
+            ),
+            (
+                r#"{"namespaces":[{"name":"a","profiles":["coding","Bad Id"]}]}"#,
+                "invalid config - namespaces.0.profiles.1: must be a profile id: lowercase letters, digits, '.', '_' and '-'",
+            ),
+            (
+                r#"{"namespaces":[{"name":"a","profiles":["coding","coding"]}]}"#,
+                "namespace a lists profile coding twice",
+            ),
+            (
+                r#"{"storage_driver":"postgres"}"#,
+                "database_url is required for postgres storage",
+            ),
+            (
+                r#"{"storage_driver":"postgres-embedded","data_dir":"/dev/null"}"#,
+                "data_dir must be a directory, not a file: /dev/null",
+            ),
+        ] {
+            assert_eq!(error_of(raw), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_namespace_binds_a_list_of_profiles_that_the_writer_keeps() {
+        let config = parse(
+            r#"{"namespaces":[{"name":"work","profiles":["coding","product"]},{"name":"home"}]}"#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+
+        assert_eq!(config.namespaces[0].profiles, ["coding", "product"]);
+        assert!(config.namespaces[1].profiles.is_empty());
+
+        let written = config.to_json_value().to_json_string();
+
+        assert!(
+            written.contains(r#"{"name":"work","profiles":["coding","product"]},{"name":"home"}"#),
+            "{written}"
+        );
+    }
+
+    #[test]
     fn keys_of_removed_features_and_earlier_names_are_refused() {
         for key in ["token_store_path", "journal_retention_days"] {
             let msg = error_of(&format!(r#"{{"{key}":1}}"#));
