@@ -832,6 +832,7 @@ mod tests {
     fn req(messages: Vec<crate::llm::ChatMessage>) -> TransportRequest {
         TransportRequest {
             model: "gpt-x".to_owned(),
+            job: None,
             messages,
             timeout_ms: 5000,
             signal: None,

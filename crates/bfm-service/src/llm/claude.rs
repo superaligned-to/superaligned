@@ -415,6 +415,7 @@ mod tests {
         fn request(timeout_ms: u64) -> TransportRequest {
             TransportRequest {
                 model: "haiku".to_owned(),
+                job: None,
                 messages: vec![
                     super::super::super::system_message("extract facts"),
                     super::super::super::user_message("the sky is blue"),

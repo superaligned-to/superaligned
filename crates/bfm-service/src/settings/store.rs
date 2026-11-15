@@ -375,6 +375,9 @@ fn compile_patch_patterns(parsed: &[(String, JsonValue)]) -> Result<(), Settings
 }
 
 fn invariant_of(effective: &StoreEntries) -> Option<String> {
+    if let Err(conflict) = crate::llm::select::check_routes(effective) {
+        return Some(conflict);
+    }
     let number = |key: &str| -> u32 {
         match effective_get(effective, key) {
             Some(JsonValue::Number(value)) if *value >= 0.0 => *value as u32,
@@ -723,11 +726,16 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
     } else {
         "a custom instruction"
     };
-    let model_fast = text("model_fast");
-    let extraction = format!("Extraction runs on {model_fast} with {instruction}.");
+    let routes = crate::llm::select::describe_routes(effective);
+    let (extraction_route, judge_route) = (&routes[0], &routes[1]);
+    let extraction = format!(
+        "Extraction runs on {} with {instruction}.",
+        extraction_route.trim_start_matches("extraction: ")
+    );
     let judge = if flag("judge_enabled") {
         format!(
-            "Each extracted fact is then judged for durability on {model_fast}; a fact that will not matter in a month is refused."
+            "Each extracted fact is then judged for durability on {}; a fact that will not matter in a month is refused.",
+            judge_route.trim_start_matches("judge: ")
         )
     } else {
         "The durability judge is off; every extracted fact that passes screening is written."
@@ -1190,6 +1198,9 @@ mod tests {
             r#"{"nope":1}"#,
             r#"{"ingest_log_max_age_days":1}"#,
             r#"{"storage_driver":"postgres"}"#,
+            r#"{"extraction_provider":"claude"}"#,
+            r#"{"extraction_provider":"opencode"}"#,
+            r#"{"judge_provider":"chatgpt"}"#,
         ] {
             let result = write_store(&config, &patch(raw), "actor", "at").await;
             assert!(result.is_err(), "{raw} should have been refused");
@@ -1202,6 +1213,29 @@ mod tests {
         assert!(
             !audit_path(&config.data_dir).exists(),
             "a refused write never audits"
+        );
+    }
+
+    #[test]
+    fn the_narrative_names_the_resolved_route_of_each_job() {
+        let mut effective = vec![
+            ("model_fast".to_owned(), JsonValue::String("f".to_owned())),
+            ("judge_enabled".to_owned(), JsonValue::Bool(true)),
+            (
+                "judge_provider".to_owned(),
+                JsonValue::String("claude".to_owned()),
+            ),
+            ("judge_model".to_owned(), JsonValue::String("j".to_owned())),
+        ];
+        effective.push((
+            "llm_provider".to_owned(),
+            JsonValue::String("openai".to_owned()),
+        ));
+        let text = narrative(&effective).join("\n");
+        assert!(text.contains("Extraction runs on openai (f)"), "{text}");
+        assert!(
+            text.contains("judged for durability on claude (j)"),
+            "{text}"
         );
     }
 

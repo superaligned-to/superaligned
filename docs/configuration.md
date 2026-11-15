@@ -34,6 +34,19 @@ Every config file of a local install is TOML: `bfm.toml` (the install), `<data_d
 
 `bfm doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to BFM. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest log, which the idle flush sends to extraction.
 
+## Per-job routing
+
+Extraction and the durability judge use `llm_provider` and `model_fast` unless a key below overrides them.
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `extraction_provider` | `openai`, `codex`, `chatgpt` | `llm_provider` |
+| `extraction_model` | model name | `model_fast` |
+| `judge_provider` | any `llm_provider` value | `llm_provider` |
+| `judge_model` | model name | `model_fast` |
+
+Extraction runs tool calls, so `claude` and `opencode` are refused for it. `openai` and `chatgpt` both read `llm_base_url`, so they cannot be mixed across `llm_provider`, `extraction_provider` and `judge_provider`. A job whose route is unavailable fails with that route's error and is never sent to another provider. Embeddings are configured separately and are not affected.
+
 ## Profiles
 
 A profile specializes what BFM extracts for a domain. It adds to the default vocabulary: entity types, memory categories, edge types between entities, and short instructions for the extraction and judge models. A namespace lists the profiles it uses in `bfm.toml`:

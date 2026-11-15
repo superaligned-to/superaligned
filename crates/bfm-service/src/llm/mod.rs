@@ -51,6 +51,22 @@ impl Tier {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    Extraction,
+    Judge,
+}
+
+impl Job {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Extraction => "extraction",
+            Self::Judge => "judge",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatRole {
     System,
     User,
@@ -107,6 +123,7 @@ pub struct CompletionResult {
 #[derive(Clone, Debug)]
 pub struct TransportRequest {
     pub model: String,
+    pub job: Option<Job>,
     pub messages: Vec<ChatMessage>,
     pub timeout_ms: u64,
     pub signal: Option<tokio::sync::watch::Receiver<bool>>,
@@ -228,7 +245,7 @@ pub trait Transport: Send + Sync {
     ) -> TransportFuture<'a, Result<Box<dyn crate::agent::Session>, LlmError>> {
         Box::pin(async {
             Err(LlmError::message(
-                "extraction needs an OpenAI-compatible endpoint or the Codex CLI: this llm_provider cannot run tool calls",
+                "extraction needs an OpenAI-compatible endpoint or the Codex CLI: set extraction_provider (openai, codex or chatgpt): this provider cannot run tool calls",
             ))
         })
     }
@@ -237,6 +254,7 @@ pub trait Transport: Send + Sync {
 pub struct SessionRequest {
     pub spec: crate::agent::SessionSpec,
     pub model: String,
+    pub job: Option<Job>,
     pub timeout_ms: u64,
 }
 
@@ -251,6 +269,7 @@ pub trait Schema: Send + Sync {
 #[derive(Clone, Debug)]
 pub struct CompleteRequest {
     pub tier: Tier,
+    pub job: Option<Job>,
     pub messages: Vec<ChatMessage>,
     pub timeout_ms: Option<u64>,
     pub signal: Option<tokio::sync::watch::Receiver<bool>>,
@@ -261,9 +280,18 @@ impl CompleteRequest {
     pub fn new(tier: Tier, messages: Vec<ChatMessage>) -> Self {
         Self {
             tier,
+            job: None,
             messages,
             timeout_ms: None,
             signal: None,
+        }
+    }
+
+    #[must_use]
+    pub fn for_job(job: Job, messages: Vec<ChatMessage>) -> Self {
+        Self {
+            job: Some(job),
+            ..Self::new(Tier::Fast, messages)
         }
     }
 }
@@ -327,6 +355,7 @@ impl LlmClient {
         let guard = self.acquire().await?;
         let transport_request = TransportRequest {
             model,
+            job: request.job,
             messages: request.messages.clone(),
             timeout_ms: request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
             signal: request.signal.clone(),
@@ -364,21 +393,18 @@ impl LlmClient {
 
     pub async fn open_session(
         &self,
-        tier: Tier,
+        job: Job,
         spec: crate::agent::SessionSpec,
         timeout_ms: u64,
     ) -> Result<Box<dyn crate::agent::Session>, LlmError> {
-        let (fast, deep) = (self.options.models)();
-        let model = match tier {
-            Tier::Fast => fast,
-            Tier::Deep => deep,
-        };
+        let model = (self.options.models)().0;
 
         self.options
             .transport
             .session(SessionRequest {
                 spec,
                 model,
+                job: Some(job),
                 timeout_ms,
             })
             .await

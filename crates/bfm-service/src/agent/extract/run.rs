@@ -9,7 +9,7 @@ use super::vocab::Vocab;
 use crate::agent::{Failure, Limits, Outcome, SessionSpec, Step, run};
 use crate::buffer::Turn;
 use crate::extraction::{ExtractionOutput, extraction_guidance, transcript};
-use crate::llm::{CompletionUsage, LlmClient, LlmError, Tier};
+use crate::llm::{CompletionUsage, Job, LlmClient, LlmError};
 
 pub const MAX_STEPS: u32 = 60;
 pub const MAX_CONSECUTIVE_ERRORS: u32 = 4;
@@ -90,7 +90,7 @@ pub async fn extract_via_tools(
         tools: tools.specs(),
     };
     let mut session = client
-        .open_session(Tier::Fast, spec, opts.timeout_ms)
+        .open_session(Job::Extraction, spec, opts.timeout_ms)
         .await?;
     let draft = Draft::new(opts.lookup, opts.aliases, opts.batch, opts.at);
     let limits = opts.limits.unwrap_or(Limits {

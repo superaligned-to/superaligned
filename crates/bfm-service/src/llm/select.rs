@@ -15,7 +15,9 @@ use super::cli::{ContainedRunner, contained_env};
 use super::codex::{CodexTransport, CodexTransportOptions, ProcessSpawner};
 use super::openai::{OpenAiTransport, OpenAiTransportOptions, http_client};
 use super::opencode::{OpenCodeTransport, OpenCodeTransportOptions};
-use super::{LlmError, Transport};
+use super::{Job, LlmError, Transport};
+use crate::config::LlmProvider;
+use crate::settings::{StoreEntries, effective_get};
 
 /// `selectTransport`: the provider switch. The OpenAI-compatible arm gets a
 /// metered client (the costs slice installs the meter via `meter`); the CLI
@@ -129,6 +131,60 @@ pub fn describe_provider(config: &Config) -> String {
     }
 }
 
+pub struct Route {
+    pub provider: LlmProvider,
+    pub model: String,
+}
+
+fn entry<'a>(entries: &'a StoreEntries, key: &str) -> Option<&'a str> {
+    effective_get(entries, key)
+        .and_then(bfm_core::js_json::JsonValue::as_str)
+        .filter(|v| !v.is_empty())
+}
+
+fn provider_of(entries: &StoreEntries, key: &str) -> Result<LlmProvider, LlmError> {
+    let name = entry(entries, key)
+        .or_else(|| entry(entries, "llm_provider"))
+        .unwrap_or("openai");
+    LlmProvider::parse(name).ok_or_else(|| LlmError::message(format!("unknown {key}: {name}")))
+}
+
+const JOBS: [Job; 2] = [Job::Extraction, Job::Judge];
+
+pub fn route(entries: &StoreEntries, job: Job) -> Result<Route, LlmError> {
+    check_routes(entries).map_err(LlmError::message)?;
+    let pkey = format!("{}_provider", job.as_str());
+    let provider = provider_of(entries, &pkey)?;
+    let model = entry(entries, &format!("{}_model", job.as_str()))
+        .or_else(|| entry(entries, "model_fast"))
+        .unwrap_or_default()
+        .to_owned();
+    Ok(Route { provider, model })
+}
+
+pub fn check_routes(entries: &StoreEntries) -> Result<(), String> {
+    let mut providers = vec![provider_of(entries, "llm_provider").map_err(|e| e.message)?];
+    for job in JOBS {
+        providers.push(
+            provider_of(entries, &format!("{}_provider", job.as_str())).map_err(|e| e.message)?,
+        );
+    }
+    if providers.contains(&LlmProvider::OpenAi) && providers.contains(&LlmProvider::ChatGpt) {
+        return Err("openai and chatgpt both read llm_base_url, so llm_provider, extraction_provider and judge_provider cannot mix them".to_owned());
+    }
+    Ok(())
+}
+
+#[must_use]
+pub fn describe_routes(entries: &StoreEntries) -> Vec<String> {
+    JOBS.iter()
+        .map(|&job| match route(entries, job) {
+            Ok(r) => format!("{}: {} ({})", job.as_str(), r.provider.as_str(), r.model),
+            Err(e) => format!("{}: {}", job.as_str(), e.message),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,6 +218,56 @@ mod tests {
         config.llm_base_url = "https://api.openai.com/v1".to_owned();
         config.llm_api_key = Some("sk-test".to_owned());
         assert_eq!(keyless_public_endpoint(&config), None);
+    }
+
+    fn entries(pairs: &[(&str, &str)]) -> StoreEntries {
+        pairs
+            .iter()
+            .map(|(k, v)| {
+                (
+                    (*k).to_owned(),
+                    bfm_core::js_json::JsonValue::String((*v).to_owned()),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn routes_default_to_the_llm_provider_and_fast_model() {
+        let e = entries(&[("llm_provider", "codex"), ("model_fast", "f")]);
+        for job in JOBS {
+            let r = route(&e, job).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!((r.provider, r.model.as_str()), (LlmProvider::Codex, "f"));
+        }
+    }
+
+    #[test]
+    fn a_job_override_changes_only_that_job() {
+        let e = entries(&[
+            ("llm_provider", "openai"),
+            ("model_fast", "f"),
+            ("judge_provider", "claude"),
+            ("judge_model", "j"),
+        ]);
+        let x = route(&e, Job::Extraction).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((x.provider, x.model.as_str()), (LlmProvider::OpenAi, "f"));
+        let j = route(&e, Job::Judge).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((j.provider, j.model.as_str()), (LlmProvider::Claude, "j"));
+        assert_eq!(
+            describe_routes(&e),
+            ["extraction: openai (f)", "judge: claude (j)"]
+        );
+    }
+
+    #[test]
+    fn openai_and_chatgpt_cannot_share_routes() {
+        let e = entries(&[("llm_provider", "openai"), ("judge_provider", "chatgpt")]);
+        let err = check_routes(&e).err().unwrap_or_default();
+        assert!(
+            err.contains("judge_provider") && err.contains("llm_base_url"),
+            "{err}"
+        );
+        assert!(route(&e, Job::Extraction).is_err());
     }
 
     fn config_with(provider: &str, base_url: &str) -> Config {

@@ -153,9 +153,10 @@ const LOG_LEVELS: [&str; 3] = ["error", "warn", "info"];
 const NONE_MEMORY: [&str; 2] = ["none", "memory"];
 const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const LLM_PROVIDERS: [&str; 5] = ["codex", "openai", "claude", "opencode", "chatgpt"];
+const EXTRACTION_PROVIDERS: [&str; 3] = ["openai", "codex", "chatgpt"];
 const BACKUP_DRIVERS: [&str; 3] = ["none", "filesystem", "s3"];
 
-pub(crate) const FIELDS: [Field; 77] = [
+pub(crate) const FIELDS: [Field; 81] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -434,6 +435,40 @@ pub(crate) const FIELDS: [Field; 77] = [
         mutability: Mutability::Mutable { settings: 4 },
         scope: Scope::Config,
         default: Default::Str("gpt-5.6-sol"),
+        validator: Validator::Str {
+            min1: true,
+            transform: Transform::Keep,
+        },
+    },
+    Field {
+        key: "extraction_provider",
+        mutability: Mutability::Mutable { settings: 35 },
+        scope: Scope::Config,
+        default: Default::None,
+        validator: Validator::Enum(&EXTRACTION_PROVIDERS),
+    },
+    Field {
+        key: "extraction_model",
+        mutability: Mutability::Mutable { settings: 36 },
+        scope: Scope::Config,
+        default: Default::None,
+        validator: Validator::Str {
+            min1: true,
+            transform: Transform::Keep,
+        },
+    },
+    Field {
+        key: "judge_provider",
+        mutability: Mutability::Mutable { settings: 37 },
+        scope: Scope::Config,
+        default: Default::None,
+        validator: Validator::Enum(&LLM_PROVIDERS),
+    },
+    Field {
+        key: "judge_model",
+        mutability: Mutability::Mutable { settings: 38 },
+        scope: Scope::Config,
+        default: Default::None,
         validator: Validator::Str {
             min1: true,
             transform: Transform::Keep,

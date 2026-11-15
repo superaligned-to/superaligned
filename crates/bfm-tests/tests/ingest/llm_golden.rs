@@ -400,6 +400,7 @@ async fn the_recorded_openai_requests_go_out_over_a_real_socket() {
         let result = transport
             .complete(TransportRequest {
                 model: text(request, "model").to_owned(),
+                job: None,
                 messages,
                 timeout_ms: field(request, "timeoutMs")
                     .as_f64()
@@ -509,6 +510,7 @@ exit 0
     let result = transport
         .complete(TransportRequest {
             model: "gpt-5.5".to_owned(),
+            job: None,
             messages: vec![ChatMessage {
                 role: ChatRole::User,
                 content: "hello".to_owned(),
@@ -541,6 +543,7 @@ exit 0
     let error = transport
         .complete(TransportRequest {
             model: "gpt-5.5".to_owned(),
+            job: None,
             messages: vec![],
             timeout_ms: 10_000,
             signal: None,
@@ -559,6 +562,7 @@ exit 0
     let error = transport
         .complete(TransportRequest {
             model: "gpt-5.5".to_owned(),
+            job: None,
             messages: vec![],
             timeout_ms: 150,
             signal: None,

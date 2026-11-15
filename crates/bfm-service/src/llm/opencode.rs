@@ -478,6 +478,7 @@ mod tests {
         fn request(timeout_ms: u64) -> TransportRequest {
             TransportRequest {
                 model: "opencode-go/glm-5".to_owned(),
+                job: None,
                 messages: vec![
                     super::super::super::system_message("extract facts"),
                     super::super::super::user_message("the sky is blue"),
