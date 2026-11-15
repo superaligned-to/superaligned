@@ -139,4 +139,31 @@ mod tests {
             Some("sqlite")
         );
     }
+
+    #[test]
+    fn env_config_uses_personal_default_namespace_unless_selected() {
+        assert_eq!(
+            env_config(&Env::new(), "/data", "sqlite")
+                .get("default_namespace")
+                .and_then(JsonValue::as_str),
+            Some("default")
+        );
+        assert_eq!(
+            env_config(&env_of([("BFM_NAMESPACE", "work")]), "/data", "sqlite")
+                .get("default_namespace")
+                .and_then(JsonValue::as_str),
+            Some("work")
+        );
+        let cfg = env_config(&Env::new(), "/data", "sqlite");
+        let namespaces = cfg
+            .get("namespaces")
+            .and_then(JsonValue::as_array)
+            .unwrap_or_else(|| panic!("container config has no namespaces array"));
+        assert_eq!(
+            namespaces[0].get("name").and_then(JsonValue::as_str),
+            Some("default")
+        );
+        assert!(namespaces[0].get("readPrincipals").is_none());
+        assert!(namespaces[0].get("writePrincipals").is_none());
+    }
 }
