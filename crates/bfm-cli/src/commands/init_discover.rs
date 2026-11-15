@@ -594,7 +594,7 @@ mod tests {
             ("BFM_LLM_BASE_URL", stub.url.as_str()),
             ("BFM_LLM_API_KEY", "sk-secret-value"),
         ]);
-        assert_eq!(keyed_origins(&env), [stub.url.clone()]);
+        assert_eq!(keyed_origins(&env), vec![stub.url.clone()]);
         discover_net(&env, false).await;
         assert!(!stub.requests().join("").contains("sk-secret-value"));
         discover_net(&env, true).await;
