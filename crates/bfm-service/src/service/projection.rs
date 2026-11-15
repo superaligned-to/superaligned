@@ -96,6 +96,12 @@ impl Projections {
                 .then(|| storage.memory_changes(from, to))
                 .flatten()
         });
+        let built = std::time::Instant::now();
+        let kind = if matches!((&prev, &changes), (Some(_), Some(_))) {
+            "delta"
+        } else {
+            "full"
+        };
         let p = match (prev, changes) {
             (Some(prev), Some(ids)) => {
                 let mut p = patched(storage, read, prev, &ids).await?;
@@ -122,6 +128,20 @@ impl Projections {
                 })
             }
         };
+        let kind = [("kind", kind)];
+        bfm_core::metrics::add("bfm_projection_builds_total", &kind, 1.0);
+        bfm_core::metrics::observe(
+            "bfm_projection_build_duration_seconds",
+            &kind,
+            built.elapsed().as_secs_f64(),
+        );
+        for ns in read {
+            bfm_core::metrics::set(
+                "bfm_memories",
+                &[("namespace", ns)],
+                p.snap.memories(ns).len() as f64,
+            );
+        }
         let warm = p.clone();
         tokio::task::spawn_blocking(move || {
             let _ = warm.entity_index();

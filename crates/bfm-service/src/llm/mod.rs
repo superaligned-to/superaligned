@@ -331,9 +331,34 @@ impl LlmClient {
             timeout_ms: request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
             signal: request.signal.clone(),
         };
+        let started = std::time::Instant::now();
         let result = self.options.transport.complete(transport_request).await;
         drop(guard);
         self.semaphore.notify.notify_waiters();
+        let tier = [("tier", request.tier.as_str())];
+        bfm_core::metrics::observe(
+            "bfm_llm_request_duration_seconds",
+            &tier,
+            started.elapsed().as_secs_f64(),
+        );
+        match &result {
+            Err(_) => bfm_core::metrics::add("bfm_llm_errors_total", &tier, 1.0),
+            Ok(res) => {
+                let usage = res.usage.as_ref();
+                for (dir, n) in [
+                    ("input", usage.and_then(|u| u.input_tokens)),
+                    ("output", usage.and_then(|u| u.output_tokens)),
+                ] {
+                    if let Some(n) = n {
+                        bfm_core::metrics::add(
+                            "bfm_llm_tokens_total",
+                            &[("tier", tier[0].1), ("direction", dir)],
+                            n,
+                        );
+                    }
+                }
+            }
+        }
         result
     }
 

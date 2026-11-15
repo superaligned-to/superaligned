@@ -73,6 +73,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
     }
 
+    pub async fn publish_queue_gauges(&self) {
+        let Ok(store) = queue_store(&self.data_dir) else {
+            return;
+        };
+        let Ok(st) = store.stats(None).await else {
+            return;
+        };
+        let age = st
+            .oldest_queued_ms
+            .map_or(0.0, |ms| (self.now_ms() - ms).max(0) as f64 / 1000.0);
+        bfm_core::metrics::set("bfm_ingest_queue_depth", &[], st.queued as f64);
+        bfm_core::metrics::set("bfm_ingest_queue_oldest_queued_age_seconds", &[], age);
+    }
+
     pub async fn ingest_queue_stats(&self, access: &AccessContext<'_>) -> Result<JsonValue, Fault> {
         let store = queue_store(&self.data_dir)?;
         let mut total = Stats::default();

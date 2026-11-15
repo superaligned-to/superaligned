@@ -82,6 +82,7 @@ fn fail<E: std::fmt::Display>(e: E) -> BootError {
 pub struct Booted {
     pub addr: SocketAddr,
     pub aclp_addr: SocketAddr,
+    pub metrics_addr: Option<SocketAddr>,
     stop: watch::Sender<bool>,
     tasks: Vec<JoinHandle<()>>,
     closer: Option<Box<dyn FnOnce() -> JoinHandle<()> + Send>>,
@@ -415,6 +416,19 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
         ))
     })?;
     let aclp_addr = aclp_listener.local_addr().map_err(fail)?;
+    let metrics_listener = match env_value(&env, "BFM_METRICS_LISTEN") {
+        Some(a) => Some(
+            tokio::net::TcpListener::bind(a.as_str())
+                .await
+                .map_err(|e| fail(format!("BFM_METRICS_LISTEN {a}: {e}")))?,
+        ),
+        None => None,
+    };
+    let metrics_addr = metrics_listener
+        .as_ref()
+        .map(tokio::net::TcpListener::local_addr)
+        .transpose()
+        .map_err(fail)?;
     phase("listen", &mut at);
     let backend = ServiceBackend {
         svc: Arc::clone(&svc),
@@ -460,6 +474,23 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
             aclp_backend,
             aclp_namespaces,
             cfg.default_namespace.clone(),
+            async move {
+                stopped(&mut rx).await;
+            },
+        )));
+    }
+    if let Some(listener) = metrics_listener {
+        let mut rx = rx.clone();
+        let scrape_svc = Arc::clone(&svc);
+        tasks.push(tokio::spawn(crate::metrics::serve_metrics(
+            listener,
+            move || {
+                let svc = Arc::clone(&scrape_svc);
+                async move {
+                    svc.publish_queue_gauges().await;
+                    bfm_core::metrics::render()
+                }
+            },
             async move {
                 stopped(&mut rx).await;
             },
@@ -528,6 +559,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     Ok(Booted {
         addr,
         aclp_addr,
+        metrics_addr,
         stop,
         tasks,
         closer: Some(closer),

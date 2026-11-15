@@ -255,11 +255,16 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
         };
         let (max, _, base) = self.queue_limits();
         match store.fail(&ids, error, self.now_ms(), max, base).await {
-            Ok(f) if f.failed > 0 => eprintln!(
-                "bfm: ingest queue failed {} turn(s) for good after {max} attempts: {error}",
-                f.failed
-            ),
-            Ok(_) => {}
+            Ok(f) => {
+                bfm_core::metrics::add("bfm_ingest_retries_total", &[], f.retried as f64);
+                bfm_core::metrics::add("bfm_ingest_failures_total", &[], f.failed as f64);
+                if f.failed > 0 {
+                    eprintln!(
+                        "bfm: ingest queue failed {} turn(s) for good after {max} attempts: {error}",
+                        f.failed
+                    );
+                }
+            }
             Err(e) => eprintln!("bfm: ingest queue fail update failed: {e}"),
         }
     }
