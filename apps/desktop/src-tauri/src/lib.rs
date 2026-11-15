@@ -346,7 +346,7 @@ fn start_in_background(app: &AppHandle) {
     let app = app.clone();
 
     thread::spawn(move || {
-        let configured = app.state::<Shared>().cfg.memory_bin.clone();
+        let configured = app.state::<Shared>().cfg.bfm_bin.clone();
         let res = daemon::start(&configured);
 
         thread::sleep(Duration::from_secs(3));
@@ -364,7 +364,7 @@ fn probe_in_background(app: &AppHandle) {
     show_log(&app, "running bfm doctor --probe-hooks ...".to_owned());
 
     thread::spawn(move || {
-        let configured = app.state::<Shared>().cfg.memory_bin.clone();
+        let configured = app.state::<Shared>().cfg.bfm_bin.clone();
         let text = daemon::probe(&configured).unwrap_or_else(|e| e);
 
         show_log(&app, text);
@@ -394,7 +394,7 @@ fn info(app: State<'_, Shared>) -> Info {
             .unwrap_or_default(),
         config_path: app.cfg_path.display().to_string(),
         config_error: app.cfg_error.clone(),
-        binary: daemon::find(&app.cfg.memory_bin).map(|p| p.display().to_string()),
+        binary: daemon::find(&app.cfg.bfm_bin).map(|p| p.display().to_string()),
         shortcut: app.cfg.shortcut.clone(),
         shortcut_error: lock(&app.shortcut_error).clone(),
         gpu: lock(&app.gpu).clone(),
@@ -403,7 +403,7 @@ fn info(app: State<'_, Shared>) -> Info {
 
 #[tauri::command]
 async fn start_daemon(app: AppHandle) -> Result<String, String> {
-    let configured = app.state::<Shared>().cfg.memory_bin.clone();
+    let configured = app.state::<Shared>().cfg.bfm_bin.clone();
     let out = tauri::async_runtime::spawn_blocking(move || daemon::start(&configured))
         .await
         .map_err(|e| e.to_string())??;

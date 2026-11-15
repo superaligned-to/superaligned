@@ -14,12 +14,7 @@
 //! hundred-entry bound) and the service calls that fill a snapshot are service
 //! state, not math.
 //!
-//! These strings are transcribed from the Node source rather than recorded from
-//! a running server: importing `search-pagination.ts` pulls `service.ts` and its
-//! dependency graph, which needs an installed `node_modules`. The end-to-end
-//! proof for this route is the wire lane, which runs the Node server with its
-//! dependencies present; the two
-//! cursor *formats* that are shared with keyset paging are fixture-asserted in
+//! The cursor formats shared with keyset paging are fixture-asserted in
 //! `fixtures/wire/pagination-vectors.json`.
 
 use std::collections::BTreeMap;

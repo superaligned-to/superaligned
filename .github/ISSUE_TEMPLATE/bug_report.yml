@@ -59,7 +59,6 @@ body:
       label: Engine
       options:
         - Rust `bfm` binary
-        - Legacy Node server (`apps/server`)
         - Not sure
     validations:
       required: true

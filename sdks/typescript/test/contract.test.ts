@@ -52,17 +52,6 @@ const notImplemented = [
   'documents.list',
   'corrections.undo',
   'purges.run',
-  'namespaces.policy',
-  'namespaces.updatePolicy',
-  'memories.promote',
-  'agents.settings',
-  'agents.updateSettings',
-  'costs.summary',
-  'costs.calls',
-  'costs.addExpense',
-  'costs.voidExpense',
-  'credentials.list',
-  'credentials.revoke',
 ]
 
 describe('vendored contract', () => {

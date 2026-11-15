@@ -26,8 +26,6 @@ pub enum ErrorKind {
     Unavailable,
     /// The server failed while handling the request.
     Internal,
-    /// The call belongs to the hosted edition and this server is the local one.
-    NotAvailableOnEdition,
     /// The client configuration is invalid; nothing was sent.
     Config,
     /// No usable response arrived.
@@ -51,7 +49,6 @@ impl ErrorKind {
             Self::CursorInvalid => "cursor invalid",
             Self::Unavailable => "unavailable",
             Self::Internal => "server error",
-            Self::NotAvailableOnEdition => "not available on this edition",
             Self::Config => "invalid client configuration",
             Self::Transport => "transport failure",
             Self::Timeout => "timed out",
@@ -71,7 +68,6 @@ impl ErrorKind {
             "cursor_invalid" => Self::CursorInvalid,
             "unavailable" => Self::Unavailable,
             "internal" => Self::Internal,
-            "not_available_on_edition" => Self::NotAvailableOnEdition,
             _ => return None,
         })
     }
@@ -305,7 +301,6 @@ mod tests {
             ("cursor_invalid", ErrorKind::CursorInvalid),
             ("unavailable", ErrorKind::Unavailable),
             ("internal", ErrorKind::Internal),
-            ("not_available_on_edition", ErrorKind::NotAvailableOnEdition),
         ] {
             let err = Error::from_response(400, None, &body(code, "m"));
             assert_eq!(err.kind(), kind, "{code}");

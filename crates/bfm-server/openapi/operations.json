@@ -357,7 +357,7 @@
     "tag": "ingest",
     "coverage": "full",
     "summary": "The ingest funnel over a window",
-    "query": [{ "name": "windowHours", "type": "integer", "description": "Defaults to the configured alarm window." }],
+    "query": [{ "name": "windowHours", "type": "integer", "description": "Defaults to 24 hours." }],
     "responses": { "200": { "ref": "IngestLogHealth" } },
     "errors": [400, 403]
   },
@@ -459,106 +459,5 @@
     "body": { "ref": "PurgeRequest", "required": false },
     "responses": { "200": { "ref": "PurgeReport" } },
     "errors": [400, 403, 413]
-  },
-  "GET /v1/namespaces/policy": {
-    "operationId": "namespaces.policy",
-    "tag": "namespaces",
-    "ns": false,
-    "edition": "ee",
-    "coverage": "partial",
-    "summary": "Namespace policy",
-    "responses": { "200": { "ref": "EeValue" } }
-  },
-  "PATCH /v1/namespaces/policy": {
-    "operationId": "namespaces.updatePolicy",
-    "tag": "namespaces",
-    "ns": false,
-    "edition": "ee",
-    "coverage": "partial",
-    "summary": "Update namespace policy",
-    "body": { "ref": "EeValue", "required": true },
-    "responses": { "200": { "ref": "EeValue" } }
-  },
-  "POST /v1/memories/{id}/promote": {
-    "operationId": "memories.promote",
-    "tag": "memories",
-    "edition": "ee",
-    "coverage": "partial",
-    "summary": "Promote a memory",
-    "responses": { "200": { "ref": "EeValue" } }
-  },
-  "GET /v1/agents/settings": {
-    "operationId": "agents.settings",
-    "tag": "agents",
-    "ns": false,
-    "edition": "ee",
-    "coverage": "partial",
-    "summary": "Per-agent settings",
-    "responses": { "200": { "ref": "EeValue" } }
-  },
-  "PATCH /v1/agents/settings": {
-    "operationId": "agents.updateSettings",
-    "tag": "agents",
-    "ns": false,
-    "edition": "ee",
-    "coverage": "partial",
-    "summary": "Update per-agent settings",
-    "body": { "ref": "EeValue", "required": true },
-    "responses": { "200": { "ref": "EeValue" } }
-  },
-  "GET /v1/costs": {
-    "operationId": "costs.summary",
-    "tag": "costs",
-    "ns": false,
-    "edition": "ee",
-    "coverage": "partial",
-    "summary": "Cost summary",
-    "responses": { "200": { "ref": "EeValue" } }
-  },
-  "GET /v1/costs/calls": {
-    "operationId": "costs.calls",
-    "tag": "costs",
-    "ns": false,
-    "edition": "ee",
-    "coverage": "partial",
-    "summary": "Model call costs",
-    "responses": { "200": { "ref": "EeValue" } }
-  },
-  "POST /v1/costs/expenses": {
-    "operationId": "costs.addExpense",
-    "tag": "costs",
-    "ns": false,
-    "edition": "ee",
-    "coverage": "partial",
-    "summary": "Add an expense",
-    "body": { "ref": "EeValue", "required": true },
-    "responses": { "200": { "ref": "EeValue" } }
-  },
-  "DELETE /v1/costs/expenses/{id}": {
-    "operationId": "costs.voidExpense",
-    "tag": "costs",
-    "ns": false,
-    "edition": "ee",
-    "coverage": "partial",
-    "summary": "Void an expense",
-    "responses": { "200": { "ref": "EeValue" } }
-  },
-  "GET /v1/credentials": {
-    "operationId": "credentials.list",
-    "tag": "credentials",
-    "ns": false,
-    "edition": "ee",
-    "coverage": "partial",
-    "summary": "Credentials",
-    "responses": { "200": { "ref": "EeValue" } }
-  },
-  "DELETE /v1/credentials/{id}": {
-    "operationId": "credentials.revoke",
-    "tag": "credentials",
-    "ns": false,
-    "edition": "ee",
-    "coverage": "partial",
-    "summary": "Revoke a credential",
-    "responses": { "200": { "ref": "EeValue" } }
   }
 }

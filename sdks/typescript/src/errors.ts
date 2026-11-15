@@ -27,8 +27,6 @@ export class Unavailable extends Data.TaggedError('Unavailable')<Failure> {}
 
 export class Internal extends Data.TaggedError('Internal')<Failure> {}
 
-export class NotAvailableOnEdition extends Data.TaggedError('NotAvailableOnEdition')<Failure> {}
-
 export class ConfigError extends Data.TaggedError('ConfigError')<{ readonly message: string }> {}
 
 export class TransportError extends Data.TaggedError('TransportError')<{
@@ -62,7 +60,6 @@ export type ServerError =
   | CursorInvalid
   | Unavailable
   | Internal
-  | NotAvailableOnEdition
 
 export type BfmError =
   | ServerError
@@ -92,8 +89,6 @@ const byCode = (code: string, failure: Failure): ServerError | undefined => {
       return new Unavailable(failure)
     case 'internal':
       return new Internal(failure)
-    case 'not_available_on_edition':
-      return new NotAvailableOnEdition(failure)
     default:
       return undefined
   }

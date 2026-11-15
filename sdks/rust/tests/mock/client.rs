@@ -100,19 +100,6 @@ async fn a_status_without_an_envelope_maps_by_status() {
 }
 
 #[tokio::test]
-async fn an_edition_refusal_is_its_own_kind() {
-    let mock = Mock::start(vec![Reply::error(
-        404,
-        "not_available_on_edition",
-        "hosted only",
-    )])
-    .await;
-    let err = client(&mock).health().await.unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::NotAvailableOnEdition);
-    assert_eq!(err.status(), Some(404));
-}
-
-#[tokio::test]
 async fn a_rate_limit_carries_the_wait() {
     let mock = Mock::start(vec![
         Reply::error(429, "rate_limited", "slow down").header("retry-after", "30"),

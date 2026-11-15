@@ -400,7 +400,7 @@
   },
   {
     "name": "system_diagnostics",
-    "description": "System state by section. diagnostics (the default, admin only): the data directory, the configured models and the namespace count. health: liveness, plus the recent problems and provider settings for an admin caller. overview: the corpus, ingest and recall overview for the namespace. ingest: the ingest funnel for one namespace over windowHours (observations in, buffer verdicts, extractions, facts produced and written, rejections by reason, last-write timestamp, yield percentage, alarm counters), which says whether memory is being formed.",
+    "description": "System state by section. diagnostics (the default, admin only): the data directory, the configured models and the namespace count. health: liveness, plus the recent problems and provider settings for an admin caller. overview: the corpus, ingest and recall overview for the namespace. ingest: the ingest funnel for one namespace over windowHours (observations in, buffer verdicts, extractions, facts produced and written, rejections by reason, last-write timestamp, yield percentage, duplicate share, dropped appends), which says whether memory is being formed.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -416,7 +416,7 @@
         "windowHours": {
           "type": "integer",
           "minimum": 1,
-          "description": "ingest only: how far back to summarise; defaults to the configured alarm window"
+          "description": "ingest only: how far back to summarise; defaults to 24 hours"
         }
       }
     }

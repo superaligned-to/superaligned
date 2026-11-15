@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::pipeline::{Head, Server, panic_reply};
 use crate::reply::Reply;
-use crate::routes::{EE_ROUTES, match_route};
+use crate::routes::match_route;
 use crate::seam::Gate;
 use crate::stream::{STREAM_PATH, StreamOpen};
 use bfm_core::log;
@@ -126,9 +126,7 @@ async fn respond<G: Gate>(
 fn route_label<G: Gate>(server: &Server<G>, method: &str, path: &str) -> String {
     let method = if method == "HEAD" { "GET" } else { method };
     let key = format!("{method} {path}");
-    if let Some((tpl, _)) =
-        match_route(server.backend.routes(), &key).or_else(|| match_route(&EE_ROUTES, &key))
-    {
+    if let Some((tpl, _)) = match_route(server.backend.routes(), &key) {
         return tpl.to_owned();
     }
     match key.as_str() {

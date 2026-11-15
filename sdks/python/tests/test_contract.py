@@ -170,7 +170,7 @@ def test_the_error_envelope_codes_are_all_handled(openapi):
         "enum"
     ]
     for code in codes:
-        status = {"cursor_invalid": 400, "not_available_on_edition": 404}.get(code, 500)
+        status = {"cursor_invalid": 400}.get(code, 500)
         reply = json_reply({"error": {"code": code, "message": "m"}}, status)
         with pytest.raises(bfm.BfmError) as info:
             run("sync", reply, lambda c: c.health())

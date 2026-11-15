@@ -41,22 +41,6 @@ pub const ROUTES: [&str; 35] = [
     "POST /v1/purges",
 ];
 
-/// Served only by the enterprise edition; this edition answers them with
-/// `not_available_on_edition`.
-pub const EE_ROUTES: [&str; 11] = [
-    "GET /v1/namespaces/policy",
-    "PATCH /v1/namespaces/policy",
-    "POST /v1/memories/{id}/promote",
-    "GET /v1/agents/settings",
-    "PATCH /v1/agents/settings",
-    "GET /v1/costs",
-    "GET /v1/costs/calls",
-    "POST /v1/costs/expenses",
-    "DELETE /v1/costs/expenses/{id}",
-    "GET /v1/credentials",
-    "DELETE /v1/credentials/{id}",
-];
-
 fn bind<'k>(pattern: &str, key: &'k str) -> Option<Option<&'k str>> {
     let mut id = None;
     let mut want = pattern.split('/');
@@ -86,7 +70,7 @@ pub fn match_route<'p, 'k>(routes: &[&'p str], key: &'k str) -> Option<(&'p str,
 
 #[cfg(test)]
 mod tests {
-    use super::{EE_ROUTES, ROUTES, match_route};
+    use super::{ROUTES, match_route};
 
     #[test]
     fn literal_segments_win_over_ids() {
@@ -109,16 +93,5 @@ mod tests {
         assert_eq!(match_route(&ROUTES, "GET /v1/memories/"), None);
         assert_eq!(match_route(&ROUTES, "PUT /v1/memories/m_1"), None);
         assert_eq!(match_route(&ROUTES, "GET /v1/get"), None);
-    }
-
-    #[test]
-    fn enterprise_routes_are_not_served_here() {
-        for key in EE_ROUTES {
-            assert!(!ROUTES.contains(&key), "{key} must not be registered");
-        }
-        assert_eq!(
-            match_route(&EE_ROUTES, "POST /v1/memories/m_1/promote"),
-            Some(("POST /v1/memories/{id}/promote", Some("m_1")))
-        );
     }
 }

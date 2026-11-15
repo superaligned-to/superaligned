@@ -14,7 +14,6 @@ __all__ = [
     "ForbiddenError",
     "InternalError",
     "InvalidRequestError",
-    "NotAvailableOnEditionError",
     "NotFoundError",
     "RateLimitedError",
     "TooLargeError",
@@ -129,12 +128,6 @@ class InternalError(BfmError):
     """The server failed."""
 
     kind = "internal"
-
-
-class NotAvailableOnEditionError(BfmError):
-    """The route exists only in the hosted edition."""
-
-    kind = "not_available_on_edition"
 
 
 class ConfigError(BfmError):
