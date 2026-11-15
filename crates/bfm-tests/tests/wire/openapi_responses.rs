@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use bfm_core::compat::Env;
 use bfm_core::js_json::JsonValue;
 use bfm_server::boot::{BootOpts, boot};
-use bfm_server::routes::{EE_ROUTES, ROUTES};
+use bfm_server::routes::ROUTES;
 use bfm_service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::temp_dir;
@@ -512,33 +512,6 @@ async fn real_responses_match_their_documented_schemas() {
         .collect();
     assert!(missing.is_empty(), "no live check for {missing:?}");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
-    live.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn enterprise_routes_answer_not_available_on_this_edition() {
-    let d = doc();
-    let (live, _dir) = start().await;
-    let port = live.port();
-    let empty = json!({});
-    for key in EE_ROUTES {
-        let (method, path) = key.split_once(' ').unwrap_or_else(|| panic!("{key}"));
-        let target = path.replace("{id}", "x");
-        let body = (method != "GET").then_some(&empty);
-        let got = call(port, method, &target, body).await;
-        assert_eq!(got.status, 404, "{key}: {}", got.body);
-        let op = &d["paths"][path][method.to_lowercase()];
-        assert!(op["responses"].get("404").is_some(), "{key}");
-        let mut errs = Vec::new();
-        check(
-            &d,
-            &d["components"]["schemas"]["Error"],
-            &got.body,
-            key,
-            &mut errs,
-        );
-        assert!(errs.is_empty(), "{errs:?}");
-    }
     live.stop().await;
 }
 

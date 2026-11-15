@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use crate::routes::{EE_ROUTES, ROUTES};
+use crate::routes::ROUTES;
 
 const OPERATIONS: &str = include_str!("../openapi/operations.json");
 const SCHEMAS: &str = include_str!("../openapi/schemas.json");
@@ -26,7 +26,7 @@ const ERRORS: [(u16, &str, &str); 8] = [
     (
         404,
         "NotFound",
-        "No such record or namespace, or the route is not served by this edition. Code not_found or not_available_on_edition.",
+        "No such record or namespace. Code not_found.",
     ),
     (
         409,
@@ -50,7 +50,7 @@ const ERRORS: [(u16, &str, &str); 8] = [
     ),
 ];
 
-const INFO: &str = "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. Pick a namespace with ?namespace=; without it the default namespace applies, and a namespace that is not in the server config answers 404 not_found. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none. Routes marked x-edition: ee are served by the enterprise edition and answer 404 not_available_on_edition here.";
+const INFO: &str = "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. Pick a namespace with ?namespace=; without it the default namespace applies, and a namespace that is not in the server config answers 404 not_found. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none.";
 
 fn status_text(status: &str) -> &'static str {
     match status {
@@ -126,12 +126,9 @@ fn operation(key: &str, spec: &Value) -> Result<Value, String> {
     op.insert("operationId".to_owned(), json!(need("operationId")?));
     op.insert("tags".to_owned(), json!([need("tag")?]));
     op.insert("summary".to_owned(), json!(need("summary")?));
-    let mut description = text("description").unwrap_or_default().to_owned();
-    if spec.get("edition").and_then(Value::as_str) == Some("ee") {
-        description.push_str(" Served by the enterprise edition; the open-source edition answers 404 not_available_on_edition.");
-    }
-    if !description.trim().is_empty() {
-        op.insert("description".to_owned(), json!(description.trim()));
+    let description = text("description").unwrap_or_default().trim();
+    if !description.is_empty() {
+        op.insert("description".to_owned(), json!(description));
     }
     let mut params = Vec::new();
     if path.contains("{id}") {
@@ -182,9 +179,6 @@ fn operation(key: &str, spec: &Value) -> Result<Value, String> {
         .flatten()
         .filter_map(Value::as_u64)
         .collect();
-    if spec.get("edition").and_then(Value::as_str) == Some("ee") {
-        codes.push(404);
-    }
     codes.sort_unstable();
     codes.dedup();
     for code in codes {
@@ -199,9 +193,6 @@ fn operation(key: &str, spec: &Value) -> Result<Value, String> {
         );
     }
     op.insert("responses".to_owned(), Value::Object(responses));
-    if let Some(edition) = text("edition") {
-        op.insert("x-edition".to_owned(), json!(edition));
-    }
     op.insert("x-coverage".to_owned(), json!(need("coverage")?));
     Ok(Value::Object(op))
 }
@@ -232,7 +223,7 @@ pub fn document() -> Result<Value, String> {
         serde_json::from_str(OPERATIONS).map_err(|e| format!("operations.json: {e}"))?;
     let schemas: Map<String, Value> =
         serde_json::from_str(SCHEMAS).map_err(|e| format!("schemas.json: {e}"))?;
-    let keys: Vec<&str> = ROUTES.iter().chain(EE_ROUTES.iter()).copied().collect();
+    let keys: &[&str] = &ROUTES;
     for k in ops.keys() {
         if !keys.contains(&k.as_str()) {
             return Err(format!("{k} is described but is not in the route table"));
@@ -240,7 +231,7 @@ pub fn document() -> Result<Value, String> {
     }
     let mut paths: Map<String, Value> = Map::new();
     let mut tags: Vec<String> = Vec::new();
-    for key in &keys {
+    for key in keys {
         let spec = ops
             .get(*key)
             .ok_or_else(|| format!("{key} is in the route table but has no description"))?;
@@ -340,7 +331,7 @@ mod tests {
             .filter_map(Value::as_object)
             .map(Map::len)
             .sum();
-        assert_eq!(n, ROUTES.len() + EE_ROUTES.len());
+        assert_eq!(n, ROUTES.len());
     }
 
     #[test]
@@ -350,22 +341,6 @@ mod tests {
             COMMITTED == fresh,
             "docs/openapi.json is stale: run `bfm openapi --write docs/openapi.json`"
         );
-    }
-
-    #[test]
-    fn enterprise_routes_are_marked_and_the_others_are_not() {
-        let d = doc();
-        for key in ROUTES {
-            let (m, p) = key.split_once(' ').unwrap_or_else(|| panic!("{key}"));
-            assert!(
-                d["paths"][p][m.to_lowercase()].get("x-edition").is_none(),
-                "{key}"
-            );
-        }
-        for key in EE_ROUTES {
-            let (m, p) = key.split_once(' ').unwrap_or_else(|| panic!("{key}"));
-            assert_eq!(d["paths"][p][m.to_lowercase()]["x-edition"], "ee", "{key}");
-        }
     }
 
     #[test]
@@ -381,11 +356,6 @@ mod tests {
             let code = crate::seam::code_of(status);
             assert!(listed.contains(&code), "{code}");
         }
-        for code in [
-            crate::seam::CURSOR_INVALID,
-            crate::seam::NOT_AVAILABLE_ON_EDITION,
-        ] {
-            assert!(listed.contains(&code), "{code}");
-        }
+        assert!(listed.contains(&crate::seam::CURSOR_INVALID));
     }
 }

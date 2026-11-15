@@ -265,7 +265,6 @@ def test_a_request_over_the_size_limit_is_refused_before_sending(kind):
         (401, "unauthenticated", bfm.UnauthenticatedError),
         (403, "forbidden", bfm.ForbiddenError),
         (404, "not_found", bfm.NotFoundError),
-        (404, "not_available_on_edition", bfm.NotAvailableOnEditionError),
         (409, "conflict", bfm.ConflictError),
         (413, "too_large", bfm.TooLargeError),
         (429, "rate_limited", bfm.RateLimitedError),

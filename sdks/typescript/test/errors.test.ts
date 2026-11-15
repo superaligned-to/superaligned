@@ -23,7 +23,6 @@ describe('server errors', () => {
     [400, 'cursor_invalid', 'CursorInvalid'],
     [503, 'unavailable', 'Unavailable'],
     [500, 'internal', 'Internal'],
-    [404, 'not_available_on_edition', 'NotAvailableOnEdition'],
   ]
   for (const [status, code, tag] of cases) {
     it(`maps ${code} to ${tag}`, async () => {

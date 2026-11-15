@@ -3,7 +3,7 @@
   "info": {
     "title": "BFM HTTP API",
     "version": "0.1.0",
-    "description": "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. Pick a namespace with ?namespace=; without it the default namespace applies, and a namespace that is not in the server config answers 404 not_found. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none. Routes marked x-edition: ee are served by the enterprise edition and answer 404 not_available_on_edition here.",
+    "description": "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. Pick a namespace with ?namespace=; without it the default namespace applies, and a namespace that is not in the server config answers 404 not_found. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none.",
     "license": {
       "name": "MIT"
     }
@@ -25,16 +25,7 @@
       "name": "activity"
     },
     {
-      "name": "agents"
-    },
-    {
       "name": "corrections"
-    },
-    {
-      "name": "costs"
-    },
-    {
-      "name": "credentials"
     },
     {
       "name": "graph"
@@ -1926,362 +1917,6 @@
         },
         "x-coverage": "full"
       }
-    },
-    "/v1/namespaces/policy": {
-      "get": {
-        "operationId": "namespaces.policy",
-        "tags": [
-          "namespaces"
-        ],
-        "summary": "Namespace policy",
-        "description": "Served by the enterprise edition; the open-source edition answers 404 not_available_on_edition.",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EeValue"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        },
-        "x-edition": "ee",
-        "x-coverage": "partial"
-      },
-      "patch": {
-        "operationId": "namespaces.updatePolicy",
-        "tags": [
-          "namespaces"
-        ],
-        "summary": "Update namespace policy",
-        "description": "Served by the enterprise edition; the open-source edition answers 404 not_available_on_edition.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EeValue"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EeValue"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        },
-        "x-edition": "ee",
-        "x-coverage": "partial"
-      }
-    },
-    "/v1/memories/{id}/promote": {
-      "post": {
-        "operationId": "memories.promote",
-        "tags": [
-          "memories"
-        ],
-        "summary": "Promote a memory",
-        "description": "Served by the enterprise edition; the open-source edition answers 404 not_available_on_edition.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EeValue"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        },
-        "x-edition": "ee",
-        "x-coverage": "partial"
-      }
-    },
-    "/v1/agents/settings": {
-      "get": {
-        "operationId": "agents.settings",
-        "tags": [
-          "agents"
-        ],
-        "summary": "Per-agent settings",
-        "description": "Served by the enterprise edition; the open-source edition answers 404 not_available_on_edition.",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EeValue"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        },
-        "x-edition": "ee",
-        "x-coverage": "partial"
-      },
-      "patch": {
-        "operationId": "agents.updateSettings",
-        "tags": [
-          "agents"
-        ],
-        "summary": "Update per-agent settings",
-        "description": "Served by the enterprise edition; the open-source edition answers 404 not_available_on_edition.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EeValue"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EeValue"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        },
-        "x-edition": "ee",
-        "x-coverage": "partial"
-      }
-    },
-    "/v1/costs": {
-      "get": {
-        "operationId": "costs.summary",
-        "tags": [
-          "costs"
-        ],
-        "summary": "Cost summary",
-        "description": "Served by the enterprise edition; the open-source edition answers 404 not_available_on_edition.",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EeValue"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        },
-        "x-edition": "ee",
-        "x-coverage": "partial"
-      }
-    },
-    "/v1/costs/calls": {
-      "get": {
-        "operationId": "costs.calls",
-        "tags": [
-          "costs"
-        ],
-        "summary": "Model call costs",
-        "description": "Served by the enterprise edition; the open-source edition answers 404 not_available_on_edition.",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EeValue"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        },
-        "x-edition": "ee",
-        "x-coverage": "partial"
-      }
-    },
-    "/v1/costs/expenses": {
-      "post": {
-        "operationId": "costs.addExpense",
-        "tags": [
-          "costs"
-        ],
-        "summary": "Add an expense",
-        "description": "Served by the enterprise edition; the open-source edition answers 404 not_available_on_edition.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EeValue"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EeValue"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        },
-        "x-edition": "ee",
-        "x-coverage": "partial"
-      }
-    },
-    "/v1/costs/expenses/{id}": {
-      "delete": {
-        "operationId": "costs.voidExpense",
-        "tags": [
-          "costs"
-        ],
-        "summary": "Void an expense",
-        "description": "Served by the enterprise edition; the open-source edition answers 404 not_available_on_edition.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EeValue"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        },
-        "x-edition": "ee",
-        "x-coverage": "partial"
-      }
-    },
-    "/v1/credentials": {
-      "get": {
-        "operationId": "credentials.list",
-        "tags": [
-          "credentials"
-        ],
-        "summary": "Credentials",
-        "description": "Served by the enterprise edition; the open-source edition answers 404 not_available_on_edition.",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EeValue"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        },
-        "x-edition": "ee",
-        "x-coverage": "partial"
-      }
-    },
-    "/v1/credentials/{id}": {
-      "delete": {
-        "operationId": "credentials.revoke",
-        "tags": [
-          "credentials"
-        ],
-        "summary": "Revoke a credential",
-        "description": "Served by the enterprise edition; the open-source edition answers 404 not_available_on_edition.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EeValue"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        },
-        "x-edition": "ee",
-        "x-coverage": "partial"
-      }
     }
   },
   "components": {
@@ -2334,7 +1969,7 @@
         }
       },
       "NotFound": {
-        "description": "No such record or namespace, or the route is not served by this edition. Code not_found or not_available_on_edition.",
+        "description": "No such record or namespace. Code not_found.",
         "content": {
           "application/json": {
             "schema": {
@@ -2418,8 +2053,7 @@
                   "rate_limited",
                   "unavailable",
                   "internal",
-                  "cursor_invalid",
-                  "not_available_on_edition"
+                  "cursor_invalid"
                 ]
               },
               "message": {
@@ -4346,11 +3980,6 @@
       "CorrectionUndone": {
         "type": "object",
         "additionalProperties": true
-      },
-      "EeValue": {
-        "type": "object",
-        "additionalProperties": true,
-        "description": "Served by the enterprise edition; the shape is defined there."
       }
     }
   }

@@ -115,7 +115,6 @@ with Client("http://127.0.0.1:8787") as client:
 | `TooLargeError` | The request is over 1,000,000 bytes, or the server refused its size |
 | `RateLimitedError` | The server asked you to slow down; read `retry_after` |
 | `UnavailableError`, `InternalError` | The server cannot serve the call |
-| `NotAvailableOnEditionError` | The route exists only in the hosted edition |
 | `TransportError`, `BfmTimeoutError` | No usable response; `request_sent` says whether the request left |
 | `DecodeError` | The response did not match its model |
 | `ConfigError` | The client was configured with an invalid value |
@@ -124,7 +123,7 @@ The client makes one request per call. It does not retry, follow redirects or lo
 
 ## Versions
 
-This release matches the BFM HTTP API recorded in `contracts/bfm.json`. It covers the routes in the table above. Routes that only the hosted edition serves are not in this release.
+This release matches the BFM HTTP API recorded in `contracts/bfm.json`. It covers the routes in the table above.
 
 ## License
 

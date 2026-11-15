@@ -92,7 +92,6 @@ await Effect.runPromise(program)
 | `Unauthenticated`, `Forbidden`                                        | The server needs a bearer token, or refused the one sent.                                                |
 | `RateLimited`                                                         | The queue or a rate limit is full. `retryAfterSeconds` holds the `Retry-After` value.                    |
 | `Unavailable`, `Internal`                                             | The server could not serve the request.                                                                  |
-| `NotAvailableOnEdition`                                               | The route belongs to the enterprise edition.                                                             |
 | `ConfigError`                                                         | The client options are invalid. Reported before any request.                                             |
 | `TransportError`, `TimeoutError`, `CancelledError`                    | No usable response. `sent` says whether the request left the client.                                     |
 | `DecodeError`                                                         | The response did not match the expected shape.                                                           |

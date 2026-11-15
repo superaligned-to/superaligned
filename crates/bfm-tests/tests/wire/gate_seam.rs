@@ -264,7 +264,7 @@ async fn a_backend_serves_its_own_routes_with_the_admitted_principal() {
         unregistered.body
     );
 
-    let enterprise_only = request(
+    let former_ee_route = request(
         live.port,
         &host,
         serde_json::json!({
@@ -273,13 +273,11 @@ async fn a_backend_serves_its_own_routes_with_the_admitted_principal() {
         }),
     )
     .await;
-    assert_eq!(enterprise_only.status, 404);
+    assert_eq!(former_ee_route.status, 404);
     assert!(
-        enterprise_only
-            .body
-            .contains("\"code\":\"not_available_on_edition\""),
+        former_ee_route.body.contains("\"code\":\"not_found\""),
         "{}",
-        enterprise_only.body
+        former_ee_route.body
     );
 }
 
