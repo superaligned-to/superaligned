@@ -604,6 +604,7 @@ async fn schema_version_reports_current_stale_and_closed() {
         url: url.clone(),
         schema: Some(schema.clone()),
         cache: None,
+        pool_max: None,
     })
     .await
     .unwrap_or_else(|err| panic!("{err}"));
