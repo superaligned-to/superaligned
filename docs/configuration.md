@@ -114,6 +114,8 @@ Profiles can lower recall quality or change recall latency: they change what is 
 | `BFM_PG_POOL_MAX`          | `pg_pool_max`          | `10`      |
 | `BFM_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`      |
 
+`BFM_UI_DIR` names a directory with a built UI (`index.html` required); `bfm-server` serves it on non-API GET and HEAD paths and exits with an error when `index.html` is missing, and with it unset those paths answer 404.
+
 A non-loopback `BFM_LISTEN_ADDRESS` needs `BFM_AUTH_EXPOSURE_ACKNOWLEDGED=1`. Requests are accepted only for loopback hosts and the host of `BFM_PUBLIC_URL`.
 
 `bfm migrate-store --to <driver>` copies and verifies the store before switching. The filesystem store of earlier builds was removed: set `storage_driver` to a driver above, then run `bfm migrate-store --from-tree <data_dir>` to copy its memories and state in. Inference and embedding calls go to the providers you configure; embeddings are optional.

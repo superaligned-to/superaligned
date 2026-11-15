@@ -13,6 +13,7 @@ pub mod serve;
 pub mod stream;
 pub mod swr;
 pub mod transport;
+mod ui;
 
 pub use local::LocalGate;
 pub use pipeline::{Head, IngestLimits, Server, ServerCfg};

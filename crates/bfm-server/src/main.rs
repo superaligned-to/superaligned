@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 #![recursion_limit = "512"]
 
+use std::path::PathBuf;
+
 use bfm_core::compat::{Env, env_value, process_env};
 use bfm_server::boot::{BootOpts, boot, runtime};
 use bfm_service::config::{Config, default_home, env_config, parse_config};
@@ -46,15 +48,31 @@ fn config_of(env: &Env) -> Result<Config, String> {
     .map_err(|e| e.text().to_owned())
 }
 
+fn ui_dir_of(env: &Env) -> Result<Option<PathBuf>, String> {
+    let Some(dir) = trimmed(env, "BFM_UI_DIR") else {
+        return Ok(None);
+    };
+    let dir = PathBuf::from(dir);
+    if !dir.join("index.html").is_file() {
+        return Err(format!(
+            "BFM_UI_DIR \"{}\" has no index.html",
+            dir.display()
+        ));
+    }
+    Ok(Some(dir))
+}
+
 fn run() -> Result<(), String> {
     let env = process_env();
     let cfg = config_of(&env)?;
+    let ui_dir = ui_dir_of(&env)?;
     let rt = runtime().map_err(|e| e.to_string())?;
     rt.block_on(async {
         let booted = boot(
             cfg,
             BootOpts {
                 container: true,
+                ui_dir,
                 env: Some(env),
                 ..BootOpts::default()
             },
@@ -145,5 +163,22 @@ mod tests {
         let cfg = config_of(&env_of([URL, ("BFM_DATA_DIR", " /srv/bfm ")]))
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.data_dir, "/srv/bfm");
+    }
+
+    #[test]
+    fn the_ui_dir_is_unset_or_holds_an_index() {
+        assert_eq!(ui_dir_of(&Env::new()), Ok(None));
+        let dir = bfm_core::compat::env_of([("BFM_UI_DIR", "/nonexistent-bfm-ui")]);
+        let e = ui_dir_of(&dir).err().unwrap_or_default();
+        assert!(e.contains("BFM_UI_DIR"), "{e}");
+
+        let tmp = std::env::temp_dir().join(format!("bfm-ui-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap_or_else(|e| panic!("{e}"));
+        let padded = format!(" {} ", tmp.display());
+        let env = bfm_core::compat::env_of([("BFM_UI_DIR", padded.as_str())]);
+        assert!(ui_dir_of(&env).is_err());
+        std::fs::write(tmp.join("index.html"), "x").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ui_dir_of(&env), Ok(Some(tmp.clone())));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
