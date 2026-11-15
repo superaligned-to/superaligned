@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::js_json::JsonValue;
-use crate::log_scrub::scrub_text;
+use bfm_scrub::scrub_text;
 
 pub type Sink = fn(&str);
 

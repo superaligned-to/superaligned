@@ -2,7 +2,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use bfm_core::js_json::JsonValue;
-use bfm_core::log_scrub::scrub_text;
+use bfm_scrub::scrub_text;
 use bfm_service::agent::backend::chat::probe as probe_chat_tools;
 use bfm_service::agent::backend::codex::probe as probe_codex_tools;
 use bfm_service::config::{Config, LlmProvider};
