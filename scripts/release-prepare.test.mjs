@@ -45,5 +45,6 @@ test("--check-tag exit codes", () => {
   assert.equal(code(`v${cur}`).status, 0);
   const bad = code("v999.0.0");
   assert.equal(bad.status, 1);
-  assert.match(bad.stderr, new RegExp(`${cur}.*|999`));
+  assert.match(bad.stderr, /v999\.0\.0/);
+  assert.match(bad.stderr, new RegExp(cur.replaceAll(".", "\\.")));
 });
