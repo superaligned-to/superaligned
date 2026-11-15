@@ -17,7 +17,8 @@
   <a href="docs/agents.md">Agents</a> ·
   <a href="docs/api.md">API</a> ·
   <a href="docs/sdks.md">SDKs</a> ·
-  <a href="docs/configuration.md">Configuration</a>
+  <a href="docs/configuration.md">Configuration</a> ·
+  <a href="docs/self-hosting.md">Self-hosting</a>
   <br>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>

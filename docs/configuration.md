@@ -102,7 +102,7 @@ Profiles can lower recall quality or change recall latency: they change what is 
 | `pg_pool_max`          | `10`    | Largest PostgreSQL connection pool, 4 to 1000; read-only         |
 | `http_max_connections` | `64`    | Open HTTP connections `bfm serve` accepts, 1 to 65535; read-only |
 
-`bfm-server` is the Docker image's binary. It runs on PostgreSQL only and exits with an error when `BFM_STORAGE_DRIVER` is `sqlite` or `postgres-embedded`. It reads no config file; these variables build its configuration, and `BFM_DATABASE_URL`, `BFM_LLM_API_KEY` and `BFM_EMBEDDING_API_KEY` supply the secrets. `bfm container` reads the same variables.
+`bfm-server` is the Docker image's binary. It runs on PostgreSQL only and exits with an error when `BFM_STORAGE_DRIVER` is `sqlite` or `postgres-embedded`. It reads no config file; these variables build its configuration, and `BFM_DATABASE_URL`, `BFM_LLM_API_KEY` and `BFM_EMBEDDING_API_KEY` supply the secrets. `bfm container` reads the same variables. The full variable reference and the deployment guide are in [self-hosting.md](self-hosting.md).
 
 | Variable                   | Key                    | Default   |
 | -------------------------- | ---------------------- | --------- |
@@ -116,7 +116,7 @@ Profiles can lower recall quality or change recall latency: they change what is 
 
 `BFM_UI_DIR` names a directory with a built UI (`index.html` required); `bfm-server` serves it on non-API GET and HEAD paths and exits with an error when `index.html` is missing, and with it unset those paths answer 404.
 
-A non-loopback `BFM_LISTEN_ADDRESS` needs `BFM_AUTH_EXPOSURE_ACKNOWLEDGED=1`. Requests are accepted only for loopback hosts and the host of `BFM_PUBLIC_URL`.
+`bfm-server` and `bfm container` always need `BFM_AUTH_EXPOSURE_ACKNOWLEDGED=1`, whatever the listen address. Requests are accepted only for loopback hosts and the host of `BFM_PUBLIC_URL`.
 
 `bfm migrate-store --to <driver>` copies and verifies the store before switching. The filesystem store of earlier builds was removed: set `storage_driver` to a driver above, then run `bfm migrate-store --from-tree <data_dir>` to copy its memories and state in. Inference and embedding calls go to the providers you configure; embeddings are optional.
 
