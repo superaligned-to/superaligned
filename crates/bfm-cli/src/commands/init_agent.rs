@@ -1,8 +1,8 @@
 use std::time::Duration;
 
-use bfm_core::js_json::JsonValue;
 use inquire::validator::Validation;
 use inquire::{Confirm, MultiSelect, Select, Text};
+use serde_json::Value;
 use url::Url;
 
 use super::init_plan::validate_server_url;
@@ -83,11 +83,11 @@ pub async fn namespaces_for(url: &str) -> Vec<String> {
     let Ok(text) = res.text().await else {
         return Vec::new();
     };
-    let Ok(page) = JsonValue::from_json_str(&text) else {
+    let Ok(page) = serde_json::from_str::<Value>(&text) else {
         return Vec::new();
     };
     page.get("items")
-        .and_then(JsonValue::as_array)
+        .and_then(Value::as_array)
         .map(|items| {
             items
                 .iter()

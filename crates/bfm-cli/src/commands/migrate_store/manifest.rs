@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use bfm_core::js_json::JsonValue;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::pg_embedded::private_dir;
 use crate::private_file::write_private;
@@ -56,7 +56,7 @@ pub struct Switch<'a> {
 /// the run's manifest.
 pub fn switch_config(config_path: &str, run_dir: &Path, s: &Switch<'_>) -> Result<PathBuf, String> {
     let raw = std::fs::read_to_string(config_path).map_err(|e| format!("{config_path}: {e}"))?;
-    let JsonValue::Object(mut entries) =
+    let Value::Object(mut entries) =
         bfm_core::toml_json::parse(&raw).map_err(|e| format!("{config_path}: {e}"))?
     else {
         return Err(format!("{config_path} is not a TOML table"));
@@ -65,14 +65,14 @@ pub fn switch_config(config_path: &str, run_dir: &Path, s: &Switch<'_>) -> Resul
     let backup = run_dir.join("config.before.toml");
     write_private(&backup.to_string_lossy(), &raw)
         .map_err(|e| format!("{}: {e}", backup.display()))?;
-    entries.retain(|(k, _)| k != "database_url");
-    let mut v = JsonValue::Object(entries);
-    v.object_insert("storage_driver", JsonValue::String(s.driver.to_owned()));
+    entries.shift_remove("database_url");
+    let mut v = Value::Object(entries);
+    v["storage_driver"] = Value::String(s.driver.to_owned());
     if let Some(u) = s.database_url {
-        v.object_insert("database_url", JsonValue::String(u.to_owned()));
+        v["database_url"] = Value::String(u.to_owned());
     }
     if let Some(d) = s.data_dir {
-        v.object_insert("data_dir", JsonValue::String(d.to_owned()));
+        v["data_dir"] = Value::String(d.to_owned());
     }
     write_private(config_path, &bfm_core::toml_json::to_string(&v))
         .map_err(|e| format!("{config_path}: {e}"))?;
@@ -82,6 +82,7 @@ pub fn switch_config(config_path: &str, run_dir: &Path, s: &Switch<'_>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bfm_core::json::to_num;
 
     #[test]
     fn a_switch_keeps_a_backup_and_rewrites_only_the_store_keys() {
@@ -102,13 +103,13 @@ mod tests {
         );
         assert!(backup.is_ok());
         let after = std::fs::read_to_string(&cfg).unwrap_or_default();
-        let v = bfm_core::toml_json::parse(&after).unwrap_or(JsonValue::Null);
+        let v = bfm_core::toml_json::parse(&after).unwrap_or(Value::Null);
         assert_eq!(
-            v.get("storage_driver").and_then(JsonValue::as_str),
+            v.get("storage_driver").and_then(Value::as_str),
             Some("postgres-embedded")
         );
         assert!(v.get("database_url").is_none());
-        assert_eq!(v.get("listen_port").map(JsonValue::to_number), Some(9.0));
+        assert_eq!(v.get("listen_port").map(to_num), Some(9.0));
         let kept = std::fs::read_to_string(dir.join("run").join("config.before.toml"));
         assert_eq!(kept.ok().as_deref(), Some(before));
         use std::os::unix::fs::PermissionsExt as _;

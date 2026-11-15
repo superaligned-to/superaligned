@@ -1,8 +1,9 @@
 use std::fs;
 
 use bfm_core::compat::{Env, env_value};
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::to_num;
 use bfm_core::toml_json;
+use serde_json::{Map, Value};
 
 use super::plan::path_join;
 
@@ -31,35 +32,33 @@ pub fn read_text_or_legacy(path: &str, read: &dyn Fn(&str) -> Option<String>) ->
     read(path).or_else(|| legacy_of(path).and_then(|old| read(&old)))
 }
 
-fn as_object(raw: Option<&str>) -> Vec<(String, JsonValue)> {
+fn as_object(raw: Option<&str>) -> Map<String, Value> {
     let Some(raw) = raw else {
-        return Vec::new();
+        return Map::new();
     };
     let parsed = if raw.trim_start().starts_with('{') {
-        JsonValue::from_json_str(raw).ok()
+        serde_json::from_str::<Value>(raw).ok()
     } else {
         toml_json::parse(raw).ok()
     };
     match parsed {
-        Some(JsonValue::Object(o)) => o,
-        _ => Vec::new(),
+        Some(Value::Object(o)) => o,
+        _ => Map::new(),
     }
 }
 
-fn pick<'a>(file: &'a [(String, JsonValue)], k: &str) -> Option<&'a JsonValue> {
+fn pick<'a>(file: &'a Map<String, Value>, k: &str) -> Option<&'a Value> {
     let camel = match k {
         "aclp_url" => "aclpUrl",
         "timeout_ms" => "timeoutMs",
         other => other,
     };
-    file.iter()
-        .find(|(key, _)| key == k || key == camel)
-        .map(|(_, v)| v)
+    file.get(k).or_else(|| file.get(camel))
 }
 
-fn str_of(file: &[(String, JsonValue)], k: &str) -> Option<String> {
+fn str_of(file: &Map<String, Value>, k: &str) -> Option<String> {
     match pick(file, k) {
-        Some(JsonValue::String(s)) => Some(s.clone()),
+        Some(Value::String(s)) => Some(s.clone()),
         _ => None,
     }
 }
@@ -71,8 +70,8 @@ pub fn parse_settings(env: &Env, raw: Option<&str>) -> HarnessSettings {
 pub fn parse_settings_with(env: &Env, raw: Option<&str>) -> HarnessSettings {
     let file = as_object(raw);
     let timeout = match env_value(env, "BFM_TIMEOUT_MS") {
-        Some(s) => JsonValue::String(s).to_number(),
-        None => pick(&file, "timeout_ms").map_or(f64::NAN, JsonValue::to_number),
+        Some(s) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
+        None => pick(&file, "timeout_ms").map_or(f64::NAN, to_num),
     };
     HarnessSettings {
         url: env_value(env, "BFM_URL").or_else(|| str_of(&file, "url")),

@@ -115,7 +115,7 @@ fn cfg(extra: &str) -> Config {
     let raw = format!(
         "data_dir = \"/tmp/nm-verify-none\"\nllm_api_key = \"k\"\n{driver}model_fast = \"m-a\"\nmodel_deep = \"m-a\"\n{extra}"
     );
-    let v = bfm_core::toml_json::parse(&raw).unwrap_or(JsonValue::Null);
+    let v = bfm_core::toml_json::parse(&raw).unwrap_or(Value::Null);
     match parse_config(&v, &Env::new(), "/home/x") {
         Ok(c) => c,
         Err(e) => panic!("{}", e.text()),

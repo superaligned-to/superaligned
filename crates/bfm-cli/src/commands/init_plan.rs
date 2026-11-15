@@ -1,11 +1,12 @@
 use std::path::Path;
 
 use bfm_core::compat::{Env, env_value};
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_service::config::{
     Config, EmbeddingDriver, expand_tilde, is_loopback_host, parse_config, secret_env_value,
 };
 use bfm_service::llm::codex::LoginStatus;
+use serde_json::{Map, Value};
 use url::Url;
 
 use super::store_write::{obj, str_val};
@@ -245,7 +246,7 @@ pub fn parse_namespaces(raw: &str) -> Result<Vec<String>, String> {
 }
 
 pub fn validate_port(raw: &str) -> Option<String> {
-    let n = JsonValue::String(raw.trim().to_owned()).to_number();
+    let n = raw.trim().parse::<f64>().unwrap_or(f64::NAN);
     if !n.is_finite() || n.fract() != 0.0 || !(1.0..=65535.0).contains(&n) {
         return Some("a port is an integer between 1 and 65535".to_owned());
     }
@@ -328,23 +329,23 @@ pub fn route_problem(a: &InitAnswers) -> Option<String> {
     })
 }
 
-pub fn merge_config(existing: &JsonValue, built: &JsonValue, owned: &[&str]) -> JsonValue {
-    let JsonValue::Object(old) = existing else {
+pub fn merge_config(existing: &Value, built: &Value, owned: &[&str]) -> Value {
+    let Value::Object(old) = existing else {
         return built.clone();
     };
-    let mut out: Vec<(String, JsonValue)> = old
+    let mut out: Map<String, Value> = old
         .iter()
         .filter(|(k, _)| !owned.contains(&k.as_str()))
-        .cloned()
+        .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    if let JsonValue::Object(new) = built {
+    if let Value::Object(new) = built {
         out.extend(
             new.iter()
                 .filter(|(k, _)| owned.contains(&k.as_str()))
-                .cloned(),
+                .map(|(k, v)| (k.clone(), v.clone())),
         );
     }
-    JsonValue::Object(out)
+    Value::Object(out)
 }
 
 pub fn keep_prev_llm(prev: &Config, env: &Env, a: &mut InitAnswers) {
@@ -379,11 +380,11 @@ pub fn restart_hint(running: bool, service: bool) -> Option<&'static str> {
     running.then_some("bfm restart")
 }
 
-fn shown(v: Option<&JsonValue>) -> String {
+fn shown(v: Option<&Value>) -> String {
     match v {
-        None | Some(JsonValue::Null) => "unset".to_owned(),
-        Some(JsonValue::String(s)) => s.clone(),
-        Some(o) => o.to_json_string(),
+        None | Some(Value::Null) => "unset".to_owned(),
+        Some(Value::String(s)) => s.clone(),
+        Some(o) => o.to_string(),
     }
 }
 
@@ -400,7 +401,7 @@ fn goes(base: &str) -> String {
 
 pub fn review_lines(
     a: &InitAnswers,
-    existing: Option<&JsonValue>,
+    existing: Option<&Value>,
     login: Option<&LoginStatus>,
     store_keys: &[String],
 ) -> Vec<String> {
@@ -493,18 +494,18 @@ pub fn review_lines(
     out
 }
 
-pub fn build_config(a: &InitAnswers) -> JsonValue {
+pub fn build_config(a: &InitAnswers) -> Value {
     let d = defaults();
-    let mut c: Vec<(&str, JsonValue)> = vec![
+    let mut c: Vec<(&str, Value)> = vec![
         ("data_dir", str_val(&a.data_dir)),
         ("storage_driver", str_val(a.storage.driver())),
         (
             "default_namespace",
-            a.namespaces.first().map_or(JsonValue::Null, |n| str_val(n)),
+            a.namespaces.first().map_or(Value::Null, |n| str_val(n)),
         ),
         (
             "namespaces",
-            JsonValue::Array(
+            Value::Array(
                 a.namespaces
                     .iter()
                     .map(|n| obj(vec![("name", str_val(n))]))
@@ -512,7 +513,7 @@ pub fn build_config(a: &InitAnswers) -> JsonValue {
             ),
         ),
         ("listen_address", str_val(&a.listen_address)),
-        ("listen_port", JsonValue::Number(f64::from(a.listen_port))),
+        ("listen_port", num(f64::from(a.listen_port))),
     ];
     if let StorageChoice::Postgres(url) = &a.storage {
         c.push(("database_url", str_val(url.trim())));
@@ -523,7 +524,7 @@ pub fn build_config(a: &InitAnswers) -> JsonValue {
         c.push(("embedding_base_url", str_val(&a.embedding_base_url)));
         c.push(("embedding_model", str_val(&a.embedding_model)));
         if let Some(n) = a.embedding_dimensions {
-            c.push(("embedding_dimensions", JsonValue::Number(f64::from(n))));
+            c.push(("embedding_dimensions", num(f64::from(n))));
         }
     }
     c.push(("llm_provider", str_val(&a.llm_provider)));
@@ -633,7 +634,7 @@ pub fn collected_secrets(a: &InitAnswers) -> Vec<(&'static str, String)> {
     out
 }
 
-pub fn validate_built_config(cfg: &JsonValue, home: &str) -> Option<String> {
+pub fn validate_built_config(cfg: &Value, home: &str) -> Option<String> {
     parse_config(cfg, &Env::new(), home)
         .err()
         .map(|e| e.text().to_owned())
@@ -690,6 +691,7 @@ pub fn final_line(p: &Probe, running: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use bfm_core::compat::env_of;
 
     fn answers() -> InitAnswers {
@@ -719,21 +721,21 @@ mod tests {
         assert_eq!(validate_built_config(&cfg, "/home/x"), None);
         let namespaces = cfg
             .get("namespaces")
-            .and_then(JsonValue::as_array)
+            .and_then(Value::as_array)
             .unwrap_or_else(|| panic!("built config has no namespaces array"));
         assert_eq!(
-            namespaces[0].get("name").and_then(JsonValue::as_str),
+            namespaces[0].get("name").and_then(Value::as_str),
             Some("team")
         );
         assert!(namespaces[0].get("readPrincipals").is_none());
         assert!(namespaces[0].get("writePrincipals").is_none());
         assert_eq!(
-            cfg.get("storage_driver").and_then(JsonValue::as_str),
+            cfg.get("storage_driver").and_then(Value::as_str),
             Some("postgres-embedded")
         );
         assert!(cfg.get("database_url").is_none());
         assert_eq!(
-            cfg.get("llm_api_key").and_then(JsonValue::as_str),
+            cfg.get("llm_api_key").and_then(Value::as_str),
             Some("sk-llm")
         );
         let mut a = answers();
@@ -792,7 +794,7 @@ mod tests {
             let cfg = build_config(&a);
             assert_eq!(validate_built_config(&cfg, "/home/x"), None, "{driver}");
             assert_eq!(cfg.get("storage_driver"), Some(&str_val(driver)));
-            assert_eq!(cfg.get("database_url").and_then(JsonValue::as_str), url);
+            assert_eq!(cfg.get("database_url").and_then(Value::as_str), url);
         }
         let labels = storage_labels(Some(88));
         assert!(labels[0].starts_with("Managed PostgreSQL (recommended)"));
@@ -849,20 +851,19 @@ mod tests {
         );
     }
 
-    fn prev_cfg(extra: &[(&str, JsonValue)]) -> Config {
+    fn prev_cfg(extra: &[(&str, Value)]) -> Config {
         let mut a = answers();
         a.embedding_base_url = "http://127.0.0.1:11434/v1".to_owned();
         a.embedding_model = "nomic-embed-text".to_owned();
         a.embedding_dimensions = Some(768);
         a.embedding_api_key = Some("sk-file".to_owned());
-        let JsonValue::Object(mut f) = build_config(&a) else {
+        let Value::Object(mut f) = build_config(&a) else {
             panic!("config is not an object");
         };
         for (k, v) in extra {
-            f.retain(|(n, _)| n != k);
-            f.push(((*k).to_owned(), v.clone()));
+            f.insert((*k).to_owned(), v.clone());
         }
-        parse_config(&JsonValue::Object(f), &Env::new(), "/home/x")
+        parse_config(&Value::Object(f), &Env::new(), "/home/x")
             .unwrap_or_else(|e| panic!("{}", e.text()))
     }
 

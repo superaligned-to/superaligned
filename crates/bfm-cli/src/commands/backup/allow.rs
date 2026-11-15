@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use bfm_core::js_json::JsonValue;
 use bfm_core::namespaces::encode_namespace;
 use bfm_core::toml_json;
 use bfm_service::settings::{SECRET_KEYS, editable_keys, parse_patch};
+use serde_json::Value;
 
 pub const SETTINGS: &str = "state/settings.toml";
 const LEGACY_SETTINGS: &str = "state/settings.json";
@@ -143,11 +143,11 @@ pub fn rebuild_settings(root: &Path, also: &[&str]) -> Result<Vec<String>, Strin
         },
     };
     let parsed = if from_json {
-        JsonValue::from_json_str(&raw).map_err(|e| format!("{LEGACY_SETTINGS}: {e}"))?
+        serde_json::from_str::<Value>(&raw).map_err(|e| format!("{LEGACY_SETTINGS}: {e}"))?
     } else {
         toml_json::parse(&raw).map_err(|e| format!("{SETTINGS}: {e}"))?
     };
-    let JsonValue::Object(entries) = parsed else {
+    let Value::Object(entries) = parsed else {
         return Err(format!("{SETTINGS}: not a table"));
     };
     let editable = editable_keys();
@@ -156,10 +156,11 @@ pub fn rebuild_settings(root: &Path, also: &[&str]) -> Result<Vec<String>, Strin
             && !SECRET_KEYS.contains(&k.as_str())
             && !also.contains(&k.as_str())
     });
-    let parsed = parse_patch(&JsonValue::Object(kept)).map_err(|e| format!("{SETTINGS}: {e}"))?;
+    let parsed = parse_patch(&Value::Object(kept.into_iter().collect()))
+        .map_err(|e| format!("{SETTINGS}: {e}"))?;
     crate::private_file::write_private(
         &path.to_string_lossy(),
-        &toml_json::to_string(&JsonValue::Object(parsed)),
+        &toml_json::to_string(&Value::Object(parsed)),
     )
     .map_err(|e| format!("{SETTINGS}: {e}"))?;
     if from_json {

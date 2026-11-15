@@ -1,7 +1,6 @@
 use std::path::Path;
 
 use bfm_core::compat::{Env, env_value};
-use bfm_core::js_json::JsonValue;
 use bfm_core::toml_json;
 use bfm_service::config::{
     Config, EmbeddingDriver, expand_tilde, home_config_path, load_config_file, parse_config,
@@ -12,6 +11,7 @@ use bfm_service::llm::codex::LoginStatus;
 use bfm_service::settings::read_store;
 use inquire::validator::Validation;
 use inquire::{Confirm, MultiSelect, Password, Select, Text};
+use serde_json::Value;
 
 use super::doctor::storage::{memory_files, vector_mode};
 use super::embedding_catalog::{
@@ -961,7 +961,7 @@ async fn copy_existing_files(a: &InitAnswers, target: &str, sys: &Sys) -> Ask<()
     Ok(())
 }
 
-pub(super) fn write_config(target: &str, cfg: &JsonValue, home: &str) -> Result<(), String> {
+pub(super) fn write_config(target: &str, cfg: &Value, home: &str) -> Result<(), String> {
     if let Some(p) = validate_built_config(cfg, home) {
         return Err(p);
     }
@@ -1151,7 +1151,7 @@ fn note_after_switch(sys: &Sys) {
 
 async fn review_and_confirm(
     a: &InitAnswers,
-    existing: Option<&JsonValue>,
+    existing: Option<&Value>,
     login: Option<&LoginStatus>,
 ) -> Ask<bool> {
     let keys: Vec<String> = read_store(&expand_tilde(&a.data_dir))
@@ -1183,7 +1183,7 @@ fn restart_note(sys: &Sys) {
     }
 }
 
-fn read_existing(target: &str) -> Option<JsonValue> {
+fn read_existing(target: &str) -> Option<Value> {
     toml_json::parse(&std::fs::read_to_string(target).ok()?).ok()
 }
 
@@ -1496,7 +1496,7 @@ mod tests {
         );
         assert!(write_config(&target, &build_config(&a), &home).is_ok());
         let before = std::fs::read_to_string(&target).unwrap_or_default();
-        let existing = read_existing(&target).unwrap_or(JsonValue::Null);
+        let existing = read_existing(&target).unwrap_or(Value::Null);
         let mut next = answers();
         next.model_fast = "m2".to_owned();
         next.model_deep = "m2".to_owned();
@@ -1507,10 +1507,11 @@ mod tests {
         assert!(after.contains("model_fast = \"m2\"") && before.contains("model_fast = \"m1\""));
         let bad = merge_config(
             &existing,
-            &JsonValue::Object(vec![(
-                "llm_provider".to_owned(),
-                JsonValue::String("nope".to_owned()),
-            )]),
+            &Value::Object(
+                vec![("llm_provider".to_owned(), Value::String("nope".to_owned()))]
+                    .into_iter()
+                    .collect(),
+            ),
             &OWNED_KEYS,
         );
         assert!(write_config(&target, &bad, &home).is_err());

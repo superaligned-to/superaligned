@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use bfm_core::content_hash::compute_hash;
-use bfm_core::js_json::JsonValue;
 use bfm_service::doctor::{ProbeOutcome, ProbeRequest, ReqwestProbeFetch, error_of, probe_once};
 use bfm_service::sanitize::screen_content;
 use chrono::{DateTime, SecondsFormat};
+use serde_json::Value;
 use serde_json::json;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -204,7 +204,7 @@ fn millis_iso(ms: i64) -> Option<String> {
     DateTime::from_timestamp_millis(ms).map(|d| d.to_rfc3339_opts(SecondsFormat::Millis, true))
 }
 
-async fn get(fetch: &ReqwestProbeFetch, url: &str) -> Result<JsonValue, String> {
+async fn get(fetch: &ReqwestProbeFetch, url: &str) -> Result<Value, String> {
     let res = match probe_once(
         fetch,
         url,
@@ -256,9 +256,8 @@ async fn queued(fetch: &ReqwestProbeFetch, base: &Url, o: &Opts) -> Result<Seen,
         let page = get(fetch, u.as_str())
             .await
             .map_err(|e| format!("ingest log read failed: {e}"))?;
-        let field =
-            |m: &JsonValue, k: &str| m.get(k).and_then(JsonValue::as_str).map(str::to_owned);
-        if let Some(JsonValue::Array(a)) = page.get("items") {
+        let field = |m: &Value, k: &str| m.get(k).and_then(Value::as_str).map(str::to_owned);
+        if let Some(Value::Array(a)) = page.get("items") {
             for m in a {
                 if let (Some(s), Some(r), Some(h)) =
                     (field(m, "sessionKey"), field(m, "role"), field(m, "hash"))
@@ -267,7 +266,7 @@ async fn queued(fetch: &ReqwestProbeFetch, base: &Url, o: &Opts) -> Result<Seen,
                 }
             }
         }
-        match page.get("nextCursor").and_then(JsonValue::as_str) {
+        match page.get("nextCursor").and_then(Value::as_str) {
             Some(c) if !c.is_empty() => cursor = Some(c.to_owned()),
             _ => return Ok(seen),
         }
@@ -373,7 +372,7 @@ async fn post_session(
                 if let Some(Ok(v)) = &r.json {
                     out.extracted += v
                         .get("extracted")
-                        .and_then(JsonValue::as_f64)
+                        .and_then(Value::as_f64)
                         .map_or(0, |x| x as usize);
                 }
             }

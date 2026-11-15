@@ -44,8 +44,8 @@ pub fn check(cfg: &Config, home: &str, out: &mut Vec<String>, err: &mut Vec<Stri
 #[cfg(test)]
 mod tests {
     use bfm_core::compat::Env;
-    use bfm_core::js_json::JsonValue;
     use bfm_service::config::parse_config;
+    use serde_json::Value;
 
     use super::*;
 
@@ -70,7 +70,7 @@ mod tests {
     }
 
     fn cfg_with(profiles: &str) -> Config {
-        let raw = JsonValue::from_json_str(&format!(
+        let raw = serde_json::from_str::<Value>(&format!(
             r#"{{"namespaces":[{{"name":"work","profiles":[{profiles}]}}]}}"#
         ))
         .unwrap_or_else(|e| panic!("{e}"));
@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn a_namespace_with_no_profiles_prints_nothing() {
         let home = temp_dir("memory-doctor-profiles-none-");
-        let raw = JsonValue::from_json_str(r#"{"namespaces":[{"name":"work"}]}"#)
+        let raw = serde_json::from_str::<Value>(r#"{"namespaces":[{"name":"work"}]}"#)
             .unwrap_or_else(|e| panic!("{e}"));
         let cfg =
             parse_config(&raw, &Env::new(), "/fixture-home").unwrap_or_else(|e| panic!("{e}"));

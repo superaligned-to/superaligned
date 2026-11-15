@@ -5,7 +5,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
+use serde_json::Value;
 
 use crate::harness::aclp_cli::{Aclp, OLD_SERVER, SERVER, is_ours};
 use crate::harness::plan::path_join;
@@ -269,18 +270,18 @@ fn words(cmd: &str) -> Vec<String> {
     out
 }
 
-fn collect(v: &JsonValue, out: &mut Vec<String>) {
+fn collect(v: &Value, out: &mut Vec<String>) {
     match v {
-        JsonValue::String(s) if s.contains("aclp-hook") => out.push(s.clone()),
-        JsonValue::Array(a) => a.iter().for_each(|x| collect(x, out)),
-        JsonValue::Object(o) => o.iter().for_each(|(_, x)| collect(x, out)),
+        Value::String(s) if s.contains("aclp-hook") => out.push(s.clone()),
+        Value::Array(a) => a.iter().for_each(|x| collect(x, out)),
+        Value::Object(o) => o.iter().for_each(|(_, x)| collect(x, out)),
         _ => {}
     }
 }
 
 fn hook_command(raw: &str, harness: &str, event: &str) -> Option<String> {
-    let doc = JsonValue::from_json_str(raw)
-        .or_else(|_| JsonValue::from_json_str(&crate::harness::install::strip_jsonc(raw)))
+    let doc = serde_json::from_str::<Value>(raw)
+        .or_else(|_| serde_json::from_str::<Value>(&crate::harness::install::strip_jsonc(raw)))
         .ok()?;
     let mut all = Vec::new();
     collect(&doc, &mut all);
@@ -291,14 +292,14 @@ fn hook_command(raw: &str, harness: &str, event: &str) -> Option<String> {
 }
 
 fn registry_json(raw: &str) -> Result<String, String> {
-    let doc = JsonValue::from_json_str(raw).map_err(|e| format!("servers.json: {e}"))?;
+    let doc = serde_json::from_str::<Value>(raw).map_err(|e| format!("servers.json: {e}"))?;
     let entry = doc
         .get("servers")
-        .and_then(JsonValue::as_array)
+        .and_then(Value::as_array)
         .and_then(|s| {
             let named = |n: &str| {
                 s.iter()
-                    .find(|e| e.get("name").and_then(JsonValue::as_str) == Some(n))
+                    .find(|e| e.get("name").and_then(Value::as_str) == Some(n))
             };
             named(SERVER).or_else(|| named(OLD_SERVER))
         })
@@ -307,18 +308,22 @@ fn registry_json(raw: &str) -> Result<String, String> {
     let auth = entry
         .get("auth")
         .and_then(|a| a.get("type"))
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .unwrap_or("none");
     if auth != "none" {
         return Err(format!(
             "{SERVER} needs {auth} credentials, which the probe does not use"
         ));
     }
-    Ok(JsonValue::Object(vec![
-        ("version".to_owned(), JsonValue::Number(1.0)),
-        ("servers".to_owned(), JsonValue::Array(vec![entry])),
-    ])
-    .to_json_string())
+    Ok(Value::Object(
+        vec![
+            ("version".to_owned(), num(1.0)),
+            ("servers".to_owned(), Value::Array(vec![entry])),
+        ]
+        .into_iter()
+        .collect(),
+    )
+    .to_string())
 }
 
 enum Delivery {
@@ -332,15 +337,15 @@ fn delivery(health: Option<String>) -> Delivery {
             "nothing was delivered to {SERVER}; check that it is registered for this harness with the event on"
         ));
     };
-    let entry = JsonValue::from_json_str(&raw)
+    let entry = serde_json::from_str::<Value>(&raw)
         .ok()
         .and_then(|d| d.get(SERVER).or_else(|| d.get(OLD_SERVER)).cloned());
     match entry {
         None => Delivery::Failed(format!("nothing was delivered to {SERVER}")),
-        Some(e) if e.get("ok").and_then(JsonValue::as_bool) == Some(true) => Delivery::Ok,
+        Some(e) if e.get("ok").and_then(Value::as_bool) == Some(true) => Delivery::Ok,
         Some(e) => Delivery::Failed(
             e.get("error")
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
                 .unwrap_or("delivery failed")
                 .to_owned(),
         ),
@@ -366,19 +371,19 @@ fn context_bytes(shape: Shape, stdout: &str, prompt: &str) -> Option<usize> {
         Shape::None => None,
         Shape::Plain => Some(text.len()),
         Shape::Additional => {
-            let doc = JsonValue::from_json_str(text).ok()?;
+            let doc = serde_json::from_str::<Value>(text).ok()?;
             let ctx = doc
                 .get("hookSpecificOutput")
                 .and_then(|h| h.get("additionalContext"))
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
                 .unwrap_or_default();
             Some(ctx.len())
         }
         Shape::Modified => {
-            let doc = JsonValue::from_json_str(text).ok()?;
+            let doc = serde_json::from_str::<Value>(text).ok()?;
             let m = doc
                 .get("modifiedTransformedPrompt")
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
                 .unwrap_or_default();
             Some(m.trim_end().len().saturating_sub(prompt.len()))
         }

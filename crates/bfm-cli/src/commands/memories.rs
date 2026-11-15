@@ -1,6 +1,6 @@
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
 use bfm_service::doctor::{ProbeOutcome, ProbeRequest, ReqwestProbeFetch, error_of, probe_once};
+use serde_json::Value;
 use url::Url;
 
 use crate::harness::settings::{parse_settings, read_text_or_legacy, settings_path};
@@ -61,7 +61,7 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
         Err(_) => {
             return fail(vec![format!(
                 "{configured} carries url {}, which is not a URL",
-                JsonValue::String(base).to_json_string()
+                Value::String(base).to_string()
             )]);
         }
     };
@@ -113,13 +113,13 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
     let Some(Ok(listing)) = res.json else {
         return fail(vec![format!("{target} answered without a body")]);
     };
-    let field = |m: &JsonValue, k: &str| {
-        m.get(k)
-            .map(JsonValue::to_display_string)
-            .unwrap_or_else(|| "undefined".to_owned())
+    let field = |m: &Value, k: &str| match m.get(k) {
+        Some(Value::String(s)) => s.clone(),
+        Some(v) => v.to_string(),
+        None => String::new(),
     };
     let rows: Vec<String> = match listing.get("items") {
-        Some(JsonValue::Array(a)) => a
+        Some(Value::Array(a)) => a
             .iter()
             .map(|m| {
                 format!(
@@ -137,7 +137,7 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
     } else {
         rows
     };
-    if let Some(JsonValue::String(c)) = listing.get("nextCursor")
+    if let Some(Value::String(c)) = listing.get("nextCursor")
         && !c.is_empty()
     {
         out.push(format!("next cursor: {c}"));

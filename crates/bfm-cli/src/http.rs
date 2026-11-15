@@ -1,11 +1,12 @@
 use std::time::Duration;
 
-use bfm_core::js_json::JsonValue;
+use serde_json::Map;
+use serde_json::Value;
 
 pub struct FormAnswer {
     pub status: u16,
     pub ok: bool,
-    pub body: JsonValue,
+    pub body: Value,
 }
 
 pub fn client() -> Result<reqwest::Client, String> {
@@ -32,7 +33,7 @@ pub async fn read_answer(res: reqwest::Response) -> FormAnswer {
     let status = res.status().as_u16();
     let ok = res.status().is_success();
     let text = res.text().await.unwrap_or_default();
-    let body = JsonValue::from_json_str(&text).unwrap_or(JsonValue::Object(Vec::new()));
+    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::Object(Map::new()));
     FormAnswer { status, ok, body }
 }
 

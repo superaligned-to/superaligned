@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
+use serde_json::Value;
 
 use super::install::Run;
 
@@ -97,7 +97,7 @@ pub struct Hook {
     pub installed: bool,
 }
 
-pub fn json_block(out: &str) -> Option<JsonValue> {
+pub fn json_block(out: &str) -> Option<Value> {
     let lines: Vec<&str> = out.lines().collect();
     let start = lines
         .iter()
@@ -105,16 +105,16 @@ pub fn json_block(out: &str) -> Option<JsonValue> {
     (start..lines.len()).rev().find_map(|end| {
         let l = lines[end].trim_end();
         (l.ends_with(']') || l.ends_with('}'))
-            .then(|| JsonValue::from_json_str(&lines[start..=end].join("\n")).ok())
+            .then(|| serde_json::from_str::<Value>(&lines[start..=end].join("\n")).ok())
             .flatten()
     })
 }
 
-fn strings(v: Option<&JsonValue>) -> Vec<String> {
-    v.and_then(JsonValue::as_array)
+fn strings(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array)
         .map(|a| {
             a.iter()
-                .filter_map(JsonValue::as_str)
+                .filter_map(Value::as_str)
                 .map(str::to_owned)
                 .collect()
         })
@@ -131,7 +131,7 @@ pub fn servers(out: &str) -> Option<Vec<Row>> {
                     name: r.get("name")?.as_str()?.to_owned(),
                     endpoint: r.get("endpoint")?.as_str()?.to_owned(),
                     harnesses: match r.get("harnesses") {
-                        Some(JsonValue::String(s)) if s == "all" => Scope::All,
+                        Some(Value::String(s)) if s == "all" => Scope::All,
                         other => Scope::Some(strings(other)),
                     },
                     events: strings(r.get("events")),
@@ -149,7 +149,7 @@ pub fn hooks(out: &str) -> Option<Vec<Hook>> {
             .filter_map(|r| {
                 Some(Hook {
                     harness: r.get("harness")?.as_str()?.to_owned(),
-                    installed: r.get("installed").and_then(JsonValue::as_bool)?,
+                    installed: r.get("installed").and_then(Value::as_bool)?,
                 })
             })
             .collect(),

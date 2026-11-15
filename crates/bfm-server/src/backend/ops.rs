@@ -1,4 +1,3 @@
-use bfm_core::json::to_num;
 use bfm_service::activity::{ActivityRequest, UnlinkedInput};
 use bfm_service::service::{
     ConfirmRequest, Diagnosis, IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn, StartImport,
@@ -17,7 +16,9 @@ fn to_value(v: &Value) -> serde_json::Value {
 }
 
 fn q_num(c: &Call<'_>, k: &str) -> Option<f64> {
-    c.url.get(k).map(|v| to_num(&Value::String(v.to_owned())))
+    c.url
+        .get(k)
+        .map(|v| v.trim().parse::<f64>().unwrap_or(f64::NAN))
 }
 
 const HEAVY_RECALL_FIELDS: [&str; 4] = ["context", "seeds", "walk", "scores"];

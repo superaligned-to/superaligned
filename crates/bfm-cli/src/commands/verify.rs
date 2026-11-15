@@ -1,7 +1,6 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use bfm_core::js_json::JsonValue;
 use bfm_scrub::scrub_text;
 use bfm_service::agent::backend::chat::probe as probe_chat_tools;
 use bfm_service::agent::backend::codex::probe as probe_codex_tools;
@@ -12,6 +11,7 @@ use bfm_service::llm::codex::{ProbeLoginOptions, ProcessSpawner, Spawner, probe_
 use bfm_service::llm::openai::OpenAiTransport;
 use bfm_service::llm::select::route;
 use bfm_service::llm::{CompleteRequest, Job, LlmClient, Tier, extract_json, user_message};
+use serde_json::Value;
 use url::Url;
 
 use super::doctor::{DoctorOpts, cli_check, probe_sustained_rate};
@@ -361,13 +361,11 @@ fn answers_facts(content: &str) -> bool {
     let Ok(v) = extract_json(content) else {
         return false;
     };
-    v.get("facts")
-        .and_then(JsonValue::as_array)
-        .is_some_and(|f| {
-            !f.is_empty()
-                && f.iter()
-                    .all(|x| x.get("text").and_then(JsonValue::as_str).is_some())
-        })
+    v.get("facts").and_then(Value::as_array).is_some_and(|f| {
+        !f.is_empty()
+            && f.iter()
+                .all(|x| x.get("text").and_then(Value::as_str).is_some())
+    })
 }
 
 fn static_fail(i: &Item) -> Option<Outcome> {

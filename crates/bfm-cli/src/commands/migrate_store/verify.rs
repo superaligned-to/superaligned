@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use bfm_core::js_json::JsonValue;
 use bfm_store::vectors::encode_f32le;
+use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use super::side::Side;
@@ -27,28 +27,22 @@ impl Digest {
 
 /// Keys sorted at every depth: a jsonb round trip reorders nested objects.
 #[must_use]
-pub fn canonical(v: &JsonValue) -> String {
+pub fn canonical(v: &Value) -> String {
     match v {
-        JsonValue::Object(entries) => {
-            let mut e: Vec<&(String, JsonValue)> = entries.iter().collect();
-            e.sort_by(|a, b| a.0.cmp(&b.0));
+        Value::Object(entries) => {
+            let mut e: Vec<(&String, &Value)> = entries.iter().collect();
+            e.sort_by(|a, b| a.0.cmp(b.0));
             let body: Vec<String> = e
                 .iter()
-                .map(|(k, v)| {
-                    format!(
-                        "{}:{}",
-                        JsonValue::String(k.clone()).to_json_string(),
-                        canonical(v)
-                    )
-                })
+                .map(|(k, v)| format!("{}:{}", Value::String(k.to_string()), canonical(v)))
                 .collect();
             format!("{{{}}}", body.join(","))
         }
-        JsonValue::Array(items) => {
+        Value::Array(items) => {
             let body: Vec<String> = items.iter().map(canonical).collect();
             format!("[{}]", body.join(","))
         }
-        other => other.to_json_string(),
+        other => other.to_string(),
     }
 }
 
@@ -64,10 +58,10 @@ pub async fn digest(side: &Side) -> Result<Digest, String> {
         let ns = f
             .frontmatter
             .get("namespace")
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let fm = JsonValue::Object(
+        let fm = Value::Object(
             f.frontmatter
                 .entries()
                 .map(|(k, v)| (k.to_owned(), v.clone()))
@@ -164,8 +158,8 @@ mod tests {
 
     #[test]
     fn canonical_json_sorts_keys_at_every_depth() {
-        let v = JsonValue::from_json_str(r#"{"b":1,"a":{"z":[{"y":2,"x":1}],"c":"s"}}"#)
-            .unwrap_or(JsonValue::Null);
+        let v = serde_json::from_str::<Value>(r#"{"b":1,"a":{"z":[{"y":2,"x":1}],"c":"s"}}"#)
+            .unwrap_or(Value::Null);
         assert_eq!(
             canonical(&v),
             r#"{"a":{"c":"s","z":[{"x":1,"y":2}]},"b":1}"#

@@ -1,7 +1,8 @@
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_server::boot::{BootOpts, boot};
 use bfm_service::config::Config;
+use serde_json::Value;
 
 use crate::pg_embedded::resolve;
 use crate::result::CommandResult;
@@ -30,7 +31,7 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
             bfm_core::log::warn(
                 "cli",
                 "serve.lock is unavailable, so a home migration cannot see this server",
-                &[("error", JsonValue::String(e.to_string()))],
+                &[("error", Value::String(e.to_string()))],
             );
             None
         }
@@ -50,10 +51,10 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
             "cli",
             "startup phase",
             &[
-                ("phase", JsonValue::String("embedded cluster".to_owned())),
+                ("phase", Value::String("embedded cluster".to_owned())),
                 (
                     "ms",
-                    JsonValue::Number((started.elapsed().as_secs_f64() * 1000.0).round()),
+                    num((started.elapsed().as_secs_f64() * 1000.0).round()),
                 ),
             ],
         );
@@ -72,7 +73,7 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
         bfm_core::log::warn(
             "cli",
             "could not stop the embedded PostgreSQL",
-            &[("error", JsonValue::String(e))],
+            &[("error", Value::String(e))],
         );
     }
     res

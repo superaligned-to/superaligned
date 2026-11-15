@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bfm_core::compat::Env;
-use bfm_core::js_json::JsonValue;
+use serde_json::{Map, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
 use crate::harness::http_client;
@@ -33,8 +33,8 @@ const LEGACY_TOOL_ALIASES: [(&str, &str); 16] = [
     ("diagnostics", "system_diagnostics"),
 ];
 
-pub fn namespace_capable_tools(result: &JsonValue) -> HashSet<String> {
-    let Some(JsonValue::Array(tools)) = result.get("tools") else {
+pub fn namespace_capable_tools(result: &Value) -> HashSet<String> {
+    let Some(Value::Array(tools)) = result.get("tools") else {
         return HashSet::new();
     };
     tools
@@ -45,21 +45,14 @@ pub fn namespace_capable_tools(result: &JsonValue) -> HashSet<String> {
                 .and_then(|p| p.get("namespace"))
                 .is_some()
         })
-        .filter_map(|t| t.get("name").and_then(JsonValue::as_str).map(str::to_owned))
+        .filter_map(|t| t.get("name").and_then(Value::as_str).map(str::to_owned))
         .collect()
 }
 
-fn set(o: &mut Vec<(String, JsonValue)>, k: &str, v: JsonValue) {
-    match o.iter_mut().find(|(key, _)| key == k) {
-        Some(slot) => slot.1 = v,
-        None => o.push((k.to_owned(), v)),
-    }
-}
-
-fn obj_of(v: Option<&JsonValue>) -> Vec<(String, JsonValue)> {
+fn obj_of(v: Option<&Value>) -> Map<String, Value> {
     match v {
-        Some(JsonValue::Object(o)) => o.clone(),
-        _ => Vec::new(),
+        Some(Value::Object(o)) => o.clone(),
+        _ => Map::new(),
     }
 }
 
@@ -67,20 +60,15 @@ fn strip_prefix(name: &str) -> &str {
     name.strip_prefix("memory.").unwrap_or(name)
 }
 
-pub fn with_namespace(rpc: &JsonValue, namespace: &str, capable: &HashSet<String>) -> JsonValue {
-    if rpc.get("method").and_then(JsonValue::as_str) != Some("tools/call") || namespace.is_empty() {
+pub fn with_namespace(rpc: &Value, namespace: &str, capable: &HashSet<String>) -> Value {
+    if rpc.get("method").and_then(Value::as_str) != Some("tools/call") || namespace.is_empty() {
         return rpc.clone();
     }
     let params = obj_of(rpc.get("params"));
-    let args = obj_of(
-        params
-            .iter()
-            .find(|(k, _)| k == "arguments")
-            .map(|(_, v)| v),
-    );
-    let name = params.iter().find(|(k, _)| k == "name").map(|(_, v)| v);
+    let args = obj_of(params.get("arguments"));
+    let name = params.get("name");
     let cap_name = match name {
-        Some(JsonValue::String(n)) => {
+        Some(Value::String(n)) => {
             let bare = strip_prefix(n);
             LEGACY_TOOL_ALIASES
                 .iter()
@@ -90,20 +78,17 @@ pub fn with_namespace(rpc: &JsonValue, namespace: &str, capable: &HashSet<String
         }
         _ => String::new(),
     };
-    let has_ns = matches!(
-        args.iter().find(|(k, _)| k == "namespace"),
-        Some((_, JsonValue::String(_)))
-    );
+    let has_ns = matches!(args.get("namespace"), Some(Value::String(_)));
     if has_ns || !capable.contains(&cap_name) {
         return rpc.clone();
     }
     let mut args = args;
-    set(&mut args, "namespace", JsonValue::from(namespace));
+    args.insert("namespace".to_owned(), Value::from(namespace));
     let mut params = params;
-    set(&mut params, "arguments", JsonValue::Object(args));
+    params.insert("arguments".to_owned(), Value::Object(args));
     let mut out = obj_of(Some(rpc));
-    set(&mut out, "params", JsonValue::Object(params));
-    JsonValue::Object(out)
+    out.insert("params".to_owned(), Value::Object(params));
+    Value::Object(out)
 }
 
 struct Bridge<W: Write + Send> {
@@ -114,19 +99,19 @@ struct Bridge<W: Write + Send> {
 }
 
 enum Posted {
-    Body(JsonValue),
+    Body(Value),
     Failure(String),
 }
 
 impl<W: Write + Send> Bridge<W> {
-    fn write(&self, msg: &JsonValue) {
+    fn write(&self, msg: &Value) {
         if let Ok(mut o) = self.out.lock() {
-            let _ = writeln!(o, "{}", msg.to_json_string());
+            let _ = writeln!(o, "{}", msg);
             let _ = o.flush();
         }
     }
 
-    async fn post(&self, rpc: &JsonValue) -> Posted {
+    async fn post(&self, rpc: &Value) -> Posted {
         let target = match self.settings.url.as_deref().map(url::Url::parse) {
             Some(Ok(base)) => base.join("/mcp"),
             _ => return Posted::Failure("Invalid URL".to_owned()),
@@ -139,7 +124,7 @@ impl<W: Write + Send> Bridge<W> {
             .post(target)
             .timeout(Duration::from_millis(TIMEOUT_MS))
             .header("content-type", "application/json")
-            .body(rpc.to_json_string());
+            .body(rpc.to_string());
         let res = match req.send().await {
             Ok(r) => r,
             Err(e) if e.is_timeout() => {
@@ -153,7 +138,7 @@ impl<W: Write + Send> Bridge<W> {
         let Ok(bytes) = res.bytes().await else {
             return Posted::Failure("terminated".to_owned());
         };
-        match JsonValue::from_json_str(&String::from_utf8_lossy(&bytes)) {
+        match serde_json::from_str::<Value>(&String::from_utf8_lossy(&bytes)) {
             Ok(b) => Posted::Body(b),
             Err(e) => Posted::Failure(e.to_string()),
         }
@@ -163,25 +148,29 @@ impl<W: Write + Send> Bridge<W> {
         if line.trim().is_empty() {
             return;
         }
-        let rpc = match JsonValue::from_json_str(line) {
+        let rpc = match serde_json::from_str::<Value>(line) {
             Ok(v) => v,
             Err(_) => {
-                self.write(&rpc_error(JsonValue::Null, PARSE_ERROR, "parse error"));
+                self.write(&rpc_error(Value::Null, PARSE_ERROR, "parse error"));
                 return;
             }
         };
-        if !matches!(rpc, JsonValue::Object(_)) {
+        if !matches!(rpc, Value::Object(_)) {
             return;
         }
         let is_notification = rpc.get("id").is_none();
-        let needs_probe = rpc.get("method").and_then(JsonValue::as_str) == Some("tools/call")
+        let needs_probe = rpc.get("method").and_then(Value::as_str) == Some("tools/call")
             && self.capable.lock().is_ok_and(|c| c.is_none());
         if needs_probe {
-            let probe = JsonValue::Object(vec![
-                ("jsonrpc".to_owned(), JsonValue::from("2.0")),
-                ("id".to_owned(), JsonValue::from("ns")),
-                ("method".to_owned(), JsonValue::from("tools/list")),
-            ]);
+            let probe = Value::Object(
+                vec![
+                    ("jsonrpc".to_owned(), Value::from("2.0")),
+                    ("id".to_owned(), Value::from("ns")),
+                    ("method".to_owned(), Value::from("tools/list")),
+                ]
+                .into_iter()
+                .collect(),
+            );
             if let Posted::Body(b) = self.post(&probe).await
                 && let Some(r) = b.get("result")
                 && let Ok(mut c) = self.capable.lock()
@@ -201,7 +190,7 @@ impl<W: Write + Send> Bridge<W> {
         match posted {
             Posted::Failure(msg) => {
                 let id = match rpc.get("id") {
-                    Some(JsonValue::Null) | None => JsonValue::Null,
+                    Some(Value::Null) | None => Value::Null,
                     Some(v) => v.clone(),
                 };
                 self.write(&rpc_error(id, INTERNAL, &msg));
@@ -211,18 +200,26 @@ impl<W: Write + Send> Bridge<W> {
     }
 }
 
-fn rpc_error(id: JsonValue, code: i64, msg: &str) -> JsonValue {
-    JsonValue::Object(vec![
-        ("jsonrpc".to_owned(), JsonValue::from("2.0")),
-        ("id".to_owned(), id),
-        (
-            "error".to_owned(),
-            JsonValue::Object(vec![
-                ("code".to_owned(), JsonValue::from(code)),
-                ("message".to_owned(), JsonValue::from(msg)),
-            ]),
-        ),
-    ])
+fn rpc_error(id: Value, code: i64, msg: &str) -> Value {
+    Value::Object(
+        vec![
+            ("jsonrpc".to_owned(), Value::from("2.0")),
+            ("id".to_owned(), id),
+            (
+                "error".to_owned(),
+                Value::Object(
+                    vec![
+                        ("code".to_owned(), Value::from(code)),
+                        ("message".to_owned(), Value::from(msg)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    )
 }
 
 pub async fn run<R, W>(stdin: R, stdout: W, stderr: &mut dyn Write, env: &Env, home: &str) -> i32

@@ -132,7 +132,7 @@ async fn resolve_leaves_other_drivers_alone_and_refuses_without_a_dist() {
             "data_dir = \"{}\"\nstorage_driver = \"{d}\"\n",
             h.join("data").display()
         ))
-        .unwrap_or(bfm_core::js_json::JsonValue::Null)
+        .unwrap_or(serde_json::Value::Null)
     };
     let mut lite = bfm_service::config::parse_config(&raw("sqlite"), &env, &hs)
         .unwrap_or_else(|e| panic!("{}", e.text()));

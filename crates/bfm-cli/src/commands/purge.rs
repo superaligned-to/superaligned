@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use bfm_core::js_json::JsonValue;
+use bfm_core::json::num;
 use bfm_service::config::Config;
 use bfm_service::embeddings::create_embeddings;
 use bfm_service::purge::{PurgeDeps, PurgeOptions, run_purge as purge_run};
@@ -23,7 +23,7 @@ async fn run_with<S: StorageLike>(cfg: &Config, argv: &[String], storage: &S) ->
     };
     let ns = last_of(&parsed, "--namespace").unwrap_or(&cfg.default_namespace);
     let days = last_of(&parsed, "--older-than")
-        .map_or(365.0, |s| JsonValue::String(s.to_owned()).to_number());
+        .map_or(365.0, |s| s.trim().parse::<f64>().unwrap_or(f64::NAN));
     if !days.is_finite() || days < MIN_WINDOW_DAYS {
         return CommandResult::fail(vec![format!(
             "--older-than takes a number of days, at least {MIN_WINDOW_DAYS}"
@@ -86,7 +86,7 @@ async fn run_with<S: StorageLike>(cfg: &Config, argv: &[String], storage: &S) ->
         return CommandResult::ok(vec![
             format!(
                 "nothing to purge in {ns}: no confirmed, invisible record is older than {} days",
-                JsonValue::Number(days).to_display_string()
+                num(days).to_string()
             ),
             format!("examined {} records", report.examined),
         ]);
