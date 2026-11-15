@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+export BFM_PORT="${BFM_PORT:-18787}"
+POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+export POSTGRES_PASSWORD
+base="http://127.0.0.1:${BFM_PORT}"
+marker="smoke-$(openssl rand -hex 8)"
+
+trap 'docker compose down -v' EXIT
+
+docker compose up -d --build --wait
+
+ready=0
+for _ in $(seq 1 60); do
+  if [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/readyz")" = "200" ]; then
+    ready=1
+    break
+  fi
+  sleep 2
+done
+[ "$ready" = 1 ] || { echo "readyz never returned 200" >&2; docker compose logs bfm >&2; exit 1; }
+
+curl -fsS -X POST "$base/v1/memories" \
+  -H 'content-type: application/json' \
+  -d "{\"content\":\"The image smoke marker is $marker.\",\"category\":\"fact\"}" >/dev/null
+
+res="$(curl -fsS -X POST "$base/v1/recalls" \
+  -H 'content-type: application/json' \
+  -d "{\"prompt\":\"$marker\",\"withMemories\":true}")"
+case "$res" in
+  *"$marker"*) ;;
+  *) echo "recall did not return the marker: $res" >&2; exit 1 ;;
+esac
+
+curl -fsS "$base/" | grep -qi '<!doctype html' || { echo "GET / did not serve index.html" >&2; exit 1; }
+
+echo "image smoke passed"
