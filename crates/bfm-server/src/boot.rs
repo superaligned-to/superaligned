@@ -133,19 +133,10 @@ pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .thread_stack_size(WORKER_STACK)
         .build()
 }
-/// What an edition adds to the shared boot: its exposure rule, its settings
-/// overlay, where namespaces come from, and the gate and backend it serves.
+/// What an edition adds to the shared boot: its settings overlay, where
+/// namespaces come from, and the gate and backend it serves.
 pub trait Edition: Send + Sync + 'static {
     type Gate: Gate;
-
-    /// Refuses to start a listener this edition must not expose.
-    ///
-    /// # Errors
-    ///
-    /// The message explains why boot stopped.
-    fn admit_exposure(&self, cfg: &Config, container: bool, env: &Env) -> Result<(), BootError> {
-        admit_unauthenticated(cfg, container, env)
-    }
 
     fn resolve_settings(&self, cfg: &Config, store: &StoreEntries) -> StoreEntries {
         bfm_service::settings::resolve(cfg, store)
@@ -221,43 +212,11 @@ impl Edition for Local {
     }
 }
 
-/// Refuses an exposed bind unless the operator acknowledged serving it with
-/// no authentication.
-///
-/// # Errors
-///
-/// The refusal names the bind and how to acknowledge it.
-pub fn admit_unauthenticated(cfg: &Config, container: bool, env: &Env) -> Result<(), BootError> {
-    let acknowledged = acknowledged_in_env(env);
-    if let Some(message) =
-        crate::transport::exposure_refusal(&cfg.listen_address, container, acknowledged)
-    {
-        return Err(BootError(message));
-    }
-    if crate::transport::is_exposed(&cfg.listen_address, container) && acknowledged {
-        log::warn(
-            "server",
-            "serving without authentication on an exposed local server as acknowledged",
-            &[],
-        );
-    }
-    Ok(())
-}
-
-fn acknowledged_in_env(env: &Env) -> bool {
-    let raw = env_value(env, "BFM_AUTH_EXPOSURE_ACKNOWLEDGED");
-    matches!(
-        raw.as_deref()
-            .map(|value| value.trim().to_lowercase())
-            .as_deref(),
-        Some("1" | "true" | "yes" | "on")
-    )
-}
 /// Boots the OSS service.
 ///
 /// # Errors
 ///
-/// Fails when exposure, storage, settings or the listener cannot be set up.
+/// Fails when storage, settings or the listener cannot be set up.
 pub async fn boot(cfg: Config, opts: BootOpts) -> Result<Booted, BootError> {
     boot_with(cfg, opts, Local).await
 }
@@ -276,7 +235,6 @@ pub async fn boot_with<E: Edition>(
     log::reset_problems();
     log::set_level(log::Level::parse(cfg.log_level.as_str()).unwrap_or(log::Level::Info));
     let env = opts.env.clone().unwrap_or_else(process_env);
-    edition.admit_exposure(&cfg, opts.container, &env)?;
     bfm_service::backup::open_sink(&cfg).map_err(BootError)?;
     opts.env = Some(env);
     let edition = Arc::new(edition);

@@ -250,25 +250,6 @@ fn is_loopback_host(host: &str) -> bool {
 }
 
 #[must_use]
-pub fn is_exposed(listen_address: &str, container: bool) -> bool {
-    container || !is_loopback_bind(listen_address)
-}
-
-#[must_use]
-pub fn exposure_refusal(
-    listen_address: &str,
-    container: bool,
-    acknowledged: bool,
-) -> Option<String> {
-    if !is_exposed(listen_address, container) || acknowledged {
-        return None;
-    }
-    Some(format!(
-        "refusing to serve without authentication on exposed listen address {listen_address}; bind to loopback or set BFM_AUTH_EXPOSURE_ACKNOWLEDGED=1 to acknowledge access by every reachable client"
-    ))
-}
-
-#[must_use]
 pub fn is_loopback_bind(address: &str) -> bool {
     let address = address.trim().trim_start_matches('[').trim_end_matches(']');
     if address.eq_ignore_ascii_case("localhost") {
@@ -282,17 +263,9 @@ pub fn is_loopback_bind(address: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        BrowserGuardInput, GuardPolicy, ParsedUrl, browser_guard_refusal, exposure_refusal,
-        guard_policy_for, host_refusal, is_api_path,
+        BrowserGuardInput, GuardPolicy, ParsedUrl, browser_guard_refusal, guard_policy_for,
+        host_refusal, is_api_path,
     };
-
-    #[test]
-    fn loopback_is_open_but_non_loopback_exposure_needs_acknowledgment() {
-        assert_eq!(exposure_refusal("127.0.0.1", false, false), None);
-        assert_eq!(exposure_refusal("::1", false, false), None);
-        assert!(exposure_refusal("0.0.0.0", false, false).is_some());
-        assert_eq!(exposure_refusal("0.0.0.0", false, true), None);
-    }
 
     #[test]
     fn host_and_browser_guards_reject_untrusted_origins() {

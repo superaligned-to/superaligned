@@ -118,7 +118,7 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 
 `BFM_UI_DIR` names a directory with a built UI (`index.html` required); `bfm-server` serves it on non-API GET and HEAD paths and exits with an error when `index.html` is missing, and with it unset those paths answer 404.
 
-`bfm-server` and `bfm container` always need `BFM_AUTH_EXPOSURE_ACKNOWLEDGED=1`, whatever the listen address. Requests are accepted only for loopback hosts and the host of `BFM_PUBLIC_URL`.
+`bfm-server` and `bfm container` have no authentication. Requests are accepted only for loopback hosts and the host of `BFM_PUBLIC_URL`.
 
 `bfm migrate-store --to <driver>` copies and verifies the store before switching. The filesystem store of earlier builds was removed: set `storage_driver` to a driver above, then run `bfm migrate-store --from-tree <data_dir>` to copy its memories and state in. Inference and embedding calls go to the providers you configure; embeddings are optional.
 

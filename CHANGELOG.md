@@ -34,6 +34,8 @@ The OSS repository is currently private.
 
 - The `memory` binary and its `memory-<target>.tar.gz` release archive: releases now ship `bfm-<target>.tar.gz` holding only `bfm`, and `install.sh` installs only `bfm`. The `MEMORY_*` environment variables (including the `install.sh` ones, `MEMORY_URL` and `MEMORY_BIN`), the `x-memory-*` request headers and the `x-memory-cache` response header are no longer read or sent. The desktop app no longer looks for `memory`. `bfm upgrade` still migrates an earlier install, and `~/.memory` and `memory.toml` are still found.
 
+- `BFM_AUTH_EXPOSURE_ACKNOWLEDGED`. A non-loopback bind, `bfm container` and `bfm-server` now start without it. The open-source edition has no authentication, so every client that can reach the port has full access. Sign-in is part of the EE edition.
+
 ### Changed
 
 - Recall latency grows less with store size and the result lists are unchanged. Entity cards come from a per-projection index instead of a corpus scan, vector search keeps a bounded top-k (threaded above 16k rows), BM25 ranks only the documents a query touches, MMR diversification intersects interned token ids, query embeddings are cached in process, and the recall log entry is built off the request. On the 30k synthetic store (Apple M4, 10 cores, 16 GB, macOS, embeddings served from a local cache so the provider round trip is excluded, machine under load average 10 to 68, two interleaved runs against the previous main) CPU per recall went from 109 and 112 ms to 59 ms and p50 latency from 220 and 334 ms to 45 ms; p95 and wall-clock figures swing with load. The 14 demo questions still recall 12 of 14 on the default surface and 5 of 5 abstain, with identical result order after warm-up.
