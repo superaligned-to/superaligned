@@ -38,12 +38,12 @@ Every config file of a local install is TOML: `bfm.toml` (the install), `<data_d
 
 Extraction and the durability judge use `llm_provider` and `model_fast` unless a key below overrides them.
 
-| Key | Values | Default |
-| --- | --- | --- |
+| Key                   | Values                       | Default        |
+| --------------------- | ---------------------------- | -------------- |
 | `extraction_provider` | `openai`, `codex`, `chatgpt` | `llm_provider` |
-| `extraction_model` | model name | `model_fast` |
-| `judge_provider` | any `llm_provider` value | `llm_provider` |
-| `judge_model` | model name | `model_fast` |
+| `extraction_model`    | model name                   | `model_fast`   |
+| `judge_provider`      | any `llm_provider` value     | `llm_provider` |
+| `judge_model`         | model name                   | `model_fast`   |
 
 Extraction runs tool calls, so `claude` and `opencode` are refused for it. `openai` and `chatgpt` both read `llm_base_url`, so they cannot be mixed across `llm_provider`, `extraction_provider` and `judge_provider`. A job whose route is unavailable fails with that route's error and is never sent to another provider. Embeddings are configured separately and are not affected.
 
