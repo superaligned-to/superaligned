@@ -18,7 +18,6 @@ use crate::graph::types::{
     EdgeKind, GraphEdge, GraphNode, NodeKind, RelationDefs, edge_id, entity_node_id,
     node_interval_of, resolved_entity_ref,
 };
-use crate::js_text::js_trim;
 use crate::types::{MemoryFile, MemoryLinkKind};
 
 /// How many thread neighbours each memory links to on each side. A thread is a
@@ -65,8 +64,8 @@ pub fn memory_relations(file: &MemoryFile) -> Vec<(String, String)> {
     items
         .iter()
         .filter_map(|item| {
-            let kind = js_trim(item.get("type")?.as_str()?);
-            let target = js_trim(item.get("target")?.as_str()?);
+            let kind = item.get("type")?.as_str()?.trim();
+            let target = item.get("target")?.as_str()?.trim();
             (!kind.is_empty() && !target.is_empty()).then(|| (kind.to_owned(), target.to_owned()))
         })
         .collect()
@@ -114,7 +113,7 @@ pub struct GraphFacts {
 fn trimmed(fm: &crate::types::MemoryFrontmatter, key: &str) -> Option<String> {
     fm.get(key)
         .and_then(crate::js_json::JsonValue::as_str)
-        .map(js_trim)
+        .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(str::to_owned)
 }
@@ -143,7 +142,7 @@ pub fn graph_facts(file: &MemoryFile) -> Option<GraphFacts> {
         thread: trimmed(fm, "threadId"),
         superseded_by: fm
             .superseded_by()
-            .map(js_trim)
+            .map(str::trim)
             .filter(|v| !v.is_empty())
             .map(str::to_owned),
         links: memory_links(file),

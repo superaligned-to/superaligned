@@ -33,8 +33,6 @@
 
 use std::fmt;
 
-use crate::js_text::is_js_whitespace;
-
 /// The flags a Node call site uses. Every shipped call site compiles with the
 /// `u` flag; `i` is on for signal words and never-store rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,8 +291,8 @@ impl Pattern {
             Node::NotWord => self.predicate(text, position, |c| !is_word_char(c)),
             Node::Digit => self.predicate(text, position, |c| c.is_ascii_digit()),
             Node::NotDigit => self.predicate(text, position, |c| !c.is_ascii_digit()),
-            Node::Space => self.predicate(text, position, is_js_whitespace),
-            Node::NotSpace => self.predicate(text, position, |c| !is_js_whitespace(c)),
+            Node::Space => self.predicate(text, position, char::is_whitespace),
+            Node::NotSpace => self.predicate(text, position, |c| !char::is_whitespace(c)),
             Node::WordBoundary(want) => {
                 let before = position
                     .checked_sub(1)
@@ -432,7 +430,7 @@ impl Pattern {
             }
             ClassItem::Word => self.is_word_char(actual),
             ClassItem::Digit => actual.is_ascii_digit(),
-            ClassItem::Space => is_js_whitespace(actual),
+            ClassItem::Space => char::is_whitespace(actual),
         }
     }
 

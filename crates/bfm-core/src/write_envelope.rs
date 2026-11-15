@@ -14,7 +14,6 @@
 use crate::category_vocab::CategoryVocab;
 use crate::content_hash::compute_hash;
 use crate::js_json::JsonValue;
-use crate::js_text::js_trim;
 use crate::types::{
     ImportanceScore, MemoryFrontmatter, MemoryLink, MemorySubject, MemoryWrite, ProvenanceSource,
 };
@@ -91,7 +90,7 @@ fn fatal(message: impl Into<String>) -> EnvelopeError {
 }
 
 fn require_instant(raw: &str, field: &str) -> Result<String, EnvelopeError> {
-    let trimmed = js_trim(raw);
+    let trimmed = raw.trim();
     if trimmed.is_empty() || crate::temporal::parse_instant(trimmed).is_none() {
         return Err(fatal(format!(
             "{field} must be a parseable ISO 8601 timestamp"
@@ -102,7 +101,7 @@ fn require_instant(raw: &str, field: &str) -> Result<String, EnvelopeError> {
 
 fn id_for(input: &MemoryWriteInput, created_at: &str) -> Result<String, EnvelopeError> {
     if let Some(id) = &input.id {
-        let trimmed = js_trim(id);
+        let trimmed = id.trim();
         if trimmed.is_empty() {
             return Err(fatal("id, when supplied, must not be blank"));
         }
@@ -138,13 +137,13 @@ pub fn compose_memory_envelope_in(
         notes.push(format!("dropped {field}: {reason}"));
     };
 
-    let content = js_trim(&input.content);
+    let content = input.content.trim();
     if content.is_empty() {
         return Err(fatal("content must not be empty"));
     }
     let content = content.to_owned();
 
-    let category = js_trim(&input.category);
+    let category = input.category.trim();
     if !vocab.knows(category) {
         return Err(fatal(format!(
             "category must be one of: {}",
@@ -152,11 +151,11 @@ pub fn compose_memory_envelope_in(
         )));
     }
 
-    let source = js_trim(&input.source);
+    let source = input.source.trim();
     if source.is_empty() {
         return Err(fatal("source must not be empty"));
     }
-    let namespace = js_trim(&input.namespace);
+    let namespace = input.namespace.trim();
     if namespace.is_empty() {
         return Err(fatal("namespace must not be empty"));
     }
@@ -182,7 +181,7 @@ pub fn compose_memory_envelope_in(
 
     let mut observed_at = context.now.clone();
     if let Some(value) = &input.observed_at {
-        let trimmed = js_trim(value);
+        let trimmed = value.trim();
         match crate::temporal::parse_instant(trimmed) {
             Some(_) => observed_at = trimmed.to_owned(),
             None => {
@@ -196,7 +195,7 @@ pub fn compose_memory_envelope_in(
 
     let mut subject: Option<MemorySubject> = None;
     if let Some(value) = &input.subject {
-        let candidate = js_trim(value);
+        let candidate = value.trim();
         match MemorySubject::parse(candidate) {
             Some(parsed) => subject = Some(parsed),
             None => {
@@ -226,7 +225,7 @@ pub fn compose_memory_envelope_in(
     if let Some(values) = &input.tags {
         let cleaned: Vec<String> = values
             .iter()
-            .map(|tag| js_trim(tag).to_owned())
+            .map(|tag| tag.trim().to_owned())
             .filter(|tag| !tag.is_empty())
             .collect();
         if cleaned.len() != values.len() {
@@ -270,7 +269,7 @@ pub fn compose_memory_envelope_in(
     if let Some(values) = &input.derived_from {
         let cited: Vec<String> = values
             .iter()
-            .map(|id| js_trim(id).to_owned())
+            .map(|id| id.trim().to_owned())
             .filter(|id| !id.is_empty())
             .collect();
         // A derived memory with no surviving citation is an unattributed

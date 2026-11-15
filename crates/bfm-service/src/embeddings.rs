@@ -15,7 +15,6 @@
 use std::sync::{Arc, Mutex};
 
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 
 use crate::llm::{LlmError, TransportFuture};
 
@@ -51,7 +50,7 @@ pub fn space_id(
     dimensions: f64,
     revision: Option<&str>,
 ) -> Result<String, EmbeddingSpaceError> {
-    let name = js_trim(model);
+    let name = model.trim();
     if name.is_empty() {
         return Err(EmbeddingSpaceError {
             message: "an embedding space needs a model name".to_owned(),
@@ -65,7 +64,7 @@ pub fn space_id(
             ),
         });
     }
-    let rev = revision.map(js_trim).unwrap_or("");
+    let rev = revision.map(str::trim).unwrap_or("");
     Ok(if rev.is_empty() {
         format!("{name}@{}", dimensions as u32)
     } else {
@@ -80,10 +79,10 @@ pub fn make_space(
     revision: Option<&str>,
 ) -> Result<EmbeddingSpace, EmbeddingSpaceError> {
     let id = space_id(model, dimensions, revision)?;
-    let rev = revision.map(js_trim).unwrap_or("");
+    let rev = revision.map(str::trim).unwrap_or("");
     Ok(EmbeddingSpace {
         id,
-        model: js_trim(model).to_owned(),
+        model: model.trim().to_owned(),
         dimensions: dimensions as u32,
         revision: if rev.is_empty() {
             None
@@ -281,7 +280,7 @@ pub fn cosine(a: &[f64], b: &[f64]) -> f64 {
 
 /// `embeddingsUrl`.
 pub fn embeddings_url(base_url: &str) -> Result<String, EmbeddingError> {
-    let trimmed = js_trim(base_url).trim_end_matches('/').to_owned();
+    let trimmed = base_url.trim().trim_end_matches('/').to_owned();
     if trimmed.is_empty() {
         return Err(EmbeddingError::rejected("the embedding base URL is empty"));
     }
@@ -292,7 +291,7 @@ pub fn embeddings_url(base_url: &str) -> Result<String, EmbeddingError> {
 #[must_use]
 pub fn build_headers(api_key: Option<&str>) -> Vec<(String, String)> {
     let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
-    let key = api_key.map(js_trim).unwrap_or("");
+    let key = api_key.map(str::trim).unwrap_or("");
     if !key.is_empty() {
         headers.push(("authorization".to_owned(), format!("Bearer {key}")));
     }
@@ -647,7 +646,7 @@ impl Embeddings for OpenAiEmbeddings {
                 return Ok(Vec::new());
             }
             for text in texts {
-                if js_trim(text).is_empty() {
+                if text.trim().is_empty() {
                     return Err(EmbeddingError::rejected(
                         "refusing to embed an empty string",
                     ));

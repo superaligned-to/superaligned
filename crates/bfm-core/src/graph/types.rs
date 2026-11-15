@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::entity_type::EntitySubtype;
-use crate::js_text::{js_to_lowercase, js_trim};
 use crate::types::MemoryFrontmatter;
 
 pub const EDGE_KINDS: [EdgeKind; 7] = [
@@ -251,7 +250,7 @@ pub fn entity_node_id(entity_ref: &str, resolve: Option<&dyn Fn(&str) -> String>
 /// The canonical spelling behind an entity node id, for classification.
 #[must_use]
 pub fn resolved_entity_ref(entity_ref: &str, resolve: Option<&dyn Fn(&str) -> String>) -> String {
-    let normalized = js_to_lowercase(js_trim(entity_ref));
+    let normalized = entity_ref.trim().to_lowercase();
     match resolve {
         Some(resolve) => resolve(&normalized),
         None => normalized,

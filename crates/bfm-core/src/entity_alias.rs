@@ -15,7 +15,6 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::js_text::{js_to_lowercase, js_trim};
 use crate::namespaces::{encode_namespace, namespace_set};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,7 +48,7 @@ pub struct AliasEntry {
 
 #[must_use]
 pub fn normalize_entity(entity_ref: &str) -> String {
-    js_to_lowercase(js_trim(entity_ref))
+    entity_ref.trim().to_lowercase()
 }
 
 /// `<data_dir>/<encoded namespace>/aliases.jsonl`, the one file per namespace.
@@ -174,7 +173,7 @@ pub fn build_alias_table(entries: &[AliasEntry]) -> AliasTable {
 /// every decision — a hand-edited file is the point.
 #[must_use]
 pub fn parse_alias_line(line: &str) -> Option<AliasEntry> {
-    let trimmed = js_trim(line);
+    let trimmed = line.trim();
     if trimmed.is_empty() {
         return None;
     }
@@ -296,7 +295,7 @@ impl Stamp {
 pub fn normalize_alias_name(name: &str) -> String {
     let words: Vec<&str> = name.split_whitespace().collect();
 
-    js_to_lowercase(&words.join(" "))
+    words.join(" ").to_lowercase()
 }
 
 fn replay(entries: &[AliasEntry], from: &str) -> Vec<String> {

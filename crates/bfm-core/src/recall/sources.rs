@@ -26,9 +26,9 @@ fn line(t: &SourceTurn) -> String {
 pub(super) fn source_chunks(
     selected: &[Ranked],
     seeds: &TurnSeeds<'_>,
-    budget_tokens: i64,
+    budget_tokens: usize,
 ) -> Vec<SectionChunk> {
-    let cap = (budget_tokens as f64 * SOURCE_SHARE) as i64;
+    let cap = (budget_tokens as f64 * SOURCE_SHARE) as usize;
     let mut best: BTreeMap<String, f64> = BTreeMap::new();
     let mut order: Vec<String> = Vec::new();
     let mut offer = |id: &str, score: f64| match best.get_mut(id) {
@@ -53,7 +53,7 @@ pub(super) fn source_chunks(
     });
 
     let mut taken: BTreeSet<String> = BTreeSet::new();
-    let mut used = 0;
+    let mut used: usize = 0;
     for id in &order {
         let Some(core) = seeds.turns.get(id) else {
             continue;
@@ -67,7 +67,7 @@ pub(super) fn source_chunks(
         let cost = |ts: &[&SourceTurn]| {
             ts.iter()
                 .map(|t| estimate_tokens(&line(t)) + 1)
-                .sum::<i64>()
+                .sum::<usize>()
         };
         let whole = cost(&fresh);
         if used + whole <= cap {

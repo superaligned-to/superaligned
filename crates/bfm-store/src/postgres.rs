@@ -59,7 +59,6 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 
 use bfm_core::graph::build::GraphFacts;
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 
 use crate::cache::AnyCache;
@@ -980,7 +979,7 @@ impl Backend {
             .filter(|namespace| !namespace.is_empty())
             .ok_or_else(|| StoreError::message("Memory id and namespace are required"))?;
         let frontmatter = frontmatter_json(&write.frontmatter).to_json_string();
-        let content = js_trim(&write.content);
+        let content = write.content.trim();
         self.transaction_result(|| async {
             let client = self.active_client()?;
             self.lock(&format!("memory:{id}")).await?;
@@ -1114,7 +1113,7 @@ impl Backend {
                     "Memory changed before promotion; retry the request",
                 ));
             }
-            let content = js_trim(&write.content);
+            let content = write.content.trim();
             let frontmatter = frontmatter_json(&write.frontmatter).to_json_string();
             client
                 .execute(MOVE_MEMORY, &[&id, &namespace, &frontmatter, &content])

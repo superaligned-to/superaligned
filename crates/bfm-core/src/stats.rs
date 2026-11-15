@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::js_text::is_js_whitespace;
 use crate::temporal::{effective_invalid_at, effective_valid_at, is_current, parse_instant};
 use crate::types::{MemoryFile, MemoryFrontmatter};
 
@@ -27,7 +26,7 @@ impl StatsItem {
         let mut space = false;
         let mut units = 0;
         for c in file.content.chars() {
-            if is_js_whitespace(c) {
+            if c.is_whitespace() {
                 space = true;
                 continue;
             }
@@ -36,11 +35,11 @@ impl StatsItem {
                 units += 1;
             }
             space = false;
-            if units + c.len_utf16() > 140 {
+            if units + 1 > 140 {
                 break;
             }
             preview.push(c);
-            units += c.len_utf16();
+            units += 1;
         }
         Self {
             id: file.frontmatter.id().unwrap_or_default().to_owned(),

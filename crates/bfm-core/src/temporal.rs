@@ -15,11 +15,10 @@ use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::js_json::JsonValue;
-use crate::js_text::js_trim;
 use crate::types::{MemoryFrontmatter, MemoryStatus, SupersessionCause};
 
 pub fn effective_valid_at(frontmatter: &MemoryFrontmatter) -> Option<&str> {
-    let explicit = frontmatter.valid_at().map(js_trim);
+    let explicit = frontmatter.valid_at().map(str::trim);
     match explicit {
         Some(explicit) if !explicit.is_empty() => Some(explicit),
         _ => frontmatter.created(),
@@ -27,7 +26,7 @@ pub fn effective_valid_at(frontmatter: &MemoryFrontmatter) -> Option<&str> {
 }
 
 pub fn effective_invalid_at(frontmatter: &MemoryFrontmatter) -> Option<&str> {
-    let explicit = frontmatter.invalid_at().map(js_trim);
+    let explicit = frontmatter.invalid_at().map(str::trim);
     if let Some(explicit) = explicit.filter(|explicit| !explicit.is_empty()) {
         return Some(explicit);
     }
@@ -39,7 +38,7 @@ pub fn effective_invalid_at(frontmatter: &MemoryFrontmatter) -> Option<&str> {
     // trade: showing a superseded fact a little past its window beats dropping
     // it from history entirely.
     if frontmatter.status() == Some(MemoryStatus::Superseded) {
-        let fallback = frontmatter.superseded_at().map(js_trim);
+        let fallback = frontmatter.superseded_at().map(str::trim);
         if let Some(fallback) = fallback.filter(|fallback| !fallback.is_empty()) {
             return Some(fallback);
         }
@@ -176,7 +175,7 @@ pub fn lifecycle_of(frontmatter: &MemoryFrontmatter) -> Option<LifecycleEvent> {
     }
     let successor = frontmatter
         .superseded_by()
-        .map(js_trim)
+        .map(str::trim)
         .filter(|successor| !successor.is_empty());
     Some(LifecycleEvent {
         kind: if successor.is_some() {
@@ -215,7 +214,7 @@ pub fn parse_as_of_timestamp(raw: Option<&str>) -> Result<f64, AsOfError> {
             got: "undefined".to_owned(),
         });
     };
-    if js_trim(raw).is_empty() {
+    if raw.trim().is_empty() {
         return Err(AsOfError::NotTimestamp {
             got: format!("\"{raw}\""),
         });
@@ -281,7 +280,7 @@ pub fn iso_instant(ms: f64) -> Option<String> {
 /// `Date.parse`: epoch milliseconds, `None` for an unparseable stamp. Public
 /// because the queue sweep compares stamps.
 pub fn parse_instant(text: &str) -> Option<f64> {
-    let text = js_trim(text);
+    let text = text.trim();
     if let Ok(parsed) = DateTime::parse_from_rfc3339(text) {
         return Some(parsed.timestamp_millis() as f64);
     }
@@ -296,7 +295,7 @@ fn first_text(values: [Option<&str>; 3]) -> Option<&str> {
     values
         .into_iter()
         .flatten()
-        .find(|value| !js_trim(value).is_empty())
+        .find(|value| !value.trim().is_empty())
 }
 
 #[cfg(test)]

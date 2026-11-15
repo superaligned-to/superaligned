@@ -27,7 +27,6 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::{is_js_whitespace, js_trim};
 
 /// A boxed transport future: the transports are async (HTTP, subprocess
 /// supervision) and the trait stays object-safe without a helper crate.
@@ -182,9 +181,9 @@ impl std::error::Error for SchemaValidationError {}
 /// `extractJson`: the model's answer with its optional code fence removed,
 /// falling back to the outermost braces. `Err` carries the raw text.
 pub fn extract_json(raw: &str) -> Result<JsonValue, SchemaValidationError> {
-    let text = js_trim(raw);
+    let text = raw.trim();
     let candidate = match fenced_json(text) {
-        Some(inner) => js_trim(inner),
+        Some(inner) => inner.trim(),
         None => text,
     };
     if let Some(value) = parse_json_value(candidate) {
@@ -202,30 +201,22 @@ pub fn extract_json(raw: &str) -> Result<JsonValue, SchemaValidationError> {
     ))
 }
 
-/// ```` ```(?:json)?\s*([\s\S]{0,200000}?)``` ````: the first fenced block, its
-/// leading whitespace dropped, bounded to 200000 code units like the regex's
-/// window.
+/// The first fenced block, its leading whitespace dropped, bounded to 200000
+/// chars.
 fn fenced_json(text: &str) -> Option<&str> {
     let fence = text.find("```")?;
     let rest = &text[fence + 3..];
     let rest = rest.strip_prefix("json").unwrap_or(rest);
-    let body = rest.trim_start_matches(is_js_whitespace);
+    let body = rest.trim_start_matches(char::is_whitespace);
     let end = body.find("```")?;
-    Some(code_unit_window(&body[..end], 200_000))
+    Some(char_window(&body[..end], 200_000))
 }
 
-/// The first `units` UTF-16 code units of `text` (a cut inside a surrogate
-/// pair stops one unit short; the regex window would split it, and neither
-/// case is representable as a Rust string).
-fn code_unit_window(text: &str, units: usize) -> &str {
-    let mut seen = 0usize;
-    for (index, character) in text.char_indices() {
-        if seen + character.len_utf16() > units {
-            return &text[..index];
-        }
-        seen += character.len_utf16();
+fn char_window(text: &str, n: usize) -> &str {
+    match text.char_indices().nth(n) {
+        Some((i, _)) => &text[..i],
+        None => text,
     }
-    text
 }
 
 fn parse_json_value(text: &str) -> Option<JsonValue> {

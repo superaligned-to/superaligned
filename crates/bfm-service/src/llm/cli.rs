@@ -12,7 +12,6 @@ use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use bfm_core::js_text::js_trim;
 use tokio::io::AsyncWriteExt;
 
 use super::codex::{LoginStatus, SpawnResult};
@@ -281,7 +280,7 @@ fn read_login_shell_path() -> Vec<String> {
         let _ = std::io::Read::read_to_string(&mut out, &mut text);
     }
     text.split(':')
-        .map(js_trim)
+        .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .collect()
@@ -344,7 +343,7 @@ pub async fn probe_flags(
     let version = v
         .stdout
         .lines()
-        .map(js_trim)
+        .map(str::trim)
         .find(|l| !l.is_empty())
         .unwrap_or("unknown version")
         .to_owned();
@@ -528,7 +527,7 @@ mod tests {
         let env = recorded(&cli.dir, "env");
         assert!(!env.contains("secret"), "{env}");
         assert!(env.contains("HOME=/tmp"), "{env}");
-        let seen = PathBuf::from(js_trim(&recorded(&cli.dir, "cwd")));
+        let seen = PathBuf::from(recorded(&cli.dir, "cwd").trim());
         assert_eq!(
             seen.canonicalize().ok(),
             cwd.canonicalize().ok(),

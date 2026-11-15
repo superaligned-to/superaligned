@@ -176,7 +176,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
 
 pub fn require_text(field: &str, val: &JsonValue) -> Result<(), Fault> {
     match val {
-        JsonValue::String(s) if !bfm_core::js_text::js_trim(s).is_empty() => Ok(()),
+        JsonValue::String(s) if !s.trim().is_empty() => Ok(()),
         _ => Err(Fault::bad_request(format!(
             "{field} must be a non-empty string"
         ))),

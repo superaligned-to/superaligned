@@ -5,7 +5,6 @@ use bfm_core::access::AccessContext;
 use bfm_core::category_vocab::CategoryVocab;
 use bfm_core::entity_alias::AliasBook;
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 use bfm_core::types::MemoryFile;
 use bfm_store::port::StorageLike;
 
@@ -230,7 +229,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let policy = self.ingest_policy().await?;
         let text = self.load_import_source(&source, &policy).await?;
         let title = match req.body.get("title") {
-            Some(JsonValue::String(t)) if !js_trim(t).is_empty() => t.clone(),
+            Some(JsonValue::String(t)) if !t.trim().is_empty() => t.clone(),
             _ => slug.clone(),
         };
         let max_chunks = req

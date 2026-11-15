@@ -240,9 +240,9 @@ fn expansion_respects_the_token_budget_rather_than_overflowing_it() {
         Err(error) => panic!("{error}"),
     };
     assert!(
-        js_length(&result.context) <= 900,
+        result.context.chars().count() <= 900,
         "context ran to {} chars",
-        js_length(&result.context)
+        result.context.chars().count()
     );
 }
 

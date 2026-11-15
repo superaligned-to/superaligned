@@ -6,7 +6,6 @@ use std::sync::Arc;
 use bfm_core::access::AccessContext;
 use bfm_core::correction::detect_correction;
 use bfm_core::entity_alias::{AliasEntry, AliasTable};
-use bfm_core::js_text::js_trim;
 use bfm_core::temporal::parse_instant;
 use bfm_core::types::MemoryFile;
 use bfm_store::port::{StorageLike, StoreError};
@@ -112,7 +111,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let policy = self.ingest_policy().await?;
         let at = self.now();
         let observation_id = observation_id_of(&namespace, req, &at);
-        let has_text = !js_trim(&req.content).is_empty();
+        let has_text = !req.content.trim().is_empty();
         let dup = has_text && {
             if let Err(e) = self.sources.load(&self.data_dir, &namespace).await {
                 log::warn(
@@ -223,7 +222,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         observation_id: &str,
         stamp: &Stamp<'_>,
     ) -> Result<bool, Fault> {
-        let has_text = !js_trim(&req.content).is_empty();
+        let has_text = !req.content.trim().is_empty();
         if has_text {
             let turn_at = req.observed_at.clone().unwrap_or_else(|| self.now());
             if screen_content(&req.content, &policy.never_store).store

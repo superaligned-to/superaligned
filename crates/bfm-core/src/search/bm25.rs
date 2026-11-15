@@ -3,31 +3,26 @@
 //! Small enough to hold in process at the scale this deployment targets, and
 //! deterministic so repeated identical queries return identical order.
 //!
-//! Fidelity notes, because ranking scores are compared against recorded Node
-//! vectors at full f64 precision:
-//!
-//! - terms keep first-occurrence order after dedupe, as `[...new Set(...)]`
-//!   does, so the per-document summation order — and therefore the last bits of
-//!   a score — matches Node;
-//! - ties break on id ascending, and the comparator that Node writes as
-//!   `b.score - a.score` is a total order on our scores (no NaN reaches a sort:
-//!   every document's score starts at 0 and only grows);
-//! - `t.length > 1` is the UTF-16 length, which is what `js_length` answers.
+//! Determinism rules: terms keep first-occurrence order after dedupe, so the
+//! per-document summation order is fixed; ties break on id ascending.
 
 use std::collections::{HashMap, HashSet};
-
-use crate::js_text::{js_length, js_to_lowercase, split_on_non_word};
 
 const K1: f64 = 1.2;
 const B: f64 = 0.75;
 
-/// `text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1)`.
+pub(crate) fn words(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
 #[must_use]
 pub fn tokenize(text: &str) -> Vec<String> {
-    let lowered = js_to_lowercase(text);
-    split_on_non_word(&lowered)
+    let lowered = text.to_lowercase();
+    words(&lowered)
         .into_iter()
-        .filter(|token| js_length(token) > 1)
+        .filter(|t| t.chars().count() > 1)
         .map(str::to_owned)
         .collect()
 }
@@ -187,7 +182,7 @@ impl Bm25Index {
                 } else {
                     self.docs[i].length as f64 / self.avg_length
                 };
-                // The expression order matches the Node line so the f64
+                // The expression order is fixed so the f64
                 // rounding matches too.
                 if scores[i] == 0.0 {
                     touched.push(i);

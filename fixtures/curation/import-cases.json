@@ -252,10 +252,10 @@
       ]
     },
     {
-      "name": "utf-16 length",
+      "name": "code-point length",
       "text": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\n\n\ud83d\ude00\ud83d\ude00\ud83d\ude00\n\n\ud83d\ude00",
       "opts": {
-        "maxChars": 14
+        "maxChars": 10
       },
       "ok": [
         {
@@ -446,15 +446,15 @@
       "error": "document splits into more than 2 chunks; raise maxChunks or import it in parts"
     },
     {
-      "name": "unicode whitespace is trimmed",
+      "name": "unicode whitespace is trimmed, BOM is kept",
       "text": "\u00a0\ufeffpara\u3000\n\n\u2003next\u2003",
       "opts": {},
       "ok": [
         {
           "index": 0,
           "breadcrumb": [],
-          "text": "para\n\nnext",
-          "hash": "dbe09115aa7db953"
+          "text": "\ufeffpara\n\nnext",
+          "hash": "b67ca8cac76300a3"
         }
       ]
     }

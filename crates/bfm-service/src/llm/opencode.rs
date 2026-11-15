@@ -13,7 +13,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 
 use super::cli::{CliCall, CliRunner, Readiness, discover, probe_flags, workspace};
 use super::codex::{LoginStatus, build_prompt, summarize_stderr};
@@ -67,7 +66,7 @@ pub fn read_session_list(stdout: &str) -> Vec<String> {
     stdout
         .lines()
         .filter_map(|l| l.split('\t').next())
-        .map(js_trim)
+        .map(str::trim)
         .filter(|id| id.starts_with("ses_"))
         .map(str::to_owned)
         .collect()
@@ -119,7 +118,7 @@ fn tokens(part: &JsonValue, key: &str) -> f64 {
 pub fn read_events(stdout: &str) -> Events {
     let mut ev = Events::default();
     for line in stdout.lines() {
-        let line = js_trim(line);
+        let line = line.trim();
         if !line.starts_with('{') {
             continue;
         }
@@ -270,7 +269,7 @@ impl OpenCodeTransport {
                 }
             )));
         }
-        let content = js_trim(&ev.text).to_owned();
+        let content = ev.text.trim().to_owned();
         if content.is_empty() {
             return Err(LlmError::message("opencode run produced no output"));
         }
@@ -325,7 +324,7 @@ impl Transport for OpenCodeTransport {
 /// `opencode auth list` prints one stored credential per line.
 #[must_use]
 pub fn read_login(code: Option<i32>, stdout: &str) -> LoginStatus {
-    let n = stdout.lines().filter(|l| !js_trim(l).is_empty()).count();
+    let n = stdout.lines().filter(|l| !l.trim().is_empty()).count();
     let authenticated = code == Some(0) && n > 0;
     LoginStatus {
         authenticated,
@@ -541,10 +540,7 @@ mod tests {
             );
             let cwd = recorded(&cli.dir, "cwd");
             assert!(cwd.contains("memory-opencode-"), "{cwd}");
-            assert!(
-                !Path::new(js_trim(&cwd)).exists(),
-                "the workspace is removed"
-            );
+            assert!(!Path::new(cwd.trim()).exists(), "the workspace is removed");
         }
 
         #[tokio::test]

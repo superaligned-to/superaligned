@@ -1,5 +1,3 @@
-use bfm_core::js_text::{is_js_whitespace, js_length, js_trim};
-
 use crate::sha1::sha1_hex;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,10 +34,10 @@ fn heading_of(line: &str) -> Option<(usize, &str)> {
         return None;
     }
     let rest = &line[depth..];
-    if !rest.starts_with(is_js_whitespace) {
+    if !rest.starts_with(char::is_whitespace) {
         return None;
     }
-    let title = js_trim(rest);
+    let title = rest.trim();
     if title.is_empty() || title.contains(['\r', '\u{2028}', '\u{2029}']) {
         return None;
     }
@@ -52,7 +50,7 @@ struct Section {
 }
 
 fn has_text(lines: &[String]) -> bool {
-    lines.iter().any(|l| !js_trim(l).is_empty())
+    lines.iter().any(|l| !l.trim().is_empty())
 }
 
 fn split_lines(text: &str) -> Vec<&str> {
@@ -133,13 +131,13 @@ fn pack(lines: &[String], max_chars: usize) -> Vec<String> {
     let joined = lines.join("\n");
     let paragraphs: Vec<&str> = split_paragraphs(&joined)
         .into_iter()
-        .map(js_trim)
+        .map(str::trim)
         .filter(|p| !p.is_empty())
         .collect();
     let mut out = Vec::new();
     let mut buf = String::new();
     for p in paragraphs {
-        if !buf.is_empty() && js_length(&buf) + js_length(p) + 2 > max_chars {
+        if !buf.is_empty() && buf.chars().count() + p.chars().count() + 2 > max_chars {
             out.push(std::mem::take(&mut buf));
             buf = p.to_owned();
             continue;
@@ -159,7 +157,7 @@ fn pack(lines: &[String], max_chars: usize) -> Vec<String> {
 pub fn chunk_document(text: &str, opts: &ChunkOptions) -> Result<Vec<Chunk>, ChunkError> {
     let max_chars = opts.max_chars.unwrap_or(DEFAULT_MAX_CHARS);
     let max_chunks = opts.max_chunks.unwrap_or(DEFAULT_MAX_CHUNKS);
-    if js_trim(text).is_empty() {
+    if text.trim().is_empty() {
         return Ok(Vec::new());
     }
     let mut out: Vec<Chunk> = Vec::new();

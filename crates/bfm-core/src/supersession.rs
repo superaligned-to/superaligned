@@ -11,7 +11,6 @@
 //! whatever came before.
 
 use crate::js_json::JsonValue;
-use crate::js_text::js_trim;
 use crate::temporal::effective_valid_at;
 use crate::types::{MemoryFile, MemoryFrontmatter, SupersessionCause};
 
@@ -23,7 +22,7 @@ pub fn claim_key(fm: &MemoryFrontmatter, resolve: Resolve<'_>) -> Option<String>
     let entity = fm
         .get("entityRef")
         .and_then(JsonValue::as_str)
-        .map(js_trim)
+        .map(str::trim)
         .filter(|entity| !entity.is_empty())?;
     let identity = match resolve {
         Some(resolve) => resolve(entity),
@@ -65,7 +64,7 @@ pub fn supersession_key(fm: &MemoryFrontmatter, resolve: Resolve<'_>) -> Option<
     let namespace = fm
         .get("namespace")
         .and_then(JsonValue::as_str)
-        .map(js_trim)
+        .map(str::trim)
         .filter(|namespace| !namespace.is_empty())?;
     let claim = claim_key(fm, resolve)?;
     Some(format!("{namespace}\u{0}{claim}"))

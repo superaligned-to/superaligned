@@ -13,7 +13,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bfm_core::js_text::{is_js_whitespace, js_length, js_trim};
 use sha2::{Digest, Sha256};
 
 use crate::signal::{SignalLevel, SignalWords, scan_signals};
@@ -117,15 +116,13 @@ pub struct BufferEntry {
     pub opened_at_ms: f64,
 }
 
-/// `text.trim().replace(/\s+/gu, " ").toLowerCase()` — JS trim, JS whitespace
-/// runs collapsed to one space, Unicode lowercasing.
 #[must_use]
 pub fn normalize(text: &str) -> String {
-    let trimmed = js_trim(text);
+    let trimmed = text.trim();
     let mut out = String::with_capacity(trimmed.len());
     let mut in_run = false;
     for character in trimmed.chars() {
-        if is_js_whitespace(character) {
+        if character.is_whitespace() {
             if !in_run {
                 out.push(' ');
                 in_run = true;
@@ -192,7 +189,7 @@ impl TurnBuffer {
         policy: &BufferPolicy,
         observation_id: Option<&str>,
     ) -> Result<AddResult, BufferError> {
-        if js_trim(key).is_empty() {
+        if key.trim().is_empty() {
             return Err(BufferError {
                 message: "a buffer key is required".to_owned(),
             });
@@ -220,7 +217,7 @@ impl TurnBuffer {
         let chars: f64 = entry
             .turns
             .iter()
-            .map(|turn| js_length(js_trim(&turn.content)) as f64)
+            .map(|turn| turn.content.trim().chars().count() as f64)
             .sum();
         let elapsed_min = (now - entry.opened_at_ms) / 60_000.0;
 

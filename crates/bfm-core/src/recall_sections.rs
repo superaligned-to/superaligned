@@ -85,16 +85,13 @@ pub fn section_order() -> [SectionId; 4] {
 /// Four characters per token for Latin text, closer to one for CJK. Exact
 /// counting would need the model's tokenizer, which is not available offline;
 /// over-estimating CJK is the safe direction for a budget.
-///
-/// `for (const ch of text)` iterates code points in JavaScript and `chars()`
-/// does the same here; a lone astral character is one token either way.
 #[must_use]
-pub fn estimate_tokens(text: &str) -> i64 {
+pub fn estimate_tokens(text: &str) -> usize {
     if text.is_empty() {
         return 0;
     }
-    let mut latin: i64 = 0;
-    let mut wide: i64 = 0;
+    let mut latin: usize = 0;
+    let mut wide: usize = 0;
     for character in text.chars() {
         if is_wide(character) {
             wide += 1;
@@ -102,8 +99,7 @@ pub fn estimate_tokens(text: &str) -> i64 {
             latin += 1;
         }
     }
-    // Math.ceil(latin / 4) + wide.
-    (latin as f64 / 4.0).ceil() as i64 + wide
+    latin.div_ceil(4) + wide
 }
 
 /// The `/[　-鿿가-힯＀-￯]/u` ranges, verbatim: U+3000–U+9FFF, U+AC00–U+D7AF

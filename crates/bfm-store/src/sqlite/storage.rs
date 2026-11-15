@@ -5,7 +5,6 @@ use rusqlite::{OptionalExtension as _, Row, Transaction};
 
 use bfm_core::graph::build::GraphFacts;
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 
 use super::{Bump, Db};
@@ -220,7 +219,7 @@ impl StorageLike for SqliteStorage {
             .ok_or_else(required)?
             .to_owned();
         let fm = frontmatter_json(&write.frontmatter);
-        let content = js_trim(&write.content).to_owned();
+        let content = write.content.trim().to_owned();
         let locator = self.locator_for(&id);
         self.db
             .mutate(move |tx| {
@@ -498,7 +497,7 @@ impl StorageLike for SqliteStorage {
                         "Memory changed before promotion; retry the request",
                     ));
                 }
-                let content = js_trim(&write.content).to_owned();
+                let content = write.content.trim().to_owned();
                 tx.execute(
                     "update memories set namespace = ?2, frontmatter = ?3, content = ?4 where id = ?1",
                     (&id, &ns, frontmatter_json(&write.frontmatter), &content),

@@ -22,7 +22,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::js_text::js_trim;
 use crate::namespaces::{namespace_set, namespace_set_key};
 use crate::search::bm25::Bm25Index;
 use crate::search::port::{SearchBackend, SearchHit, SearchOk, SearchOutcome, SearchQuery};
@@ -80,7 +79,7 @@ impl SearchBackend for LocalSearchBackend<'_> {
     }
 
     fn search(&mut self, query: &SearchQuery) -> SearchOutcome {
-        if js_trim(&query.namespace).is_empty() {
+        if query.namespace.trim().is_empty() {
             return SearchOutcome::Err {
                 error: "a namespace is required".to_owned(),
             };

@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
@@ -71,7 +70,7 @@ const NO_RESOLVE: &str = "url host did not resolve";
 pub fn parse_import_source(body: &JsonValue) -> Result<ImportSource, ImportSourceError> {
     let Some(src) = body.get("source") else {
         return match body.get("text") {
-            Some(JsonValue::String(t)) if !js_trim(t).is_empty() => Ok(ImportSource {
+            Some(JsonValue::String(t)) if !t.trim().is_empty() => Ok(ImportSource {
                 kind: ImportSourceKind::Text,
                 val: t.clone(),
             }),
@@ -93,7 +92,7 @@ pub fn parse_import_source(body: &JsonValue) -> Result<ImportSource, ImportSourc
         }
     };
     match src.get("value") {
-        Some(JsonValue::String(v)) if !js_trim(v).is_empty() => Ok(ImportSource {
+        Some(JsonValue::String(v)) if !v.trim().is_empty() => Ok(ImportSource {
             kind,
             val: v.clone(),
         }),

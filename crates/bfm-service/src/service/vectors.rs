@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bfm_core::js_text::js_trim;
 use bfm_core::namespaces::{namespace_set, namespace_set_key};
 use bfm_core::search::bm25::Bm25Index;
 use bfm_core::search::port::{SearchBackend, SearchHit, SearchOk, SearchOutcome, SearchQuery};
@@ -255,7 +254,7 @@ impl<'a> ArmedSearch<'a> {
 
 impl SearchBackend for ArmedSearch<'_> {
     fn search(&mut self, query: &SearchQuery) -> SearchOutcome {
-        if js_trim(&query.namespace).is_empty() {
+        if query.namespace.trim().is_empty() {
             return SearchOutcome::Err {
                 error: "a namespace is required".to_owned(),
             };

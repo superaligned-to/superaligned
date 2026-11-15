@@ -1,6 +1,5 @@
 use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 use bfm_core::log;
 use bfm_core::source_turn::SourceTurn;
 use bfm_core::temporal::{iso_instant, parse_instant};
@@ -174,7 +173,7 @@ struct Prepared {
 fn text_of<'a>(body: &'a Value, key: &str) -> Option<&'a str> {
     body.get(key)
         .and_then(Value::as_str)
-        .filter(|t| !js_trim(t).is_empty())
+        .filter(|t| !t.trim().is_empty())
 }
 
 fn access_of(ctx: &AccessContext<'_>) -> Access {
@@ -255,7 +254,7 @@ struct Common<'a> {
 fn opt_text(raw: &Value, key: &str, invalid: Reject) -> Result<Option<String>, Reject> {
     match raw.get(key) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(t)) if !js_trim(t).is_empty() => Ok(Some(t.clone())),
+        Some(Value::String(t)) if !t.trim().is_empty() => Ok(Some(t.clone())),
         Some(_) => Err(invalid),
     }
 }

@@ -164,7 +164,7 @@ pub fn normalise_slug(raw: &JsonValue) -> Result<String, ImportError> {
     let JsonValue::String(raw) = raw else {
         return Err(ImportError("slug must be a string".to_owned()));
     };
-    let lowered = bfm_core::js_text::js_trim(raw).to_lowercase();
+    let lowered = raw.trim().to_lowercase();
     let mut slug = String::new();
     let mut gap = false;
     for c in lowered.chars() {

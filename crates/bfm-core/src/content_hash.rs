@@ -2,22 +2,19 @@
 //! dedup check. Mixing raw and rendered forms is how dedup silently stops
 //! matching, so every caller goes through here and hashes the raw body.
 //!
-//! `normalize_content` is the exact Node chain — trailing whitespace off each
-//! line, the whole text trimmed, runs of three or more newlines collapsed to
-//! two — with ECMAScript whitespace (`crate::js_text`), because dedup and the
-//! cache keys depend on the digest this produces.
+//! `normalize_content` trims trailing whitespace off each line, trims the whole
+//! text and collapses runs of three or more newlines to two, because dedup and
+//! the cache keys depend on the digest this produces.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest, Sha256};
 
-use crate::js_text::{js_trim, js_trim_end};
-
 #[must_use]
 pub fn normalize_content(content: &str) -> String {
-    let lines: Vec<&str> = content.split('\n').map(js_trim_end).collect();
+    let lines: Vec<&str> = content.split('\n').map(str::trim_end).collect();
     let joined = lines.join("\n");
-    collapse_newline_runs(js_trim(&joined))
+    collapse_newline_runs(joined.trim())
 }
 
 #[must_use]
@@ -127,13 +124,13 @@ mod tests {
     }
 
     #[test]
-    fn the_javascript_whitespace_set_is_what_gets_trimmed() {
-        // U+2028 is a JS LineTerminator, so it goes with the trailing run.
+    fn trims_unicode_whitespace() {
         assert_eq!(normalize_content("x\u{2028}\n\n\nEND  "), "x\n\nEND");
-        // The BOM is JS whitespace even though it is not Unicode White_Space.
-        assert_eq!(normalize_content("\u{feff}body\u{feff}"), "body");
-        // NEL is Unicode White_Space but not JS whitespace, so it stays.
-        assert_eq!(normalize_content("\u{85}bad\u{85}"), "\u{85}bad\u{85}");
+        assert_eq!(
+            normalize_content("\u{feff}body\u{feff}"),
+            "\u{feff}body\u{feff}"
+        );
+        assert_eq!(normalize_content("\u{85}bad\u{85}"), "bad");
     }
 
     #[test]

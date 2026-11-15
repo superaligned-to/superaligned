@@ -313,7 +313,7 @@ impl fmt::Display for JsonValue {
 
 /// ECMAScript `StringNumericLiteral`: the grammar `Number(string)` accepts.
 fn string_to_number(text: &str) -> f64 {
-    let trimmed = crate::js_text::js_trim(text);
+    let trimmed = text.trim();
     if trimmed.is_empty() {
         return 0.0;
     }

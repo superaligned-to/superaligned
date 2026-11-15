@@ -22,7 +22,6 @@ pub mod frontmatter;
 pub mod graph;
 pub mod importance;
 pub mod js_json;
-pub mod js_text;
 pub mod log;
 pub mod log_scrub;
 pub mod metrics;

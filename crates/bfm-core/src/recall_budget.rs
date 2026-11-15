@@ -4,21 +4,15 @@
 //! because enforcing them in different places is how one silently stops
 //! applying. Memories are never rendered partially: a half-quoted memory reads
 //! as a complete one and the agent has no way to know it was cut.
-//!
-//! Units: every character count here is a JavaScript string length (UTF-16 code
-//! units), and the one code-point cut inside `render_truncatable` is the
-//! recorded mixture rather than a tidy-up. The budgets arrive as `i64` so the
-//! running arithmetic can go negative the way a JS number does.
 
 use std::collections::BTreeMap;
 
-use crate::js_text::{js_code_point_prefix, js_length, js_trim};
 use crate::recall_sections::{
     MEMORIES_SECTION, SectionId, estimate_tokens, section_max_chars, section_order, section_title,
 };
 
 pub const SEPARATOR: &str = "\n\n---\n\n";
-const SEPARATOR_CHARS: i64 = SEPARATOR.len() as i64; // 7 ASCII characters
+const SEPARATOR_CHARS: usize = SEPARATOR.len();
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SectionChunk {
@@ -96,15 +90,15 @@ pub struct AssembleResult {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
-    pub chars: i64,
-    pub tokens: i64,
+    pub chars: usize,
+    pub tokens: usize,
 }
 
 #[must_use]
 pub fn assemble_sections(buckets: &[SectionBucket], budget: Budget) -> AssembleResult {
     // A zero budget omits everything and says so. Coercing it upward would
     // break the documented contract that zero disables injection.
-    if budget.chars <= 0 || budget.tokens <= 0 {
+    if budget.chars == 0 || budget.tokens == 0 {
         return AssembleResult {
             context: String::new(),
             truncated: true,
@@ -117,8 +111,6 @@ pub fn assemble_sections(buckets: &[SectionBucket], budget: Budget) -> AssembleR
         };
     }
 
-    // `new Map(buckets.map(...))`: a duplicate section id keeps the last
-    // bucket, as a Map construction does.
     let mut by_id: BTreeMap<SectionId, &SectionBucket> = BTreeMap::new();
     for bucket in buckets {
         by_id.insert(bucket.id, bucket);
@@ -131,10 +123,7 @@ pub fn assemble_sections(buckets: &[SectionBucket], budget: Budget) -> AssembleR
                 .is_some_and(|bucket| !bucket.chunks.is_empty())
         })
         .collect();
-    let memory_index = order
-        .iter()
-        .position(|id| *id == MEMORIES_SECTION)
-        .map(|index| index as i64);
+    let memory_index = order.iter().position(|id| *id == MEMORIES_SECTION);
 
     // The reserve covers the memory, its separator AND the memories heading —
     // holding back only the memory leaves the heading to eat it.
@@ -147,12 +136,11 @@ pub fn assemble_sections(buckets: &[SectionBucket], budget: Budget) -> AssembleR
     let mut rendered: Vec<String> = Vec::new();
     let mut included_memories: Vec<IncludedMemory> = Vec::new();
     let mut omitted: Vec<SectionId> = Vec::new();
-    let mut used_chars: i64 = 0;
-    let mut used_tokens: i64 = 0;
+    let mut used_chars: usize = 0;
+    let mut used_tokens: usize = 0;
     let mut truncated = false;
 
     for (position, id) in order.iter().enumerate() {
-        let position = position as i64;
         let Some(bucket) = by_id.get(id).copied() else {
             continue;
         };
@@ -174,7 +162,7 @@ pub fn assemble_sections(buckets: &[SectionBucket], budget: Budget) -> AssembleR
         let hold_back_chars = if hold_back {
             reserve.map_or(0, |reserve| reserve.chars)
                 + SEPARATOR_CHARS
-                + js_length(&memories_heading) as i64
+                + memories_heading.chars().count()
         } else {
             0
         };
@@ -190,19 +178,21 @@ pub fn assemble_sections(buckets: &[SectionBucket], budget: Budget) -> AssembleR
         // the section's own allocation rather than out of the reserve held for
         // memories.
         let heading = format!("## {}\n\n", section_title(*id));
-        let cap = section_max_chars(*id).map_or(i64::MAX, |cap| cap as i64);
-        let available_chars = (budget.chars
-            - used_chars
-            - separator_chars
-            - hold_back_chars
-            - js_length(&heading) as i64)
+        let cap = section_max_chars(*id).unwrap_or(usize::MAX);
+        let available_chars = budget
+            .chars
+            .saturating_sub(used_chars)
+            .saturating_sub(separator_chars)
+            .saturating_sub(hold_back_chars)
+            .saturating_sub(heading.chars().count())
             .min(cap);
-        let available_tokens = budget.tokens
-            - used_tokens
-            - separator_tokens
-            - hold_back_tokens
-            - estimate_tokens(&heading);
-        if available_chars <= 0 || available_tokens <= 0 {
+        let available_tokens = budget
+            .tokens
+            .saturating_sub(used_tokens)
+            .saturating_sub(separator_tokens)
+            .saturating_sub(hold_back_tokens)
+            .saturating_sub(estimate_tokens(&heading));
+        if available_chars == 0 || available_tokens == 0 {
             truncated = true;
             omitted.push(*id);
             continue;
@@ -230,7 +220,7 @@ pub fn assemble_sections(buckets: &[SectionBucket], budget: Budget) -> AssembleR
         }
 
         let block = format!("{heading}{}", body.text);
-        used_chars += js_length(&block) as i64 + separator_chars;
+        used_chars += block.chars().count() + separator_chars;
         used_tokens += estimate_tokens(&block) + separator_tokens;
         rendered.push(block);
     }
@@ -248,7 +238,7 @@ fn first_atomic_reserve(bucket: Option<&SectionBucket>, budget: Budget) -> Optio
         if !chunk.atomic {
             continue;
         }
-        let chars = js_length(&chunk.text) as i64;
+        let chars = chunk.text.chars().count();
         let tokens = estimate_tokens(&chunk.text);
         if chars <= budget.chars && tokens <= budget.tokens {
             return Some(Reserve { chars, tokens });
@@ -259,8 +249,8 @@ fn first_atomic_reserve(bucket: Option<&SectionBucket>, budget: Budget) -> Optio
 
 #[derive(Clone, Copy)]
 struct Reserve {
-    chars: i64,
-    tokens: i64,
+    chars: usize,
+    tokens: usize,
 }
 
 struct Body {
@@ -274,13 +264,13 @@ const UNDATED: &str = "Undated";
 /// first, with undated memories last. Headings count against the budget when first used.
 fn render_by_day(
     bucket: &SectionBucket,
-    available_chars: i64,
-    available_tokens: i64,
+    available_chars: usize,
+    available_tokens: usize,
     included: &mut Vec<IncludedMemory>,
 ) -> Body {
     let mut groups: BTreeMap<String, (String, Vec<&str>)> = BTreeMap::new();
-    let mut chars: i64 = 0;
-    let mut tokens: i64 = 0;
+    let mut chars: usize = 0;
+    let mut tokens: usize = 0;
     let mut truncated = false;
     for chunk in &bucket.chunks {
         let (key, label) = chunk.day.as_ref().map_or_else(
@@ -289,10 +279,10 @@ fn render_by_day(
         );
         let heading = format!("### {label}");
         let new_group = !groups.contains_key(&key);
-        let cost = js_length(&chunk.text) as i64
+        let cost = chunk.text.chars().count()
             + 2
             + if new_group {
-                js_length(&heading) as i64 + 2
+                heading.chars().count() + 2
             } else {
                 0
             };
@@ -330,21 +320,21 @@ fn render_by_day(
 
 fn render_memories(
     bucket: &SectionBucket,
-    available_chars: i64,
-    available_tokens: i64,
+    available_chars: usize,
+    available_tokens: usize,
     included: &mut Vec<IncludedMemory>,
 ) -> Body {
     if bucket.chunks.iter().any(|c| c.day.is_some()) {
         return render_by_day(bucket, available_chars, available_tokens, included);
     }
     let mut parts: Vec<&str> = Vec::new();
-    let mut chars: i64 = 0;
-    let mut tokens: i64 = 0;
+    let mut chars: usize = 0;
+    let mut tokens: usize = 0;
     let mut truncated = false;
 
     for chunk in &bucket.chunks {
         let join_chars = if parts.is_empty() { 0 } else { 2 };
-        let cost = js_length(&chunk.text) as i64 + join_chars;
+        let cost = chunk.text.chars().count() + join_chars;
         let cost_tokens = estimate_tokens(&chunk.text);
         if chars + cost > available_chars || tokens + cost_tokens > available_tokens {
             // A later, smaller memory may still fit; keep going rather than
@@ -368,28 +358,31 @@ fn render_memories(
     }
 }
 
-fn render_truncatable(bucket: &SectionBucket, available_chars: i64, available_tokens: i64) -> Body {
+fn render_truncatable(
+    bucket: &SectionBucket,
+    available_chars: usize,
+    available_tokens: usize,
+) -> Body {
     let joined = bucket
         .chunks
         .iter()
         .map(|chunk| chunk.text.as_str())
         .collect::<Vec<_>>()
         .join("\n\n");
-    if js_length(&joined) as i64 <= available_chars && estimate_tokens(&joined) <= available_tokens
-    {
+    if joined.chars().count() <= available_chars && estimate_tokens(&joined) <= available_tokens {
         return Body {
             text: joined,
             truncated: false,
         };
     }
     let marker = "\n\n…(trimmed)";
-    let mut cut = (available_chars - js_length(marker) as i64).max(0);
-    let mut text = js_code_point_prefix(&joined, cut);
+    let mut cut = available_chars.saturating_sub(marker.chars().count());
+    let mut text: String = joined.chars().take(cut).collect();
     while !text.is_empty() && estimate_tokens(&text) + estimate_tokens(marker) > available_tokens {
-        cut = (cut as f64 * 0.9).floor() as i64;
-        text = js_code_point_prefix(&joined, cut);
+        cut = cut * 9 / 10;
+        text = joined.chars().take(cut).collect();
     }
-    if js_trim(&text).is_empty() {
+    if text.trim().is_empty() {
         return Body {
             text: String::new(),
             truncated: true,
@@ -449,8 +442,8 @@ mod tests {
             memory("a", &"a".repeat(40)).on_day("2023-05-08", "Monday 8 May 2023"),
             memory("b", &"b".repeat(40)).on_day("2023-05-09", "Tuesday 9 May 2023"),
         ];
-        let heading = js_length("## Relevant memories\n\n") as i64;
-        let one = heading + 40 + 2 + js_length("### Monday 8 May 2023") as i64 + 2;
+        let heading = "## Relevant memories\n\n".chars().count();
+        let one = heading + 40 + 2 + "### Monday 8 May 2023".chars().count() + 2;
         let r = assemble_sections(
             &[SectionBucket::new(SectionId::Memories, chunks)],
             Budget {
@@ -460,7 +453,7 @@ mod tests {
         );
         assert_eq!(r.included_memories, included(&["a"]));
         assert!(r.truncated);
-        assert!(js_length(&r.context) as i64 <= one + 10);
+        assert!(r.context.chars().count() <= one + 10);
     }
 
     #[test]
@@ -483,9 +476,9 @@ mod tests {
             },
         );
         assert!(
-            js_length(&r.context) as i64 <= 900,
+            r.context.chars().count() <= 900,
             "chars {}",
-            js_length(&r.context)
+            r.context.chars().count()
         );
         assert!(estimate_tokens(&r.context) <= 200);
     }
@@ -666,7 +659,7 @@ mod tests {
             },
         );
         assert!(
-            js_length(&r.context) < 2000,
+            r.context.chars().count() < 2000,
             "the profile cap is 1200 chars"
         );
     }

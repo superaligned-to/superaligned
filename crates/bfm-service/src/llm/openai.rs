@@ -18,7 +18,6 @@
 //! and choosing it is the operator's decision.
 
 use bfm_core::js_json::JsonValue;
-use bfm_core::js_text::js_trim;
 
 use super::{
     CompletionResult, CompletionUsage, LlmError, Transport, TransportFuture, TransportRequest,
@@ -26,7 +25,7 @@ use super::{
 
 /// `chatCompletionsUrl`: trim, strip trailing slashes, join the path.
 pub fn chat_completions_url(base_url: &str) -> Result<String, LlmError> {
-    let trimmed = js_trim(base_url).trim_end_matches('/').to_owned();
+    let trimmed = base_url.trim().trim_end_matches('/').to_owned();
     if trimmed.is_empty() {
         return Err(LlmError::message("llm_base_url must not be empty"));
     }
@@ -39,7 +38,7 @@ pub fn chat_completions_url(base_url: &str) -> Result<String, LlmError> {
 #[must_use]
 pub fn build_headers(api_key: Option<&str>) -> Vec<(String, String)> {
     let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
-    let key = api_key.map(js_trim).unwrap_or("");
+    let key = api_key.map(str::trim).unwrap_or("");
     if !key.is_empty() {
         headers.push(("authorization".to_owned(), format!("Bearer {key}")));
     }
@@ -159,7 +158,7 @@ fn read_call(idx: usize, item: &JsonValue) -> Result<RawCall, LlmError> {
         Some(JsonValue::Null) | None => String::new(),
         Some(other) => other.to_json_string(),
     };
-    let args = if js_trim(&raw).is_empty() {
+    let args = if raw.trim().is_empty() {
         JsonValue::Object(Vec::new())
     } else {
         JsonValue::from_json_str(&raw).unwrap_or_else(|_| JsonValue::String(raw.clone()))
@@ -171,7 +170,7 @@ fn read_call(idx: usize, item: &JsonValue) -> Result<RawCall, LlmError> {
 /// where there is one; a bare "HTTP 400" sends an operator to the wrong place.
 #[must_use]
 pub fn describe_failure(status: u16, body: &str) -> String {
-    let text = js_trim(body);
+    let text = body.trim();
     let detail = if text.is_empty() {
         String::new()
     } else {
