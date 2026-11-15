@@ -14,7 +14,7 @@ docker compose up -d --build --wait
 curl -i http://127.0.0.1:8787/readyz
 ```
 
-`/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. The image is built locally as `ghcr.io/superaligned-to/bfm:local`; set `BFM_VERSION` to name another tag. The port is published on loopback only. Set `BFM_PORT` to use a host port other than `8787`.
+`/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. The image is built locally as `ghcr.io/superaligned-to/bfm:local`; edit the `image` tag in `compose.yml` to name another tag. The port is published on loopback only. Edit the `ports` entry in `compose.yml` to use a host port other than `8787`.
 
 Check that it works with a write and a recall:
 
@@ -38,12 +38,11 @@ services:
   bfm:
     environment:
       BFM_LLM_API_KEY: ${BFM_LLM_API_KEY:?set BFM_LLM_API_KEY}
-      BFM_EMBEDDING_DRIVER: openai-compatible
       BFM_EMBEDDING_MODEL: text-embedding-3-small
       BFM_EMBEDDING_API_KEY: ${BFM_EMBEDDING_API_KEY:?set BFM_EMBEDDING_API_KEY}
 ```
 
-Export both keys, then run `docker compose up -d --wait` again. `BFM_LLM_API_KEY` turns on extraction. Embeddings turn on when `BFM_EMBEDDING_DRIVER` is `openai-compatible`. Point `BFM_LLM_BASE_URL` and `BFM_EMBEDDING_BASE_URL` at any OpenAI-compatible endpoint.
+Export both keys, then run `docker compose up -d --wait` again. `BFM_LLM_API_KEY` turns on extraction. Embeddings stay off until you delete the embedding driver line from the `environment` block of `compose.yml`. Point `BFM_LLM_BASE_URL` and `BFM_EMBEDDING_BASE_URL` at any OpenAI-compatible endpoint.
 
 ## No authentication
 
@@ -64,7 +63,6 @@ Setting it is your statement that you control who can reach the port. Publish it
 | `BFM_LLM_BASE_URL`               | none                | OpenAI-compatible endpoint for extraction                                                 |
 | `BFM_MODEL_FAST`                 | none                | Model for extraction                                                                      |
 | `BFM_MODEL_DEEP`                 | none                | Model for the deeper passes                                                               |
-| `BFM_EMBEDDING_DRIVER`           | `openai-compatible` | `openai-compatible` or `none`; `compose.yml` sets `none`                                  |
 | `BFM_EMBEDDING_API_KEY`          | none                | Optional                                                                                  |
 | `BFM_EMBEDDING_MODEL`            | none                | Embedding model name                                                                      |
 | `BFM_EMBEDDING_BASE_URL`         | none                | Must be a URL                                                                             |
@@ -76,7 +74,6 @@ Setting it is your statement that you control who can reach the port. Publish it
 | `BFM_PG_POOL_MAX`                | `10`                | Largest connection pool, 4 to 1000                                                        |
 | `BFM_HTTP_MAX_CONNECTIONS`       | `64`                | Open HTTP connections, 1 to 65535                                                         |
 | `BFM_DATA_DIR`                   | `/data`             | Scratch state directory; the image declares it a volume                                   |
-| `BFM_UI_DIR`                     | `/usr/share/bfm/ui` | Built dashboard. The image sets it; unset, non-API paths answer 404; needs `index.html`   |
 | `BFM_STORAGE_DRIVER`             | `postgres`          | Only `postgres` is accepted; leave it unset                                               |
 | `BFM_CACHE_DRIVER`               | `none`              | `none` or `memory`                                                                        |
 | `BFM_LOG_LEVEL`                  | `info`              | `error`, `warn` or `info`; see [Metrics and logs](#metrics-and-logs)                      |
@@ -128,7 +125,7 @@ An unreadable `sslrootcert` file stops the boot with an error.
 ## Updating
 
 1. Take a provider point-in-time-recovery marker or run `pg_dump`. Migrations only go forward; a new image cannot be rolled back onto an older schema.
-2. Set `BFM_VERSION` to the new tag and run `docker compose pull && docker compose up -d --wait`. Without a registry, run `docker compose up -d --build --wait` from the new source.
+2. Edit the `image` tag in `compose.yml` to the new tag and run `docker compose pull && docker compose up -d --wait`. Without a registry, run `docker compose up -d --build --wait` from the new source.
 3. On boot the server applies pending migrations under a Postgres advisory lock, then `/readyz` turns `200`.
 
 To go back, restore the database from step 1 and run the old tag.
