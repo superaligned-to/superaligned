@@ -1,0 +1,183 @@
+# Self-hosting
+
+BFM self-hosts as one Docker image, `bfm-server`, plus a PostgreSQL database. Updating means pulling a new image tag. The image holds no embedded database and runs as a single replica for one organization.
+
+## Quickstart
+
+The repository ships a `compose.yml` with `bfm-server` and a pgvector PostgreSQL. This path needs no provider keys: extraction and embeddings are off, and recall is keyword-only.
+
+```bash
+git clone git@github.com:superaligned-to/bfm.git
+cd bfm
+export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+docker compose up -d --build --wait
+curl -i http://127.0.0.1:8787/readyz
+```
+
+`/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. The image is built locally as `ghcr.io/superaligned-to/bfm:local`; edit the `image` tag in `compose.yml` to name another tag. The port is published on loopback only. Edit the `ports` entry in `compose.yml` to use a host port other than `8787`.
+
+Check that it works with a write and a recall:
+
+```bash
+curl -s http://127.0.0.1:8787/v1/memories \
+  -H 'content-type: application/json' \
+  -d '{"content":"Use PostgreSQL for the project datastore.","category":"decision"}'
+curl -s http://127.0.0.1:8787/v1/recalls \
+  -H 'content-type: application/json' \
+  -d '{"prompt":"Which datastore do we use?"}'
+```
+
+The dashboard is served at <http://127.0.0.1:8787/>. Stop the stack with `docker compose down`; add `-v` to delete the database and `/data` volumes.
+
+### Add provider keys
+
+`compose.yml` passes only a few variables to the container. Put the rest in a `compose.override.yml` next to it; Compose loads it automatically.
+
+```yaml
+services:
+  bfm:
+    environment:
+      BFM_LLM_API_KEY: ${BFM_LLM_API_KEY:?set BFM_LLM_API_KEY}
+      BFM_EMBEDDING_MODEL: text-embedding-3-small
+      BFM_EMBEDDING_API_KEY: ${BFM_EMBEDDING_API_KEY:?set BFM_EMBEDDING_API_KEY}
+```
+
+Export both keys, then run `docker compose up -d --wait` again. `BFM_LLM_API_KEY` turns on extraction. Embeddings stay off until you delete the embedding driver line from the `environment` block of `compose.yml`. Point `BFM_LLM_BASE_URL` and `BFM_EMBEDDING_BASE_URL` at any OpenAI-compatible endpoint.
+
+## No authentication
+
+This server has no login: it admits every caller that reaches it. Because the image binds `0.0.0.0`, `bfm-server` always refuses to start unless `BFM_AUTH_EXPOSURE_ACKNOWLEDGED=1`, whatever the bind address. `compose.yml` sets it for you.
+
+Setting it is your statement that you control who can reach the port. Publish it on loopback or a private network, or put it behind a proxy that authenticates callers. Authentication is planned and is not part of this release.
+
+## Environment reference
+
+`bfm-server` reads no config file. Every setting is an environment variable, and an empty or whitespace-only value counts as unset. Secrets are `BFM_DATABASE_URL`, `BFM_LLM_API_KEY` and `BFM_EMBEDDING_API_KEY`.
+
+| Variable                         | Default    | Rule                                                                                      |
+| -------------------------------- | ---------- | ----------------------------------------------------------------------------------------- |
+| `BFM_DATABASE_URL`               | none       | Required. A `postgres://` URL; see [Postgres](#postgres) for `sslmode` and `sslrootcert`  |
+| `BFM_AUTH_EXPOSURE_ACKNOWLEDGED` | none       | Required, one of `1`, `true`, `yes`, `on`; see [No authentication](#no-authentication)    |
+| `BFM_LLM_API_KEY`                | none       | Optional. Turns on extraction                                                             |
+| `BFM_LLM_PROVIDER`               | `openai`   | LLM provider id                                                                           |
+| `BFM_LLM_BASE_URL`               | none       | OpenAI-compatible endpoint for extraction                                                 |
+| `BFM_MODEL_FAST`                 | none       | Model for extraction                                                                      |
+| `BFM_MODEL_DEEP`                 | none       | Model for the deeper passes                                                               |
+| `BFM_EMBEDDING_API_KEY`          | none       | Optional                                                                                  |
+| `BFM_EMBEDDING_MODEL`            | none       | Embedding model name                                                                      |
+| `BFM_EMBEDDING_BASE_URL`         | none       | Must be a URL                                                                             |
+| `BFM_EMBEDDING_DIMENSIONS`       | none       | Integer                                                                                   |
+| `BFM_LISTEN_ADDRESS`             | `0.0.0.0`  | An IP address; `localhost` is refused                                                     |
+| `BFM_LISTEN_PORT`                | `8787`     | The image sets `8787`                                                                     |
+| `BFM_PUBLIC_URL`                 | none       | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy) |
+| `BFM_NAMESPACE`                  | `default`  | The namespace the deployment serves                                                       |
+| `BFM_PG_POOL_MAX`                | `10`       | Largest connection pool, 4 to 1000                                                        |
+| `BFM_HTTP_MAX_CONNECTIONS`       | `64`       | Open HTTP connections, 1 to 65535                                                         |
+| `BFM_DATA_DIR`                   | `/data`    | Scratch state directory; the image declares it a volume                                   |
+| `BFM_STORAGE_DRIVER`             | `postgres` | Only `postgres` is accepted; leave it unset                                               |
+| `BFM_CACHE_DRIVER`               | `none`     | `none` or `memory`                                                                        |
+| `BFM_LOG_LEVEL`                  | `info`     | `error`, `warn` or `info`; see [Metrics and logs](#metrics-and-logs)                      |
+| `BFM_METRICS_LISTEN`             | none       | `host:port` for the metrics listener; unset starts none                                   |
+
+The server exits at boot with a message naming the variable when a value is invalid.
+
+## Postgres
+
+- PostgreSQL 13 or later.
+- pgvector is optional. With the extension, embeddings are stored as `vector` and ranked in SQL. Without it, they fall back to `real[]` and are ranked in the server. `compose.yml` uses the `pgvector/pgvector` image.
+- The role in `BFM_DATABASE_URL` needs `CREATE` on the database, because `bfm-server` creates and migrates its own tables on boot. Creating the `vector` extension also needs a role allowed to do it; otherwise the portable path is used.
+- Keep the pool below the server's connection limit: `BFM_PG_POOL_MAX` connections are held at most.
+
+### TLS
+
+Add `sslmode` to the URL query.
+
+| `sslmode`                   | Behavior                                                                                        |
+| --------------------------- | ----------------------------------------------------------------------------------------------- |
+| `disable` (default, absent) | No TLS                                                                                          |
+| `allow`, `prefer`           | TLS only if the server offers it, otherwise plaintext; certificate not verified                 |
+| `require`, `no-verify`      | TLS always, connection fails without it; certificate not verified                               |
+| `verify-ca`, `verify-full`  | TLS, chain and host name verified against `sslrootcert`, or the platform trust store when unset |
+
+Any other value is refused at boot. For a provider with a private CA, mount the CA file into the container and give its path, URL-encoded, as `sslrootcert`:
+
+```yaml
+services:
+  bfm:
+    environment:
+      BFM_DATABASE_URL: postgres://bfm:secret@db.example.com:5432/bfm?sslmode=verify-full&sslrootcert=%2Frun%2Fcerts%2Fca.pem
+    volumes:
+      - ./ca.pem:/run/certs/ca.pem:ro
+```
+
+An unreadable `sslrootcert` file stops the boot with an error.
+
+## Health
+
+| Path         | Meaning                                                                 |
+| ------------ | ----------------------------------------------------------------------- |
+| `/healthz`   | Liveness. Always `200` while the process runs                           |
+| `/readyz`    | Readiness. `200` `{"ok":true}`, or `503` `{"ok":false,"reasons":[...]}` |
+| `/v1/health` | Details, including the database state                                   |
+
+`/readyz` reasons are `database_unreachable`, `schema_stale` and `embeddings_warming`. The image's Docker `HEALTHCHECK` runs `bfm-server probe`, which calls `/readyz` on `BFM_LISTEN_PORT`.
+
+## Updating
+
+1. Take a provider point-in-time-recovery marker or run `pg_dump`. Migrations only go forward; a new image cannot be rolled back onto an older schema.
+2. Edit the `image` tag in `compose.yml` to the new tag and run `docker compose pull && docker compose up -d --wait`. Without a registry, run `docker compose up -d --build --wait` from the new source.
+3. On boot the server applies pending migrations under a Postgres advisory lock, then `/readyz` turns `200`.
+
+To go back, restore the database from step 1 and run the old tag.
+
+## Backups
+
+Back up the database through your provider's point-in-time recovery. With the bundled compose database, run `pg_dump` against the `db` service instead.
+
+## Reverse proxy
+
+`bfm-server` accepts requests only for loopback hosts and the host of `BFM_PUBLIC_URL` (and the bind address); any other `Host` header is refused. Browser origins are accepted only from `BFM_PUBLIC_URL`. Behind a proxy, set it to the public address:
+
+```bash
+export BFM_PUBLIC_URL=https://bfm.example.com
+docker compose up -d --wait
+```
+
+A Caddy example that terminates TLS and forwards to the published port:
+
+```caddyfile
+bfm.example.com {
+    reverse_proxy 127.0.0.1:8787
+}
+```
+
+Caddy passes the original `Host` through, so no other setting is needed. The server has no login, so add authentication in the proxy, such as `basic_auth` or a forward-auth service, before exposing it.
+
+## Coolify
+
+Create a Docker Compose resource from this repository and select `compose.yml`.
+
+1. Set `POSTGRES_PASSWORD` and `BFM_PUBLIC_URL` as environment variables, and the provider keys if you use them.
+2. Assign your domain to the `bfm` service on port `8787`.
+3. Set the health check path to `/readyz`.
+
+Updating is a redeploy of a new tag, after the backup step in [Updating](#updating).
+
+## Single replica
+
+Run one `bfm-server` container. The cache and the metrics live in each process, and nothing coordinates two servers. Scaling out is not supported.
+
+## Metrics and logs
+
+Set `BFM_METRICS_LISTEN` to serve Prometheus metrics on a separate listener. Inside a container bind all interfaces, then scrape from the compose network:
+
+```yaml
+services:
+  bfm:
+    environment:
+      BFM_METRICS_LISTEN: 0.0.0.0:9464
+```
+
+`GET /metrics` on that listener returns Prometheus text format 0.0.4. The public listener never serves it, so do not publish port `9464` to the internet: leave it out of `ports` and let Prometheus reach it over the private network. The families are listed in [configuration.md](configuration.md#metrics). To check it from the host, run `docker run --rm --network <project>_default alpine wget -qO- http://bfm:9464/metrics`, where `<project>` is the Compose project name.
+
+Logs are one JSON object per line on stdout, with `ts`, `level`, `component` and `msg`. `BFM_LOG_LEVEL` sets the lowest level written: `error`, `warn` or `info`. Read them with `docker compose logs bfm`.

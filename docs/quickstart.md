@@ -14,6 +14,6 @@ bfm doctor
 bfm serve
 ```
 
-The service answers at <http://127.0.0.1:8787> with no login, so keep it on loopback. Coming from an install called `memory`? Run `bfm upgrade --dry-run` first.
+The service answers at <http://127.0.0.1:8787> with no login, so keep it on loopback. Coming from an install called `memory`? Run `bfm upgrade --dry-run` first. To run BFM as a Docker image instead, see [self-hosting](self-hosting.md).
 
 > **Are you an AI agent?** Run `bfm install <your host>`, then `bfm doctor`. The MCP tool schemas are in `crates/bfm-server/src/mcp/tools.json`.
