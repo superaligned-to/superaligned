@@ -59,6 +59,8 @@ import { fileURLToPath } from "node:url";
 // Raised to 24 (2026-11-09): `toml_edit` for `bfm.toml` and profiles.
 // Rejected: a hand-written reader, and staying on JSON (no comments).
 // Lowered to 23 (2026-11-11): the Redis cache and its client are gone.
+// Unchanged by `bfm-reldate` (2026-11-15): it is a workspace member, so it never
+// counts, and its only dependency, `chrono`, was already counted.
 export const MAX_RUNTIME_CRATES = 23;
 
 // First measurement: 262 external packages in the normal-edge closure of the

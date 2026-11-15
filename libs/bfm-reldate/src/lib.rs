@@ -1,3 +1,5 @@
+#![doc = include_str!("../README.md")]
+
 use chrono::{Datelike, Duration, Months, NaiveDate, Weekday};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,7 +63,7 @@ const NUMBERS: [(&str, i64); 14] = [
 ];
 
 #[must_use]
-pub fn day_text(d: NaiveDate) -> String {
+pub fn english_day(d: NaiveDate) -> String {
     format!(
         "{} {} {} {}",
         weekday_name(d.weekday()),
@@ -72,7 +74,7 @@ pub fn day_text(d: NaiveDate) -> String {
 }
 
 #[must_use]
-pub fn date_text(d: NaiveDate) -> String {
+pub fn english_date(d: NaiveDate) -> String {
     format!("{} {} {}", d.day(), month_name(d.month()), d.year())
 }
 
@@ -186,7 +188,7 @@ fn day(start: NaiveDate, relative: Option<String>) -> Resolved {
     Resolved {
         start,
         granularity: Granularity::Day,
-        absolute: day_text(start),
+        absolute: english_day(start),
         relative,
     }
 }
@@ -270,7 +272,7 @@ fn unit_back(n: i64, unit: &str, base: NaiveDate, sign: i64) -> Option<Resolved>
         1 => format!("a {unit}"),
         _ => format!("{n} {unit}s"),
     };
-    let relative = Some(format!("{count} {dir} {}", date_text(base)));
+    let relative = Some(format!("{count} {dir} {}", english_date(base)));
     let (start, granularity) = match unit {
         "day" => (base + Duration::days(sign * n), Granularity::Day),
         "week" => (base + Duration::days(sign * 7 * n), Granularity::Week),
@@ -279,8 +281,8 @@ fn unit_back(n: i64, unit: &str, base: NaiveDate, sign: i64) -> Option<Resolved>
         _ => return None,
     };
     let absolute = match granularity {
-        Granularity::Day => day_text(start),
-        Granularity::Week => format!("around {}", date_text(start)),
+        Granularity::Day => english_day(start),
+        Granularity::Week => format!("around {}", english_date(start)),
         Granularity::Month => format!("{} {}", month_name(start.month()), start.year()),
         _ => start.year().to_string(),
     };
@@ -299,7 +301,7 @@ pub fn resolve(phrase: &str, base: NaiveDate) -> Option<Resolved> {
     let all = tokens(phrase);
     let t = strip_lead(&all);
     let words: Vec<&str> = t.iter().map(String::as_str).collect();
-    let based = date_text(base);
+    let based = english_date(base);
     match words.as_slice() {
         ["today"] | ["tonight"] | ["this", "morning" | "afternoon" | "evening"] => {
             return Some(day(base, None));
@@ -327,7 +329,7 @@ pub fn resolve(phrase: &str, base: NaiveDate) -> Option<Resolved> {
             return Some(Resolved {
                 start,
                 granularity: Granularity::Weekend,
-                absolute: format!("the weekend of {}", date_text(start)),
+                absolute: format!("the weekend of {}", english_date(start)),
                 relative: Some(format!("the weekend before {based}")),
             });
         }
@@ -336,7 +338,7 @@ pub fn resolve(phrase: &str, base: NaiveDate) -> Option<Resolved> {
             return Some(Resolved {
                 start,
                 granularity: Granularity::Weekend,
-                absolute: format!("the weekend of {}", date_text(start)),
+                absolute: format!("the weekend of {}", english_date(start)),
                 relative: Some(format!(
                     "the weekend {} {based}",
                     if words[0] == "this" {
@@ -357,7 +359,7 @@ pub fn resolve(phrase: &str, base: NaiveDate) -> Option<Resolved> {
             return Some(Resolved {
                 start,
                 granularity: Granularity::Week,
-                absolute: format!("the week of {}", date_text(start)),
+                absolute: format!("the week of {}", english_date(start)),
                 relative: Some(match *rel {
                     "last" => format!("the week before {based}"),
                     "next" => format!("the week after {based}"),
@@ -481,7 +483,7 @@ pub fn resolve(phrase: &str, base: NaiveDate) -> Option<Resolved> {
         };
         return Some(day(
             d,
-            Some(format!("the {name} {dir} {}", date_text(anchor))),
+            Some(format!("the {name} {dir} {}", english_date(anchor))),
         ));
     }
 

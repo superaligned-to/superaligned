@@ -1,6 +1,6 @@
 use chrono::NaiveDate;
 
-use super::{Granularity, resolve};
+use super::{Granularity, english_date, english_day, resolve};
 
 fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(y, m, dd).unwrap_or_else(|| panic!("{y}-{m}-{dd}"))
@@ -159,4 +159,14 @@ fn phrases_it_does_not_understand_resolve_to_nothing() {
     ] {
         assert_eq!(resolve(phrase, d(2023, 5, 25)), None, "{phrase}");
     }
+}
+
+#[test]
+fn english_day_pins_its_exact_string() {
+    assert_eq!(english_day(d(2023, 5, 25)), "Thursday 25 May 2023");
+}
+
+#[test]
+fn english_date_pins_its_exact_string() {
+    assert_eq!(english_date(d(2023, 5, 8)), "8 May 2023");
 }

@@ -561,7 +561,7 @@ fn days_of(file: &MemoryFile) -> (Option<String>, Option<String>) {
 
 fn day_label(key: &str) -> String {
     chrono::NaiveDate::parse_from_str(key, "%Y-%m-%d")
-        .map_or_else(|_| key.to_owned(), crate::relative_date::day_text)
+        .map_or_else(|_| key.to_owned(), bfm_reldate::english_day)
 }
 
 #[must_use]

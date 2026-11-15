@@ -12,6 +12,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+bfm-reldate = { workspace = true }
 # Pinned; the reasons and the ceiling live in scripts/check-crates.mjs.
 # No module uses these crates yet.
 serde = { workspace = true }

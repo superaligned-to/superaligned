@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 # The reasons and the ceiling live in scripts/check-crates.mjs.
 bfm-core = { workspace = true }
+bfm-reldate = { workspace = true }
 bfm-store = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
