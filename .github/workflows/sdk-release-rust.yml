@@ -50,6 +50,9 @@ jobs:
       - name: Dry-run the publish
         run: cargo publish --dry-run --locked
 
+      - name: Package the crate
+        run: cargo package --locked --no-verify
+
       - name: Upload the crate archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
