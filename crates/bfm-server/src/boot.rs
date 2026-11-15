@@ -482,7 +482,11 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
             };
             loop {
                 if let Err(err) = stats_svc.refresh_overview_stats(&access).await {
-                    eprintln!("overview stats refresh failed: {err}");
+                    log::warn(
+                        "server",
+                        "overview stats refresh failed",
+                        &[("error", JsonValue::String(err.to_string()))],
+                    );
                 }
                 tokio::select! {
                     () = tokio::time::sleep(std::time::Duration::from_secs(600)) => {},
