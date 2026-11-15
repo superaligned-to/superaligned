@@ -13,8 +13,6 @@ pub type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub const CURSOR_INVALID: &str = "cursor_invalid";
 
-pub const NOT_AVAILABLE_ON_EDITION: &str = "not_available_on_edition";
-
 /// The stable error code clients match on; the message is for people.
 #[must_use]
 pub const fn code_of(status: u16) -> &'static str {

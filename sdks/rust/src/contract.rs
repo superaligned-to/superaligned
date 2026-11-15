@@ -49,7 +49,6 @@ struct Operation {
     id: String,
     verb: String,
     path: String,
-    hosted: bool,
     node: Value,
 }
 
@@ -71,7 +70,6 @@ fn operations(doc: &Value) -> Vec<Operation> {
                     .to_owned(),
                 verb: verb.clone(),
                 path: path.clone(),
-                hosted: node.get("x-edition").and_then(Value::as_str) == Some("ee"),
                 node: node.clone(),
             });
         }
@@ -92,7 +90,6 @@ fn every_method_has_a_route_in_the_contract() {
             find(&listed, *op).unwrap_or_else(|| panic!("{} is not in the contract", op.id));
         assert_eq!(found.verb, verb_key(op.verb), "{}", op.id);
         assert_eq!(found.path, op.path, "{}", op.id);
-        assert!(!found.hosted, "{} is hosted-only", op.id);
     }
 }
 
@@ -106,30 +103,12 @@ fn every_route_in_the_contract_is_a_method_or_a_named_gap() {
         implemented.is_disjoint(&gaps),
         "a method is also listed as a gap"
     );
-    let local: BTreeSet<&str> = listed
-        .iter()
-        .filter(|o| !o.hosted)
-        .map(|o| o.id.as_str())
-        .collect();
+    let local: BTreeSet<&str> = listed.iter().map(|o| o.id.as_str()).collect();
     let expected: BTreeSet<&str> = implemented.union(&gaps).copied().collect();
     assert_eq!(
         local, expected,
         "the contract and the client disagree: add a method or list the gap"
     );
-}
-
-#[test]
-fn hosted_routes_have_no_method() {
-    let doc = doc();
-    let hosted: BTreeSet<String> = operations(&doc)
-        .into_iter()
-        .filter(|o| o.hosted)
-        .map(|o| o.id)
-        .collect();
-    assert!(!hosted.is_empty());
-    for op in ops::ALL {
-        assert!(!hosted.contains(op.id), "{} is hosted-only", op.id);
-    }
 }
 
 fn example(node: &Value, pointer: &str) -> Option<Value> {

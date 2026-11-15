@@ -131,7 +131,6 @@ Every call returns `Result<T, bfm::Error>`. Match on `error.kind()`:
 | --- | --- |
 | `InvalidRequest`, `NotFound`, `Conflict`, `TooLarge`, `RateLimited`, `CursorInvalid`, `Unavailable`, `Internal` | The server answered with the error code of the same name. |
 | `Unauthenticated`, `Forbidden` | The token is missing, invalid or not allowed. |
-| `NotAvailableOnEdition` | The call belongs to the hosted edition and this server is the local one. |
 | `Config` | The client settings are invalid. Nothing was sent. |
 | `Transport`, `Timeout` | No usable response arrived. `request_sent()` says whether the request may have reached the server. |
 | `Decode` | The response did not match the expected shape. |
@@ -142,7 +141,7 @@ A request body over 1,000,000 bytes fails with `TooLarge` before it is sent. Eac
 
 ## Hosted edition
 
-The local server needs no token. A hosted server does: pass it with `ClientBuilder::bearer`. Calls that only exist on the hosted edition are not in this crate yet.
+The local server needs no token. A hosted server does: pass it with `ClientBuilder::bearer`.
 
 ## Compatibility
 

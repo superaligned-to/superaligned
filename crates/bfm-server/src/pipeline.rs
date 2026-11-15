@@ -10,10 +10,8 @@ use http_body_util::{BodyExt as _, Limited};
 use hyper::body::Incoming;
 
 use crate::reply::{Reply, err_body, err_reply, fail_reply, not_found};
-use crate::routes::{EE_ROUTES, HEALTHZ_PRODUCT, MAX_BODY, match_route};
-use crate::seam::{
-    AccessRequest, Backend, Call, Fail, Gate, McpCall, NOT_AVAILABLE_ON_EDITION, Out,
-};
+use crate::routes::{HEALTHZ_PRODUCT, MAX_BODY, match_route};
+use crate::seam::{AccessRequest, Backend, Call, Fail, Gate, McpCall, Out};
 use crate::swr::{Swr, ttl_of};
 use bfm_core::log;
 
@@ -321,13 +319,6 @@ impl<G: Gate> Server<G> {
         } else {
             match match_route(self.backend.routes(), key) {
                 Some(hit) => hit,
-                None if match_route(&EE_ROUTES, key).is_some() => {
-                    return Err(Fail::coded(
-                        404,
-                        NOT_AVAILABLE_ON_EDITION,
-                        format!("{key} is not available on this edition"),
-                    ));
-                }
                 None => return Err(Fail::new(404, format!("no such route: {key}"))),
             }
         };

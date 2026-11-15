@@ -19,8 +19,7 @@
               "rate_limited",
               "unavailable",
               "internal",
-              "cursor_invalid",
-              "not_available_on_edition"
+              "cursor_invalid"
             ]
           },
           "message": { "type": "string" },
@@ -802,10 +801,5 @@
     },
     "additionalProperties": true
   },
-  "CorrectionUndone": { "type": "object", "additionalProperties": true },
-  "EeValue": {
-    "type": "object",
-    "additionalProperties": true,
-    "description": "Served by the enterprise edition; the shape is defined there."
-  }
+  "CorrectionUndone": { "type": "object", "additionalProperties": true }
 }

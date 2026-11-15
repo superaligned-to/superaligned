@@ -19,7 +19,6 @@ from ._errors import (
     ForbiddenError,
     InternalError,
     InvalidRequestError,
-    NotAvailableOnEditionError,
     NotFoundError,
     RateLimitedError,
     TooLargeError,
@@ -47,7 +46,6 @@ _BY_CODE: dict[str, type[BfmError]] = {
     "cursor_invalid": CursorInvalidError,
     "unavailable": UnavailableError,
     "internal": InternalError,
-    "not_available_on_edition": NotAvailableOnEditionError,
 }
 
 _BY_STATUS: dict[int, type[BfmError]] = {
