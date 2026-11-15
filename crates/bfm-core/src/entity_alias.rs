@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::namespaces::{encode_namespace, namespace_set};
 
@@ -177,7 +178,7 @@ pub fn parse_alias_line(line: &str) -> Option<AliasEntry> {
     if trimmed.is_empty() {
         return None;
     }
-    let parsed = crate::js_json::JsonValue::from_json_str(trimmed).ok()?;
+    let parsed = serde_json::from_str::<serde_json::Value>(trimmed).ok()?;
     let from = parsed.get("from")?.as_str()?.to_owned();
     let to = parsed.get("to")?.as_str()?.to_owned();
     let verdict = match parsed.get("verdict")?.as_str()? {
@@ -191,12 +192,12 @@ pub fn parse_alias_line(line: &str) -> Option<AliasEntry> {
         verdict,
         at: parsed
             .get("at")
-            .and_then(crate::js_json::JsonValue::as_str)
+            .and_then(serde_json::Value::as_str)
             .unwrap_or_default()
             .to_owned(),
         reason: parsed
             .get("reason")
-            .and_then(crate::js_json::JsonValue::as_str)
+            .and_then(serde_json::Value::as_str)
             .map(str::to_owned),
     })
 }
@@ -216,21 +217,15 @@ pub fn namespace_order(namespaces: &[String]) -> Vec<String> {
 /// The `JSON.stringify` line `appendAliasEntries` writes for one entry.
 #[must_use]
 pub fn alias_line(entry: &AliasEntry) -> String {
-    let mut value = crate::js_json::JsonValue::Object(Vec::new());
-    value.object_insert(
-        "from",
-        crate::js_json::JsonValue::String(entry.from.clone()),
-    );
-    value.object_insert("to", crate::js_json::JsonValue::String(entry.to.clone()));
-    value.object_insert(
-        "verdict",
-        crate::js_json::JsonValue::String(entry.verdict.as_str().to_owned()),
-    );
-    value.object_insert("at", crate::js_json::JsonValue::String(entry.at.clone()));
+    let mut value = Value::Object(Map::new());
+    value["from"] = serde_json::Value::String(entry.from.clone());
+    value["to"] = serde_json::Value::String(entry.to.clone());
+    value["verdict"] = serde_json::Value::String(entry.verdict.as_str().to_owned());
+    value["at"] = serde_json::Value::String(entry.at.clone());
     if let Some(reason) = &entry.reason {
-        value.object_insert("reason", crate::js_json::JsonValue::String(reason.clone()));
+        value["reason"] = serde_json::Value::String(reason.clone());
     }
-    format!("{}\n", value.to_json_string())
+    format!("{}\n", value)
 }
 
 pub const ALIAS_NAME_MAX: usize = 200;

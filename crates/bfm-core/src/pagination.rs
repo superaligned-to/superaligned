@@ -15,20 +15,21 @@
 //!   records the two shapes where they differ: mixed case and punctuation
 //!   order). No route reaches either of those, and the fixture keeps the
 //!   difference visible if one ever appears.
-//! - **`Number(limit)`.** The limit arrives from a URL query string or a JSON
-//!   body, so the coercion is JavaScript's, not a strict integer parse:
-//!   `"  50  "` is 50, `"1e2"` is 100, `true` is 1, `""` and `null` are 0 (and
-//!   therefore refused). See `js_json::JsonValue::to_number`.
+//! - **`limit` coercion.** The limit arrives from a URL query string or a JSON
+//!   body: a number or a numeric string (`"  50  "`, `"1e2"`) is accepted;
+//!   a boolean, null, or anything else is refused. See `json::to_num`.
 
 use crate::content_hash::compute_hash;
-use crate::js_json::JsonValue;
+use crate::json::to_num;
+use serde_json::Map;
+use serde_json::Value;
 
 /// The keyset page a request asked for, as it arrives: the limit and cursor are
 /// raw request values.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PageRequest {
-    pub limit: Option<JsonValue>,
-    pub cursor: Option<JsonValue>,
+    pub limit: Option<Value>,
+    pub cursor: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,19 +96,19 @@ pub fn scope_fingerprint(scope: &str) -> String {
 }
 
 fn encode_cursor(key: &str, fingerprint: &str) -> String {
-    let mut value = JsonValue::Object(Vec::new());
-    value.object_insert("key", JsonValue::String(key.to_owned()));
-    value.object_insert("scope", JsonValue::String(fingerprint.to_owned()));
-    crate::base64_url_encode(value.to_json_string().as_bytes())
+    let mut value = Value::Object(Map::new());
+    value["key"] = Value::String(key.to_owned());
+    value["scope"] = Value::String(fingerprint.to_owned());
+    crate::base64_url_encode(value.to_string().as_bytes())
 }
 
 fn decode_cursor(cursor: &str, fingerprint: &str) -> Result<String, PagingError> {
     let decoded = crate::base64_url_decode(cursor).map_err(|_| PagingError::invalid_cursor())?;
-    let Ok(parsed) = JsonValue::from_json_str(&decoded) else {
+    let Ok(parsed) = serde_json::from_str::<Value>(&decoded) else {
         return Err(PagingError::invalid_cursor());
     };
-    let key = parsed.get("key").and_then(JsonValue::as_str);
-    let scope = parsed.get("scope").and_then(JsonValue::as_str);
+    let key = parsed.get("key").and_then(Value::as_str);
+    let scope = parsed.get("scope").and_then(Value::as_str);
     match (key, scope) {
         (Some(key), Some(scope)) if scope == fingerprint => Ok(key.to_owned()),
         _ => Err(PagingError::invalid_cursor()),
@@ -140,7 +141,7 @@ pub fn page_window(
 ) -> Result<PageWindow, PagingError> {
     let limit = match &request.limit {
         None => 50.0,
-        Some(value) => value.to_number(),
+        Some(value) => to_num(value),
     };
     if !is_safe_integer(limit) || limit < 1.0 || limit > max_limit as f64 {
         return Err(PagingError::bad_limit(max_limit));
@@ -150,8 +151,8 @@ pub fn page_window(
     let fingerprint = scope_fingerprint(scope);
     let mut after: Option<String> = None;
     if let Some(cursor) = &request.cursor {
-        let is_absent = cursor.as_str().is_some_and(|text| text.is_empty())
-            || matches!(cursor, JsonValue::Null);
+        let is_absent =
+            cursor.as_str().is_some_and(|text| text.is_empty()) || matches!(cursor, Value::Null);
         if !is_absent {
             let Some(cursor) = cursor.as_str() else {
                 return Err(PagingError::cursor_too_long());

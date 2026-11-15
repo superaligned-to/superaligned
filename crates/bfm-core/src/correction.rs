@@ -21,9 +21,10 @@
 //! boundary rule (`\b` is defined by `[A-Za-z0-9_]` even under `u`) written
 //! next to each one. The recorded vectors in the lane are the spec.
 
-use crate::js_json::JsonValue;
 use crate::supersession::supersession_key;
 use crate::types::{MemoryFile, MemoryFrontmatter};
+use serde_json::Map;
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Polarity {
@@ -302,8 +303,8 @@ fn strip_leading_non_word(text: &str) -> &str {
 /// The lifecycle fields a patch replaced, so undo can put exactly these back.
 /// An object with only the keys the record carried, in the Node key order.
 #[must_use]
-pub fn correction_snapshot(fm: &MemoryFrontmatter) -> Option<JsonValue> {
-    let mut out = JsonValue::Object(Vec::new());
+pub fn correction_snapshot(fm: &MemoryFrontmatter) -> Option<Value> {
+    let mut out = Value::Object(Map::new());
     for key in [
         "status",
         "supersededBy",
@@ -312,13 +313,13 @@ pub fn correction_snapshot(fm: &MemoryFrontmatter) -> Option<JsonValue> {
         "supersessionCause",
     ] {
         if let Some(value) = fm.get(key) {
-            out.object_insert(key, value.clone());
+            out[key] = value.clone();
         }
     }
-    match out.as_object() {
-        Some(&[]) => None,
-        _ => Some(out),
+    if out.as_object().is_some_and(Map::is_empty) {
+        return None;
     }
+    Some(out)
 }
 
 /// A required successor narrows by key and nothing else: exactly one current
@@ -404,7 +405,7 @@ mod tests {
     use super::*;
     use crate::types::{MemoryCategory, MemoryStatus};
 
-    fn memory(id: &str, over: &[(&str, JsonValue)]) -> MemoryFile {
+    fn memory(id: &str, over: &[(&str, Value)]) -> MemoryFile {
         let mut frontmatter = MemoryFrontmatter::new(
             id,
             MemoryCategory::Fact,
@@ -423,7 +424,7 @@ mod tests {
         }
     }
 
-    fn candidate(id: &str, score: f64, over: &[(&str, JsonValue)]) -> CorrectionCandidate {
+    fn candidate(id: &str, score: f64, over: &[(&str, Value)]) -> CorrectionCandidate {
         CorrectionCandidate {
             file: memory(id, over),
             score,
@@ -628,7 +629,7 @@ mod tests {
             Some(snapshot) => snapshot,
             None => panic!("the snapshot is missing"),
         };
-        assert_eq!(snapshot.to_json_string(), "{\"status\":\"superseded\"}");
+        assert_eq!(snapshot.to_string(), "{\"status\":\"superseded\"}");
 
         plain.frontmatter.set("supersededBy", "mem-2");
         plain
@@ -639,7 +640,7 @@ mod tests {
             .set("invalid_at", "2026-06-01T00:00:00.000Z");
         plain.frontmatter.set("supersessionCause", "direct");
         assert_eq!(
-            correction_snapshot(&plain.frontmatter).map(|snapshot| snapshot.to_json_string()),
+            correction_snapshot(&plain.frontmatter).map(|snapshot| snapshot.to_string()),
             Some(
                 "{\"status\":\"superseded\",\"supersededBy\":\"mem-2\",\"supersededAt\":\"2026-06-01T00:00:00.000Z\",\"invalid_at\":\"2026-06-01T00:00:00.000Z\",\"supersessionCause\":\"direct\"}"
                     .to_owned()
@@ -656,8 +657,8 @@ mod tests {
                 ("entityRef", "svc".into()),
                 (
                     "structuredAttributes",
-                    JsonValue::from_json_str(&format!("{{\"field\":\"{field}\"}}"))
-                        .unwrap_or(JsonValue::Null),
+                    serde_json::from_str::<Value>(&format!("{{\"field\":\"{field}\"}}"))
+                        .unwrap_or(Value::Null),
                 ),
             ],
         )
@@ -671,7 +672,7 @@ mod tests {
                 ("entityRef", "svc".into()),
                 (
                     "structuredAttributes",
-                    JsonValue::from_json_str("{\"field\":\"port\"}").unwrap_or(JsonValue::Null),
+                    serde_json::from_str::<Value>("{\"field\":\"port\"}").unwrap_or(Value::Null),
                 ),
             ],
         );
@@ -722,7 +723,7 @@ mod tests {
                 ("entityRef", "svc".into()),
                 (
                     "structuredAttributes",
-                    JsonValue::from_json_str("{\"field\":\"port\"}").unwrap_or(JsonValue::Null),
+                    serde_json::from_str::<Value>("{\"field\":\"port\"}").unwrap_or(Value::Null),
                 ),
             ],
         );

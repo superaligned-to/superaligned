@@ -14,8 +14,8 @@ use std::fmt;
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::js_json::JsonValue;
 use crate::types::{MemoryFrontmatter, MemoryStatus, SupersessionCause};
+use serde_json::Value;
 
 pub fn effective_valid_at(frontmatter: &MemoryFrontmatter) -> Option<&str> {
     let explicit = frontmatter.valid_at().map(str::trim);
@@ -132,8 +132,8 @@ pub fn is_derived(frontmatter: &MemoryFrontmatter) -> bool {
     // > 0`, which a non-empty string satisfies too; this keeps that rather
     // than tightening a rule a recorded file could sit on.
     match frontmatter.get("derivedFrom") {
-        Some(JsonValue::Array(items)) => !items.is_empty(),
-        Some(JsonValue::String(text)) => !text.is_empty(),
+        Some(Value::Array(items)) => !items.is_empty(),
+        Some(Value::String(text)) => !text.is_empty(),
         _ => false,
     }
 }
@@ -301,6 +301,7 @@ fn first_text(values: [Option<&str>; 3]) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::num;
     use crate::types::MemoryCategory;
 
     const MAR: &str = "2026-03-01T00:00:00.000Z";
@@ -473,13 +474,13 @@ mod tests {
     fn is_derived_follows_the_node_length_check() {
         assert!(!is_derived(&frontmatter()));
         let mut fm = frontmatter();
-        fm.set("derivedFrom", JsonValue::Array(Vec::new()));
+        fm.set("derivedFrom", Value::Array(Vec::new()));
         assert!(!is_derived(&fm));
-        fm.set("derivedFrom", JsonValue::Array(vec!["mem-2".into()]));
+        fm.set("derivedFrom", Value::Array(vec!["mem-2".into()]));
         assert!(is_derived(&fm));
         fm.set("derivedFrom", "mem-2");
         assert!(is_derived(&fm), "a non-empty string has length, as in Node");
-        fm.set("derivedFrom", JsonValue::Number(3.0));
+        fm.set("derivedFrom", num(3.0));
         assert!(!is_derived(&fm));
     }
 

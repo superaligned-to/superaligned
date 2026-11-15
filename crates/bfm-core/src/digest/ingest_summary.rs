@@ -13,7 +13,9 @@
 //!
 //! This lives under `digest` because the digest is its only consumer.
 
-use crate::js_json::JsonValue;
+use crate::json::num;
+use serde_json::Map;
+use serde_json::Value;
 
 /// The one enumeration, composed rather than retyped anywhere.
 pub const BUFFER_VERDICTS: [&str; 5] = ["queued", "held", "below_min_chars", "deduped", "empty"];
@@ -40,7 +42,7 @@ pub struct LogEntry {
     pub verdict: Option<String>,
     pub facts: Option<f64>,
     /// `isStageError`: the presence of this member, not its content.
-    pub error: Option<JsonValue>,
+    pub error: Option<Value>,
 }
 
 impl LogEntry {
@@ -69,7 +71,7 @@ impl LogEntry {
 
     #[must_use]
     pub fn stage_error(mut self, error: impl Into<String>) -> Self {
-        self.error = Some(JsonValue::String(error.into()));
+        self.error = Some(Value::String(error.into()));
         self
     }
 }
@@ -289,66 +291,54 @@ pub fn summarize_ingest(input: &SummaryInput) -> IngestSummary {
 }
 
 /// The wire shape: a JS-object-ordered pair list becomes an ordered object.
-fn counters_to_json(counters: &[(String, f64)]) -> JsonValue {
-    let mut out = JsonValue::Object(Vec::new());
+fn counters_to_json(counters: &[(String, f64)]) -> Value {
+    let mut out = Value::Object(Map::new());
     for (key, count) in counters {
-        out.object_insert(key.clone(), JsonValue::Number(*count));
+        out[key.clone()] = num(*count);
     }
     out
 }
 
 impl IngestSummary {
     #[must_use]
-    pub fn to_json(&self) -> JsonValue {
-        let mut out = JsonValue::Object(Vec::new());
-        out.object_insert("observations", JsonValue::Number(self.observations));
-        out.object_insert("bufferVerdicts", counters_to_json(&self.buffer_verdicts));
-        out.object_insert("extractions", JsonValue::Number(self.extractions));
-        out.object_insert("factsProduced", JsonValue::Number(self.facts_produced));
-        out.object_insert("stageErrors", JsonValue::Number(self.stage_errors));
-        out.object_insert("written", JsonValue::Number(self.written));
-        out.object_insert("rejected", counters_to_json(&self.rejected));
-        out.object_insert(
-            "lastWriteAt",
-            match &self.last_write_at {
-                Some(at) => JsonValue::String(at.clone()),
-                None => JsonValue::Null,
-            },
+    pub fn to_json(&self) -> Value {
+        let mut out = Value::Object(Map::new());
+        out["observations"] = num(self.observations);
+        out["bufferVerdicts"] = counters_to_json(&self.buffer_verdicts);
+        out["extractions"] = num(self.extractions);
+        out["factsProduced"] = num(self.facts_produced);
+        out["stageErrors"] = num(self.stage_errors);
+        out["written"] = num(self.written);
+        out["rejected"] = counters_to_json(&self.rejected);
+        out["lastWriteAt"] = match &self.last_write_at {
+            Some(at) => Value::String(at.clone()),
+            None => Value::Null,
+        };
+        out["yieldPct"] = num(self.yield_pct);
+        out["duplicateShare"] = num(self.duplicate_share);
+        out["droppedAppends"] = num(self.dropped_appends);
+        out["baselineObservations"] = num(self.baseline_observations);
+        out["writtenPerDay"] = Value::Array(
+            self.written_per_day
+                .iter()
+                .map(|(day, written)| {
+                    let mut entry = Value::Object(Map::new());
+                    entry["day"] = Value::String(day.clone());
+                    entry["written"] = num(*written);
+                    entry
+                })
+                .collect(),
         );
-        out.object_insert("yieldPct", JsonValue::Number(self.yield_pct));
-        out.object_insert("duplicateShare", JsonValue::Number(self.duplicate_share));
-        out.object_insert("droppedAppends", JsonValue::Number(self.dropped_appends));
-        out.object_insert(
-            "baselineObservations",
-            JsonValue::Number(self.baseline_observations),
-        );
-        out.object_insert(
-            "writtenPerDay",
-            JsonValue::Array(
-                self.written_per_day
-                    .iter()
-                    .map(|(day, written)| {
-                        let mut entry = JsonValue::Object(Vec::new());
-                        entry.object_insert("day", JsonValue::String(day.clone()));
-                        entry.object_insert("written", JsonValue::Number(*written));
-                        entry
-                    })
-                    .collect(),
-            ),
-        );
-        out.object_insert(
-            "observedPerDay",
-            JsonValue::Array(
-                self.observed_per_day
-                    .iter()
-                    .map(|(day, observed)| {
-                        let mut entry = JsonValue::Object(Vec::new());
-                        entry.object_insert("day", JsonValue::String(day.clone()));
-                        entry.object_insert("observed", JsonValue::Number(*observed));
-                        entry
-                    })
-                    .collect(),
-            ),
+        out["observedPerDay"] = Value::Array(
+            self.observed_per_day
+                .iter()
+                .map(|(day, observed)| {
+                    let mut entry = Value::Object(Map::new());
+                    entry["day"] = Value::String(day.clone());
+                    entry["observed"] = num(*observed);
+                    entry
+                })
+                .collect(),
         );
         out
     }
@@ -489,13 +479,13 @@ mod tests {
         ]));
         assert_eq!(count_of(&summary.buffer_verdicts, "unknown_future"), 1.0);
         let json = summary.to_json();
-        let counters = json.get("bufferVerdicts").unwrap_or(&JsonValue::Null);
+        let counters = json.get("bufferVerdicts").unwrap_or(&Value::Null);
         assert_eq!(
-            counters.get("unknown_future").and_then(JsonValue::as_f64),
+            counters.get("unknown_future").and_then(Value::as_f64),
             Some(1.0)
         );
         assert_eq!(
-            counters.as_object().map(<[(String, JsonValue)]>::len),
+            counters.as_object().map(Map::len),
             Some(BUFFER_VERDICTS.len() + 1)
         );
     }
@@ -505,7 +495,7 @@ mod tests {
         let summary = summarize_ingest(&input(vec![]));
         let rendered = summary.to_json();
         let keys: Vec<&str> = match &rendered {
-            JsonValue::Object(entries) => entries.iter().map(|(key, _)| key.as_str()).collect(),
+            Value::Object(entries) => entries.iter().map(|(key, _)| key.as_str()).collect(),
             other => panic!("not an object: {other}"),
         };
         assert_eq!(

@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::js_json::JsonValue;
 use crate::types::MemoryFrontmatter;
+use serde_json::Value;
 
 pub const TURN_PREFIX: &str = "turn-";
 
@@ -27,7 +27,7 @@ pub fn is_turn_id(id: &str) -> bool {
 #[must_use]
 pub fn linked_turn_ids(fm: &MemoryFrontmatter) -> Vec<String> {
     match fm.get("sourceTurnIds") {
-        Some(JsonValue::Array(items)) => items
+        Some(Value::Array(items)) => items
             .iter()
             .filter_map(|i| i.as_str().map(str::to_owned))
             .collect(),

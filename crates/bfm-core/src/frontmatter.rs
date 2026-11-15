@@ -13,8 +13,8 @@
 //! `fixtures/store/frontmatter-shapes.json` records the expected bytes and a
 //! lane compares against them.
 
-use crate::js_json::JsonValue;
 use crate::types::{MemoryFrontmatter, REQUIRED_FIELDS};
+use serde_json::Value;
 
 pub const FENCE: &str = "---";
 
@@ -70,7 +70,7 @@ pub struct ParsedMemory {
 pub fn serialize_frontmatter(frontmatter: &MemoryFrontmatter) -> String {
     let mut lines = vec![FENCE.to_owned()];
     for (key, value) in frontmatter.entries() {
-        lines.push(format!("{key}: {}", value.to_json_string()));
+        lines.push(format!("{key}: {}", value));
     }
     lines.push(FENCE.to_owned());
     lines.join("\n")
@@ -123,7 +123,7 @@ pub fn parse_memory(raw: &str) -> Result<ParsedMemory, FrontmatterParseError> {
         }
         let key = line[..separator].trim().to_owned();
         let raw_value = line[separator + 1..].trim();
-        match JsonValue::from_json_str(raw_value) {
+        match serde_json::from_str::<Value>(raw_value) {
             Ok(value) => entries.push((key, value)),
             Err(_) => {
                 return Err(FrontmatterParseError::MalformedValue {
@@ -138,7 +138,7 @@ pub fn parse_memory(raw: &str) -> Result<ParsedMemory, FrontmatterParseError> {
     for field in REQUIRED_FIELDS {
         let present = frontmatter
             .get(field)
-            .and_then(JsonValue::as_str)
+            .and_then(Value::as_str)
             .is_some_and(|text| !text.is_empty());
         if !present {
             return Err(FrontmatterParseError::MissingRequiredField { field });
@@ -156,6 +156,7 @@ pub fn parse_memory(raw: &str) -> Result<ParsedMemory, FrontmatterParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::num;
     use crate::types::MemoryCategory;
 
     fn base() -> MemoryFrontmatter {
@@ -186,7 +187,7 @@ mod tests {
     #[test]
     fn keys_serialise_in_sorted_order() {
         let mut frontmatter = base();
-        frontmatter.set("tags", JsonValue::Array(vec!["x".into()]));
+        frontmatter.set("tags", Value::Array(vec!["x".into()]));
         frontmatter.set("confidence", 0.5);
         let serialised = serialize_frontmatter(&frontmatter);
         let keys: Vec<&str> = serialised
@@ -212,7 +213,7 @@ mod tests {
             parsed(&tagged)
                 .frontmatter
                 .get("agent")
-                .and_then(JsonValue::as_str),
+                .and_then(Value::as_str),
             Some("laptop/claude-code")
         );
 
@@ -239,7 +240,7 @@ mod tests {
             parsed(&raw)
                 .frontmatter
                 .get("source")
-                .and_then(JsonValue::as_str),
+                .and_then(Value::as_str),
             Some(nasty)
         );
     }
@@ -254,7 +255,7 @@ mod tests {
             parsed(&raw)
                 .frontmatter
                 .get("source")
-                .and_then(JsonValue::as_str),
+                .and_then(Value::as_str),
             Some(nasty)
         );
     }
@@ -264,34 +265,32 @@ mod tests {
         let mut frontmatter = base();
         frontmatter.set(
             "structuredAttributes",
-            JsonValue::from_json_str(r#"{"city":"NYC","country":"US"}"#)
+            serde_json::from_str::<Value>(r#"{"city":"NYC","country":"US"}"#)
                 .unwrap_or_else(|error| panic!("fixture value failed to parse: {error}")),
         );
         frontmatter.set(
             "importance",
-            JsonValue::from_json_str(r#"{"score":0.8,"level":"high","reasons":["decision"]}"#)
+            serde_json::from_str::<Value>(r#"{"score":0.8,"level":"high","reasons":["decision"]}"#)
                 .unwrap_or_else(|error| panic!("fixture value failed to parse: {error}")),
         );
         frontmatter.set(
             "tags",
-            JsonValue::from_json_str(r#"["a","b"]"#)
+            serde_json::from_str::<Value>(r#"["a","b"]"#)
                 .unwrap_or_else(|error| panic!("fixture value failed to parse: {error}")),
         );
         let round_tripped = serialise_again(&serialize_memory(&frontmatter, "body"));
         assert_eq!(
             round_tripped
                 .get("structuredAttributes")
-                .map(JsonValue::to_json_string),
+                .map(Value::to_string),
             Some("{\"city\":\"NYC\",\"country\":\"US\"}".to_owned())
         );
         assert_eq!(
-            round_tripped
-                .get("importance")
-                .map(JsonValue::to_json_string),
+            round_tripped.get("importance").map(Value::to_string),
             Some("{\"score\":0.8,\"level\":\"high\",\"reasons\":[\"decision\"]}".to_owned())
         );
         assert_eq!(
-            round_tripped.get("tags").map(JsonValue::to_json_string),
+            round_tripped.get("tags").map(Value::to_string),
             Some("[\"a\",\"b\"]".to_owned())
         );
     }
@@ -433,15 +432,12 @@ mod tests {
     #[test]
     fn a_null_value_parses_keeps_its_key_and_re_serialises_as_null() {
         let mut frontmatter = base();
-        frontmatter.set("supersededBy", JsonValue::Null);
+        frontmatter.set("supersededBy", Value::Null);
         let raw = serialize_memory(&frontmatter, "body");
         assert!(raw.contains("\nsupersededBy: null\n"));
         let parsed = parsed(&raw);
         assert!(parsed.frontmatter.superseded_by().is_none());
-        assert_eq!(
-            parsed.frontmatter.get("supersededBy"),
-            Some(&JsonValue::Null)
-        );
+        assert_eq!(parsed.frontmatter.get("supersededBy"), Some(&Value::Null));
     }
 
     #[test]
@@ -452,17 +448,11 @@ mod tests {
         let raw = "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\ndecayScore: 0.17\nheatScore: 0.42\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n";
         let first = parsed(raw);
         assert_eq!(
-            first
-                .frontmatter
-                .get("heatScore")
-                .and_then(JsonValue::as_f64),
+            first.frontmatter.get("heatScore").and_then(Value::as_f64),
             Some(0.42)
         );
         assert_eq!(
-            first
-                .frontmatter
-                .get("decayScore")
-                .and_then(JsonValue::as_f64),
+            first.frontmatter.get("decayScore").and_then(Value::as_f64),
             Some(0.17)
         );
 
@@ -475,7 +465,7 @@ mod tests {
     #[test]
     fn an_integer_valued_confidence_writes_the_way_javascript_writes_it() {
         let mut frontmatter = base();
-        frontmatter.set("confidence", 1.0);
+        frontmatter.set("confidence", num(1.0));
         let out = serialize_frontmatter(&frontmatter);
         assert!(out.contains("\nconfidence: 1\n"), "{out}");
         assert!(!out.contains("1.0"));
@@ -485,10 +475,10 @@ mod tests {
     fn the_writer_is_a_fixed_point_of_the_reader() {
         let mut frontmatter = base();
         frontmatter.set("valid_at", "2026-03-01T00:00:00.000Z");
-        frontmatter.set("tags", JsonValue::Array(vec!["a".into(), "b".into()]));
+        frontmatter.set("tags", Value::Array(vec!["a".into(), "b".into()]));
         frontmatter.set(
             "importance",
-            JsonValue::from_json_str(r#"{"score":0.8,"level":"high","reasons":["decision"]}"#)
+            serde_json::from_str::<Value>(r#"{"score":0.8,"level":"high","reasons":["decision"]}"#)
                 .unwrap_or_else(|error| panic!("fixture value failed to parse: {error}")),
         );
         let first = serialize_memory(&frontmatter, "body\n\nwith blanks   ");

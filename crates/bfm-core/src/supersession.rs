@@ -10,9 +10,9 @@
 //! neither is not addressable, so it supersedes nothing and is stored alongside
 //! whatever came before.
 
-use crate::js_json::JsonValue;
 use crate::temporal::effective_valid_at;
 use crate::types::{MemoryFile, MemoryFrontmatter, SupersessionCause};
+use serde_json::Value;
 
 type Resolve<'a> = Option<&'a dyn Fn(&str) -> String>;
 
@@ -21,28 +21,23 @@ type Resolve<'a> = Option<&'a dyn Fn(&str) -> String>;
 pub fn claim_key(fm: &MemoryFrontmatter, resolve: Resolve<'_>) -> Option<String> {
     let entity = fm
         .get("entityRef")
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .map(str::trim)
         .filter(|entity| !entity.is_empty())?;
     let identity = match resolve {
         Some(resolve) => resolve(entity),
         None => entity.to_owned(),
     };
-    let entries = fm
-        .get("structuredAttributes")
-        .and_then(JsonValue::as_object)?;
+    let entries = fm.get("structuredAttributes").and_then(Value::as_object)?;
     if entries.is_empty() {
         return None;
     }
-    let mut keys: Vec<&str> = entries.iter().map(|(key, _)| key.as_str()).collect();
+    let mut keys: Vec<&str> = entries.keys().map(String::as_str).collect();
     keys.sort();
     let rendered = keys
         .into_iter()
         .map(|key| {
-            let value = entries
-                .iter()
-                .find(|(entry_key, _)| entry_key == key)
-                .map(|(_, value)| value);
+            let value = entries.get(key);
             format!("{key}={}", render_attribute(value))
         })
         .collect::<Vec<_>>()
@@ -52,10 +47,11 @@ pub fn claim_key(fm: &MemoryFrontmatter, resolve: Resolve<'_>) -> Option<String>
 
 /// `attrs[k] ?? ""` then `String(v)`: a null attribute renders empty, and
 /// everything else renders the way a JS template literal would.
-fn render_attribute(value: Option<&JsonValue>) -> String {
+fn render_attribute(value: Option<&Value>) -> String {
     match value {
-        None | Some(JsonValue::Null) => String::new(),
-        Some(value) => value.to_display_string(),
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(value) => value.to_string(),
     }
 }
 
@@ -63,7 +59,7 @@ fn render_attribute(value: Option<&JsonValue>) -> String {
 pub fn supersession_key(fm: &MemoryFrontmatter, resolve: Resolve<'_>) -> Option<String> {
     let namespace = fm
         .get("namespace")
-        .and_then(JsonValue::as_str)
+        .and_then(Value::as_str)
         .map(str::trim)
         .filter(|namespace| !namespace.is_empty())?;
     let claim = claim_key(fm, resolve)?;
@@ -171,15 +167,15 @@ pub fn supersession_patch(
 impl SupersessionPatch {
     /// The five fields, in the order the Node patch object carries them.
     #[must_use]
-    pub fn fields(&self) -> [(&'static str, JsonValue); 5] {
+    pub fn fields(&self) -> [(&'static str, Value); 5] {
         [
-            ("status", JsonValue::String("superseded".to_owned())),
-            ("supersededBy", JsonValue::String(self.successor_id.clone())),
-            ("supersededAt", JsonValue::String(self.invalid_at.clone())),
-            ("invalid_at", JsonValue::String(self.invalid_at.clone())),
+            ("status", Value::String("superseded".to_owned())),
+            ("supersededBy", Value::String(self.successor_id.clone())),
+            ("supersededAt", Value::String(self.invalid_at.clone())),
+            ("invalid_at", Value::String(self.invalid_at.clone())),
             (
                 "supersessionCause",
-                JsonValue::String(self.cause.as_str().to_owned()),
+                Value::String(self.cause.as_str().to_owned()),
             ),
         ]
     }
@@ -196,11 +192,11 @@ mod tests {
     use super::*;
     use crate::types::MemoryCategory;
 
-    fn attrs(text: &str) -> JsonValue {
-        JsonValue::from_json_str(text).unwrap_or(JsonValue::Null)
+    fn attrs(text: &str) -> Value {
+        serde_json::from_str::<Value>(text).unwrap_or(Value::Null)
     }
 
-    fn frontmatter(id: &str, over: &[(&str, JsonValue)]) -> MemoryFrontmatter {
+    fn frontmatter(id: &str, over: &[(&str, Value)]) -> MemoryFrontmatter {
         let mut fm = MemoryFrontmatter::new(
             id,
             MemoryCategory::Fact,
@@ -311,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn a_non_string_attribute_renders_the_way_javascript_prints_it() {
+    fn a_non_string_attribute_renders_as_json() {
         assert_eq!(
             claim_key(
                 &frontmatter(
@@ -326,7 +322,7 @@ mod tests {
                 ),
                 None,
             ),
-            Some("e\u{0}flag=true&list=1,2&missing=&n=10".to_owned())
+            Some("e\u{0}flag=true&list=[1,2]&missing=&n=10".to_owned())
         );
     }
 
@@ -362,12 +358,12 @@ mod tests {
     fn an_older_late_arriving_fact_does_not_retire_a_newer_one() {
         let mem = |id: &str, valid_at: &str, invalid: Option<&str>| {
             let mut over = vec![
-                ("entityRef", JsonValue::String("e".to_owned())),
+                ("entityRef", Value::String("e".to_owned())),
                 ("structuredAttributes", attrs("{\"k\":\"v\"}")),
-                ("valid_at", JsonValue::String(valid_at.to_owned())),
+                ("valid_at", Value::String(valid_at.to_owned())),
             ];
             if let Some(invalid) = invalid {
-                over.push(("invalid_at", JsonValue::String(invalid.to_owned())));
+                over.push(("invalid_at", Value::String(invalid.to_owned())));
             }
             file(frontmatter(id, &over))
         };
@@ -423,9 +419,9 @@ mod tests {
 
     #[test]
     fn contradictions_are_the_same_plan_without_the_namespace_component() {
-        let record = |id: &str, over: &[(&str, JsonValue)]| {
+        let record = |id: &str, over: &[(&str, Value)]| {
             let mut base = vec![
-                ("entityRef", JsonValue::String("e".to_owned())),
+                ("entityRef", Value::String("e".to_owned())),
                 ("structuredAttributes", attrs("{\"k\":\"v\"}")),
             ];
             base.extend(over.iter().cloned());

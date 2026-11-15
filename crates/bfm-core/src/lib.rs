@@ -22,6 +22,7 @@ pub mod frontmatter;
 pub mod graph;
 pub mod importance;
 pub mod js_json;
+pub mod json;
 pub mod log;
 pub mod metrics;
 pub mod namespaces;

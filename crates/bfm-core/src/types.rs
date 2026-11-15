@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::js_json::JsonValue;
+use serde_json::Value;
 
 /// The keys `parse_memory` requires to be non-empty strings.
 pub const REQUIRED_FIELDS: [&str; 6] = [
@@ -274,7 +274,7 @@ pub struct MemoryRecurrence {
 /// writer or a foreign file carried, in key order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoryFrontmatter {
-    fields: BTreeMap<String, JsonValue>,
+    fields: BTreeMap<String, Value>,
 }
 
 impl MemoryFrontmatter {
@@ -300,21 +300,18 @@ impl MemoryFrontmatter {
         namespace: impl Into<String>,
     ) -> Self {
         let mut fields = BTreeMap::new();
-        fields.insert("id".to_owned(), JsonValue::String(id.into()));
-        fields.insert(
-            "category".to_owned(),
-            JsonValue::String(category.to_owned()),
-        );
-        fields.insert("created".to_owned(), JsonValue::String(created.into()));
-        fields.insert("updated".to_owned(), JsonValue::String(updated.into()));
-        fields.insert("source".to_owned(), JsonValue::String(source.into()));
-        fields.insert("namespace".to_owned(), JsonValue::String(namespace.into()));
+        fields.insert("id".to_owned(), Value::String(id.into()));
+        fields.insert("category".to_owned(), Value::String(category.to_owned()));
+        fields.insert("created".to_owned(), Value::String(created.into()));
+        fields.insert("updated".to_owned(), Value::String(updated.into()));
+        fields.insert("source".to_owned(), Value::String(source.into()));
+        fields.insert("namespace".to_owned(), Value::String(namespace.into()));
         Self { fields }
     }
 
     /// Builds the record from parsed entries; a later duplicate key wins, as
     /// `JSON.parse` would have it.
-    pub fn from_entries(entries: impl IntoIterator<Item = (String, JsonValue)>) -> Self {
+    pub fn from_entries(entries: impl IntoIterator<Item = (String, Value)>) -> Self {
         let mut fields = BTreeMap::new();
         for (key, value) in entries {
             fields.insert(key, value);
@@ -323,17 +320,17 @@ impl MemoryFrontmatter {
     }
 
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<&JsonValue> {
+    pub fn get(&self, key: &str) -> Option<&Value> {
         self.fields.get(key)
     }
 
     /// Sets a key. A field is absent by not setting it; `remove` clears one —
     /// there is no `undefined` value to write.
-    pub fn set(&mut self, key: impl Into<String>, value: impl Into<JsonValue>) {
+    pub fn set(&mut self, key: impl Into<String>, value: impl Into<Value>) {
         self.fields.insert(key.into(), value.into());
     }
 
-    pub fn remove(&mut self, key: &str) -> Option<JsonValue> {
+    pub fn remove(&mut self, key: &str) -> Option<Value> {
         self.fields.remove(key)
     }
 
@@ -347,7 +344,7 @@ impl MemoryFrontmatter {
             .eq(other.fields.iter().filter(|(k, _)| !used(k)))
     }
 
-    pub fn entries(&self) -> impl Iterator<Item = (&str, &JsonValue)> {
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &Value)> {
         self.fields.iter().map(|(key, value)| (key.as_str(), value))
     }
 
@@ -417,7 +414,7 @@ impl MemoryFrontmatter {
     }
 
     fn text(&self, key: &str) -> Option<&str> {
-        self.fields.get(key).and_then(JsonValue::as_str)
+        self.fields.get(key).and_then(Value::as_str)
     }
 }
 
@@ -449,10 +446,11 @@ pub const PROTECTED_CATEGORIES: [MemoryCategory; 5] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::num;
 
     #[test]
     fn use_counters_do_not_make_a_frontmatter_different() {
-        let a = MemoryFrontmatter::from_entries([("id".to_owned(), JsonValue::from("m"))]);
+        let a = MemoryFrontmatter::from_entries([("id".to_owned(), Value::from("m"))]);
         let mut used = a.clone();
         used.set("accessCount", 3.0);
         used.set("lastAccessed", "2026-01-01T00:00:00.000Z");
@@ -493,7 +491,7 @@ mod tests {
     #[test]
     fn set_get_remove_and_sorted_entries() {
         let mut fm = frontmatter();
-        fm.set("tags", JsonValue::Array(vec!["a".into(), "b".into()]));
+        fm.set("tags", Value::Array(vec!["a".into(), "b".into()]));
         fm.set("confidence", 0.5);
         assert_eq!(
             fm.entries().map(|(key, _)| key).collect::<Vec<_>>(),
@@ -508,7 +506,7 @@ mod tests {
                 "updated",
             ]
         );
-        assert_eq!(fm.remove("confidence"), Some(JsonValue::Number(0.5)));
+        assert_eq!(fm.remove("confidence"), Some(num(0.5)));
         assert_eq!(fm.get("confidence"), None);
         assert_eq!(fm.remove("confidence"), None);
     }
@@ -526,14 +524,14 @@ mod tests {
     #[test]
     fn a_wrongly_shaped_known_key_reads_as_none_but_survives_a_round_trip() {
         let mut fm = frontmatter();
-        fm.set("status", 42.0);
+        fm.set("status", num(42.0));
         assert_eq!(fm.status(), None);
-        assert_eq!(fm.get("status"), Some(&JsonValue::Number(42.0)));
+        assert_eq!(fm.get("status"), Some(&num(42.0)));
         fm.set("category", "widget");
         assert_eq!(fm.category(), None);
         assert_eq!(
             fm.get("category"),
-            Some(&JsonValue::String("widget".to_owned()))
+            Some(&Value::String("widget".to_owned()))
         );
     }
 

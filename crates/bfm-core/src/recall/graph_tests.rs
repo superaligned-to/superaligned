@@ -673,7 +673,7 @@ fn a_short_or_unnamed_entity_never_seeds() {
 
 #[test]
 fn a_winner_packs_with_its_adjacent_turns_in_time_order_and_dated() {
-    let turn = |id: &str, content: &str, created: &str, over: &[(&str, JsonValue)]| {
+    let turn = |id: &str, content: &str, created: &str, over: &[(&str, Value)]| {
         let mut fields = vec![("threadId", "t1".into()), ("created", created.into())];
         fields.extend(over.iter().cloned());
         mem(id, content, "team", &fields)
@@ -729,7 +729,7 @@ fn a_winner_packs_with_its_adjacent_turns_in_time_order_and_dated() {
 
 #[test]
 fn a_line_dates_what_happened_then_when_it_was_said() {
-    let backfilled = |id: &str, content: &str, over: &[(&str, JsonValue)]| {
+    let backfilled = |id: &str, content: &str, over: &[(&str, Value)]| {
         let mut fields = vec![("created", "2026-06-07T16:42:03.238Z".into())];
         fields.extend(over.iter().cloned());
         mem(id, content, "team", &fields)

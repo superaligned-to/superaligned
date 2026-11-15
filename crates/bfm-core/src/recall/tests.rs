@@ -7,6 +7,7 @@
 
 use super::fixtures::*;
 use super::*;
+use crate::json::num;
 use crate::search::local::LocalSearchBackend;
 
 #[test]
@@ -462,8 +463,10 @@ fn boost_lifts_important_and_recent_memories() {
             "team",
             &[(
                 "importance",
-                JsonValue::from_json_str("{\"score\":1,\"level\":\"critical\",\"reasons\":[]}")
-                    .unwrap_or(JsonValue::Null),
+                serde_json::from_str::<Value>(
+                    "{\"score\":1,\"level\":\"critical\",\"reasons\":[]}",
+                )
+                .unwrap_or(Value::Null),
             )],
         ),
         1.0,
@@ -472,12 +475,7 @@ fn boost_lifts_important_and_recent_memories() {
     assert!(important > plain);
     assert_eq!(
         boost(
-            &mem(
-                "x",
-                "x",
-                "team",
-                &[("accessCount", JsonValue::Number(20.0))]
-            ),
+            &mem("x", "x", "team", &[("accessCount", num(20.0))]),
             1.0,
             APR_MS
         ),
@@ -499,7 +497,7 @@ fn counting_an_access_does_not_change_the_next_recall() {
                     id,
                     "staging runs on port 3000",
                     "team",
-                    &[("accessCount", JsonValue::Number(n))],
+                    &[("accessCount", num(n))],
                 )
             })
             .collect();
@@ -734,7 +732,7 @@ fn a_derived_memory_is_out_of_recall_by_default_and_marked_when_asked_for() {
                 ("entityRef", "office".into()),
                 (
                     "derivedFrom",
-                    JsonValue::from_json_str("[\"nonexistent-input\"]").unwrap_or(JsonValue::Null),
+                    serde_json::from_str::<Value>("[\"nonexistent-input\"]").unwrap_or(Value::Null),
                 ),
             ],
         ),
@@ -788,7 +786,7 @@ fn ae5_a_conclusion_replaces_its_evidence_in_the_context_never_joins_it() {
                 ("entityRef", "ship".into()),
                 (
                     "derivedFrom",
-                    JsonValue::from_json_str("[\"obs1\",\"obs2\"]").unwrap_or(JsonValue::Null),
+                    serde_json::from_str::<Value>("[\"obs1\",\"obs2\"]").unwrap_or(Value::Null),
                 ),
             ],
         ),
@@ -838,7 +836,7 @@ fn a_conclusion_citing_a_memory_that_did_not_rank_is_admitted_anyway() {
             ("entityRef", "deploys".into()),
             (
                 "derivedFrom",
-                JsonValue::from_json_str("[\"never-retrieved\"]").unwrap_or(JsonValue::Null),
+                serde_json::from_str::<Value>("[\"never-retrieved\"]").unwrap_or(Value::Null),
             ),
         ],
     )]);
@@ -882,7 +880,7 @@ fn a_conclusion_never_leaks_into_the_context_through_an_entity_card() {
                 ("entityRef", "office".into()),
                 (
                     "derivedFrom",
-                    JsonValue::from_json_str("[\"obs1\",\"obs2\"]").unwrap_or(JsonValue::Null),
+                    serde_json::from_str::<Value>("[\"obs1\",\"obs2\"]").unwrap_or(Value::Null),
                 ),
             ],
         ),
@@ -926,7 +924,7 @@ fn evidence_a_conclusion_displaced_does_not_come_back_as_supporting_text() {
                 ("entityRef", "ship".into()),
                 (
                     "derivedFrom",
-                    JsonValue::from_json_str("[\"obs1\",\"obs2\"]").unwrap_or(JsonValue::Null),
+                    serde_json::from_str::<Value>("[\"obs1\",\"obs2\"]").unwrap_or(Value::Null),
                 ),
             ],
         ),
@@ -1050,13 +1048,13 @@ fn a_memory_from_the_callers_workspace_wins_a_tie_and_others_still_recall() {
             "mem-elsewhere",
             "The staging port is 8080.",
             "team",
-            &[("workspace", JsonValue::String("harbor".into()))],
+            &[("workspace", Value::String("harbor".into()))],
         ),
         mem(
             "mem-here",
             "The staging port is 8080.",
             "team",
-            &[("workspace", JsonValue::String("atlas".into()))],
+            &[("workspace", Value::String("atlas".into()))],
         ),
     ];
     let source = source_of(&files);
