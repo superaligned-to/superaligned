@@ -208,13 +208,13 @@ fn ask_key(prev: Option<&str>, likely: bool) -> Ask<Option<String>> {
     Ok(None)
 }
 
-fn ask_url(prev: Option<&Config>) -> Ask<(String, Option<String>)> {
+fn ask_url(prev: Option<&Config>, env: &Env) -> Ask<(String, Option<String>)> {
     let openai = schema_defaults().llm_base_url;
     let base = text("Base URL", Some(&openai), validate_url)?
         .trim()
         .to_owned();
     let saved = prev
-        .filter(|p| p.llm_base_url == base)
+        .filter(|p| p.llm_base_url == base && secret_env_value(env, "llm_api_key").is_none())
         .and_then(|p| p.llm_api_key.as_deref());
     let key = ask_key(saved, base == openai)?;
     Ok((base, key))
@@ -306,7 +306,7 @@ async fn ask_default(
         match &menu[idx].1 {
             Src::Keep => {
                 if let Some(p) = prev {
-                    keep_prev_llm(p, a);
+                    keep_prev_llm(p, env, a);
                 }
                 return Ok(());
             }
@@ -340,7 +340,7 @@ async fn ask_default(
                 return Ok(());
             }
             Src::Url => {
-                let (base, key) = ask_url(prev)?;
+                let (base, key) = ask_url(prev, env)?;
                 let openai = schema_defaults().llm_base_url;
                 let hint = (base == openai).then(|| defaults().model_fast);
                 let m = match models_for(det, "openai", Some(&base), env) {
@@ -394,7 +394,7 @@ fn ask_route(
     let prov = provs[select(&format!("Provider for {job}"), labels)?].clone();
     let have_openai = a.llm_provider == "openai" || a.routes.iter().any(|(_, p, _)| p == "openai");
     if prov == "openai" && !have_openai {
-        let (base, key) = ask_url(prev)?;
+        let (base, key) = ask_url(prev, env)?;
         a.llm_base_url = Some(base);
         a.llm_api_key = key;
     }

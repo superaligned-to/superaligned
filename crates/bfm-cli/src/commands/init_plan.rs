@@ -347,12 +347,15 @@ pub fn merge_config(existing: &JsonValue, built: &JsonValue, owned: &[&str]) -> 
     JsonValue::Object(out)
 }
 
-pub fn keep_prev_llm(prev: &Config, a: &mut InitAnswers) {
+pub fn keep_prev_llm(prev: &Config, env: &Env, a: &mut InitAnswers) {
     a.llm_provider = prev.llm_provider.as_str().to_owned();
     a.model_fast.clone_from(&prev.model_fast);
     a.model_deep.clone_from(&prev.model_deep);
     a.llm_base_url = Some(prev.llm_base_url.clone());
-    a.llm_api_key.clone_from(&prev.llm_api_key);
+    a.llm_api_key = prev
+        .llm_api_key
+        .clone()
+        .filter(|_| secret_env_value(env, "llm_api_key").is_none());
     a.routes.clear();
     for (job, _, _) in ROUTE_KEYS {
         let (p, m) = match job {
@@ -1052,9 +1055,16 @@ mod tests {
             ("judge_model", str_val("j")),
         ]);
         let mut a = InitAnswers::default();
-        keep_prev_llm(&prev, &mut a);
+        keep_prev_llm(&prev, &Env::new(), &mut a);
         assert_eq!(a.llm_provider, "openai");
         assert_eq!(a.routes, vec![route("judge", "claude", "j")]);
+        let env = env_of([("BFM_LLM_API_KEY", "sk-env")]);
+        let mut keyed = prev_cfg(&[]);
+        keyed.llm_api_key = Some("sk-env".to_owned());
+        keep_prev_llm(&keyed, &env, &mut a);
+        assert_eq!(a.llm_api_key, None);
+        keep_prev_llm(&keyed, &Env::new(), &mut a);
+        assert_eq!(a.llm_api_key.as_deref(), Some("sk-env"));
         assert_eq!(restart_hint(false, false), None);
         assert_eq!(restart_hint(true, false), Some("bfm restart"));
         assert_eq!(restart_hint(true, true), Some("bfm service restart"));
