@@ -36,9 +36,9 @@ describe('packed package', () => {
     run(consumer, 'pnpm', ['add', '--prefer-offline', '--ignore-scripts', join(out, tgz ?? '')])
     writeFileSync(
       join(consumer, 'check.mjs'),
-      `import * as root from '@superaligned-to/bfm'
-import * as schemas from '@superaligned-to/bfm/schemas'
-import * as errors from '@superaligned-to/bfm/errors'
+      `import * as root from '@superaligned/bfm'
+import * as schemas from '@superaligned/bfm/schemas'
+import * as errors from '@superaligned/bfm/errors'
 const need = (mod, names) => names.every((n) => n in mod)
 const ok =
   need(root, ['makeBfmClient', 'runPromise', 'RecallRequest', 'RecallResult']) &&

@@ -16,7 +16,7 @@ fn int(v: i64) -> Value {
 
 pub fn package() -> Value {
     obj(vec![
-        ("name", s("@superaligned-to/bfm-openclaw")),
+        ("name", s("@superaligned/bfm-openclaw")),
         ("version", s("0.1.0")),
         ("type", s("module")),
         (

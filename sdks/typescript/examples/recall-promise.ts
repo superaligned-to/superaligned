@@ -1,4 +1,4 @@
-import { makeBfmClient, runPromise } from '@superaligned-to/bfm'
+import { makeBfmClient, runPromise } from '@superaligned/bfm'
 
 const bfm = await runPromise(
   makeBfmClient({ baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787' }),

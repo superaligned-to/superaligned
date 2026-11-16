@@ -77,7 +77,7 @@ test("committed bundle freshness is checked without writing before workspace bui
   assert.deepEqual(steps[freshnessIndex].command, [
     "pnpm",
     "--filter",
-    "@superaligned-to/bfm-openclaw",
+    "@superaligned/bfm-openclaw",
     "exec",
     "tsx",
     "--test",

@@ -1,4 +1,4 @@
-// BFM OpenClaw plugin, built by apps/openclaw (pnpm --filter @superaligned-to/bfm-openclaw build); do not edit
+// BFM OpenClaw plugin, built by apps/openclaw (pnpm --filter @superaligned/bfm-openclaw build); do not edit
 import { randomUUID } from "node:crypto";
 import { request } from "node:http";
 import { request as request$1 } from "node:https";

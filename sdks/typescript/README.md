@@ -1,4 +1,4 @@
-# @superaligned-to/bfm
+# @superaligned/bfm
 
 TypeScript client for the BFM HTTP API, built on [Effect](https://effect.website). Write memories, recall them with a prompt, and send turns and items for BFM to extract from.
 
@@ -9,7 +9,7 @@ The package is not on npm yet. It needs Node 24 or newer, or a browser, and one 
 Start a BFM server, then write a memory and recall it with a prompt:
 
 ```ts
-import { makeBfmClient } from '@superaligned-to/bfm'
+import { makeBfmClient } from '@superaligned/bfm'
 import { Effect } from 'effect'
 
 const program = Effect.gen(function* () {
@@ -35,7 +35,7 @@ await Effect.runPromise(program)
 The same call without Effect:
 
 ```ts
-import { makeBfmClient, runPromise } from '@superaligned-to/bfm'
+import { makeBfmClient, runPromise } from '@superaligned/bfm'
 
 const bfm = await runPromise(
   makeBfmClient({ baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787' }),
@@ -62,7 +62,7 @@ Writing content the server already holds is not an error: it answers with the id
 Every method returns `Effect<A, BfmError>`. Each failure has a `_tag`, so you can handle one kind and let the rest through:
 
 ```ts
-import { makeBfmClient } from '@superaligned-to/bfm'
+import { makeBfmClient } from '@superaligned/bfm'
 import { Effect } from 'effect'
 
 const program = Effect.gen(function* () {
@@ -121,4 +121,4 @@ A call takes `timeoutMs` (30 seconds by default), an `AbortSignal` as `signal`, 
 
 The schemas follow the server's `docs/openapi.json`, copied into `contracts/` with the commit and hash recorded in `contracts/bfm.json` and checked by the tests. The package is `0.x`: a minor release may change the API. Unknown fields in a response are dropped.
 
-Exports: the client and `runPromise` from `@superaligned-to/bfm`, the schemas from `@superaligned-to/bfm/schemas`, the error classes from `@superaligned-to/bfm/errors`.
+Exports: the client and `runPromise` from `@superaligned/bfm`, the schemas from `@superaligned/bfm/schemas`, the error classes from `@superaligned/bfm/errors`.

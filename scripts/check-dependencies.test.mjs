@@ -18,7 +18,7 @@ function fixture() {
       dependencies: Object.fromEntries(REQUIRED_UI_DEPENDENCIES.map((name) => [name, "1.0.0"])),
       devDependencies: { "@tanstack/router-plugin": "1.0.0" },
     },
-    "apps/openclaw/package.json": { name: "@superaligned-to/bfm-openclaw", private: true, type: "module" },
+    "apps/openclaw/package.json": { name: "@superaligned/bfm-openclaw", private: true, type: "module" },
   };
   const names = new Set(
     Object.values(manifests).flatMap((manifest) =>

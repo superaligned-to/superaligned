@@ -17,7 +17,7 @@
     "dev": "pnpm --filter bfm-ui dev",
     "build": "pnpm -r build",
     "check:ui": "pnpm --filter bfm-ui check-types && pnpm --filter bfm-ui test && pnpm --filter bfm-ui build",
-    "check:integrations": "pnpm --filter @superaligned-to/bfm-openclaw check-types && pnpm --filter @superaligned-to/bfm-openclaw test",
+    "check:integrations": "pnpm --filter @superaligned/bfm-openclaw check-types && pnpm --filter @superaligned/bfm-openclaw test",
     "check:all": "node scripts/check-all.mjs",
     "build:desktop-ui": "node apps/desktop/build.mjs && pnpm --filter bfm-ui build",
     "check:desktop": "node apps/desktop/build.mjs && node --test apps/desktop/src/*.test.ts &&cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check && cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
@@ -25,7 +25,7 @@
     "check:format": "biome check . && prettier --check pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}' && markdownlint-cli2",
     "check:guards": "node scripts/check-module-size.mjs && node scripts/check-crates.mjs && node scripts/check-dependencies.mjs && node scripts/check-typescript.mjs && node scripts/sync-sdk-contracts.mjs --check && node scripts/check-eprintln.mjs",
     "test:guards": "node --test scripts/*.test.mjs",
-    "check:types": "pnpm --filter bfm-ui check-types && pnpm --filter @superaligned-to/bfm-openclaw check-types"
+    "check:types": "pnpm --filter bfm-ui check-types && pnpm --filter @superaligned/bfm-openclaw check-types"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.4",

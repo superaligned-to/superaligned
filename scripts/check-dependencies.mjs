@@ -31,7 +31,7 @@ export const INSTALL_SCRIPT_ALLOWLIST = Object.freeze({
 const MANIFEST_IDENTITIES = Object.freeze({
   "package.json": "bfm",
   "apps/ui/package.json": "bfm-ui",
-  "apps/openclaw/package.json": "@superaligned-to/bfm-openclaw",
+  "apps/openclaw/package.json": "@superaligned/bfm-openclaw",
 });
 const LIFECYCLE = ["preinstall", "install", "postinstall"];
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);

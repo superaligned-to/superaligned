@@ -1,10 +1,10 @@
 # SDKs
 
-| Language   | Package                | Install                      | Guide                                           |
-| ---------- | ---------------------- | ---------------------------- | ----------------------------------------------- |
-| Rust       | `bfm` on crates.io     | `cargo add bfm`              | [sdks/rust](../sdks/rust/README.md)             |
-| TypeScript | `@superaligned-to/bfm` | `pnpm add ./sdks/typescript` | [sdks/typescript](../sdks/typescript/README.md) |
-| Python     | `bfm`                  | `pip install ./sdks/python`  | [sdks/python](../sdks/python/README.md)         |
+| Language   | Package             | Install                      | Guide                                           |
+| ---------- | ------------------- | ---------------------------- | ----------------------------------------------- |
+| Rust       | `bfm` on crates.io  | `cargo add bfm`              | [sdks/rust](../sdks/rust/README.md)             |
+| TypeScript | `@superaligned/bfm` | `pnpm add ./sdks/typescript` | [sdks/typescript](../sdks/typescript/README.md) |
+| Python     | `bfm`               | `pip install ./sdks/python`  | [sdks/python](../sdks/python/README.md)         |
 
 Only the Rust SDK is published so far. Each example links two facts to the same
 entity and asks a question that only the link answers. For turns, document
@@ -33,7 +33,7 @@ async fn main() -> Result<(), bfm::Error> {
 ## TypeScript
 
 ```ts
-import { makeBfmClient, runPromise } from "@superaligned-to/bfm";
+import { makeBfmClient, runPromise } from "@superaligned/bfm";
 
 const bfm = await runPromise(makeBfmClient({ baseUrl: "http://127.0.0.1:8787", namespace: "team" }));
 for (const [content, category] of [

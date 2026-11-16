@@ -4,7 +4,7 @@ Clients for the BFM HTTP API. Each one is an independent project with its own to
 
 | SDK        | Directory         | Package                | Gate                                |
 | ---------- | ----------------- | ---------------------- | ----------------------------------- |
-| TypeScript | `sdks/typescript` | `@superaligned-to/bfm` | `pnpm run check`                    |
+| TypeScript | `sdks/typescript` | `@superaligned/bfm` | `pnpm run check`                    |
 | Rust       | `sdks/rust`       | crate `bfm`            | `scripts/check`                     |
 | Python     | `sdks/python`     | `bfm`                  | `scripts/check` (`--live` for live) |
 

@@ -2,7 +2,7 @@
 
 An OpenClaw memory-slot plugin that reaches the BFM daemon's local ACLP endpoint over HTTP. It never spawns BFM. Hooks go over ACLP; the memory provider runtime reads the daemon's loopback REST API (`GET /v1/memories`, `GET /v1/memories/{id}`, `GET /v1/health`) and never writes through it.
 
-`pnpm --filter @superaligned-to/bfm-openclaw build` bundles `src/index.ts` with `@superaligned/aclp` into one dependency-free file, `crates/bfm-cli/assets/openclaw/index.mjs`. The Rust installer embeds that file. `test/bundle.test.ts` fails when the committed file is not a fresh build.
+`pnpm --filter @superaligned/bfm-openclaw build` bundles `src/index.ts` with `@superaligned/aclp` into one dependency-free file, `crates/bfm-cli/assets/openclaw/index.mjs`. The Rust installer embeds that file. `test/bundle.test.ts` fails when the committed file is not a fresh build.
 
 ## Mapping
 

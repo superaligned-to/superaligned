@@ -60,7 +60,7 @@ export function gateSteps(environment) {
     // asset against non-writing Rolldown output first, or stale bundles pass.
     {
       name: "committed-bundle-freshness",
-      command: ["pnpm", "--filter", "@superaligned-to/bfm-openclaw", "exec", "tsx", "--test", "test/bundle.test.ts"],
+      command: ["pnpm", "--filter", "@superaligned/bfm-openclaw", "exec", "tsx", "--test", "test/bundle.test.ts"],
     },
     { name: "javascript-build", command: ["pnpm", "build"] },
     { name: "rust-build", command: ["cargo", "build", "--workspace", "--locked"] },

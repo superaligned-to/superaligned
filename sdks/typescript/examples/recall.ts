@@ -1,4 +1,4 @@
-import { makeBfmClient } from '@superaligned-to/bfm'
+import { makeBfmClient } from '@superaligned/bfm'
 import { Effect } from 'effect'
 
 const program = Effect.gen(function* () {
