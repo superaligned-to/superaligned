@@ -165,6 +165,10 @@ fn read_call(idx: usize, item: &Value) -> Result<RawCall, LlmError> {
 /// `describeFailure`: a failing status carries the provider's own message
 /// where there is one; a bare "HTTP 400" sends an operator to the wrong place.
 #[must_use]
+pub fn refused_credentials(message: &str) -> bool {
+    message.contains("refused the call: HTTP 401") || message.contains("refused the call: HTTP 403")
+}
+
 pub fn describe_failure(status: u16, body: &str) -> String {
     let text = body.trim();
     let detail = if text.is_empty() {
@@ -672,6 +676,16 @@ mod tests {
             "HTTP 401: bad key"
         );
         assert_eq!(describe_failure(500, "boom"), "HTTP 500: boom");
+        let refused = |status| {
+            format!(
+                "extraction failed: https://x/v1 refused the call: {}",
+                describe_failure(status, "no")
+            )
+        };
+        assert!(refused_credentials(&refused(401)));
+        assert!(refused_credentials(&refused(403)));
+        assert!(!refused_credentials(&refused(429)));
+        assert!(!refused_credentials(&refused(500)));
         assert_eq!(describe_failure(503, ""), "HTTP 503");
         let long = "x".repeat(500);
         let described = describe_failure(400, &long);

@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bfm_core::access::{AccessContext, Capabilities};
 use bfm_service::agent::{Event, Session, ToolReply};
 use bfm_service::buffer::Role;
+use bfm_service::fault::{Fault, ServiceCode};
 use bfm_service::llm::{
     CompletionResult, LlmError, SessionRequest, Transport, TransportFuture, TransportRequest,
 };
@@ -28,6 +29,7 @@ enum Hold {
 struct Probe {
     hold: Hold,
     fail: AtomicBool,
+    refuse: AtomicBool,
     entered: AtomicUsize,
     active: AtomicUsize,
     peak: AtomicUsize,
@@ -40,6 +42,7 @@ impl Probe {
         Arc::new(Self {
             hold,
             fail: AtomicBool::new(false),
+            refuse: AtomicBool::new(false),
             entered: AtomicUsize::new(0),
             active: AtomicUsize::new(0),
             peak: AtomicUsize::new(0),
@@ -91,6 +94,11 @@ impl Transport for Fake {
                         permit.forget();
                     }
                 }
+            }
+            if p.refuse.load(Ordering::SeqCst) {
+                return Err(LlmError::message(
+                    "https://models.test/v1 refused the call: HTTP 401: no api key",
+                ));
             }
             if p.fail.load(Ordering::SeqCst) {
                 return Err(LlmError::message("model is down"));
@@ -352,6 +360,28 @@ fn a_failed_extraction_keeps_the_earlier_turns_in_order() {
         );
         assert!(g.is_some() && d.is_some() && g < d, "turns out of order");
         assert_eq!(count(&prompts, "failing delta"), 1);
+        teardown(fx).await;
+    });
+}
+
+#[test]
+fn a_refused_api_key_is_unavailable_and_leaks_no_provider_detail() {
+    on_worker(async {
+        let Some(fx) = fixture(Hold::Sleep(Duration::ZERO)).await else {
+            return;
+        };
+        fx.probe.refuse.store(true, Ordering::SeqCst);
+        let Err(fault) = observe(&fx.svc, turn("s", "needs a model", true)).await else {
+            panic!("the turn was extracted without a model");
+        };
+        assert!(
+            matches!(&fault, Fault::Service(e) if e.code == ServiceCode::Unavailable),
+            "{fault:?}"
+        );
+        assert!(fault.message().contains("llm_api_key"));
+        assert!(
+            !fault.message().contains("models.test") && !fault.message().contains("no api key")
+        );
         teardown(fx).await;
     });
 }

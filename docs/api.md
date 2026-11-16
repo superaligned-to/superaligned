@@ -23,8 +23,9 @@ curl -fsS localhost:8787/v1/memories -H 'Content-Type: application/json' \
 Most memories should come from what already happened. Send conversation turns
 and the server extracts facts, entities and the relations between them.
 `flush` extracts now instead of waiting for more turns. Extraction needs a model;
-see [configuration.md](configuration.md). Without one the turn is still kept
-and recalled as a source turn.
+see [configuration.md](configuration.md). Without a working key the call
+answers `503 unavailable` naming `llm_api_key`, and the turn is still kept and
+recalled as a source turn.
 
 ```bash
 curl -fsS localhost:8787/v1/turns -H 'Content-Type: application/json' \

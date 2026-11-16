@@ -30,6 +30,7 @@ use crate::ingest_log::{
     extraction_entry, observed_entry, persist_entry, stage_error_entry,
 };
 use crate::llm::TransportFuture;
+use crate::llm::openai::refused_credentials;
 use crate::persist::{PersistDeps, PersistLogRecord, PersistRequest, persist_facts};
 use crate::sanitize::screen_content;
 use crate::sources;
@@ -407,7 +408,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         "extraction",
                         &batch,
                         elapsed(started),
-                        Fault::internal(err.message),
+                        extraction_fault(err.message),
                     )
                     .await;
             }
@@ -754,4 +755,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         Ok(mutated)
     }
+}
+
+fn extraction_fault(message: String) -> Fault {
+    if refused_credentials(&message) {
+        return Fault::unavailable(
+            "the extraction model refused the credentials: set llm_api_key (or extraction_provider) in bfm.toml, see docs/configuration.md",
+        );
+    }
+    Fault::internal(message)
 }
