@@ -448,11 +448,11 @@ async fn hold_two_turns(svc: &Svc, who: &bfm_core::access::AccessContext<'_>) {
 
 fn idle_agent() -> bfm_core::access::AccessContext<'static> {
     static NAMESPACES: std::sync::LazyLock<Vec<String>> =
-        std::sync::LazyLock::new(|| vec!["alpha".to_owned()]);
+        std::sync::LazyLock::new(|| vec!["default".to_owned()]);
     bfm_core::access::AccessContext {
         token_id: "tok-a",
         read_namespaces: &NAMESPACES,
-        write_namespace: "alpha",
+        write_namespace: "default",
         capabilities: bfm_core::access::Capabilities::default(),
     }
 }
@@ -576,7 +576,7 @@ fn a_backfilled_turn_keeps_the_instant_it_was_said() {
         );
         let stored = dir
             .storage()
-            .read_all_memories(Some("alpha"))
+            .read_all_memories(Some("default"))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(stored.len(), 1);
@@ -664,10 +664,10 @@ fn a_tool_run_stores_its_note_and_commits_its_aliases() {
 
         let stored = dir
             .storage()
-            .read_all_memories(Some("alpha"))
+            .read_all_memories(Some("default"))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        let log = bfm_service::entity_alias::read_alias_log(dir.path(), "alpha")
+        let log = bfm_service::entity_alias::read_alias_log(dir.path(), "default")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
 
@@ -1063,7 +1063,7 @@ async fn send(svc: &Svc, s: &Say<'_>) {
 }
 
 async fn stored(dir: &std::path::Path) -> usize {
-    bfm_service::sources::read(dir, "alpha")
+    bfm_service::sources::read(dir, "default")
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .len()

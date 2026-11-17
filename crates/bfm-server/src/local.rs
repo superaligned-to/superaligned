@@ -23,15 +23,17 @@ impl LocalAuth {
     }
 
     fn grant(&self, req: &AccessRequest<'_>) -> Result<Grant, Fail> {
+        let args = if req.rpc {
+            req.body
+                .get("params")
+                .and_then(|params| params.get("arguments"))
+        } else {
+            Some(req.body)
+        };
         let named = req.url.get("namespace").is_some()
-            || if req.rpc {
-                req.body
-                    .get("params")
-                    .and_then(|params| params.get("arguments"))
-                    .is_some_and(|args| args.get("namespace").is_some())
-            } else {
-                req.body.get("namespace").is_some()
-            };
+            || args
+                .and_then(|args| args.get("namespace"))
+                .is_some_and(|ns| !ns.is_null());
         if named {
             return Err(Fail::range("namespaces were removed"));
         }

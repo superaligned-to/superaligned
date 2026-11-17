@@ -307,6 +307,13 @@ fn a_request_naming_a_namespace_is_refused() {
             "{}",
             queue.body
         );
+        let null = post(
+            port,
+            "/v1/ingest",
+            &json!({"namespace": null, "items": [turn(3)]}),
+        )
+        .await;
+        assert_eq!(null.status, 202, "{}", null.body);
         d.live.stop().await;
     });
 }

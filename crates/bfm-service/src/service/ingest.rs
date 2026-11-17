@@ -616,10 +616,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
     async fn run_work(&self, item: &Item) -> Result<(), String> {
         let work: Work = serde_json::from_str(&item.payload).map_err(|e| e.to_string())?;
+        let read = [bfm_core::namespaces::NAMESPACE.to_owned()];
         let ctx = AccessContext {
             token_id: &work.access.token_id,
-            read_namespaces: &work.access.read_namespaces,
-            write_namespace: &work.access.write_namespace,
+            read_namespaces: &read,
+            write_namespace: bfm_core::namespaces::NAMESPACE,
             capabilities: Capabilities {
                 admin: work.access.admin,
             },

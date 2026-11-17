@@ -426,8 +426,8 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
     fn remember_session(&self, key: &str, last: TurnPayload) {
         let access = SavedAccess {
             token_id: last.access.token_id.clone(),
-            read_namespaces: last.access.read_namespaces.clone(),
-            write_namespace: last.access.write_namespace.clone(),
+            read_namespaces: vec![NAMESPACE.to_owned()],
+            write_namespace: NAMESPACE.to_owned(),
             capabilities: Capabilities {
                 admin: last.access.admin,
             },
