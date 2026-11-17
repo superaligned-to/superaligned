@@ -17,7 +17,7 @@ use bfm::{Client, Recall, Write};
 
 #[tokio::main]
 async fn main() -> Result<(), bfm::Error> {
-    let bfm = Client::builder("http://127.0.0.1:8787").namespace("team").build()?;
+    let bfm = Client::builder("http://127.0.0.1:8787").build()?;
     for (text, cat) in [
         ("Orbit stores everything in PostgreSQL 18.", "decision"),
         ("Orbit deploys go through Coolify.", "fact"),
@@ -35,7 +35,7 @@ async fn main() -> Result<(), bfm::Error> {
 ```ts
 import { makeBfmClient, runPromise } from "@superaligned/bfm";
 
-const bfm = await runPromise(makeBfmClient({ baseUrl: "http://127.0.0.1:8787", namespace: "team" }));
+const bfm = await runPromise(makeBfmClient({ baseUrl: "http://127.0.0.1:8787" }));
 for (const [content, category] of [
   ["Orbit stores everything in PostgreSQL 18.", "decision"],
   ["Orbit deploys go through Coolify.", "fact"],
@@ -54,7 +54,7 @@ promise, or yield the calls inside `Effect.gen`.
 ```python
 from bfm import Client
 
-with Client("http://127.0.0.1:8787", namespace="team") as bfm:
+with Client("http://127.0.0.1:8787") as bfm:
     bfm.memories.write("Orbit stores everything in PostgreSQL 18.", "decision", entity_ref="project:orbit")
     bfm.memories.write("Orbit deploys go through Coolify.", "fact", entity_ref="project:orbit")
     print(bfm.recalls.run("How do we ship Orbit?").context)

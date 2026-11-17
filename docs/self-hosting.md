@@ -71,7 +71,6 @@ This server has no login: it admits every caller that reaches it, with full acce
 | `BFM_LISTEN_ADDRESS`       | `0.0.0.0`           | An IP address; `localhost` is refused                                                     |
 | `BFM_LISTEN_PORT`          | `8787`              | The image sets `8787`                                                                     |
 | `BFM_PUBLIC_URL`           | none                | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy) |
-| `BFM_NAMESPACE`            | `default`           | The namespace the deployment serves                                                       |
 | `BFM_PG_POOL_MAX`          | `10`                | Largest connection pool, 4 to 1000                                                        |
 | `BFM_HTTP_MAX_CONNECTIONS` | `64`                | Open HTTP connections, 1 to 65535                                                         |
 | `BFM_DATA_DIR`             | `/data`             | Scratch state directory; the image declares it a volume                                   |

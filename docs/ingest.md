@@ -1,6 +1,6 @@
 # Ingesting into BFM
 
-Anything that can send HTTP can feed BFM. A request is checked, saved in the ingest queue and answered at once; a worker does the slow part (extraction, import, writing) later. There is no source registry: a source is a free-text label you put on each item, and access is the same bearer-token and `?namespace=` scoping as every other route.
+Anything that can send HTTP can feed BFM. A request is checked, saved in the ingest queue and answered at once; a worker does the slow part (extraction, import, writing) later. There is no source registry: a source is a free-text label you put on each item, and access is the same bearer token as every other route.
 
 Harness hooks and the ACLP endpoint (`listen_port + 1`) go through the same queue. They call `POST /v1/turns` or the ACLP `input.submitted` event, which wait for the extracted count; the routes below do not wait.
 
@@ -28,8 +28,6 @@ Harness hooks and the ACLP endpoint (`listen_port + 1`) go through the same queu
 | `actor`      | no       | A label for who acted. Defaults to the token id.                                       |
 | `payload`    | yes      | An object, up to 256 KiB, shaped by the kind.                                          |
 
-The namespace is not in the envelope. Send it as `?namespace=` like every other route; without it the default namespace is used.
-
 | Kind       | Payload                                                            | What happens                                                                                    |
 | ---------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
 | `turn`     | `{role: "user" or "assistant", content}`                           | Joins the session's buffer and is extracted with the rest of the session after the idle window. |
@@ -40,7 +38,7 @@ The namespace is not in the envelope. Send it as `?namespace=` like every other 
 ## Send a batch
 
 ```bash
-curl -fsS 'http://127.0.0.1:8787/v1/ingest?namespace=team' \
+curl -fsS 'http://127.0.0.1:8787/v1/ingest' \
   -H 'Content-Type: application/json' \
   -d '{"items":[
     {"source":"billing","kind":"fact","externalId":"inv-1",
@@ -80,7 +78,7 @@ Rejection reasons: `item_invalid`, `source_missing`, `source_too_long`, `kind_mi
 
 ## Idempotency
 
-The same namespace, source and `externalId` is accepted once. A resend answers `duplicate` with the id of the first item and changes nothing, so a sender can retry any request safely. A turn without an `externalId` is identified by its session, role, `at` and text, so a resend is a duplicate only when it repeats the same `at`; leave `at` out and every send is new. Other kinds without an `externalId` are not deduplicated by the queue.
+The same source and `externalId` is accepted once. A resend answers `duplicate` with the id of the first item and changes nothing, so a sender can retry any request safely. A turn without an `externalId` is identified by its session, role, `at` and text, so a resend is a duplicate only when it repeats the same `at`; leave `at` out and every send is new. Other kinds without an `externalId` are not deduplicated by the queue.
 
 ## Backpressure
 
@@ -93,7 +91,7 @@ The same namespace, source and `externalId` is accepted once. A resend answers `
 ```bash
 { echo '{"source":"ci","kind":"event","payload":{"text":"step 1"}}'; sleep 1;
   echo '{"source":"ci","kind":"event","payload":{"text":"step 2"}}'; } |
-  curl -fsS --no-buffer -X POST 'http://127.0.0.1:8787/v1/ingest/stream?namespace=team' \
+  curl -fsS --no-buffer -X POST 'http://127.0.0.1:8787/v1/ingest/stream' \
     -H 'Content-Type: application/x-ndjson' -H 'Transfer-Encoding: chunked' -T -
 ```
 
@@ -113,7 +111,7 @@ The same namespace, source and `externalId` is accepted once. A resend answers `
 ## From the command line and MCP
 
 ```bash
-bfm ingest --file items.ndjson --source billing --kind fact --namespace team
+bfm ingest --file items.ndjson --source billing --kind fact
 bfm ingest --file items.ndjson --stream
 ```
 

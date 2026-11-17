@@ -1,8 +1,7 @@
 # HTTP API
 
 JSON over HTTP on port 8787. [openapi.json](openapi.json) lists every route.
-Errors answer `{error: {code, message}}` with a stable `code`. Add
-`?namespace=<name>` to any call to use another namespace.
+Errors answer `{error: {code, message}}` with a stable `code`.
 
 ## Link facts to an entity
 

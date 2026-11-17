@@ -50,7 +50,7 @@ Errors pass through the log scrubber, so a key in a provider message is masked.
 
 Manual smoke test of `--verify` without a real provider: put a scratch `bfm.toml` in a temp directory with `llm_base_url = "http://127.0.0.1:9099/v1"`, `llm_api_key = "test"` and `embedding_driver = "none"`, serve any local fake OpenAI-compatible endpoint on that port (one that answers chat completions with `{"facts":[{"text":"standup is at 10am"}]}` and accepts a tools request), and run `bfm --config <tmp>/bfm.toml doctor --verify`. Point `llm_base_url` at a closed port to see `failed (unavailable)`.
 
-Optional disposable end-to-end check, never run during install or against private data: use a scratch `bfm.toml` with its own `data_dir` and a spare listen port, start `bfm serve --config <scratch>/bfm.toml`, send one synthetic turn with `bfm ingest --kind turn --namespace scratch --config <scratch>/bfm.toml` (or `bfm doctor --probe-hooks --with-prompt`), wait for the idle flush to run extraction, check `bfm memories --namespace scratch` and a recall as in [api.md](api.md), then stop the server and delete the scratch directory. That makes real extraction and embedding calls, so it bills like any other run.
+Optional disposable end-to-end check, never run during install or against private data: use a scratch `bfm.toml` with its own `data_dir` and a spare listen port, start `bfm serve --config <scratch>/bfm.toml`, send one synthetic turn with `bfm ingest --kind turn --config <scratch>/bfm.toml` (or `bfm doctor --probe-hooks --with-prompt`), wait for the idle flush to run extraction, check `bfm memories` and a recall as in [api.md](api.md), then stop the server and delete the scratch directory. That makes real extraction and embedding calls, so it bills like any other run.
 
 `bfm doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to BFM. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest log, which the idle flush sends to extraction.
 
@@ -71,13 +71,13 @@ Extraction runs tool calls, so `claude` and `opencode` are refused for it. `open
 
 ## Profiles
 
-A profile specializes what BFM extracts for a domain. It adds to the default vocabulary: entity types, memory categories, edge types between entities, and short instructions for the extraction and judge models. A namespace lists the profiles it uses in `bfm.toml`:
+A profile specializes what BFM extracts for a domain. It adds to the default vocabulary: entity types, memory categories, edge types between entities, and short instructions for the extraction and judge models. List the profiles to use in `bfm.toml`:
 
 ```toml
-[[namespaces]]
-name = "team"
 profiles = ["coding", "org"]
 ```
+
+Namespaces were removed: there is one memory pool. A config that still has `namespaces` or `default_namespace` fails to load. Delete both keys and move the profile ids to `profiles`. Memories stored under a namespace other than `default` are no longer read.
 
 | Profile   | Entity types                                | Categories              | Edges                                   |
 | --------- | ------------------------------------------- | ----------------------- | --------------------------------------- |
@@ -115,7 +115,7 @@ desc = "The issue affects this product"
 from = ["customer"]
 ```
 
-Descriptions stop at 300 characters, the extraction instruction at 2,000 and the judge instruction at 600. `bfm doctor` checks every profile and warns when a namespace adds more than 10 types of one kind, because extraction gets less reliable above that.
+Descriptions stop at 300 characters, the extraction instruction at 2,000 and the judge instruction at 600. `bfm doctor` checks every profile and warns when the profiles add more than 10 types of one kind, because extraction gets less reliable above that.
 
 Profiles can lower recall quality or change recall latency: they change what is extracted, how memories are linked and how they are weighted. The recall numbers on this project's benchmark pages are measured on the default profile only. Measure a profile with your own questions before relying on it.
 
@@ -162,7 +162,6 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 | `BFM_STORAGE_DRIVER`       | `storage_driver`       | none                |
 | `BFM_CACHE_DRIVER`         | `cache_driver`         | none                |
 | `BFM_LOG_LEVEL`            | `log_level`            | `info`              |
-| `BFM_NAMESPACE`            | `default_namespace`    | `default`           |
 | `BFM_LISTEN_ADDRESS`       | `listen_address`       | `0.0.0.0`           |
 | `BFM_LISTEN_PORT`          | `listen_port`          | `8787`              |
 | `BFM_PUBLIC_URL`           | `ui_origins` (one URL) | none                |
@@ -247,4 +246,4 @@ Backups are off until `backup_driver` is set.
 | `backup_pg_dump`                 | `false`                     | Also store a `pg_dump`; it holds secrets in plain text                        |
 | `backup_ingest_log_archive_days` | `365`                       | Days the archived ingest log text, saved before each retention sweep, is kept |
 
-A snapshot holds the store's namespaces, state and non-secret settings, never credentials, harness homes, logs or audit trails. `bfm backup now`, `list`, `verify <id>` and `restore <id> [--into <config>]` work on any driver; a restore keeps the target's endpoints and secrets unless `--keep-endpoints` is passed. A container runs no scheduler, so run `bfm backup now` from your own.
+A snapshot holds the store's memories, state and non-secret settings, never credentials, harness homes, logs or audit trails. `bfm backup now`, `list`, `verify <id>` and `restore <id> [--into <config>]` work on any driver; a restore keeps the target's endpoints and secrets unless `--keep-endpoints` is passed. A container runs no scheduler, so run `bfm backup now` from your own.
