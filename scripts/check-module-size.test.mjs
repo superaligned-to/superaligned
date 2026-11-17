@@ -15,8 +15,8 @@ test("blank lines do not change either boundary", () => {
   const source = Array(MAX_LINES).fill("// a nonblank line").join("\n");
   for (const text of [source, `\n \t\n${source.replaceAll("\n", "\n \t\n")}\n\n`]) {
     assert.equal(countLines(text), MAX_LINES);
-    assert.equal(checkModuleSize([{ path: "apps/ui/src/a.tsx", lines: countLines(text) }]).ok, true);
-    const result = checkModuleSize([{ path: "apps/ui/src/a.tsx", lines: countLines(`${text}\n// one more`) }]);
+    assert.equal(checkModuleSize([{ path: "apps/openclaw/src/a.tsx", lines: countLines(text) }]).ok, true);
+    const result = checkModuleSize([{ path: "apps/openclaw/src/a.tsx", lines: countLines(`${text}\n// one more`) }]);
     assert.equal(result.ok, false);
     assert.match(result.errors[0], /1501 nonblank lines.*1500/);
   }
@@ -25,11 +25,11 @@ test("blank lines do not change either boundary", () => {
 test("only the generated bundle is exempt", () => {
   assert.equal(checkModuleSize([{ path: "crates/bfm-cli/assets/openclaw/index.mjs", lines: MAX_LINES + 1 }]).ok, true);
   for (const path of [
-    "apps/ui/vendor/owned.ts",
+    "apps/openclaw/vendor/owned.ts",
     "apps/openclaw/vendor/owned.mjs",
     "crates/bfm-cli/assets/openclaw/index.mjs.extra.mjs",
     "vendor/unknown/src/lib.rs",
-    "apps/ui/src/generated.ts",
+    "apps/openclaw/src/generated.ts",
     "crates/bfm-core/src/assets/source.rs",
     "crates/bfm-cli/assets/other/omp.mjs",
   ]) {

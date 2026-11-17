@@ -97,7 +97,6 @@
     "type": "object",
     "properties": {
       "dataDir": { "type": "string" },
-      "namespaces": { "type": "integer" },
       "modelFast": { "type": "string" },
       "modelDeep": { "type": "string" }
     },
@@ -675,7 +674,6 @@
     "type": "object",
     "required": ["queue", "limits"],
     "properties": {
-      "namespaces": { "type": "integer" },
       "queue": { "$ref": "#/components/schemas/QueueCounts" },
       "limits": {
         "type": "object",

@@ -274,30 +274,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 )));
             }
         };
-        let namespace = request_text("namespace", req.namespace.as_ref())?;
         let category = request_text("category", req.category.as_ref())?;
         let entity_ref = request_text("entityRef", req.entity_ref.as_ref())?;
         let since = request_instant("since", req.since.as_ref())?;
         let until = request_instant("until", req.until.as_ref())?;
-        let read = access.read_namespaces;
-        if let Some(ns) = &namespace
-            && !access.can_read(ns)
-        {
-            return Err(Fault::service(
-                crate::fault::ServiceCode::Forbidden,
-                "Requested namespace is outside this read scope",
-            ));
-        }
         let since_ms = since.as_deref().and_then(parse_instant);
         let until_ms = until.as_deref().and_then(parse_instant);
         let now = (self.clock.wall_ms)();
-        let scan: Vec<String> = match namespace {
-            Some(ns) => vec![ns],
-            None => read.to_vec(),
-        };
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         let mut total = 0usize;
-        for ns in &scan {
+        for ns in access.read_namespaces {
             for file in self.storage.read_all_memories(Some(ns)).await? {
                 let fm = &file.frontmatter;
                 if !is_current(fm, now) {
@@ -366,46 +352,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
 pub struct ChangesScope {
     pub read: Vec<String>,
-    pub namespace: Option<String>,
     pub memories: Vec<bfm_core::types::MemoryFile>,
     pub corrections: Vec<crate::correction_ledger::CorrectionRecord>,
     pub now: String,
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    pub async fn changes_scope(
-        &self,
-        access: &AccessContext<'_>,
-        namespace: Option<&Value>,
-    ) -> Result<ChangesScope, Fault> {
-        let namespace = match namespace {
-            None => None,
-            Some(Value::String(ns)) if !ns.is_empty() => Some(ns.as_str()),
-            Some(_) => {
-                return Err(Fault::range("namespace must be a non-empty string"));
-            }
-        };
+    pub async fn changes_scope(&self, access: &AccessContext<'_>) -> Result<ChangesScope, Fault> {
         let read = access.read_namespaces;
-        if let Some(ns) = namespace
-            && !access.can_read(ns)
-        {
-            return Err(Fault::service(
-                crate::fault::ServiceCode::Forbidden,
-                "Requested namespace is outside this read scope",
-            ));
-        }
         let mut memories = Vec::new();
-        let scan: Vec<String> = match namespace {
-            Some(ns) => vec![ns.to_owned()],
-            None => read.to_vec(),
-        };
-        for ns in &scan {
+        for ns in read {
             memories.extend(self.storage.read_all_memories(Some(ns)).await?);
         }
         let corrections = crate::correction_ledger::read_corrections(&self.data_dir).await?;
         Ok(ChangesScope {
             read: read.to_vec(),
-            namespace: namespace.map(str::to_owned),
             memories,
             corrections,
             now: self.now(),

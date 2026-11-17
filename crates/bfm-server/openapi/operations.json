@@ -18,7 +18,7 @@
     "operationId": "diagnostics",
     "tag": "system",
     "coverage": "partial",
-    "summary": "Data directory, configured models and namespace count",
+    "summary": "Data directory and configured models",
     "responses": { "200": { "ref": "Diagnostics" } },
     "errors": [403]
   },
@@ -274,7 +274,7 @@
     "tag": "ingest",
     "coverage": "full",
     "summary": "Hand one item or a batch to the ingest queue and return at once",
-    "description": "The body is one item or {items: [...]}. Each item names its source, its kind (turn, document, fact or event) and a payload. Send externalId to make a retry safe: the same namespace, source and externalId is accepted once and reported as duplicate afterwards. 202 means no item was rejected, 207 means some were, 422 means all were. 429 carries Retry-After when the queue is full.",
+    "description": "The body is one item or {items: [...]}. Each item names its source, its kind (turn, document, fact or event) and a payload. Send externalId to make a retry safe: the same source and externalId is accepted once and reported as duplicate afterwards. 202 means no item was rejected, 207 means some were, 422 means all were. 429 carries Retry-After when the queue is full.",
     "body": {
       "ref": "IngestBatch",
       "required": true,

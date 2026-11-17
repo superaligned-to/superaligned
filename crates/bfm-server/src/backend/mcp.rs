@@ -372,7 +372,6 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
     async fn count_memories(&self, principal: &AccessContext<'_>, req: &CountReq) -> McpResult {
         let r = CountRequest {
             group_by: s(&req.group_by),
-            namespace: None,
             category: opt_s(&req.category),
             entity_ref: opt_s(&req.entity_ref),
             since: opt_s(&req.since),
@@ -387,10 +386,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
 
     async fn changes(&self, principal: &AccessContext<'_>, req: &ChangesReq) -> McpResult {
         let svc = &*self.b.svc;
-        let cs = svc
-            .changes_scope(principal, None)
-            .await
-            .map_err(fault_err)?;
+        let cs = svc.changes_scope(principal).await.map_err(fault_err)?;
         let input = ChangesInput {
             memories: &cs.memories,
             corrections: &cs.corrections,

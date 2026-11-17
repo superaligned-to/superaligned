@@ -20,7 +20,6 @@ mod recorder;
 mod scoped;
 mod settings;
 mod sources;
-mod transfer;
 mod vectors;
 mod warm;
 mod write;
@@ -61,7 +60,6 @@ pub use read::{CountRequest, ListRequest, SearchRequest};
 pub use recall::{RecallIn, RecallOut};
 pub use scoped::{COUNT_GROUPS_MAX, ChangesScope, TITLE_MAX, title_of};
 pub use settings::{Eff, SharedSettings};
-pub use transfer::{FrontmatterPatch, TransferRequest};
 pub use vectors::{
     ArmedSearch, NoSearch, ReadSetVectors, VectorHalf, arm_one, read_set_vectors, snapshot,
 };

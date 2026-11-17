@@ -103,7 +103,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         let now = self.now_ms();
         Ok(obj(vec![
-            ("namespaces", n(access.read_namespaces.len() as f64)),
             ("queue", stats_json(&total, now)),
             (
                 "limits",

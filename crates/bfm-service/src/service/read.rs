@@ -39,7 +39,6 @@ pub struct ListRequest {
 #[derive(Clone, Debug)]
 pub struct CountRequest {
     pub group_by: Value,
-    pub namespace: Option<Value>,
     pub category: Option<Value>,
     pub entity_ref: Option<Value>,
     pub since: Option<Value>,

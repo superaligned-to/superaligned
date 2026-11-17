@@ -1,5 +1,4 @@
 use bfm_core::access::AccessContext;
-use bfm_core::json::num;
 use bfm_service::admin::eff::Eff;
 use bfm_service::llm::Job;
 use bfm_service::llm::select::route;
@@ -72,7 +71,6 @@ pub(super) fn diagnostics(
     let e = Eff(entries);
     Ok(obj(vec![
         ("dataDir", s(&e.string("data_dir"))),
-        ("namespaces", num(access.read_namespaces.len() as f64)),
         ("modelFast", text_or_null(&e, "model_fast")),
         ("modelDeep", text_or_null(&e, "model_deep")),
     ]))

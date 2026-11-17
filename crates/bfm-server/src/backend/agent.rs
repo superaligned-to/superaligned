@@ -267,7 +267,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 access,
                 &CountRequest {
                     group_by: qs(url, "groupBy").unwrap_or(Value::Null),
-                    namespace: None,
                     category: qs(url, "category"),
                     entity_ref: qs(url, "entityRef"),
                     since: qs(url, "since"),
@@ -279,10 +278,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .map_err(|f| fail_of(&f)),
         "GET /v1/memories/changes" => {
             async {
-                let cs = svc
-                    .changes_scope(access, None)
-                    .await
-                    .map_err(|f| fail_of(&f))?;
+                let cs = svc.changes_scope(access).await.map_err(|f| fail_of(&f))?;
                 let input = ChangesInput {
                     memories: &cs.memories,
                     corrections: &cs.corrections,

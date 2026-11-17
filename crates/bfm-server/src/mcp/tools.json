@@ -364,7 +364,7 @@
   },
   {
     "name": "system_diagnostics",
-    "description": "System state by section. diagnostics (the default, admin only): the data directory, the configured models and the namespace count. health: liveness, plus the recent problems and provider settings for an admin caller. overview: the corpus, ingest and recall overview. ingest: the ingest funnel for one namespace over windowHours (observations in, buffer verdicts, extractions, facts produced and written, rejections by reason, last-write timestamp, yield percentage, duplicate share, dropped appends), which says whether memory is being formed.",
+    "description": "System state by section. diagnostics (the default, admin only): the data directory and the configured models. health: liveness, plus the recent problems and provider settings for an admin caller. overview: the corpus, ingest and recall overview. ingest: the ingest funnel over windowHours (observations in, buffer verdicts, extractions, facts produced and written, rejections by reason, last-write timestamp, yield percentage, duplicate share, dropped appends), which says whether memory is being formed.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -441,7 +441,7 @@
   },
   {
     "name": "ingest",
-    "description": "Hands a batch of items to the ingest queue and returns at once, without waiting for extraction. Each item names its source (a free-text label for who sent it), its kind (turn, document, fact or event) and a payload for that kind. A turn takes session plus payload {role, content}; a document takes payload {text, title?, slug?}; a fact takes payload {content, category, subject?, entityRef?, structuredAttributes?}; an event only enters the ingest log. Send externalId to make a retry safe: the same namespace, source and externalId is accepted once and reported as a duplicate afterwards. The result lists accepted, duplicate or rejected per item, with a reason for each rejection, plus the queue depth and the credit left for the next batch.",
+    "description": "Hands a batch of items to the ingest queue and returns at once, without waiting for extraction. Each item names its source (a free-text label for who sent it), its kind (turn, document, fact or event) and a payload for that kind. A turn takes session plus payload {role, content}; a document takes payload {text, title?, slug?}; a fact takes payload {content, category, subject?, entityRef?, structuredAttributes?}; an event only enters the ingest log. Send externalId to make a retry safe: the same source and externalId is accepted once and reported as a duplicate afterwards. The result lists accepted, duplicate or rejected per item, with a reason for each rejection, plus the queue depth and the credit left for the next batch.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
