@@ -1234,6 +1234,18 @@ impl PostgresStore {
         Arc::clone(&self.storage.backend)
     }
 
+    pub async fn only_default(&self) -> Result<(), StoreError> {
+        let backend = &self.storage.backend;
+        let conn = backend.pool.acquire().await?;
+        let rows = conn
+            .client()
+            .query(crate::old_namespaces::FOUND, &[])
+            .await
+            .map_err(store_error)?;
+        let found: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
+        crate::old_namespaces::only_default(&found, Some(backend.schema()))
+    }
+
     /// The installation identity a locator embeds.
     #[must_use]
     pub fn identity(&self) -> &str {

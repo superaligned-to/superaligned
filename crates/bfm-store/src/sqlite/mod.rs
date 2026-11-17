@@ -177,6 +177,18 @@ impl SqliteStore {
         )
     }
 
+    pub async fn only_default(&self) -> Result<(), StoreError> {
+        let found = self
+            .db
+            .call(|conn| {
+                let mut st = conn.prepare(crate::old_namespaces::FOUND)?;
+                let rows = st.query_map([], |r| r.get(0))?;
+                Ok(rows.collect::<Result<Vec<String>, _>>()?)
+            })
+            .await?;
+        crate::old_namespaces::only_default(&found, None)
+    }
+
     #[must_use]
     pub fn identity(&self) -> &str {
         &self.db.identity

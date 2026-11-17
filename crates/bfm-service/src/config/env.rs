@@ -91,6 +91,15 @@ mod tests {
     }
 
     #[test]
+    fn the_namespace_variable_is_refused() {
+        let e = cfg_of(&[("BFM_NAMESPACE", "team")])
+            .err()
+            .unwrap_or_else(|| panic!("BFM_NAMESPACE must be refused"));
+        assert!(e.starts_with("namespaces were removed"), "{e}");
+        assert!(e.contains("unset BFM_NAMESPACE"), "{e}");
+    }
+
+    #[test]
     fn defaults_listen_on_all_interfaces_at_8787() {
         let cfg = cfg_of(&[]).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.listen_address, "0.0.0.0");

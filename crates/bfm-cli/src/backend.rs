@@ -58,6 +58,7 @@ pub async fn open_backend(cfg: &Config) -> Result<Backend, String> {
             })
             .await
             .map_err(|e| e.to_string())?;
+            store.only_default().await.map_err(|e| e.to_string())?;
             let vectors = ensure_vector_schema(&store)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -78,6 +79,7 @@ pub async fn open_backend(cfg: &Config) -> Result<Backend, String> {
         StorageDriver::Sqlite => {
             let file = sqlite_file(cfg.database_url.as_deref(), &dir).map_err(|e| e.to_string())?;
             let store = open_sqlite(&file).map_err(|e| e.to_string())?;
+            store.only_default().await.map_err(|e| e.to_string())?;
             let binding = store.bind(&dir);
             Ok(Backend {
                 storage: Storage::Sqlite(store.storage()),

@@ -236,6 +236,7 @@ pub async fn boot_with<E: Edition>(
             })
             .await
             .map_err(fail)?;
+            store.only_default().await.map_err(fail)?;
             phase("store open", &mut at);
             let vectors = ensure_vector_schema(&store).await.map_err(fail)?;
             phase("vector schema", &mut at);
@@ -261,6 +262,7 @@ pub async fn boot_with<E: Edition>(
         StorageDriver::Sqlite => {
             let file = sqlite_file(cfg.database_url.as_deref(), &dir).map_err(fail)?;
             let store = open_sqlite(&file).map_err(fail)?;
+            store.only_default().await.map_err(fail)?;
             phase("store open", &mut at);
             let binding = store.bind(&dir);
             let storage = Arc::new(store.storage());

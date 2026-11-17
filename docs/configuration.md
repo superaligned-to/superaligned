@@ -77,7 +77,7 @@ A profile specializes what BFM extracts for a domain. It adds to the default voc
 profiles = ["coding", "org"]
 ```
 
-Namespaces were removed: there is one memory pool. A config that still has `namespaces` or `default_namespace` fails to load. Delete both keys and move the profile ids to `profiles`. Memories stored under a namespace other than `default` are no longer read.
+Namespaces were removed: there is one memory pool. A config that still has `namespaces` or `default_namespace` fails to load. Delete both keys and move the profile ids to `profiles`. A store that holds data under another namespace is refused at start, with the statements that rename it.
 
 | Profile   | Entity types                                | Categories              | Edges                                   |
 | --------- | ------------------------------------------- | ----------------------- | --------------------------------------- |

@@ -19,6 +19,7 @@ mod ingest_queue_tests;
 pub mod ledger;
 pub mod locator;
 mod lock;
+pub mod old_namespaces;
 pub mod port;
 pub mod postgres;
 pub mod postgres_vectors;

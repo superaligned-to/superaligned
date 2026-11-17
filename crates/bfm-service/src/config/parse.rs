@@ -533,9 +533,12 @@ pub fn parse_config(raw: &Value, env: &Env, home: &str) -> Result<Config, Config
             merged.insert(e.key.to_owned(), Value::String(value));
         }
     }
-    if merged.contains_key("namespaces") || merged.contains_key("default_namespace") {
+    if merged.contains_key("namespaces")
+        || merged.contains_key("default_namespace")
+        || trimmed(env, "BFM_NAMESPACE").is_some()
+    {
         return Err(ConfigError::message(
-            "namespaces were removed: delete the namespaces and default_namespace keys and move profile ids to profiles; memories stored under a namespace other than \"default\" are no longer read",
+            "namespaces were removed: delete the namespaces and default_namespace keys, unset BFM_NAMESPACE and move profile ids to profiles; a store that holds data under another namespace is refused at start with the statements that rename it",
         ));
     }
     if merged.get("storage_driver").and_then(Value::as_str) == Some("filesystem") {
