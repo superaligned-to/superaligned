@@ -1,6 +1,6 @@
 # Quickstart
 
-An install script for the `bfm` command arrives with the first release. Until a release exists, build from source with [rustup](https://rustup.rs/).
+`install.sh` downloads a release binary, verifies its checksum and runs `bfm init`. It cannot download while the repository is private, so build from source with [rustup](https://rustup.rs/).
 
 ```bash
 git clone git@github.com:superaligned-to/bfm.git

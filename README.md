@@ -65,13 +65,6 @@ Median over 14 questions on SQLite, 4,000-token budget, Apple M4 with 16 GB. The
 
 A bounded top-k scan, an entity index and a query-embedding cache cut CPU per recall at 30,000 memories from about 110 ms to 59 ms, measured against the previous build on the same machine.
 
-<p align="center">
-  <picture>
-    <source type="image/webp" srcset="assets/demo.webp">
-    <img alt="BFM recalling team memory: the graph lights up as the recall runs" src="assets/demo.gif" width="100%">
-  </picture>
-</p>
-
 ## Why BFM
 
 - Zero overhead. Recall calls no model and no tool, so the same store and prompt give the same context.
@@ -110,6 +103,6 @@ export PATH="$PWD/target/release:$PATH"
 bfm init && bfm install claude-code && bfm serve
 ```
 
-An install script for the CLI arrives with the first release. [Details](docs/quickstart.md).
+`install.sh` installs a release binary once the repository is public. [Details](docs/quickstart.md).
 
 MIT licensed. See [LICENSE](LICENSE).

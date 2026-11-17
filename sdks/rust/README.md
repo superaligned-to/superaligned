@@ -114,8 +114,8 @@ and so on). `Transport` and `Timeout` mean no usable answer, and
 `request_sent()` says whether the request may have arrived. `Display` never
 prints a body, a token or a prompt.
 
-A server behind sign-in needs a token: `ClientBuilder::bearer`. Calls time out
-after 30 seconds (`ClientBuilder::timeout`).
+`ClientBuilder::bearer` sends a bearer token; the server does not check one
+yet. Calls time out after 30 seconds (`ClientBuilder::timeout`).
 
 ## Scope
 

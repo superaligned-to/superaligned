@@ -6,17 +6,11 @@ The client has a synchronous `Client` and an asynchronous `AsyncClient` with the
 
 ## Install
 
-```sh
-pip install bfm
-```
-
-or
+The package is not published yet. Install it from a checkout of the BFM repository:
 
 ```sh
-uv add bfm
+pip install ./sdks/python
 ```
-
-The package is not published yet. Until it is, install it from a checkout of the BFM repository with `pip install ./sdks/python`.
 
 You need a running BFM server. Start a local one with `bfm serve`; it listens on `http://127.0.0.1:8787`.
 
