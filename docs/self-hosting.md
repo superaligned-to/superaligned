@@ -30,7 +30,7 @@ curl -s http://127.0.0.1:8787/v1/recalls -H 'content-type: application/json' \
 
 More calls, including turns and document ingest, are in [api.md](api.md).
 
-The dashboard is served at <http://127.0.0.1:8787/>. Stop the stack with `docker compose down`; add `-v` to delete the database and `/data` volumes.
+Stop the stack with `docker compose down`; add `-v` to delete the database and `/data` volumes.
 
 ### Add provider keys
 

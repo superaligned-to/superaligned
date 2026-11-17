@@ -1,7 +1,7 @@
 # Contributing to BFM by superaligned
 
-`crates/` is the Rust engine, CLI and HTTP/MCP service. `apps/ui/` is the 3D
-graph viewer. `apps/openclaw/` is the OpenClaw agent integration.
+`crates/` is the Rust engine, CLI and HTTP/MCP service. `apps/openclaw/` is the
+OpenClaw agent integration.
 `fixtures/` holds recorded contracts.
 
 ## Toolchain
@@ -36,12 +36,6 @@ advisories, every test lane, and the Rust default, minimal and all-feature
 suites against those services and embedded PostgreSQL. Run it as a normal user;
 the embedded PostgreSQL tests need outbound HTTPS for the pinned downloads.
 `pnpm format` applies the formatters; `pnpm check:format` never writes.
-
-`apps/desktop` is its own Cargo project with its own `Cargo.lock` and is not
-part of `check:all`. `pnpm check:desktop` runs its fmt, clippy and tests; CI
-should run it as a separate macOS job, not in the Linux checks. The updater
-stays behind the `updater` cargo feature until a signing key and endpoint
-exist. Never commit the key: pass it through `TAURI_SIGNING_PRIVATE_KEY`.
 
 ## SDKs
 
@@ -85,11 +79,11 @@ that is both live and legacy, and a writer that drops a field.
 
 ## Ceilings
 
-| Ceiling                                  | Guard                            |
-| ---------------------------------------- | -------------------------------- |
-| 1,500 nonblank module lines              | `scripts/check-module-size.mjs`  |
-| 25 direct and 270 locked runtime crates  | `scripts/check-crates.mjs`       |
-| 9 UI and 0 OpenClaw runtime dependencies | `scripts/check-dependencies.mjs` |
+| Ceiling                                 | Guard                            |
+| --------------------------------------- | -------------------------------- |
+| 1,500 nonblank module lines             | `scripts/check-module-size.mjs`  |
+| 25 direct and 270 locked runtime crates | `scripts/check-crates.mjs`       |
+| 0 OpenClaw runtime dependencies         | `scripts/check-dependencies.mjs` |
 
 A ceiling raise needs its reason and the rejected alternative beside the
 constant. Ratchet baselines only shrink. Split a module at a meaningful

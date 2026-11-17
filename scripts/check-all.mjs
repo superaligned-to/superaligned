@@ -72,7 +72,6 @@ export function checkSteps(environment) {
     { name: "structural-guards", command: ["pnpm", "check:guards"] },
     { name: "advisories-and-licenses", command: ["cargo", "deny", "check"] },
     { name: "guard-tests", command: ["pnpm", "test:guards"] },
-    { name: "ui-tests", command: ["pnpm", "--filter", "bfm-ui", "test"] },
     { name: "integrations", command: ["pnpm", "check:integrations"] },
     { name: "rust-default", command: ["cargo", "test", "--workspace", "--locked"], env: native },
     {

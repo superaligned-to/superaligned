@@ -348,7 +348,7 @@ function checkCompilerConfigs(files, configs, errors) {
   const contents = new Map([...files, ...configs].map((file) => [absolute(file.path), file.source]));
   const host = configHost(contents);
   const authored = files.filter((file) => isAuthoredTypeScript(file.path));
-  const apps = new Set(["ui", "openclaw", ...authored.map((file) => file.path.split("/")[1])]);
+  const apps = new Set(["openclaw", ...authored.map((file) => file.path.split("/")[1])]);
   for (const app of apps) {
     const primaryPath = `apps/${app}/tsconfig.json`;
     const workspace = authored.filter((file) => file.path.startsWith(`apps/${app}/`));

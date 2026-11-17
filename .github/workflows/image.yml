@@ -10,10 +10,8 @@ on:
       - scripts/release-prepare.mjs
       - crates/**
       - libs/**
-      - apps/ui/**
       - Cargo.toml
       - Cargo.lock
-      - pnpm-lock.yaml
       - .github/workflows/image.yml
   push:
     tags: ["v*"]

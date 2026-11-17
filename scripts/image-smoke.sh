@@ -51,6 +51,4 @@ case "$turn" in
   *) echo "turn error does not name llm_api_key: $turn" >&2; exit 1 ;;
 esac
 
-curl -fsS "$base/" | grep -qi '<!doctype html' || { echo "GET / did not serve index.html" >&2; exit 1; }
-
 echo "image smoke passed"

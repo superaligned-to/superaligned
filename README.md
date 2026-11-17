@@ -110,6 +110,6 @@ export PATH="$PWD/target/release:$PATH"
 bfm init && bfm install claude-code && bfm serve
 ```
 
-A DMG that installs the desktop app and the CLI, and an install script for the CLI alone, arrive with the first release. [Details](docs/quickstart.md).
+An install script for the CLI arrives with the first release. [Details](docs/quickstart.md).
 
 MIT licensed. See [LICENSE](LICENSE).

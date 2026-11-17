@@ -114,7 +114,6 @@ pub fn server_cfg(doc: &Value) -> ServerCfg {
         policy: guard_policy_for(&cfg),
         ui_origins: cfg.ui_origins.clone(),
         ingest: bfm_server::IngestLimits::of(&cfg),
-        ui_dir: None,
     }
 }
 
