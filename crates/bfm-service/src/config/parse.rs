@@ -50,14 +50,6 @@ enum_field!(
 );
 enum_field!(CacheDriver, None => "none", Memory => "memory");
 enum_field!(EmbeddingDriver, OpenAiCompatible => "openai-compatible", None => "none");
-enum_field!(
-    LlmProvider,
-    Codex => "codex",
-    OpenAi => "openai",
-    Claude => "claude",
-    OpenCode => "opencode",
-    ChatGpt => "chatgpt",
-);
 enum_field!(LogLevel, Error => "error", Warn => "warn", Info => "info");
 enum_field!(BackupDriver, None => "none", Filesystem => "filesystem");
 
@@ -81,20 +73,11 @@ pub struct Config {
     pub embedding_dimensions: Option<u32>,
     pub embedding_timeout_ms: u32,
     pub embedding_max_retries: u32,
-    pub llm_provider: LlmProvider,
     pub llm_base_url: String,
     pub llm_api_key: Option<String>,
     pub llm_concurrency: u32,
     pub llm_timeout_ms: u32,
-    pub codex_executable: String,
-    pub codex_home: String,
-    pub claude_executable: String,
-    pub claude_home: Option<String>,
-    pub opencode_executable: String,
-    pub opencode_home: String,
-    pub extraction_provider: Option<LlmProvider>,
     pub extraction_model: Option<String>,
-    pub judge_provider: Option<LlmProvider>,
     pub judge_model: Option<String>,
     pub model_fast: String,
     pub model_deep: String,
@@ -223,23 +206,11 @@ impl Config {
             embedding_dimensions: optional_number_of(object, "embedding_dimensions"),
             embedding_timeout_ms: number_of(object, "embedding_timeout_ms"),
             embedding_max_retries: number_of(object, "embedding_max_retries"),
-            llm_provider: LlmProvider::parse(enum_of("llm_provider"))
-                .unwrap_or(LlmProvider::OpenAi),
             llm_base_url: string_of(object, "llm_base_url"),
             llm_api_key: optional_string_of(object, "llm_api_key"),
             llm_concurrency: number_of(object, "llm_concurrency"),
             llm_timeout_ms: number_of(object, "llm_timeout_ms"),
-            codex_executable: string_of(object, "codex_executable"),
-            codex_home: string_of(object, "codex_home"),
-            claude_executable: string_of(object, "claude_executable"),
-            claude_home: optional_string_of(object, "claude_home"),
-            opencode_executable: string_of(object, "opencode_executable"),
-            opencode_home: string_of(object, "opencode_home"),
-            extraction_provider: optional_string_of(object, "extraction_provider")
-                .and_then(|p| LlmProvider::parse(&p)),
             extraction_model: optional_string_of(object, "extraction_model"),
-            judge_provider: optional_string_of(object, "judge_provider")
-                .and_then(|p| LlmProvider::parse(&p)),
             judge_model: optional_string_of(object, "judge_model"),
             model_fast: string_of(object, "model_fast"),
             model_deep: string_of(object, "model_deep"),
@@ -598,8 +569,6 @@ pub fn parse_config(raw: &Value, env: &Env, home: &str) -> Result<Config, Config
             config.data_dir
         )));
     }
-    crate::llm::select::check_routes(&crate::settings::effective_base(&config))
-        .map_err(ConfigError::message)?;
     if !valid_time_of_day(&config.backup_time_of_day) {
         return Err(ConfigError::message(format!(
             "backup_time_of_day must be HH:MM, got {:?}",
@@ -694,43 +663,15 @@ impl Config {
             "embedding_max_retries",
             num(f64::from(self.embedding_max_retries)),
         );
-        put(
-            "llm_provider",
-            Value::String(self.llm_provider.as_str().to_owned()),
-        );
+        put("llm_provider", Value::String("openai".to_owned()));
         put("llm_base_url", Value::String(self.llm_base_url.clone()));
         put_optional(&mut put, "llm_api_key", self.llm_api_key.as_deref());
         put("llm_concurrency", num(f64::from(self.llm_concurrency)));
         put("llm_timeout_ms", num(f64::from(self.llm_timeout_ms)));
-        put(
-            "codex_executable",
-            Value::String(self.codex_executable.clone()),
-        );
-        put("codex_home", Value::String(self.codex_home.clone()));
-        put(
-            "claude_executable",
-            Value::String(self.claude_executable.clone()),
-        );
-        put_optional(&mut put, "claude_home", self.claude_home.as_deref());
-        put(
-            "opencode_executable",
-            Value::String(self.opencode_executable.clone()),
-        );
-        put("opencode_home", Value::String(self.opencode_home.clone()));
-        put_optional(
-            &mut put,
-            "extraction_provider",
-            self.extraction_provider.map(LlmProvider::as_str),
-        );
         put_optional(
             &mut put,
             "extraction_model",
             self.extraction_model.as_deref(),
-        );
-        put_optional(
-            &mut put,
-            "judge_provider",
-            self.judge_provider.map(LlmProvider::as_str),
         );
         put_optional(&mut put, "judge_model", self.judge_model.as_deref());
         put("model_fast", Value::String(self.model_fast.clone()));
@@ -892,18 +833,22 @@ mod tests {
     }
 
     #[test]
-    fn job_routes_parse_and_refuse_unsupported_or_mixed_choices() {
-        let config = parse(r#"{"judge_provider":"claude","judge_model":"j"}"#)
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(config.judge_provider, Some(LlmProvider::Claude));
-        assert_eq!(config.judge_model.as_deref(), Some("j"));
-        assert_eq!(config.extraction_provider, None);
-        assert!(error_of(r#"{"extraction_provider":"claude"}"#).contains("extraction_provider"));
-        let mixed = error_of(r#"{"llm_provider":"openai","judge_provider":"chatgpt"}"#);
-        assert!(
-            mixed.contains("judge_provider") && mixed.contains("llm_provider"),
-            "{mixed}"
-        );
+    fn only_the_openai_compatible_provider_is_accepted() {
+        assert!(parse(r#"{"llm_provider":"openai","judge_model":"j"}"#).is_ok());
+        for old in ["codex", "chatgpt", "claude", "opencode"] {
+            let e = error_of(&format!(r#"{{"llm_provider":"{old}"}}"#));
+            assert!(
+                e.contains("llm_provider") && e.contains("Expected 'openai'"),
+                "{e}"
+            );
+        }
+        for key in ["judge_provider", "extraction_provider", "codex_home"] {
+            let e = error_of(&format!(r#"{{"{key}":"x"}}"#));
+            assert!(
+                e.contains(&format!("Unrecognized key(s) in object: '{key}'")),
+                "{e}"
+            );
+        }
     }
 
     #[test]
@@ -965,19 +910,7 @@ mod tests {
         assert_eq!(config.listen_port, 8787);
         assert_eq!(config.storage_driver, StorageDriver::PostgresEmbedded);
         assert_eq!(config.cache_driver, CacheDriver::None);
-        assert_eq!(config.llm_provider, LlmProvider::OpenAi);
         assert_eq!(config.mmr_lambda, 0.7);
-        assert_eq!(
-            config.codex_home,
-            format!("{}/.codex", crate::config::default_home())
-        );
-        assert_eq!(config.claude_executable, "claude");
-        assert_eq!(config.claude_home, None);
-        assert_eq!(config.opencode_executable, "opencode");
-        assert_eq!(
-            config.opencode_home,
-            format!("{}/.config/opencode", crate::config::default_home())
-        );
         assert_eq!(config.public_url, None);
     }
 

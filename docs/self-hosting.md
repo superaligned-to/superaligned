@@ -59,7 +59,7 @@ This server has no login: it admits every caller that reaches it, with full acce
 | -------------------------- | ------------------- | ----------------------------------------------------------------------------------------- |
 | `BFM_DATABASE_URL`         | none                | Required. A `postgres://` URL; see [Postgres](#postgres) for `sslmode` and `sslrootcert`  |
 | `BFM_LLM_API_KEY`          | none                | Optional. Turns on extraction                                                             |
-| `BFM_LLM_PROVIDER`         | `openai`            | LLM provider id                                                                           |
+| `BFM_LLM_PROVIDER`         | `openai`            | Only `openai` is accepted                                                                 |
 | `BFM_LLM_BASE_URL`         | none                | OpenAI-compatible endpoint for extraction                                                 |
 | `BFM_MODEL_FAST`           | none                | Model for extraction                                                                      |
 | `BFM_MODEL_DEEP`           | none                | Model for the deeper passes                                                               |

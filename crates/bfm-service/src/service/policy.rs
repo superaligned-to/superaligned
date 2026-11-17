@@ -125,9 +125,7 @@ pub fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> Ingest
         judge_enabled: eff.flag("judge_enabled"),
         never_store,
         semantic_dedup_threshold: eff.num("semantic_dedup_threshold"),
-        extraction_model: crate::llm::select::route(&eff.0, crate::llm::Job::Extraction)
-            .map(|r| r.model)
-            .unwrap_or_default(),
+        extraction_model: crate::llm::select::model_for(&eff.0, crate::llm::Job::Extraction),
         categories: CategoryVocab::builtin(),
         judge_fragment: None,
     }

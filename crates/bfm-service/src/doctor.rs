@@ -8,13 +8,13 @@
 //!
 //! **What is deliberately not here**:
 //!
-//! - `runDoctor`'s assembly — the provider line, the Codex login probe, the
+//! - `runDoctor`'s assembly — the provider line, the
 //!   two tier round-trips, the embedding round-trip and the harness scan need
 //!   the LLM/embedding clients, the harness settings and the migration report.
 //!   This module hands that caller the pieces.
-//! - the `codex` login probe (`llm-codex.ts`) and `probeSustainedRate`'s client
-//!   loop: both drive a transport that the LLM/embedding clients own; the
-//!   *rate line* and the throttle predicate it depends on are here.
+//! - `probeSustainedRate`'s client loop: it drives a transport that the
+//!   LLM/embedding clients own; the *rate line* and the throttle predicate it
+//!   depends on are here.
 //!
 //! **One intentional difference** (same class as the store port's raw-OS text):
 //! the sentence after a socket failure keeps the reason, but the engine text in

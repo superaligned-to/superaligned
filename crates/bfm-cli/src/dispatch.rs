@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
-    alias, doctor, embeddings, export, ingest, ingest_log, ingest_queue, init, install, login,
-    memories, migrate_store, openapi, postgres, purge, replay, serve, service, sources, stats,
+    alias, doctor, embeddings, export, ingest, ingest_log, ingest_queue, init, install, memories,
+    migrate_store, openapi, postgres, purge, replay, serve, service, sources, stats,
 };
 use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
@@ -41,7 +41,6 @@ pub fn usage() -> Vec<String> {
         [
             "  purge                     remove confirmed, long-invisible records from disk",
             "  stats rebuild  rebuild the overview counts",
-            "  login chatgpt [--status]  sign in with a ChatGPT subscription; logout chatgpt signs out",
             "  alias list|remove <name>",
             "                            list entity aliases, or remove one and restore the previous target",
             "  embeddings rebuild [--batch <n>] [--dry-run] [--prune-old]",
@@ -83,7 +82,7 @@ const STORE_BOUND: [&str; 8] = [
     "embeddings",
     "sources",
 ];
-const COMMANDS: [&str; 26] = [
+const COMMANDS: [&str; 24] = [
     "openapi",
     "init",
     "memories",
@@ -105,8 +104,6 @@ const COMMANDS: [&str; 26] = [
     "doctor",
     "stats",
     "alias",
-    "login",
-    "logout",
     "embeddings",
     "sources",
     "replay-transcripts",
@@ -310,8 +307,6 @@ async fn run_bound(
         "backup" => crate::commands::backup::run_backup(cfg, rest, sys).await,
         "stats" => stats::run(cfg, rest, backend).await,
         "alias" => alias::run_alias(cfg, rest).await,
-        "login" => login::run_login(cfg, rest).await,
-        "logout" => login::run_logout(cfg, rest),
         "embeddings" => embeddings::run(cfg, rest, backend, &sys.home).await,
         "sources" => sources::run(cfg, rest, backend).await,
         "doctor" => doctor::run_doctor_cli(cfg, rest, config_path, sys).await,

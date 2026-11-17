@@ -9,15 +9,11 @@
 use std::path::Path;
 use std::time::Instant;
 
-use bfm_core::json::num;
 use bfm_store::port::StoreError;
 use serde_json::{Map, Value};
 
-use super::ledger::{
-    AttemptFields, AttemptResult, attempt_result_from_response, begin_attempt, finish_attempt,
-};
-use super::pricing::normalize_usage;
-use super::{AttemptKind, AttemptProvider, AttemptStatus, UsageAttempt};
+use super::ledger::{AttemptFields, attempt_result_from_response, begin_attempt, finish_attempt};
+use super::{AttemptKind, AttemptProvider, UsageAttempt};
 
 /// `meteredFetch`'s provider rule: OpenAI itself only for the two API paths on
 /// the OpenAI origin; everything else is a custom endpoint.
@@ -162,68 +158,6 @@ pub async fn finish_from_response(
         ),
     )
     .await
-}
-
-/// `meterCodex`'s report: one finished codex attempt per call.
-pub async fn finish_codex_attempt(
-    data_dir: &Path,
-    attempt: &UsageAttempt,
-    usage: &Value,
-    duration_ms: i64,
-    failed: bool,
-) -> Result<UsageAttempt, StoreError> {
-    let raw = usage_object(usage, 0);
-    finish_attempt(
-        data_dir,
-        attempt,
-        AttemptResult {
-            status: Some(if failed {
-                AttemptStatus::Failed
-            } else {
-                AttemptStatus::Success
-            }),
-            duration_ms: Some(duration_ms),
-            tokens: Some(normalize_usage(raw.as_ref(), false)),
-            raw_usage: raw,
-            ..AttemptResult::default()
-        },
-    )
-    .await
-}
-
-/// The ledger-backed [`crate::llm::codex::CodexMeter`]: reports are written as
-/// attempts, and a failed write is dropped with the warning the Node meter's
-/// callers ignore.
-pub struct LedgerCodexMeter {
-    pub data_dir: std::path::PathBuf,
-}
-
-impl crate::llm::codex::CodexMeter for LedgerCodexMeter {
-    fn report(&self, model: &str, usage: &crate::llm::codex::CodexUsage) {
-        let data_dir = self.data_dir.clone();
-        let model = model.to_owned();
-        let usage = Value::Object(
-            [
-                ("input_tokens", usage.input_tokens),
-                ("output_tokens", usage.output_tokens),
-                ("cached_input_tokens", usage.cached_input_tokens),
-            ]
-            .into_iter()
-            .filter_map(|(key, value)| value.map(|value| (key.to_owned(), num(value))))
-            .collect(),
-        );
-        tokio::spawn(async move {
-            let fields = AttemptFields {
-                provider: AttemptProvider::Codex,
-                endpoint: "codex-cli".to_owned(),
-                kind: AttemptKind::Inference,
-                requested_model: model,
-            };
-            if let Ok(attempt) = begin_attempt(&data_dir, fields).await {
-                let _ = finish_codex_attempt(&data_dir, &attempt, &usage, 0, false).await;
-            }
-        });
-    }
 }
 
 #[cfg(test)]

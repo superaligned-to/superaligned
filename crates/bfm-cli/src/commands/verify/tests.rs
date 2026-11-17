@@ -6,8 +6,6 @@ use std::sync::{Arc, Mutex};
 use bfm_core::compat::Env;
 use bfm_service::config::parse_config;
 use bfm_service::embeddings::{EmbeddingError, EmbeddingSpace};
-use bfm_service::llm::cli::Readiness;
-use bfm_service::llm::codex::LoginStatus;
 use bfm_service::llm::{
     CompletionResult, LlmError, LlmOptions, Transport, TransportFuture, TransportRequest,
     create_llm_client,
@@ -200,7 +198,7 @@ async fn the_embedding_route_makes_one_call_of_its_own() {
 #[tokio::test]
 async fn a_dimension_mismatch_is_incompatible() {
     let c = cfg(
-        "embedding_driver = \"openai-compatible\"\nembedding_base_url = \"http://127.0.0.1:1/v1\"\nembedding_model = \"e1\"\nembedding_dimensions = 1536\nllm_provider = \"codex\"\n",
+        "embedding_driver = \"openai-compatible\"\nembedding_base_url = \"http://127.0.0.1:1/v1\"\nembedding_model = \"e1\"\nembedding_dimensions = 1536\n",
     );
     let rig = Rig::new(Ok(FACTS));
     let emb = Emb(vec![0.1; 768]);
@@ -234,7 +232,7 @@ async fn failures_are_classified() {
         ("HTTP 429: too many requests", Kind::Throttled),
     ];
     for (msg, want) in cases {
-        let c = cfg("llm_provider = \"codex\"\n");
+        let c = cfg("");
         let rig = Rig::new(Err(msg));
         let opts = DoctorOpts::default();
         let client = rig.client();
@@ -257,7 +255,7 @@ async fn failures_are_classified() {
 
 #[tokio::test]
 async fn prose_to_the_json_task_is_incompatible() {
-    let c = cfg("llm_provider = \"codex\"\njudge_provider = \"codex\"\n");
+    let c = cfg("");
     let rig = Rig::new(Ok("Sure! The standup is at 10am."));
     let opts = DoctorOpts::default();
     let client = rig.client();
@@ -280,7 +278,7 @@ async fn prose_to_the_json_task_is_incompatible() {
 #[tokio::test]
 async fn a_token_in_a_provider_error_never_reaches_the_output() {
     let token = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789";
-    let c = cfg("llm_provider = \"codex\"\n");
+    let c = cfg("");
     let rig = Rig::new(Err(&format!("HTTP 401: bad key {token}")));
     let r = go(&c, &rig, None).await;
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -290,21 +288,12 @@ async fn a_token_in_a_provider_error_never_reaches_the_output() {
     assert!(text.contains("failed (credentials)"), "{text}");
 }
 
-#[tokio::test]
-async fn a_cli_provider_cannot_serve_extraction_and_makes_no_call() {
-    let c = cfg("llm_provider = \"claude\"\n");
-    let rig = Rig::new(Ok(FACTS));
-    let r = go(&c, &rig, None).await;
-    assert_eq!(failed(&r).0, Kind::Incompatible);
-    assert!(rig.calls().is_empty());
-}
-
-#[tokio::test]
-async fn the_disclosure_names_destination_billing_and_makes_no_call() {
+#[test]
+fn the_disclosure_names_destination_billing_and_makes_no_call() {
     let rig = Rig::new(Ok(FACTS));
     let c = cfg("");
     let opts = DoctorOpts::default();
-    let lines = disclose(&c, &items(&c), false, &opts).await;
+    let lines = disclose(&c, &items(&c), false, &opts);
     let text = lines.join("\n");
     assert!(
         text.contains("2 calls to m-a, remote (api.openai.com), billing: API key"),
@@ -313,37 +302,11 @@ async fn the_disclosure_names_destination_billing_and_makes_no_call() {
     assert_eq!(lines.last().map(String::as_str), Some(NO_DATA));
 
     let c = cfg("llm_base_url = \"http://127.0.0.1:9/v1\"\n");
-    let text = disclose(&c, &items(&c), true, &opts).await.join("\n");
+    let text = disclose(&c, &items(&c), true, &opts).join("\n");
     assert!(text.contains("local (127.0.0.1), billing: none"), "{text}");
     assert!(text.contains("rate sample: 5 extra calls"), "{text}");
 
-    let c = cfg("llm_provider = \"claude\"\njudge_model = \"j1\"\n");
-    let opts = DoctorOpts {
-        cli: Some(Ok(Readiness {
-            executable: "/bin/claude".to_owned(),
-            version: "2".to_owned(),
-            login: LoginStatus {
-                authenticated: true,
-                subscription: true,
-                detail: String::new(),
-            },
-        })),
-        ..DoctorOpts::default()
-    };
-    let text = disclose(&c, &items(&c), false, &opts).await.join("\n");
-    assert!(
-        text.contains("via claude CLI to its provider (remote), billing: subscription"),
-        "{text}"
-    );
     assert!(rig.calls().is_empty());
-
-    let c = cfg("llm_provider = \"chatgpt\"\nllm_base_url = \"http://127.0.0.1:11434/v1\"\n");
-    let text = disclose(&c, &items(&c), false, &opts).await.join("\n");
-    assert!(
-        text.contains("via ChatGPT sign-in to OpenAI (remote), billing: subscription"),
-        "{text}"
-    );
-    assert!(!text.contains("127.0.0.1"), "{text}");
 }
 
 #[test]
@@ -357,79 +320,6 @@ fn pending_routes_read_configured_not_verified() {
         out,
         vec!["extraction + judge openai/m-a: configured, not verified (run bfm doctor --verify)"]
     );
-}
-
-struct CodexTools {
-    version: &'static str,
-    schema: bool,
-}
-
-impl bfm_service::llm::codex::Spawner for CodexTools {
-    fn spawn<'a>(
-        &'a self,
-        _executable: &'a str,
-        args: &'a [String],
-        _input: &'a str,
-        _env: &'a std::collections::BTreeMap<String, String>,
-        _timeout_ms: u64,
-        _signal: Option<tokio::sync::watch::Receiver<bool>>,
-    ) -> TransportFuture<'a, Result<bfm_service::llm::codex::SpawnResult, LlmError>> {
-        Box::pin(async move {
-            let done = |out: &str| bfm_service::llm::codex::SpawnResult {
-                code: Some(0),
-                stdout: out.to_owned(),
-                stderr: String::new(),
-            };
-            if args.first().map(String::as_str) == Some("--version") {
-                return Ok(done(self.version));
-            }
-            if self.schema
-                && args.get(1).map(String::as_str) == Some("generate-json-schema")
-                && let Some(dir) = args.last()
-            {
-                let _ = std::fs::write(
-                    std::path::Path::new(dir).join("ClientRequest.json"),
-                    "{\"dynamicTools\":true}",
-                );
-            }
-            Ok(done(""))
-        })
-    }
-}
-
-async fn codex_run(spawner: CodexTools) -> Run {
-    let c = cfg("llm_provider = \"codex\"\n");
-    let rig = Rig::new(Ok(FACTS));
-    let opts = DoctorOpts {
-        spawner: Some(Arc::new(spawner)),
-        ..DoctorOpts::default()
-    };
-    let client = rig.client();
-    let deps = Deps {
-        opts: &opts,
-        client: &client,
-        emb: None,
-    };
-    run(&c, items(&c), false, &deps).await
-}
-
-#[tokio::test]
-async fn codex_extraction_needs_a_codex_that_accepts_tools() {
-    let r = codex_run(CodexTools {
-        version: "codex-cli 0.165.0\n",
-        schema: true,
-    })
-    .await;
-    match &r.res[0] {
-        Outcome::Verified(d) => assert!(d.contains("accepts dynamicTools"), "{d}"),
-        o => panic!("{o:?}"),
-    }
-    let r = codex_run(CodexTools {
-        version: "codex-cli 0.200.0\n",
-        schema: true,
-    })
-    .await;
-    assert_eq!(failed(&r).0, Kind::Incompatible);
 }
 
 #[tokio::test]

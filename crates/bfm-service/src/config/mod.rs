@@ -105,8 +105,8 @@ pub(crate) mod validate;
 
 pub use env::env_config;
 pub use parse::{
-    BackupDriver, CacheDriver, Config, EmbeddingDriver, LlmProvider, LogLevel, StorageDriver,
-    config_invariant, home_config_path, is_loopback_host, is_private_host, load_config_file,
-    parse_config, read_config_path,
+    BackupDriver, CacheDriver, Config, EmbeddingDriver, LogLevel, StorageDriver, config_invariant,
+    home_config_path, is_loopback_host, is_private_host, load_config_file, parse_config,
+    read_config_path,
 };
 pub use schema::{config_key_count, config_keys};

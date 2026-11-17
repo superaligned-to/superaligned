@@ -13,9 +13,8 @@
 //! the client's `parse_with_schema`, which every transport shares.
 //!
 //! Content reaching this transport is arbitrary conversational text, and the
-//! endpoint is operator-configured. Unlike the Codex path there is no sandbox
-//! to assert, because nothing executes locally; the trust boundary is the URL,
-//! and choosing it is the operator's decision.
+//! endpoint is operator-configured. Nothing executes locally; the trust
+//! boundary is the URL, and choosing it is the operator's decision.
 
 use serde_json::Map;
 use serde_json::Value;

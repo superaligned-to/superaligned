@@ -2,7 +2,6 @@ use bfm_core::compat::{Env, env_value};
 use bfm_core::json::num;
 use serde_json::{Map, Value};
 
-use super::LlmProvider;
 use bfm_core::json::s;
 
 pub struct EnvKey {
@@ -48,11 +47,6 @@ pub fn env_config(env: &Env, data_dir: &str, storage_driver: &str) -> Value {
         ("storage_driver".to_owned(), s(storage_driver)),
         ("listen_address".to_owned(), s("0.0.0.0")),
         ("listen_port".to_owned(), num(8787.0)),
-        ("llm_provider".to_owned(), s(LlmProvider::OpenAi.as_str())),
-        (
-            "codex_home".to_owned(),
-            s(&format!("{}/codex", data_dir.trim_end_matches('/'))),
-        ),
     ]
     .into_iter()
     .collect();

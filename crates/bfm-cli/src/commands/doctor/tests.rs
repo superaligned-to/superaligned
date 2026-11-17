@@ -139,7 +139,7 @@ fn ok_answer() -> Answer {
 #[tokio::test]
 async fn a_default_run_makes_no_calls_and_marks_each_route_not_verified() {
     let h = probe(installed_files(), ok_answer());
-    let r = run_doctor_with(&cfg(""), &DoctorOpts::default(), &h).await;
+    let r = run_doctor_with(&cfg(""), &h).await;
     assert_eq!(r.exit_code, 0, "{:?}", r.err);
     let text = r.out.join("\n");
     assert!(
@@ -174,10 +174,7 @@ async fn a_keyless_public_endpoint_warns() {
         Err(e) => panic!("{}", e.text()),
     };
     let h = probe(installed_files(), ok_answer());
-    let opts = DoctorOpts {
-        ..DoctorOpts::default()
-    };
-    let r = run_doctor_with(&c, &opts, &h).await;
+    let r = run_doctor_with(&c, &h).await;
     assert!(
         r.out
             .iter()
@@ -247,159 +244,11 @@ async fn a_socket_failure_names_the_reason() {
 }
 
 #[tokio::test]
-async fn the_doctor_prints_the_resolved_route_of_each_job() {
+async fn the_doctor_prints_the_model_of_each_job() {
     let h = probe(installed_files(), ok_answer());
-    let opts = DoctorOpts {
-        cli: Some(Ok(ready(true, true))),
-        ..DoctorOpts::default()
-    };
-    let c =
-        cfg("llm_provider = \"claude\"\nextraction_provider = \"openai\"\njudge_model = \"j1\"\n");
-    let r = run_doctor_with(&c, &opts, &h).await;
-    assert!(
-        r.out.iter().any(|l| l.starts_with("extraction: openai (")),
-        "{:?}",
-        r.out
-    );
-    assert!(
-        r.out.iter().any(|l| l == "judge: claude (j1)"),
-        "{:?}",
-        r.out
-    );
-    assert!(
-        !r.err
-            .iter()
-            .any(|l| l.contains("cannot serve extraction tools")),
-        "{:?}",
-        r.err
-    );
-}
-
-fn ready(authenticated: bool, subscription: bool) -> Readiness {
-    Readiness {
-        executable: "/usr/local/bin/claude".to_owned(),
-        version: "2.1.306 (Claude Code)".to_owned(),
-        login: LoginStatus {
-            authenticated,
-            subscription,
-            detail: if authenticated {
-                "authenticated with a Claude max subscription".to_owned()
-            } else {
-                "not logged in - run `claude auth login`".to_owned()
-            },
-        },
-    }
-}
-
-async fn doctor_cli(provider: &str, cli: Result<Readiness, String>) -> CommandResult {
-    let h = probe(installed_files(), ok_answer());
-    let opts = DoctorOpts {
-        cli: Some(cli),
-        ..DoctorOpts::default()
-    };
-    let c = cfg(&format!("llm_provider = \"{provider}\"\n"));
-    run_doctor_with(&c, &opts, &h).await
-}
-
-#[tokio::test]
-async fn a_ready_claude_backend_reports_its_binary_and_login() {
-    let r = doctor_cli("claude", Ok(ready(true, true))).await;
-    assert_eq!(r.exit_code, 1);
-    assert_eq!(r.err.len(), 1, "{:?}", r.err);
-    assert!(
-        r.err[0].contains("failed (incompatible): provider claude cannot serve extraction tools"),
-        "{:?}",
-        r.err
-    );
-    let text = r.out.join("\n");
-    assert!(text.contains("provider: claude CLI (claude)"), "{text}");
-    assert!(
-        text.contains("claude CLI: /usr/local/bin/claude (2.1.306 (Claude Code))"),
-        "{text}"
-    );
-    assert!(
-        text.contains("claude auth: authenticated with a Claude max subscription"),
-        "{text}"
-    );
-    assert!(
-        !text.contains("warning: authenticated by API key"),
-        "{text}"
-    );
-}
-
-#[tokio::test]
-async fn a_signed_out_or_missing_cli_fails_the_check() {
-    let r = doctor_cli("claude", Ok(ready(false, false))).await;
-    assert_eq!(r.exit_code, 1);
-    assert!(
-        r.err
-            .contains(&"claude is not authenticated - extraction cannot run".to_owned())
-    );
-    let r = doctor_cli(
-        "opencode",
-        Err("opencode was not found on PATH; set opencode_executable to its full path".to_owned()),
-    )
-    .await;
-    assert_eq!(r.exit_code, 1);
-    assert_eq!(
-        r.err.first().map(String::as_str),
-        Some(
-            "opencode CLI: opencode was not found on PATH; set opencode_executable to its full path"
-        )
-    );
-    let r = doctor_cli("claude", Ok(ready(true, false))).await;
-    assert_eq!(r.exit_code, 1);
-    assert!(
-        r.out
-            .join("\n")
-            .contains("warning: authenticated by API key")
-    );
-}
-
-async fn doctor_codex(login: LoginStatus) -> CommandResult {
-    let h = probe(installed_files(), ok_answer());
-    let opts = DoctorOpts {
-        login: Some(login),
-        ..DoctorOpts::default()
-    };
-    let c = cfg("llm_provider = \"codex\"\n");
-    run_doctor_with(&c, &opts, &h).await
-}
-
-fn codex_login(authenticated: bool) -> LoginStatus {
-    LoginStatus {
-        authenticated,
-        subscription: true,
-        detail: if authenticated {
-            "Logged in using ChatGPT".to_owned()
-        } else {
-            "Not logged in".to_owned()
-        },
-    }
-}
-
-#[tokio::test]
-async fn a_signed_out_codex_fails_and_a_signed_in_one_passes() {
-    let r = doctor_codex(codex_login(false)).await;
-    assert_eq!(r.exit_code, 1);
-    let r = doctor_codex(codex_login(true)).await;
-    assert_eq!(r.exit_code, 0, "{:?}", r.err);
-}
-
-#[tokio::test]
-async fn the_cli_check_only_runs_for_the_cli_backends() {
-    assert!(cli_check(&cfg("")).await.is_none());
-    assert!(
-        cli_check(&cfg("llm_provider = \"codex\"\n"))
-            .await
-            .is_none()
-    );
-    let c = cfg("llm_provider = \"claude\"\nclaude_executable = \"/nonexistent/claude\"\n");
-    let r = cli_check(&c).await.unwrap_or_else(|| panic!("skipped"));
-    assert!(
-        r.err()
-            .is_some_and(|e| e.ends_with("set claude_executable to its full path")),
-    );
+    let r = run_doctor_with(&cfg("model_fast = \"f1\"\njudge_model = \"j1\"\n"), &h).await;
+    assert!(r.out.iter().any(|l| l == "extraction: f1"), "{:?}", r.out);
+    assert!(r.out.iter().any(|l| l == "judge: j1"), "{:?}", r.out);
 }
 
 #[tokio::test]

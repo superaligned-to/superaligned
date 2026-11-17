@@ -1,20 +1,17 @@
 use std::net::IpAddr;
-use std::sync::Arc;
 
 use bfm_scrub::scrub_text;
 use bfm_service::agent::backend::chat::probe as probe_chat_tools;
-use bfm_service::agent::backend::codex::probe as probe_codex_tools;
-use bfm_service::config::{Config, LlmProvider};
+use bfm_service::config::Config;
 use bfm_service::doctor::{is_throttle_message, sustained_rate_line};
 use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingFailure, Embeddings};
-use bfm_service::llm::codex::{ProbeLoginOptions, ProcessSpawner, Spawner, probe_login};
 use bfm_service::llm::openai::OpenAiTransport;
-use bfm_service::llm::select::route;
+use bfm_service::llm::select::model_for;
 use bfm_service::llm::{CompleteRequest, Job, LlmClient, Tier, extract_json, user_message};
 use serde_json::Value;
 use url::Url;
 
-use super::doctor::{DoctorOpts, cli_check, probe_sustained_rate};
+use super::doctor::{DoctorOpts, probe_sustained_rate};
 
 const SYNTHETIC: &str = "Extract the durable facts from this note. Reply with only JSON of the form {\"facts\":[{\"text\":\"...\"}]}.\n\nNote: The team standup moved to 10am on Tuesdays.";
 const EMBED_TEXT: &str = "the team standup moved to 10am on Tuesdays";
@@ -45,9 +42,7 @@ impl Kind {
             Self::Config => {
                 "check llm_base_url and the model name in bfm.toml, or run bfm init to choose them again"
             }
-            Self::Credentials => {
-                "check the API key, or sign in again with the provider's own login; setup does not change it"
-            }
+            Self::Credentials => "check the API key; setup does not change it",
             Self::Unavailable => "start or reach the service, then run bfm doctor --verify again",
             Self::Incompatible => {
                 "pick a model that follows JSON instructions and supports tools, or set embedding_dimensions to the model's width"
@@ -78,14 +73,8 @@ impl Outcome {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Target {
-    Text {
-        provider: LlmProvider,
-        model: String,
-    },
-    Embed {
-        model: String,
-    },
-    Bad(String),
+    Text { model: String },
+    Embed { model: String },
 }
 
 pub struct Item {
@@ -103,12 +92,8 @@ pub fn items(cfg: &Config) -> Vec<Item> {
     let base = bfm_service::settings::effective_base(cfg);
     let mut out: Vec<Item> = Vec::new();
     for job in [Job::Extraction, Job::Judge] {
-        let target = match route(&base, job) {
-            Ok(r) => Target::Text {
-                provider: r.provider,
-                model: r.model,
-            },
-            Err(e) => Target::Bad(e.message),
+        let target = Target::Text {
+            model: model_for(&base, job),
         };
         match out.iter_mut().find(|i| i.target == target) {
             Some(i) => i.jobs.push(job.as_str()),
@@ -132,9 +117,8 @@ pub fn items(cfg: &Config) -> Vec<Item> {
 fn label(i: &Item) -> String {
     let jobs = i.jobs.join(" + ");
     match &i.target {
-        Target::Text { provider, model } => format!("{jobs} {}/{model}", provider.as_str()),
+        Target::Text { model } => format!("{jobs} openai/{model}"),
         Target::Embed { model } => format!("{jobs} {model}"),
-        Target::Bad(_) => format!("{jobs} route"),
     }
 }
 
@@ -144,13 +128,8 @@ fn serves_extraction(i: &Item) -> bool {
 
 fn calls(i: &Item) -> usize {
     match &i.target {
-        Target::Text { provider, .. } => match provider {
-            LlmProvider::Claude | LlmProvider::OpenCode if serves_extraction(i) => 0,
-            LlmProvider::OpenAi if serves_extraction(i) => 2,
-            _ => 1,
-        },
-        Target::Embed { .. } => 1,
-        Target::Bad(_) => 0,
+        Target::Text { .. } if serves_extraction(i) => 2,
+        _ => 1,
     }
 }
 
@@ -192,69 +171,17 @@ fn key_billing(local: bool, key: bool) -> &'static str {
     }
 }
 
-async fn billing(cfg: &Config, provider: LlmProvider, local: bool, opts: &DoctorOpts) -> String {
-    let b = match provider {
-        LlmProvider::OpenAi => key_billing(local, cfg.llm_api_key.is_some()),
-        LlmProvider::ChatGpt => "subscription",
-        LlmProvider::Codex => {
-            let login = match &opts.login {
-                Some(l) => l.clone(),
-                None => {
-                    let spawner: Arc<dyn Spawner> = opts
-                        .spawner
-                        .clone()
-                        .unwrap_or_else(|| Arc::new(ProcessSpawner));
-                    probe_login(&ProbeLoginOptions {
-                        executable: cfg.codex_executable.clone(),
-                        codex_home: cfg.codex_home.clone(),
-                        spawner,
-                    })
-                    .await
-                }
-            };
-            match (login.authenticated, login.subscription) {
-                (true, true) => "subscription",
-                (true, false) => "API key",
-                _ => "unknown",
-            }
-        }
-        LlmProvider::Claude | LlmProvider::OpenCode => {
-            let mut c = cfg.clone();
-            c.llm_provider = provider;
-            let probed = match &opts.cli {
-                Some(_) => None,
-                None => cli_check(&c).await,
-            };
-            match opts.cli.as_ref().or(probed.as_ref()) {
-                Some(Ok(r)) if r.login.authenticated && r.login.subscription => "subscription",
-                Some(Ok(r)) if r.login.authenticated => "API key",
-                _ => "unknown",
-            }
-        }
-    };
-    b.to_owned()
-}
-
-pub async fn disclose(cfg: &Config, items: &[Item], rate: bool, opts: &DoctorOpts) -> Vec<String> {
+pub fn disclose(cfg: &Config, items: &[Item], rate: bool, opts: &DoctorOpts) -> Vec<String> {
     let mut out = Vec::new();
     for i in items {
         let n = calls(i);
         let (model, dest, bill) = match &i.target {
-            Target::Text { provider, model } => {
-                let (dest, local) = match provider {
-                    LlmProvider::OpenAi => http_dest(&cfg.llm_base_url),
-                    LlmProvider::ChatGpt => {
-                        ("via ChatGPT sign-in to OpenAI (remote)".to_owned(), false)
-                    }
-                    p => (
-                        format!("via {} CLI to its provider (remote)", p.as_str()),
-                        false,
-                    ),
-                };
+            Target::Text { model } => {
+                let (dest, local) = http_dest(&cfg.llm_base_url);
                 (
                     model.clone(),
                     dest,
-                    billing(cfg, *provider, local, opts).await,
+                    key_billing(local, cfg.llm_api_key.is_some()).to_owned(),
                 )
             }
             Target::Embed { model } => {
@@ -265,13 +192,8 @@ pub async fn disclose(cfg: &Config, items: &[Item], rate: bool, opts: &DoctorOpt
                     key_billing(local, cfg.embedding_api_key.is_some()).to_owned(),
                 )
             }
-            Target::Bad(_) => {
-                out.push(format!("{}: no call, the route does not resolve", label(i)));
-                continue;
-            }
         };
         let what = match n {
-            0 => "no call (this provider cannot serve extraction)".to_owned(),
             1 => "1 call".to_owned(),
             n => format!("{n} calls"),
         };
@@ -368,35 +290,9 @@ fn answers_facts(content: &str) -> bool {
     })
 }
 
-fn static_fail(i: &Item) -> Option<Outcome> {
-    match &i.target {
-        Target::Bad(e) => Some(fail(Kind::Config, e)),
-        Target::Text { provider, .. }
-            if serves_extraction(i)
-                && matches!(provider, LlmProvider::Claude | LlmProvider::OpenCode) =>
-        {
-            Some(fail(
-                Kind::Incompatible,
-                &format!(
-                    "provider {} cannot serve extraction tools; use openai or codex",
-                    provider.as_str()
-                ),
-            ))
-        }
-        _ => None,
-    }
-}
-
-async fn text_route(
-    cfg: &Config,
-    i: &Item,
-    provider: LlmProvider,
-    model: &str,
-    deps: &Deps<'_>,
-) -> Outcome {
+async fn text_route(cfg: &Config, i: &Item, model: &str, deps: &Deps<'_>) -> Outcome {
     let extraction = serves_extraction(i);
     let mut c = cfg.clone();
-    c.llm_provider = provider;
     c.model_fast = model.to_owned();
     c.model_deep = model.to_owned();
     let client = match (deps.client)(&c) {
@@ -415,7 +311,7 @@ async fn text_route(
         );
     }
     let mut said = "answered the structured task".to_owned();
-    if extraction && provider == LlmProvider::OpenAi {
+    if extraction {
         bfm_service::tls::install_crypto_provider();
         let t = match OpenAiTransport::connect(&c.llm_base_url, c.llm_api_key.clone()) {
             Ok(t) => t,
@@ -428,17 +324,6 @@ async fn text_route(
             );
         }
         said.push_str(" and accepted a tools request");
-    }
-    if extraction && provider == LlmProvider::Codex {
-        let spawner: Arc<dyn Spawner> = deps
-            .opts
-            .spawner
-            .clone()
-            .unwrap_or_else(|| Arc::new(ProcessSpawner));
-        match probe_codex_tools(&*spawner, &c.codex_executable, &c.codex_home).await {
-            Ok(d) => said.push_str(&format!("; {d}")),
-            Err(e) => return fail(Kind::Incompatible, &format!("codex tools: {e}")),
-        }
     }
     Outcome::Verified(said)
 }
@@ -491,10 +376,7 @@ pub struct Run {
 impl Run {
     pub fn pending(cfg: &Config) -> Self {
         let items = items(cfg);
-        let res = items
-            .iter()
-            .map(|i| static_fail(i).unwrap_or(Outcome::Skipped))
-            .collect();
+        let res = items.iter().map(|_| Outcome::Skipped).collect();
         Self {
             items,
             res,
@@ -511,15 +393,9 @@ impl Run {
 pub async fn run(cfg: &Config, items: Vec<Item>, rate: bool, deps: &Deps<'_>) -> Run {
     let mut res = Vec::new();
     for i in &items {
-        res.push(match static_fail(i) {
-            Some(o) => o,
-            None => match &i.target {
-                Target::Embed { .. } => embed_route(cfg, deps).await,
-                Target::Text { provider, model } => {
-                    text_route(cfg, i, *provider, model, deps).await
-                }
-                Target::Bad(_) => Outcome::Skipped,
-            },
+        res.push(match &i.target {
+            Target::Embed { .. } => embed_route(cfg, deps).await,
+            Target::Text { model } => text_route(cfg, i, model, deps).await,
         });
     }
     let (mut out, mut err) = (Vec::new(), Vec::new());

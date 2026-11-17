@@ -2,12 +2,8 @@ use std::time::Duration;
 
 use bfm_core::compat::{Env, env_value};
 use bfm_service::config::secret_env_value;
-use bfm_service::llm::cli::{ContainedRunner, Readiness, contained_env, discover};
-use bfm_service::llm::codex::{LoginStatus, ProbeLoginOptions, ProcessSpawner, probe_login};
-use bfm_service::llm::{claude, opencode};
 use serde_json::Value;
 
-use super::init_plan::{CliBackend, schema_defaults};
 use crate::http::{client, failure_text};
 
 const OLLAMA_DEFAULT: &str = "http://127.0.0.1:11434";
@@ -17,9 +13,6 @@ const SHOW_CAP: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
-    Missing,
-    Installed,
-    Authenticated,
     Reachable,
     Unreachable,
     Unknown,
@@ -28,9 +21,6 @@ pub enum State {
 impl State {
     fn word(self) -> &'static str {
         match self {
-            Self::Missing => "missing",
-            Self::Installed => "installed",
-            Self::Authenticated => "signed in",
             Self::Reachable => "reachable",
             Self::Unreachable => "unreachable",
             Self::Unknown => "unknown",
@@ -78,54 +68,6 @@ fn found(id: &str, label: &str, state: State, reason: impl Into<String>) -> Foun
         reason: reason.into(),
         models: None,
     }
-}
-
-fn sign_in(id: &str) -> &'static str {
-    match id {
-        "codex" => "codex login",
-        "claude" => "claude auth login",
-        _ => "opencode auth login",
-    }
-}
-
-fn hints(id: &str) -> Option<Vec<Model>> {
-    let b = CliBackend::ALL.into_iter().find(|b| b.provider() == id)?;
-    let (fast, deep) = b.models()?;
-    Some(
-        [fast, deep]
-            .into_iter()
-            .map(|name| Model {
-                name,
-                kind: Kind::Text,
-            })
-            .collect(),
-    )
-}
-
-pub fn harness_found(
-    id: &str,
-    discovered: Result<String, String>,
-    probed: Option<Result<Readiness, String>>,
-) -> Found {
-    let label = id;
-    if let Err(e) = discovered {
-        return found(id, label, State::Missing, e);
-    }
-    let mut f = match probed {
-        Some(Ok(r)) if r.ready() => found(id, label, State::Authenticated, r.login.detail),
-        Some(Ok(r)) => {
-            let cmd = sign_in(id);
-            let reason = if r.login.detail.contains(cmd) {
-                r.login.detail
-            } else {
-                format!("{}; run `{cmd}`", r.login.detail)
-            };
-            found(id, label, State::Installed, reason)
-        }
-        _ => found(id, label, State::Installed, "unsupported"),
-    };
-    f.models = hints(id);
-    f
 }
 
 pub fn ollama_base(env: &Env) -> String {
@@ -370,86 +312,12 @@ pub async fn discover_net(env: &Env, send_keys: bool) -> Vec<Found> {
     out
 }
 
-pub async fn harnesses() -> (Vec<Found>, Option<LoginStatus>) {
-    let sd = schema_defaults();
-    let env = contained_env(std::env::vars());
-    let codex = async {
-        let exe = discover(&sd.codex_executable, "codex_executable")
-            .await
-            .map_err(|e| e.to_string());
-        let login = match &exe {
-            Ok(x) => Some(
-                probe_login(&ProbeLoginOptions {
-                    executable: x.clone(),
-                    codex_home: sd.codex_home.clone(),
-                    spawner: std::sync::Arc::new(ProcessSpawner),
-                })
-                .await,
-            ),
-            Err(_) => None,
-        };
-        let probed = login.clone().zip(exe.clone().ok()).map(|(l, x)| {
-            Ok(Readiness {
-                executable: x,
-                version: String::new(),
-                login: l,
-            })
-        });
-        (harness_found("codex", exe, probed), login)
-    };
-    let cl = async {
-        let exe = discover(&sd.claude_executable, "claude_executable")
-            .await
-            .map_err(|e| e.to_string());
-        let probed = match &exe {
-            Ok(_) => Some(
-                claude::readiness(
-                    &ContainedRunner,
-                    &sd.claude_executable,
-                    sd.claude_home.as_deref(),
-                    &env,
-                )
-                .await
-                .map_err(|e| e.to_string()),
-            ),
-            Err(_) => None,
-        };
-        harness_found("claude", exe, probed)
-    };
-    let oc = async {
-        let exe = discover(&sd.opencode_executable, "opencode_executable")
-            .await
-            .map_err(|e| e.to_string());
-        let probed = match &exe {
-            Ok(_) => Some(
-                opencode::readiness(
-                    &ContainedRunner,
-                    &sd.opencode_executable,
-                    &sd.opencode_home,
-                    &env,
-                )
-                .await
-                .map_err(|e| e.to_string()),
-            ),
-            Err(_) => None,
-        };
-        harness_found("opencode", exe, probed)
-    };
-    let ((c, login), cl, oc) = tokio::join!(codex, cl, oc);
-    (vec![c, cl, oc], login)
-}
-
-pub fn probe_note(harnesses: bool) -> Option<&'static str> {
-    harnesses.then_some("checking which agent CLIs are signed in on this machine")
-}
-
 pub fn render(items: &[Found]) -> Vec<String> {
     let mut out = Vec::new();
     for f in items {
         out.push(format!("  {}: {}  {}", f.label, f.state.word(), f.reason));
         match &f.models {
-            None if f.state != State::Missing => out.push("    models: enter by hand".to_owned()),
-            None => {}
+            None => out.push("    models: enter by hand".to_owned()),
             Some(ms) => {
                 for k in [Kind::Embedding, Kind::Text, Kind::Unknown] {
                     let ns: Vec<&str> = ms
@@ -472,42 +340,6 @@ mod tests {
     use super::*;
     use crate::commands::test_http::serve;
     use bfm_core::compat::env_of;
-
-    fn ready(authenticated: bool) -> Readiness {
-        Readiness {
-            executable: "/x/claude".to_owned(),
-            version: "1".to_owned(),
-            login: LoginStatus {
-                authenticated,
-                subscription: false,
-                detail: "not logged in".to_owned(),
-            },
-        }
-    }
-
-    #[test]
-    fn harness_states() {
-        let f = harness_found("claude", Ok("/x".into()), Some(Ok(ready(false))));
-        assert_eq!(f.state, State::Installed);
-        assert!(f.reason.contains("claude auth login"));
-        let mut signed_out = ready(false);
-        signed_out.login.detail = "not signed in; run `codex login`".to_owned();
-        let f = harness_found("codex", Ok("/x".into()), Some(Ok(signed_out)));
-        assert_eq!(f.reason.matches("codex login").count(), 1);
-        assert_eq!(probe_note(false), None);
-        assert!(probe_note(true).is_some());
-        let f = harness_found("claude", Ok("/x".into()), Some(Ok(ready(true))));
-        assert_eq!(f.state, State::Authenticated);
-        assert_eq!(f.models.map(|m| m[0].kind), Some(Kind::Text));
-        let f = harness_found("codex", Err("not found".into()), None);
-        assert_eq!(f.state, State::Missing);
-        let f = harness_found("opencode", Ok("/x".into()), Some(Err("flags".into())));
-        assert_eq!(
-            (f.state, f.reason.as_str()),
-            (State::Installed, "unsupported")
-        );
-        assert!(f.models.is_none());
-    }
 
     #[test]
     fn ollama_base_parsing() {
@@ -650,7 +482,12 @@ mod tests {
                 kind: Kind::Text,
             },
         ]);
-        let g = found("opencode", "opencode", State::Installed, "unsupported");
+        let g = found(
+            "llm-endpoint",
+            "LLM endpoint",
+            State::Unknown,
+            "enter the model name",
+        );
         let lines = render(&[f, g]);
         assert!(lines.contains(&"    embedding: a".to_owned()));
         assert!(lines.contains(&"    text: b".to_owned()));

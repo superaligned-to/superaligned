@@ -1,7 +1,7 @@
 use bfm_core::access::AccessContext;
 use bfm_service::admin::eff::Eff;
 use bfm_service::llm::Job;
-use bfm_service::llm::select::route;
+use bfm_service::llm::select::model_for;
 use bfm_service::settings::{SettingsView, StoreEntries};
 use serde_json::Value;
 
@@ -114,13 +114,10 @@ fn routes(entries: &StoreEntries) -> Value {
     obj([Job::Extraction, Job::Judge]
         .into_iter()
         .map(|j| {
-            let v = match route(entries, j) {
-                Ok(r) => obj(vec![
-                    ("provider", s(r.provider.as_str())),
-                    ("model", s(&r.model)),
-                ]),
-                Err(err) => obj(vec![("error", s(&err.message))]),
-            };
+            let v = obj(vec![
+                ("provider", s("openai")),
+                ("model", s(&model_for(entries, j))),
+            ]);
             (j.as_str(), v)
         })
         .collect())
