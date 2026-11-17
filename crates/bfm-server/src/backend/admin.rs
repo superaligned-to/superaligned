@@ -10,11 +10,8 @@ use serde_json::Value;
 use super::ServiceBackend;
 use super::admin_views::{diagnostics, settings_json};
 use crate::seam::{Call, Fail, Out};
+use bfm_core::json::s;
 use bfm_core::log;
-
-fn s(v: &str) -> Value {
-    Value::String(v.to_owned())
-}
 
 /// What this server serves, generated from the route table and the MCP tool list
 /// so it cannot drift from them.

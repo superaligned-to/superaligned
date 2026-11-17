@@ -6,6 +6,7 @@ use serde_json::Value;
 use crate::agent::{Event, Session, SessionSpec, ToolReply, ToolSpec};
 use crate::llm::openai::{OpenAiTransport, Turn, read_turn, read_usage};
 use crate::llm::{CompletionUsage, LlmError, TransportFuture};
+use bfm_core::json::{obj, s};
 
 pub struct ChatSession {
     transport: Arc<OpenAiTransport>,
@@ -266,19 +267,6 @@ fn assistant_msg(turn: &Turn) -> Value {
 
 fn text_msg(role: &str, content: &str) -> Value {
     obj(vec![("role", s(role)), ("content", s(content))])
-}
-
-fn obj(entries: Vec<(&str, Value)>) -> Value {
-    Value::Object(
-        entries
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
-    )
-}
-
-fn s(text: &str) -> Value {
-    Value::String(text.to_owned())
 }
 
 #[cfg(test)]

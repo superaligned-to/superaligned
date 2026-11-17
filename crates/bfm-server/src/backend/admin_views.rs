@@ -6,20 +6,9 @@ use bfm_service::settings::{SettingsView, StoreEntries};
 use serde_json::Value;
 
 use crate::seam::Fail;
+use bfm_core::json::{obj, s};
 use bfm_core::log;
 
-fn s(v: &str) -> Value {
-    Value::String(v.to_owned())
-}
-
-fn obj(entries: Vec<(&str, Value)>) -> Value {
-    Value::Object(
-        entries
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
-    )
-}
 pub(super) fn settings_json(view: &SettingsView) -> Value {
     let sources: Vec<(String, Value)> = view
         .sources

@@ -14,10 +14,7 @@ use crate::fault::Fault;
 use crate::sha1::sha1_hex;
 
 use super::MemoryService;
-
-fn s(v: &str) -> Value {
-    Value::String(v.to_owned())
-}
+use bfm_core::json::s;
 
 fn utf16_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     a.encode_utf16().cmp(b.encode_utf16())

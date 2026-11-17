@@ -29,7 +29,6 @@ tokio = { workspace = true }
 reqwest = { workspace = true }
 url = { workspace = true }
 inquire = { workspace = true }
-libc = { workspace = true }
 sha2 = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }

@@ -12,20 +12,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
 use crate::repo_root;
+use bfm_core::json::{obj, s};
 
 pub struct Stub;
-fn s(text: &str) -> Value {
-    Value::String(text.to_owned())
-}
-
-fn obj(entries: Vec<(&str, Value)>) -> Value {
-    Value::Object(
-        entries
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
-    )
-}
 
 fn failure_for(id: &str) -> Option<Fail> {
     Some(match id {

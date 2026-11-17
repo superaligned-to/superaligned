@@ -15,6 +15,7 @@ use super::{
     McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role, RouteCall, SearchReq, ServiceCode,
     WriteReq,
 };
+use bfm_core::json::obj;
 
 const INVALID_PARAMS: i64 = -32602;
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -26,15 +27,6 @@ const INVALID_REQUEST: i64 = -32600;
 pub struct RpcOutcome {
     pub status: u16,
     pub body: Value,
-}
-
-fn obj(entries: Vec<(&str, Value)>) -> Value {
-    Value::Object(
-        entries
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
-    )
 }
 
 fn text(s: &str) -> Value {

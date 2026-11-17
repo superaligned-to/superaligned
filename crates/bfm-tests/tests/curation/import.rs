@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bfm_core::json::num;
+use bfm_core::json::{obj, s};
 use bfm_core::types::MemoryFile;
 use bfm_service::buffer::{Role, Turn};
 use bfm_service::chunk::Chunk;
@@ -70,19 +71,6 @@ fn text<'a>(val: &'a Value, key: &str) -> &'a str {
 
 fn opt_str(val: &Value, key: &str) -> Option<String> {
     val.get(key).and_then(Value::as_str).map(str::to_owned)
-}
-
-fn obj(entries: Vec<(&str, Value)>) -> Value {
-    Value::Object(
-        entries
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
-    )
-}
-
-fn s(val: &str) -> Value {
-    Value::String(val.to_owned())
 }
 
 fn canonical(val: &Value) -> Value {

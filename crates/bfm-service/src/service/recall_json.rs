@@ -5,22 +5,10 @@ use bfm_core::search::port::SearchHit;
 use serde_json::Value;
 
 use super::agent::ResolvedSettings;
-
-fn s(text: &str) -> Value {
-    Value::String(text.to_owned())
-}
+use bfm_core::json::{obj, s};
 
 fn n(val: f64) -> Value {
     num(val)
-}
-
-fn obj(entries: Vec<(&str, Value)>) -> Value {
-    Value::Object(
-        entries
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
-    )
 }
 
 fn hits(list: &[SearchHit]) -> Value {

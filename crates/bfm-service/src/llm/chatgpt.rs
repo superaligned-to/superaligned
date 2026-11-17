@@ -12,6 +12,7 @@ use super::{
     TransportRequest,
 };
 use crate::agent::ToolSpec;
+pub(crate) use bfm_core::json::{obj, s};
 
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_LINE_BYTES: usize = 1024 * 1024;
@@ -327,19 +328,6 @@ fn tool_json(t: &ToolSpec) -> Value {
         ("parameters", t.schema.clone()),
         ("strict", Value::Bool(false)),
     ])
-}
-
-pub(crate) fn obj(entries: Vec<(&str, Value)>) -> Value {
-    Value::Object(
-        entries
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
-    )
-}
-
-pub(crate) fn s(text: &str) -> Value {
-    Value::String(text.to_owned())
 }
 
 async fn changed(rx: &mut Receiver<bool>) {

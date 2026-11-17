@@ -8,19 +8,7 @@ use super::draft::{Draft, MAX_ALIASES, MAX_CORRECTIONS, NoteCorrection, prefix_o
 use super::vocab::{CORE_LINKS, Vocab};
 use crate::agent::{Tool, ToolSet, ToolSpec};
 use crate::extraction::{SUBJECTS, validate_fact_in};
-
-fn s(v: &str) -> Value {
-    Value::String(v.to_owned())
-}
-
-fn obj(entries: Vec<(&str, Value)>) -> Value {
-    Value::Object(
-        entries
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
-    )
-}
+use bfm_core::json::{obj, s};
 
 fn prop(kind: &str) -> Value {
     obj(vec![("type", s(kind))])

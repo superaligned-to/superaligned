@@ -117,7 +117,6 @@ dependencies = [
  "chrono",
  "form_urlencoded",
  "inquire",
- "libc",
  "reqwest",
  "rustls",
  "serde",

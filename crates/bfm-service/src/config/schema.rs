@@ -152,7 +152,7 @@ const NONE_MEMORY: [&str; 2] = ["none", "memory"];
 const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const LLM_PROVIDERS: [&str; 5] = ["codex", "openai", "claude", "opencode", "chatgpt"];
 const EXTRACTION_PROVIDERS: [&str; 3] = ["openai", "codex", "chatgpt"];
-const BACKUP_DRIVERS: [&str; 3] = ["none", "filesystem", "s3"];
+const BACKUP_DRIVERS: [&str; 2] = ["none", "filesystem"];
 
 pub(crate) const FIELDS: [Field; 80] = [
     Field {

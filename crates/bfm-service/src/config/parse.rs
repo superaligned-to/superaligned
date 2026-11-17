@@ -59,7 +59,7 @@ enum_field!(
     ChatGpt => "chatgpt",
 );
 enum_field!(LogLevel, Error => "error", Warn => "warn", Info => "info");
-enum_field!(BackupDriver, None => "none", Filesystem => "filesystem", S3 => "s3");
+enum_field!(BackupDriver, None => "none", Filesystem => "filesystem");
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {

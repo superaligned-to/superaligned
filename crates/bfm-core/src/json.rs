@@ -14,6 +14,21 @@ pub fn num(x: f64) -> Value {
 }
 
 #[must_use]
+pub fn s(text: &str) -> Value {
+    Value::String(text.to_owned())
+}
+
+#[must_use]
+pub fn obj(entries: Vec<(&str, Value)>) -> Value {
+    Value::Object(
+        entries
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect(),
+    )
+}
+
+#[must_use]
 pub fn to_num(v: &Value) -> f64 {
     match v {
         Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),

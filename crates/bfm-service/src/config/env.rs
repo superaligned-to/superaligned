@@ -3,6 +3,7 @@ use bfm_core::json::num;
 use serde_json::{Map, Value};
 
 use super::LlmProvider;
+use bfm_core::json::s;
 
 pub struct EnvKey {
     pub name: &'static str,
@@ -37,10 +38,6 @@ pub(super) fn trimmed(env: &Env, name: &str) -> Option<String> {
     env_value(env, name)
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty())
-}
-
-fn s(v: &str) -> Value {
-    Value::String(v.to_owned())
 }
 
 #[must_use]

@@ -69,7 +69,7 @@ import { fileURLToPath } from "node:url";
 // already in the lock via `jsonschema`, so the lock, build-script and
 // proc-macro ceilings do not move. Rejected: `regex-lite` (a second lock
 // package, ASCII-only `\w`/`\b`/case folding).
-export const MAX_RUNTIME_CRATES = 24;
+export const MAX_RUNTIME_CRATES = 23;
 
 // First measurement: 262 external packages in the normal-edge closure of the
 // five shipped crates. A ceiling on direct deps alone would let the
@@ -140,7 +140,7 @@ export const BUILD_SCRIPT_ALLOWLIST = {
   serde_json: "the serde family's build script; JSON is the wire and frontmatter format.",
   rustls: "provider/feature detection for the TLS engine used by PostgreSQL DSNs and outbound HTTPS.",
   getrandom: "OS-backend detection for `OsRng`; the full `rand` suite was rejected as unneeded.",
-  libc: "feature-detection script; `setsid` and pid liveness probes.",
+  libc: "feature-detection script; reached through tokio and rusqlite.",
   ring: "the TLS crypto provider this workspace pins; its C/asm build is the reason aws-lc-rs (cmake toolchain) and native-tls (system OpenSSL) were rejected.",
 };
 

@@ -13,6 +13,7 @@ use crate::config::expand_tilde;
 use crate::llm::cli::workspace;
 use crate::llm::codex::{DISABLED_TOOLS, Spawner, summarize_stderr};
 use crate::llm::{CompletionUsage, LlmError, TransportFuture};
+use bfm_core::json::{obj, s};
 
 pub const SUPPORTED: [&str; 1] = ["0.165"];
 
@@ -659,14 +660,6 @@ impl<W: Wire> Session for CodexSession<W> {
             self.wire.close().await;
         })
     }
-}
-
-fn s(v: &str) -> Value {
-    Value::String(v.to_owned())
-}
-
-fn obj(pairs: Vec<(&str, Value)>) -> Value {
-    Value::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
 fn at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a Value> {
