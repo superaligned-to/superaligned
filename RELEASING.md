@@ -9,7 +9,9 @@ One SemVer product version lives in `[workspace.package]` in `Cargo.toml`.
 1. Run `node scripts/release-prepare.mjs X.Y.Z`. It bumps the version,
    refreshes `Cargo.lock` and commits `chore(release): prepare X.Y.Z`.
 2. Generate the changelog with `git-cliff -o CHANGELOG.md`.
-3. Tag `vX.Y.Z`. The tag runs `release.yml`.
+3. Tag `vX.Y.Z`. GitHub Actions is disabled on the repository, so nothing runs
+   on the tag: build the static binaries with `cargo zigbuild`, assemble the
+   image from them, then publish the GitHub release and the image by hand.
 
 ## Packages
 

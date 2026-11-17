@@ -107,7 +107,7 @@ version = "0.1.1"
 
 [[package]]
 name = "bfm-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bfm-core",
  "bfm-scrub",
@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "bfm-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "bfm-beam",
@@ -157,11 +157,11 @@ dependencies = [
 
 [[package]]
 name = "bfm-scrub"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "bfm-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aclp",
  "bfm-core",
@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "bfm-service"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bfm-core",
  "bfm-ctxpack",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "bfm-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bfm-core",
  "rustls",
@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "bfm-tests"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aclp",
  "bfm-cli",

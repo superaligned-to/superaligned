@@ -14,7 +14,7 @@ docker compose up -d --build --wait
 curl -i http://127.0.0.1:8787/readyz
 ```
 
-`/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. `--build` builds the image locally as `ghcr.io/superaligned-to/bfm:local`. To run a released image instead, use `BFM_VERSION=0.1.0 docker compose up -d --no-build --wait`; releases are tagged `ghcr.io/superaligned-to/bfm:<version>` for amd64 and arm64. The port is published on loopback only. The server has no authentication yet and treats every caller as an administrator, so it refuses to listen on a non-loopback address unless `BFM_ALLOW_OPEN_NETWORK=true` is set; `compose.yml` sets it because the container must listen on `0.0.0.0`, and that is safe only while every machine that can reach the port is trusted. Edit the `ports` entry in `compose.yml` to use a host port other than `8787`.
+`/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. `--build` builds the image locally as `ghcr.io/superaligned-to/bfm:local`. To run a released image instead, use `BFM_VERSION=0.2.0 docker compose up -d --no-build --wait`; releases are tagged `ghcr.io/superaligned-to/bfm:<version>` for amd64 and arm64. The port is published on loopback only. The server has no authentication yet and treats every caller as an administrator, so it refuses to listen on a non-loopback address unless `BFM_ALLOW_OPEN_NETWORK=true` is set; `compose.yml` sets it because the container must listen on `0.0.0.0`, and that is safe only while every machine that can reach the port is trusted. Edit the `ports` entry in `compose.yml` to use a host port other than `8787`.
 
 Check that it works: link two facts to one entity, look at the graph, and recall through the link.
 
@@ -184,3 +184,15 @@ A non-loopback metrics address also needs `BFM_ALLOW_OPEN_NETWORK=true`.
 `GET /metrics` on that listener returns Prometheus text format 0.0.4. The public listener never serves it, so do not publish port `9464` to the internet: leave it out of `ports` and let Prometheus reach it over the private network. The families are listed in [configuration.md](configuration.md#metrics). To check it from the host, run `docker run --rm --network <project>_default alpine wget -qO- http://bfm:9464/metrics`, where `<project>` is the Compose project name.
 
 Logs are one JSON object per line on stdout, with `ts`, `level`, `component` and `msg`. `BFM_LOG_LEVEL` sets the lowest level written: `error`, `warn` or `info`. Read them with `docker compose logs bfm`.
+
+## Upgrading from 0.1
+
+0.2.0 removes features, and a 0.1 install refuses to start until its configuration and data match.
+
+- Namespaces are gone. A store with data under a namespace other than `default` refuses to start and prints the SQL that renames it. Back up the database, run the SQL, then start again. Remove `default_namespace` and `namespaces` from the configuration; profile ids go in a top-level `profiles` list.
+- Storage is PostgreSQL only. Move a SQLite store to PostgreSQL with 0.1 (`bfm migrate-store`) before upgrading.
+- The only model provider is an OpenAI-compatible endpoint: `llm_base_url`, `llm_api_key`, `model_fast`, `model_deep`. Remove `llm_provider` and the Codex, Claude and opencode settings.
+- Tuning settings became constants. A configuration that still holds a removed key fails with `Unrecognized key(s)` and names the key; delete it. [configuration.md](configuration.md) lists the settings that remain.
+- `ui_origins` is replaced by `public_url`. Browser access from other origins is removed, with the dashboard.
+- A server on a non-loopback address needs `BFM_ALLOW_OPEN_NETWORK=true`.
+- `POST /v1/purges` with `apply: true` needs `expect`, the count a dry run returned.

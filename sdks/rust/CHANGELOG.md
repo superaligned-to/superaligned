@@ -2,22 +2,32 @@
 
 All notable changes to `bfm`. Generated with git-cliff from commits under `sdks/rust`.
 
-## [0.1.1] - 2026-11-15
+## [0.2.0] - 2026-11-17
 
 ### Features
 
 - **server:** Add readyz and report database state in health
 - **sdk-rust:** Read the memory graph and show linking and ingest in the README
 
+### Fixes
+
+- Require a dry-run count to apply a purge, check model names, keep metrics on loopback
+
 ### Refactors
 
 - **sdk:** Make the SDKs independent projects with this repository as their source
 - **server:** Remove enterprise route stubs and not\_available\_on\_edition
+- Remove namespaces from the engine, server and CLI
+- **sdks:** Remove namespaces and sync contracts
+- Drop the transfer service, dead namespace parameters and stale namespace texts
+- **server:** Remove dashboard-only routes, browser origins and non-http model urls
+- **store:** Run every test on postgres and drop the sqlite dependency
 
 ### Documentation
 
 - **sdk:** Describe the duplicate write as a 200 with the existing id
 - **api:** Show linking, ingest and the graph, not just one write
+- Correct install commands and remove the dashboard recording
 
 ### Tests
 
@@ -34,3 +44,5 @@ All notable changes to `bfm`. Generated with git-cliff from commits under `sdks/
 - Remove stale Node-server, alarm and memory\_bin leftovers
 - **sdk-rust:** Prepare bfm for crates.io publishing
 - **release:** Prepare bfm 0.1.0
+- **release:** Prepare bfm 0.1.1
+- **sdks:** Refresh the recorded contract commit
