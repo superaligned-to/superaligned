@@ -109,10 +109,6 @@ export const call = <S extends Schema.Constraint & { readonly DecodingServices: 
         params.set(k, String(v))
       }
     }
-    const namespace = opts?.namespace ?? settings.namespace
-    if (namespace !== undefined) {
-      params.set('namespace', namespace)
-    }
     const query = params.size === 0 ? '' : `?${params.toString()}`
     const url = `${settings.base}${spec.path ?? spec.op.path}${query}`
     const headers: Record<string, string> = { accept: 'application/json' }

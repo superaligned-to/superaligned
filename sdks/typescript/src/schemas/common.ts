@@ -7,13 +7,6 @@ export const Page = <S extends Schema.Constraint>(item: S) =>
     total: Schema.optionalKey(Schema.Int),
   })
 
-export const StringPage = Schema.Struct({
-  items: Schema.Array(Schema.String),
-  nextCursor: Schema.NullOr(Schema.String),
-  total: Schema.Int,
-})
-export type StringPage = typeof StringPage.Type
-
 export const Importance = Schema.Struct({
   score: Schema.Number,
   level: Schema.String,

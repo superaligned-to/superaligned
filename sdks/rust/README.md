@@ -23,7 +23,7 @@ use bfm::{Client, Recall, Write};
 
 #[tokio::main]
 async fn main() -> Result<(), bfm::Error> {
-    let bfm = Client::builder("http://127.0.0.1:8787").namespace("team").build()?;
+    let bfm = Client::builder("http://127.0.0.1:8787").build()?;
 
     for (text, cat) in [
         ("Orbit stores everything in PostgreSQL 18.", "decision"),
@@ -119,6 +119,6 @@ after 30 seconds (`ClientBuilder::timeout`).
 
 ## Scope
 
-Covers health, namespaces, memories, recalls, turns, ingest and the graph, as
+Covers health, memories, recalls, turns, ingest and the graph, as
 described in `contracts/openapi.json`. Admin and settings routes are not here.
 The API may change in minor releases before 1.0. MIT licensed.

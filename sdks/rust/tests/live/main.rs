@@ -8,8 +8,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use bfm::{
-    Client, ErrorKind, Feedback, Item, Kind, MemoryQuery, Paging, Recall, RecallQuery, Search,
-    Verdict, Write,
+    Client, ErrorKind, Feedback, Item, Kind, MemoryQuery, Recall, RecallQuery, Search, Verdict,
+    Write,
 };
 use serde_json::json;
 use tokio::process::{Child, Command};
@@ -45,7 +45,7 @@ async fn start() -> Server {
     std::fs::write(
         &cfg,
         format!(
-            "data_dir = \"{}\"\nstorage_driver = \"sqlite\"\nembedding_driver = \"none\"\nlisten_address = \"127.0.0.1\"\nlisten_port = {port}\naclp_listen_port = {aclp}\ndefault_namespace = \"alpha\"\n\n[[namespaces]]\nname = \"alpha\"\n",
+            "data_dir = \"{}\"\nstorage_driver = \"sqlite\"\nembedding_driver = \"none\"\nlisten_address = \"127.0.0.1\"\nlisten_port = {port}\naclp_listen_port = {aclp}\n",
             dir.join("data").display()
         ),
     )
@@ -83,20 +83,10 @@ async fn start() -> Server {
 #[ignore = "needs BFM_LIVE_BIN"]
 async fn write_then_recall_against_a_real_server() {
     let server = start().await;
-    let client = Client::builder(&server.url)
-        .namespace("alpha")
-        .build()
-        .unwrap();
+    let client = Client::builder(&server.url).build().unwrap();
 
     let health = client.health().await.unwrap();
     assert!(health.ok);
-
-    let namespaces = client.namespaces().list(&Paging::new()).await.unwrap();
-    assert!(
-        namespaces.items.iter().any(|n| n == "alpha"),
-        "{:?}",
-        namespaces.items
-    );
 
     let written = client
         .memories()

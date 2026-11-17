@@ -27,7 +27,6 @@ const fn op(id: &'static str, verb: Verb, path: &'static str) -> Op {
 }
 
 pub(crate) const HEALTH: Op = op("health", Verb::Get, "/v1/health");
-pub(crate) const NAMESPACES_LIST: Op = op("namespaces.list", Verb::Get, "/v1/namespaces");
 pub(crate) const MEMORIES_LIST: Op = op("memories.list", Verb::Get, "/v1/memories");
 pub(crate) const MEMORIES_WRITE: Op = op("memories.write", Verb::Post, "/v1/memories");
 pub(crate) const MEMORIES_GET: Op = op("memories.get", Verb::Get, "/v1/memories/{id}");
@@ -42,7 +41,6 @@ pub(crate) const INGEST_SEND: Op = op("ingest.send", Verb::Post, "/v1/ingest");
 #[cfg(test)]
 pub(crate) const ALL: &[Op] = &[
     HEALTH,
-    NAMESPACES_LIST,
     MEMORIES_LIST,
     MEMORIES_WRITE,
     MEMORIES_GET,

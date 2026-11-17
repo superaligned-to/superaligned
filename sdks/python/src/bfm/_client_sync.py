@@ -19,7 +19,6 @@ from ._models import Health
 from ._resources_sync import (
     Ingest,
     Memories,
-    Namespaces,
     Recalls,
     Turns,
 )
@@ -35,7 +34,6 @@ class Client:
     when you are done. It is safe to share between threads. It never retries,
     follows redirects, logs or reads the environment.
 
-    ``namespace`` is the default for every call and each call can override it.
     ``bearer`` is sent only when set and is hidden from ``repr``. ``timeout`` is
     the overall limit of one call in seconds. ``httpx_transport`` is for tests
     and custom networking.
@@ -45,14 +43,12 @@ class Client:
         self,
         base_url: str,
         *,
-        namespace: str | None = None,
         bearer: str | None = None,
         timeout: float = DEFAULT_TIMEOUT,
         httpx_transport: httpx.BaseTransport | None = None,
     ) -> None:
-        self._cfg = settings(base_url, namespace, bearer, timeout)
+        self._cfg = settings(base_url, bearer, timeout)
         self._transport: Transport = HttpxTransport(httpx_transport)
-        self.namespaces = Namespaces(self)
         self.memories = Memories(self)
         self.recalls = Recalls(self)
         self.turns = Turns(self)
@@ -60,11 +56,11 @@ class Client:
 
     def health(self, *, timeout: float | None = None) -> Health:
         """Check that the server is up."""
-        call = build_call("GET", "/v1/health", Health.model_validate_json, scoped=False)
-        return self.call(call, namespace=None, timeout=timeout)
+        call = build_call("GET", "/v1/health", Health.model_validate_json)
+        return self.call(call, timeout=timeout)
 
-    def call(self, call: Call[T], *, namespace: str | None, timeout: float | None) -> T:
-        request = make_request(self._cfg, call, namespace)
+    def call(self, call: Call[T], *, timeout: float | None) -> T:
+        request = make_request(self._cfg, call)
         limit = self._cfg.timeout if timeout is None else timeout
         response = self._transport.send(request, limit)
         return decode(call, response)

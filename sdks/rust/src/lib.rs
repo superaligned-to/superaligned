@@ -8,7 +8,6 @@ mod graph;
 mod health;
 mod ingest;
 mod memories;
-mod namespaces;
 mod ops;
 mod page;
 mod recalls;
@@ -24,7 +23,6 @@ pub use memories::{
     Frontmatter, Importance, Memories, MemoryFile, MemoryListItem, MemoryQuery, MemorySearchItem,
     Search, SearchOrder, Write, Written,
 };
-pub use namespaces::Namespaces;
 pub use page::{Page, Paging};
 pub use recalls::{
     Feedback, FeedbackResult, IncludedMemory, Recall, RecallLogItem, RecallQuery, RecallResult,

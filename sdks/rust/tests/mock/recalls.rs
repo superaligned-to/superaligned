@@ -20,10 +20,7 @@ fn result_body() -> serde_json::Value {
 #[tokio::test]
 async fn run_posts_the_prompt_and_decodes_the_packed_context() {
     let mock = Mock::start(vec![Reply::json(200, &result_body())]).await;
-    let c = Client::builder(&mock.url)
-        .namespace("team")
-        .build()
-        .unwrap();
+    let c = Client::builder(&mock.url).build().unwrap();
     let res = c
         .recalls()
         .run(
@@ -47,10 +44,7 @@ async fn run_posts_the_prompt_and_decodes_the_packed_context() {
     let seen = mock.only();
     assert_eq!(seen.method, "POST");
     assert_eq!(seen.path, "/v1/recalls");
-    assert_eq!(
-        seen.query_pairs(),
-        vec![("namespace".to_owned(), "team".to_owned())]
-    );
+    assert!(seen.query_pairs().is_empty());
     assert_eq!(
         seen.json(),
         json!({"prompt": "Which datastore do we use?", "trace": true, "withMemories": true})

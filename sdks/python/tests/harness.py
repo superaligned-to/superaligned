@@ -32,7 +32,6 @@ def run(
     reply: Reply,
     call: Callable[[Any], Any],
     *,
-    namespace: str | None = None,
     bearer: str | None = None,
     timeout: float = 5.0,
 ) -> tuple[Any, Seen]:
@@ -46,7 +45,6 @@ def run(
     if kind == "sync":
         with bfm.Client(
             "http://bfm.test",
-            namespace=namespace,
             bearer=bearer,
             timeout=timeout,
             httpx_transport=mock,
@@ -58,7 +56,6 @@ def run(
     async def main() -> Any:
         async with bfm.AsyncClient(
             "http://bfm.test",
-            namespace=namespace,
             bearer=bearer,
             timeout=timeout,
             httpx_transport=mock,

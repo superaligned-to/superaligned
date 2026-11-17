@@ -15,35 +15,12 @@ def body_of(request: httpx.Request) -> dict[str, Any]:
     return json.loads(request.content)
 
 
-def test_health_sends_no_namespace_and_no_credentials(kind):
-    result, seen = run(kind, json_reply({"ok": True}), lambda c: c.health(), namespace="team")
+def test_health_sends_no_credentials(kind):
+    result, seen = run(kind, json_reply({"ok": True}), lambda c: c.health())
     assert result.ok is True
     assert seen.last.method == "GET"
     assert seen.last.url.path == "/v1/health"
-    assert "namespace" not in seen.last.url.params
     assert "authorization" not in seen.last.headers
-
-
-def test_default_namespace_is_sent_and_a_call_can_override_it(kind):
-    page = {"items": [], "nextCursor": None}
-    _, seen = run(kind, json_reply(page), lambda c: c.memories.list(), namespace="team")
-    assert seen.last.url.params["namespace"] == "team"
-    _, seen = run(
-        kind, json_reply(page), lambda c: c.memories.list(namespace="other"), namespace="team"
-    )
-    assert seen.last.url.params["namespace"] == "other"
-
-
-def test_namespaces_list_is_not_scoped(kind):
-    result, seen = run(
-        kind,
-        json_reply({"items": ["team", "ops"], "nextCursor": None, "total": 2}),
-        lambda c: c.namespaces.list(limit=10),
-        namespace="team",
-    )
-    assert result.items == ["team", "ops"]
-    assert seen.last.url.params["limit"] == "10"
-    assert "namespace" not in seen.last.url.params
 
 
 def test_bearer_is_sent_and_hidden_from_repr(kind):
@@ -136,7 +113,6 @@ def test_recall_run_sends_the_prompt_and_decodes_the_context(kind):
         kind,
         json_reply(RECALL_REPLY),
         lambda c: c.recalls.run("Which datastore?", trace=True, with_memories=True, limit=3),
-        namespace="team",
     )
     assert seen.last.method == "POST"
     assert seen.last.url.path == "/v1/recalls"
@@ -348,7 +324,6 @@ def test_an_httpx_timeout_becomes_a_client_timeout(kind):
         {"base_url": "ftp://bfm.test"},
         {"base_url": "bfm.test"},
         {"base_url": "http://bfm.test", "timeout": 0},
-        {"base_url": "http://bfm.test", "namespace": ""},
         {"base_url": "http://bfm.test", "bearer": ""},
     ],
 )

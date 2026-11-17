@@ -51,6 +51,6 @@ impl Client {
     ///
     /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn health(&self) -> Result<Health, Error> {
-        self.send(Call::new(ops::HEALTH).without_namespace()).await
+        self.send(Call::new(ops::HEALTH)).await
     }
 }

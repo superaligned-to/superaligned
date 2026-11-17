@@ -54,7 +54,7 @@ describe.skipIf(bin === undefined)('live server', () => {
     })
     baseUrl = `http://127.0.0.1:${port}`
     await up(baseUrl)
-    client = await Effect.runPromise(makeBfmClient({ baseUrl, namespace: 'default' }))
+    client = await Effect.runPromise(makeBfmClient({ baseUrl }))
   })
 
   afterAll(() => {
@@ -96,7 +96,6 @@ describe.skipIf(bin === undefined)('live server', () => {
       (await run(client.memories.search({ q: 'PostgreSQL' }))).items.map((m) => m.id),
     ).toContain(id)
     expect((await run(client.memories.get(id))).content).toContain('PostgreSQL')
-    expect((await run(client.namespaces.list())).items).toContain('default')
 
     const feedback = await run(client.recalls.feedback({ memoryIds: [id], verdict: 'used' }))
     expect(feedback.accepted).toContain(id)

@@ -67,7 +67,7 @@ impl Item {
         }
     }
 
-    /// Make a retry safe: the same namespace, source and id is accepted once.
+    /// Make a retry safe: the same source and id is accepted once.
     #[must_use]
     pub fn external_id(mut self, id: impl Into<String>) -> Self {
         self.external_id = Some(id.into());
@@ -108,7 +108,7 @@ struct Batch<'a> {
 pub enum ItemStatus {
     /// The item is queued.
     Accepted,
-    /// The same namespace, source and external id was accepted before.
+    /// The same source and external id was accepted before.
     Duplicate,
     /// The item was refused; see the reason.
     Rejected,

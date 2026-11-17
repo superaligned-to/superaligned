@@ -19,7 +19,6 @@ from ._models import Health
 from ._resources_async import (
     AsyncIngest,
     AsyncMemories,
-    AsyncNamespaces,
     AsyncRecalls,
     AsyncTurns,
 )
@@ -35,7 +34,6 @@ class AsyncClient:
     when you are done. It is safe to share between tasks. It never retries,
     follows redirects, logs or reads the environment.
 
-    ``namespace`` is the default for every call and each call can override it.
     ``bearer`` is sent only when set and is hidden from ``repr``. ``timeout`` is
     the overall limit of one call in seconds. ``httpx_transport`` is for tests
     and custom networking.
@@ -45,14 +43,12 @@ class AsyncClient:
         self,
         base_url: str,
         *,
-        namespace: str | None = None,
         bearer: str | None = None,
         timeout: float = DEFAULT_TIMEOUT,
         httpx_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        self._cfg = settings(base_url, namespace, bearer, timeout)
+        self._cfg = settings(base_url, bearer, timeout)
         self._transport: AsyncTransport = HttpxAsyncTransport(httpx_transport)
-        self.namespaces = AsyncNamespaces(self)
         self.memories = AsyncMemories(self)
         self.recalls = AsyncRecalls(self)
         self.turns = AsyncTurns(self)
@@ -60,11 +56,11 @@ class AsyncClient:
 
     async def health(self, *, timeout: float | None = None) -> Health:
         """Check that the server is up."""
-        call = build_call("GET", "/v1/health", Health.model_validate_json, scoped=False)
-        return await self.call(call, namespace=None, timeout=timeout)
+        call = build_call("GET", "/v1/health", Health.model_validate_json)
+        return await self.call(call, timeout=timeout)
 
-    async def call(self, call: Call[T], *, namespace: str | None, timeout: float | None) -> T:
-        request = make_request(self._cfg, call, namespace)
+    async def call(self, call: Call[T], *, timeout: float | None) -> T:
+        request = make_request(self._cfg, call)
         limit = self._cfg.timeout if timeout is None else timeout
         response = await self._transport.send(request, limit)
         return decode(call, response)

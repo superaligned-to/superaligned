@@ -1,6 +1,6 @@
 from bfm import Client
 
-with Client("http://127.0.0.1:8787", namespace="team") as client:
+with Client("http://127.0.0.1:8787") as client:
     client.memories.write(
         "Use PostgreSQL for the project datastore.",
         "decision",

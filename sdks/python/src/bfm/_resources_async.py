@@ -29,40 +29,7 @@ _INGEST_OK = frozenset({202, 207, 422})
 
 
 class _AsyncCaller(Protocol):
-    async def call(self, call: Call[T], *, namespace: str | None, timeout: float | None) -> T: ...
-
-
-class AsyncNamespaces:
-    """The namespaces the caller can use."""
-
-    def __init__(self, caller: _AsyncCaller) -> None:
-        self._c = caller
-
-    async def list(
-        self, *, limit: int | None = None, cursor: str | None = None, timeout: float | None = None
-    ) -> Page[str]:
-        """Read one page of namespace names."""
-        call = build_call(
-            "GET",
-            "/v1/namespaces",
-            Page[str].model_validate_json,
-            query=query_of(limit=limit, cursor=cursor),
-            scoped=False,
-        )
-        return await self._c.call(call, namespace=None, timeout=timeout)
-
-    async def iter(
-        self, *, page_size: int | None = None, timeout: float | None = None
-    ) -> AsyncIterator[str]:
-        """Yield every namespace name, page by page."""
-        cursor: str | None = None
-        while True:
-            page = await self.list(limit=page_size, cursor=cursor, timeout=timeout)
-            for item in page.items:
-                yield item
-            if page.next_cursor is None:
-                return
-            cursor = page.next_cursor
+    async def call(self, call: Call[T], *, timeout: float | None) -> T: ...
 
 
 class AsyncMemories:
@@ -81,7 +48,6 @@ class AsyncMemories:
         entity_ref: str | None = None,
         structured_attributes: dict[str, str] | None = None,
         idempotency_key: str | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> MemoryWritten:
         """Store one memory directly, bypassing extraction."""
@@ -96,7 +62,7 @@ class AsyncMemories:
             idempotency_key=idempotency_key,
         )
         call = build_call("POST", "/v1/memories", MemoryWritten.model_validate_json, body=payload)
-        return await self._c.call(call, namespace=namespace, timeout=timeout)
+        return await self._c.call(call, timeout=timeout)
 
     async def list(
         self,
@@ -105,7 +71,6 @@ class AsyncMemories:
         entity_ref: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> Page[MemoryListItem]:
         """Read one page of memories, newest first."""
@@ -115,7 +80,7 @@ class AsyncMemories:
             Page[MemoryListItem].model_validate_json,
             query=query_of(search=search, entityRef=entity_ref, limit=limit, cursor=cursor),
         )
-        return await self._c.call(call, namespace=namespace, timeout=timeout)
+        return await self._c.call(call, timeout=timeout)
 
     async def iter(
         self,
@@ -123,7 +88,6 @@ class AsyncMemories:
         search: str | None = None,
         entity_ref: str | None = None,
         page_size: int | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> AsyncIterator[MemoryListItem]:
         """Yield every memory, page by page."""
@@ -134,7 +98,6 @@ class AsyncMemories:
                 entity_ref=entity_ref,
                 limit=page_size,
                 cursor=cursor,
-                namespace=namespace,
                 timeout=timeout,
             )
             for item in page.items:
@@ -157,7 +120,6 @@ class AsyncMemories:
         verbose: bool | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> Page[MemorySearchItem]:
         """Search memories by text."""
@@ -179,27 +141,23 @@ class AsyncMemories:
                 cursor=cursor,
             ),
         )
-        return await self._c.call(call, namespace=namespace, timeout=timeout)
+        return await self._c.call(call, timeout=timeout)
 
-    async def get(
-        self, memory_id: str, *, namespace: str | None = None, timeout: float | None = None
-    ) -> MemoryFile:
+    async def get(self, memory_id: str, *, timeout: float | None = None) -> MemoryFile:
         """Fetch one memory by id."""
         call = build_call(
             "GET", f"/v1/memories/{quote(memory_id, safe='')}", MemoryFile.model_validate_json
         )
-        return await self._c.call(call, namespace=namespace, timeout=timeout)
+        return await self._c.call(call, timeout=timeout)
 
-    async def forget(
-        self, memory_id: str, *, namespace: str | None = None, timeout: float | None = None
-    ) -> MemoryForgotten:
+    async def forget(self, memory_id: str, *, timeout: float | None = None) -> MemoryForgotten:
         """Mark one memory forgotten."""
         call = build_call(
             "DELETE",
             f"/v1/memories/{quote(memory_id, safe='')}",
             MemoryForgotten.model_validate_json,
         )
-        return await self._c.call(call, namespace=namespace, timeout=timeout)
+        return await self._c.call(call, timeout=timeout)
 
 
 class AsyncRecalls:
@@ -229,7 +187,6 @@ class AsyncRecalls:
         include_source: bool | None = None,
         with_memories: bool | None = None,
         surface: Literal["hook"] | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> RecallResult:
         """Recall the memories that matter for ``prompt``.
@@ -259,7 +216,7 @@ class AsyncRecalls:
             surface=surface,
         )
         call = build_call("POST", "/v1/recalls", RecallResult.model_validate_json, body=payload)
-        return await self._c.call(call, namespace=namespace, timeout=timeout)
+        return await self._c.call(call, timeout=timeout)
 
     async def list(
         self,
@@ -269,7 +226,6 @@ class AsyncRecalls:
         limit: int | None = None,
         cursor: str | None = None,
         summary: bool = False,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> Page[RecallLogItem]:
         """Read one page of past recalls, newest first."""
@@ -285,7 +241,7 @@ class AsyncRecalls:
                 view="summary" if summary else None,
             ),
         )
-        return await self._c.call(call, namespace=namespace, timeout=timeout)
+        return await self._c.call(call, timeout=timeout)
 
     async def iter(
         self,
@@ -294,7 +250,6 @@ class AsyncRecalls:
         until: str | None = None,
         page_size: int | None = None,
         summary: bool = False,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> AsyncIterator[RecallLogItem]:
         """Yield every past recall, page by page."""
@@ -306,7 +261,6 @@ class AsyncRecalls:
                 limit=page_size,
                 cursor=cursor,
                 summary=summary,
-                namespace=namespace,
                 timeout=timeout,
             )
             for item in page.items:
@@ -321,7 +275,6 @@ class AsyncRecalls:
         verdict: Literal["used", "irrelevant", "wrong"],
         *,
         session_key: str | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> RecallFeedbackResult:
         """Record whether a recall helped, per memory."""
@@ -334,7 +287,7 @@ class AsyncRecalls:
         call = build_call(
             "POST", "/v1/recalls/feedback", RecallFeedbackResult.model_validate_json, body=payload
         )
-        return await self._c.call(call, namespace=namespace, timeout=timeout)
+        return await self._c.call(call, timeout=timeout)
 
 
 class AsyncTurns:
@@ -352,7 +305,6 @@ class AsyncTurns:
         flush: bool | None = None,
         observed_at: str | None = None,
         turn_id: str | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> TurnResult:
         """Record one turn and wait for the count of memories it produced."""
@@ -366,7 +318,7 @@ class AsyncTurns:
             turn_id=turn_id,
         )
         call = build_call("POST", "/v1/turns", TurnResult.model_validate_json, body=payload)
-        return await self._c.call(call, namespace=namespace, timeout=timeout)
+        return await self._c.call(call, timeout=timeout)
 
 
 class AsyncIngest:
@@ -379,7 +331,6 @@ class AsyncIngest:
         self,
         items: IngestItem | Sequence[IngestItem],
         *,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> IngestResult:
         """Queue one item or a batch and return at once.
@@ -392,4 +343,4 @@ class AsyncIngest:
         call = build_call(
             "POST", "/v1/ingest", IngestResult.model_validate_json, body=payload, ok=_INGEST_OK
         )
-        return await self._c.call(call, namespace=namespace, timeout=timeout)
+        return await self._c.call(call, timeout=timeout)

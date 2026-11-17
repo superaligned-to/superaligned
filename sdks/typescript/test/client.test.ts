@@ -3,29 +3,17 @@ import { describe, expect, it } from 'vitest'
 import { makeBfmClient } from '../src/index.ts'
 import { json, mockFetch } from './mock-fetch.ts'
 
-const clientOf = (
-  fetch: typeof globalThis.fetch,
-  extra?: { namespace?: string; bearer?: string },
-) => Effect.runPromise(makeBfmClient({ baseUrl: 'http://127.0.0.1:9/', fetch, ...extra }))
+const clientOf = (fetch: typeof globalThis.fetch, extra?: { bearer?: string }) =>
+  Effect.runPromise(makeBfmClient({ baseUrl: 'http://127.0.0.1:9/', fetch, ...extra }))
 
 describe('requests', () => {
-  it('health reads GET /v1/health and sends no namespace without a default', async () => {
+  it('health reads GET /v1/health and sends no query', async () => {
     const m = mockFetch(() => json({ ok: true }))
     const c = await clientOf(m.fetch)
     expect(await Effect.runPromise(c.health())).toEqual({ ok: true })
     expect(m.calls[0]?.url.pathname).toBe('/v1/health')
     expect(m.calls[0]?.url.search).toBe('')
     expect(m.calls[0]?.headers.get('authorization')).toBeNull()
-  })
-
-  it('sends the default namespace and lets a call override it', async () => {
-    const m = mockFetch(() => json({ items: ['a'], nextCursor: null, total: 1 }))
-    const c = await clientOf(m.fetch, { namespace: 'team' })
-    await Effect.runPromise(c.namespaces.list({ limit: 5 }))
-    await Effect.runPromise(c.namespaces.list({ namespace: 'other', cursor: 'c1' }))
-    expect(m.calls[0]?.url.search).toBe('?limit=5&namespace=team')
-    expect(m.calls[1]?.url.searchParams.get('namespace')).toBe('other')
-    expect(m.calls[1]?.url.searchParams.get('cursor')).toBe('c1')
   })
 
   it('sends the bearer token only when set', async () => {

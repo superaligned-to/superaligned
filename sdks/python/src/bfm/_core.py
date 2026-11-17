@@ -85,40 +85,32 @@ class Call(Generic[T]):
     body: bytes | None
     parse: Callable[[bytes], T]
     ok: frozenset[int]
-    scoped: bool
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Settings:
     base_url: str
-    namespace: str | None
     bearer: str | None
     timeout: float
 
     def __repr__(self) -> str:
         token = "'***'" if self.bearer else "None"
-        return (
-            f"Settings(base_url={self.base_url!r}, namespace={self.namespace!r}, "
-            f"bearer={token}, timeout={self.timeout})"
-        )
+        return f"Settings(base_url={self.base_url!r}, bearer={token}, timeout={self.timeout})"
 
 
 def settings(
     base_url: str,
-    namespace: str | None,
     bearer: str | None,
     timeout: float,
 ) -> Settings:
     parsed = urlparse(base_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ConfigError("base_url must be an http or https URL")
-    if namespace is not None and not namespace:
-        raise ConfigError("namespace must not be empty")
     if bearer is not None and not bearer:
         raise ConfigError("bearer must not be empty")
     if timeout <= 0:
         raise ConfigError("timeout must be positive")
-    return Settings(base_url.rstrip("/"), namespace, bearer, timeout)
+    return Settings(base_url.rstrip("/"), bearer, timeout)
 
 
 @cache
@@ -148,7 +140,6 @@ def build_call(
     query: tuple[tuple[str, str], ...] = (),
     body: BaseModel | None = None,
     ok: frozenset[int] = _OK,
-    scoped: bool = True,
 ) -> Call[T]:
     payload = (
         None if body is None else body.model_dump_json(by_alias=True, exclude_none=True).encode()
@@ -160,19 +151,17 @@ def build_call(
             method=method,
             path=path,
         )
-    return Call(method, path, query, payload, parse, ok, scoped)
+    return Call(method, path, query, payload, parse, ok)
 
 
-def make_request(cfg: Settings, call: Call[T], namespace: str | None) -> Request:
-    chosen = (namespace if namespace is not None else cfg.namespace) if call.scoped else None
-    query = call.query if chosen is None else (("namespace", chosen), *call.query)
+def make_request(cfg: Settings, call: Call[T]) -> Request:
     headers = [("accept", "application/json"), ("user-agent", USER_AGENT)]
     if call.body is not None or call.method != "GET":
         headers.append(("content-type", "application/json"))
     if cfg.bearer:
         headers.append(("authorization", f"Bearer {cfg.bearer}"))
     return Request(
-        call.method, cfg.base_url + call.path, call.path, query, tuple(headers), call.body
+        call.method, cfg.base_url + call.path, call.path, call.query, tuple(headers), call.body
     )
 
 

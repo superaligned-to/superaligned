@@ -31,7 +31,7 @@ pub enum Surface {
 
 /// A request to recall packed memory context for a prompt.
 ///
-/// Only the prompt is required. The server picks the rest from the namespace settings.
+/// Only the prompt is required. The server picks the rest from its settings.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Recall {
@@ -337,7 +337,7 @@ pub struct RecallSettings {
     /// The diversity weight.
     #[serde(default)]
     pub mmr_lambda: Option<f64>,
-    /// The events the server observes for this namespace.
+    /// The events the server observes.
     #[serde(default)]
     pub observe_events: Vec<String>,
 }

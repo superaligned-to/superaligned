@@ -11,16 +11,13 @@ fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
-async fn write_posts_camel_case_json_to_the_namespace() {
+async fn write_posts_camel_case_json() {
     let mock = Mock::start(vec![Reply::json(
         200,
         &json!({"id": "mem-1a", "duplicate": false}),
     )])
     .await;
-    let c = Client::builder(&mock.url)
-        .namespace("alpha")
-        .build()
-        .unwrap();
+    let c = Client::builder(&mock.url).build().unwrap();
     let written = c
         .memories()
         .write(
@@ -38,7 +35,7 @@ async fn write_posts_camel_case_json_to_the_namespace() {
     let seen = mock.only();
     assert_eq!(seen.method, "POST");
     assert_eq!(seen.path, "/v1/memories");
-    assert_eq!(seen.query_pairs(), pairs(&[("namespace", "alpha")]));
+    assert!(seen.query_pairs().is_empty());
     assert_eq!(seen.header("content-type"), Some("application/json"));
     assert_eq!(
         seen.json(),
@@ -192,26 +189,6 @@ async fn a_forbidden_write_is_forbidden() {
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Forbidden);
 }
-
-#[tokio::test]
-async fn a_clone_with_another_namespace_shares_the_server() {
-    let mock = Mock::start(vec![Reply::json(
-        200,
-        &json!({"items": [], "nextCursor": null}),
-    )])
-    .await;
-    let base = Client::builder(&mock.url)
-        .namespace("alpha")
-        .build()
-        .unwrap();
-    base.with_namespace("beta")
-        .memories()
-        .list(&MemoryQuery::new())
-        .await
-        .unwrap();
-    assert_eq!(mock.only().query_pairs(), pairs(&[("namespace", "beta")]));
-}
-
 #[tokio::test]
 async fn the_search_text_never_reaches_an_error_message() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

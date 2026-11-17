@@ -27,7 +27,7 @@ Write a memory, then recall it with a prompt:
 ```python
 from bfm import Client
 
-with Client("http://127.0.0.1:8787", namespace="team") as client:
+with Client("http://127.0.0.1:8787") as client:
     client.memories.write(
         "Use PostgreSQL for the project datastore.",
         "decision",
@@ -52,7 +52,7 @@ from bfm import AsyncClient
 
 
 async def main() -> None:
-    async with AsyncClient("http://127.0.0.1:8787", namespace="team") as client:
+    async with AsyncClient("http://127.0.0.1:8787") as client:
         await client.memories.write(
             "Use PostgreSQL for the project datastore.",
             "decision",
@@ -70,26 +70,12 @@ asyncio.run(main())
 | Group | Methods |
 | --- | --- |
 | `client` | `health()` |
-| `client.namespaces` | `list()`, `iter()` |
 | `client.memories` | `write()`, `list()`, `search()`, `get()`, `forget()`, `iter()` |
 | `client.recalls` | `run()`, `list()`, `feedback()`, `iter()` |
 | `client.turns` | `send()` |
 | `client.ingest` | `send()` |
 
 `ingest.send()` queues one item or a list and returns at once. Read `result.results` for the outcome of each item.
-
-## Namespaces
-
-Pass `namespace=` to the client to set a default, and to any call to override it:
-
-```python
-from bfm import Client
-
-with Client("http://127.0.0.1:8787", namespace="team") as client:
-    print(client.recalls.run("Who owns billing?", namespace="ops").context)
-```
-
-`health()` and `namespaces.list()` ignore the namespace.
 
 ## Errors
 

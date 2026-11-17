@@ -5,13 +5,14 @@ use crate::error::Error;
 use crate::ops;
 use crate::transport::Call;
 
-/// The memory graph of the client's namespace, from [`Client::graph`].
+/// The memory graph, from [`Client::graph`].
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Graph {
     /// The namespace the graph was read for.
-    pub namespace: String,
+    #[serde(default)]
+    pub namespace: Option<String>,
     /// The namespaces whose memories it covers.
     #[serde(default)]
     pub namespaces: Vec<String>,
@@ -44,7 +45,8 @@ pub struct GraphNode {
     /// How much the node weighs in recall.
     pub importance: f64,
     /// The namespace the node lives in.
-    pub namespace: String,
+    #[serde(default)]
+    pub namespace: Option<String>,
     /// The memory text; entities have none.
     #[serde(default)]
     pub content: Option<String>,

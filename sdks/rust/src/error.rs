@@ -12,7 +12,7 @@ pub enum ErrorKind {
     Unauthenticated,
     /// The token is valid but not allowed to do this.
     Forbidden,
-    /// The resource does not exist in this namespace.
+    /// The resource does not exist.
     NotFound,
     /// The request conflicts with the current state.
     Conflict,

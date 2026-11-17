@@ -6,9 +6,7 @@ use bfm::{Client, Recall, Write};
 
 #[tokio::main]
 async fn main() -> Result<(), bfm::Error> {
-    let client = Client::builder("http://127.0.0.1:8787")
-        .namespace("team")
-        .build()?;
+    let client = Client::builder("http://127.0.0.1:8787").build()?;
 
     client
         .memories()

@@ -14,7 +14,6 @@ import bfm
 
 OPERATIONS: dict[str, str] = {
     "health": "health",
-    "namespaces.list": "namespaces.list",
     "memories.write": "memories.write",
     "memories.list": "memories.list",
     "memories.search": "memories.list",
@@ -29,7 +28,6 @@ OPERATIONS: dict[str, str] = {
 
 CALLS = {
     "health": lambda c: c.health(),
-    "namespaces.list": lambda c: c.namespaces.list(limit=1),
     "memories.write": lambda c: c.memories.write("x", "fact"),
     "memories.list": lambda c: c.memories.list(limit=1),
     "memories.search": lambda c: c.memories.search("x", limit=1),
@@ -91,7 +89,7 @@ def test_every_public_method_maps_to_an_operation_and_back(openapi):
 
     client = bfm.Client("http://bfm.test")
     found = {"health"}
-    for group in ("namespaces", "memories", "recalls", "turns", "ingest"):
+    for group in ("memories", "recalls", "turns", "ingest"):
         for name in dir(getattr(client, group)):
             if not name.startswith("_") and name != "iter":
                 found.add(f"{group}.{name}")
@@ -104,7 +102,6 @@ PAGE = {"items": [], "nextCursor": None}
 
 REPLIES = {
     "health": {"ok": True},
-    "namespaces.list": {"items": ["team"], "nextCursor": None, "total": 1},
     "memories.write": {"id": "mem-1", "duplicate": False},
     "memories.list": PAGE,
     "memories.search": {"items": [], "total": 0, "limit": 1, "nextCursor": None},
@@ -136,13 +133,13 @@ REPLIES = {
 def test_each_method_sends_what_the_document_describes(openapi, name):
     method, template, op = operations(openapi)[OPERATIONS[name]]
     status = 202 if name == "ingest.send" else 200
-    _, seen = run("sync", json_reply(REPLIES[name], status), CALLS[name], namespace="team")
+    _, seen = run("sync", json_reply(REPLIES[name], status), CALLS[name])
 
     request = seen.last
     assert request.method == method
     assert template_matches(template, request.url.path)
 
-    declared = {p["name"] for p in op.get("parameters", []) if "name" in p} | {"namespace"}
+    declared = {p["name"] for p in op.get("parameters", []) if "name" in p}
     assert set(request.url.params) <= declared
 
     if "requestBody" in op:

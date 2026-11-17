@@ -16,7 +16,6 @@ pub(crate) struct Call {
     params: Vec<String>,
     query: Vec<(&'static str, String)>,
     body: Option<Vec<u8>>,
-    namespaced: bool,
     accept: &'static [u16],
 }
 
@@ -27,7 +26,6 @@ impl Call {
             params: Vec::new(),
             query: Vec::new(),
             body: None,
-            namespaced: true,
             accept: &[200],
         }
     }
@@ -39,11 +37,6 @@ impl Call {
 
     pub(crate) fn query(mut self, query: Vec<(&'static str, String)>) -> Self {
         self.query.extend(query);
-        self
-    }
-
-    pub(crate) fn without_namespace(mut self) -> Self {
-        self.namespaced = false;
         self
     }
 
@@ -85,19 +78,9 @@ impl Client {
                 }
             }
         }
-        let namespace = self
-            .cfg
-            .namespace
-            .as_deref()
-            .filter(|_| call.namespaced)
-            .map(|ns| ("namespace", ns.to_owned()));
-        let pairs: Vec<(&str, &str)> = namespace
-            .iter()
-            .map(|(k, v)| (*k, v.as_str()))
-            .chain(call.query.iter().map(|(k, v)| (*k, v.as_str())))
-            .collect();
-        if !pairs.is_empty() {
-            url.query_pairs_mut().extend_pairs(pairs);
+        if !call.query.is_empty() {
+            url.query_pairs_mut()
+                .extend_pairs(call.query.iter().map(|(k, v)| (*k, v.as_str())));
         }
         Ok(url)
     }

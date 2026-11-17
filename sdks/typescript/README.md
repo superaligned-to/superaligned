@@ -98,24 +98,19 @@ await Effect.runPromise(program)
 
 An error's message never contains the bearer token, a request body or a prompt.
 
-## Namespaces
-
-Pass `namespace` to the client for a default, or to a single call to override it. It is sent as `?namespace=`. A namespace must exist in the server's configuration, and a fresh server has `default`. Without one, the server uses its default namespace.
-
 ## What it covers
 
-| Group        | Methods                                    |
-| ------------ | ------------------------------------------ |
-| `health`     | `health()`                                 |
-| `namespaces` | `list`                                     |
-| `memories`   | `write`, `list`, `search`, `get`, `forget` |
-| `recalls`    | `run`, `list`, `feedback`                  |
-| `turns`      | `send`                                     |
-| `ingest`     | `send`, one item or a batch                |
+| Group      | Methods                                    |
+| ---------- | ------------------------------------------ |
+| `health`   | `health()`                                 |
+| `memories` | `write`, `list`, `search`, `get`, `forget` |
+| `recalls`  | `run`, `list`, `feedback`                  |
+| `turns`    | `send`                                     |
+| `ingest`   | `send`, one item or a batch                |
 
 `memories.search` needs an embedding provider configured on the server. The other server routes, such as the ingest log, the ingest queue, imports and the settings, are not in this client yet.
 
-A call takes `timeoutMs` (30 seconds by default), an `AbortSignal` as `signal`, and a `namespace`. Interrupting the fiber aborts the request. The client makes one request per call, with no retries, polling or logging.
+A call takes `timeoutMs` (30 seconds by default), and an `AbortSignal` as `signal`. Interrupting the fiber aborts the request. The client makes one request per call, with no retries, polling or logging.
 
 ## Compatibility
 

@@ -4,7 +4,7 @@ from bfm import AsyncClient
 
 
 async def main() -> None:
-    async with AsyncClient("http://127.0.0.1:8787", namespace="team") as client:
+    async with AsyncClient("http://127.0.0.1:8787") as client:
         await client.memories.write(
             "Use PostgreSQL for the project datastore.",
             "decision",

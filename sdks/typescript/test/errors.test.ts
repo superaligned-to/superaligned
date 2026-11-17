@@ -54,7 +54,6 @@ describe('client failures', () => {
     const bad = [
       { baseUrl: 'not a url' },
       { baseUrl: 'ftp://host' },
-      { baseUrl: 'http://h', namespace: '' },
       { baseUrl: 'http://h', bearer: 'has space' },
       { baseUrl: 'http://h', timeoutMs: 0 },
     ]

@@ -12,7 +12,6 @@ const op = (id: string, method: Operation['method'], path: string): Operation =>
 
 export const OPERATIONS = {
   health: op('health', 'GET', '/v1/health'),
-  namespacesList: op('namespaces.list', 'GET', '/v1/namespaces'),
   memoriesList: op('memories.list', 'GET', '/v1/memories'),
   memoriesSearch: op('memories.list', 'GET', '/v1/memories'),
   memoriesWrite: op('memories.write', 'POST', '/v1/memories'),

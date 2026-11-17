@@ -42,11 +42,8 @@ def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
         'storage_driver = "sqlite"\n'
         'embedding_driver = "none"\n'
         'listen_address = "127.0.0.1"\n'
-        'default_namespace = "team"\n'
         f"listen_port = {port}\n"
         f"aclp_listen_port = {aclp}\n"
-        '\n[[namespaces]]\nname = "team"\n'
-        '\n[[namespaces]]\nname = "async-team"\n'
     )
     config.chmod(0o600)
     home = root / "home"
@@ -79,7 +76,7 @@ def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
 
 
 def test_write_then_recall_round_trip(server):
-    with bfm.Client(server, namespace="team") as client:
+    with bfm.Client(server) as client:
         assert client.health().ok is True
         written = client.memories.write("Use PostgreSQL for the project datastore.", "decision")
         assert written.id
@@ -107,18 +104,16 @@ def test_write_then_recall_round_trip(server):
 
 def test_the_async_client_round_trips_too(server):
     async def main() -> None:
-        async with bfm.AsyncClient(server, namespace="async-team") as client:
+        async with bfm.AsyncClient(server) as client:
             written = await client.memories.write("Deploys run on Fridays.", "fact")
             recall = await client.recalls.run("When do deploys run?", with_memories=True)
             assert written.id in [m.id for m in recall.memories or []]
-            names = [n async for n in client.namespaces.iter()]
-            assert all(isinstance(name, str) for name in names)
 
     asyncio.run(main())
 
 
 def test_ingest_accepts_items_and_errors_carry_the_server_code(server):
-    with bfm.Client(server, namespace="team") as client:
+    with bfm.Client(server) as client:
         result = client.ingest.send(
             [
                 bfm.IngestItem(

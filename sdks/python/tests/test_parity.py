@@ -13,7 +13,7 @@ from tests.conftest import ROOT
 import bfm
 from bfm._requests import RecallRequest, body
 
-GROUPS = ("namespaces", "memories", "recalls", "turns", "ingest")
+GROUPS = ("memories", "recalls", "turns", "ingest")
 
 
 def public_methods(client: Any) -> dict[str, Any]:

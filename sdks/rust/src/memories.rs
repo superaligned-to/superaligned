@@ -44,7 +44,7 @@ impl Write {
     /// A memory with its text and its category.
     ///
     /// The category is a built-in one, such as `fact`, `decision` or `preference`, or
-    /// one the namespace defines.
+    /// one the server defines.
     pub fn new(content: impl Into<String>, category: impl Into<String>) -> Self {
         Self {
             content: content.into(),
@@ -112,7 +112,7 @@ pub struct MemoryQuery {
 }
 
 impl MemoryQuery {
-    /// List everything in the namespace.
+    /// List everything.
     pub fn new() -> Self {
         Self::default()
     }
@@ -168,7 +168,7 @@ pub enum SearchOrder {
     Recent,
 }
 
-/// A ranked search over the memories of a namespace.
+/// A ranked search over the memories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Search {
     text: String,

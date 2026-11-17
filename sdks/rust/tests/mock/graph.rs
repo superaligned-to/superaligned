@@ -22,10 +22,7 @@ async fn reading_the_graph_decodes_nodes_and_edges() {
         }),
     )])
     .await;
-    let c = Client::builder(&mock.url)
-        .namespace("team")
-        .build()
-        .unwrap();
+    let c = Client::builder(&mock.url).build().unwrap();
     let g = c.graph(Some("2026-11-01T00:00:00Z")).await.unwrap();
     assert_eq!(g.version, "0f3a");
     assert_eq!(g.as_of.as_deref(), Some("2026-11-01T00:00:00Z"));
@@ -39,9 +36,6 @@ async fn reading_the_graph_decodes_nodes_and_edges() {
     assert_eq!(seen.path, "/v1/graph");
     assert_eq!(
         seen.query_pairs(),
-        vec![
-            ("namespace".to_owned(), "team".to_owned()),
-            ("asOf".to_owned(), "2026-11-01T00:00:00Z".to_owned())
-        ]
+        vec![("asOf".to_owned(), "2026-11-01T00:00:00Z".to_owned())]
     );
 }

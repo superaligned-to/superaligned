@@ -29,38 +29,7 @@ _INGEST_OK = frozenset({202, 207, 422})
 
 
 class _Caller(Protocol):
-    def call(self, call: Call[T], *, namespace: str | None, timeout: float | None) -> T: ...
-
-
-class Namespaces:
-    """The namespaces the caller can use."""
-
-    def __init__(self, caller: _Caller) -> None:
-        self._c = caller
-
-    def list(
-        self, *, limit: int | None = None, cursor: str | None = None, timeout: float | None = None
-    ) -> Page[str]:
-        """Read one page of namespace names."""
-        call = build_call(
-            "GET",
-            "/v1/namespaces",
-            Page[str].model_validate_json,
-            query=query_of(limit=limit, cursor=cursor),
-            scoped=False,
-        )
-        return self._c.call(call, namespace=None, timeout=timeout)
-
-    def iter(self, *, page_size: int | None = None, timeout: float | None = None) -> Iterator[str]:
-        """Yield every namespace name, page by page."""
-        cursor: str | None = None
-        while True:
-            page = self.list(limit=page_size, cursor=cursor, timeout=timeout)
-            for item in page.items:
-                yield item
-            if page.next_cursor is None:
-                return
-            cursor = page.next_cursor
+    def call(self, call: Call[T], *, timeout: float | None) -> T: ...
 
 
 class Memories:
@@ -79,7 +48,6 @@ class Memories:
         entity_ref: str | None = None,
         structured_attributes: dict[str, str] | None = None,
         idempotency_key: str | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> MemoryWritten:
         """Store one memory directly, bypassing extraction."""
@@ -94,7 +62,7 @@ class Memories:
             idempotency_key=idempotency_key,
         )
         call = build_call("POST", "/v1/memories", MemoryWritten.model_validate_json, body=payload)
-        return self._c.call(call, namespace=namespace, timeout=timeout)
+        return self._c.call(call, timeout=timeout)
 
     def list(
         self,
@@ -103,7 +71,6 @@ class Memories:
         entity_ref: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> Page[MemoryListItem]:
         """Read one page of memories, newest first."""
@@ -113,7 +80,7 @@ class Memories:
             Page[MemoryListItem].model_validate_json,
             query=query_of(search=search, entityRef=entity_ref, limit=limit, cursor=cursor),
         )
-        return self._c.call(call, namespace=namespace, timeout=timeout)
+        return self._c.call(call, timeout=timeout)
 
     def iter(
         self,
@@ -121,7 +88,6 @@ class Memories:
         search: str | None = None,
         entity_ref: str | None = None,
         page_size: int | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> Iterator[MemoryListItem]:
         """Yield every memory, page by page."""
@@ -132,7 +98,6 @@ class Memories:
                 entity_ref=entity_ref,
                 limit=page_size,
                 cursor=cursor,
-                namespace=namespace,
                 timeout=timeout,
             )
             for item in page.items:
@@ -155,7 +120,6 @@ class Memories:
         verbose: bool | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> Page[MemorySearchItem]:
         """Search memories by text."""
@@ -177,27 +141,23 @@ class Memories:
                 cursor=cursor,
             ),
         )
-        return self._c.call(call, namespace=namespace, timeout=timeout)
+        return self._c.call(call, timeout=timeout)
 
-    def get(
-        self, memory_id: str, *, namespace: str | None = None, timeout: float | None = None
-    ) -> MemoryFile:
+    def get(self, memory_id: str, *, timeout: float | None = None) -> MemoryFile:
         """Fetch one memory by id."""
         call = build_call(
             "GET", f"/v1/memories/{quote(memory_id, safe='')}", MemoryFile.model_validate_json
         )
-        return self._c.call(call, namespace=namespace, timeout=timeout)
+        return self._c.call(call, timeout=timeout)
 
-    def forget(
-        self, memory_id: str, *, namespace: str | None = None, timeout: float | None = None
-    ) -> MemoryForgotten:
+    def forget(self, memory_id: str, *, timeout: float | None = None) -> MemoryForgotten:
         """Mark one memory forgotten."""
         call = build_call(
             "DELETE",
             f"/v1/memories/{quote(memory_id, safe='')}",
             MemoryForgotten.model_validate_json,
         )
-        return self._c.call(call, namespace=namespace, timeout=timeout)
+        return self._c.call(call, timeout=timeout)
 
 
 class Recalls:
@@ -227,7 +187,6 @@ class Recalls:
         include_source: bool | None = None,
         with_memories: bool | None = None,
         surface: Literal["hook"] | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> RecallResult:
         """Recall the memories that matter for ``prompt``.
@@ -257,7 +216,7 @@ class Recalls:
             surface=surface,
         )
         call = build_call("POST", "/v1/recalls", RecallResult.model_validate_json, body=payload)
-        return self._c.call(call, namespace=namespace, timeout=timeout)
+        return self._c.call(call, timeout=timeout)
 
     def list(
         self,
@@ -267,7 +226,6 @@ class Recalls:
         limit: int | None = None,
         cursor: str | None = None,
         summary: bool = False,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> Page[RecallLogItem]:
         """Read one page of past recalls, newest first."""
@@ -283,7 +241,7 @@ class Recalls:
                 view="summary" if summary else None,
             ),
         )
-        return self._c.call(call, namespace=namespace, timeout=timeout)
+        return self._c.call(call, timeout=timeout)
 
     def iter(
         self,
@@ -292,7 +250,6 @@ class Recalls:
         until: str | None = None,
         page_size: int | None = None,
         summary: bool = False,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> Iterator[RecallLogItem]:
         """Yield every past recall, page by page."""
@@ -304,7 +261,6 @@ class Recalls:
                 limit=page_size,
                 cursor=cursor,
                 summary=summary,
-                namespace=namespace,
                 timeout=timeout,
             )
             for item in page.items:
@@ -319,7 +275,6 @@ class Recalls:
         verdict: Literal["used", "irrelevant", "wrong"],
         *,
         session_key: str | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> RecallFeedbackResult:
         """Record whether a recall helped, per memory."""
@@ -332,7 +287,7 @@ class Recalls:
         call = build_call(
             "POST", "/v1/recalls/feedback", RecallFeedbackResult.model_validate_json, body=payload
         )
-        return self._c.call(call, namespace=namespace, timeout=timeout)
+        return self._c.call(call, timeout=timeout)
 
 
 class Turns:
@@ -350,7 +305,6 @@ class Turns:
         flush: bool | None = None,
         observed_at: str | None = None,
         turn_id: str | None = None,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> TurnResult:
         """Record one turn and wait for the count of memories it produced."""
@@ -364,7 +318,7 @@ class Turns:
             turn_id=turn_id,
         )
         call = build_call("POST", "/v1/turns", TurnResult.model_validate_json, body=payload)
-        return self._c.call(call, namespace=namespace, timeout=timeout)
+        return self._c.call(call, timeout=timeout)
 
 
 class Ingest:
@@ -377,7 +331,6 @@ class Ingest:
         self,
         items: IngestItem | Sequence[IngestItem],
         *,
-        namespace: str | None = None,
         timeout: float | None = None,
     ) -> IngestResult:
         """Queue one item or a batch and return at once.
@@ -390,4 +343,4 @@ class Ingest:
         call = build_call(
             "POST", "/v1/ingest", IngestResult.model_validate_json, body=payload, ok=_INGEST_OK
         )
-        return self._c.call(call, namespace=namespace, timeout=timeout)
+        return self._c.call(call, timeout=timeout)

@@ -39,7 +39,6 @@ async fn the_token_is_sent_as_a_bearer_and_never_printed() {
     let mock = Mock::start(vec![ok()]).await;
     let c = Client::builder(&mock.url)
         .bearer("tok-secret-123")
-        .namespace("alpha")
         .build()
         .unwrap();
     c.health().await.unwrap();
@@ -63,10 +62,6 @@ async fn the_builder_refuses_bad_settings_before_sending() {
         (Client::builder("not a url"), "not a url"),
         (Client::builder("ftp://host"), "scheme"),
         (Client::builder("http://user:pw@host"), "credentials"),
-        (
-            Client::builder("http://host").namespace(""),
-            "empty namespace",
-        ),
         (Client::builder("http://host").bearer(""), "empty token"),
         (
             Client::builder("http://host").timeout(Duration::ZERO),

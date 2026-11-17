@@ -3,7 +3,7 @@
   "info": {
     "title": "BFM HTTP API",
     "version": "0.1.0",
-    "description": "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. Pick a namespace with ?namespace=; without it the default namespace applies, and a namespace that is not in the server config answers 404 not_found. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none.",
+    "description": "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none.",
     "license": {
       "name": "MIT"
     }
@@ -38,9 +38,6 @@
     },
     {
       "name": "memories"
-    },
-    {
-      "name": "namespaces"
     },
     {
       "name": "purges"
@@ -232,47 +229,6 @@
         "x-coverage": "partial"
       }
     },
-    "/v1/namespaces": {
-      "get": {
-        "operationId": "namespaces.list",
-        "tags": [
-          "namespaces"
-        ],
-        "summary": "Namespaces available to the caller",
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StringPage"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          }
-        },
-        "x-coverage": "full"
-      }
-    },
     "/v1/memories": {
       "get": {
         "operationId": "memories.list",
@@ -282,9 +238,6 @@
         "summary": "List, search or fetch several memories",
         "description": "Three views share this route. With ids (comma separated, up to 50) it returns those memories and lists the missing ones. With q it returns a ranked search page. Otherwise it lists memories newest first. Cursors from search expire after 10 minutes. When the server has an embedding provider configured but not ready (no key, or the embedding width is not yet known), the search view answers 503 unavailable with the reason in the message; set embedding_driver to none for lexical search only.",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          },
           {
             "name": "q",
             "in": "query",
@@ -435,11 +388,6 @@
         ],
         "summary": "Store one memory directly, bypassing extraction",
         "description": "Writing the same content again answers 200 with the id of the memory that already holds it and duplicate true. Send idempotencyKey to make a retry of a changed request safe as well. The body needs Content-Type: application/json.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -493,9 +441,6 @@
         ],
         "summary": "Count memories, optionally grouped",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          },
           {
             "name": "groupBy",
             "in": "query",
@@ -572,9 +517,6 @@
         "summary": "What changed over a window: new, superseded, retracted, removed, contradicted and corrections",
         "parameters": [
           {
-            "$ref": "#/components/parameters/Namespace"
-          },
-          {
             "name": "since",
             "in": "query",
             "schema": {
@@ -633,11 +575,6 @@
           "memories"
         ],
         "summary": "Confirm memories",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -687,9 +624,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "$ref": "#/components/parameters/Namespace"
           }
         ],
         "responses": {
@@ -730,9 +664,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "$ref": "#/components/parameters/Namespace"
           }
         ],
         "responses": {
@@ -767,9 +698,6 @@
         ],
         "summary": "The memory graph",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          },
           {
             "name": "asOf",
             "in": "query",
@@ -808,11 +736,6 @@
         ],
         "summary": "Recall packed memory context for a prompt",
         "description": "Returns Markdown context packed under a strict token budget, ready to put in a prompt. Set trace for the candidate trace and withMemories for each packed memory's id and content. A recall leaves a record in the recall log.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -892,9 +815,6 @@
         "summary": "Past recalls, newest first",
         "parameters": [
           {
-            "$ref": "#/components/parameters/Namespace"
-          },
-          {
             "name": "since",
             "in": "query",
             "schema": {
@@ -963,11 +883,6 @@
         ],
         "summary": "Record whether a recall helped, per memory",
         "description": "Advisory only: it never changes ranking, corrections or forgetting.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1013,11 +928,6 @@
         ],
         "summary": "Explain why a recall returned what it did",
         "description": "mode explain and sweep answer at once. probe starts a job and answers 202 with a jobId; poll it with GET /v1/recalls/diagnoses/{id}. Needs the admin capability.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1077,9 +987,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "$ref": "#/components/parameters/Namespace"
           }
         ],
         "responses": {
@@ -1114,11 +1021,6 @@
         ],
         "summary": "Record one conversation turn and wait for the extracted count",
         "description": "Goes through the ingest queue and waits for extraction. Use POST /v1/ingest to hand items over without waiting.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1172,11 +1074,6 @@
         ],
         "summary": "Hand one item or a batch to the ingest queue and return at once",
         "description": "The body is one item or {items: [...]}. Each item names its source, its kind (turn, document, fact or event) and a payload. Send externalId to make a retry safe: the same namespace, source and externalId is accepted once and reported as duplicate afterwards. 202 means no item was rejected, 207 means some were, 422 means all were. 429 carries Retry-After when the queue is full.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1288,11 +1185,6 @@
         ],
         "summary": "Stream items as NDJSON over one request",
         "description": "The request body is NDJSON, one item per line, sent chunked. The reply is NDJSON too: an ack per item {line, status, id?, reason?}, {credit} lines after each batch (with retryAfter when the queue is full), and a final {done, accepted, duplicate, rejected, retry}. A bad line is rejected and the stream continues. The stream ends early with idle_timeout or stream_item_limit.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1336,9 +1228,6 @@
         "summary": "Page through the ingest log, newest first",
         "description": "The history of what BFM received and what became of it. Retained text is access-controlled and redacted when the caller may not read it.",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          },
           {
             "name": "stage",
             "in": "query",
@@ -1425,9 +1314,6 @@
         "summary": "The ingest funnel over a window",
         "parameters": [
           {
-            "$ref": "#/components/parameters/Namespace"
-          },
-          {
             "name": "windowHours",
             "in": "query",
             "schema": {
@@ -1465,9 +1351,6 @@
         ],
         "summary": "Items in the ingest queue",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          },
           {
             "name": "status",
             "in": "query",
@@ -1524,11 +1407,6 @@
           "ingest"
         ],
         "summary": "How much work the queue holds, and its limits",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -1554,11 +1432,6 @@
           "ingest"
         ],
         "summary": "Put failed items back in the queue",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -1585,9 +1458,6 @@
         ],
         "summary": "Sessions, days and agents over a window",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          },
           {
             "name": "since",
             "in": "query",
@@ -1666,11 +1536,6 @@
           "activity"
         ],
         "summary": "Corpus, ingest and recall overview",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -1697,11 +1562,6 @@
         ],
         "summary": "Import a document as memories",
         "description": "Chunking and extraction are server-side. Importing the same slug again is a revision and retires claims the new version no longer makes. Answers 202 with a jobId.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1751,9 +1611,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "$ref": "#/components/parameters/Namespace"
           }
         ],
         "responses": {
@@ -1788,9 +1645,6 @@
         ],
         "summary": "Imported documents",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          },
           {
             "name": "limit",
             "in": "query",
@@ -1842,9 +1696,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "$ref": "#/components/parameters/Namespace"
           }
         ],
         "responses": {
@@ -1879,11 +1730,6 @@
         ],
         "summary": "Purge forgotten memories older than a window",
         "description": "Reports what would be purged unless apply is true.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Namespace"
-          }
-        ],
         "requestBody": {
           "required": false,
           "content": {
@@ -1926,17 +1772,6 @@
         "scheme": "bearer"
       }
     },
-    "parameters": {
-      "Namespace": {
-        "name": "namespace",
-        "in": "query",
-        "required": false,
-        "description": "The namespace to act in. Defaults to the server's default namespace.",
-        "schema": {
-          "type": "string"
-        }
-      }
-    },
     "responses": {
       "InvalidRequest": {
         "description": "The request is malformed, a value is out of range, or a body was sent without Content-Type: application/json. Code invalid_request or cursor_invalid.",
@@ -1969,7 +1804,7 @@
         }
       },
       "NotFound": {
-        "description": "No such record or namespace. Code not_found.",
+        "description": "No such record. Code not_found.",
         "content": {
           "application/json": {
             "schema": {
@@ -2263,31 +2098,6 @@
         "type": "object",
         "additionalProperties": true
       },
-      "StringPage": {
-        "type": "object",
-        "required": [
-          "items",
-          "nextCursor",
-          "total"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "nextCursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "total": {
-            "type": "integer"
-          }
-        }
-      },
       "MemoryWrite": {
         "type": "object",
         "required": [
@@ -2301,7 +2111,7 @@
           },
           "category": {
             "type": "string",
-            "description": "A built-in category (fact, decision, preference, commitment, relationship, principle, moment, skill, procedure) or one the namespace defines."
+            "description": "A built-in category (fact, decision, preference, commitment, relationship, principle, moment, skill, procedure) or one a profile defines."
           },
           "subject": {
             "type": "string",

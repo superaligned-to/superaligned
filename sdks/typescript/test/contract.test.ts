@@ -84,7 +84,6 @@ describe('vendored contract', () => {
 
 const bodies: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, Schema.Decoder<unknown>]> = [
   ['health', S.Health, S.Health],
-  ['namespaces.list', S.StringPage, S.StringPage],
   ['memories.write', S.MemoryWrite, S.MemoryWritten],
   ['memories.get', S.MemoryFile, S.MemoryFile],
   ['memories.forget', S.MemoryForgotten, S.MemoryForgotten],
