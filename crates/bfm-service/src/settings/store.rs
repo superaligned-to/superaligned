@@ -105,27 +105,14 @@ pub fn effective_get<'a>(effective: &'a StoreEntries, key: &str) -> Option<&'a V
     effective.get(key)
 }
 
-/// Turns a stored namespace list into `profiles`, strips the agent override
-/// scope a previous version wrote, and maps the pre-ACLP observe event names onto their
-/// successors, before the strict parse.
+/// Strips the agent override scope a previous version wrote, and maps the
+/// pre-ACLP observe event names onto their successors, before the strict parse.
 #[must_use]
 pub fn upgraded_store(raw: &Value) -> Value {
     let Value::Object(entries) = raw else {
         return raw.clone();
     };
     let mut personal = entries.clone();
-    if let Some(Value::Array(stored)) = personal.remove("namespaces") {
-        let ids = stored
-            .iter()
-            .find(|n| {
-                n.get("name").and_then(Value::as_str) == Some(bfm_core::namespaces::NAMESPACE)
-            })
-            .and_then(|n| n.get("profiles"))
-            .cloned();
-        if let Some(ids) = ids {
-            personal.entry("profiles").or_insert(ids);
-        }
-    }
     for (key, value) in &mut personal {
         if let ("agent_overrides", Value::Object(overrides)) = (key.as_str(), value) {
             for (_, value) in overrides {
@@ -982,7 +969,6 @@ mod tests {
         "model_fast": "m-fast",
         "judge_enabled": false,
         "never_store_patterns": ["secret\\w+"],
-        "namespaces": [{"name": "team"}, {"name": "scratch"}],
         "signal_words": {"high": ["decid\\w*"], "medium": [], "low": ["remember"]},
         "agent_overrides": {"google:1": {"limit": 4, "observeEvents": ["user-prompt-recall"]}}
     }"#;
@@ -1020,7 +1006,6 @@ mod tests {
             stored.get("agent_overrides").map(Value::to_string),
             Some(want.to_owned())
         );
-        assert!(stored.get("namespaces").is_none());
         open_settings(&config)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
@@ -1239,10 +1224,7 @@ mod tests {
             r#"{
             "model_fast": "preserved-fast-model",
             "llm_api_key": "preserved-test-key",
-            "namespaces": [
-                {"name": "team", "readPrincipals": ["alice"], "writePrincipals": ["alice"]},
-                {"name": "default", "profiles": ["coding"]}
-            ],
+            "profiles": ["coding"],
             "agent_overrides": {"capture": {"scope": "private", "observeEvents": ["message.received"]}}
         }"#,
         );
@@ -1255,7 +1237,6 @@ mod tests {
             effective_get(&store, "llm_api_key"),
             Some(&patch(r#""preserved-test-key""#))
         );
-        assert_eq!(effective_get(&store, "namespaces"), None);
         assert_eq!(
             effective_get(&store, "profiles"),
             Some(&patch(r#"["coding"]"#))
