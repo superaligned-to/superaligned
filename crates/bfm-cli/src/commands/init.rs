@@ -1342,9 +1342,12 @@ mod tests {
         let bad = merge_config(
             &existing,
             &Value::Object(
-                vec![("llm_provider".to_owned(), Value::String("nope".to_owned()))]
-                    .into_iter()
-                    .collect(),
+                vec![(
+                    "embedding_driver".to_owned(),
+                    Value::String("nope".to_owned()),
+                )]
+                .into_iter()
+                .collect(),
             ),
             &OWNED_KEYS,
         );
