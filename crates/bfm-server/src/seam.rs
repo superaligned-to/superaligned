@@ -179,4 +179,10 @@ pub trait Auth: Send + Sync + 'static {
         principal: &'a Self::Principal,
         req: &'a AccessRequest<'a>,
     ) -> Fut<'a, Result<Grant, Fail>>;
+
+    /// The access the ACLP listener and background work run with.
+    fn internal(&self, token_id: &str) -> Grant;
+
+    /// The exact `Authorization` value the ACLP listener requires; `None` admits every caller.
+    fn aclp_authorization(&self) -> Option<String>;
 }

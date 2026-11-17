@@ -10,7 +10,7 @@ use hyper::body::Incoming;
 use serde_json::Map;
 use serde_json::Value;
 
-use crate::reply::{Reply, err_body, err_reply, fail_reply, not_found};
+use crate::reply::{Reply, err_reply, fail_reply, internal_reply, not_found};
 use crate::routes::{HEALTHZ_PRODUCT, MAX_BODY, match_route};
 use crate::seam::{AccessRequest, Auth, Backend, Call, Fail, McpCall, Out};
 use bfm_core::log;
@@ -215,15 +215,13 @@ impl<G: Auth> Server<G> {
                 .into_iter()
                 .map(|r| Value::String(r.to_owned()))
                 .collect();
+            log::warn("server", "not ready", &[("reasons", Value::Array(why))]);
             return Reply::json(
                 503,
                 &Value::Object(
-                    vec![
-                        ("ok".to_owned(), Value::Bool(false)),
-                        ("reasons".to_owned(), Value::Array(why)),
-                    ]
-                    .into_iter()
-                    .collect(),
+                    vec![("ok".to_owned(), Value::Bool(false))]
+                        .into_iter()
+                        .collect(),
                 ),
             );
         }
@@ -248,7 +246,7 @@ impl<G: Auth> Server<G> {
         match self.protected_inner(head, url, body, &key).await {
             Ok(r) => r,
             Err(fail) => {
-                if fail.status >= 500 {
+                if fail.status >= 500 && fail.code != "internal" {
                     log::warn(
                         "server",
                         "request failed",
@@ -384,5 +382,5 @@ pub fn panic_reply(msg: &str, route: &str) -> Reply {
             ("error", Value::String(msg.to_owned())),
         ],
     );
-    Reply::json(500, &err_body("internal", msg))
+    internal_reply()
 }

@@ -691,7 +691,12 @@
     "type": "object",
     "properties": {
       "windowDays": { "type": "integer", "minimum": 0 },
-      "apply": { "type": "boolean", "description": "false (default) reports what would be purged." }
+      "apply": { "type": "boolean", "description": "false (default) reports what would be purged. true needs expect." },
+      "expect": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Required with apply: the number of purged memories a dry run with the same windowDays reported. A different number answers 409 and purges nothing."
+      }
     }
   },
   "PurgeReport": {

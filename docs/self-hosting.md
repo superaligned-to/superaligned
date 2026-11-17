@@ -14,7 +14,7 @@ docker compose up -d --build --wait
 curl -i http://127.0.0.1:8787/readyz
 ```
 
-`/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. `--build` builds the image locally as `ghcr.io/superaligned-to/bfm:local`. To run a released image instead, use `BFM_VERSION=0.1.0 docker compose up -d --no-build --wait`; releases are tagged `ghcr.io/superaligned-to/bfm:<version>` for amd64 and arm64. The port is published on loopback only. Edit the `ports` entry in `compose.yml` to use a host port other than `8787`.
+`/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. `--build` builds the image locally as `ghcr.io/superaligned-to/bfm:local`. To run a released image instead, use `BFM_VERSION=0.1.0 docker compose up -d --no-build --wait`; releases are tagged `ghcr.io/superaligned-to/bfm:<version>` for amd64 and arm64. The port is published on loopback only. The server has no authentication yet and treats every caller as an administrator, so it refuses to listen on a non-loopback address unless `BFM_ALLOW_OPEN_NETWORK=true` is set; `compose.yml` sets it because the container must listen on `0.0.0.0`, and that is safe only while every machine that can reach the port is trusted. Edit the `ports` entry in `compose.yml` to use a host port other than `8787`.
 
 Check that it works: link two facts to one entity, look at the graph, and recall through the link.
 
@@ -70,6 +70,7 @@ This server has no login: it admits every caller that reaches it, with full acce
 | `BFM_EMBEDDING_DIMENSIONS` | none                | Integer                                                                                   |
 | `BFM_LISTEN_ADDRESS`       | `0.0.0.0`           | An IP address; `localhost` is refused                                                     |
 | `BFM_LISTEN_PORT`          | `8787`              | The image sets `8787`                                                                     |
+| `BFM_ALLOW_OPEN_NETWORK`   | `false`             | Required as `true` to listen on a non-loopback address; the server has no authentication  |
 | `BFM_PUBLIC_URL`           | none                | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy) |
 | `BFM_PG_POOL_MAX`          | `10`                | Largest connection pool, 4 to 1000                                                        |
 | `BFM_HTTP_MAX_CONNECTIONS` | `64`                | Open HTTP connections, 1 to 65535                                                         |
@@ -114,13 +115,13 @@ An unreadable `sslrootcert` file stops the boot with an error.
 
 ## Health
 
-| Path         | Meaning                                                                 |
-| ------------ | ----------------------------------------------------------------------- |
-| `/healthz`   | Liveness. Always `200` while the process runs                           |
-| `/readyz`    | Readiness. `200` `{"ok":true}`, or `503` `{"ok":false,"reasons":[...]}` |
-| `/v1/health` | Details, including the database state                                   |
+| Path         | Meaning                                                 |
+| ------------ | ------------------------------------------------------- |
+| `/healthz`   | Liveness. Always `200` while the process runs           |
+| `/readyz`    | Readiness. `200` `{"ok":true}`, or `503` `{"ok":false}` |
+| `/v1/health` | Details, including the database state                   |
 
-`/readyz` reasons are `database_unreachable`, `schema_stale` and `embeddings_warming`. The image's Docker `HEALTHCHECK` runs `bfm-server probe`, which calls `/readyz` on `BFM_LISTEN_PORT`.
+When `/readyz` answers `503`, the server log line `not ready` lists the reasons: `database_unreachable`, `schema_stale` or `embeddings_warming`. The image's Docker `HEALTHCHECK` runs `bfm-server probe`, which calls `/readyz` on `BFM_LISTEN_PORT`.
 
 ## Updating
 
@@ -177,6 +178,8 @@ services:
     environment:
       BFM_METRICS_LISTEN: 0.0.0.0:9464
 ```
+
+A non-loopback metrics address also needs `BFM_ALLOW_OPEN_NETWORK=true`.
 
 `GET /metrics` on that listener returns Prometheus text format 0.0.4. The public listener never serves it, so do not publish port `9464` to the internet: leave it out of `ports` and let Prometheus reach it over the private network. The families are listed in [configuration.md](configuration.md#metrics). To check it from the host, run `docker run --rm --network <project>_default alpine wget -qO- http://bfm:9464/metrics`, where `<project>` is the Compose project name.
 

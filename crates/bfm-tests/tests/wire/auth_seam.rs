@@ -72,6 +72,20 @@ impl Auth for BearerAuth {
             })
         })
     }
+
+    fn internal(&self, token_id: &str) -> Grant {
+        Grant {
+            token_id: token_id.to_owned(),
+            read_namespaces: vec!["team".to_owned()],
+            write_namespace: "team".to_owned(),
+            capabilities: Capabilities { admin: true },
+            agent: None,
+        }
+    }
+
+    fn aclp_authorization(&self) -> Option<String> {
+        None
+    }
 }
 
 struct WhoAmI;
@@ -291,10 +305,7 @@ async fn readyz_answers_without_a_credential_and_healthz_ignores_it() {
 
     let res = request(cold.port, &host, get("/readyz")).await;
     assert_eq!(res.status, 503);
-    assert_eq!(
-        res.body,
-        r#"{"ok":false,"reasons":["database_unreachable","embeddings_warming"]}"#
-    );
+    assert_eq!(res.body, r#"{"ok":false}"#);
     let health = request(cold.port, &host, get("/healthz")).await;
     assert_eq!(health.status, 200);
 

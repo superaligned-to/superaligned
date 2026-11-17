@@ -34,13 +34,17 @@ impl LocalAuth {
             return Err(Fail::range("namespaces were removed"));
         }
 
-        Ok(Grant {
-            token_id: "local".to_owned(),
+        Ok(self.admin("local"))
+    }
+
+    fn admin(&self, token_id: &str) -> Grant {
+        Grant {
+            token_id: token_id.to_owned(),
             read_namespaces: vec![NAMESPACE.to_owned()],
             write_namespace: NAMESPACE.to_owned(),
             capabilities: Capabilities { admin: true },
             agent: None,
-        })
+        }
     }
 }
 
@@ -66,5 +70,13 @@ impl Auth for LocalAuth {
         req: &'a AccessRequest<'a>,
     ) -> Fut<'a, Result<Grant, Fail>> {
         Box::pin(async move { self.grant(req) })
+    }
+
+    fn internal(&self, token_id: &str) -> Grant {
+        self.admin(token_id)
+    }
+
+    fn aclp_authorization(&self) -> Option<String> {
+        None
     }
 }

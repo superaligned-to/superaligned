@@ -59,6 +59,11 @@ pub fn scoped<T>(slot: &mut Option<Scope>, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+#[must_use]
+pub fn request_id() -> Option<String> {
+    SCOPE.with(|c| c.borrow().as_ref().map(|sc| sc.id.clone()))
+}
+
 static LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
 
 pub fn set_level(level: Level) {

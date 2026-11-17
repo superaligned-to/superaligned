@@ -3,10 +3,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::compat::{Env, env_value, process_env};
 use bfm_core::json::num;
-use bfm_core::namespaces::NAMESPACE;
 use bfm_service::config::{CacheDriver, Config, StorageDriver};
 use bfm_service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
 use bfm_service::llm::select::keyless_public_endpoint;
@@ -31,7 +29,7 @@ use crate::boot_llm::{build_client, models_cell, sync_models};
 use crate::boot_observe;
 use crate::local::LocalAuth;
 use crate::pipeline::{Server, ServerCfg};
-use crate::seam::Backend;
+use crate::seam::{Auth, Backend};
 use crate::serve::{listen, serve};
 use crate::transport::guard_policy_for;
 use bfm_core::log;
@@ -138,6 +136,9 @@ pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 ///
 /// Fails when exposure, storage, settings or the listener cannot be set up.
 pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> {
+    if !cfg.allow_open_network && !loopback(&cfg.listen_address) {
+        return Err(open_network("listen_address", &cfg.listen_address));
+    }
     log::reset_problems();
     log::set_level(log::Level::parse(cfg.log_level.as_str()).unwrap_or(log::Level::Info));
     let env = opts.env.clone().unwrap_or_else(process_env);
@@ -207,6 +208,25 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
     }
 }
 
+fn loopback(addr: &str) -> bool {
+    let addr = addr.trim();
+    if let Ok(sock) = addr.parse::<std::net::SocketAddr>() {
+        return sock.ip().is_loopback();
+    }
+    let host = addr.trim_start_matches('[').trim_end_matches(']');
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    host.parse::<std::net::IpAddr>()
+        .map_or(name.eq_ignore_ascii_case("localhost"), |ip| {
+            ip.is_loopback()
+        })
+}
+
+fn open_network(key: &str, addr: &str) -> BootError {
+    BootError(format!(
+        "{key} {addr} is not a loopback address and this server has no authentication: every caller is an administrator. Use a loopback address, or set allow_open_network = true (BFM_ALLOW_OPEN_NETWORK=true) when every machine that can reach it is trusted"
+    ))
+}
+
 fn never_store_of(cfg: &Config) -> Result<Vec<NeverStoreRule>, BootError> {
     let Some(path) = &cfg.never_store_patterns_path else {
         return Ok(Vec::new());
@@ -241,7 +261,6 @@ async fn assemble<S: StorageLike + 'static>(
     let store = open_settings(&cfg).await.map_err(fail)?;
     phase("settings", &mut at);
     let entries = store.read().clone();
-    let read_namespaces = vec![NAMESPACE.to_owned()];
     if let Some(note) = keyless_public_endpoint(&cfg) {
         log::warn("server", &note, &[]);
     }
@@ -285,6 +304,9 @@ async fn assemble<S: StorageLike + 'static>(
     })?;
     let aclp_addr = aclp_listener.local_addr().map_err(fail)?;
     let metrics_listener = match env_value(&env, "BFM_METRICS_LISTEN") {
+        Some(a) if !cfg.allow_open_network && !loopback(&a) => {
+            return Err(open_network("BFM_METRICS_LISTEN", &a));
+        }
         Some(a) => Some(
             tokio::net::TcpListener::bind(a.as_str())
                 .await
@@ -309,11 +331,12 @@ async fn assemble<S: StorageLike + 'static>(
         models: cell.clone(),
     };
     let aclp_backend: Arc<dyn Backend> = Arc::new(backend.clone());
-    let aclp_namespaces = read_namespaces.clone();
-    let warm_namespaces = read_namespaces.clone();
-    let stats_namespaces = (!opts.quiet).then(|| read_namespaces.clone());
     let auth = LocalAuth::new();
     let backend: Arc<dyn Backend> = Arc::new(backend);
+    let aclp_grant = auth.internal("local");
+    let aclp_authorization = auth.aclp_authorization();
+    let stats_grant = auth.internal("system:overview");
+    let warm_namespaces = aclp_grant.read_namespaces.clone();
     let http = Arc::new(Server::new(
         auth,
         backend,
@@ -340,8 +363,8 @@ async fn assemble<S: StorageLike + 'static>(
         tasks.push(tokio::spawn(crate::aclp::serve(
             aclp_listener,
             aclp_backend,
-            aclp_namespaces,
-            NAMESPACE.to_owned(),
+            aclp_grant,
+            aclp_authorization,
             async move {
                 stopped(&mut rx).await;
             },
@@ -364,18 +387,11 @@ async fn assemble<S: StorageLike + 'static>(
             },
         )));
     }
-    if let Some(stats_namespaces) = stats_namespaces {
+    if !opts.quiet {
         let stats_svc = Arc::clone(&svc);
-        let stats_write_namespace = NAMESPACE.to_owned();
         let mut stats_stop = rx.clone();
         tasks.push(tokio::spawn(async move {
-            let token_id = "system:overview".to_owned();
-            let access = AccessContext {
-                token_id: &token_id,
-                read_namespaces: &stats_namespaces,
-                write_namespace: &stats_write_namespace,
-                capabilities: Capabilities { admin: true },
-            };
+            let access = stats_grant.context();
             loop {
                 if let Err(err) = stats_svc.refresh_overview_stats(&access).await {
                     log::warn(
@@ -516,4 +532,56 @@ fn spawn_idle_flush<S: StorageLike + 'static>(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_loopback_addresses_pass_without_the_override() {
+        for addr in [
+            "127.0.0.1",
+            "::1",
+            "[::1]",
+            "localhost",
+            "127.0.0.1:9464",
+            "localhost:9464",
+            "[::1]:9464",
+        ] {
+            assert!(loopback(addr), "{addr}");
+        }
+        for addr in [
+            "0.0.0.0",
+            "::",
+            "10.0.0.5",
+            "0.0.0.0:9464",
+            "bfm.example:9464",
+            "[::]:9464",
+        ] {
+            assert!(!loopback(addr), "{addr}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_network_address_is_refused_until_the_override_is_set() {
+        let raw = serde_json::json!({
+            "data_dir": "/nonexistent",
+            "storage_driver": "sqlite",
+            "listen_address": "0.0.0.0",
+        });
+        let cfg =
+            bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), "/home/test")
+                .unwrap_or_else(|e| panic!("{e:?}"));
+        let err = boot(cfg, BootOpts::default())
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("0.0.0.0 must be refused"))
+            .to_string();
+        assert!(
+            err.starts_with("listen_address 0.0.0.0 is not a loopback"),
+            "{err}"
+        );
+        assert!(err.contains("allow_open_network = true"), "{err}");
+    }
 }

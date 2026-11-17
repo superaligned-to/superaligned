@@ -122,7 +122,18 @@ async fn every_request_logs_one_access_line_with_its_id() {
 
     let res = send(get("/v1/memories/boom", vec![])).await;
     assert_eq!(res.status, 500);
+    let id = res.headers.get("x-request-id").cloned().unwrap_or_default();
+    assert_eq!(
+        res.body,
+        format!(r#"{{"error":{{"code":"internal","message":"internal error; request id {id}"}}}}"#)
+    );
     let lines = take();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l["msg"] == "request failed" && l["error"] == "boom"),
+        "{lines:?}"
+    );
     let acc = reqs(&lines);
     assert_eq!(acc.len(), 1);
     assert_eq!(acc[0]["status"], 500);

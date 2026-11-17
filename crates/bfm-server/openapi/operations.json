@@ -379,9 +379,9 @@
     "tag": "purges",
     "coverage": "full",
     "summary": "Purge forgotten memories older than a window",
-    "description": "Reports what would be purged unless apply is true.",
+    "description": "Reports what would be purged unless apply is true. An apply must carry expect, the purged count of a prior dry run.",
     "body": { "ref": "PurgeRequest", "required": false },
     "responses": { "200": { "ref": "PurgeReport" } },
-    "errors": [400, 403, 413]
+    "errors": [400, 403, 409, 413]
   }
 }

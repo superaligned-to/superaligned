@@ -35,6 +35,7 @@ pub struct ConfirmRequest {
 pub struct PurgeRequest {
     pub window_days: Option<f64>,
     pub apply: bool,
+    pub expect: Option<f64>,
 }
 
 pub struct FeedbackWindows {
@@ -158,6 +159,33 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let namespace = access.write_namespace.to_owned();
         let window_days = clamp(req.window_days, MIN_PURGE_WINDOW_DAYS, 36500.0, 365.0);
         let now = || self.now();
+        if req.apply {
+            let Some(expect) = req.expect else {
+                return Err(Fault::bad_request(
+                    "apply needs expect: the number of purged memories a dry run with the same windowDays reports",
+                ));
+            };
+            let dry = run_purge(
+                &PurgeDeps {
+                    storage: &*self.storage,
+                    data_dir: &self.data_dir,
+                    now: &now,
+                    embeddings: None,
+                },
+                &namespace,
+                &PurgeOptions {
+                    window_days,
+                    apply: false,
+                },
+            )
+            .await?;
+            if dry.purged.len() as f64 != expect {
+                return Err(Fault::service(
+                    ServiceCode::Conflict,
+                    "expect does not match what a dry run reports now; nothing was purged. Run the dry run again",
+                ));
+            }
+        }
         let linked: HashMap<String, Vec<String>> = if req.apply {
             self.storage
                 .read_all_memories(Some(&namespace))
