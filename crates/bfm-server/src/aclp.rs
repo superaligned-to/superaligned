@@ -9,14 +9,13 @@ use aclp::events::{
     WorkspaceChangedParams,
 };
 use aclp::{CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
-use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::json::num;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
-use crate::seam::{Backend, McpCall};
+use crate::seam::{Backend, Grant, McpCall};
 use bfm_core::log;
 
 mod session;
@@ -100,8 +99,7 @@ pub struct Job {
 
 struct Ctx {
     backend: Arc<dyn Backend>,
-    read_namespaces: Vec<String>,
-    write_namespace: String,
+    grant: Grant,
 }
 
 struct Hooks {
@@ -279,12 +277,7 @@ impl Ctx {
     async fn tool(&self, name: &str, args: Value) -> Result<Value, String> {
         self.backend.refresh().await.map_err(|f| f.message)?;
 
-        let access = AccessContext {
-            token_id: "local",
-            read_namespaces: &self.read_namespaces,
-            write_namespace: &self.write_namespace,
-            capabilities: Capabilities { admin: true },
-        };
+        let access = self.grant.context();
 
         let rpc = object(vec![
             ("jsonrpc", text("2.0")),
@@ -497,17 +490,13 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
 pub async fn serve(
     listener: TcpListener,
     backend: Arc<dyn Backend>,
-    read_namespaces: Vec<String>,
-    write_namespace: String,
+    grant: Grant,
+    authorization: Option<String>,
     shutdown: impl Future<Output = ()>,
 ) {
     let (jobs, mut rx) = mpsc::channel(QUEUE);
 
-    let ctx = Arc::new(Ctx {
-        backend,
-        read_namespaces,
-        write_namespace,
-    });
+    let ctx = Arc::new(Ctx { backend, grant });
 
     let worker = Arc::clone(&ctx);
 
@@ -520,6 +509,10 @@ pub async fn serve(
     let mut opts = ServerOptions::new().on_error(|err: &CallbackError| {
         log::warn("server", &format!("aclp: {err}"), &[]);
     });
+
+    if let Some(val) = authorization {
+        opts = opts.authorization(val);
+    }
 
     if let Ok(addr) = listener.local_addr() {
         opts = opts.discovery(Discovery::new(format!("http://{addr}/aclp")).name("bfm"));

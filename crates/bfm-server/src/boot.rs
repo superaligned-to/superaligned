@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::compat::{Env, env_value, process_env};
 use bfm_core::json::num;
 use bfm_core::namespaces::NAMESPACE;
@@ -398,15 +397,16 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
         models: cell.clone(),
     };
     let aclp_backend: Arc<dyn Backend> = Arc::new(backend.clone());
-    let aclp_namespaces = read_namespaces.clone();
-    let warm_namespaces = read_namespaces.clone();
-    let stats_namespaces = (!opts.quiet).then(|| read_namespaces.clone());
     let (auth, backend) = edition.serve(Engine {
         backend,
         read_namespaces,
         entries,
         port: addr.port(),
     })?;
+    let aclp_grant = auth.internal("local");
+    let aclp_authorization = auth.aclp_authorization();
+    let stats_grant = auth.internal("system:overview");
+    let warm_namespaces = aclp_grant.read_namespaces.clone();
     let http = Arc::new(Server::new(
         auth,
         backend,
@@ -434,8 +434,8 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
         tasks.push(tokio::spawn(crate::aclp::serve(
             aclp_listener,
             aclp_backend,
-            aclp_namespaces,
-            NAMESPACE.to_owned(),
+            aclp_grant,
+            aclp_authorization,
             async move {
                 stopped(&mut rx).await;
             },
@@ -458,18 +458,11 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
             },
         )));
     }
-    if let Some(stats_namespaces) = stats_namespaces {
+    if !opts.quiet {
         let stats_svc = Arc::clone(&svc);
-        let stats_write_namespace = NAMESPACE.to_owned();
         let mut stats_stop = rx.clone();
         tasks.push(tokio::spawn(async move {
-            let token_id = "system:overview".to_owned();
-            let access = AccessContext {
-                token_id: &token_id,
-                read_namespaces: &stats_namespaces,
-                write_namespace: &stats_write_namespace,
-                capabilities: Capabilities { admin: true },
-            };
+            let access = stats_grant.context();
             loop {
                 if let Err(err) = stats_svc.refresh_overview_stats(&access).await {
                     log::warn(

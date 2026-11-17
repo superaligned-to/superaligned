@@ -73,6 +73,20 @@ impl Auth for BearerAuth {
         })
     }
 
+    fn internal(&self, token_id: &str) -> Grant {
+        Grant {
+            token_id: token_id.to_owned(),
+            read_namespaces: vec!["team".to_owned()],
+            write_namespace: "team".to_owned(),
+            capabilities: Capabilities { admin: true },
+            agent: None,
+        }
+    }
+
+    fn aclp_authorization(&self) -> Option<String> {
+        None
+    }
+
     fn cors_allow_headers(&self) -> &'static str {
         "authorization, content-type"
     }

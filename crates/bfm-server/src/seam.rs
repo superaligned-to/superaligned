@@ -180,6 +180,12 @@ pub trait Auth: Send + Sync + 'static {
         req: &'a AccessRequest<'a>,
     ) -> Fut<'a, Result<Grant, Fail>>;
 
+    /// The access the ACLP listener and background work run with.
+    fn internal(&self, token_id: &str) -> Grant;
+
+    /// The exact `Authorization` value the ACLP listener requires; `None` admits every caller.
+    fn aclp_authorization(&self) -> Option<String>;
+
     /// The `access-control-allow-headers` value sent to allowed browser origins.
     fn cors_allow_headers(&self) -> &'static str {
         "content-type"

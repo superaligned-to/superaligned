@@ -337,3 +337,71 @@ fn discovery_advertises_the_endpoint_its_events_and_input_submitted_as_a_request
             live.stop().await;
         });
 }
+
+struct NoTools;
+
+impl bfm_server::Backend for NoTools {
+    fn refresh(&self) -> bfm_server::Fut<'_, Result<(), bfm_server::Fail>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn routes(&self) -> &[&str] {
+        &[]
+    }
+
+    fn call<'a>(
+        &'a self,
+        _call: &'a bfm_server::Call<'a>,
+    ) -> bfm_server::Fut<'a, Result<bfm_server::Out, bfm_server::Fail>> {
+        Box::pin(async { Err(bfm_server::Fail::other("unused")) })
+    }
+
+    fn mcp<'a>(
+        &'a self,
+        _call: &'a bfm_server::McpCall<'a>,
+    ) -> bfm_server::Fut<'a, Result<Value, bfm_server::Fail>> {
+        Box::pin(async { Err(bfm_server::Fail::other("unused")) })
+    }
+}
+
+#[tokio::test]
+async fn a_required_authorization_refuses_callers_without_it() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    let url = format!(
+        "http://{}/aclp",
+        listener
+            .local_addr()
+            .unwrap_or_else(|error| panic!("{error}"))
+    );
+    let grant = bfm_server::Grant {
+        token_id: "local".to_owned(),
+        read_namespaces: vec!["default".to_owned()],
+        write_namespace: "default".to_owned(),
+        capabilities: bfm_core::access::Capabilities { admin: true },
+        agent: None,
+    };
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(bfm_server::aclp::serve(
+        listener,
+        std::sync::Arc::new(NoTools),
+        grant,
+        Some("Bearer s3".to_owned()),
+        async move {
+            let _ = stopped.await;
+        },
+    ));
+    let open =
+        Client::new(ClientOptions::new(url.clone())).unwrap_or_else(|error| panic!("{error}"));
+    assert!(open.request(&input("   "), &schema()).await.is_err());
+    let held = Client::new(ClientOptions::new(url).authorization("Bearer s3"))
+        .unwrap_or_else(|error| panic!("{error}"));
+    let reply = held
+        .request(&input("   "), &schema())
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert!(reply.context.is_empty());
+    assert!(stop.send(()).is_ok());
+    let _ = task.await;
+}
