@@ -7,10 +7,6 @@
       "required": ["sessionKey", "role", "content"],
       "additionalProperties": false,
       "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional configured project namespace"
-        },
         "sessionKey": {
           "type": "string",
           "description": "stable key for this conversation"
@@ -62,10 +58,6 @@
           "type": "string",
           "enum": ["explain", "sweep", "probe"]
         },
-        "namespace": {
-          "type": "string",
-          "description": "optional; must be allowed by the access context"
-        },
         "combinations": {
           "type": "array",
           "description": "sweep only; each entry may set limit, budgetTokens, maxHops, beamWidth, maxNodes, minScore, hopDecay, mmrLambda",
@@ -87,10 +79,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional configured project namespace"
-        },
         "slug": {
           "type": "string",
           "description": "stable id for this document; re-importing it is a revision"
@@ -122,17 +110,13 @@
       "required": ["content", "category"],
       "additionalProperties": false,
       "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional configured project namespace"
-        },
         "content": {
           "type": "string",
           "description": "the memory body"
         },
         "category": {
           "type": "string",
-          "description": "a built-in category (fact, decision, preference, commitment, relationship, principle, moment, skill, procedure) or one the namespace defines"
+          "description": "a built-in category (fact, decision, preference, commitment, relationship, principle, moment, skill, procedure) or one a profile defines"
         },
         "subject": {
           "type": "string",
@@ -189,10 +173,6 @@
           "minimum": 1,
           "maximum": 30000,
           "description": "optional soft millisecond budget for recall setup and one query embedding attempt; exhausted budgets use degraded lexical and graph recall, not an overall response deadline"
-        },
-        "namespace": {
-          "type": "string",
-          "description": "optional"
         },
         "harnessEvent": {
           "type": "string",
@@ -264,10 +244,6 @@
           "type": "string",
           "description": "nextCursor from the previous page"
         },
-        "namespace": {
-          "type": "string",
-          "description": "optional"
-        },
         "verbose": {
           "type": "boolean",
           "description": "include category, subject, threadId, entityRef, namespace, created, observedAt, source, tags, importance, recurrence and sources per result"
@@ -306,15 +282,11 @@
   },
   {
     "name": "memory_list",
-    "description": "Enumerate memories in the caller's read context without a query, newest first: ids and titles from the caller's readable namespaces only. Use it to take stock of what is stored; use memory_search for ranked matches to a query. The page is capped and a per-context window budget bounds how many rows may be enumerated. Two other views share this tool: groupBy counts memories grouped by category, entityRef, source, tag, subject, threadId, UTC day or ISO week (total counts matches; groups come back largest first, capped at 100), and since or until without groupBy lists what changed over a window, newest first: new, superseded (with cause), retracted, removed by a later document revision, removed, contradicted, and correction events (defaults to the last 7 days; correction hints require the generic admin capability, so other callers see counts and ids).",
+    "description": "Enumerate memories in the caller's read context without a query, newest first: ids and titles. Use it to take stock of what is stored; use memory_search for ranked matches to a query. The page is capped and a per-context window budget bounds how many rows may be enumerated. Two other views share this tool: groupBy counts memories grouped by category, entityRef, source, tag, subject, threadId, UTC day or ISO week (total counts matches; groups come back largest first, capped at 100), and since or until without groupBy lists what changed over a window, newest first: new, superseded (with cause), retracted, removed by a later document revision, removed, contradicted, and correction events (defaults to the last 7 days; correction hints require the generic admin capability, so other callers see counts and ids).",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional; must be allowed by the access context"
-        },
         "search": {
           "type": "string",
           "description": "optional substring filter over id, content, category and agent; listing only"
@@ -359,10 +331,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional configured project namespace"
-        },
         "id": {
           "type": "string",
           "description": "memory id"
@@ -387,10 +355,6 @@
       "required": ["id"],
       "additionalProperties": false,
       "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional configured project namespace"
-        },
         "id": {
           "type": "string",
           "description": "memory id"
@@ -400,7 +364,7 @@
   },
   {
     "name": "system_diagnostics",
-    "description": "System state by section. diagnostics (the default, admin only): the data directory, the configured models and the namespace count. health: liveness, plus the recent problems and provider settings for an admin caller. overview: the corpus, ingest and recall overview for the namespace. ingest: the ingest funnel for one namespace over windowHours (observations in, buffer verdicts, extractions, facts produced and written, rejections by reason, last-write timestamp, yield percentage, duplicate share, dropped appends), which says whether memory is being formed.",
+    "description": "System state by section. diagnostics (the default, admin only): the data directory, the configured models and the namespace count. health: liveness, plus the recent problems and provider settings for an admin caller. overview: the corpus, ingest and recall overview. ingest: the ingest funnel for one namespace over windowHours (observations in, buffer verdicts, extractions, facts produced and written, rejections by reason, last-write timestamp, yield percentage, duplicate share, dropped appends), which says whether memory is being formed.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -408,10 +372,6 @@
         "section": {
           "type": "string",
           "enum": ["diagnostics", "health", "overview", "ingest"]
-        },
-        "namespace": {
-          "type": "string",
-          "description": "optional; must be allowed by the access context; overview and ingest"
         },
         "windowHours": {
           "type": "integer",
@@ -438,10 +398,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional; must be allowed by the access context"
-        },
         "stage": {
           "type": "string",
           "enum": ["observed", "buffer", "extraction", "persist"]
@@ -513,35 +469,12 @@
     }
   },
   {
-    "name": "namespace_list",
-    "description": "A page of namespaces available in this access context.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 100
-        },
-        "cursor": {
-          "type": "string",
-          "description": "nextCursor from the previous page"
-        }
-      }
-    }
-  },
-  {
     "name": "recall_history",
     "description": "Past recalls, newest first: prompt, packed memories, latency and scores.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional configured project namespace"
-        },
         "since": {
           "type": "string",
           "description": "ISO instant; entries at or after it"
@@ -569,10 +502,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional configured project namespace"
-        },
         "since": {
           "type": "string",
           "description": "ISO instant; entries at or after it"
@@ -608,16 +537,12 @@
   },
   {
     "name": "document_list",
-    "description": "Documents imported into the namespace, newest first.",
+    "description": "Imported documents, newest first.",
     "adminOnly": true,
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional configured project namespace"
-        },
         "cursor": {
           "type": "string",
           "description": "nextCursor from the previous page"
@@ -639,10 +564,6 @@
       "required": ["id"],
       "additionalProperties": false,
       "properties": {
-        "namespace": {
-          "type": "string",
-          "description": "optional configured project namespace"
-        },
         "id": {
           "type": "string",
           "description": "the correction id"

@@ -187,8 +187,6 @@ fn queue_reads_on_a_large_store() {
                 "storage_driver": "sqlite",
                 "embedding_driver": "none",
                 "listen_address": "127.0.0.1",
-                "default_namespace": NS,
-                "namespaces": [{"name": NS}],
             })
             .to_string(),
         )

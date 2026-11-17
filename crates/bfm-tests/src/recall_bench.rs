@@ -104,7 +104,7 @@ pub async fn open_bench(
     let binding = store.bind(work);
     let storage = Arc::new(store.storage());
     let embeddings = Arc::new(HashEmbeddings::new(model, dims)?);
-    let svc = open_service(work, storage.clone(), ns, embeddings.clone(), clock).await?;
+    let svc = open_service(work, storage.clone(), embeddings.clone(), clock).await?;
     Ok(Bench {
         svc,
         storage,
@@ -122,23 +122,14 @@ pub async fn open_bench(
 pub async fn open_service<S: StorageLike + 'static>(
     work: &Path,
     storage: Arc<S>,
-    ns: &str,
     embeddings: Arc<dyn Embeddings>,
     clock: Clock,
 ) -> Result<MemoryService<S>, String> {
     let s = |v: &str| Value::String(v.to_owned());
     let raw = Value::Object(
-        vec![
-            ("data_dir".to_owned(), s(&work.to_string_lossy())),
-            (
-                "namespaces".to_owned(),
-                Value::Array(vec![Value::Object(
-                    vec![("name".to_owned(), s(ns))].into_iter().collect(),
-                )]),
-            ),
-        ]
-        .into_iter()
-        .collect(),
+        vec![("data_dir".to_owned(), s(&work.to_string_lossy()))]
+            .into_iter()
+            .collect(),
     );
     let cfg = parse_config(&raw, &Env::new(), "/nonexistent-home").map_err(|e| e.to_string())?;
     storage

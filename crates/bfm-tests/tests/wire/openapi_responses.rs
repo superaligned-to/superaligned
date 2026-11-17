@@ -151,8 +151,6 @@ async fn start() -> (bfm_server::boot::Booted, bfm_tests::TempDir) {
         "storage_driver": "sqlite",
         "embedding_driver": "none",
         "listen_address": "127.0.0.1",
-        "default_namespace": "alpha",
-        "namespaces": [{"name": "alpha"}],
     });
     let raw = serde_json::from_str::<Value>(&cfg.to_string()).unwrap_or_else(|e| panic!("{e}"));
     let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
@@ -218,11 +216,6 @@ async fn real_responses_match_their_documented_schemas() {
     run(
         "GET /v1/settings",
         call(port, "GET", "/v1/settings", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/namespaces",
-        call(port, "GET", "/v1/namespaces", None).await,
         &d,
     );
     let written = call(

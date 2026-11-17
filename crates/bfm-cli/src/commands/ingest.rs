@@ -8,22 +8,15 @@ use crate::args::{last_of, parse_long};
 use crate::http::{client, failure_text};
 use crate::result::CommandResult;
 
-const FLAGS: [&str; 8] = [
-    "--namespace",
-    "--source",
-    "--kind",
-    "--file",
-    "--url",
-    "--token",
-    "--batch",
-    "--config",
+const FLAGS: [&str; 7] = [
+    "--source", "--kind", "--file", "--url", "--token", "--batch", "--config",
 ];
 
 const BARE: [&str; 1] = ["--stream"];
 const RETRIES: usize = 5;
 const TIMEOUT: Duration = Duration::from_secs(600);
 
-pub const INGEST_USAGE: &str = "usage: bfm ingest [--file <path>]... [--source <label>] [--kind turn|document|fact|event] [--namespace <ns>] [--batch <n>] [--stream] [--url <base>] [--token <t>]  (reads JSON or NDJSON from stdin when no file is given)";
+pub const INGEST_USAGE: &str = "usage: bfm ingest [--file <path>]... [--source <label>] [--kind turn|document|fact|event] [--batch <n>] [--stream] [--url <base>] [--token <t>]  (reads JSON or NDJSON from stdin when no file is given)";
 
 fn bad(msg: impl Into<String>) -> CommandResult {
     CommandResult::fail(vec![msg.into(), INGEST_USAGE.to_owned()])
@@ -98,18 +91,8 @@ fn read_input(files: &[&str]) -> Result<String, String> {
     Ok(out)
 }
 
-fn query_of(ns: Option<&str>) -> String {
-    ns.map_or_else(String::new, |n| {
-        format!(
-            "?namespace={}",
-            form_urlencoded::byte_serialize(n.as_bytes()).collect::<String>()
-        )
-    })
-}
-
 async fn post_batches(
     base: &str,
-    ns: Option<&str>,
     token: Option<&str>,
     batch: usize,
     items: Vec<Value>,
@@ -118,7 +101,7 @@ async fn post_batches(
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let url = format!("{base}/v1/ingest{}", query_of(ns));
+    let url = format!("{base}/v1/ingest");
     let mut out = Vec::new();
     let mut rejected = 0usize;
     let mut offset = 0usize;
@@ -180,17 +163,12 @@ async fn post_batches(
     CommandResult::ok(out)
 }
 
-async fn post_stream(
-    base: &str,
-    ns: Option<&str>,
-    token: Option<&str>,
-    items: Vec<Value>,
-) -> CommandResult {
+async fn post_stream(base: &str, token: Option<&str>, items: Vec<Value>) -> CommandResult {
     let http = match client() {
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let url = format!("{base}/v1/ingest/stream{}", query_of(ns));
+    let url = format!("{base}/v1/ingest/stream");
     let mut body = String::new();
     for item in &items {
         body.push_str(&item.to_string());
@@ -265,10 +243,9 @@ pub async fn run_ingest(cfg: &Config, argv: &[String]) -> CommandResult {
         return bad("no items to send");
     }
     let base = base_of(cfg, last_of(&parsed, "--url"));
-    let ns = last_of(&parsed, "--namespace");
     let token = last_of(&parsed, "--token");
     if parsed.iter().any(|(k, _)| k == "--stream") {
-        return post_stream(&base, ns, token, items).await;
+        return post_stream(&base, token, items).await;
     }
-    post_batches(&base, ns, token, batch, items).await
+    post_batches(&base, token, batch, items).await
 }

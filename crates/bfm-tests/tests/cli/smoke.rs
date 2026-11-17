@@ -73,7 +73,7 @@ fn workspace() -> Ws {
     let dir = temp_dir("cli-smoke-");
     let home = temp_dir("cli-smoke-home-");
     let raw = format!(
-        "data_dir = \"{d}/data\"\nstorage_driver = \"sqlite\"\nembedding_api_key = \"sk-test\"\n\n[[namespaces]]\nname = \"team\"\n",
+        "data_dir = \"{d}/data\"\nstorage_driver = \"sqlite\"\nembedding_api_key = \"sk-test\"\n",
         d = dir.path().display()
     );
     let file = dir.path().join("bfm.toml");
@@ -151,7 +151,7 @@ async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
     let bin = aclp_tools();
     for h in ["claude-code", "codex", "opencode", "openclaw"] {
         let r = cli_with_tools(
-            &["install", h, "--url", &url, "--namespace", "team"],
+            &["install", h, "--url", &url],
             ws.home.path(),
             cwd.path(),
             bin.path(),
@@ -164,22 +164,13 @@ async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
     assert!(
         body.contains("version = 2")
             && body.contains(&url)
-            && body.contains("team")
             && !body.contains("token")
             && !body.contains("clientId")
             && !body.contains("scope"),
         "{body}"
     );
     let dry = cli_with_tools(
-        &[
-            "install",
-            "codex",
-            "--url",
-            &url,
-            "--namespace",
-            "team",
-            "--dry-run",
-        ],
+        &["install", "codex", "--url", &url, "--dry-run"],
         ws.home.path(),
         cwd.path(),
         bin.path(),
@@ -187,16 +178,7 @@ async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
     .await;
     assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
     let bearer = cli(
-        &[
-            "install",
-            "claude-code",
-            "--token",
-            "mn_x",
-            "--url",
-            &url,
-            "--namespace",
-            "team",
-        ],
+        &["install", "claude-code", "--token", "mn_x", "--url", &url],
         ws.home.path(),
         cwd.path(),
     )
@@ -295,9 +277,7 @@ async fn an_unpinned_fresh_install_needs_postgres() {
     let ws = workspace();
     let cfg = ws.cfg();
     let d = ws.dir.path().display().to_string();
-    let unpinned = format!(
-        "data_dir = \"{d}/data\"\nembedding_api_key = \"sk-test\"\n\n[[namespaces]]\nname = \"team\"\n"
-    );
+    let unpinned = format!("data_dir = \"{d}/data\"\nembedding_api_key = \"sk-test\"\n");
     let _ = std::fs::write(&cfg, &unpinned);
     let fresh = ws.run(&["export", "--config", &cfg]).await;
     assert_eq!(fresh.exit_code, 1);
@@ -363,7 +343,7 @@ async fn help_and_usage_leave_the_home_untouched() {
     let _ = std::fs::create_dir_all(dir.join("data/team"));
     let cfg = dir.join("bfm.toml");
     let raw = format!(
-        "data_dir = \"{}/data\"\nembedding_api_key = \"sk-test\"\n\n[[namespaces]]\nname = \"team\"\n",
+        "data_dir = \"{}/data\"\nembedding_api_key = \"sk-test\"\n",
         dir.display()
     );
     let _ = std::fs::write(&cfg, raw);
@@ -387,7 +367,7 @@ fn write_cfg(file: &Path, data: &Path) {
         let _ = std::fs::create_dir_all(dir);
     }
     let raw = format!(
-        "data_dir = \"{}\"\nstorage_driver = \"sqlite\"\nembedding_api_key = \"sk-test\"\n\n[[namespaces]]\nname = \"team\"\n",
+        "data_dir = \"{}\"\nstorage_driver = \"sqlite\"\nembedding_api_key = \"sk-test\"\n",
         data.display()
     );
     let _ = std::fs::write(file, raw);

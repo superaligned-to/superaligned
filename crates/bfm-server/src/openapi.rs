@@ -23,11 +23,7 @@ const ERRORS: [(u16, &str, &str); 8] = [
         "Forbidden",
         "The caller may not do this. Code forbidden.",
     ),
-    (
-        404,
-        "NotFound",
-        "No such record or namespace. Code not_found.",
-    ),
+    (404, "NotFound", "No such record. Code not_found."),
     (
         409,
         "Conflict",
@@ -50,7 +46,7 @@ const ERRORS: [(u16, &str, &str); 8] = [
     ),
 ];
 
-const INFO: &str = "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. Pick a namespace with ?namespace=; without it the default namespace applies, and a namespace that is not in the server config answers 404 not_found. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none.";
+const INFO: &str = "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none.";
 
 fn status_text(status: &str) -> &'static str {
     match status {
@@ -135,9 +131,6 @@ fn operation(key: &str, spec: &Value) -> Result<Value, String> {
         params.push(
             json!({"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}),
         );
-    }
-    if spec.get("ns") != Some(&json!(false)) {
-        params.push(json!({"$ref": "#/components/parameters/Namespace"}));
     }
     for q in spec
         .get("query")
@@ -277,11 +270,6 @@ pub fn document() -> Result<Value, String> {
         "paths": Value::Object(paths),
         "components": {
             "securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"}},
-            "parameters": {"Namespace": {
-                "name": "namespace", "in": "query", "required": false,
-                "description": "The namespace to act in. Defaults to the server's default namespace.",
-                "schema": {"type": "string"}
-            }},
             "responses": Value::Object(responses),
             "schemas": Value::Object(schemas.clone())
         }

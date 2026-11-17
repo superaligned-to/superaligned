@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use bfm_core::json::num;
+use bfm_core::namespaces::NAMESPACE;
 use bfm_service::config::Config;
 use bfm_service::embeddings::create_embeddings;
 use bfm_service::purge::{PurgeDeps, PurgeOptions, run_purge as purge_run};
@@ -12,16 +13,16 @@ use crate::args::{last_of, parse_long};
 use crate::backend::{Backend, NO_STORE, Storage};
 use crate::result::CommandResult;
 
-const FLAGS: [&str; 3] = ["--namespace", "--older-than", "--config"];
+const FLAGS: [&str; 2] = ["--older-than", "--config"];
 const MIN_WINDOW_DAYS: f64 = 30.0;
-const USAGE: &str = "usage: bfm purge [--namespace <ns>] [--older-than <days>] [--apply]";
+const USAGE: &str = "usage: bfm purge [--older-than <days>] [--apply]";
 
 async fn run_with<S: StorageLike>(cfg: &Config, argv: &[String], storage: &S) -> CommandResult {
     let parsed = match parse_long(argv, &FLAGS, &["--apply"]) {
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e, USAGE.to_owned()]),
     };
-    let ns = last_of(&parsed, "--namespace").unwrap_or(&cfg.default_namespace);
+    let ns = NAMESPACE;
     let days = last_of(&parsed, "--older-than")
         .map_or(365.0, |s| s.trim().parse::<f64>().unwrap_or(f64::NAN));
     if !days.is_finite() || days < MIN_WINDOW_DAYS {

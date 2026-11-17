@@ -43,8 +43,6 @@ async fn start(dir: &Path, settings: Option<Value>) -> Booted {
             "storage_driver": "sqlite",
             "embedding_driver": "none",
             "listen_address": "127.0.0.1",
-            "default_namespace": "alpha",
-            "namespaces": [{"name": "alpha"}]
         })
         .to_string(),
     )
@@ -109,7 +107,7 @@ fn tool_call(name: &str, outcome: ToolCompletion) -> ToolFinishedParams {
 
 async fn observed(dir: &Path, want: impl Fn(&str) -> bool) -> bool {
     for _ in 0..100 {
-        let queue = bfm_service::ingest_log::read_log(dir, "alpha", usize::MAX)
+        let queue = bfm_service::ingest_log::read_log(dir, "default", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         if queue
@@ -192,7 +190,7 @@ fn prompts_recall_context_and_events_are_captured_over_aclp() {
                 })
                 .await
             );
-            let queue = bfm_service::ingest_log::read_log(dir.path(), "alpha", usize::MAX)
+            let queue = bfm_service::ingest_log::read_log(dir.path(), "default", usize::MAX)
                 .await
                 .unwrap_or_else(|error| panic!("{error}"));
             assert!(

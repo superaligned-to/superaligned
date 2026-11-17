@@ -1,8 +1,7 @@
 use std::time::Duration;
 
 use inquire::validator::Validation;
-use inquire::{Confirm, MultiSelect, Select, Text};
-use serde_json::Value;
+use inquire::{Confirm, MultiSelect, Text};
 use url::Url;
 
 use super::init_plan::validate_server_url;
@@ -60,41 +59,6 @@ pub async fn reach_server(url: &str) -> ReachResult {
         ok: true,
         detail: format!("reached {url}"),
     }
-}
-
-pub async fn namespaces_for(url: &str) -> Vec<String> {
-    let Ok(target) = Url::parse(url).and_then(|b| b.join("/v1/namespaces")) else {
-        return Vec::new();
-    };
-    let Ok(c) = client() else {
-        return Vec::new();
-    };
-    let Ok(res) = c
-        .get(target.as_str())
-        .timeout(Duration::from_millis(8000))
-        .send()
-        .await
-    else {
-        return Vec::new();
-    };
-    if !res.status().is_success() {
-        return Vec::new();
-    }
-    let Ok(text) = res.text().await else {
-        return Vec::new();
-    };
-    let Ok(page) = serde_json::from_str::<Value>(&text) else {
-        return Vec::new();
-    };
-    page.get("items")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 fn labels() -> Vec<(&'static str, &'static str)> {
@@ -247,16 +211,6 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
             });
         }
     }
-    let reachable = namespaces_for(&server).await;
-    let namespace = if reachable.is_empty() {
-        cancelled(
-            Text::new("Which namespace should this agent write to?")
-                .with_initial_value("default")
-                .prompt(),
-        )?
-    } else {
-        cancelled(Select::new("Which namespace should this agent write to?", reachable).prompt())?
-    };
     let mut plans = Vec::new();
     for h in &harnesses {
         match plan_for_env(
@@ -264,7 +218,6 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
                 harness: (*h).to_owned(),
                 bin: hook_binary_path(),
                 url: server.clone(),
-                namespace: namespace.clone(),
                 home: home.to_owned(),
                 settings_file: target_settings_file(h, selected_settings.as_deref(), home),
                 aclp_url: crate::install_paths::aclp_url(&server, None),
@@ -347,7 +300,6 @@ mod tests {
                     home: "/home/test".into(),
                     bin: "/opt/memory".into(),
                     url: "http://localhost:8787".into(),
-                    namespace: "work".into(),
                     settings_file: target_settings_file(harness, selected.as_deref(), "/home/test"),
                     ..InstallOpts::default()
                 },

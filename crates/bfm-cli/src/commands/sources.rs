@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use bfm_core::namespaces::NAMESPACE;
 use bfm_service::config::{Config, EmbeddingDriver};
 use bfm_service::embeddings::create_embeddings;
 use bfm_service::sanitize::{NeverStoreRule, parse_never_store};
@@ -11,21 +12,10 @@ use crate::args::parse_long;
 use crate::backend::{Backend, NO_STORE, Storage};
 use crate::result::CommandResult;
 
-const USAGE: &str = "usage: bfm sources backfill [--namespace <ns>]... [--batch <n>] [--dry-run]";
-const FLAGS: [&str; 3] = ["--namespace", "--batch", "--config"];
+const USAGE: &str = "usage: bfm sources backfill [--batch <n>] [--dry-run]";
+const FLAGS: [&str; 2] = ["--batch", "--config"];
 const BARE: [&str; 1] = ["--dry-run"];
 const DEFAULT_BATCH: usize = 64;
-
-fn namespaces(cfg: &Config, given: Vec<String>) -> Vec<String> {
-    if !given.is_empty() {
-        return given;
-    }
-    let mut all: Vec<String> = cfg.namespaces.iter().map(|n| n.name.clone()).collect();
-    if !all.contains(&cfg.default_namespace) {
-        all.push(cfg.default_namespace.clone());
-    }
-    all
-}
 
 fn rules(cfg: &Config) -> Result<Vec<NeverStoreRule>, String> {
     let Some(path) = &cfg.never_store_patterns_path else {
@@ -40,11 +30,6 @@ async fn run_with<S: StorageLike>(cfg: &Config, argv: &[String], storage: &S) ->
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e, USAGE.to_owned()]),
     };
-    let given: Vec<String> = parsed
-        .iter()
-        .filter(|(k, _)| k == "--namespace")
-        .map(|(_, v)| v.clone())
-        .collect();
     let batch = match parsed.iter().rev().find(|(k, _)| k == "--batch") {
         None => DEFAULT_BATCH,
         Some((_, v)) => match v.parse::<usize>() {
@@ -70,13 +55,13 @@ async fn run_with<S: StorageLike>(cfg: &Config, argv: &[String], storage: &S) ->
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let mut out = Vec::new();
-    for ns in namespaces(cfg, given) {
+    for ns in [NAMESPACE] {
         match backfill(
             storage,
             Path::new(&cfg.data_dir),
             emb.as_deref(),
             &never_store,
-            &ns,
+            ns,
             batch,
             dry_run,
         )

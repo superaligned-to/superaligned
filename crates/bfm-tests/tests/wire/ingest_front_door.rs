@@ -50,8 +50,6 @@ async fn start(extra: Value) -> Daemon {
         "storage_driver": "sqlite",
         "embedding_driver": "none",
         "listen_address": "127.0.0.1",
-        "default_namespace": "alpha",
-        "namespaces": [{"name": "alpha"}, {"name": "beta"}],
     });
     if let Some(url) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") {
         cfg["storage_driver"] = json!("postgres");
@@ -283,36 +281,32 @@ fn a_full_queue_answers_429_with_retry_after() {
 }
 
 #[test]
-fn items_land_in_the_namespace_the_request_names() {
+fn a_request_naming_a_namespace_is_refused() {
     let rt = runtime().unwrap_or_else(|e| panic!("{e}"));
     rt.block_on(async {
         let d = start(json!({})).await;
         let port = d.live.port();
-        let beta = post(port, "/v1/ingest?namespace=beta", &turn(1)).await;
-        assert_eq!(beta.status, 202, "{}", beta.body);
-        let alpha = call(port, "GET", "/v1/ingest-queue?namespace=alpha", None, "").await;
-        let in_beta = call(port, "GET", "/v1/ingest-queue?namespace=beta", None, "").await;
+        let named = post(port, "/v1/ingest?namespace=default", &turn(1)).await;
+        assert_eq!(named.status, 400, "{}", named.body);
         assert_eq!(
-            alpha.body["items"].as_array().map(Vec::len),
-            Some(0),
+            named.body["error"]["message"], "namespaces were removed",
             "{}",
-            alpha.body
+            named.body
         );
-        assert_eq!(
-            in_beta.body["items"].as_array().map(Vec::len),
-            Some(1),
-            "{}",
-            in_beta.body
-        );
-        let nope = post(port, "/v1/ingest?namespace=gamma", &turn(1)).await;
-        assert_eq!(nope.status, 404, "{}", nope.body);
         let inline = post(
             port,
             "/v1/ingest",
-            &json!({"namespace": "beta", "items": [turn(2)]}),
+            &json!({"namespace": "default", "items": [turn(2)]}),
         )
         .await;
         assert_eq!(inline.status, 400, "{}", inline.body);
+        let queue = call(port, "GET", "/v1/ingest-queue", None, "").await;
+        assert_eq!(
+            queue.body["items"].as_array().map(Vec::len),
+            Some(0),
+            "{}",
+            queue.body
+        );
         d.live.stop().await;
     });
 }
@@ -332,7 +326,7 @@ fn a_fact_becomes_a_memory_through_the_worker() {
         let res = post(port, "/v1/ingest", &fact).await;
         assert_eq!(res.status, 202, "{}", res.body);
         until("the fact to be written", || async {
-            let list = call(port, "GET", "/v1/memories?namespace=alpha", None, "").await;
+            let list = call(port, "GET", "/v1/memories", None, "").await;
             list.body
                 .to_string()
                 .contains("invoice export runs nightly")
@@ -490,7 +484,7 @@ fn a_stream_acks_lines_while_the_request_is_open_and_survives_bad_lines() {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let head = format!(
-            "POST /v1/ingest/stream?namespace=alpha HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n"
+            "POST /v1/ingest/stream HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n"
         );
         stream.write_all(head.as_bytes()).await.unwrap_or_else(|e| panic!("{e}"));
         let event = |n: usize| {

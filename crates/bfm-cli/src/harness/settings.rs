@@ -13,7 +13,6 @@ pub const DEFAULT_TIMEOUT_MS: u64 = 8000;
 pub struct HarnessSettings {
     pub url: Option<String>,
     pub aclp_url: Option<String>,
-    pub namespace: String,
     pub timeout_ms: u64,
 }
 
@@ -76,9 +75,6 @@ pub fn parse_settings_with(env: &Env, raw: Option<&str>) -> HarnessSettings {
     HarnessSettings {
         url: env_value(env, "BFM_URL").or_else(|| str_of(&file, "url")),
         aclp_url: env_value(env, "BFM_ACLP_URL").or_else(|| str_of(&file, "aclp_url")),
-        namespace: env_value(env, "BFM_NAMESPACE")
-            .or_else(|| str_of(&file, "namespace"))
-            .unwrap_or_else(|| "default".to_owned()),
         timeout_ms: if timeout.is_finite() && timeout.fract() == 0.0 && timeout > 0.0 {
             timeout as u64
         } else {

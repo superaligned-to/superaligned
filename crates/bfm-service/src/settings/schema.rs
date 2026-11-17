@@ -211,7 +211,7 @@ mod tests {
             assert!(!editable.contains(&key), "{key} is editable");
         }
         assert_eq!(editable, editable_keys());
-        assert_eq!(editable.first(), Some(&"namespaces"));
+        assert_eq!(editable.first(), Some(&"profiles"));
     }
 
     #[test]

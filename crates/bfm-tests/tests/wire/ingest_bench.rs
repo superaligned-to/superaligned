@@ -247,8 +247,6 @@ fn ingest_throughput() {
             "storage_driver": "sqlite",
             "embedding_driver": "none",
             "listen_address": "127.0.0.1",
-            "default_namespace": "alpha",
-            "namespaces": [{"name": "alpha"}],
             "ingest_queue_max_depth": 10_000_000,
             "ingest_max_batch": BATCH,
             "ingest_max_body_bytes": 16_777_216,

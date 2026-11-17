@@ -250,10 +250,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         )
     }
 
-    pub async fn list_namespaces(&self, context: &AccessContext<'_>) -> Result<Vec<String>, Fault> {
-        Ok(context.read_namespaces.to_vec())
-    }
-
     pub async fn import_status(
         &self,
         context: &AccessContext<'_>,

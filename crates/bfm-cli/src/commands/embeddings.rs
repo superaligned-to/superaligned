@@ -12,23 +12,11 @@ use crate::backend::{Backend, NO_STORE, Storage};
 use crate::result::CommandResult;
 use crate::server_guard::{locked, serve_lock_path};
 
-const USAGE: &str =
-    "usage: bfm embeddings rebuild [--namespace <ns>]... [--batch <n>] [--dry-run] [--prune-old]";
-const FLAGS: [&str; 3] = ["--namespace", "--batch", "--config"];
+const USAGE: &str = "usage: bfm embeddings rebuild [--batch <n>] [--dry-run] [--prune-old]";
+const FLAGS: [&str; 2] = ["--batch", "--config"];
 const BARE: [&str; 2] = ["--dry-run", "--prune-old"];
 const DEFAULT_BATCH: usize = 64;
 const PRINT_EVERY: Duration = Duration::from_secs(2);
-
-fn namespaces(cfg: &Config, given: Vec<String>) -> Vec<String> {
-    if !given.is_empty() {
-        return given;
-    }
-    let mut all: Vec<String> = cfg.namespaces.iter().map(|n| n.name.clone()).collect();
-    if !all.contains(&cfg.default_namespace) {
-        all.push(cfg.default_namespace.clone());
-    }
-    all
-}
 
 fn lines(out: &Outcome, dry_run: bool) -> Vec<String> {
     let mut v = Vec::new();
@@ -63,11 +51,6 @@ async fn run_with<S: StorageLike>(
         Err(e) => return CommandResult::fail(vec![e, USAGE.to_owned()]),
     };
     let flag = |name: &str| parsed.iter().any(|(k, _)| k == name);
-    let given: Vec<String> = parsed
-        .iter()
-        .filter(|(k, _)| k == "--namespace")
-        .map(|(_, v)| v.clone())
-        .collect();
     let batch = match parsed.iter().rev().find(|(k, _)| k == "--batch") {
         None => DEFAULT_BATCH,
         Some((_, v)) => match v.parse::<usize>() {
@@ -96,7 +79,7 @@ async fn run_with<S: StorageLike>(
         ]);
     }
     let opts = RebuildOpts {
-        namespaces: namespaces(cfg, given),
+        namespaces: vec![bfm_core::namespaces::NAMESPACE.to_owned()],
         batch,
         dry_run,
         prune_old,
@@ -132,7 +115,7 @@ async fn run_with<S: StorageLike>(
                 err: vec![
                     format!("stopped: {e}"),
                     format!(
-                        "{left} memories in the namespaces reached still have no vector. Run the command again to continue."
+                        "{left} memories still have no vector. Run the command again to continue."
                     ),
                 ],
                 linger: false,

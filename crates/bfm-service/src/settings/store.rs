@@ -105,8 +105,8 @@ pub fn effective_get<'a>(effective: &'a StoreEntries, key: &str) -> Option<&'a V
     effective.get(key)
 }
 
-/// Strips the namespace principals and the agent override scope a previous
-/// version wrote, and maps the pre-ACLP observe event names onto their
+/// Turns a stored namespace list into `profiles`, strips the agent override
+/// scope a previous version wrote, and maps the pre-ACLP observe event names onto their
 /// successors, before the strict parse.
 #[must_use]
 pub fn upgraded_store(raw: &Value) -> Value {
@@ -114,23 +114,25 @@ pub fn upgraded_store(raw: &Value) -> Value {
         return raw.clone();
     };
     let mut personal = entries.clone();
+    if let Some(Value::Array(stored)) = personal.remove("namespaces") {
+        let ids = stored
+            .iter()
+            .find(|n| {
+                n.get("name").and_then(Value::as_str) == Some(bfm_core::namespaces::NAMESPACE)
+            })
+            .and_then(|n| n.get("profiles"))
+            .cloned();
+        if let Some(ids) = ids {
+            personal.entry("profiles").or_insert(ids);
+        }
+    }
     for (key, value) in &mut personal {
-        match (key.as_str(), value) {
-            ("namespaces", Value::Array(namespaces)) => {
-                for namespace in namespaces {
-                    if let Value::Object(fields) = namespace {
-                        fields.retain(|key, _| key != "readPrincipals" && key != "writePrincipals");
-                    }
+        if let ("agent_overrides", Value::Object(overrides)) = (key.as_str(), value) {
+            for (_, value) in overrides {
+                if let Value::Object(fields) = value {
+                    fields.retain(|key, _| key != "scope");
                 }
             }
-            ("agent_overrides", Value::Object(overrides)) => {
-                for (_, value) in overrides {
-                    if let Value::Object(fields) = value {
-                        fields.retain(|key, _| key != "scope");
-                    }
-                }
-            }
-            _ => {}
         }
     }
     let kept = Value::Object(personal);
@@ -372,41 +374,17 @@ fn invariant_of(effective: &StoreEntries) -> Option<String> {
             .filter(|v| *v >= 0.0)
             .map_or(0, |v| v as u32)
     };
-    let default_namespace = match effective_get(effective, "default_namespace") {
-        Some(Value::String(text)) => text.clone(),
-        _ => String::new(),
+    let profiles: Vec<String> = match effective_get(effective, "profiles") {
+        Some(Value::Array(ids)) => ids
+            .iter()
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
     };
-    let namespaces: Vec<crate::config::NamespacePolicy> =
-        match effective_get(effective, "namespaces") {
-            Some(Value::Array(items)) => items
-                .iter()
-                .filter_map(|item| match item {
-                    Value::Object(entries) => Some(crate::config::NamespacePolicy {
-                        name: match entries.get_key_value("name") {
-                            Some((_, Value::String(name))) => name.clone(),
-                            _ => String::new(),
-                        },
-                        profiles: match entries.get_key_value("profiles") {
-                            Some((_, Value::Array(ids))) => ids
-                                .iter()
-                                .filter_map(|id| match id {
-                                    Value::String(text) => Some(text.clone()),
-                                    _ => None,
-                                })
-                                .collect(),
-                            _ => Vec::new(),
-                        },
-                    }),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
     crate::config::config_invariant(
         number("ingest_log_max_age_days"),
         number("ingest_log_retention_days"),
-        &default_namespace,
-        &namespaces,
+        &profiles,
     )
 }
 
@@ -930,7 +908,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(keys[0], "namespaces");
+        assert_eq!(keys[0], "profiles");
         write_file(&settings_path(&config.data_dir), "{}\n").await;
         seed_store(&config)
             .await
@@ -1042,11 +1020,7 @@ mod tests {
             stored.get("agent_overrides").map(Value::to_string),
             Some(want.to_owned())
         );
-        assert!(
-            stored
-                .get("namespaces")
-                .is_some_and(|n| n.as_array().is_some_and(|a| a.len() == 2))
-        );
+        assert!(stored.get("namespaces").is_none());
         open_settings(&config)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
@@ -1245,18 +1219,16 @@ mod tests {
     }
 
     #[test]
-    fn a_namespace_keeps_its_profiles_through_the_store() {
-        let raw = patch(r#"{"namespaces":[{"name":"work","profiles":["coding","product"]}]}"#);
+    fn profiles_pass_through_the_store() {
+        let raw = patch(r#"{"profiles":["coding","product"]}"#);
         let store = parse_store(&raw).unwrap_or_else(|error| panic!("{error}"));
 
         assert_eq!(
-            effective_get(&store, "namespaces"),
-            Some(&patch(
-                r#"[{"name":"work","profiles":["coding","product"]}]"#
-            ))
+            effective_get(&store, "profiles"),
+            Some(&patch(r#"["coding","product"]"#))
         );
 
-        let bad = patch(r#"{"namespaces":[{"name":"work","profiles":["Bad Id"]}]}"#);
+        let bad = patch(r#"{"profiles":["Bad Id"]}"#);
 
         assert!(parse_store(&bad).is_err());
     }
@@ -1269,7 +1241,7 @@ mod tests {
             "llm_api_key": "preserved-test-key",
             "namespaces": [
                 {"name": "team", "readPrincipals": ["alice"], "writePrincipals": ["alice"]},
-                {"name": "scratch", "readPrincipals": [], "writePrincipals": []}
+                {"name": "default", "profiles": ["coding"]}
             ],
             "agent_overrides": {"capture": {"scope": "private", "observeEvents": ["message.received"]}}
         }"#,
@@ -1283,9 +1255,10 @@ mod tests {
             effective_get(&store, "llm_api_key"),
             Some(&patch(r#""preserved-test-key""#))
         );
+        assert_eq!(effective_get(&store, "namespaces"), None);
         assert_eq!(
-            effective_get(&store, "namespaces"),
-            Some(&patch(r#"[{"name":"team"},{"name":"scratch"}]"#))
+            effective_get(&store, "profiles"),
+            Some(&patch(r#"["coding"]"#))
         );
         assert_eq!(
             effective_get(&store, "agent_overrides"),

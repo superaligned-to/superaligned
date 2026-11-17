@@ -15,12 +15,6 @@ use super::validate::{default_value, validate};
 use super::{ConfigError, SECRET_ENV, expand_tilde, join_path, secret_env_value};
 use bfm_core::compat::Env;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NamespacePolicy {
-    pub name: String,
-    pub profiles: Vec<String>,
-}
-
 macro_rules! enum_field {
     ($(#[$outer:meta])* $name:ident, $($(#[$attr:meta])* $variant:ident => $text:literal),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,8 +64,7 @@ enum_field!(BackupDriver, None => "none", Filesystem => "filesystem", S3 => "s3"
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub data_dir: String,
-    pub default_namespace: String,
-    pub namespaces: Vec<NamespacePolicy>,
+    pub profiles: Vec<String>,
     pub listen_address: String,
     pub ui_origins: Vec<String>,
     pub probe_set_path: Option<String>,
@@ -200,22 +193,6 @@ fn strings_of(object: &Map<String, Value>, key: &str) -> Vec<String> {
     }
 }
 
-fn namespaces_of(object: &Map<String, Value>) -> Vec<NamespacePolicy> {
-    match field(object, "namespaces") {
-        Value::Array(items) => items
-            .iter()
-            .filter_map(|item| match item {
-                Value::Object(entries) => Some(NamespacePolicy {
-                    name: string_of(entries, "name"),
-                    profiles: strings_of(entries, "profiles"),
-                }),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 impl Config {
     fn from_object(object: &Map<String, Value>) -> Self {
         let enum_of = |key: &str| -> &str {
@@ -226,8 +203,7 @@ impl Config {
         };
         Self {
             data_dir: string_of(object, "data_dir"),
-            default_namespace: string_of(object, "default_namespace"),
-            namespaces: namespaces_of(object),
+            profiles: strings_of(object, "profiles"),
             listen_address: string_of(object, "listen_address"),
             ui_origins: strings_of(object, "ui_origins"),
             probe_set_path: optional_string_of(object, "probe_set_path"),
@@ -417,37 +393,18 @@ fn is_ipv6_private(host: &str) -> bool {
 pub fn config_invariant(
     ingest_log_max_age_days: u32,
     ingest_log_retention_days: u32,
-    default_namespace: &str,
-    namespaces: &[NamespacePolicy],
+    profiles: &[String],
 ) -> Option<String> {
     if ingest_log_max_age_days <= ingest_log_retention_days {
         return Some(format!(
             "ingest_log_max_age_days ({ingest_log_max_age_days}) must exceed ingest_log_retention_days ({ingest_log_retention_days})"
         ));
     }
-    let mut declared: HashSet<&str> = HashSet::with_capacity(namespaces.len() + 1);
-    declared.insert(default_namespace);
-    for policy in namespaces {
-        declared.insert(policy.name.as_str());
-    }
-    let overlap = usize::from(
-        namespaces
-            .iter()
-            .any(|policy| policy.name == default_namespace),
-    );
-    if declared.len() != namespaces.len() + 1 - overlap {
-        return Some("namespaces must not repeat a name".to_owned());
-    }
-    for policy in namespaces {
-        let mut ids: HashSet<&str> = HashSet::with_capacity(policy.profiles.len());
-        if let Some(id) = policy.profiles.iter().find(|id| !ids.insert(id.as_str())) {
-            return Some(format!(
-                "namespace {} lists profile {id} twice",
-                policy.name
-            ));
-        }
-    }
-    None
+    let mut ids: HashSet<&str> = HashSet::with_capacity(profiles.len());
+    profiles
+        .iter()
+        .find(|id| !ids.insert(id.as_str()))
+        .map(|id| format!("profiles lists {id} twice"))
 }
 
 impl Config {
@@ -464,8 +421,7 @@ impl Config {
         config_invariant(
             self.ingest_log_max_age_days,
             self.ingest_log_retention_days,
-            &self.default_namespace,
-            &self.namespaces,
+            &self.profiles,
         )
     }
 }
@@ -577,6 +533,11 @@ pub fn parse_config(raw: &Value, env: &Env, home: &str) -> Result<Config, Config
             merged.insert(e.key.to_owned(), Value::String(value));
         }
     }
+    if merged.contains_key("namespaces") || merged.contains_key("default_namespace") {
+        return Err(ConfigError::message(
+            "namespaces were removed: delete the namespaces and default_namespace keys and move profile ids to profiles; memories stored under a namespace other than \"default\" are no longer read",
+        ));
+    }
     if merged.get("storage_driver").and_then(Value::as_str) == Some("filesystem") {
         return Err(ConfigError::message(
             "storage_driver \"filesystem\" was removed: set sqlite, postgres or postgres-embedded, then run bfm migrate-store --from-tree <data_dir>",
@@ -678,28 +639,7 @@ impl Config {
         let mut object: Vec<(String, Value)> = Vec::with_capacity(FIELDS.len());
         let mut put = |key: &str, value: Value| object.push((key.to_owned(), value));
         put("data_dir", Value::String(self.data_dir.clone()));
-        put(
-            "default_namespace",
-            Value::String(self.default_namespace.clone()),
-        );
-        put(
-            "namespaces",
-            Value::Array(
-                self.namespaces
-                    .iter()
-                    .map(|policy| {
-                        let mut entries =
-                            vec![("name".to_owned(), Value::String(policy.name.clone()))];
-
-                        if !policy.profiles.is_empty() {
-                            entries.push(("profiles".to_owned(), string_array(&policy.profiles)));
-                        }
-
-                        Value::Object(entries.into_iter().collect())
-                    })
-                    .collect(),
-            ),
-        );
+        put("profiles", string_array(&self.profiles));
         put("listen_address", Value::String(self.listen_address.clone()));
         put("ui_origins", string_array(&self.ui_origins));
         put_optional(&mut put, "probe_set_path", self.probe_set_path.as_deref());
@@ -921,7 +861,7 @@ mod tests {
     use super::*;
     use crate::config::{
         config_key_count, config_keys, expand_tilde_in, home_config_path, is_loopback_host,
-        is_private_host, schema_shape,
+        is_private_host,
     };
     use bfm_core::compat::env_of;
 
@@ -973,18 +913,8 @@ mod tests {
     #[test]
     fn the_schema_views_agree_with_the_table() {
         let fields = config_fields().count();
-        assert_eq!(schema_shape().len(), fields);
         assert_eq!(config_keys().len(), fields);
-        assert_eq!(
-            config_key_count(),
-            fields - 1 + crate::config::schema::NAMESPACE_PROPERTIES.len()
-        );
-        let object_arrays: Vec<&str> = schema_shape()
-            .iter()
-            .filter(|field| field.object_array_properties.is_some())
-            .map(|field| field.name)
-            .collect();
-        assert_eq!(object_arrays, ["namespaces"]);
+        assert_eq!(config_key_count(), fields);
     }
 
     #[test]
@@ -1063,18 +993,6 @@ mod tests {
                 "invalid config - data_dir: String must contain at least 1 character(s)",
             ),
             (
-                r#"{"namespaces":[{}]}"#,
-                "invalid config - namespaces.0.name: Required",
-            ),
-            (
-                r#"{"namespaces":[{"name":"team","readPrincipals":["*"]}]}"#,
-                "invalid config - namespaces.0: Unrecognized key(s) in object: 'readPrincipals'",
-            ),
-            (
-                r#"{"namespaces":[{"name":"a","nope":true}]}"#,
-                "invalid config - namespaces.0: Unrecognized key(s) in object: 'nope'",
-            ),
-            (
                 r#"{"storage_driver":"mysql"}"#,
                 "invalid config - storage_driver: Invalid enum value. Expected 'sqlite' | 'postgres' | 'postgres-embedded', received 'mysql'",
             ),
@@ -1103,24 +1021,20 @@ mod tests {
                 "ingest_log_max_age_days (2) must exceed ingest_log_retention_days (14)",
             ),
             (
-                r#"{"namespaces":[{"name":"a"},{"name":"a"}]}"#,
-                "namespaces must not repeat a name",
+                r#"{"profiles":"coding"}"#,
+                "invalid config - profiles: Expected array, received string",
             ),
             (
-                r#"{"namespaces":[{"name":"a","profiles":"coding"}]}"#,
-                "invalid config - namespaces.0.profiles: Expected array, received string",
+                r#"{"profiles":[1]}"#,
+                "invalid config - profiles.0: Expected string, received number",
             ),
             (
-                r#"{"namespaces":[{"name":"a","profiles":[1]}]}"#,
-                "invalid config - namespaces.0.profiles.0: Expected string, received number",
+                r#"{"profiles":["coding","Bad Id"]}"#,
+                "invalid config - profiles.1: must be a profile id: lowercase letters, digits, '.', '_' and '-'",
             ),
             (
-                r#"{"namespaces":[{"name":"a","profiles":["coding","Bad Id"]}]}"#,
-                "invalid config - namespaces.0.profiles.1: must be a profile id: lowercase letters, digits, '.', '_' and '-'",
-            ),
-            (
-                r#"{"namespaces":[{"name":"a","profiles":["coding","coding"]}]}"#,
-                "namespace a lists profile coding twice",
+                r#"{"profiles":["coding","coding"]}"#,
+                "profiles lists coding twice",
             ),
             (
                 r#"{"storage_driver":"postgres"}"#,
@@ -1136,21 +1050,30 @@ mod tests {
     }
 
     #[test]
-    fn a_namespace_binds_a_list_of_profiles_that_the_writer_keeps() {
-        let config = parse(
-            r#"{"namespaces":[{"name":"work","profiles":["coding","product"]},{"name":"home"}]}"#,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
+    fn the_writer_keeps_the_profile_list() {
+        let config =
+            parse(r#"{"profiles":["coding","product"]}"#).unwrap_or_else(|error| panic!("{error}"));
 
-        assert_eq!(config.namespaces[0].profiles, ["coding", "product"]);
-        assert!(config.namespaces[1].profiles.is_empty());
+        assert_eq!(config.profiles, ["coding", "product"]);
 
         let written = config.to_json_value().to_string();
 
         assert!(
-            written.contains(r#"{"name":"work","profiles":["coding","product"]},{"name":"home"}"#),
+            written.contains(r#""profiles":["coding","product"]"#),
             "{written}"
         );
+    }
+
+    #[test]
+    fn namespace_keys_are_refused_with_what_to_do() {
+        for raw in [
+            r#"{"namespaces":[{"name":"team"}]}"#,
+            r#"{"default_namespace":"team"}"#,
+        ] {
+            let msg = error_of(raw);
+            assert!(msg.starts_with("namespaces were removed"), "{msg}");
+            assert!(msg.contains("profiles"), "{msg}");
+        }
     }
 
     #[test]

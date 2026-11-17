@@ -5,7 +5,7 @@ use bfm_core::json::num;
 use serde_json::Value;
 
 use super::expand_tilde;
-use super::schema::{Default, Field, NAMESPACE_PROPERTIES, Transform, Validator};
+use super::schema::{Default, Field, Transform, Validator};
 use crate::signal::{SIGNAL_WORD_LEN_MAX, SIGNAL_WORDS_MAX};
 
 pub(crate) fn path_label(path: &[String]) -> String {
@@ -261,97 +261,26 @@ pub(crate) fn validate(
                 None
             }
         },
-        Validator::Namespaces => match value {
+        Validator::Profiles => match value {
             Value::Array(items) => {
                 let before = issues.len();
                 let mut out = Vec::with_capacity(items.len());
                 for (index, item) in items.iter().enumerate() {
                     path.push(index.to_string());
-                    if let Value::Object(entries) = item {
-                        let element_before = issues.len();
-                        let mut name = None;
-                        path.push("name".to_owned());
-                        match entries.get_key_value("name") {
-                            None => issue(issues, path, "Required"),
-                            Some((_, value)) => {
-                                name = validate(
-                                    path,
-                                    Validator::Str {
-                                        min1: true,
-                                        transform: Transform::Keep,
-                                    },
-                                    value,
-                                    issues,
-                                );
-                            }
+                    match item {
+                        Value::String(text) if crate::profile::valid_id(text) => {
+                            out.push(item.clone());
                         }
-                        path.pop();
-                        let mut profiles: Vec<Value> = Vec::new();
-                        if let Some((_, value)) = entries.get_key_value("profiles") {
-                            path.push("profiles".to_owned());
-                            match value {
-                                Value::Array(ids) => {
-                                    for (at, id) in ids.iter().enumerate() {
-                                        path.push(at.to_string());
-                                        match id {
-                                            Value::String(text)
-                                                if crate::profile::valid_id(text) =>
-                                            {
-                                                profiles.push(id.clone());
-                                            }
-                                            Value::String(_) => issue(
-                                                issues,
-                                                path,
-                                                "must be a profile id: lowercase letters, digits, '.', '_' and '-'",
-                                            ),
-                                            other => issue(
-                                                issues,
-                                                path,
-                                                format!(
-                                                    "Expected string, received {}",
-                                                    type_name(other)
-                                                ),
-                                            ),
-                                        }
-                                        path.pop();
-                                    }
-                                }
-                                other => issue(
-                                    issues,
-                                    path,
-                                    format!("Expected array, received {}", type_name(other)),
-                                ),
-                            }
-                            path.pop();
-                        }
-                        let unknown: Vec<String> = entries
-                            .iter()
-                            .map(|(key, _)| key)
-                            .filter(|key| !NAMESPACE_PROPERTIES.contains(&key.as_str()))
-                            .map(|key| format!("'{key}'"))
-                            .collect();
-                        if !unknown.is_empty() {
-                            issue(
-                                issues,
-                                path,
-                                format!("Unrecognized key(s) in object: {}", unknown.join(", ")),
-                            );
-                        }
-                        if issues.len() == element_before
-                            && let Some(Value::String(name)) = name
-                        {
-                            let mut object = vec![("name".to_owned(), Value::String(name))];
-                            if !profiles.is_empty() {
-                                object.push(("profiles".to_owned(), Value::Array(profiles)));
-                            }
-                            out.push(Value::Object(object.into_iter().collect()));
-                        }
-                    } else {
-                        issue(
+                        Value::String(_) => issue(
                             issues,
                             path,
-                            format!("Expected object, received {}", type_name(item)),
-                        );
+                            "must be a profile id: lowercase letters, digits, '.', '_' and '-'",
+                        ),
+                        other => issue(
+                            issues,
+                            path,
+                            format!("Expected string, received {}", type_name(other)),
+                        ),
                     }
                     path.pop();
                 }

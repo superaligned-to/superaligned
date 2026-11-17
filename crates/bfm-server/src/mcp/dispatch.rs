@@ -3,7 +3,6 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bfm_core::access::AccessContext;
-use bfm_core::pagination::{PageRequest, paginate};
 use bfm_service::agent_settings::OBSERVE_EVENTS;
 use serde_json::{Map, Value};
 
@@ -410,7 +409,6 @@ async fn run_tool<B: McpBackend>(
                     &DiagnoseRecallReq {
                         prompt: a.s("prompt"),
                         mode: a.s("mode"),
-                        namespace: a.s("namespace"),
                         combinations: combinations.cloned(),
                     },
                 )
@@ -513,7 +511,6 @@ async fn run_tool<B: McpBackend>(
                         cursor: a.s("cursor"),
                         text: a.s("text").unwrap_or_default(),
                         limit: a.n("limit"),
-                        namespace: a.s("namespace"),
                         verbose: a.b("verbose"),
                         entity_ref: a.s("entityRef"),
                         category: a.s("category"),
@@ -532,7 +529,6 @@ async fn run_tool<B: McpBackend>(
                 .changes(
                     principal,
                     &ChangesReq {
-                        namespace: a.s("namespace"),
                         since: a.s("since"),
                         until: a.s("until"),
                         cursor: a.s("cursor"),
@@ -550,7 +546,6 @@ async fn run_tool<B: McpBackend>(
                     principal,
                     &ListReq {
                         limit,
-                        namespace: a.s("namespace"),
                         search: a.s("search"),
                         cursor: a.s("cursor"),
                     },
@@ -576,7 +571,6 @@ async fn run_tool<B: McpBackend>(
             backend.forget(principal, a.raw("id")).await?;
             Ok(obj(vec![("forgotten", Value::Bool(true))]))
         }
-        "namespace_list" => namespace_list(backend, principal, a).await,
         "system_diagnostics" => {
             let name = match a.s("section").as_deref() {
                 None | Some("diagnostics") => "system_diagnostics",
@@ -618,7 +612,6 @@ async fn count<B: McpBackend>(
             principal,
             &CountReq {
                 group_by,
-                namespace: a.s("namespace"),
                 category: a.s("category"),
                 entity_ref: a.s("entityRef"),
                 since: a.s("since"),
@@ -626,33 +619,6 @@ async fn count<B: McpBackend>(
             },
         )
         .await
-}
-
-async fn namespace_list<B: McpBackend>(
-    backend: &B,
-    principal: &AccessContext<'_>,
-    a: &Args<'_>,
-) -> McpResult {
-    let names = backend.list_namespaces(principal).await?;
-    let req = PageRequest {
-        limit: a.raw("limit").cloned(),
-        cursor: a.raw("cursor").cloned(),
-    };
-    let scope = format!("namespaces:{}", principal.token_id);
-    let page = paginate(&names, &req, &scope, String::clone, false, 100)
-        .map_err(|err| McpError::range(err.message))?;
-    Ok(obj(vec![
-        (
-            "items",
-            Value::Array(page.items.into_iter().map(Value::String).collect()),
-        ),
-        (
-            "nextCursor",
-            page.next_cursor.map_or(Value::Null, Value::String),
-        ),
-        ("total", Value::from(page.total as u64)),
-        ("limit", Value::from(page.limit as u64)),
-    ]))
 }
 
 async fn get_many<B: McpBackend>(

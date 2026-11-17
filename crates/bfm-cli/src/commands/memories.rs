@@ -8,7 +8,6 @@ use crate::result::{CommandResult, fail, ok};
 use crate::sys::Sys;
 
 struct Opts {
-    namespace: Option<String>,
     cursor: Option<String>,
     limit: Option<String>,
     search: Option<String>,
@@ -16,7 +15,6 @@ struct Opts {
 
 fn parse_args(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
-        namespace: None,
         cursor: None,
         limit: None,
         search: None,
@@ -25,7 +23,6 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
     while i < args.len() {
         let flag = args[i].as_str();
         let slot = match flag {
-            "--namespace" => &mut o.namespace,
             "--cursor" => &mut o.cursor,
             "--limit" => &mut o.limit,
             "--search" => &mut o.search,
@@ -68,10 +65,6 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
     let mut target = target;
     {
         let mut q = target.query_pairs_mut();
-        q.append_pair(
-            "namespace",
-            parsed.namespace.as_deref().unwrap_or(&settings.namespace),
-        );
         for (k, v) in [
             ("cursor", &parsed.cursor),
             ("limit", &parsed.limit),
@@ -141,9 +134,7 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
         && !c.is_empty()
     {
         out.push(format!("next cursor: {c}"));
-        out.push(
-            "Pass --cursor with the same namespace and search to load the next page.".to_owned(),
-        );
+        out.push("Pass --cursor with the same search to load the next page.".to_owned());
     }
     ok(out)
 }
@@ -159,10 +150,7 @@ mod tests {
         let h = std::env::temp_dir().join(format!("nm-mem-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::create_dir_all(h.join(".bfm"));
         if let Some(u) = url {
-            let _ = std::fs::write(
-                h.join(".bfm/harness.json"),
-                format!(r#"{{"url":"{u}","namespace":"team"}}"#),
-            );
+            let _ = std::fs::write(h.join(".bfm/harness.json"), format!(r#"{{"url":"{u}"}}"#));
         }
         h
     }
@@ -202,12 +190,11 @@ mod tests {
             vec![
                 "m1  team  One".to_owned(),
                 "next cursor: c2".to_owned(),
-                "Pass --cursor with the same namespace and search to load the next page."
-                    .to_owned(),
+                "Pass --cursor with the same search to load the next page.".to_owned(),
             ]
         );
         let req = stub.requests().remove(0);
-        assert!(req.starts_with("GET /v1/memories?namespace=team&search=a+b "));
+        assert!(req.starts_with("GET /v1/memories?search=a+b "));
     }
 
     #[tokio::test]

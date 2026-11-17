@@ -14,11 +14,10 @@ const fn ek(name: &'static str, key: &'static str, file: bool) -> EnvKey {
     EnvKey { name, key, file }
 }
 
-pub const ENV_KEYS: [EnvKey; 17] = [
+pub const ENV_KEYS: [EnvKey; 16] = [
     ek("BFM_STORAGE_DRIVER", "storage_driver", true),
     ek("BFM_CACHE_DRIVER", "cache_driver", true),
     ek("BFM_LOG_LEVEL", "log_level", true),
-    ek("BFM_NAMESPACE", "default_namespace", false),
     ek("BFM_LISTEN_ADDRESS", "listen_address", false),
     ek("BFM_LISTEN_PORT", "listen_port", false),
     ek("BFM_PUBLIC_URL", "ui_origins", false),
@@ -44,19 +43,11 @@ fn s(v: &str) -> Value {
     Value::String(v.to_owned())
 }
 
-fn named(ns: &str) -> Value {
-    Value::Array(vec![Value::Object(
-        vec![("name".to_owned(), s(ns))].into_iter().collect(),
-    )])
-}
-
 #[must_use]
 pub fn env_config(env: &Env, data_dir: &str, storage_driver: &str) -> Value {
     let mut m: Map<String, Value> = vec![
         ("data_dir".to_owned(), s(data_dir)),
         ("storage_driver".to_owned(), s(storage_driver)),
-        ("default_namespace".to_owned(), s("default")),
-        ("namespaces".to_owned(), named("default")),
         ("listen_address".to_owned(), s("0.0.0.0")),
         ("listen_port".to_owned(), num(8787.0)),
         ("llm_provider".to_owned(), s(LlmProvider::OpenAi.as_str())),
@@ -72,10 +63,6 @@ pub fn env_config(env: &Env, data_dir: &str, storage_driver: &str) -> Value {
             continue;
         };
         match e.key {
-            "default_namespace" => {
-                m.insert("namespaces".to_owned(), named(&v));
-                m.insert(e.key.to_owned(), s(&v));
-            }
             "ui_origins" => {
                 m.insert(e.key.to_owned(), Value::Array(vec![s(&v)]));
             }
@@ -168,33 +155,6 @@ mod tests {
             raw.get("storage_driver").and_then(Value::as_str),
             Some("sqlite")
         );
-    }
-
-    #[test]
-    fn env_config_uses_personal_default_namespace_unless_selected() {
-        assert_eq!(
-            env_config(&Env::new(), "/data", "sqlite")
-                .get("default_namespace")
-                .and_then(Value::as_str),
-            Some("default")
-        );
-        assert_eq!(
-            env_config(&env_of([("BFM_NAMESPACE", "work")]), "/data", "sqlite")
-                .get("default_namespace")
-                .and_then(Value::as_str),
-            Some("work")
-        );
-        let cfg = env_config(&Env::new(), "/data", "sqlite");
-        let namespaces = cfg
-            .get("namespaces")
-            .and_then(Value::as_array)
-            .unwrap_or_else(|| panic!("container config has no namespaces array"));
-        assert_eq!(
-            namespaces[0].get("name").and_then(Value::as_str),
-            Some("default")
-        );
-        assert!(namespaces[0].get("readPrincipals").is_none());
-        assert!(namespaces[0].get("writePrincipals").is_none());
     }
 
     #[test]

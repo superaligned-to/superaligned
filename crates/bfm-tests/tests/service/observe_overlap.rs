@@ -181,7 +181,7 @@ async fn fixture(hold: Hold) -> Option<Fx> {
     let dir = bfm_tests::temp_dir("memory-overlap-");
     let binding = bind_state_store(dir.path(), AnyStateStore::Postgres(store.state()), None);
     let raw = serde_json::from_str::<Value>(&format!(
-        r#"{{"data_dir":"{}","embedding_api_key":"sk-test","namespaces":[{{"name":"alpha"}}],"buffer_max_minutes":15}}"#,
+        r#"{{"data_dir":"{}","embedding_api_key":"sk-test","buffer_max_minutes":15}}"#,
         dir.path().display()
     ))
     .unwrap_or_else(|e| panic!("{e}"));

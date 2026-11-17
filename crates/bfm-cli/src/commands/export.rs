@@ -1,4 +1,5 @@
 use bfm_core::json::num;
+use bfm_core::namespaces::NAMESPACE;
 use bfm_core::temporal::{is_indexable, iso_instant, parse_instant};
 use bfm_service::config::Config;
 use bfm_service::correction_ledger::read_corrections;
@@ -24,7 +25,7 @@ const STREAM_FLAGS: [(&str, &str); 5] = [
     ("--corrections", "corrections"),
 ];
 
-pub const EXPORT_USAGE: &str = "usage: bfm export [--namespace <ns>] [--since <iso>] [--until <iso>] [--memories] [--ingest-log] [--recalls] [--feedback] [--corrections] [--out <file>]\n       memory export --format markdown --out <dir> [--namespace <ns>] [--since <iso>] [--until <iso>]";
+pub const EXPORT_USAGE: &str = "usage: bfm export [--since <iso>] [--until <iso>] [--memories] [--ingest-log] [--recalls] [--feedback] [--corrections] [--out <file>]\n       memory export --format markdown --out <dir> [--since <iso>] [--until <iso>]";
 
 fn bad(msg: String) -> CommandResult {
     CommandResult::fail(vec![msg, EXPORT_USAGE.to_owned()])
@@ -133,14 +134,7 @@ pub async fn run_export_with<S: StorageLike>(
     argv: &[String],
     storage: &S,
 ) -> CommandResult {
-    let valued = vec![
-        "--namespace",
-        "--since",
-        "--until",
-        "--out",
-        "--config",
-        "--format",
-    ];
+    let valued = vec!["--since", "--until", "--out", "--config", "--format"];
     let bare: Vec<&str> = STREAM_FLAGS.iter().map(|(f, _)| *f).collect();
     let parsed = match parse_long(argv, &valued, &bare) {
         Ok(p) => p,
@@ -181,13 +175,11 @@ pub async fn run_export_with<S: StorageLike>(
             let Some(out) = last_of(&parsed, "--out") else {
                 return bad("--format markdown needs --out <dir>".to_owned());
             };
-            return export_markdown(storage, last_of(&parsed, "--namespace"), b, out).await;
+            return export_markdown(storage, b, out).await;
         }
         Some(f) => return bad(format!("unknown --format {f}; use jsonl or markdown")),
     }
-    let ns = last_of(&parsed, "--namespace")
-        .unwrap_or(&cfg.default_namespace)
-        .to_owned();
+    let ns = NAMESPACE.to_owned();
     if streams.is_empty() {
         streams.push("memories".to_owned());
     }
@@ -244,19 +236,14 @@ pub async fn run_export_with<S: StorageLike>(
 }
 
 /// Writes each memory as `<ns>/memories/<date>/<id>.md`.
-async fn export_markdown<S: StorageLike>(
-    storage: &S,
-    ns: Option<&str>,
-    b: Bounds,
-    out: &str,
-) -> CommandResult {
+async fn export_markdown<S: StorageLike>(storage: &S, b: Bounds, out: &str) -> CommandResult {
     let dir = Path::new(out);
     if std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some()) {
         return CommandResult::fail(vec![format!(
             "{out} is not empty; export into a new directory"
         )]);
     }
-    let files = match storage.read_all_memories(ns).await {
+    let files = match storage.read_all_memories(Some(NAMESPACE)).await {
         Ok(f) => f,
         Err(e) => return CommandResult::fail(vec![format!("export failed reading memories: {e}")]),
     };
@@ -273,16 +260,6 @@ async fn export_markdown<S: StorageLike>(
         })
         .collect();
     let count = kept.len();
-    let namespace_count = kept
-        .iter()
-        .map(|f| {
-            f.frontmatter
-                .get("namespace")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-        })
-        .collect::<std::collections::HashSet<_>>()
-        .len();
     for f in kept {
         let w = bfm_core::types::MemoryWrite {
             frontmatter: f.frontmatter,
@@ -292,10 +269,7 @@ async fn export_markdown<S: StorageLike>(
             return CommandResult::fail(vec![format!("could not write into {out}: {e}")]);
         }
     }
-    CommandResult::ok(vec![format!(
-        "wrote {} memories in {} namespace(s) to {out}",
-        count, namespace_count
-    )])
+    CommandResult::ok(vec![format!("wrote {count} memories to {out}")])
 }
 
 pub async fn run_export(cfg: &Config, argv: &[String], backend: Option<&Backend>) -> CommandResult {
@@ -319,8 +293,8 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         let s = db.storage();
         for (id, ns, day) in [
-            ("a1", "team", "01"),
-            ("a2", "team", "02"),
+            ("a1", "default", "01"),
+            ("a2", "default", "02"),
             ("b1", "ops", "03"),
         ] {
             let at = format!("2026-03-{day}T00:00:00.000Z");
@@ -340,10 +314,7 @@ mod tests {
             .collect();
         let r = run_export_with(&cfg, &argv, &s).await;
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
-        assert_eq!(
-            r.out,
-            vec![format!("wrote 3 memories in 2 namespace(s) to {o}")]
-        );
+        assert_eq!(r.out, vec![format!("wrote 2 memories to {o}")]);
         let mut got: Vec<String> = crate::tree::read_memories(&out)
             .unwrap_or_default()
             .into_iter()
@@ -353,9 +324,8 @@ mod tests {
         assert_eq!(
             got,
             [
-                "ops/memories/2026-03-03/b1.md",
-                "team/memories/2026-03-01/a1.md",
-                "team/memories/2026-03-02/a2.md",
+                "default/memories/2026-03-01/a1.md",
+                "default/memories/2026-03-02/a2.md",
             ]
         );
         let again = run_export_with(&cfg, &argv, &s).await;

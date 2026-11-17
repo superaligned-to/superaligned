@@ -2,7 +2,6 @@
   "GET /v1/capabilities": {
     "operationId": "capabilities",
     "tag": "system",
-    "ns": false,
     "coverage": "full",
     "summary": "Edition, version and the routes this server serves",
     "description": "Read once by an SDK that wants to check whether an EE-only route exists before calling it.",
@@ -11,7 +10,6 @@
   "GET /v1/health": {
     "operationId": "health",
     "tag": "system",
-    "ns": false,
     "coverage": "full",
     "summary": "Liveness, plus recent problems and provider settings for callers that may see them",
     "responses": { "200": { "ref": "Health" } }
@@ -19,7 +17,6 @@
   "GET /v1/diagnostics": {
     "operationId": "diagnostics",
     "tag": "system",
-    "ns": false,
     "coverage": "partial",
     "summary": "Data directory, configured models and namespace count",
     "responses": { "200": { "ref": "Diagnostics" } },
@@ -28,7 +25,6 @@
   "GET /v1/settings": {
     "operationId": "settings.get",
     "tag": "settings",
-    "ns": false,
     "coverage": "partial",
     "summary": "Effective settings, with secrets masked",
     "responses": { "200": { "ref": "Settings" } },
@@ -37,7 +33,6 @@
   "PATCH /v1/settings": {
     "operationId": "settings.update",
     "tag": "settings",
-    "ns": false,
     "coverage": "partial",
     "summary": "Change settings",
     "description": "Keys are snake_case. The reply is the effective settings plus the keys that changed.",
@@ -48,22 +43,11 @@
   "POST /v1/settings/connection-tests": {
     "operationId": "settings.testConnections",
     "tag": "settings",
-    "ns": false,
     "coverage": "partial",
     "summary": "Test the configured model provider and embeddings endpoint",
     "body": { "ref": "ConnectionTestRequest", "required": true },
     "responses": { "200": { "ref": "ConnectionTestResult" } },
     "errors": [400, 403, 413]
-  },
-  "GET /v1/namespaces": {
-    "operationId": "namespaces.list",
-    "tag": "namespaces",
-    "ns": false,
-    "coverage": "full",
-    "summary": "Namespaces available to the caller",
-    "query": [{ "name": "limit", "type": "integer" }, { "name": "cursor", "type": "string" }],
-    "responses": { "200": { "ref": "StringPage" } },
-    "errors": [400]
   },
   "GET /v1/memories": {
     "operationId": "memories.list",

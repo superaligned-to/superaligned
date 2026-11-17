@@ -342,7 +342,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let namespace = context.write_namespace.to_owned();
         let namespaces = context.read_namespaces.to_vec();
         let agent = tag_of(req.agent.as_ref());
-        let vocabulary = vocabulary_for(&self.cfg, &namespace).map_err(Fault::internal)?;
+        let vocabulary = vocabulary_for(&self.cfg).map_err(Fault::internal)?;
         let policy = IngestPolicy {
             categories: categories_of(&vocabulary).map_err(Fault::internal)?,
             judge_fragment: vocabulary.instructions.judge.clone(),

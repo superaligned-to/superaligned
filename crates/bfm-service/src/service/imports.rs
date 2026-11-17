@@ -265,8 +265,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         policy: &IngestPolicy,
         req: &StartImport,
     ) -> Result<JobDeps<S>, Fault> {
-        let vocabulary =
-            vocabulary_for(&self.cfg, context.write_namespace).map_err(Fault::internal)?;
+        let vocabulary = vocabulary_for(&self.cfg).map_err(Fault::internal)?;
 
         Ok(JobDeps {
             storage: self.storage.clone(),

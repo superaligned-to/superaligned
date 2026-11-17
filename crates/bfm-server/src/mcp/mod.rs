@@ -99,7 +99,6 @@ pub enum Role {
 pub struct DiagnoseRecallReq {
     pub prompt: Option<String>,
     pub mode: Option<String>,
-    pub namespace: Option<String>,
     pub combinations: Option<Vec<Value>>,
 }
 
@@ -157,7 +156,6 @@ pub struct SearchReq {
     pub cursor: Option<String>,
     pub text: String,
     pub limit: Option<f64>,
-    pub namespace: Option<String>,
     pub verbose: Option<bool>,
     pub entity_ref: Option<String>,
     pub category: Option<String>,
@@ -171,7 +169,6 @@ pub struct SearchReq {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListReq {
     pub limit: f64,
-    pub namespace: Option<String>,
     pub search: Option<String>,
     pub cursor: Option<String>,
 }
@@ -179,7 +176,6 @@ pub struct ListReq {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CountReq {
     pub group_by: String,
-    pub namespace: Option<String>,
     pub category: Option<String>,
     pub entity_ref: Option<String>,
     pub since: Option<String>,
@@ -188,7 +184,6 @@ pub struct CountReq {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChangesReq {
-    pub namespace: Option<String>,
     pub since: Option<String>,
     pub until: Option<String>,
     pub cursor: Option<String>,
@@ -274,10 +269,6 @@ pub trait McpBackend: Send + Sync {
         access: &AccessContext<'_>,
         call: &RouteCall<'_>,
     ) -> impl Future<Output = McpResult> + Send;
-    fn list_namespaces(
-        &self,
-        access: &AccessContext<'_>,
-    ) -> impl Future<Output = Result<Vec<String>, McpError>> + Send;
     fn count_memories(
         &self,
         access: &AccessContext<'_>,

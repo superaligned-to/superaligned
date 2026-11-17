@@ -7,8 +7,7 @@ use bfm_service::ingest_log::{
 use crate::args::{last_of, parse_long};
 use crate::result::CommandResult;
 
-const FLAGS: [&str; 9] = [
-    "--namespace",
+const FLAGS: [&str; 8] = [
     "--stage",
     "--reason",
     "--session",
@@ -21,7 +20,7 @@ const FLAGS: [&str; 9] = [
 
 const DEFAULT_LIMIT: usize = 1000;
 
-pub const INGEST_LOG_USAGE: &str = "usage: bfm ingest-log [--namespace <ns>] [--stage <stage>] [--reason <reason>] [--session <key>] [--token <id>] [--limit <n>] [--since <iso>] [--until <iso>]";
+pub const INGEST_LOG_USAGE: &str = "usage: bfm ingest-log [--stage <stage>] [--reason <reason>] [--session <key>] [--token <id>] [--limit <n>] [--since <iso>] [--until <iso>]";
 
 fn bad(msg: String) -> CommandResult {
     CommandResult::fail(vec![msg, INGEST_LOG_USAGE.to_owned()])
@@ -86,7 +85,7 @@ pub async fn run_ingest_log(cfg: &Config, argv: &[String]) -> CommandResult {
         Ok(f) => f,
         Err(e) => return bad(e),
     };
-    let ns = last_of(&parsed, "--namespace").unwrap_or(&cfg.default_namespace);
+    let ns = bfm_core::namespaces::NAMESPACE;
     let enough = |rows: &[_]| log_matches(rows, &sel).iter().filter(|k| **k).count() >= sel.limit;
     let mut entries = match read_log_tail(std::path::Path::new(&cfg.data_dir), ns, enough).await {
         Ok(e) => e,

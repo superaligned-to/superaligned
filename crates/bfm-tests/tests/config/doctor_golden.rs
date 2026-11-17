@@ -41,7 +41,7 @@ fn body_of(body: &str) -> Result<Value, String> {
 }
 
 #[test]
-fn the_recorded_error_and_namespace_readers_agree() {
+fn the_recorded_error_reader_agrees() {
     let fixture = fixture();
     for case in array(&fixture, "errorCases") {
         let name = text(case, "name");
@@ -58,21 +58,6 @@ fn the_recorded_error_and_namespace_readers_agree() {
             "{name}"
         );
     }
-    let namespace_bodies = array(&fixture, "namespaceCases");
-    assert_eq!(namespace_bodies.len(), 6, "the namespace bodies");
-    for case in namespace_bodies {
-        let name = text(case, "name");
-        let response = ProbeResponse {
-            ok: true,
-            status: 200,
-            json: Some(body_of(text(case, "body"))),
-        };
-        let expected: Vec<String> = array(case, "namespaces")
-            .iter()
-            .map(|value| value.as_str().unwrap_or_default().to_owned())
-            .collect();
-        assert_eq!(doctor::namespaces_of(&response), expected, "{name}");
-    }
     // A response with no body, and one whose body cannot be decoded.
     let absent = ProbeResponse {
         ok: true,
@@ -80,14 +65,12 @@ fn the_recorded_error_and_namespace_readers_agree() {
         json: None,
     };
     assert_eq!(doctor::error_of(&absent), None);
-    assert!(doctor::namespaces_of(&absent).is_empty());
     let throwing = ProbeResponse {
         ok: true,
         status: 200,
         json: Some(Err("unexpected end of JSON input".to_owned())),
     };
     assert_eq!(doctor::error_of(&throwing), None);
-    assert!(doctor::namespaces_of(&throwing).is_empty());
     let recorded = field(&fixture, "absentBody");
     assert_eq!(
         doctor::error_of(&absent),
@@ -128,7 +111,7 @@ async fn connection_refusal_keeps_its_classification() {
     };
     match doctor::probe_once(
         &fetch,
-        "http://box:8787/v1/namespaces",
+        "http://box:8787/v1/memories",
         &ProbeRequest::default(),
         5000,
     )

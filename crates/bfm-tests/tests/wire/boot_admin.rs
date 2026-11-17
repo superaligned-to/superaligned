@@ -128,7 +128,7 @@ fn an_unobserved_harness_event_is_a_no_op() {
 }
 
 #[test]
-fn local_capture_and_memory_keep_project_boundaries_without_login() {
+fn local_capture_and_memory_share_one_pool_without_login() {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -142,20 +142,12 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
                 "storage_driver": "sqlite",
                 "embedding_driver": "none",
                 "listen_address": "127.0.0.1",
-                "default_namespace": "alpha",
-                "namespaces": [{"name": "alpha"}]
             })
             .to_string(),
         )
         .unwrap_or_else(|error| panic!("{error}"));
         let cfg = parse_config(&raw, &Env::new(), "/home/test")
             .unwrap_or_else(|error| panic!("{error:?}"));
-        bfm_store::registry::write_state_file(
-            &dir.path().join("state").join("settings.json"),
-            &json!({"namespaces": [{"name": "alpha"}, {"name": "beta"}]}).to_string(),
-        )
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
         let live = boot(
             cfg,
             BootOpts {
@@ -210,7 +202,6 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
                 port,
                 "memory_write",
                 json!({
-                    "namespace": "beta",
                     "content": "The beta renderer uses an amber deployment marker.",
                     "category": "fact"
                 }),
@@ -223,30 +214,36 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         let (status, memory) = call(
             port,
             "GET",
-            &format!("/v1/memories/{id}?namespace=beta"),
+            &format!("/v1/memories/{id}"),
             None,
         )
         .await;
         assert_eq!(status, 200, "{memory}");
-        assert_eq!(memory["frontmatter"]["namespace"], "beta");
+        assert_eq!(memory["frontmatter"]["namespace"], "default");
         assert_eq!(
             memory["content"],
             "The beta renderer uses an amber deployment marker."
         );
-        let (status, _) = call(
+        let (status, refused) = call(
             port,
             "GET",
-            &format!("/v1/memories/{id}?namespace=alpha"),
+            &format!("/v1/memories/{id}?namespace=default"),
             None,
         )
         .await;
-        assert_eq!(status, 404);
+        assert_eq!(status, 400);
+        assert_eq!(refused["error"]["message"], "namespaces were removed");
+        let refused = tool(port, "memory_get", json!({"namespace": "default", "id": id})).await;
+        assert_eq!(
+            refused["error"]["message"], "namespaces were removed",
+            "{refused}"
+        );
 
         let many = text_of(
             &tool(
                 port,
                 "memory_get",
-                json!({"namespace": "beta", "ids": [id, "mem-00000000000000000000aaaa"]}),
+                json!({"ids": [id, "mem-00000000000000000000aaaa"]}),
             )
             .await,
         );
@@ -255,7 +252,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         let both = tool(
             port,
             "memory_get",
-            json!({"namespace": "beta", "id": id, "ids": [id]}),
+            json!({"id": id, "ids": [id]}),
         )
         .await;
         assert!(both["error"].is_object(), "{both}");
@@ -263,7 +260,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
             &tool(
                 port,
                 "memory_list",
-                json!({"namespace": "beta", "groupBy": "category"}),
+                json!({"groupBy": "category"}),
             )
             .await,
         );
@@ -271,7 +268,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         let changes = tool(
             port,
             "memory_list",
-            json!({"namespace": "beta", "since": "2020-01-01T00:00:00.000Z"}),
+            json!({"since": "2020-01-01T00:00:00.000Z"}),
         )
         .await;
         assert!(changes.get("error").is_none(), "{changes}");
@@ -286,27 +283,20 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
                 port,
                 "turn_observe",
                 json!({
-                    "namespace": "beta", "sessionKey": "beta-capture",
+                    "sessionKey": "beta-capture",
                     "role": "user", "content": marker
                 }),
             )
             .await,
         );
         assert_eq!(observed, json!({"extracted": 0}));
-        let beta = bfm_service::ingest_log::read_log(dir.path(), "beta", usize::MAX)
+        let logged = bfm_service::ingest_log::read_log(dir.path(), "default", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(
-            beta.iter()
-                .any(|entry| entry.stage == "observed" && entry.text.as_deref() == Some(marker))
-        );
-        let alpha = bfm_service::ingest_log::read_log(dir.path(), "alpha", usize::MAX)
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert!(
-            !alpha
+            logged
                 .iter()
-                .any(|entry| entry.text.as_deref() == Some(marker))
+                .any(|entry| entry.stage == "observed" && entry.text.as_deref() == Some(marker))
         );
 
         for n in 0..5 {
@@ -314,18 +304,18 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
                 port,
                 "turn_observe",
                 json!({
-                    "namespace": "beta", "sessionKey": "beta-capture",
+                    "sessionKey": "beta-capture",
                     "role": "user", "content": format!("{marker} turn {n}")
                 }),
             )
             .await;
         }
-        let queued = bfm_service::ingest_log::read_log(dir.path(), "beta", usize::MAX)
+        let queued = bfm_service::ingest_log::read_log(dir.path(), "default", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"))
             .len();
         let mut seen = 0;
-        let mut target = "/v1/ingest-log?namespace=beta&limit=2".to_owned();
+        let mut target = "/v1/ingest-log?limit=2".to_owned();
         loop {
             let (status, page) = call(port, "GET", &target, None).await;
             assert_eq!(status, 200, "{page}");
@@ -334,7 +324,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
             seen += items;
             match page["nextCursor"].as_str() {
                 Some(next) => {
-                    target = format!("/v1/ingest-log?namespace=beta&limit=2&cursor={next}");
+                    target = format!("/v1/ingest-log?limit=2&cursor={next}");
                 }
                 None => break,
             }
@@ -343,7 +333,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         let (status, bad) = call(
             port,
             "GET",
-            "/v1/ingest-log?namespace=beta&cursor=bm9wZQ",
+            "/v1/ingest-log?cursor=bm9wZQ",
             None,
         )
         .await;
@@ -357,7 +347,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
             Some(json!({"content": "Must not reach another project.", "category": "fact"})),
         )
         .await;
-        assert_eq!(status, 404);
+        assert_eq!(status, 400);
         let (status, refused) = call(
             port,
             "POST",
@@ -368,7 +358,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         assert_eq!(status, 400);
         assert_eq!(refused["error"]["code"], "invalid_request");
 
-        let (status, page) = call(port, "GET", "/v1/memories?namespace=beta&limit=1", None).await;
+        let (status, page) = call(port, "GET", "/v1/memories?limit=1", None).await;
         assert_eq!(status, 200, "{page}");
         let mut keys: Vec<&str> = page
             .as_object()
@@ -380,7 +370,7 @@ fn local_capture_and_memory_keep_project_boundaries_without_login() {
         let (status, refused) = call(
             port,
             "POST",
-            "/v1/turns?namespace=beta",
+            "/v1/turns",
             Some(json!({"sessionKey": "s", "role": "user", "content": "hi", "observedAt": "8 May, 2023"})),
         )
         .await;

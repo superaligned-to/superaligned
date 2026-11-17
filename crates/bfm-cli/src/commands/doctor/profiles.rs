@@ -7,38 +7,32 @@ pub const TYPES_WARN_ABOVE: usize = 10;
 
 pub fn check(cfg: &Config, home: &str, out: &mut Vec<String>, err: &mut Vec<String>) -> bool {
     let dir = Path::new(&bfm_core::compat::state_dir(home)).join("profiles");
-    let mut failed = false;
 
-    for ns in cfg.namespaces.iter().filter(|n| !n.profiles.is_empty()) {
-        match resolve(&ns.profiles, &DEFAULT_RESERVED, PRESETS, Some(&dir)) {
-            Ok(v) => {
-                out.push(format!(
-                    "profiles for namespace {}: {}",
-                    ns.name,
-                    ns.profiles.join(", ")
-                ));
+    if cfg.profiles.is_empty() {
+        return false;
+    }
+    match resolve(&cfg.profiles, &DEFAULT_RESERVED, PRESETS, Some(&dir)) {
+        Ok(v) => {
+            out.push(format!("profiles: {}", cfg.profiles.join(", ")));
 
-                for (kind, n) in [
-                    ("entity types", v.entity_types.len()),
-                    ("categories", v.categories.len()),
-                    ("edge types", v.edge_types.len()),
-                ] {
-                    if n > TYPES_WARN_ABOVE {
-                        out.push(format!(
-                            "warning: namespace {} adds {n} {kind}, and extraction gets less reliable above {TYPES_WARN_ABOVE}",
-                            ns.name
-                        ));
-                    }
+            for (kind, n) in [
+                ("entity types", v.entity_types.len()),
+                ("categories", v.categories.len()),
+                ("edge types", v.edge_types.len()),
+            ] {
+                if n > TYPES_WARN_ABOVE {
+                    out.push(format!(
+                        "warning: profiles add {n} {kind}, and extraction gets less reliable above {TYPES_WARN_ABOVE}"
+                    ));
                 }
             }
-            Err(e) => {
-                err.push(format!("profiles for namespace {}: {e}", ns.name));
-                failed = true;
-            }
+            false
+        }
+        Err(e) => {
+            err.push(format!("profiles: {e}"));
+            true
         }
     }
-
-    failed
 }
 
 #[cfg(test)]
@@ -70,10 +64,8 @@ mod tests {
     }
 
     fn cfg_with(profiles: &str) -> Config {
-        let raw = serde_json::from_str::<Value>(&format!(
-            r#"{{"namespaces":[{{"name":"work","profiles":[{profiles}]}}]}}"#
-        ))
-        .unwrap_or_else(|e| panic!("{e}"));
+        let raw = serde_json::from_str::<Value>(&format!(r#"{{"profiles":[{profiles}]}}"#))
+            .unwrap_or_else(|e| panic!("{e}"));
 
         parse_config(&raw, &Env::new(), "/fixture-home").unwrap_or_else(|e| panic!("{e}"))
     }
@@ -94,10 +86,9 @@ mod tests {
     }
 
     #[test]
-    fn a_namespace_with_no_profiles_prints_nothing() {
+    fn no_profiles_prints_nothing() {
         let home = temp_dir("memory-doctor-profiles-none-");
-        let raw = serde_json::from_str::<Value>(r#"{"namespaces":[{"name":"work"}]}"#)
-            .unwrap_or_else(|e| panic!("{e}"));
+        let raw = serde_json::from_str::<Value>(r#"{}"#).unwrap_or_else(|e| panic!("{e}"));
         let cfg =
             parse_config(&raw, &Env::new(), "/fixture-home").unwrap_or_else(|e| panic!("{e}"));
 
@@ -117,7 +108,7 @@ mod tests {
         let (failed, out, err) = run(&cfg_with("\"acme\""), home.path());
 
         assert!(!failed);
-        assert_eq!(out, ["profiles for namespace work: acme"]);
+        assert_eq!(out, ["profiles: acme"]);
         assert!(err.is_empty());
     }
 
@@ -138,7 +129,7 @@ mod tests {
 
         assert!(!failed);
         assert_eq!(out.len(), 2);
-        assert!(out[1].starts_with("warning: namespace work adds 11 entity types"));
+        assert!(out[1].starts_with("warning: profiles add 11 entity types"));
     }
 
     #[test]
@@ -169,7 +160,7 @@ mod tests {
 
         assert!(failed);
         assert!(out.is_empty());
-        assert!(err[0].starts_with("profiles for namespace work: unknown profile 'missing'"));
+        assert!(err[0].starts_with("profiles: unknown profile 'missing'"));
 
         let (failed, _, err) = run(&cfg_with("\"broken\""), home.path());
 

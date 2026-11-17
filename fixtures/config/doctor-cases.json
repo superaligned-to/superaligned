@@ -1,11 +1,9 @@
 {
   "absentBody": {
-    "error": null,
-    "namespaces": []
+    "error": null
   },
   "throwingBody": {
-    "error": null,
-    "namespaces": []
+    "error": null
   },
   "refusals": [
     {
@@ -106,96 +104,61 @@
       "message": null
     }
   ],
-  "namespaceCases": [
-    {
-      "name": "an-error-envelope",
-      "body": "{\"error\":{\"code\":\"forbidden\",\"message\":\"no owner\"}}",
-      "namespaces": []
-    },
-    {
-      "name": "an-empty-object",
-      "body": "{}",
-      "namespaces": []
-    },
-    {
-      "name": "a-page",
-      "body": "{\"items\":[\"a\",\"b\"],\"nextCursor\":null,\"total\":2}",
-      "namespaces": [
-        "a",
-        "b"
-      ]
-    },
-    {
-      "name": "an-array",
-      "body": "[\"a\",\"b\"]",
-      "namespaces": []
-    },
-    {
-      "name": "a-string",
-      "body": "\"hello\"",
-      "namespaces": []
-    },
-    {
-      "name": "null",
-      "body": "null",
-      "namespaces": []
-    }
-  ],
   "probes": [
     {
       "name": "no-host",
       "code": "ENOTFOUND",
       "abort": false,
-      "failure": "http://box:8787/v1/namespaces is unreachable - the server hostname does not resolve (getaddrinfo ENOTFOUND box)",
+      "failure": "http://box:8787/v1/memories is unreachable - the server hostname does not resolve (getaddrinfo ENOTFOUND box)",
       "answered": false
     },
     {
       "name": "timed-out",
       "code": "ETIMEDOUT",
       "abort": false,
-      "failure": "http://box:8787/v1/namespaces is unreachable - the server is off, asleep or unreachable (connect ETIMEDOUT 1.2.3.4:8787)",
+      "failure": "http://box:8787/v1/memories is unreachable - the server is off, asleep or unreachable (connect ETIMEDOUT 1.2.3.4:8787)",
       "answered": false
     },
     {
       "name": "host-unreachable",
       "code": "EHOSTUNREACH",
       "abort": false,
-      "failure": "http://box:8787/v1/namespaces is unreachable - the server is off, asleep or unreachable (connect EHOSTUNREACH)",
+      "failure": "http://box:8787/v1/memories is unreachable - the server is off, asleep or unreachable (connect EHOSTUNREACH)",
       "answered": false
     },
     {
       "name": "network-unreachable",
       "code": "ENETUNREACH",
       "abort": false,
-      "failure": "http://box:8787/v1/namespaces is unreachable - the server is off, asleep or unreachable (connect ENETUNREACH)",
+      "failure": "http://box:8787/v1/memories is unreachable - the server is off, asleep or unreachable (connect ENETUNREACH)",
       "answered": false
     },
     {
       "name": "refused",
       "code": "ECONNREFUSED",
       "abort": false,
-      "failure": "http://box:8787/v1/namespaces is unreachable - the server answered but the BFM service is not running (connect ECONNREFUSED 127.0.0.1:8787)",
+      "failure": "http://box:8787/v1/memories is unreachable - the server answered but the BFM service is not running (connect ECONNREFUSED 127.0.0.1:8787)",
       "answered": false
     },
     {
       "name": "an-unknown-code",
       "code": "EAI_AGAIN",
       "abort": false,
-      "failure": "http://box:8787/v1/namespaces is unreachable (getaddrinfo EAI_AGAIN box)",
+      "failure": "http://box:8787/v1/memories is unreachable (getaddrinfo EAI_AGAIN box)",
       "answered": false
     },
     {
       "name": "no-code",
       "code": null,
       "abort": false,
-      "failure": "http://box:8787/v1/namespaces is unreachable (fetch failed)",
+      "failure": "http://box:8787/v1/memories is unreachable (fetch failed)",
       "answered": false
     },
     {
       "name": "aborted",
       "code": null,
       "abort": true,
-      "failure": "http://box:8787/v1/namespaces is unreachable (This operation was aborted)",
+      "failure": "http://box:8787/v1/memories is unreachable (This operation was aborted)",
       "answered": false
     }
   ],

@@ -74,14 +74,8 @@ pub fn never_store_rules(
     Ok(all)
 }
 
-pub fn vocabulary_for(cfg: &Config, namespace: &str) -> Result<Vocabulary, String> {
-    let ids: &[String] = cfg
-        .namespaces
-        .iter()
-        .find(|n| n.name == namespace)
-        .map_or(&[], |n| &n.profiles);
-
-    if ids.is_empty() {
+pub fn vocabulary_for(cfg: &Config) -> Result<Vocabulary, String> {
+    if cfg.profiles.is_empty() {
         return Ok(Vocabulary::default());
     }
 
@@ -89,8 +83,8 @@ pub fn vocabulary_for(cfg: &Config, namespace: &str) -> Result<Vocabulary, Strin
         .ok()
         .map(|h| std::path::PathBuf::from(bfm_core::compat::state_dir(&h)).join("profiles"));
 
-    resolve(ids, &DEFAULT_RESERVED, PRESETS, dir.as_deref())
-        .map_err(|e| format!("profiles for namespace {namespace}: {}", e.text()))
+    resolve(&cfg.profiles, &DEFAULT_RESERVED, PRESETS, dir.as_deref())
+        .map_err(|e| format!("profiles: {}", e.text()))
 }
 
 pub fn categories_of(v: &Vocabulary) -> Result<CategoryVocab, String> {

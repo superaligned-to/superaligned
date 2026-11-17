@@ -6,7 +6,7 @@ use std::time::Duration;
 use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::compat::{Env, env_value, process_env};
 use bfm_core::json::num;
-use bfm_service::admin::eff::Eff;
+use bfm_core::namespaces::NAMESPACE;
 use bfm_service::config::{CacheDriver, Config, StorageDriver};
 use bfm_service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
 use bfm_service::llm::select::keyless_public_endpoint;
@@ -16,7 +16,6 @@ use bfm_service::settings::{StoreEntries, open_settings};
 use bfm_service::token_usage::open_token_usage;
 use bfm_service::vector_store::import_pg_sidecars;
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
-use bfm_store::locator::assert_namespace_dirs_stable;
 use bfm_store::port::StorageLike;
 use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;
@@ -134,23 +133,13 @@ pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .thread_stack_size(WORKER_STACK)
         .build()
 }
-/// What an edition adds to the shared boot: its settings overlay, where
-/// namespaces come from, and the auth and backend it serves.
+/// What an edition adds to the shared boot: its settings overlay and the auth
+/// and backend it serves.
 pub trait Edition: Send + Sync + 'static {
     type Auth: Auth;
 
     fn resolve_settings(&self, cfg: &Config, store: &StoreEntries) -> StoreEntries {
         bfm_service::settings::resolve(cfg, store)
-    }
-
-    /// The namespaces requests may read, checked for stable directories at boot.
-    fn namespaces(&self, entries: &StoreEntries) -> Vec<String> {
-        configured_namespaces(&Eff(entries))
-    }
-
-    /// The namespaces the queue retention sweeps cover.
-    fn swept_namespaces(&self, entries: &StoreEntries) -> Vec<String> {
-        self.namespaces(entries)
     }
 
     fn guard_policy(&self, cfg: &Config) -> GuardPolicy {
@@ -166,23 +155,6 @@ pub trait Edition: Send + Sync + 'static {
         &self,
         engine: Engine<S>,
     ) -> Result<Serving<Self::Auth>, BootError>;
-}
-
-fn configured_namespaces(e: &Eff<'_>) -> Vec<String> {
-    let mut namespaces: Vec<String> = e
-        .list("namespaces")
-        .iter()
-        .filter_map(|namespace| namespace.get("name").and_then(Value::as_str))
-        .map(str::to_owned)
-        .collect();
-    if let Some(default) = e.str("default_namespace")
-        && !namespaces.iter().any(|namespace| namespace == default)
-    {
-        namespaces.push(default.to_owned());
-    }
-    namespaces.sort_unstable();
-    namespaces.dedup();
-    namespaces
 }
 
 /// the auth and backend an edition serves requests through.
@@ -207,8 +179,7 @@ impl Edition for Local {
         &self,
         engine: Engine<S>,
     ) -> Result<Serving<LocalAuth>, BootError> {
-        let write_namespace = engine.backend.cfg.default_namespace.clone();
-        let auth = LocalAuth::new(engine.read_namespaces, write_namespace);
+        let auth = LocalAuth::new(engine.read_namespaces, NAMESPACE.to_owned());
         Ok((auth, Arc::new(engine.backend)))
     }
 }
@@ -336,8 +307,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     let store = open_settings(&cfg).await.map_err(fail)?;
     phase("settings", &mut at);
     let entries = store.read().clone();
-    let read_namespaces = edition.namespaces(&entries);
-    assert_namespace_dirs_stable(&read_namespaces).map_err(fail)?;
+    let read_namespaces = vec![NAMESPACE.to_owned()];
     if let Some(note) = keyless_public_endpoint(&cfg) {
         log::warn("server", &note, &[]);
     }
@@ -443,7 +413,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
             aclp_listener,
             aclp_backend,
             aclp_namespaces,
-            cfg.default_namespace.clone(),
+            NAMESPACE.to_owned(),
             async move {
                 stopped(&mut rx).await;
             },
@@ -468,7 +438,7 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     }
     if let Some(stats_namespaces) = stats_namespaces {
         let stats_svc = Arc::clone(&svc);
-        let stats_write_namespace = cfg.default_namespace.clone();
+        let stats_write_namespace = NAMESPACE.to_owned();
         let mut stats_stop = rx.clone();
         tasks.push(tokio::spawn(async move {
             let token_id = "system:overview".to_owned();

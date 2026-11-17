@@ -65,7 +65,6 @@ pub struct InitAnswers {
     pub embedding_api_key: Option<String>,
     pub keyword_only: bool,
     pub routes: Vec<(&'static str, String, String)>,
-    pub namespaces: Vec<String>,
     pub listen_address: String,
     pub listen_port: u16,
 }
@@ -101,7 +100,6 @@ pub fn defaults() -> Defaults {
     }
 }
 
-pub const QUICK_SETUP_NAMESPACES: [&str; 1] = ["default"];
 pub const QUICK_SETUP_EMBEDDING_ID: &str = "openai-3-small";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,49 +198,6 @@ pub fn quick_setup_models(base_url: &str, env: &QuickSetupEnv) -> Option<(String
         return Some((d.model_fast, d.model_deep));
     }
     None
-}
-
-pub fn validate_namespace(raw: &str) -> Option<String> {
-    let name = raw.trim();
-    if name.is_empty() {
-        return Some("a namespace name cannot be empty".to_owned());
-    }
-    let b = name.as_bytes();
-    let ok = b.len() <= 64
-        && b[0].is_ascii_alphanumeric()
-        && b[1..]
-            .iter()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'));
-    if ok {
-        None
-    } else {
-        Some(format!(
-            "\"{name}\" must be alphanumeric, optionally with dot, dash or underscore"
-        ))
-    }
-}
-
-pub fn parse_namespaces(raw: &str) -> Result<Vec<String>, String> {
-    let names: Vec<String> = raw
-        .split(',')
-        .map(|n| n.trim().to_owned())
-        .filter(|n| !n.is_empty())
-        .collect();
-    if names.is_empty() {
-        return Err("name at least one namespace".to_owned());
-    }
-    for n in &names {
-        if let Some(p) = validate_namespace(n) {
-            return Err(p);
-        }
-    }
-    let mut seen = names.clone();
-    seen.sort();
-    seen.dedup();
-    if seen.len() != names.len() {
-        return Err("namespaces must be distinct".to_owned());
-    }
-    Ok(names)
 }
 
 pub fn validate_port(raw: &str) -> Option<String> {
@@ -499,19 +454,6 @@ pub fn build_config(a: &InitAnswers) -> Value {
     let mut c: Vec<(&str, Value)> = vec![
         ("data_dir", str_val(&a.data_dir)),
         ("storage_driver", str_val(a.storage.driver())),
-        (
-            "default_namespace",
-            a.namespaces.first().map_or(Value::Null, |n| str_val(n)),
-        ),
-        (
-            "namespaces",
-            Value::Array(
-                a.namespaces
-                    .iter()
-                    .map(|n| obj(vec![("name", str_val(n))]))
-                    .collect(),
-            ),
-        ),
         ("listen_address", str_val(&a.listen_address)),
         ("listen_port", num(f64::from(a.listen_port))),
     ];
@@ -709,7 +651,6 @@ mod tests {
             embedding_api_key: Some("sk-emb".to_owned()),
             keyword_only: false,
             routes: Vec::new(),
-            namespaces: vec!["team".to_owned()],
             listen_address: "127.0.0.1".to_owned(),
             listen_port: 8787,
         }
@@ -719,16 +660,6 @@ mod tests {
     fn built_config_loads_and_keeps_the_review_posture() {
         let cfg = build_config(&answers());
         assert_eq!(validate_built_config(&cfg, "/home/x"), None);
-        let namespaces = cfg
-            .get("namespaces")
-            .and_then(Value::as_array)
-            .unwrap_or_else(|| panic!("built config has no namespaces array"));
-        assert_eq!(
-            namespaces[0].get("name").and_then(Value::as_str),
-            Some("team")
-        );
-        assert!(namespaces[0].get("readPrincipals").is_none());
-        assert!(namespaces[0].get("writePrincipals").is_none());
         assert_eq!(
             cfg.get("storage_driver").and_then(Value::as_str),
             Some("postgres-embedded")
@@ -804,14 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn namespaces_and_ports_are_validated() {
-        assert_eq!(
-            parse_namespaces("a, b"),
-            Ok(vec!["a".to_owned(), "b".to_owned()])
-        );
-        assert!(parse_namespaces("").is_err());
-        assert!(parse_namespaces("a,a").is_err());
-        assert!(parse_namespaces("-bad").is_err());
+    fn ports_are_validated() {
         assert!(validate_port("8787").is_none());
         assert!(validate_port("0").is_some());
         assert!(validate_port("70000").is_some());

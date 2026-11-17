@@ -16,7 +16,6 @@ pub fn install_usage() -> Vec<String> {
         format!("usage: bfm install <{}> [options]", HARNESS_IDS.join("|")),
         String::new(),
         "  --url <url>           local service base URL".to_owned(),
-        "  --namespace <name>    namespace the harness reads and writes".to_owned(),
         "  --settings-file <path>  settings path for the harness login".to_owned(),
         "  --dry-run             print what would be written and change nothing".to_owned(),
         String::new(),
@@ -73,10 +72,7 @@ fn install_inner(
     run: Run,
 ) -> Result<CommandResult, String> {
     for flag in rest.iter().filter(|arg| arg.starts_with("--")) {
-        if !matches!(
-            flag.as_str(),
-            "--url" | "--namespace" | "--settings-file" | "--dry-run"
-        ) {
+        if !matches!(flag.as_str(), "--url" | "--settings-file" | "--dry-run") {
             return Err(format!("unknown install option: {flag}"));
         }
     }
@@ -98,7 +94,6 @@ fn install_inner(
     }
     let settings_env = if supported {
         let mut env = sys.env.clone();
-        env.remove("BFM_NAMESPACE");
         env.insert(
             "BFM_HARNESS_CONFIG".into(),
             settings_file.clone().unwrap_or_default(),
@@ -120,14 +115,6 @@ fn install_inner(
         }
     };
     let server = normalize_server_url(&url)?;
-    let namespace = match read_flag(rest, "namespace")? {
-        Some(n) => n,
-        None if custom_settings => settings.namespace,
-        None => match cfg {
-            Some(c) => c.default_namespace.clone(),
-            None => settings.namespace,
-        },
-    };
     let aclp = custom_settings
         .then(|| settings.aclp_url.clone())
         .flatten()
@@ -135,13 +122,12 @@ fn install_inner(
     let dry = rest.iter().any(|a| a == "--dry-run");
     let via_aclp = supported;
     let path = sys.env.get("PATH").map_or("", String::as_str);
-    let plan_for_namespace = || {
+    let plan = || {
         plan_for_env(
             &InstallOpts {
                 harness: harness.to_owned(),
                 bin: hook_binary_path(),
                 url: server.clone(),
-                namespace: namespace.clone(),
                 home: sys.home.clone(),
                 settings_file: settings_file.clone(),
                 aclp_url: aclp.clone(),
@@ -151,7 +137,7 @@ fn install_inner(
         .map_err(|e| e.0)
     };
     if dry {
-        let plan = plan_for_namespace()?;
+        let plan = plan()?;
         let mut out = vec![format!("would connect {} to BFM:", plan.harness)];
         out.extend(
             plan.targets
@@ -174,7 +160,6 @@ fn install_inner(
         if let Some(a) = &aclp {
             out.push(format!("aclp endpoint: {a}"));
         }
-        out.push(format!("namespace: {namespace}"));
         out.push(String::new());
         out.extend(plan.notes.iter().map(|n| format!("  {n}")));
         if harness == "openclaw" {
@@ -192,7 +177,7 @@ fn install_inner(
         }
         return Ok(ok(out));
     }
-    let plan = plan_for_namespace()?;
+    let plan = plan()?;
     let base = if via_aclp {
         Some(aclp_cli::base(&sys.env)?)
     } else {
@@ -210,7 +195,6 @@ fn install_inner(
     if let Some(a) = &aclp {
         out.push(format!("aclp endpoint: {a}"));
     }
-    out.push(format!("namespace: {namespace}"));
     out.push(String::new());
     out.extend(res.notes.iter().map(|n| format!("  {n}")));
     if harness == "openclaw" {
@@ -303,11 +287,8 @@ mod tests {
         let memdir = format!("{}/.bfm", sys.home);
         std::fs::create_dir_all(&memdir).unwrap_or_else(|e| panic!("{e}"));
         let old = format!("{memdir}/harness.json");
-        std::fs::write(
-            &old,
-            r#"{"url":"http://127.0.0.1:8787","namespace":"team"}"#,
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&old, r#"{"url":"http://127.0.0.1:8787"}"#)
+            .unwrap_or_else(|e| panic!("{e}"));
         let run = |a: &[String]| -> Result<String, String> {
             Ok(if a.iter().any(|x| x == "list") {
                 "[]".to_owned()

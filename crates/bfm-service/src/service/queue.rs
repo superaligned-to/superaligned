@@ -1,4 +1,5 @@
 use bfm_core::log;
+use bfm_core::namespaces::NAMESPACE;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -545,16 +546,14 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
 
     async fn observed_since(&self, since_ms: f64) -> Seen {
         let mut seen = HashMap::new();
-        for ns in &self.cfg.namespaces {
-            let Ok(rows) = read_log_since(&self.data_dir, &ns.name, since_ms).await else {
-                continue;
-            };
-            for row in rows.into_iter().filter(|r| r.stage == "observed") {
-                seen.insert(
-                    row.observation_id,
-                    (row.namespace, row.session_key, row.token_id),
-                );
-            }
+        let Ok(rows) = read_log_since(&self.data_dir, NAMESPACE, since_ms).await else {
+            return seen;
+        };
+        for row in rows.into_iter().filter(|r| r.stage == "observed") {
+            seen.insert(
+                row.observation_id,
+                (row.namespace, row.session_key, row.token_id),
+            );
         }
         seen
     }

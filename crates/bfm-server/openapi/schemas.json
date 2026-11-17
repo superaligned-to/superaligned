@@ -131,15 +131,6 @@
     "properties": { "target": { "type": "string", "enum": ["provider", "embeddings", "all"] } }
   },
   "ConnectionTestResult": { "type": "object", "additionalProperties": true },
-  "StringPage": {
-    "type": "object",
-    "required": ["items", "nextCursor", "total"],
-    "properties": {
-      "items": { "type": "array", "items": { "type": "string" } },
-      "nextCursor": { "type": ["string", "null"] },
-      "total": { "type": "integer" }
-    }
-  },
   "MemoryWrite": {
     "type": "object",
     "required": ["content", "category"],
@@ -147,7 +138,7 @@
       "content": { "type": "string", "description": "The memory body." },
       "category": {
         "type": "string",
-        "description": "A built-in category (fact, decision, preference, commitment, relationship, principle, moment, skill, procedure) or one the namespace defines."
+        "description": "A built-in category (fact, decision, preference, commitment, relationship, principle, moment, skill, procedure) or one a profile defines."
       },
       "subject": { "type": "string", "description": "user, agent or world: who asserted it." },
       "sessionKey": { "type": "string" },

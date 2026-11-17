@@ -378,7 +378,7 @@ async fn service_with(
 ) -> (Svc, Arc<Mutex<Vec<bfm_service::ingest_log::LogEntry>>>) {
     use bfm_store::port::StorageLike as _;
     let raw = serde_json::from_str::<Value>(&format!(
-        r#"{{"data_dir":"{}","embedding_api_key":"sk-test","namespaces":[{{"name":"alpha"}}],"buffer_max_minutes":15}}"#,
+        r#"{{"data_dir":"{}","embedding_api_key":"sk-test","buffer_max_minutes":15}}"#,
         dir.display()
     ))
     .unwrap_or_else(|e| panic!("{e}"));
@@ -768,7 +768,7 @@ async fn service_with_depth(
 ) -> Svc {
     use bfm_store::port::StorageLike as _;
     let raw = serde_json::from_str::<Value>(&format!(
-        r#"{{"data_dir":"{}","embedding_api_key":"sk-test","namespaces":[{{"name":"alpha"}}],"buffer_max_minutes":15,"ingest_queue_max_depth":{depth}}}"#,
+        r#"{{"data_dir":"{}","embedding_api_key":"sk-test","buffer_max_minutes":15,"ingest_queue_max_depth":{depth}}}"#,
         dir.display()
     ))
     .unwrap_or_else(|e| panic!("{e}"));
@@ -982,11 +982,11 @@ fn an_old_pending_file_is_imported_once_and_an_expired_one_is_parked_as_failed()
         )
         .await;
 
-        let key = "alpha\u{0}s-old";
+        let key = "default\u{0}s-old";
         let observed =
             bfm_service::ingest_log::observed_entry(&bfm_service::ingest_log::ObservedInput {
                 at: Some("2026-03-01T00:00:00.000Z".to_owned()),
-                namespace: "alpha".to_owned(),
+                namespace: "default".to_owned(),
                 session_key: "s-old".to_owned(),
                 observation_id: "obs-1".to_owned(),
                 role: Some("user".to_owned()),
@@ -1005,7 +1005,7 @@ fn an_old_pending_file_is_imported_once_and_an_expired_one_is_parked_as_failed()
         bfm_store::registry::write_state_file(&file(key), &body(AT_MS, "obs-1"))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        let stale_key = "alpha\u{0}s-stale";
+        let stale_key = "default\u{0}s-stale";
         bfm_store::registry::write_state_file(
             &file(stale_key),
             &body(AT_MS - 8.0 * 86_400_000.0, "obs-stale"),

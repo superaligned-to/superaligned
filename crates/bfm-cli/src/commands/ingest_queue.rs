@@ -6,18 +6,12 @@ use bfm_store::queue_any::queue_store;
 use crate::args::{last_of, parse_long};
 use crate::result::CommandResult;
 
-const FLAGS: [&str; 5] = [
-    "--namespace",
-    "--status",
-    "--limit",
-    "--older-than",
-    "--config",
-];
+const FLAGS: [&str; 4] = ["--status", "--limit", "--older-than", "--config"];
 
 const DEFAULT_LIMIT: usize = 100;
 const DAY_MS: i64 = 86_400_000;
 
-pub const INGEST_QUEUE_USAGE: &str = "usage: bfm ingest-queue [list|stats|retry|purge] [--namespace <ns>] [--status queued|claimed|done|failed] [--limit <n>] [--older-than <days>]";
+pub const INGEST_QUEUE_USAGE: &str = "usage: bfm ingest-queue [list|stats|retry|purge] [--status queued|claimed|done|failed] [--limit <n>] [--older-than <days>]";
 
 fn bad(msg: String) -> CommandResult {
     CommandResult::fail(vec![msg, INGEST_QUEUE_USAGE.to_owned()])
@@ -79,7 +73,7 @@ pub async fn run_ingest_queue(cfg: &Config, argv: &[String]) -> CommandResult {
         Ok(s) => s,
         Err(e) => return CommandResult::fail(vec![e.to_string()]),
     };
-    let ns = last_of(&parsed, "--namespace");
+    let ns = Some(bfm_core::namespaces::NAMESPACE);
     let now = now_ms();
     match sub {
         "list" => {

@@ -5,7 +5,7 @@ use bfm_service::config::Config;
 use bfm_service::config::LlmProvider;
 use bfm_service::doctor::{
     ProbeFetch, ProbeOutcome, ProbeRequest, RateSample, ReqwestProbeFetch, error_of,
-    is_throttle_message, namespaces_of, probe_once, refusal,
+    is_throttle_message, probe_once, refusal,
 };
 use bfm_service::embeddings::{EmbeddingConfig, create_embeddings, describe_embeddings};
 use bfm_service::llm::cli::{ContainedRunner, Readiness, contained_env};
@@ -146,9 +146,7 @@ async fn check_bridge<F: ProbeFetch>(
 ) -> bool {
     let isolated_env = selected.then(|| {
         let mut env = deps.env.clone();
-        for key in ["BFM_URL", "BFM_NAMESPACE"] {
-            env.remove(key);
-        }
+        env.remove("BFM_URL");
         env
     });
     let env = isolated_env.as_ref().unwrap_or(&deps.env);
@@ -162,7 +160,7 @@ async fn check_bridge<F: ProbeFetch>(
         ));
         return true;
     };
-    let probe = match Url::parse(&base).and_then(|u| u.join("/v1/namespaces")) {
+    let probe = match Url::parse(&base).and_then(|u| u.join("/v1/memories")) {
         Ok(u) => u.to_string(),
         Err(_) => {
             err.push(format!(
@@ -181,48 +179,9 @@ async fn check_bridge<F: ProbeFetch>(
         ProbeOutcome::Answered(r) => r,
     };
     if res.ok {
-        let reachable = namespaces_of(&res);
-        if reachable.contains(&settings.namespace) {
-            out.push(format!(
-                "bridge reachability: {probe} answered {}; the bridge reaches namespace {}",
-                res.status, settings.namespace
-            ));
-        } else {
-            err.push(format!(
-                "bridge reachability: {probe} answered {}, but the bridge does not reach namespace {} - it reaches {}, so every observation it posts is refused",
-                res.status,
-                settings.namespace,
-                if reachable.is_empty() { "no configured namespace".to_owned() } else { reachable.join(", ") }
-            ));
-            return true;
-        }
-    } else {
-        err.push(format!(
-            "bridge reachability: {}",
-            refusal(&probe, res.status, None)
-        ));
-        return true;
-    }
-
-    let mut listing = match Url::parse(&base).and_then(|u| u.join("/v1/memories")) {
-        Ok(u) => u,
-        Err(_) => return true,
-    };
-    listing
-        .query_pairs_mut()
-        .append_pair("namespace", &settings.namespace);
-    let memories = listing.to_string();
-    let listing_response = match probe_get(deps, &memories, Some("GET")).await {
-        ProbeOutcome::Unreachable(message) => {
-            err.push(format!("bridge memories: {message}"));
-            return true;
-        }
-        ProbeOutcome::Answered(response) => response,
-    };
-    if listing_response.ok {
         out.push(format!(
-            "bridge memories: {memories} answered {} for namespace {}",
-            listing_response.status, settings.namespace
+            "bridge reachability: {probe} answered {}",
+            res.status
         ));
         return match &settings.aclp_url {
             Some(aclp) => check_aclp(deps, aclp, out, err).await,
@@ -230,12 +189,8 @@ async fn check_bridge<F: ProbeFetch>(
         };
     }
     err.push(format!(
-        "bridge memories: {}",
-        refusal(
-            &memories,
-            listing_response.status,
-            error_of(&listing_response).as_deref()
-        )
+        "bridge reachability: {}",
+        refusal(&probe, res.status, error_of(&res).as_deref())
     ));
     true
 }

@@ -61,7 +61,6 @@ pub struct InstallOpts {
     pub harness: String,
     pub bin: String,
     pub url: String,
-    pub namespace: String,
     pub home: String,
     pub settings_file: Option<String>,
     pub aclp_url: Option<String>,
@@ -167,9 +166,6 @@ fn validate(opts: &InstallOpts) -> Result<(), InstallError> {
             return err("--settings-file is not supported for openclaw".to_owned());
         }
     }
-    if opts.namespace.trim().is_empty() {
-        return err("namespace must not be empty".to_owned());
-    }
     match url::Url::parse(&opts.url) {
         Ok(u) if u.scheme() == "http" || u.scheme() == "https" => Ok(()),
         Ok(_) => err(format!("url must be http or https: {}", opts.url)),
@@ -207,11 +203,7 @@ fn pretty(v: &Value) -> String {
 }
 
 pub fn secret_target(opts: &InstallOpts) -> InstallTarget {
-    let mut entries = vec![
-        ("version", Value::from(2_i64)),
-        ("url", s(&opts.url)),
-        ("namespace", s(&opts.namespace)),
-    ];
+    let mut entries = vec![("version", Value::from(2_i64)), ("url", s(&opts.url))];
     if let Some(aclp) = &opts.aclp_url {
         entries.push(("aclp_url", s(aclp)));
     }
@@ -341,7 +333,6 @@ mod tests {
     fn harness_settings_carry_the_aclp_endpoint_only_when_one_is_known() {
         let opts = InstallOpts {
             url: "http://127.0.0.1:8787".to_owned(),
-            namespace: "team".to_owned(),
             home: "/home/test".to_owned(),
             aclp_url: Some("http://127.0.0.1:8788/aclp".to_owned()),
             ..InstallOpts::default()

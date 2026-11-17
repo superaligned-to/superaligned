@@ -103,7 +103,7 @@ fn home_of(d: &TempDir) -> String {
 
 fn config(home: &str, driver: &str) -> Config {
     let raw = serde_json::from_str::<Value>(&format!(
-        r#"{{"data_dir":"{home}/data","storage_driver":"{driver}","embedding_api_key":"sk-test","namespaces":[{{"name":"team"}}]}}"#
+        r#"{{"data_dir":"{home}/data","storage_driver":"{driver}","embedding_api_key":"sk-test"}}"#
     ))
     .unwrap_or_else(|e| panic!("{e}"));
     parse_config(&raw, &Env::new(), home).unwrap_or_else(|e| panic!("{}", e.text()))

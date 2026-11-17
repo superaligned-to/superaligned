@@ -3,6 +3,8 @@
 //! Namespace configuration and authorization decisions belong to the service
 //! layer. The core authorization input is `access::AccessContext`.
 
+pub const NAMESPACE: &str = "default";
+
 /// A namespace set in canonical order, so two spellings of one set share a
 /// cache key.
 #[must_use]

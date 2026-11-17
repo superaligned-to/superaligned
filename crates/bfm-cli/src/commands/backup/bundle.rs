@@ -124,14 +124,6 @@ impl Drop for TmpDir {
     }
 }
 
-fn store_namespaces(cfg: &Config) -> Vec<&str> {
-    cfg.namespaces
-        .iter()
-        .map(|n| n.name.as_str())
-        .chain([cfg.default_namespace.as_str()])
-        .collect()
-}
-
 /// Opt-in: a database dump cannot be scrubbed, so it carries the install's
 /// secrets in plain text.
 async fn pg_dump(cfg: &Config, run: Option<&Running>, out: &Path) -> Result<bool, String> {
@@ -260,7 +252,7 @@ async fn snapshot(
     preflight(src, &dst, false).await?;
     copy(src, &dst, Opts::default()).await?;
     dst.close().await;
-    let mut excluded = prune(tree, &namespace_dirs(store_namespaces(cfg)))?;
+    let mut excluded = prune(tree, &namespace_dirs([bfm_core::namespaces::NAMESPACE]))?;
     excluded.extend(rebuild_settings(tree, &[])?);
     let d = digest(&Side::tree(tree)).await?;
     let dumped = pg_dump(cfg, run, &tmp.join(PG_DUMP)).await?;

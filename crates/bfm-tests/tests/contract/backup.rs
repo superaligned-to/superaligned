@@ -67,19 +67,19 @@ fn settings_with_secrets() -> String {
 }
 
 async fn fixture(data: &Path, secrets: bool) {
-    for (id, ns) in [("a1", "team"), ("a2", "team"), ("b1", "ops")] {
+    for (id, ns) in [("a1", "default"), ("a2", "default"), ("b1", "default")] {
         tree::write_memory(data, &write_in(id, ns)).unwrap_or_else(|e| panic!("{e}"));
     }
     let queue: String = (0..20)
         .map(|i| format!("{{\"observationId\":\"o{i}\",\"text\":\"line {i}\"}}\n"))
         .collect();
-    put(data, "team/ingest-log.jsonl", &queue);
+    put(data, "default/ingest-log.jsonl", &queue);
     put(
         data,
-        "team/aliases.jsonl",
+        "default/aliases.jsonl",
         "{\"from\":\"a0\",\"to\":\"a1\"}\n",
     );
-    put(data, "team/vectors.jsonl", SIDECAR);
+    put(data, "default/vectors.jsonl", SIDECAR);
     if secrets {
         put(
             data,
@@ -127,22 +127,6 @@ fn raw_config(data: &Path, driver: &str, backups: &Path) -> Value {
             ("embedding_driver".into(), Value::String("none".into())),
             ("listen_address".into(), Value::String("127.0.0.1".into())),
             ("listen_port".into(), num(f64::from(free_port()))),
-            ("default_namespace".into(), Value::String("team".into())),
-            (
-                "namespaces".into(),
-                Value::Array(
-                    ["team", "ops"]
-                        .iter()
-                        .map(|n| {
-                            Value::Object(
-                                vec![("name".into(), Value::String((*n).into()))]
-                                    .into_iter()
-                                    .collect(),
-                            )
-                        })
-                        .collect(),
-                ),
-            ),
             ("backup_driver".into(), Value::String("filesystem".into())),
             (
                 "backup_dir".into(),
@@ -325,7 +309,7 @@ async fn no_secret_reaches_a_backup_or_the_queue_archive() {
     let swept: String = (0..3)
         .map(|i| format!("{{\"at\":\"{old}\",\"stage\":\"observed\",\"observationId\":\"s{i}\",\"text\":\"old {i}\"}}\n"))
         .collect();
-    put(&data, "team/ingest-log.jsonl", &swept);
+    put(&data, "default/ingest-log.jsonl", &swept);
     into_sqlite(
         &data,
         &[(
@@ -338,7 +322,16 @@ async fn no_secret_reaches_a_backup_or_the_queue_archive() {
         bfm_store::sqlite::open_sqlite(&data.join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
     let _bound = db.bind(&data);
     let sink = FsSink::new(&backups);
-    sweep_logs(&data, &["team".to_owned()], 14, 90, T0, None, Some(&sink)).await;
+    sweep_logs(
+        &data,
+        &["default".to_owned()],
+        14,
+        90,
+        T0,
+        None,
+        Some(&sink),
+    )
+    .await;
     assert!(
         !sink
             .list("ingest-log/")
@@ -385,11 +378,11 @@ async fn only_allow_listed_files_are_bundled() {
         "state/recall-feedback-dropped.json",
         "state/idempotency.jsonl",
         "stats/feedback.json",
-        "stats/team/ingest-hours/1.json",
-        "team/recall-log.jsonl",
-        "team/recall-log-dropped.json",
-        "team/ingest-log-dropped.json",
-        "team/documents.json",
+        "stats/default/ingest-hours/1.json",
+        "default/recall-log.jsonl",
+        "default/recall-log-dropped.json",
+        "default/ingest-log-dropped.json",
+        "default/documents.json",
     ];
     let denied = [
         "bfm.toml",
@@ -412,7 +405,7 @@ async fn only_allow_listed_files_are_bundled() {
         "state/rule-proposals.jsonl",
         "state/rule-proposals-dropped.json",
         "state/governance/gov-1.json",
-        "team/notes.txt",
+        "default/notes.txt",
         "elsewhere/documents.json",
         "memory.sqlite3",
     ];
@@ -433,7 +426,7 @@ async fn only_allow_listed_files_are_bundled() {
         .collect();
     assert!(!all.iter().any(|k| k.starts_with("elsewhere/")), "{all:?}");
     assert!(
-        all.iter().any(|k| k.starts_with("ops/memories/")),
+        all.iter().any(|k| k.starts_with("default/memories/")),
         "{all:?}"
     );
     let got: BTreeSet<&str> = all
@@ -443,9 +436,9 @@ async fn only_allow_listed_files_are_bundled() {
     let mut want: BTreeSet<&str> = allowed.iter().copied().collect();
     want.extend([
         "state/settings.toml",
-        "team/ingest-log.jsonl",
-        "team/aliases.jsonl",
-        "team/vectors.jsonl",
+        "default/ingest-log.jsonl",
+        "default/aliases.jsonl",
+        "default/vectors.jsonl",
     ]);
     assert_eq!(got, want);
     for k in denied {

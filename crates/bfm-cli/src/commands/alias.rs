@@ -1,23 +1,17 @@
 use std::path::Path;
 
 use bfm_core::entity_alias::{AliasBook, Stamp, Verdict, build_alias_table, normalize_entity};
+use bfm_core::namespaces::NAMESPACE;
 use bfm_service::config::Config;
 use bfm_service::entity_alias::{commit_alias_book, read_alias_log};
 
 use crate::commands::store_write::now_iso;
 use crate::result::CommandResult;
 
-const USAGE: &str = "usage: bfm alias list|remove <name> [--namespace <ns>]";
-
-fn namespace<'a>(cfg: &'a Config, args: &'a [String]) -> &'a str {
-    args.iter()
-        .position(|a| a == "--namespace")
-        .and_then(|i| args.get(i + 1))
-        .map_or(cfg.default_namespace.as_str(), String::as_str)
-}
+const USAGE: &str = "usage: bfm alias list|remove <name>";
 
 pub async fn run_alias(cfg: &Config, args: &[String]) -> CommandResult {
-    let ns = namespace(cfg, args);
+    let ns = NAMESPACE;
     let dir = Path::new(&cfg.data_dir);
 
     match args.first().map(String::as_str) {
@@ -146,7 +140,7 @@ mod tests {
         let dir = tmp();
         let cfg = cfg_in(&dir);
 
-        seed(&cfg, &cfg.default_namespace).await;
+        seed(&cfg, NAMESPACE).await;
 
         let res = run_alias(&cfg, &args(&["list"])).await;
 
@@ -164,10 +158,10 @@ mod tests {
     async fn list_with_no_aliases_says_so() {
         let dir = tmp();
         let cfg = cfg_in(&dir);
-        let res = run_alias(&cfg, &args(&["list", "--namespace", "team"])).await;
+        let res = run_alias(&cfg, &args(&["list"])).await;
 
         assert_eq!(res.exit_code, 0);
-        assert_eq!(res.out, ["no aliases in team"]);
+        assert_eq!(res.out, ["no aliases in default"]);
     }
 
     #[tokio::test]
@@ -175,7 +169,7 @@ mod tests {
         let dir = tmp();
         let cfg = cfg_in(&dir);
 
-        seed(&cfg, &cfg.default_namespace).await;
+        seed(&cfg, NAMESPACE).await;
 
         let res = run_alias(&cfg, &args(&["remove", "auth"])).await;
 
@@ -195,25 +189,21 @@ mod tests {
         assert_eq!(again.out, ["removed auth"]);
         assert_eq!(
             run_alias(&cfg, &args(&["list"])).await.out,
-            [format!("no aliases in {}", cfg.default_namespace)]
+            ["no aliases in default"]
         );
     }
 
     #[tokio::test]
-    async fn remove_is_scoped_to_the_namespace() {
+    async fn remove_ignores_aliases_outside_the_pool() {
         let dir = tmp();
         let cfg = cfg_in(&dir);
 
         seed(&cfg, "team").await;
 
-        let other = run_alias(&cfg, &args(&["remove", "auth"])).await;
+        let res = run_alias(&cfg, &args(&["remove", "auth"])).await;
 
-        assert_eq!(other.exit_code, 1);
-        assert_eq!(other.err, ["auth is not an alias"]);
-
-        let team = run_alias(&cfg, &args(&["remove", "auth", "--namespace", "team"])).await;
-
-        assert_eq!(team.exit_code, 0);
+        assert_eq!(res.exit_code, 1);
+        assert_eq!(res.err, ["auth is not an alias"]);
     }
 
     #[tokio::test]

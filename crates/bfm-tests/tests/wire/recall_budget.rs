@@ -85,8 +85,6 @@ fn recall_semantic_budget_validation_over_http_and_mcp() {
                     "data_dir": dir.path(),
                     "storage_driver": "sqlite",
                     "embedding_driver": "none",
-                    "default_namespace": "alpha",
-                    "namespaces": [{"name": "alpha"}],
                     "listen_address": "127.0.0.1"
                 })
                 .to_string(),
@@ -242,8 +240,6 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
                 "embedding_model": "budget-fixture",
                 "embedding_dimensions": 2,
                 "embedding_timeout_ms": 2000,
-                "default_namespace": "alpha",
-                "namespaces": [{"name": "alpha"}],
                 "listen_address": "127.0.0.1"
             })
             .to_string(),

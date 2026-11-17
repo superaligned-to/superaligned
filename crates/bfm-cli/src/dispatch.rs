@@ -30,7 +30,7 @@ pub fn usage() -> Vec<String> {
         "                            run that server as a macOS launchd agent that survives reboots",
         "  doctor [--verify [--rate]] [--probe-hooks [--with-prompt]]",
         "                            check local service and model configuration; --verify sends one synthetic call per model route after disclosing it; --probe-hooks sends a synthetic event through each installed aclp hook",
-        "  memories [--namespace <ns>]",
+        "  memories",
         "                            list memories available to the local access context",
         "  install <harness>         install the aclp hook and register BFM with it",
     ]
@@ -40,13 +40,13 @@ pub fn usage() -> Vec<String> {
     v.extend(
         [
             "  purge                     remove confirmed, long-invisible records from disk",
-            "  stats rebuild [--namespace <name>]  rebuild the overview counts",
+            "  stats rebuild  rebuild the overview counts",
             "  login chatgpt [--status]  sign in with a ChatGPT subscription; logout chatgpt signs out",
-            "  alias list|remove <name> [--namespace <ns>]",
+            "  alias list|remove <name>",
             "                            list entity aliases, or remove one and restore the previous target",
-            "  embeddings rebuild [--namespace <ns>]... [--batch <n>] [--dry-run] [--prune-old]",
+            "  embeddings rebuild [--batch <n>] [--dry-run] [--prune-old]",
             "                            embed every memory in the configured embedding model's space",
-            "  sources backfill [--namespace <ns>]... [--batch <n>] [--dry-run]",
+            "  sources backfill [--batch <n>] [--dry-run]",
             "                            rebuild source turns from the ingest log and link memories to them",
             "  replay-transcripts [--apply]",
             "                            replay Claude Code and Codex transcripts into BFM; dry-run unless --apply",

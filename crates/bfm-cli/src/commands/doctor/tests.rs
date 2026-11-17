@@ -111,7 +111,6 @@ fn install_into(files: &mut BTreeMap<String, String>, harness: &str) {
         harness: harness.to_owned(),
         bin: "/opt/memory/bin/memory".to_owned(),
         url: "http://127.0.0.1:8081".to_owned(),
-        namespace: "default".to_owned(),
         home: HOME.to_owned(),
         ..InstallOpts::default()
     });
@@ -128,23 +127,13 @@ fn installed_files() -> BTreeMap<String, String> {
     install_into(&mut m, "claude-code");
     m.insert(
         format!("{HOME}/.bfm/harness.toml"),
-        "version = 2\nurl = \"http://127.0.0.1:8081\"\nnamespace = \"default\"\n".to_owned(),
+        "version = 2\nurl = \"http://127.0.0.1:8081\"\n".to_owned(),
     );
     m
 }
 
 fn ok_answer() -> Answer {
-    Arc::new(|url| {
-        if url.contains("/v1/namespaces") {
-            json(
-                true,
-                200,
-                r#"{"items":["default"],"nextCursor":null,"total":1}"#,
-            )
-        } else {
-            json(true, 200, r#"{"memories":[]}"#)
-        }
-    })
+    Arc::new(|_| json(true, 200, r#"{"memories":[]}"#))
 }
 
 #[tokio::test]
@@ -170,8 +159,10 @@ async fn a_default_run_makes_no_calls_and_marks_each_route_not_verified() {
         text.contains("embeddings: disabled — recall falls back to lexical search alone"),
         "{text}"
     );
-    assert!(text.contains("bridge reachability: http://127.0.0.1:8081/v1/namespaces answered 200; the bridge reaches namespace default"), "{text}");
-    assert!(text.contains("bridge memories: http://127.0.0.1:8081/v1/memories?namespace=default answered 200 for namespace default"), "{text}");
+    assert!(
+        text.contains("bridge reachability: http://127.0.0.1:8081/v1/memories answered 200"),
+        "{text}"
+    );
 }
 
 #[tokio::test]
@@ -215,45 +206,13 @@ async fn an_unrelated_cursor_hook_is_not_reported_as_memory() {
 }
 
 #[tokio::test]
-async fn native_doctor_ignores_the_ambient_namespace() {
-    let mut files = BTreeMap::new();
-    install_into(&mut files, "cursor");
-    let answer: Answer = Arc::new(|url| {
-        assert!(url.starts_with("http://127.0.0.1:8081/"), "{url}");
-        if url.contains("/v1/namespaces") {
-            json(
-                true,
-                200,
-                r#"{"items":["default"],"nextCursor":null,"total":1}"#,
-            )
-        } else {
-            assert!(url.contains("namespace=default"), "{url}");
-            assert!(!url.contains("scope="), "{url}");
-            json(true, 200, r#"{"memories":[]}"#)
-        }
-    });
-    let mut deps = probe(files, answer);
-    set_aclp(
-        &mut deps,
-        status_for(&["cursor"]),
-        list_for(&["cursor"], &ALL_EVENTS),
-    );
-    deps.env = Env::from([(
-        "BFM_NAMESPACE".to_owned(),
-        "ambient-wrong-namespace".to_owned(),
-    )]);
-    let result = run_harness_doctor_with(&deps).await;
-    assert_eq!(result.exit_code, 0, "{:?}", result.err);
-}
-
-#[tokio::test]
 async fn an_openclaw_only_install_reaches_the_bridge_checks() {
     for harness in ["openclaw"] {
         let mut files = BTreeMap::new();
         install_into(&mut files, harness);
         files.insert(
             format!("{HOME}/.bfm/harness.toml"),
-            "version = 2\nurl = \"http://127.0.0.1:8081\"\nnamespace = \"default\"\n".to_owned(),
+            "version = 2\nurl = \"http://127.0.0.1:8081\"\n".to_owned(),
         );
         let r = run_harness_doctor_with(&probe(files.clone(), ok_answer())).await;
         assert_eq!(r.exit_code, 0, "{harness}: {:?}", r.err);
@@ -280,25 +239,11 @@ async fn an_openclaw_only_install_reaches_the_bridge_checks() {
 }
 
 #[tokio::test]
-async fn an_unreachable_namespace_is_a_failure() {
-    let answer: Answer = Arc::new(|_| {
-        json(
-            true,
-            200,
-            r#"{"items":["other"],"nextCursor":null,"total":1}"#,
-        )
-    });
-    let r = run_harness_doctor_with(&probe(installed_files(), answer)).await;
-    assert_eq!(r.exit_code, 1);
-    assert!(r.err[0].contains("does not reach namespace default - it reaches other, so every observation it posts is refused"), "{:?}", r.err);
-}
-
-#[tokio::test]
 async fn a_socket_failure_names_the_reason() {
     let answer: Answer =
         Arc::new(|_| Err(ProbeError::new(Some("ECONNREFUSED"), "connection refused")));
     let r = run_harness_doctor_with(&probe(installed_files(), answer)).await;
-    assert!(r.err[0].starts_with("bridge reachability: http://127.0.0.1:8081/v1/namespaces is unreachable - the server answered but the BFM service is not running"), "{:?}", r.err);
+    assert!(r.err[0].starts_with("bridge reachability: http://127.0.0.1:8081/v1/memories is unreachable - the server answered but the BFM service is not running"), "{:?}", r.err);
 }
 
 #[tokio::test]
@@ -462,7 +407,8 @@ async fn a_configured_aclp_endpoint_must_admit_a_notification() {
     let mut files = installed_files();
     files.insert(
         format!("{HOME}/.bfm/harness.toml"),
-        "version = 2\nurl = \"http://127.0.0.1:8081\"\nnamespace = \"default\"\naclp_url = \"http://127.0.0.1:8082/aclp\"\n".to_owned(),
+        "version = 2\nurl = \"http://127.0.0.1:8081\"\naclp_url = \"http://127.0.0.1:8082/aclp\"\n"
+            .to_owned(),
     );
     let answer = |aclp: u16| -> Answer {
         Arc::new(move |url| {
@@ -472,12 +418,6 @@ async fn a_configured_aclp_endpoint_must_admit_a_notification() {
                     status: aclp,
                     json: None,
                 })
-            } else if url.contains("/v1/namespaces") {
-                json(
-                    true,
-                    200,
-                    r#"{"items":["default"],"nextCursor":null,"total":1}"#,
-                )
             } else {
                 json(true, 200, r#"{"memories":[]}"#)
             }
@@ -650,7 +590,7 @@ async fn a_legacy_harness_json_is_still_read_until_install_converts_it() {
     files.remove(&format!("{HOME}/.bfm/harness.toml"));
     files.insert(
         format!("{HOME}/.bfm/harness.json"),
-        r#"{"version":2,"url":"http://127.0.0.1:8081","namespace":"default"}"#.to_owned(),
+        r#"{"version":2,"url":"http://127.0.0.1:8081"}"#.to_owned(),
     );
     let r = run_harness_doctor_with(&probe(files, ok_answer())).await;
     assert!(!r.err.join("\n").contains("carries no url"), "{:?}", r.err);

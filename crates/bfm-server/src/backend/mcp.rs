@@ -127,7 +127,6 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
         let mut f: Vec<(&'static str, Value)> = Vec::new();
         put(&mut f, "prompt", opt_s(&req.prompt));
         put(&mut f, "mode", opt_s(&req.mode));
-        put(&mut f, "namespace", opt_s(&req.namespace));
         put(
             &mut f,
             "combinations",
@@ -370,21 +369,10 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
         self.call(principal, call).await
     }
 
-    async fn list_namespaces(
-        &self,
-        principal: &AccessContext<'_>,
-    ) -> Result<Vec<String>, McpError> {
-        self.b
-            .svc
-            .list_namespaces(principal)
-            .await
-            .map_err(fault_err)
-    }
-
     async fn count_memories(&self, principal: &AccessContext<'_>, req: &CountReq) -> McpResult {
         let r = CountRequest {
             group_by: s(&req.group_by),
-            namespace: opt_s(&req.namespace),
+            namespace: None,
             category: opt_s(&req.category),
             entity_ref: opt_s(&req.entity_ref),
             since: opt_s(&req.since),
@@ -399,16 +387,15 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
 
     async fn changes(&self, principal: &AccessContext<'_>, req: &ChangesReq) -> McpResult {
         let svc = &*self.b.svc;
-        let ns = opt_s(&req.namespace);
         let cs = svc
-            .changes_scope(principal, ns.as_ref())
+            .changes_scope(principal, None)
             .await
             .map_err(fault_err)?;
         let input = ChangesInput {
             memories: &cs.memories,
             corrections: &cs.corrections,
             namespaces: &cs.read,
-            namespace: req.namespace.as_deref(),
+            namespace: None,
             token_id: principal.token_id,
             admin: principal.capabilities.admin,
             now: &cs.now,

@@ -6,16 +6,9 @@ use std::path::Path;
 
 async fn rebuild<S: StorageLike>(cfg: &Config, args: &[String], storage: &S) -> CommandResult {
     if args.first().map(String::as_str) != Some("rebuild") {
-        return CommandResult::fail(vec![
-            "usage: bfm stats rebuild [--namespace <name>]".to_owned(),
-        ]);
+        return CommandResult::fail(vec!["usage: bfm stats rebuild".to_owned()]);
     }
-    let ns = args
-        .iter()
-        .position(|a| a == "--namespace")
-        .and_then(|i| args.get(i + 1))
-        .map(String::as_str)
-        .unwrap_or(&cfg.default_namespace);
+    let ns = bfm_core::namespaces::NAMESPACE;
     let now = bfm_service::settings::now_epoch_ms();
     match bfm_service::overview_stats::rebuild(storage, Path::new(&cfg.data_dir), ns, now).await {
         Ok(stats) => match serde_json::to_string_pretty(&stats) {

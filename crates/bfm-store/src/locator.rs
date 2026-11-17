@@ -94,30 +94,6 @@ pub fn memory_locator_for(frontmatter: &MemoryFrontmatter) -> Result<String, Sto
     ))
 }
 
-/// A configured namespace the encoding would rewrite is refused at startup,
-/// with both spellings, because a rewritten namespace would split its records
-/// across two trees.
-pub fn assert_namespace_dirs_stable(namespaces: &[String]) -> Result<(), StoreError> {
-    let rewritten: Vec<String> = namespaces
-        .iter()
-        .filter(|namespace| encode_namespace(namespace) != **namespace)
-        .map(|namespace| {
-            format!(
-                "{} would be stored as {}",
-                Value::from(namespace.as_str()),
-                encode_namespace(namespace)
-            )
-        })
-        .collect();
-    if rewritten.is_empty() {
-        return Ok(());
-    }
-    Err(StoreError::message(format!(
-        "configured namespace names must use only letters, digits, _ and -: {}; rename the namespace in the config and its directory under the data directory",
-        rewritten.join("; ")
-    )))
-}
-
 /// `path.resolve`: absolute against the current directory and lexically clean.
 /// Symlinks are deliberately not resolved, exactly as `path.resolve` leaves
 /// them.
@@ -311,21 +287,6 @@ mod tests {
             error.to_string(),
             "memory \"created\" is not an ISO timestamp: yesterday"
         );
-    }
-
-    #[test]
-    fn configured_namespaces_the_encoding_would_rewrite_are_refused_with_both_spellings() {
-        assert!(
-            assert_namespace_dirs_stable(&["default".to_owned(), "team_eu-1".to_owned()]).is_ok()
-        );
-        let error = refused(
-            assert_namespace_dirs_stable(&["default".to_owned(), "team.eu".to_owned()]),
-            "rewritten namespace",
-        )
-        .to_string();
-        assert!(error.contains("\"team.eu\""), "{error}");
-        assert!(error.contains("team~002eeu"), "{error}");
-        assert!(error.contains("rename the namespace"), "{error}");
     }
 
     #[test]

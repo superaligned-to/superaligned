@@ -85,7 +85,7 @@ pub async fn pass<E: Edition>(cfg: &Config, edition: &E, scheduled: bool) {
         Ok(s) => {
             sweep_all(
                 &entries,
-                edition.swept_namespaces(&entries),
+                vec![bfm_core::namespaces::NAMESPACE.to_owned()],
                 at,
                 s.as_deref(),
             )

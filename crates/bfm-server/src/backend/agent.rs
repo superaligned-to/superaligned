@@ -16,9 +16,7 @@ use bfm_store::port::StorageLike;
 use serde_json::Value;
 
 use super::admin_views::alerts;
-use super::agent_conv::{
-    bflag, bnum, braw, bstr, fault_of_admin, list_response, n, obj, qs, qstr, s, strs,
-};
+use super::agent_conv::{bflag, bnum, braw, bstr, fault_of_admin, n, obj, qs, qstr, s};
 use super::agent_search::{SearchPage, SearchPageReq, search_page};
 use super::{ServiceBackend, fail_of};
 use crate::mcp::tools::GET_MANY_MAX;
@@ -264,10 +262,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             let eff = svc.settings().read().await;
             Ok(Out::Json(health_json(svc.health().await, &eff.0, access)))
         }
-        "GET /v1/namespaces" => match svc.list_namespaces(access).await {
-            Ok(names) => list_response(c, &names, Clone::clone, false, strs),
-            Err(f) => Err(fail_of(&f)),
-        },
         "GET /v1/memories/counts" => svc
             .count_memories(
                 access,

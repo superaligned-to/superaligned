@@ -229,8 +229,7 @@ async fn service<S: StorageLike + 'static>(
         .await
         .expect("initialize memory storage");
     let raw = serde_json::from_str::<Value>(&serde_json::json!({
-        "data_dir": dir.to_string_lossy(), "storage_driver": "sqlite", "listen_address": "127.0.0.1",
-        "namespaces": [{"name": "team"}, {"name": "archive"}]
+        "data_dir": dir.to_string_lossy(), "storage_driver": "sqlite", "listen_address": "127.0.0.1"
     }).to_string()).expect("service config JSON");
     let cfg = parse_config(&raw, &Env::new(), "/nonexistent-home").expect("service config");
     let client = create_llm_client(LlmOptions {

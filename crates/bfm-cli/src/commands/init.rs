@@ -26,14 +26,13 @@ use super::init_discover::{
     keyed_origins, ollama_base, probe_note, render,
 };
 use super::init_plan::{
-    CliBackend, InitAnswers, OWNED_KEYS, QUICK_SETUP_EMBEDDING_ID, QUICK_SETUP_NAMESPACES,
-    QuickSetupEnv, ROUTE_KEYS, StorageChoice, build_config, check_prompt, collected_secrets,
-    defaults, directories_to_create, final_line, is_loopback_url, keep_prev_embedding,
-    keep_prev_llm, merge_config, models_state, parse_namespaces, quick_setup_models,
-    quick_setup_provider, read_quick_setup_env, reembed_prompt, restart_hint, review_lines,
-    route_problem, same_store, schema_defaults, should_auto_start, space_changed, storage_labels,
-    terms_note, validate_built_config, validate_data_dir, validate_port, validate_postgres_url,
-    validate_url,
+    CliBackend, InitAnswers, OWNED_KEYS, QUICK_SETUP_EMBEDDING_ID, QuickSetupEnv, ROUTE_KEYS,
+    StorageChoice, build_config, check_prompt, collected_secrets, defaults, directories_to_create,
+    final_line, is_loopback_url, keep_prev_embedding, keep_prev_llm, merge_config, models_state,
+    quick_setup_models, quick_setup_provider, read_quick_setup_env, reembed_prompt, restart_hint,
+    review_lines, route_problem, same_store, schema_defaults, should_auto_start, space_changed,
+    storage_labels, terms_note, validate_built_config, validate_data_dir, validate_port,
+    validate_postgres_url, validate_url,
 };
 use super::postgres::{host_pin, run_install};
 use crate::args::{has, index_of};
@@ -739,10 +738,6 @@ async fn collect(det: &mut Detected, prev: Option<&Config>, env: &Env) -> Ask<In
     ask_routes(&mut a, det, prev, env, false)?;
     let ollama = det.ollama.clone();
     ask_embeddings(&mut a, prev, ollama.as_ref(), env).await?;
-    let ns = text("Namespaces, comma separated", Some("team"), |v| {
-        parse_namespaces(v).err()
-    })?;
-    a.namespaces = parse_namespaces(&ns).unwrap_or_default();
     a.listen_address = if select(
         "Who should reach this server?",
         vec![
@@ -784,10 +779,6 @@ async fn collect_quick(sys: &Sys, prev: Option<&Config>) -> Ask<Quick> {
     let d = defaults();
     let mut a = InitAnswers {
         data_dir: d.data_dir.to_owned(),
-        namespaces: QUICK_SETUP_NAMESPACES
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect(),
         listen_address: d.listen_address.to_owned(),
         listen_port: d.listen_port,
         ..InitAnswers::default()
@@ -1452,7 +1443,6 @@ mod tests {
             embedding_base_url: "http://127.0.0.1:11434/v1".to_owned(),
             embedding_model: "nomic-embed-text".to_owned(),
             embedding_dimensions: Some(768),
-            namespaces: vec!["team".to_owned()],
             listen_address: "127.0.0.1".to_owned(),
             listen_port: 8787,
             ..InitAnswers::default()

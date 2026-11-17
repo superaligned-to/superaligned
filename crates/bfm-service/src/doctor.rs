@@ -178,24 +178,6 @@ pub fn error_of(response: &ProbeResponse) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// `GET /v1/namespaces` answers with one page `{items, nextCursor, total}`.
-#[must_use]
-pub fn namespaces_of(response: &ProbeResponse) -> Vec<String> {
-    response
-        .json
-        .as_ref()
-        .and_then(|body| body.as_ref().ok())
-        .and_then(|body| body.get("items"))
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// How a refusal reads: a credential problem, a gateway in front of a down
 /// service, or a bare status.
 #[must_use]
@@ -397,14 +379,14 @@ mod tests {
     async fn a_socket_failure_keeps_its_reason() {
         let outcome = probe_once(
             &FailingFetch,
-            "http://127.0.0.1:8787/v1/namespaces",
+            "http://127.0.0.1:8787/v1/memories",
             &ProbeRequest::default(),
             5000,
         )
         .await;
         match outcome {
             ProbeOutcome::Unreachable(message) => {
-                assert!(message.starts_with("http://127.0.0.1:8787/v1/namespaces is unreachable"));
+                assert!(message.starts_with("http://127.0.0.1:8787/v1/memories is unreachable"));
                 assert!(message.contains(SERVICE_DOWN), "{message}");
             }
             ProbeOutcome::Answered(_) => panic!("the fetch failed"),
