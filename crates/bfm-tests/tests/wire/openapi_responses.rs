@@ -36,7 +36,7 @@ fn type_ok(want: &str, v: &Value) -> bool {
         "array" => v.is_array(),
         "object" => v.is_object(),
         "number" => v.is_number(),
-        "integer" => v.is_i64() || v.is_u64() || v.as_f64().is_some_and(|f| f.fract() == 0.0),
+        "integer" => v.is_i64() || v.is_u64(),
         _ => false,
     }
 }

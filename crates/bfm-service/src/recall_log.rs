@@ -72,9 +72,15 @@ pub struct RecallLogEntry {
     /// `{ id: score }`, the shape readers index by id. Kept as raw
     /// JSON so an unknown field still round-trips.
     pub scores: Value,
+    #[serde(serialize_with = "rounded")]
     pub packed_tokens: f64,
     pub truncated: bool,
+    #[serde(serialize_with = "rounded")]
     pub latency_ms: f64,
+}
+
+fn rounded<S: serde::Serializer>(x: &f64, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_i64(x.round() as i64)
 }
 
 /// The input the writer builds one entry from.

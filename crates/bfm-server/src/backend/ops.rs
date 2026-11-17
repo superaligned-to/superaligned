@@ -7,9 +7,10 @@ use bfm_store::port::StorageLike;
 use serde_json::Value;
 
 use super::agent::recall_in;
-use super::agent_conv::{bflag, bnum, braw, bstr, json_of, list_response, n, obj, qstr, s};
+use super::agent_conv::{bflag, bnum, braw, bstr, list_response, n, obj, qstr, s};
 use super::{ServiceBackend, fail_of};
 use crate::seam::{Call, Fail, Out};
+use bfm_core::json::ser;
 
 fn to_value(v: &Value) -> serde_json::Value {
     serde_json::from_str(&v.to_string()).unwrap_or(serde_json::Value::Null)
@@ -73,7 +74,7 @@ fn undo_json(o: &bfm_service::correction_apply::CorrectionUndoOutcome) -> Value 
         out.push(("successorId", s(r)));
     }
     if let Some(r) = &o.restored {
-        out.push(("restored", json_of(r)));
+        out.push(("restored", ser(r)));
     }
     if o.ledger_dropped {
         out.push(("ledgerDropped", Value::Bool(true)));
@@ -243,7 +244,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         "GET /v1/imports/{id}" => svc
             .import_status(p, &id())
             .await
-            .map(|job| Out::Json(json_of(&job)))
+            .map(|job| Out::Json(ser(&job)))
             .map_err(|f| fail_of(&f)),
         "GET /v1/documents" => match svc.list_documents(p).await {
             Err(f) => Err(fail_of(&f)),
@@ -252,7 +253,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 &docs,
                 |d| format!("{}:{}", d.imported_at, d.slug),
                 true,
-                |page| Value::Array(page.iter().map(json_of).collect()),
+                |page| Value::Array(page.iter().map(ser).collect()),
             ),
         },
         "POST /v1/memories/confirm" => svc
@@ -275,7 +276,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 },
             )
             .await
-            .map(|report| Out::Json(json_of(&report)))
+            .map(|report| Out::Json(ser(&report)))
             .map_err(|f| fail_of(&f)),
         "POST /v1/corrections/{id}/undo" => svc
             .undo_correction(p, &id())

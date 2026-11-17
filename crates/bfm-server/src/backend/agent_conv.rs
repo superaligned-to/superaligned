@@ -52,13 +52,6 @@ pub fn qstr(url: &ParsedUrl, k: &str) -> Option<String> {
     url.get(k).map(str::to_owned)
 }
 
-pub fn json_of<T: serde::Serialize>(v: &T) -> Value {
-    serde_json::to_string(v)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .unwrap_or(Value::Null)
-}
-
 pub fn fault_of_admin(err: AdminError) -> Fault {
     match err {
         AdminError::Service(e) => Fault::service(

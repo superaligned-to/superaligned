@@ -13,6 +13,22 @@ pub fn num(x: f64) -> Value {
     Value::from(x)
 }
 
+fn whole(v: &mut Value) {
+    match v {
+        Value::Number(n) if n.is_f64() => *v = num(n.as_f64().unwrap_or_default()),
+        Value::Array(items) => items.iter_mut().for_each(whole),
+        Value::Object(entries) => entries.values_mut().for_each(whole),
+        _ => {}
+    }
+}
+
+#[must_use]
+pub fn ser<T: serde::Serialize>(v: &T) -> Value {
+    let mut out = serde_json::to_value(v).unwrap_or(Value::Null);
+    whole(&mut out);
+    out
+}
+
 #[must_use]
 pub fn s(text: &str) -> Value {
     Value::String(text.to_owned())
@@ -46,6 +62,22 @@ mod tests {
         assert_eq!(num(3.0).to_string(), "3");
         assert_eq!(num(-0.0).to_string(), "0");
         assert_eq!(num(0.5).to_string(), "0.5");
+    }
+
+    #[test]
+    fn ser_writes_whole_numbers_as_integers() {
+        #[derive(serde::Serialize)]
+        struct Row {
+            n: f64,
+            r: f64,
+            xs: Vec<f64>,
+        }
+        let row = Row {
+            n: 4000.0,
+            r: 0.5,
+            xs: vec![2.0],
+        };
+        assert_eq!(ser(&row).to_string(), r#"{"n":4000,"r":0.5,"xs":[2]}"#);
     }
 
     #[test]

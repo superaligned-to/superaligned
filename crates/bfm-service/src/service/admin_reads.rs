@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use bfm_core::access::AccessContext;
 use bfm_core::base64url::{base64_url_decode, base64_url_encode};
-use bfm_core::json::num;
+use bfm_core::json::{num, ser};
 use bfm_core::temporal::{iso_instant, parse_instant};
 use bfm_store::port::StorageLike;
 use serde_json::{Map, Value};
@@ -70,13 +70,6 @@ pub struct RecallLogIn {
 
 fn text_of(v: f64) -> String {
     num(v).to_string()
-}
-
-fn ser<T: serde::Serialize>(v: &T) -> Value {
-    serde_json::to_string(v)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .unwrap_or(Value::Null)
 }
 
 fn iso(ms: f64) -> String {

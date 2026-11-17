@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use bfm_core::access::AccessContext;
 use bfm_core::graph::store::GraphStore;
+use bfm_core::json::ser;
 use bfm_core::recall::RecallDeps;
 use bfm_store::port::StorageLike;
 use serde_json::Map;
@@ -37,13 +38,6 @@ fn overrides_of(c: &Value) -> RecallOverrides {
         mmr_lambda: num_of(c, "mmrLambda"),
         ..RecallOverrides::default()
     }
-}
-
-fn ser<T: serde::Serialize>(v: &T) -> Value {
-    serde_json::to_string(v)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .unwrap_or(Value::Null)
 }
 
 pub(crate) struct SweepEnv<S: StorageLike + 'static> {
