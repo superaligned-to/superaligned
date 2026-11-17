@@ -114,13 +114,13 @@ An unreadable `sslrootcert` file stops the boot with an error.
 
 ## Health
 
-| Path         | Meaning                                                                 |
-| ------------ | ----------------------------------------------------------------------- |
-| `/healthz`   | Liveness. Always `200` while the process runs                           |
-| `/readyz`    | Readiness. `200` `{"ok":true}`, or `503` `{"ok":false,"reasons":[...]}` |
-| `/v1/health` | Details, including the database state                                   |
+| Path         | Meaning                                                 |
+| ------------ | ------------------------------------------------------- |
+| `/healthz`   | Liveness. Always `200` while the process runs           |
+| `/readyz`    | Readiness. `200` `{"ok":true}`, or `503` `{"ok":false}` |
+| `/v1/health` | Details, including the database state                   |
 
-`/readyz` reasons are `database_unreachable`, `schema_stale` and `embeddings_warming`. The image's Docker `HEALTHCHECK` runs `bfm-server probe`, which calls `/readyz` on `BFM_LISTEN_PORT`.
+When `/readyz` answers `503`, the server log line `not ready` lists the reasons: `database_unreachable`, `schema_stale` or `embeddings_warming`. The image's Docker `HEALTHCHECK` runs `bfm-server probe`, which calls `/readyz` on `BFM_LISTEN_PORT`.
 
 ## Updating
 

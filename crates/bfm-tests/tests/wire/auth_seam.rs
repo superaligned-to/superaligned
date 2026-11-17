@@ -324,10 +324,7 @@ async fn readyz_answers_without_a_credential_and_healthz_ignores_it() {
 
     let res = request(cold.port, &host, get("/readyz")).await;
     assert_eq!(res.status, 503);
-    assert_eq!(
-        res.body,
-        r#"{"ok":false,"reasons":["database_unreachable","embeddings_warming"]}"#
-    );
+    assert_eq!(res.body, r#"{"ok":false}"#);
     let health = request(cold.port, &host, get("/healthz")).await;
     assert_eq!(health.status, 200);
 

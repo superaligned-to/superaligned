@@ -212,9 +212,11 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
     });
     let got = parse(&exchange(live.port, wire(&spec, &host)).await, &host);
     assert_eq!(got.status, 500);
+    let id = got.headers.get("x-request-id").cloned().unwrap_or_default();
+    assert_eq!(id.len(), 32);
     assert_eq!(
         got.body,
-        r#"{"error":{"code":"internal","message":"handler exploded"}}"#
+        format!(r#"{{"error":{{"code":"internal","message":"internal error; request id {id}"}}}}"#)
     );
     assert_eq!(
         got.headers.get("content-type").map(String::as_str),

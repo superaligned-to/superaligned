@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use crate::seam::{Fail, code_of};
+use bfm_core::log;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reply {
@@ -63,8 +64,26 @@ pub fn err_reply(status: u16, msg: &str) -> Reply {
     Reply::json(status, &err_body(code_of(status), msg))
 }
 
+/// The one body every unexpected failure answers; the detail stays in the log.
+#[must_use]
+pub fn internal_reply() -> Reply {
+    let msg = match log::request_id() {
+        Some(id) => format!("internal error; request id {id}"),
+        None => "internal error".to_owned(),
+    };
+    Reply::json(500, &err_body("internal", &msg))
+}
+
 #[must_use]
 pub fn fail_reply(fail: &Fail) -> Reply {
+    if fail.code == "internal" {
+        log::error(
+            "server",
+            "request failed",
+            &[("error", Value::String(fail.message.clone()))],
+        );
+        return internal_reply();
+    }
     let reply = Reply::json(fail.status, &err_body(fail.code, &fail.message));
     if fail.status == 429 {
         return reply.with_header("retry-after", RETRY_AFTER_SECS);

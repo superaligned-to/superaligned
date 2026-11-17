@@ -60,6 +60,11 @@ pub fn scoped<T>(slot: &mut Option<Scope>, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+#[must_use]
+pub fn request_id() -> Option<String> {
+    SCOPE.with(|c| c.borrow().as_ref().map(|sc| sc.id.clone()))
+}
+
 pub fn set_namespace(ns: &str) {
     SCOPE.with(|c| {
         if let Some(sc) = c.borrow_mut().as_mut() {
