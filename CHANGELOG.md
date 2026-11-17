@@ -6,8 +6,14 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 
 ## [0.2.0] - 2026-11-17
 
+### Features
+
+- **sdk-rust:** Read the memory graph and show linking and ingest in the README
+
 ### Fixes
 
+- **guards:** Count bfm-scrub as an internal shipped crate
+- **deps:** Pin the bfm-scrub path dependency version for cargo-deny
 - **service:** Answer 503 unavailable when the extraction model refuses the key
 - **store:** Refuse a store that holds data under an old namespace
 - **server:** Accept a null namespace argument and run queued jobs in the one pool
@@ -21,6 +27,7 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 
 ### Refactors
 
+- **scrub:** Keep bfm-scrub as an internal crate
 - **sdk-ts:** Rename the npm scope to @superaligned
 - Rename gate to auth, checks and locks
 - Remove namespaces from the engine, server and CLI
@@ -41,6 +48,9 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 
 ### Documentation
 
+- **libs:** Shorten the crate READMEs
+- **api:** Show linking, ingest and the graph, not just one write
+- **changelog:** Separate the package changelog sections
 - Remove namespaces
 - Drop mentions of the dashboard, editions and namespaces
 - Correct install commands and remove the dashboard recording
@@ -52,37 +62,15 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 
 ### Chores
 
-- **deps:** Ignore the chrono unmaintained advisory until 2027-02-01
-- **scripts:** Delete the custom typescript checker
-- **sdks:** Refresh the recorded contract commit
-## [sdk-rs-v0.1.1] - 2026-11-15
-
-### Features
-
-- **sdk-rust:** Read the memory graph and show linking and ingest in the README
-
-### Fixes
-
-- **guards:** Count bfm-scrub as an internal shipped crate
-- **deps:** Pin the bfm-scrub path dependency version for cargo-deny
-
-### Refactors
-
-- **scrub:** Keep bfm-scrub as an internal crate
-
-### Documentation
-
-- **libs:** Shorten the crate READMEs
-- **api:** Show linking, ingest and the graph, not just one write
-- **changelog:** Separate the package changelog sections
-
-### Chores
-
 - Apply biome formatting to the SDK docs and hook test
 - **release:** Prepare bfm-reldate 0.1.1
 - **release:** Prepare bfm-beam 0.1.1
 - **release:** Prepare bfm-ctxpack 0.1.1
 - **release:** Prepare bfm 0.1.1
+- **deps:** Ignore the chrono unmaintained advisory until 2027-02-01
+- **scripts:** Delete the custom typescript checker
+- **sdks:** Refresh the recorded contract commit
+- **release:** Prepare 0.2.0
 ## [0.1.0] - 2026-11-15
 
 ### Features
