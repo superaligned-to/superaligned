@@ -89,7 +89,7 @@ fn a_rust_written_config_reads_back_identically() {
             "backup_pg_dump": "off",
             "storage_driver": "postgres",
             "database_url": "postgres://user@host/db",
-            "mmr_lambda": 0.5
+            "llm_concurrency": 5
         }"#,
     )
     .unwrap_or_else(|error| panic!("{error}"));

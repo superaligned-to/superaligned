@@ -43,6 +43,8 @@ use super::policy::{IngestPolicy, categories_of, vocabulary_for};
 use super::vectors::{ArmedSearch, VectorHalf, arm_one, read_set_vectors, snapshot};
 use super::write::tag_of;
 
+const CORRECTION_CONFIDENCE_FLOOR: f64 = 0.75;
+
 #[derive(Clone, Debug)]
 pub struct ObserveRequest {
     pub session_key: String,
@@ -517,7 +519,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 &outcome.written,
                 &pending,
                 &id_corrections,
-                eff.num("correction_confidence_floor"),
+                CORRECTION_CONFIDENCE_FLOOR,
             )
             .await?
         } else {

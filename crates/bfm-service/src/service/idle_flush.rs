@@ -16,6 +16,8 @@ pub const IDLE_FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 
 pub const MAX_FLUSH_PER_TICK: usize = 8;
 
+pub const WORKERS: usize = 4;
+
 #[derive(Clone)]
 pub(crate) struct SavedAccess {
     pub(super) token_id: String,
@@ -103,8 +105,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             due.push((access, req));
         }
         let mut flushed = 0;
-        let workers = (self.cfg.ingest_queue_workers as usize).max(1);
-        for chunk in due.chunks(workers) {
+        for chunk in due.chunks(WORKERS) {
             let runs = chunk.iter().map(|(access, req)| {
                 Box::pin(async move {
                     match self.observe(&access.context(), req).await {

@@ -82,7 +82,6 @@ pub(super) fn alerts(entries: &StoreEntries, access: &AccessContext<'_>) -> Resu
                 (
                     "llm",
                     obj(vec![
-                        keep(&e, "llm_provider", "provider"),
                         keep(&e, "llm_base_url", "baseUrl"),
                         keep(&e, "model_fast", "modelFast"),
                         keep(&e, "model_deep", "modelDeep"),

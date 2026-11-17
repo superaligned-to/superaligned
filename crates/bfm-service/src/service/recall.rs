@@ -24,6 +24,8 @@ use super::recorder::Served;
 use super::vectors::{ArmedSearch, EXCEEDED, arm_one, arm_with_turns};
 use super::{MemoryService, MsFn, require_text};
 
+const PROMPT_MIN_SIMILARITY: f64 = 0.55;
+
 pub type Stages = Vec<(&'static str, f64)>;
 
 struct Laps {
@@ -204,10 +206,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         };
         laps.lap("context");
         let width = seed_width(limit, settings.budget_tokens as i64);
-        let include_source = req
-            .overrides
-            .include_source
-            .unwrap_or_else(|| eff.flag("recall_include_source"));
+        let include_source = req.overrides.include_source.unwrap_or(true);
         let turn_idx = if include_source {
             self.turn_index(context.read_namespaces).await
         } else {
@@ -304,7 +303,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .as_ref()
             .map_or(&[][..], |seeds| seeds.vector.as_slice());
         let abstained = matches!(req.surface, Some(Surface::Hook | Surface::Aclp))
-            .then(|| eff.num("recall_prompt_min_similarity"))
+            .then_some(PROMPT_MIN_SIMILARITY)
             .and_then(|floor| {
                 let best = abstain_below(result.trace.as_ref()?, turn_vector, floor)?;
                 Some((best, floor))

@@ -10,9 +10,11 @@ use serde_json::Map;
 use serde_json::Value;
 
 use crate::agent_settings::migrate_stored_settings;
+use crate::buffer::{BUFFER_MAX_MINUTES, BUFFER_MAX_TURNS, EXTRACTION_MIN_CHARS};
 use crate::config::Config;
 use crate::config::validate::type_name;
 use crate::extraction::{extraction_guidance, extraction_instruction};
+use crate::service::SEMANTIC_DEDUP_THRESHOLD;
 use crate::signal::default_signal_words;
 
 use super::schema::{AUDIT_TAIL, SECRET_KEYS, SettingsError, StoreEntries, editable_keys};
@@ -459,14 +461,9 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
             _ => Vec::new(),
         }
     };
-    let extraction_min_chars = number("extraction_min_chars");
-    let min_chars = if extraction_min_chars == 0 {
-        "Every turn counts toward extraction, however short.".to_owned()
-    } else {
-        format!(
-            "A session's turns are held until they add up to {extraction_min_chars} characters; below that nothing is sent."
-        )
-    };
+    let min_chars = format!(
+        "A session's turns are held until they add up to {EXTRACTION_MIN_CHARS} characters; below that nothing is sent."
+    );
     let high = list_of_signal(effective, "high");
     let default_high: Vec<&str> = default_signal_words()[0].1.clone();
     let phrases = if high == default_high {
@@ -480,8 +477,8 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
     let trigger = format!(
         "Once past that, the session is sent to extraction as soon as a turn carries {phrases}, \
          or after {}, or after {}, whichever comes first.",
-        plural(number("buffer_max_turns"), "turn"),
-        plural(number("buffer_max_minutes"), "minute")
+        plural(BUFFER_MAX_TURNS, "turn"),
+        plural(BUFFER_MAX_MINUTES as u32, "minute")
     );
     let instruction = if [extraction_instruction(), extraction_guidance()]
         .contains(&text("extraction_instruction"))
@@ -516,7 +513,7 @@ pub fn narrative(effective: &StoreEntries) -> Vec<String> {
     };
     let dedup = format!(
         "A fact at or above {} similarity to an existing memory is treated as a duplicate and not written again.",
-        render_number(effective_get(effective, "semantic_dedup_threshold"))
+        SEMANTIC_DEDUP_THRESHOLD
     );
     let queue = format!(
         "The ingest log keeps refused text for {} and its entries for {}.",
@@ -554,13 +551,6 @@ fn list_of_signal<'a>(effective: &'a StoreEntries, level: &str) -> Vec<&'a str> 
             })
             .unwrap_or_default(),
         None => Vec::new(),
-    }
-}
-
-fn render_number(value: Option<&Value>) -> String {
-    match value {
-        Some(Value::Number(n)) => n.to_string(),
-        _ => "0".to_owned(),
     }
 }
 
@@ -868,17 +858,13 @@ mod tests {
 
     #[test]
     fn the_narrative_names_the_resolved_route_of_each_job() {
-        let mut effective: StoreEntries = vec![
+        let effective: StoreEntries = vec![
             ("model_fast".to_owned(), Value::String("f".to_owned())),
             ("judge_enabled".to_owned(), Value::Bool(true)),
             ("judge_model".to_owned(), Value::String("j".to_owned())),
         ]
         .into_iter()
         .collect();
-        effective.insert(
-            "llm_provider".to_owned(),
-            Value::String("openai".to_owned()),
-        );
         let text = narrative(&effective).join("\n");
         assert!(text.contains("Extraction runs on f"), "{text}");
         assert!(text.contains("judged for durability on j"), "{text}");

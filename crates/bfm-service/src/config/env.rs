@@ -14,7 +14,7 @@ const fn ek(name: &'static str, key: &'static str, file: bool) -> EnvKey {
     EnvKey { name, key, file }
 }
 
-pub const ENV_KEYS: [EnvKey; 17] = [
+pub const ENV_KEYS: [EnvKey; 16] = [
     ek("BFM_STORAGE_DRIVER", "storage_driver", true),
     ek("BFM_CACHE_DRIVER", "cache_driver", true),
     ek("BFM_LOG_LEVEL", "log_level", true),
@@ -22,7 +22,6 @@ pub const ENV_KEYS: [EnvKey; 17] = [
     ek("BFM_LISTEN_PORT", "listen_port", false),
     ek("BFM_ALLOW_OPEN_NETWORK", "allow_open_network", false),
     ek("BFM_PUBLIC_URL", "public_url", false),
-    ek("BFM_LLM_PROVIDER", "llm_provider", false),
     ek("BFM_LLM_BASE_URL", "llm_base_url", false),
     ek("BFM_MODEL_FAST", "model_fast", false),
     ek("BFM_MODEL_DEEP", "model_deep", false),

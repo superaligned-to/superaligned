@@ -71,7 +71,6 @@ pub struct Config {
     pub embedding_model: String,
     pub embedding_dimensions: Option<u32>,
     pub embedding_timeout_ms: u32,
-    pub embedding_max_retries: u32,
     pub llm_base_url: String,
     pub llm_api_key: Option<String>,
     pub llm_concurrency: u32,
@@ -80,33 +79,14 @@ pub struct Config {
     pub judge_model: Option<String>,
     pub model_fast: String,
     pub model_deep: String,
-    pub buffer_max_turns: u32,
-    pub buffer_max_minutes: u32,
-    pub extraction_min_chars: u32,
-    pub recall_token_budget: u32,
-    pub recall_max_results: u32,
-    pub recall_include_source: bool,
-    pub mmr_lambda: f64,
-    pub graph_max_hops: u32,
-    pub graph_beam_width: u32,
-    pub graph_min_score: f64,
-    pub graph_hop_decay: f64,
-    pub recall_prompt_min_similarity: f64,
-    pub semantic_dedup_threshold: f64,
-    pub correction_confidence_floor: f64,
     pub never_store_patterns_path: Option<String>,
     pub ingest_log_retention_days: u32,
     pub ingest_log_max_age_days: u32,
     pub ingest_queue_max_depth: u32,
-    pub ingest_queue_workers: u32,
-    pub ingest_queue_max_attempts: u32,
-    pub ingest_queue_lease_secs: u32,
-    pub ingest_queue_done_retention_days: u32,
     pub ingest_max_batch: u32,
     pub ingest_max_body_bytes: u32,
     pub ingest_stream_idle_secs: u32,
     pub ingest_stream_max_items: u32,
-    pub observability_interval_minutes: u32,
     pub backup_driver: BackupDriver,
     pub backup_dir: Option<String>,
     pub backup_time_of_day: String,
@@ -156,13 +136,6 @@ fn optional_number_of(object: &Map<String, Value>, key: &str) -> Option<u32> {
     }
 }
 
-fn ratio_of(object: &Map<String, Value>, key: &str) -> f64 {
-    match field(object, key) {
-        Value::Number(n) => n.as_f64().unwrap_or_default(),
-        _ => 0.0,
-    }
-}
-
 fn strings_of(object: &Map<String, Value>, key: &str) -> Vec<String> {
     match field(object, key) {
         Value::Array(items) => items
@@ -204,7 +177,6 @@ impl Config {
             embedding_model: string_of(object, "embedding_model"),
             embedding_dimensions: optional_number_of(object, "embedding_dimensions"),
             embedding_timeout_ms: number_of(object, "embedding_timeout_ms"),
-            embedding_max_retries: number_of(object, "embedding_max_retries"),
             llm_base_url: string_of(object, "llm_base_url"),
             llm_api_key: optional_string_of(object, "llm_api_key"),
             llm_concurrency: number_of(object, "llm_concurrency"),
@@ -213,33 +185,14 @@ impl Config {
             judge_model: optional_string_of(object, "judge_model"),
             model_fast: string_of(object, "model_fast"),
             model_deep: string_of(object, "model_deep"),
-            buffer_max_turns: number_of(object, "buffer_max_turns"),
-            buffer_max_minutes: number_of(object, "buffer_max_minutes"),
-            extraction_min_chars: number_of(object, "extraction_min_chars"),
-            recall_token_budget: number_of(object, "recall_token_budget"),
-            recall_max_results: number_of(object, "recall_max_results"),
-            recall_include_source: bool_of(object, "recall_include_source"),
-            mmr_lambda: ratio_of(object, "mmr_lambda"),
-            graph_max_hops: number_of(object, "graph_max_hops"),
-            graph_beam_width: number_of(object, "graph_beam_width"),
-            graph_min_score: ratio_of(object, "graph_min_score"),
-            graph_hop_decay: ratio_of(object, "graph_hop_decay"),
-            recall_prompt_min_similarity: ratio_of(object, "recall_prompt_min_similarity"),
-            semantic_dedup_threshold: ratio_of(object, "semantic_dedup_threshold"),
-            correction_confidence_floor: ratio_of(object, "correction_confidence_floor"),
             never_store_patterns_path: optional_string_of(object, "never_store_patterns_path"),
             ingest_log_retention_days: number_of(object, "ingest_log_retention_days"),
             ingest_log_max_age_days: number_of(object, "ingest_log_max_age_days"),
             ingest_queue_max_depth: number_of(object, "ingest_queue_max_depth"),
-            ingest_queue_workers: number_of(object, "ingest_queue_workers"),
-            ingest_queue_max_attempts: number_of(object, "ingest_queue_max_attempts"),
-            ingest_queue_lease_secs: number_of(object, "ingest_queue_lease_secs"),
-            ingest_queue_done_retention_days: number_of(object, "ingest_queue_done_retention_days"),
             ingest_max_batch: number_of(object, "ingest_max_batch"),
             ingest_max_body_bytes: number_of(object, "ingest_max_body_bytes"),
             ingest_stream_idle_secs: number_of(object, "ingest_stream_idle_secs"),
             ingest_stream_max_items: number_of(object, "ingest_stream_max_items"),
-            observability_interval_minutes: number_of(object, "observability_interval_minutes"),
             backup_driver: BackupDriver::parse(enum_of("backup_driver"))
                 .unwrap_or(BackupDriver::None),
             backup_dir: optional_string_of(object, "backup_dir"),
@@ -641,11 +594,6 @@ impl Config {
             "embedding_timeout_ms",
             num(f64::from(self.embedding_timeout_ms)),
         );
-        put(
-            "embedding_max_retries",
-            num(f64::from(self.embedding_max_retries)),
-        );
-        put("llm_provider", Value::String("openai".to_owned()));
         put("llm_base_url", Value::String(self.llm_base_url.clone()));
         put_optional(&mut put, "llm_api_key", self.llm_api_key.as_deref());
         put("llm_concurrency", num(f64::from(self.llm_concurrency)));
@@ -658,44 +606,6 @@ impl Config {
         put_optional(&mut put, "judge_model", self.judge_model.as_deref());
         put("model_fast", Value::String(self.model_fast.clone()));
         put("model_deep", Value::String(self.model_deep.clone()));
-        put("buffer_max_turns", num(f64::from(self.buffer_max_turns)));
-        put(
-            "buffer_max_minutes",
-            num(f64::from(self.buffer_max_minutes)),
-        );
-        put(
-            "extraction_min_chars",
-            num(f64::from(self.extraction_min_chars)),
-        );
-        put(
-            "recall_token_budget",
-            num(f64::from(self.recall_token_budget)),
-        );
-        put(
-            "recall_max_results",
-            num(f64::from(self.recall_max_results)),
-        );
-        put(
-            "recall_include_source",
-            Value::Bool(self.recall_include_source),
-        );
-        put("mmr_lambda", num(self.mmr_lambda));
-        put("graph_max_hops", num(f64::from(self.graph_max_hops)));
-        put("graph_beam_width", num(f64::from(self.graph_beam_width)));
-        put("graph_min_score", num(self.graph_min_score));
-        put("graph_hop_decay", num(self.graph_hop_decay));
-        put(
-            "recall_prompt_min_similarity",
-            num(self.recall_prompt_min_similarity),
-        );
-        put(
-            "semantic_dedup_threshold",
-            num(self.semantic_dedup_threshold),
-        );
-        put(
-            "correction_confidence_floor",
-            num(self.correction_confidence_floor),
-        );
         put_optional(
             &mut put,
             "never_store_patterns_path",
@@ -711,13 +621,6 @@ impl Config {
         );
         for (key, val) in [
             ("ingest_queue_max_depth", self.ingest_queue_max_depth),
-            ("ingest_queue_workers", self.ingest_queue_workers),
-            ("ingest_queue_max_attempts", self.ingest_queue_max_attempts),
-            ("ingest_queue_lease_secs", self.ingest_queue_lease_secs),
-            (
-                "ingest_queue_done_retention_days",
-                self.ingest_queue_done_retention_days,
-            ),
             ("ingest_max_batch", self.ingest_max_batch),
             ("ingest_max_body_bytes", self.ingest_max_body_bytes),
             ("ingest_stream_idle_secs", self.ingest_stream_idle_secs),
@@ -728,10 +631,6 @@ impl Config {
         put(
             "log_level",
             Value::String(self.log_level.as_str().to_owned()),
-        );
-        put(
-            "observability_interval_minutes",
-            num(f64::from(self.observability_interval_minutes)),
         );
         put(
             "backup_driver",
@@ -815,16 +714,17 @@ mod tests {
     }
 
     #[test]
-    fn only_the_openai_compatible_provider_is_accepted() {
-        assert!(parse(r#"{"llm_provider":"openai","judge_model":"j"}"#).is_ok());
-        for old in ["codex", "chatgpt", "claude", "opencode"] {
-            let e = error_of(&format!(r#"{{"llm_provider":"{old}"}}"#));
-            assert!(
-                e.contains("llm_provider") && e.contains("Expected 'openai'"),
-                "{e}"
-            );
-        }
-        for key in ["judge_provider", "extraction_provider", "codex_home"] {
+    fn removed_keys_are_refused_by_name() {
+        assert!(parse(r#"{"judge_model":"j"}"#).is_ok());
+        for key in [
+            "llm_provider",
+            "judge_provider",
+            "extraction_provider",
+            "codex_home",
+            "mmr_lambda",
+            "buffer_max_turns",
+            "ingest_queue_workers",
+        ] {
             let e = error_of(&format!(r#"{{"{key}":"x"}}"#));
             assert!(
                 e.contains(&format!("Unrecognized key(s) in object: '{key}'")),
@@ -892,27 +792,25 @@ mod tests {
         assert_eq!(config.listen_port, 8787);
         assert_eq!(config.storage_driver, StorageDriver::PostgresEmbedded);
         assert_eq!(config.cache_driver, CacheDriver::None);
-        assert_eq!(config.mmr_lambda, 0.7);
         assert_eq!(config.public_url, None);
     }
 
     #[test]
     fn string_numbers_and_booleans_are_coerced() {
-        let config = parse(
-            r#"{"listen_port":"8788","backup_pg_dump":"YES","mmr_lambda":"0.25","buffer_max_turns":"3"}"#,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
+        let config =
+            parse(r#"{"listen_port":"8788","backup_pg_dump":"YES","llm_concurrency":"3"}"#)
+                .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(config.listen_port, 8788);
-        assert_eq!(config.mmr_lambda, 0.25);
-        assert_eq!(config.buffer_max_turns, 3);
+        assert!(config.backup_pg_dump);
+        assert_eq!(config.llm_concurrency, 3);
     }
 
     #[test]
     fn refusal_text_matches_the_recorded_node_text() {
         for (raw, expected) in [
             (
-                r#"{"listen_port":3.5,"mmr_lambda":2,"backup_pg_dump":"maybe","nope":1}"#,
-                "invalid config - listen_port: must be an integer in [1, 65535], got 3.5; mmr_lambda: must be a number in [0, 1]; backup_pg_dump: not a boolean: \"maybe\"; <root>: Unrecognized key(s) in object: 'nope'",
+                r#"{"listen_port":3.5,"backup_pg_dump":"maybe","nope":1}"#,
+                "invalid config - listen_port: must be an integer in [1, 65535], got 3.5; backup_pg_dump: not a boolean: \"maybe\"; <root>: Unrecognized key(s) in object: 'nope'",
             ),
             (
                 r#"{"data_dir":""}"#,

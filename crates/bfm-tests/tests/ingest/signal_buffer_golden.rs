@@ -378,7 +378,7 @@ async fn service_with(
 ) -> (Svc, Arc<Mutex<Vec<bfm_service::ingest_log::LogEntry>>>) {
     use bfm_store::port::StorageLike as _;
     let raw = serde_json::from_str::<Value>(&format!(
-        r#"{{"data_dir":"{}","embedding_api_key":"sk-test","buffer_max_minutes":15}}"#,
+        r#"{{"data_dir":"{}","embedding_api_key":"sk-test"}}"#,
         dir.display()
     ))
     .unwrap_or_else(|e| panic!("{e}"));
@@ -768,7 +768,7 @@ async fn service_with_depth(
 ) -> Svc {
     use bfm_store::port::StorageLike as _;
     let raw = serde_json::from_str::<Value>(&format!(
-        r#"{{"data_dir":"{}","embedding_api_key":"sk-test","buffer_max_minutes":15,"ingest_queue_max_depth":{depth}}}"#,
+        r#"{{"data_dir":"{}","embedding_api_key":"sk-test","ingest_queue_max_depth":{depth}}}"#,
         dir.display()
     ))
     .unwrap_or_else(|e| panic!("{e}"));

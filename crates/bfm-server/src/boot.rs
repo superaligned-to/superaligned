@@ -33,6 +33,7 @@ use crate::serve::{listen, serve};
 use crate::transport::guard_policy_for;
 use bfm_core::log;
 
+const OBSERVABILITY_MINUTES: u64 = 60;
 const WORKER_STACK: usize = 64 * 1024 * 1024;
 
 const RECORD_DRAIN: Duration = Duration::from_secs(4);
@@ -231,7 +232,7 @@ fn embeddings_of(cfg: &Config) -> Result<Option<Arc<dyn Embeddings>>, BootError>
         model: cfg.embedding_model.clone(),
         dimensions: cfg.embedding_dimensions,
         timeout_ms: u64::from(cfg.embedding_timeout_ms),
-        max_retries: cfg.embedding_max_retries,
+        max_retries: bfm_service::embeddings::MAX_RETRIES,
         client: None,
         data_dir: Some(PathBuf::from(&cfg.data_dir)),
     })
@@ -464,10 +465,7 @@ fn spawn_observability(
     mut rx: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let minutes = u64::from(cfg.observability_interval_minutes);
-        if minutes == 0 {
-            return;
-        }
+        let minutes = OBSERVABILITY_MINUTES;
         boot_observe::pass(&cfg, scheduled).await;
         let mut tick = tokio::time::interval(Duration::from_secs(minutes * 60));
         tick.tick().await;

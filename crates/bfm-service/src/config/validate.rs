@@ -168,22 +168,6 @@ pub(crate) fn validate(
             }
             Some(num(number))
         }
-        Validator::Ratio => {
-            let number = match value {
-                Value::Number(number) => number.as_f64(),
-                Value::String(text) => Some(js_number(text)),
-                _ => None,
-            };
-            let Some(number) = number else {
-                issue(issues, path, "Invalid input");
-                return None;
-            };
-            if !number.is_finite() || number < 0.0 || number > 1.0 {
-                issue(issues, path, "must be a number in [0, 1]");
-                return None;
-            }
-            Some(num(number))
-        }
         Validator::Url { transform } => match value {
             Value::String(text) => match url::Url::parse(text) {
                 Ok(u) if matches!(u.scheme(), "http" | "https") => {
@@ -355,7 +339,6 @@ pub(crate) fn default_value(field: &Field) -> Option<Value> {
         }
         Default::Bool(value) => Some(Value::Bool(value)),
         Default::Int(value) => Some(num(value as f64)),
-        Default::Ratio(value) => Some(num(value)),
         Default::EmptyList => Some(Value::Array(Vec::new())),
     }
 }

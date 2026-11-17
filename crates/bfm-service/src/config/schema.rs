@@ -9,7 +9,6 @@ pub(crate) enum Default {
     Str(&'static str),
     Bool(bool),
     Int(i64),
-    Ratio(f64),
     EmptyList,
 }
 
@@ -31,7 +30,6 @@ pub(crate) enum Validator {
         min: i64,
         max: i64,
     },
-    Ratio,
     Url {
         transform: Transform,
     },
@@ -148,10 +146,9 @@ const STORAGE_DRIVERS: [&str; 2] = ["postgres", "postgres-embedded"];
 const LOG_LEVELS: [&str; 3] = ["error", "warn", "info"];
 const NONE_MEMORY: [&str; 2] = ["none", "memory"];
 const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
-const LLM_PROVIDERS: [&str; 1] = ["openai"];
 const BACKUP_DRIVERS: [&str; 2] = ["none", "filesystem"];
 
-pub(crate) const FIELDS: [Field; 73] = [
+pub(crate) const FIELDS: [Field; 52] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -209,7 +206,7 @@ pub(crate) const FIELDS: [Field; 73] = [
     // HTTP port without a second edit.
     Field {
         key: "aclp_listen_port",
-        mutability: Mutability::ReadOnly { registry: 17 },
+        mutability: Mutability::ReadOnly { registry: 15 },
         scope: Scope::Config,
         default: Default::None,
         validator: Validator::Intish { min: 1, max: 65535 },
@@ -295,20 +292,6 @@ pub(crate) const FIELDS: [Field; 73] = [
         },
     },
     Field {
-        key: "embedding_max_retries",
-        mutability: Mutability::ReadOnly { registry: 12 },
-        scope: Scope::Config,
-        default: Default::Int(2),
-        validator: Validator::Intish { min: 0, max: 10 },
-    },
-    Field {
-        key: "llm_provider",
-        mutability: Mutability::Mutable { settings: 1 },
-        scope: Scope::Config,
-        default: Default::Str("openai"),
-        validator: Validator::Enum(&LLM_PROVIDERS),
-    },
-    Field {
         key: "llm_base_url",
         mutability: Mutability::Mutable { settings: 2 },
         scope: Scope::Config,
@@ -332,14 +315,14 @@ pub(crate) const FIELDS: [Field; 73] = [
     },
     Field {
         key: "llm_concurrency",
-        mutability: Mutability::ReadOnly { registry: 13 },
+        mutability: Mutability::ReadOnly { registry: 12 },
         scope: Scope::Config,
         default: Default::Int(2),
         validator: Validator::Intish { min: 1, max: 32 },
     },
     Field {
         key: "llm_timeout_ms",
-        mutability: Mutability::ReadOnly { registry: 14 },
+        mutability: Mutability::ReadOnly { registry: 13 },
         scope: Scope::Config,
         default: Default::Int(120000),
         validator: Validator::Intish {
@@ -376,112 +359,8 @@ pub(crate) const FIELDS: [Field; 73] = [
         validator: Validator::Model,
     },
     Field {
-        key: "buffer_max_turns",
-        mutability: Mutability::Mutable { settings: 8 },
-        scope: Scope::Config,
-        default: Default::Int(8),
-        validator: Validator::Intish { min: 1, max: 200 },
-    },
-    Field {
-        key: "buffer_max_minutes",
-        mutability: Mutability::Mutable { settings: 9 },
-        scope: Scope::Config,
-        default: Default::Int(15),
-        validator: Validator::Intish { min: 1, max: 1440 },
-    },
-    Field {
-        key: "extraction_min_chars",
-        mutability: Mutability::Mutable { settings: 10 },
-        scope: Scope::Config,
-        default: Default::Int(80),
-        validator: Validator::Intish {
-            min: 0,
-            max: 100000,
-        },
-    },
-    Field {
-        key: "recall_token_budget",
-        mutability: Mutability::Mutable { settings: 11 },
-        scope: Scope::Config,
-        default: Default::Int(4000),
-        validator: Validator::Intish {
-            min: 0,
-            max: 100000,
-        },
-    },
-    Field {
-        key: "recall_max_results",
-        mutability: Mutability::Mutable { settings: 12 },
-        scope: Scope::Config,
-        default: Default::Int(0),
-        validator: Validator::Intish { min: 0, max: 500 },
-    },
-    Field {
-        key: "recall_include_source",
-        mutability: Mutability::Mutable { settings: 25 },
-        scope: Scope::Config,
-        default: Default::Bool(true),
-        validator: Validator::Boolish,
-    },
-    Field {
-        key: "mmr_lambda",
-        mutability: Mutability::Mutable { settings: 13 },
-        scope: Scope::Config,
-        default: Default::Ratio(0.7),
-        validator: Validator::Ratio,
-    },
-    Field {
-        key: "graph_max_hops",
-        mutability: Mutability::Mutable { settings: 14 },
-        scope: Scope::Config,
-        default: Default::Int(3),
-        validator: Validator::Intish { min: 0, max: 16 },
-    },
-    Field {
-        key: "graph_beam_width",
-        mutability: Mutability::Mutable { settings: 15 },
-        scope: Scope::Config,
-        default: Default::Int(16),
-        validator: Validator::Intish { min: 0, max: 256 },
-    },
-    Field {
-        key: "graph_min_score",
-        mutability: Mutability::Mutable { settings: 16 },
-        scope: Scope::Config,
-        default: Default::Ratio(0.08),
-        validator: Validator::Ratio,
-    },
-    Field {
-        key: "graph_hop_decay",
-        mutability: Mutability::Mutable { settings: 17 },
-        scope: Scope::Config,
-        default: Default::Ratio(0.75),
-        validator: Validator::Ratio,
-    },
-    Field {
-        key: "recall_prompt_min_similarity",
-        mutability: Mutability::Mutable { settings: 26 },
-        scope: Scope::Config,
-        default: Default::Ratio(0.55),
-        validator: Validator::Ratio,
-    },
-    Field {
-        key: "semantic_dedup_threshold",
-        mutability: Mutability::Mutable { settings: 18 },
-        scope: Scope::Config,
-        default: Default::Ratio(0.92),
-        validator: Validator::Ratio,
-    },
-    Field {
-        key: "correction_confidence_floor",
-        mutability: Mutability::Mutable { settings: 19 },
-        scope: Scope::Config,
-        default: Default::Ratio(0.75),
-        validator: Validator::Ratio,
-    },
-    Field {
         key: "never_store_patterns_path",
-        mutability: Mutability::ReadOnly { registry: 15 },
+        mutability: Mutability::ReadOnly { registry: 14 },
         scope: Scope::Config,
         default: Default::None,
         validator: Validator::Str {
@@ -505,7 +384,7 @@ pub(crate) const FIELDS: [Field; 73] = [
     },
     Field {
         key: "ingest_queue_max_depth",
-        mutability: Mutability::ReadOnly { registry: 25 },
+        mutability: Mutability::ReadOnly { registry: 23 },
         scope: Scope::Config,
         default: Default::Int(10_000),
         validator: Validator::Intish {
@@ -514,39 +393,8 @@ pub(crate) const FIELDS: [Field; 73] = [
         },
     },
     Field {
-        key: "ingest_queue_workers",
-        mutability: Mutability::ReadOnly { registry: 26 },
-        scope: Scope::Config,
-        default: Default::Int(4),
-        validator: Validator::Intish { min: 1, max: 64 },
-    },
-    Field {
-        key: "ingest_queue_max_attempts",
-        mutability: Mutability::ReadOnly { registry: 27 },
-        scope: Scope::Config,
-        default: Default::Int(8),
-        validator: Validator::Intish { min: 1, max: 100 },
-    },
-    Field {
-        key: "ingest_queue_lease_secs",
-        mutability: Mutability::ReadOnly { registry: 28 },
-        scope: Scope::Config,
-        default: Default::Int(300),
-        validator: Validator::Intish {
-            min: 10,
-            max: 86_400,
-        },
-    },
-    Field {
-        key: "ingest_queue_done_retention_days",
-        mutability: Mutability::ReadOnly { registry: 29 },
-        scope: Scope::Config,
-        default: Default::Int(7),
-        validator: Validator::Intish { min: 0, max: 3650 },
-    },
-    Field {
         key: "ingest_max_batch",
-        mutability: Mutability::ReadOnly { registry: 30 },
+        mutability: Mutability::ReadOnly { registry: 24 },
         scope: Scope::Config,
         default: Default::Int(500),
         validator: Validator::Intish {
@@ -556,7 +404,7 @@ pub(crate) const FIELDS: [Field; 73] = [
     },
     Field {
         key: "ingest_max_body_bytes",
-        mutability: Mutability::ReadOnly { registry: 31 },
+        mutability: Mutability::ReadOnly { registry: 25 },
         scope: Scope::Config,
         default: Default::Int(8_388_608),
         validator: Validator::Intish {
@@ -566,14 +414,14 @@ pub(crate) const FIELDS: [Field; 73] = [
     },
     Field {
         key: "ingest_stream_idle_secs",
-        mutability: Mutability::ReadOnly { registry: 32 },
+        mutability: Mutability::ReadOnly { registry: 26 },
         scope: Scope::Config,
         default: Default::Int(60),
         validator: Validator::Intish { min: 1, max: 3_600 },
     },
     Field {
         key: "ingest_stream_max_items",
-        mutability: Mutability::ReadOnly { registry: 33 },
+        mutability: Mutability::ReadOnly { registry: 27 },
         scope: Scope::Config,
         default: Default::Int(1_000_000),
         validator: Validator::Intish {
@@ -583,28 +431,21 @@ pub(crate) const FIELDS: [Field; 73] = [
     },
     Field {
         key: "log_level",
-        mutability: Mutability::ReadOnly { registry: 36 },
+        mutability: Mutability::ReadOnly { registry: 30 },
         scope: Scope::Config,
         default: Default::Str("info"),
         validator: Validator::Enum(&LOG_LEVELS),
     },
     Field {
-        key: "observability_interval_minutes",
-        mutability: Mutability::ReadOnly { registry: 16 },
-        scope: Scope::Config,
-        default: Default::Int(60),
-        validator: Validator::Intish { min: 1, max: 1440 },
-    },
-    Field {
         key: "backup_driver",
-        mutability: Mutability::ReadOnly { registry: 18 },
+        mutability: Mutability::ReadOnly { registry: 16 },
         scope: Scope::Config,
         default: Default::Str("none"),
         validator: Validator::Enum(&BACKUP_DRIVERS),
     },
     Field {
         key: "backup_dir",
-        mutability: Mutability::ReadOnly { registry: 19 },
+        mutability: Mutability::ReadOnly { registry: 17 },
         scope: Scope::Config,
         default: Default::None,
         validator: Validator::Str {
@@ -614,7 +455,7 @@ pub(crate) const FIELDS: [Field; 73] = [
     },
     Field {
         key: "backup_time_of_day",
-        mutability: Mutability::ReadOnly { registry: 20 },
+        mutability: Mutability::ReadOnly { registry: 18 },
         scope: Scope::Config,
         default: Default::Str("03:30"),
         validator: Validator::Str {
@@ -624,49 +465,49 @@ pub(crate) const FIELDS: [Field; 73] = [
     },
     Field {
         key: "backup_keep_daily",
-        mutability: Mutability::ReadOnly { registry: 21 },
+        mutability: Mutability::ReadOnly { registry: 19 },
         scope: Scope::Config,
         default: Default::Int(7),
         validator: Validator::Intish { min: 1, max: 365 },
     },
     Field {
         key: "backup_keep_weekly",
-        mutability: Mutability::ReadOnly { registry: 22 },
+        mutability: Mutability::ReadOnly { registry: 20 },
         scope: Scope::Config,
         default: Default::Int(4),
         validator: Validator::Intish { min: 0, max: 520 },
     },
     Field {
         key: "backup_pg_dump",
-        mutability: Mutability::ReadOnly { registry: 23 },
+        mutability: Mutability::ReadOnly { registry: 21 },
         scope: Scope::Config,
         default: Default::Bool(false),
         validator: Validator::Boolish,
     },
     Field {
         key: "backup_ingest_log_archive_days",
-        mutability: Mutability::ReadOnly { registry: 24 },
+        mutability: Mutability::ReadOnly { registry: 22 },
         scope: Scope::Config,
         default: Default::Int(365),
         validator: Validator::Intish { min: 1, max: 36500 },
     },
     Field {
         key: "pg_pool_max",
-        mutability: Mutability::ReadOnly { registry: 34 },
+        mutability: Mutability::ReadOnly { registry: 28 },
         scope: Scope::Config,
         default: Default::Int(10),
         validator: Validator::Intish { min: 4, max: 1000 },
     },
     Field {
         key: "http_max_connections",
-        mutability: Mutability::ReadOnly { registry: 35 },
+        mutability: Mutability::ReadOnly { registry: 29 },
         scope: Scope::Config,
         default: Default::Int(64),
         validator: Validator::Intish { min: 1, max: 65535 },
     },
     Field {
         key: "allow_open_network",
-        mutability: Mutability::ReadOnly { registry: 37 },
+        mutability: Mutability::ReadOnly { registry: 31 },
         scope: Scope::Config,
         default: Default::Bool(false),
         validator: Validator::Boolish,

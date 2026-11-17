@@ -108,12 +108,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 "limits",
                 obj(vec![
                     ("maxDepth", n(f64::from(self.cfg.ingest_queue_max_depth))),
-                    ("workers", n(f64::from(self.cfg.ingest_queue_workers))),
-                    (
-                        "maxAttempts",
-                        n(f64::from(self.cfg.ingest_queue_max_attempts)),
-                    ),
-                    ("leaseSecs", n(f64::from(self.cfg.ingest_queue_lease_secs))),
+                    ("workers", n(super::idle_flush::WORKERS as f64)),
+                    ("maxAttempts", n(f64::from(super::queue::MAX_ATTEMPTS))),
+                    ("leaseSecs", n(f64::from(super::queue::LEASE_SECS))),
                 ]),
             ),
         ]))

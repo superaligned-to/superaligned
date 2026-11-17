@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use bfm_core::category_vocab::{CategoryDef, CategoryVocab};
 use serde_json::Value;
 
-use crate::buffer::BufferPolicy;
+use crate::buffer::{BUFFER_MAX_MINUTES, BUFFER_MAX_TURNS, BufferPolicy, EXTRACTION_MIN_CHARS};
 use crate::config::Config;
 use crate::extraction::{extraction_guidance, extraction_instruction};
 use crate::profile::{DEFAULT_RESERVED, PRESETS, Vocabulary, resolve};
@@ -11,6 +11,8 @@ use crate::sanitize::{NeverStoreRule, compile_never_store};
 use crate::signal::SignalWords;
 
 use super::settings::Eff;
+
+pub const SEMANTIC_DEDUP_THRESHOLD: f64 = 0.92;
 
 #[derive(Clone, Debug)]
 pub struct IngestPolicy {
@@ -104,9 +106,9 @@ pub fn categories_of(v: &Vocabulary) -> Result<CategoryVocab, String> {
 pub fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> IngestPolicy {
     IngestPolicy {
         buffer: BufferPolicy {
-            buffer_max_turns: eff.num("buffer_max_turns") as u32,
-            buffer_max_minutes: eff.num("buffer_max_minutes"),
-            extraction_min_chars: eff.num("extraction_min_chars"),
+            buffer_max_turns: BUFFER_MAX_TURNS,
+            buffer_max_minutes: BUFFER_MAX_MINUTES,
+            extraction_min_chars: EXTRACTION_MIN_CHARS,
             signal_words: eff.get("signal_words").map(SignalWords::from_json),
         },
         extraction_instruction: eff
@@ -124,7 +126,7 @@ pub fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> Ingest
             .map(str::to_owned),
         judge_enabled: eff.flag("judge_enabled"),
         never_store,
-        semantic_dedup_threshold: eff.num("semantic_dedup_threshold"),
+        semantic_dedup_threshold: SEMANTIC_DEDUP_THRESHOLD,
         extraction_model: crate::llm::select::model_for(&eff.0, crate::llm::Job::Extraction),
         categories: CategoryVocab::builtin(),
         judge_fragment: None,

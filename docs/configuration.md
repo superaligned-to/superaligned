@@ -10,11 +10,6 @@ embedding_driver = "openai-compatible"  # or "none" for keyword-only recall
 embedding_model = "text-embedding-3-small"
 llm_base_url = "https://api.openai.com/v1"  # any OpenAI-compatible endpoint
 model_fast = "gpt-5.5"                  # extraction
-recall_token_budget = 4000
-recall_prompt_min_similarity = 0.6      # hook recall abstains below this
-recall_include_source = true
-buffer_max_turns = 8                    # extract after N turns or
-buffer_max_minutes = 15                 # after N idle minutes
 backup_driver = "none"                  # or "filesystem"
 ```
 
@@ -165,7 +160,6 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 | `BFM_LISTEN_PORT`          | `listen_port`          | `8787`              |
 | `BFM_ALLOW_OPEN_NETWORK`   | `allow_open_network`   | `false`             |
 | `BFM_PUBLIC_URL`           | `public_url`           | none                |
-| `BFM_LLM_PROVIDER`         | `llm_provider`         | `openai`            |
 | `BFM_LLM_BASE_URL`         | `llm_base_url`         | none                |
 | `BFM_MODEL_FAST`           | `model_fast`           | none                |
 | `BFM_MODEL_DEEP`           | `model_deep`           | none                |
@@ -184,19 +178,15 @@ Storage is PostgreSQL only. BFM keeps its tables in the schema `bfm`; add `?sche
 
 ## Ingest queue
 
-Turns from harness hooks and the ACLP endpoint are queued in the store before extraction. Each turn becomes an item in the `ingest_queue` table. An item is claimed under a lease, extracted with its session's other turns, and marked done. A crash returns it to the queue when the lease expires, and a failing batch waits out a growing delay before it is tried again. After `ingest_queue_max_attempts` attempts the item stays failed until you retry it. The ingest log records what became of each observation; the queue holds the work that has not finished yet.
+Turns from harness hooks and the ACLP endpoint are queued in the store before extraction. Each turn becomes an item in the `ingest_queue` table. An item is claimed under a lease, extracted with its session's other turns, and marked done. A crash returns it to the queue when the lease expires, and a failing batch waits out a growing delay before it is tried again. After 8 attempts the item stays failed until you retry it. A claim lasts 300 seconds, 4 extraction batches run at once, and finished items are kept for 7 days. The ingest log records what became of each observation; the queue holds the work that has not finished yet.
 
-| Key                                | Default   | Meaning                                                          |
-| ---------------------------------- | --------- | ---------------------------------------------------------------- |
-| `ingest_queue_max_depth`           | `10000`   | Items waiting or claimed before a new turn is refused with a 429 |
-| `ingest_queue_workers`             | `4`       | Extraction batches that run at once                              |
-| `ingest_queue_max_attempts`        | `8`       | Attempts before an item is parked as failed                      |
-| `ingest_queue_lease_secs`          | `300`     | Seconds a claim lasts before another worker may take the item    |
-| `ingest_queue_done_retention_days` | `7`       | Days finished items are kept                                     |
-| `ingest_max_batch`                 | `500`     | Items in one `POST /v1/ingest` batch                             |
-| `ingest_max_body_bytes`            | `8388608` | Bytes in the body of `POST /v1/ingest`                           |
-| `ingest_stream_idle_secs`          | `60`      | Seconds without data before `/v1/ingest/stream` closes           |
-| `ingest_stream_max_items`          | `1000000` | Items one stream may carry                                       |
+| Key                       | Default   | Meaning                                                          |
+| ------------------------- | --------- | ---------------------------------------------------------------- |
+| `ingest_queue_max_depth`  | `10000`   | Items waiting or claimed before a new turn is refused with a 429 |
+| `ingest_max_batch`        | `500`     | Items in one `POST /v1/ingest` batch                             |
+| `ingest_max_body_bytes`   | `8388608` | Bytes in the body of `POST /v1/ingest`                           |
+| `ingest_stream_idle_secs` | `60`      | Seconds without data before `/v1/ingest/stream` closes           |
+| `ingest_stream_max_items` | `1000000` | Items one stream may carry                                       |
 
 `bfm ingest-queue stats` shows the depth, `bfm ingest-queue --status failed` lists parked items, and `bfm ingest-queue retry` puts them back.
 

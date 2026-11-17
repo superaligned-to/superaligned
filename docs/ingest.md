@@ -126,6 +126,6 @@ bfm ingest --file items.ndjson --stream
 | `ingest_stream_idle_secs` | `60`      | Seconds without data before a stream is closed     |
 | `ingest_stream_max_items` | `1000000` | Items one stream may carry                         |
 
-The queue limits (`ingest_queue_max_depth`, `ingest_queue_workers`, `ingest_queue_max_attempts`, `ingest_queue_lease_secs`) are in the README.
+The queue limit `ingest_queue_max_depth` is in [configuration.md](configuration.md).
 
-A fact or document that fails is retried with a growing delay and parked as failed after `ingest_queue_max_attempts` attempts. `bfm ingest-queue --status failed` lists them and `bfm ingest-queue retry` puts them back. A document import that starts but fails later is reported by its import job, not by the queue item.
+A fact or document that fails is retried with a growing delay and parked as failed after 8 attempts. `bfm ingest-queue --status failed` lists them and `bfm ingest-queue retry` puts them back. A document import that starts but fails later is reported by its import job, not by the queue item.

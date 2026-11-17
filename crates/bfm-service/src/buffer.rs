@@ -90,6 +90,10 @@ pub enum AddReason {
     Triggered,
 }
 
+pub const BUFFER_MAX_TURNS: u32 = 8;
+pub const BUFFER_MAX_MINUTES: f64 = 15.0;
+pub const EXTRACTION_MIN_CHARS: f64 = 80.0;
+
 /// Handed to every `add` rather than to the constructor: the policy is
 /// runtime-editable and the buffer outlives any one edit.
 #[derive(Clone, Debug)]

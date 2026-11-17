@@ -23,6 +23,8 @@ use crate::llm::{LlmError, TransportFuture};
 /// plus a revision when one is pinned; dimensions are part of it because a
 /// provider can serve one model at several widths, and two widths of the same
 /// model are two spaces.
+pub const MAX_RETRIES: u32 = 2;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmbeddingSpace {
     pub id: String,
