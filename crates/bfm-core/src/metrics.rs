@@ -111,7 +111,7 @@ const FAMILIES: [Family; 20] = [
         Kind::Histogram,
         "Projection build duration by kind.",
     ),
-    fam("bfm_memories", Kind::Gauge, "Memories per namespace."),
+    fam("bfm_memories", Kind::Gauge, "Memories stored."),
     fam(
         "bfm_ingest_retries_total",
         Kind::Counter,
@@ -381,7 +381,7 @@ mod tests {
             2.0,
         );
         add("bfm_llm_errors_total", &[("tier", "a\"b\\c\nd")], 1.0);
-        set("bfm_memories", &[("namespace", "main")], 3.0);
+        set("bfm_memories", &[], 3.0);
         set("bfm_ingest_queue_depth", &[], 4.0);
         for s in [0.001, 0.2, 0.2, 7.0, 100.0] {
             observe(

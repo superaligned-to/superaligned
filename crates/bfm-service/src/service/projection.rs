@@ -135,13 +135,8 @@ impl Projections {
             &kind,
             built.elapsed().as_secs_f64(),
         );
-        for ns in read {
-            bfm_core::metrics::set(
-                "bfm_memories",
-                &[("namespace", ns)],
-                p.snap.memories(ns).len() as f64,
-            );
-        }
+        let n: usize = read.iter().map(|ns| p.snap.memories(ns).len()).sum();
+        bfm_core::metrics::set("bfm_memories", &[], n as f64);
         let warm = p.clone();
         tokio::task::spawn_blocking(move || {
             let _ = warm.entity_index();

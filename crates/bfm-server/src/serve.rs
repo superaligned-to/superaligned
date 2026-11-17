@@ -156,10 +156,7 @@ async fn observed<G: Auth>(
     let route = route_label(&server, req.method().as_str(), req.uri().path());
     let id = request_id(req.headers().get("x-request-id"));
     let method = req.method().as_str().to_owned();
-    let mut scope = Some(log::Scope {
-        id: id.clone(),
-        namespace: None,
-    });
+    let mut scope = Some(log::Scope { id: id.clone() });
     let started = Instant::now();
     let mut res = {
         let fut = respond(server, req, peer, &route);
@@ -180,10 +177,6 @@ async fn observed<G: Auth>(
         &[("route", &route)],
         started.elapsed().as_secs_f64(),
     );
-    let ns = scope
-        .as_ref()
-        .and_then(|sc| sc.namespace.clone())
-        .map_or(Value::Null, Value::String);
     log::scoped(&mut scope, || {
         log::info(
             "server",
@@ -193,7 +186,6 @@ async fn observed<G: Auth>(
                 ("route", Value::String(route)),
                 ("status", num(f64::from(status))),
                 ("latency_ms", num(started.elapsed().as_secs_f64() * 1000.0)),
-                ("namespace", ns),
             ],
         );
     });
@@ -361,7 +353,7 @@ mod tests {
             "/home/test",
         )?;
         let server = Arc::new(Server::new(
-            crate::LocalAuth::new(vec!["main".to_owned()], "main".to_owned()),
+            crate::LocalAuth::new(),
             backend.clone(),
             crate::ServerCfg {
                 policy: crate::transport::guard_policy_for(&cfg),

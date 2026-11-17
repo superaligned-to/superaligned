@@ -344,7 +344,6 @@ impl<G: Auth> Server<G> {
             Ok(grant) => grant,
             Err(fail) => return Ok(refuse(rpc, &body, &fail)),
         };
-        log::set_namespace(&grant.write_namespace);
         let access = grant.context();
         let principal = &admitted.principal;
         let agent = grant.agent.as_ref();

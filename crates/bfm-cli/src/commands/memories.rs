@@ -114,14 +114,7 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
     let rows: Vec<String> = match listing.get("items") {
         Some(Value::Array(a)) => a
             .iter()
-            .map(|m| {
-                format!(
-                    "{}  {}  {}",
-                    field(m, "id"),
-                    field(m, "namespace"),
-                    field(m, "title")
-                )
-            })
+            .map(|m| format!("{}  {}", field(m, "id"), field(m, "title")))
             .collect(),
         _ => Vec::new(),
     };
@@ -178,7 +171,7 @@ mod tests {
         let stub = serve(|_| {
             (
                 200,
-                r#"{"items":[{"id":"m1","namespace":"team","title":"One"}],"total":1,"nextCursor":"c2"}"#.to_owned(),
+                r#"{"items":[{"id":"m1","title":"One"}],"total":1,"nextCursor":"c2"}"#.to_owned(),
             )
         })
         .await;
@@ -188,7 +181,7 @@ mod tests {
         assert_eq!(
             r.out,
             vec![
-                "m1  team  One".to_owned(),
+                "m1  One".to_owned(),
                 "next cursor: c2".to_owned(),
                 "Pass --cursor with the same search to load the next page.".to_owned(),
             ]

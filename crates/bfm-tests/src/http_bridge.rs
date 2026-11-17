@@ -72,7 +72,7 @@ impl Backend for Stub {
                         .collect();
                     Ok(Out::Json(obj(vec![("opts", Value::Object(opts))])))
                 }
-                "GET /v1/namespaces" => {
+                "GET /v1/memories" => {
                     let items: Vec<String> = ["alpha", "beta", "gamma"]
                         .iter()
                         .map(|n| (*n).to_owned())
@@ -119,7 +119,7 @@ pub fn server_cfg(doc: &Value) -> ServerCfg {
 
 #[must_use]
 pub fn local_auth() -> LocalAuth {
-    LocalAuth::new(vec!["team".to_owned()], "team".to_owned())
+    LocalAuth::new()
 }
 
 pub struct Live {

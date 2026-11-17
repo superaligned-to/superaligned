@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use bfm_core::json::num;
-use bfm_core::log;
 use http_body_util::BodyExt as _;
 use hyper::body::{Body, Bytes, Frame, Incoming};
 use serde_json::Map;
@@ -238,7 +237,6 @@ impl<G: Auth> Server<G> {
             .access(&admitted.principal, &req)
             .await
             .map_err(|f| fail_reply(&f))?;
-        log::set_namespace(&grant.write_namespace);
         Ok((admitted, grant, url))
     }
 

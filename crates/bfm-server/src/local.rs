@@ -1,6 +1,7 @@
 //! The local auth: every request on the loopback service is the local operator.
 
 use bfm_core::access::Capabilities;
+use bfm_core::namespaces::NAMESPACE;
 
 use crate::pipeline::Head;
 use crate::reply::Reply;
@@ -8,18 +9,13 @@ use crate::seam::{AccessRequest, Admitted, Auth, Fail, Fut, Grant};
 use crate::transport::ParsedUrl;
 
 /// Admits every protected request as the local administrator.
-pub struct LocalAuth {
-    read_namespaces: Vec<String>,
-    write_namespace: String,
-}
+#[derive(Default)]
+pub struct LocalAuth;
 
 impl LocalAuth {
     #[must_use]
-    pub fn new(read_namespaces: Vec<String>, write_namespace: String) -> Self {
-        Self {
-            read_namespaces,
-            write_namespace,
-        }
+    pub fn new() -> Self {
+        Self
     }
 
     fn grant(&self, req: &AccessRequest<'_>) -> Result<Grant, Fail> {
@@ -40,8 +36,8 @@ impl LocalAuth {
 
         Ok(Grant {
             token_id: "local".to_owned(),
-            read_namespaces: self.read_namespaces.clone(),
-            write_namespace: self.write_namespace.clone(),
+            read_namespaces: vec![NAMESPACE.to_owned()],
+            write_namespace: NAMESPACE.to_owned(),
             capabilities: Capabilities { admin: true },
             agent: None,
         })

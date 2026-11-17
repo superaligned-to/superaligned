@@ -86,7 +86,6 @@ async fn every_request_logs_one_access_line_with_its_id() {
     assert_eq!(acc[0]["method"], "GET");
     assert_eq!(acc[0]["status"], 200);
     assert!(acc[0]["latency_ms"].is_number());
-    assert_eq!(acc[0]["namespace"], "team");
     assert_eq!(acc[0]["request_id"], "abc-123");
     let inner: Vec<_> = lines.iter().filter(|l| l["msg"] == "inside call").collect();
     assert_eq!(inner.len(), 1);
@@ -111,7 +110,6 @@ async fn every_request_logs_one_access_line_with_its_id() {
     let acc = reqs(&lines);
     assert_eq!(acc[0]["request_id"], echoed.as_str());
     assert_eq!(acc[0]["route"], "GET /healthz");
-    assert!(acc[0]["namespace"].is_null());
 
     let res = send(get("/nope/x", vec![])).await;
     assert_eq!(res.status, 404);

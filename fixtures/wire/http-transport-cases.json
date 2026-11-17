@@ -1812,7 +1812,7 @@
       "server": "transport",
       "request": {
         "method": "GET",
-        "target": "/v1/namespaces?limit=2",
+        "target": "/v1/memories?limit=2",
         "headers": [
           [
             "Host",
@@ -1838,7 +1838,7 @@
       "server": "transport",
       "request": {
         "method": "GET",
-        "target": "/v1/namespaces?limit=2&cursor=eyJrZXkiOiJiZXRhIiwic2NvcGUiOiI2MmE2ZGMzODRmMzVlMTY0ODFhY2ZkMjUifQ",
+        "target": "/v1/memories?limit=2&cursor=eyJrZXkiOiJiZXRhIiwic2NvcGUiOiI2MmE2ZGMzODRmMzVlMTY0ODFhY2ZkMjUifQ",
         "headers": [
           [
             "Host",
@@ -1864,7 +1864,7 @@
       "server": "transport",
       "request": {
         "method": "GET",
-        "target": "/v1/namespaces?cursor=zzzz",
+        "target": "/v1/memories?cursor=zzzz",
         "headers": [
           [
             "Host",
@@ -1886,7 +1886,7 @@
       "server": "transport",
       "request": {
         "method": "GET",
-        "target": "/v1/namespaces?limit=0",
+        "target": "/v1/memories?limit=0",
         "headers": [
           [
             "Host",
@@ -1908,7 +1908,7 @@
       "server": "transport",
       "request": {
         "method": "GET",
-        "target": "/v1/namespaces",
+        "target": "/v1/memories",
         "headers": [
           [
             "Host",

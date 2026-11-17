@@ -312,7 +312,7 @@ async fn assemble<S: StorageLike + 'static>(
     let aclp_namespaces = read_namespaces.clone();
     let warm_namespaces = read_namespaces.clone();
     let stats_namespaces = (!opts.quiet).then(|| read_namespaces.clone());
-    let auth = LocalAuth::new(read_namespaces, NAMESPACE.to_owned());
+    let auth = LocalAuth::new();
     let backend: Arc<dyn Backend> = Arc::new(backend);
     let http = Arc::new(Server::new(
         auth,
