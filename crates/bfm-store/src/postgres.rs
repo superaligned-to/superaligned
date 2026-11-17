@@ -1271,7 +1271,10 @@ pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresS
         pool_max,
     } = options;
     let max = pool_max.unwrap_or(MAX_CONNECTIONS);
-    let schema = schema.unwrap_or_else(|| DEFAULT_SCHEMA.to_owned());
+    let (url, named) = take_param(&url, "schema");
+    let schema = schema
+        .or(named)
+        .unwrap_or_else(|| DEFAULT_SCHEMA.to_owned());
     schema::validate_schema_name(&schema)?;
     let pool = Arc::new(Pool::new(url, schema.clone(), max));
     // The migration runs on the first pooled connection inside its own

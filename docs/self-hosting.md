@@ -88,6 +88,7 @@ The server exits at boot with a message naming the variable when a value is inva
 - pgvector is optional. With the extension, embeddings are stored as `vector` and ranked in SQL. Without it, they fall back to `real[]` and are ranked in the server. `compose.yml` uses the `pgvector/pgvector` image.
 - The role in `BFM_DATABASE_URL` needs `CREATE` on the database, because `bfm-server` creates and migrates its own tables on boot. Creating the `vector` extension also needs a role allowed to do it; otherwise the portable path is used.
 - Keep the pool below the server's connection limit: `BFM_PG_POOL_MAX` connections are held at most.
+- Tables live in the schema `bfm`. Add `?schema=<name>` to the URL to use another schema of the same database.
 
 ### TLS
 

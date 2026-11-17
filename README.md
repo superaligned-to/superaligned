@@ -61,7 +61,7 @@ Runner: [bfm-bench](https://github.com/superaligned-to/bfm-bench).
 | 100,000  | 115    | 126    |
 | 150,000  | 152    | 172    |
 
-Median over 14 questions on SQLite, 4,000-token budget, Apple M4 with 16 GB. The embedding provider call is not included.
+Median over 14 questions, 4,000-token budget, Apple M4 with 16 GB. The embedding provider call is not included. These numbers were measured on the SQLite engine, which has since been removed, and have not been measured again on PostgreSQL.
 
 A bounded top-k scan, an entity index and a query-embedding cache cut CPU per recall at 30,000 memories from about 110 ms to 59 ms, measured against the previous build on the same machine.
 
@@ -72,7 +72,7 @@ A bounded top-k scan, an entity index and a query-embedding cache cut CPU per re
 - Hooks inject context before each prompt, so the agent never has to remember to ask for it.
 - Each memory keeps its source turns and the date it happened. Facts that changed keep their history, and `asOf` recalls what was true at a given time.
 - A prompt with nothing relevant gets an empty context.
-- It runs on your machine with Postgres or SQLite. MIT licensed.
+- It runs on your machine with a PostgreSQL that BFM manages, or on your own. MIT licensed.
 
 ## Without and with BFM
 

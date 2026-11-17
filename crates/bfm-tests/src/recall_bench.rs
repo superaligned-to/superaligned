@@ -18,7 +18,7 @@ use bfm_service::service::{
 };
 use bfm_store::port::StorageLike;
 use bfm_store::postgres::PostgresStorage;
-use bfm_store::testing::{TempDir, bound_at};
+use bfm_store::testing::store_at;
 use serde_json::Value;
 
 pub struct HashEmbeddings {
@@ -90,7 +90,6 @@ pub struct Bench {
     pub read_namespaces: Vec<String>,
     pub write_namespace: String,
     pub data_dir: PathBuf,
-    _bound: TempDir,
 }
 
 pub async fn open_bench(
@@ -100,8 +99,7 @@ pub async fn open_bench(
     dims: u32,
     clock: Clock,
 ) -> Result<Bench, String> {
-    let bound = bound_at(work.to_path_buf());
-    let storage = Arc::new(bound.storage());
+    let storage = Arc::new(store_at(work));
     let embeddings = Arc::new(HashEmbeddings::new(model, dims)?);
     let svc = open_service(work, storage.clone(), embeddings.clone(), clock).await?;
     Ok(Bench {
@@ -112,7 +110,6 @@ pub async fn open_bench(
         read_namespaces: vec![ns.to_owned()],
         write_namespace: ns.to_owned(),
         data_dir: work.to_path_buf(),
-        _bound: bound,
     })
 }
 

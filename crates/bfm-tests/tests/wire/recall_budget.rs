@@ -83,7 +83,8 @@ fn recall_semantic_budget_validation_over_http_and_mcp() {
             let config = serde_json::from_str::<Value>(
                 &json!({
                     "data_dir": dir.path(),
-                    "storage_driver": "sqlite",
+                    "storage_driver": "postgres",
+                    "database_url": dir.database_url(),
                     "embedding_driver": "none",
                     "listen_address": "127.0.0.1"
                 })
@@ -233,7 +234,8 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
         let config = serde_json::from_str::<Value>(
             &json!({
                 "data_dir": dir.path(),
-                "storage_driver": "sqlite",
+                "storage_driver": "postgres",
+                    "database_url": dir.database_url(),
                 "embedding_driver": "openai-compatible",
                 "embedding_base_url": format!("http://127.0.0.1:{provider_port}/v1"),
                 "embedding_api_key": "test-only",

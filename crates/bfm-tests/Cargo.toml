@@ -36,10 +36,6 @@ tokio-postgres = { workspace = true }
 name = "wire_frontmatter_golden"
 path = "tests/wire/frontmatter_golden.rs"
 
-[[test]]
-name = "contract_sqlite_round_trip"
-path = "tests/contract/sqlite_round_trip.rs"
-
 
 [[test]]
 name = "wire_search_golden"
@@ -77,10 +73,6 @@ path = "tests/contract/pg_round_trip.rs"
 [[test]]
 name = "contract_stored_graph"
 path = "tests/contract/stored_graph.rs"
-
-[[test]]
-name = "contract_migrate_store"
-path = "tests/contract/migrate_store.rs"
 
 [[test]]
 name = "contract_backup"

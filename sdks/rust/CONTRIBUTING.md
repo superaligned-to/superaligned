@@ -4,13 +4,13 @@ Run `scripts/check` from `sdks/rust` before you commit. It runs formatting, Clip
 
 ## Live tests
 
-The live lane starts a real server on a temporary SQLite store. Build the server binary once from the repository root with `cargo build -p bfm-cli --bin bfm`, then point the lane at it:
+The live lane starts a real server on a schema of its own in a PostgreSQL database. Build the server binary once from the repository root with `cargo build -p bfm-cli --bin bfm`, then point the lane at it and at a database:
 
 ```sh
-BFM_LIVE_BIN="$PWD/../../target/debug/bfm" cargo test --test live -- --ignored
+BFM_LIVE_BIN="$PWD/../../target/debug/bfm" BFM_LIVE_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/bfm_test cargo test --test live -- --ignored
 ```
 
-`scripts/check` runs it when `BFM_LIVE_BIN` is set.
+`scripts/check` runs it when both variables are set, and says so when the database is missing.
 
 ## Contract
 

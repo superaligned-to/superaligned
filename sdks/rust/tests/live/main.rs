@@ -1,6 +1,6 @@
-//! Tests against a real BFM server started on a temporary SQLite store.
+//! Tests against a real BFM server started on a schema of its own in a PostgreSQL database.
 //!
-//! Run with `BFM_LIVE_BIN=/path/to/bfm cargo test --test live -- --ignored`.
+//! Run with `BFM_LIVE_BIN=/path/to/bfm BFM_LIVE_DATABASE_URL=postgres://... cargo test --test live -- --ignored`.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -37,6 +37,9 @@ async fn free_port() -> u16 {
 async fn start() -> Server {
     let bin = std::env::var("BFM_LIVE_BIN")
         .unwrap_or_else(|_| panic!("set BFM_LIVE_BIN to a bfm binary"));
+    let db = std::env::var("BFM_LIVE_DATABASE_URL")
+        .unwrap_or_else(|_| panic!("set BFM_LIVE_DATABASE_URL to a PostgreSQL database"));
+    let sep = if db.contains('?') { '&' } else { '?' };
     let dir = std::env::temp_dir().join(format!("bfm-live-{}", std::process::id()));
     let home = dir.join("home");
     std::fs::create_dir_all(&home).expect("create the home dir");
@@ -45,8 +48,9 @@ async fn start() -> Server {
     std::fs::write(
         &cfg,
         format!(
-            "data_dir = \"{}\"\nstorage_driver = \"sqlite\"\nembedding_driver = \"none\"\nlisten_address = \"127.0.0.1\"\nlisten_port = {port}\naclp_listen_port = {aclp}\n",
-            dir.join("data").display()
+            "data_dir = \"{}\"\nstorage_driver = \"postgres\"\ndatabase_url = \"{db}{sep}schema=live_rust_{}_{port}\"\nembedding_driver = \"none\"\nlisten_address = \"127.0.0.1\"\nlisten_port = {port}\naclp_listen_port = {aclp}\n",
+            dir.join("data").display(),
+            std::process::id()
         ),
     )
     .expect("write the config");
@@ -80,7 +84,7 @@ async fn start() -> Server {
 }
 
 #[tokio::test]
-#[ignore = "needs BFM_LIVE_BIN"]
+#[ignore = "needs BFM_LIVE_BIN and BFM_LIVE_DATABASE_URL"]
 async fn write_then_recall_against_a_real_server() {
     let server = start().await;
     let client = Client::builder(&server.url).build().unwrap();

@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { type BfmClient, makeBfmClient } from '../src/index.ts'
 
 const bin = process.env.BFM_LIVE_BIN
+const db = process.env.BFM_LIVE_DATABASE_URL
 
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -34,7 +35,7 @@ const up = async (url: string): Promise<void> => {
   throw new Error('the server did not come up')
 }
 
-describe.skipIf(bin === undefined)('live server', () => {
+describe.skipIf(bin === undefined || db === undefined)('live server', () => {
   const dir = mkdtempSync(join(tmpdir(), 'bfm-ts-live-'))
   let server: ChildProcess | undefined
   let client: BfmClient
@@ -45,7 +46,7 @@ describe.skipIf(bin === undefined)('live server', () => {
     const cfg = join(dir, 'bfm.toml')
     writeFileSync(
       cfg,
-      `data_dir = "${join(dir, 'data')}"\nlisten_port = ${port}\nstorage_driver = "sqlite"\nembedding_driver = "none"\n`,
+      `data_dir = "${join(dir, 'data')}"\nlisten_port = ${port}\nstorage_driver = "postgres"\ndatabase_url = "${db}${db?.includes('?') ? '&' : '?'}schema=live_ts_${process.pid}_${port}"\nembedding_driver = "none"\n`,
     )
     chmodSync(cfg, 0o600)
     server = spawn(bin ?? '', ['serve', '--config', cfg], {

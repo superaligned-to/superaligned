@@ -15,9 +15,7 @@ use crate::config::validate::type_name;
 use crate::extraction::{extraction_guidance, extraction_instruction};
 use crate::signal::default_signal_words;
 
-use super::schema::{
-    AUDIT_TAIL, SECRET_KEYS, SettingsError, StoreEntries, editable_keys, parse_patch,
-};
+use super::schema::{AUDIT_TAIL, SECRET_KEYS, SettingsError, StoreEntries, editable_keys};
 pub const SETTINGS_RESOURCE: &str = "settings.toml";
 pub const LEGACY_SETTINGS_RESOURCE: &str = "settings.json";
 
@@ -211,167 +209,6 @@ pub async fn seed_store(config: &Config) -> Result<(), SettingsError> {
         .map_err(|error| SettingsError::message(error.to_string()))
 }
 
-#[derive(Debug, Clone)]
-pub struct WriteOutcome {
-    pub effective: StoreEntries,
-    pub changed: Vec<String>,
-    pub work: bool,
-}
-
-pub async fn write_store(
-    config: &Config,
-    patch: &Value,
-    actor: &str,
-    at: &str,
-) -> Result<WriteOutcome, SettingsError> {
-    let parsed = parse_patch(patch)?;
-    compile_patch_patterns(&parsed)?;
-    let parsed_obj = Value::Object(parsed);
-    let keys = parsed_keys(&parsed_obj);
-    update_store_transaction(config, actor, at, move |current| {
-        let mut next = current.clone();
-        if let Value::Object(entries) = &parsed_obj {
-            for (key, value) in entries {
-                next.insert(key.clone(), value.clone());
-            }
-        }
-        Ok((next, keys))
-    })
-    .await
-}
-
-/// Atomically updates the latest persisted settings under the same state lock
-/// as `write_store`. The closure's complete result is schema-validated before
-/// any write; changed keys receive the usual audit entries.
-pub async fn update_store_with<F>(
-    config: &Config,
-    actor: &str,
-    at: &str,
-    update: F,
-) -> Result<WriteOutcome, SettingsError>
-where
-    F: FnOnce(&StoreEntries) -> Result<StoreEntries, SettingsError> + Send,
-{
-    update_store_transaction(config, actor, at, move |current| {
-        let candidate = Value::Object(update(current)?);
-        let next = parse_patch(&candidate)?;
-        compile_patch_patterns(&next)?;
-        Ok((
-            next,
-            editable_keys().into_iter().map(str::to_owned).collect(),
-        ))
-    })
-    .await
-}
-
-async fn update_store_transaction<F>(
-    config: &Config,
-    actor: &str,
-    at: &str,
-    update: F,
-) -> Result<WriteOutcome, SettingsError>
-where
-    F: FnOnce(&StoreEntries) -> Result<(StoreEntries, Vec<String>), SettingsError> + Send,
-{
-    let path = settings_path(&config.data_dir);
-    let data_dir = config.data_dir.clone();
-    let actor = actor.to_owned();
-    let at = at.to_owned();
-    with_state_lock(&path, || async {
-        let current = read_store_async(&data_dir).await?;
-        let before = resolve(config, &current);
-        let (next, keys) = update(&current)?;
-        let effective = resolve(config, &next);
-        if let Some(broken) = invariant_of(&effective) {
-            return Err(SettingsError::message(broken));
-        }
-        let changed: Vec<String> = keys
-            .into_iter()
-            .filter(|key| effective_get(&before, key) != effective_get(&effective, key))
-            .collect();
-        let work = !changed.is_empty();
-        if !work {
-            return Ok(WriteOutcome {
-                effective,
-                changed,
-                work,
-            });
-        }
-        write_state_file(&path, &render_store(&next))
-            .await
-            .map_err(|error| SettingsError::message(error.to_string()))?;
-        for key in &changed {
-            let entry = AuditEntry {
-                at: at.clone(),
-                token_id: actor.clone(),
-                key: key.clone(),
-                from: audit_value(key, effective_get(&before, key)),
-                to: audit_value(key, effective_get(&effective, key)),
-            };
-            if let Err(error) = append_audit_strict(&data_dir, &entry).await {
-                return Err(SettingsError::message(error.to_string()));
-            }
-        }
-        Ok(WriteOutcome {
-            effective,
-            changed,
-            work,
-        })
-    })
-    .await
-}
-
-fn parsed_keys(parsed: &Value) -> Vec<String> {
-    match parsed.as_object() {
-        Some(entries) => entries.iter().map(|(key, _)| key.clone()).collect(),
-        None => Vec::new(),
-    }
-}
-
-/// Compiled before anything is written, so a pattern the matcher cannot honour is refused
-/// rather than stored. `never_store_patterns` goes before `signal_words`: the order decides which
-/// message a patch with two bad patterns reports.
-fn compile_patch_patterns(parsed: &Map<String, Value>) -> Result<(), SettingsError> {
-    let find = |key: &str| parsed.get_key_value(key).map(|(_, value)| value);
-    if let Some(value) = find("never_store_patterns")
-        && let Some(items) = value.as_array()
-    {
-        let patterns: Vec<String> = items
-            .iter()
-            .filter_map(|item| item.as_str().map(str::to_owned))
-            .collect();
-        crate::sanitize::compile_never_store(&patterns)
-            .map_err(|error| SettingsError::message(error.message().to_owned()))?;
-    }
-    if let Some(value) = find("signal_words") {
-        let words = crate::signal::SignalWords::from_json(value);
-        crate::signal::CompiledSignals::compile(&words)
-            .map_err(|error| SettingsError::message(error.message().to_owned()))?;
-    }
-    Ok(())
-}
-
-fn invariant_of(effective: &StoreEntries) -> Option<String> {
-    let number = |key: &str| -> u32 {
-        effective_get(effective, key)
-            .and_then(Value::as_f64)
-            .filter(|v| *v >= 0.0)
-            .map_or(0, |v| v as u32)
-    };
-    let profiles: Vec<String> = match effective_get(effective, "profiles") {
-        Some(Value::Array(ids)) => ids
-            .iter()
-            .filter_map(|id| id.as_str().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
-    };
-    crate::config::config_invariant(
-        number("ingest_log_max_age_days"),
-        number("ingest_log_retention_days"),
-        &profiles,
-    )
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuditEntry {
     pub at: String,
@@ -395,21 +232,6 @@ impl AuditEntry {
             .into_iter()
             .collect(),
         )
-    }
-}
-
-/// A secret's *value* never reaches the audit file — only whether the write
-/// set or cleared it — because the audit is read back, shipped and archived
-/// while the secret must not be.
-#[must_use]
-pub fn audit_value(key: &str, value: Option<&Value>) -> Value {
-    if !SECRET_KEYS.contains(&key) {
-        return value.cloned().unwrap_or(Value::Null);
-    }
-    match value {
-        None | Some(Value::Null) => Value::String("unset".to_owned()),
-        Some(Value::String(text)) if text.is_empty() => Value::String("unset".to_owned()),
-        Some(_) => Value::String("set".to_owned()),
     }
 }
 
@@ -893,54 +715,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_write_changes_the_store_and_appends_one_audit_line_per_key() {
-        let dir = temp_dir("memory-settings-write-");
-        let config = config_at(&dir.path().to_string_lossy());
-        let outcome = write_store(
-            &config,
-            &patch(r#"{"judge_enabled":false,"llm_api_key":"sk-test"}"#),
-            "google:abc",
-            "2026-10-16T00:00:00.000Z",
-        )
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-        // The audit order follows the *parsed* patch, which is schema-ordered
-        // (`llm_api_key` sits before `judge_enabled` in the schema).
-        assert_eq!(outcome.changed, ["llm_api_key", "judge_enabled"]);
-        let audit = read_file(&audit_path(&config.data_dir)).await;
-        let lines: Vec<&str> = audit.lines().collect();
-        assert_eq!(lines.len(), 2, "the audit lines: {audit:?}");
-        assert!(
-            lines[0].contains(r#""key":"llm_api_key""#)
-                && lines[0].contains(r#""from":"unset","to":"set""#),
-            "the secret's value is redacted, never written: {}",
-            lines[0]
-        );
-        assert!(
-            lines[1].contains(r#""key":"judge_enabled""#)
-                && lines[1].contains(r#""from":true,"to":false"#),
-            "{}",
-            lines[1]
-        );
-        let again = write_store(
-            &config,
-            &patch(r#"{"judge_enabled":false}"#),
-            "google:abc",
-            "2026-10-16T00:00:01.000Z",
-        )
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-        assert!(!again.work, "an unchanged value is not work");
-        assert_eq!(
-            read_file(&audit_path(&config.data_dir))
-                .await
-                .lines()
-                .count(),
-            2
-        );
-    }
-
     async fn write_file(path: &Path, body: &str) {
         write_state_file(path, body)
             .await
@@ -1069,14 +843,14 @@ mod tests {
             effective_get(handle.read(), "judge_enabled"),
             Some(&Value::Bool(true))
         );
-        write_store(
-            &config,
-            &patch(r#"{"judge_enabled":false}"#),
-            "google:abc",
-            "2026-10-16T00:00:01.000Z",
+        let path = settings_path(&config.data_dir);
+        let stored = read_file(&path).await;
+        assert!(stored.contains("judge_enabled = true"), "{stored}");
+        write_file(
+            &path,
+            &stored.replace("judge_enabled = true", "judge_enabled = false"),
         )
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
+        .await;
         assert_eq!(
             effective_get(handle.read(), "judge_enabled"),
             Some(&Value::Bool(true)),
@@ -1089,36 +863,6 @@ mod tests {
         assert_eq!(
             effective_get(handle.read(), "judge_enabled"),
             Some(&Value::Bool(false))
-        );
-    }
-
-    #[tokio::test]
-    async fn a_refused_write_leaves_the_file_exactly_as_it_was() {
-        let dir = temp_dir("memory-settings-refuse-");
-        let config = config_at(&dir.path().to_string_lossy());
-        seed_store(&config)
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        let before = read_file(&settings_path(&config.data_dir)).await;
-        for raw in [
-            r#"{"listen_port":9}"#,
-            r#"{"nope":1}"#,
-            r#"{"ingest_log_max_age_days":1}"#,
-            r#"{"storage_driver":"postgres"}"#,
-            r#"{"llm_provider":"codex"}"#,
-            r#"{"judge_provider":"openai"}"#,
-        ] {
-            let result = write_store(&config, &patch(raw), "actor", "at").await;
-            assert!(result.is_err(), "{raw} should have been refused");
-        }
-        assert_eq!(
-            read_file(&settings_path(&config.data_dir)).await,
-            before,
-            "a refused write never touches the file"
-        );
-        assert!(
-            !audit_path(&config.data_dir).exists(),
-            "a refused write never audits"
         );
     }
 
@@ -1223,80 +967,5 @@ mod tests {
             .unwrap_or_default();
         assert!(err.contains("Unrecognized key(s)"), "{err}");
         assert!(err.contains("privateTiers"), "{err}");
-    }
-
-    #[tokio::test]
-    async fn concurrent_agent_override_updates_and_reset_preserve_other_identities() {
-        let dir = temp_dir("memory-settings-agent-overrides-");
-        let config = config_at(&dir.path().to_string_lossy());
-        let set_agent = |id: &'static str, value: Option<Value>| {
-            move |current: &StoreEntries| -> Result<StoreEntries, SettingsError> {
-                let mut overrides = effective_get(current, "agent_overrides")
-                    .and_then(Value::as_object)
-                    .cloned()
-                    .unwrap_or_default();
-                overrides.shift_remove(id);
-                if let Some(value) = value {
-                    overrides.insert(id.to_owned(), value);
-                }
-                let mut next = current.clone();
-                next.insert("agent_overrides".to_owned(), Value::Object(overrides));
-                Ok(next)
-            }
-        };
-
-        let (first, second) = tokio::join!(
-            update_store_with(
-                &config,
-                "operator",
-                "2026-11-06T00:00:00.000Z",
-                set_agent(
-                    "agent-a",
-                    Some(patch(r#"{"observeEvents":["message.received"]}"#))
-                ),
-            ),
-            update_store_with(
-                &config,
-                "operator",
-                "2026-11-06T00:00:00.000Z",
-                set_agent(
-                    "agent-b",
-                    Some(patch(r#"{"observeEvents":["context.resolve"]}"#))
-                ),
-            ),
-        );
-        first.unwrap_or_else(|error| panic!("{error}"));
-        second.unwrap_or_else(|error| panic!("{error}"));
-        let concurrent = read_store_async(&config.data_dir)
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        let overrides = effective_get(&concurrent, "agent_overrides")
-            .unwrap_or_else(|| panic!("persisted agent overrides"));
-        assert_eq!(
-            overrides.get("agent-a"),
-            Some(&patch(r#"{"observeEvents":["message.received"]}"#))
-        );
-        assert_eq!(
-            overrides.get("agent-b"),
-            Some(&patch(r#"{"observeEvents":["context.resolve"]}"#))
-        );
-
-        update_store_with(
-            &config,
-            "operator",
-            "2026-11-06T00:01:00.000Z",
-            set_agent("agent-a", None),
-        )
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-        let persisted = read_store_async(&config.data_dir)
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(
-            effective_get(&persisted, "agent_overrides"),
-            Some(&patch(
-                r#"{"agent-b":{"observeEvents":["context.resolve"]}}"#
-            ))
-        );
     }
 }

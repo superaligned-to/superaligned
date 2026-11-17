@@ -13,8 +13,7 @@ pub fn rename_sql(name: &str, schema: &str) -> String {
     let old = format!("\"namespace\":{}", Value::String(name.to_owned())).replace('\'', "''");
     let new = format!("\"namespace\":\"{NAMESPACE}\"");
     let front = format!("jsonb_set(frontmatter, '{{namespace}}', '\"{NAMESPACE}\"')");
-    let body =
-        format!("convert_to(replace(convert_from(body, 'UTF8'), '{old}', '{new}'), 'UTF8')");
+    let body = format!("convert_to(replace(convert_from(body, 'UTF8'), '{old}', '{new}'), 'UTF8')");
     let mut sql = format!(
         "begin; set local search_path to {schema}, public; update memories set namespace = '{NAMESPACE}', frontmatter = {front};"
     );

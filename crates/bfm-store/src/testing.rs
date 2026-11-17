@@ -2,9 +2,11 @@
 //!
 //! Each store lives in its own schema of the database `BFM_TEST_DATABASE_URL` names.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
 
 use crate::postgres::{PostgresOptions, PostgresStorage, PostgresStore, open_postgres_storage};
 use crate::postgres_vectors::ensure_vector_schema;
@@ -21,12 +23,22 @@ static RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
         .unwrap_or_else(|e| panic!("test runtime: {e}"))
 });
 
+const OPEN_LIMIT: Duration = Duration::from_secs(120);
+const CLOSE_LIMIT: Duration = Duration::from_secs(20);
+
 /// Runs `f` to completion on the helper runtime, from sync or async test code.
+///
+/// # Panics
+///
+/// When `f` takes longer than two minutes: a hang must fail, not wait.
 pub fn wait<T: Send>(f: impl Future<Output = T> + Send) -> T {
     std::thread::scope(|s| {
-        s.spawn(|| RT.block_on(f))
+        s.spawn(|| RT.block_on(async { tokio::time::timeout(OPEN_LIMIT, f).await }))
             .join()
             .unwrap_or_else(|e| std::panic::resume_unwind(e))
+    })
+    .unwrap_or_else(|_| {
+        panic!("a test store did not open in {OPEN_LIMIT:?}: look for a blocked session in pg_stat_activity")
     })
 }
 
@@ -40,10 +52,36 @@ pub fn database_url() -> String {
     })
 }
 
+type Held = HashMap<PathBuf, (String, PostgresStorage)>;
+
+static SCHEMAS: Mutex<Option<Held>> = Mutex::new(None);
+
+fn schemas<T>(f: impl FnOnce(&mut Held) -> T) -> T {
+    let mut held = SCHEMAS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    f(held.get_or_insert_with(HashMap::new))
+}
+
+/// The URL that opens the store bound at `dir`, for a test that boots a server on it.
+///
+/// # Panics
+///
+/// When no test store is bound at `dir`.
+#[must_use]
+pub fn url_at(dir: &Path) -> String {
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    match schemas(|m| m.get(&dir).map(|(schema, _)| schema.clone())) {
+        Some(schema) => url_in(&schema),
+        None => panic!("no test store is bound at {}", dir.display()),
+    }
+}
+
 struct Bound {
     store: PostgresStore,
     binding: StateBinding,
     schema: String,
+    path: PathBuf,
 }
 
 impl Bound {
@@ -70,10 +108,13 @@ impl Bound {
             AnyStateStore::Postgres(store.state()),
             Some(AnyVectorStore::Postgres(vectors)),
         );
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        schemas(|m| m.insert(path.clone(), (schema.clone(), store.storage())));
         Self {
             store,
             binding,
             schema,
+            path,
         }
     }
 
@@ -82,11 +123,21 @@ impl Bound {
             store,
             binding,
             schema,
+            path,
         } = self;
+        schemas(|m| m.remove(&path));
         drop(binding);
-        wait(async move {
-            let _ = store.close().await;
-            drop_schema(&database_url(), &schema).await;
+        let url = database_url();
+        RT.spawn(async move {
+            let _ = tokio::time::timeout(CLOSE_LIMIT, store.close()).await;
+            if tokio::time::timeout(CLOSE_LIMIT, drop_schema(&url, &schema))
+                .await
+                .is_err()
+            {
+                eprintln!(
+                    "test schema {schema} was left behind: dropping it took over {CLOSE_LIMIT:?}"
+                );
+            }
         });
     }
 }
@@ -101,71 +152,31 @@ pub async fn drop_schema(url: &str, schema: &str) {
     };
     let driver = tokio::spawn(connection);
     let _ = client
-        .batch_execute(&format!("drop schema if exists {schema} cascade"))
+        .batch_execute(&format!(
+            "set lock_timeout = '10s'; drop schema if exists {schema} cascade"
+        ))
         .await;
     drop(client);
     let _ = driver.await;
 }
 
-async fn admin(sql: &str) -> Result<(), String> {
-    let config = database_url()
-        .parse::<tokio_postgres::Config>()
-        .map_err(|e| e.to_string())?;
-    let (client, connection) = config
-        .connect(tokio_postgres::NoTls)
-        .await
-        .map_err(|e| e.to_string())?;
-    let driver = tokio::spawn(connection);
-    let done = client.batch_execute(sql).await.map_err(|e| e.to_string());
-    drop(client);
-    let _ = driver.await;
-    done
-}
-
-/// A database of its own, for a test that boots a whole server; dropped with the value.
-pub struct Database {
-    name: String,
-    url: String,
-}
-
-impl Database {
-    #[must_use]
-    pub fn url(&self) -> &str {
-        &self.url
-    }
-}
-
-impl Drop for Database {
-    fn drop(&mut self) {
-        let sql = format!("drop database if exists {} with (force)", self.name);
-        let _ = wait(async move { admin(&sql).await });
-    }
-}
-
-/// # Panics
-///
-/// When the database cannot be created.
+/// `BFM_TEST_DATABASE_URL` with `schema` as its `schema` parameter.
 #[must_use]
-pub fn fresh_database() -> Database {
-    let name = format!("t_{}", uuid::Uuid::new_v4().simple());
-    let sql = format!("create database {name}");
-    wait(async move { admin(&sql).await }).unwrap_or_else(|e| panic!("{e}"));
+pub fn url_in(schema: &str) -> String {
     let base = database_url();
-    let (head, query) = match base.split_once('?') {
-        Some((head, query)) => (head, format!("?{query}")),
-        None => (base.as_str(), String::new()),
-    };
-    let cut = head.rfind('/').unwrap_or(head.len());
-    Database {
-        url: format!("{}/{name}{query}", &head[..cut]),
-        name,
-    }
+    let sep = if base.contains('?') { '&' } else { '?' };
+    format!("{base}{sep}schema={schema}")
+}
+
+/// A database URL naming a schema no store has opened yet.
+#[must_use]
+pub fn fresh_url() -> String {
+    url_in(&format!("t_{}", uuid::Uuid::new_v4().simple()))
 }
 
 pub struct TempDir {
     path: PathBuf,
     bound: Option<Bound>,
-    db: OnceLock<Database>,
 }
 
 impl TempDir {
@@ -196,10 +207,10 @@ impl TempDir {
         &self.bound().schema
     }
 
-    /// The URL of a database of this directory's own, created on first use.
+    /// The URL that opens this directory's store, for a test that boots a server on it.
     #[must_use]
     pub fn database_url(&self) -> String {
-        self.db.get_or_init(fresh_database).url().to_owned()
+        url_in(self.schema())
     }
 }
 
@@ -225,7 +236,6 @@ pub fn bound_at(path: PathBuf) -> TempDir {
     TempDir {
         path,
         bound: Some(bound),
-        db: OnceLock::new(),
     }
 }
 
@@ -237,10 +247,14 @@ pub fn bound_dir(prefix: &str) -> PathBuf {
     path
 }
 
-/// Opens a store bound at `dir` until the process exits.
+/// The store bound at `dir`; when none is, opens one that stays bound until the process exits.
 #[must_use]
 pub fn store_at(dir: &Path) -> PostgresStorage {
     static HELD: Mutex<Vec<Bound>> = Mutex::new(Vec::new());
+    let at = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if let Some(storage) = schemas(|m| m.get(&at).map(|(_, storage)| storage.clone())) {
+        return storage;
+    }
     let bound = Bound::open(dir);
     let storage = bound.store.storage();
     HELD.lock()

@@ -17,11 +17,16 @@ from tests.conftest import ROOT
 import bfm
 
 LIVE_BIN = os.environ.get("BFM_LIVE_BIN")
+LIVE_DB = os.environ.get("BFM_LIVE_DATABASE_URL")
 
 pytestmark = [
     pytest.mark.live,
     pytest.mark.skipif(
         not LIVE_BIN, reason="set BFM_LIVE_BIN to a bfm binary to run the live lane"
+    ),
+    pytest.mark.skipif(
+        not LIVE_DB,
+        reason="set BFM_LIVE_DATABASE_URL to a PostgreSQL database to run the live lane",
     ),
 ]
 
@@ -36,10 +41,12 @@ def free_port() -> int:
 def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     root = tmp_path_factory.mktemp("bfm-live")
     port, aclp = free_port(), free_port()
+    sep = "&" if "?" in (LIVE_DB or "") else "?"
     config = root / "bfm.toml"
     config.write_text(
         f'data_dir = "{root / "data"}"\n'
-        'storage_driver = "sqlite"\n'
+        'storage_driver = "postgres"\n'
+        f'database_url = "{LIVE_DB}{sep}schema=live_py_{os.getpid()}_{port}"\n'
         'embedding_driver = "none"\n'
         'listen_address = "127.0.0.1"\n'
         f"listen_port = {port}\n"

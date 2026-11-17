@@ -13,8 +13,8 @@ pub use schema::{
     parse_patch,
 };
 pub use store::{
-    AuditEntry, SETTINGS_RESOURCE, SettingsStore, SettingsView, Source, WriteOutcome, append_audit,
+    AuditEntry, SETTINGS_RESOURCE, SettingsStore, SettingsView, Source, append_audit,
     append_audit_strict, audit_path, describe_settings, effective_base, effective_get, narrative,
     now_epoch_ms, open_settings, read_audit_tail, read_store, read_store_async, resolve,
-    seed_store, settings_path, store_defaults, sweep_audit, update_store_with, write_store,
+    seed_store, settings_path, store_defaults, sweep_audit,
 };

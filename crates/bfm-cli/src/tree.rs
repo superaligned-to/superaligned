@@ -1,7 +1,6 @@
 //! A directory of plain files: markdown memories at `<ns>/memories/<day>/<id>.md`
 //! and every state key as a file named by its key. Backups and
-//! `export --format markdown` write this layout, and it is the one shape of the
-//! removed filesystem store that can still be read, for `migrate-store --from-tree`.
+//! `export --format markdown` write this layout.
 
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;

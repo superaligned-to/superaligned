@@ -1,22 +1,10 @@
-//! The stored graph matches its oracle on every driver: SQLite, and PostgreSQL
-//! when `BFM_TEST_DATABASE_URL` is set.
+//! The stored graph matches its oracle on PostgreSQL.
 
 use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
-use bfm_store::sqlite::{DEFAULT_FILE, open_sqlite};
 use bfm_tests::stored_graph::run;
-use bfm_tests::temp_dir;
 
 const SEEDS: [u64; 4] = [1, 7, 42, 20_261_107];
 const STEPS: usize = 120;
-
-#[tokio::test]
-async fn sqlite_keeps_its_graph_rows_in_step_with_the_records() {
-    for seed in SEEDS {
-        let dir = temp_dir("bfm-stored-graph-sqlite-");
-        let store = open_sqlite(&dir.path().join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
-        run(&store.storage(), seed, STEPS).await;
-    }
-}
 
 #[tokio::test]
 async fn postgres_keeps_its_graph_rows_in_step_with_the_records() {

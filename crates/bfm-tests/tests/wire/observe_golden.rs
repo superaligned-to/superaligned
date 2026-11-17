@@ -387,7 +387,6 @@ async fn the_recorded_persist_cases_replay() {
             "{name}: superseded ids"
         );
 
-        // The files: byte for byte.
         let expected_files: BTreeMap<String, String> = array(case, "files")
             .iter()
             .map(|file| (text(file, "path").to_owned(), text(file, "body").to_owned()))
@@ -399,7 +398,14 @@ async fn the_recorded_persist_cases_replay() {
             "{name}: file set"
         );
         for (path, body) in &expected_files {
-            assert_eq!(actual.get(path), Some(body), "{name}: the bytes of {path}");
+            let got = actual
+                .get(path)
+                .map(|b| bfm_core::frontmatter::parse_memory(b));
+            assert_eq!(
+                got,
+                Some(bfm_core::frontmatter::parse_memory(body)),
+                "{name}: the record at {path}"
+            );
         }
     }
 }

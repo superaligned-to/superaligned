@@ -446,7 +446,13 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
-            inner.store().state().read("state/x.json").await.ok().flatten(),
+            inner
+                .store()
+                .state()
+                .read("state/x.json")
+                .await
+                .ok()
+                .flatten(),
             Some("{}".to_owned())
         );
     }

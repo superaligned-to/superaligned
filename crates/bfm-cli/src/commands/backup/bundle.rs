@@ -248,7 +248,7 @@ async fn snapshot(
     tmp: &Path,
 ) -> Result<(Digest, Vec<String>, bool), String> {
     let dst = Side::tree(tree);
-    preflight(src, &dst, false).await?;
+    preflight(src, &dst).await?;
     copy(src, &dst, Opts::default()).await?;
     dst.close().await;
     let mut excluded = prune(tree, &namespace_dirs([bfm_core::namespaces::NAMESPACE]))?;
@@ -291,7 +291,7 @@ pub async fn restore_into(
     };
     rebuild_settings(&tmp.0, also)?;
     let want = digest(&src).await?;
-    preflight(&src, dst, false).await?;
+    preflight(&src, dst).await?;
     let c = copy(&src, dst, Opts::default()).await?;
     match compare(&want, &digest(dst).await?) {
         None => Ok(c),

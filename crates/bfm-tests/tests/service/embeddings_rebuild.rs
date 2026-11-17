@@ -1,5 +1,5 @@
 //! `bfm embeddings rebuild` over every driver: the same script on
-//! SQLite and PostgreSQL when `BFM_TEST_DATABASE_URL`
+//! PostgreSQL when `BFM_TEST_DATABASE_URL`
 //! is set. A scripted embedder stands in for the provider.
 
 use std::path::Path;
@@ -16,7 +16,6 @@ use bfm_store::port::StorageLike;
 use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, bind_state_store, vector_store_at};
-use bfm_store::sqlite::{DEFAULT_FILE, open_sqlite};
 use bfm_store::vectors::AnyVectorStore;
 use bfm_tests::conformance::{memory, ok};
 use bfm_tests::temp_dir;
@@ -304,19 +303,6 @@ async fn script<S: StorageLike>(storage: &S, dir: &Path) {
     assert_eq!(gap(storage, dir, "prune").await, 0);
     assert_eq!(out.reports[0].pruned, 5);
     assert_eq!(old_rows(dir, "prune").await, 0, "old space removed");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sqlite() {
-    let dir = temp_dir("memory-rebuild-sqlite-");
-    let db = open_sqlite(&dir.path().join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
-    let binding = bind_state_store(
-        dir.path(),
-        AnyStateStore::Sqlite(db.state()),
-        Some(AnyVectorStore::Sqlite(db.vectors())),
-    );
-    script(&db.storage(), dir.path()).await;
-    drop(binding);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

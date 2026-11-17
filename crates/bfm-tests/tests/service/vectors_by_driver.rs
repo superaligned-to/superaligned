@@ -1,10 +1,7 @@
-//! The service vector store over every driver: one script of upserts,
-//! lookups, searches, forgets, a namespace move and a space switch, run against
-//! SQLite (the oracle) and PostgreSQL when `BFM_TEST_DATABASE_URL` is set.
-//! Each driver's transcript must equal SQLite's.
+//! The service vector store: one script of upserts, lookups, searches,
+//! forgets, a namespace move and a space switch, with a pinned transcript.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bfm_service::embeddings::{EmbeddingSpace, make_space};
@@ -14,11 +11,25 @@ use bfm_service::vector_store::{
 use bfm_store::port::StateStore as _;
 use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;
-use bfm_store::registry::{AnyStateStore, bind_state_store};
-use bfm_store::sqlite::{DEFAULT_FILE, open_sqlite};
-use bfm_store::vectors::AnyVectorStore;
 use bfm_tests::temp_dir;
 use tokio_postgres::NoTls;
+
+const WANT: [&str; 14] = [
+    "wrong width refused: true",
+    "missing: [\"m7\", \"mX\"]",
+    "vectors_for: [(\"m1\", [1.0, 0.0, 0.0]), (\"mX\", [0.0, 1.0, 0.0])]",
+    "team: m1=1.000000,m4=1.000000,m3=0.707107",
+    "both: m1=1.000000,m4=1.000000,m5=0.948683,m3=0.707107,m2=0.000000",
+    "dims: err: refusing to search: the query vector has 2 dimensions and the space fixture-model@3 is 3",
+    "zero limit: ",
+    "forgot m2: m3=0.707107,m1=0.000000,m4=0.000000",
+    "moved m3: m3=0.707107,m5=0.316228,m1=0.000000,m4=0.000000",
+    "reembed: true",
+    "stale: err: refusing to search: stored vectors are fixture-model@3 and the configured space is fixture-model@3+r2. Re-embed the corpus, or point the config back at the previous model and dimensionality.",
+    "stale set: err: refusing to search: stored vectors are fixture-model@3 and the configured space is fixture-model@3+r2. Re-embed the corpus, or point the config back at the previous model and dimensionality.",
+    "reembed after: false",
+    "new space: m1=1.000000",
+];
 
 fn space(rev: Option<&str>) -> EmbeddingSpace {
     make_space("fixture-model", 3.0, rev).unwrap_or_else(|e| panic!("{e}"))
@@ -140,54 +151,9 @@ async fn script(dir: &Path) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn every_driver_answers_like_sqlite() {
-    let lite = temp_dir("memory-vec-sqlite-");
-    let db = open_sqlite(&lite.path().join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
-    let binding = bind_state_store(
-        lite.path(),
-        AnyStateStore::Sqlite(db.state()),
-        Some(AnyVectorStore::Sqlite(db.vectors())),
-    );
-    let want = script(lite.path()).await;
-    drop(binding);
-
-    let Some(url) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
-        eprintln!("note: PostgreSQL driver skipped (set BFM_TEST_DATABASE_URL)");
-        return;
-    };
-    static N: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let schema = format!("test_{nanos:x}{:x}", N.fetch_add(1, Ordering::SeqCst));
-    let store = open_postgres_storage(PostgresOptions {
-        url: url.clone(),
-        schema: Some(schema.clone()),
-        cache: None,
-        pool_max: None,
-    })
-    .await
-    .unwrap_or_else(|e| panic!("{e}"));
-    let vecs = ensure_vector_schema(&store)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let mode = vecs.mode().as_str();
-    let pg = temp_dir("memory-vec-pg-");
-    let binding = bind_state_store(
-        pg.path(),
-        AnyStateStore::Postgres(store.state()),
-        Some(AnyVectorStore::Postgres(vecs)),
-    );
-    let got = script(pg.path()).await;
-    drop(binding);
-    let _ = store.close().await;
-    if let Ok((client, conn)) = tokio_postgres::connect(&url, NoTls).await {
-        tokio::spawn(conn);
-        let _ = client
-            .execute(&format!("drop schema if exists {schema} cascade"), &[])
-            .await;
-    }
-    assert_eq!(got, want, "postgres ({mode})");
+async fn the_vector_transcript_is_stable() {
+    let dir = temp_dir("memory-vec-pg-");
+    assert_eq!(script(dir.path()).await, WANT);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

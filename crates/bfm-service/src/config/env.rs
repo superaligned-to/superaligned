@@ -71,8 +71,12 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
-        parse_config(&env_config(&env, "/data", "postgres-embedded"), &env, "/home/x")
-            .map_err(|e| e.text().to_owned())
+        parse_config(
+            &env_config(&env, "/data", "postgres-embedded"),
+            &env,
+            "/home/x",
+        )
+        .map_err(|e| e.text().to_owned())
     }
 
     #[test]

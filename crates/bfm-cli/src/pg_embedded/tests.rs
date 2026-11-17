@@ -139,7 +139,7 @@ async fn resolve_leaves_other_drivers_alone_and_refuses_without_a_dist() {
         &env,
         &hs,
     )
-        .unwrap_or_else(|e| panic!("{}", e.text()));
+    .unwrap_or_else(|e| panic!("{}", e.text()));
     let before = lite.clone();
     assert!(matches!(resolve(&mut lite, &hs).await, Ok(None)));
     assert_eq!(lite, before);

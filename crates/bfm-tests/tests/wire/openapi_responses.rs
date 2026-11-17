@@ -148,7 +148,8 @@ async fn start() -> (bfm_server::boot::Booted, bfm_tests::TempDir) {
     let dir = temp_dir("openapi-rec-");
     let cfg = json!({
         "data_dir": dir.path().to_string_lossy(),
-        "storage_driver": "sqlite",
+        "storage_driver": "postgres",
+        "database_url": dir.database_url(),
         "embedding_driver": "none",
         "listen_address": "127.0.0.1",
     });

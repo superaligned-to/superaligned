@@ -11,6 +11,7 @@ import { type HookCtx, type PluginApi, type PromptEvent, register } from "../src
 import type { Authority, ProviderRuntime } from "../src/memory.ts";
 
 const bin = process.env.BFM_BIN ?? fileURLToPath(new URL("../../../target/debug/bfm", import.meta.url));
+const db = process.env.BFM_LIVE_DATABASE_URL ?? process.env.BFM_TEST_DATABASE_URL;
 const MEMORY = "The amber renderer deploys behind the copper gateway.";
 
 function freePort(): Promise<number> {
@@ -46,7 +47,7 @@ async function tool(port: number, name: string, args: unknown): Promise<unknown>
 }
 
 test("a real memory daemon answers hooks over ACLP and search over REST", {
-  skip: !existsSync(bin) && `no memory binary at ${bin}`,
+  skip: (!existsSync(bin) && `no memory binary at ${bin}`) || (db === undefined && "set BFM_LIVE_DATABASE_URL"),
 }, async () => {
   const home = mkdtempSync(join(tmpdir(), "nm-openclaw-bridge-"));
   const [port, aclp] = [await freePort(), await freePort()];
@@ -55,7 +56,8 @@ test("a real memory daemon answers hooks over ACLP and search over REST", {
     cfg,
     [
       `data_dir = ${JSON.stringify(join(home, "data"))}`,
-      'storage_driver = "sqlite"',
+      'storage_driver = "postgres"',
+      `database_url = ${JSON.stringify(`${db}${db?.includes("?") ? "&" : "?"}schema=live_openclaw_${process.pid}`)}`,
       'embedding_driver = "none"',
       'listen_address = "127.0.0.1"',
       `listen_port = ${port}`,

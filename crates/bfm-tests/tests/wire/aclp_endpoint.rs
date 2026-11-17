@@ -40,7 +40,8 @@ async fn start(dir: &Path, settings: Option<Value>) -> Booted {
     let raw = serde_json::from_str::<Value>(
         &json!({
             "data_dir": dir.to_string_lossy(),
-            "storage_driver": "sqlite",
+            "storage_driver": "postgres",
+            "database_url": bfm_store::testing::url_at(dir),
             "embedding_driver": "none",
             "listen_address": "127.0.0.1",
         })

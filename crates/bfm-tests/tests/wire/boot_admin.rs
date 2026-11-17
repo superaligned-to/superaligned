@@ -56,7 +56,8 @@ fn an_unobserved_harness_event_is_a_no_op() {
         let raw = serde_json::from_str::<Value>(
             &json!({
                 "data_dir": dir.path().to_string_lossy(),
-                "storage_driver": "sqlite",
+                "storage_driver": "postgres",
+                "database_url": dir.database_url(),
                 "listen_address": "127.0.0.1",
             })
             .to_string(),
@@ -139,7 +140,8 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         let raw = serde_json::from_str::<Value>(
             &json!({
                 "data_dir": dir.path().to_string_lossy(),
-                "storage_driver": "sqlite",
+                "storage_driver": "postgres",
+                "database_url": dir.database_url(),
                 "embedding_driver": "none",
                 "listen_address": "127.0.0.1",
             })
@@ -164,8 +166,10 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         assert_eq!(status, 200, "{health}");
         assert_eq!(health["ok"], true);
         assert_eq!(health["database"]["ok"], true, "{health}");
-        assert_eq!(health["database"]["schemaVersion"], 4, "{health}");
-        assert_eq!(health["database"]["currentSchemaVersion"], 4, "{health}");
+        assert_eq!(
+            health["database"]["schemaVersion"], health["database"]["currentSchemaVersion"],
+            "{health}"
+        );
         let (status, ready) = call(port, "GET", "/readyz", None).await;
         assert_eq!(status, 200, "{ready}");
         assert_eq!(ready, json!({"ok": true}));

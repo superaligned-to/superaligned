@@ -7,8 +7,8 @@ use bfm_store::backup::SharedSink;
 use crate::args::{last_of, parse_long};
 use crate::commands::service::{old_plist_path, plist_path};
 use crate::daemon::RealOps;
-use crate::server_guard::{Guard, busy, real_launchd, serve_lock_path};
 use crate::result::CommandResult;
+use crate::server_guard::{Guard, busy, real_launchd, serve_lock_path};
 use crate::sys::{Sys, now_ms};
 
 pub mod allow;

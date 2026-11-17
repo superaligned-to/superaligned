@@ -62,19 +62,6 @@ pub fn allowed(rel: &str, namespaces: &BTreeSet<String>) -> bool {
     }
 }
 
-/// Whether a key of a plain-file tree is store content under any namespace.
-#[must_use]
-pub fn tree_key(rel: &str) -> bool {
-    let Some((head, rest)) = rel.split_once('/') else {
-        return false;
-    };
-    match head {
-        "state" => STATE_FILES.contains(&rest) || STATE_DIRS.iter().any(|d| rest.starts_with(d)),
-        "stats" => !rest.is_empty(),
-        _ => NAMESPACE_FILES.contains(&rest) || rest.starts_with("memories/"),
-    }
-}
-
 fn files_under(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];

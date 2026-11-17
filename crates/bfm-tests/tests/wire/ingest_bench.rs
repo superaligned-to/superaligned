@@ -57,30 +57,6 @@ fn report(label: &str, items: usize, wall: Duration, mut lat: Vec<Duration>) {
     );
 }
 
-async fn database(url: &str) -> String {
-    let mut config: tokio_postgres::Config = url.parse().unwrap_or_else(|e| panic!("{e}"));
-    config.ssl_mode(tokio_postgres::config::SslMode::Disable);
-    let (client, conn) = config
-        .connect(tokio_postgres::NoTls)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    tokio::spawn(async move {
-        let _ = conn.await;
-    });
-    let name = format!(
-        "bench_{:x}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos())
-    );
-    client
-        .execute(&format!("create database {name}"), &[])
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let cut = url.rfind('/').unwrap_or(url.len());
-    format!("{}/{name}", &url[..cut])
-}
-
 async fn batches(port: u16, workers: usize, prefix: &str) {
     let http = reqwest::Client::new();
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -242,9 +218,10 @@ fn ingest_throughput() {
     let rt = runtime().unwrap_or_else(|e| panic!("{e}"));
     rt.block_on(async {
         let dir = temp_dir("memory-ingest-bench-");
-        let mut cfg = json!({
+        let cfg = json!({
             "data_dir": dir.path().to_string_lossy(),
-            "storage_driver": "sqlite",
+            "storage_driver": "postgres",
+            "database_url": dir.database_url(),
             "embedding_driver": "none",
             "listen_address": "127.0.0.1",
             "ingest_queue_max_depth": 10_000_000,
@@ -252,14 +229,6 @@ fn ingest_throughput() {
             "ingest_max_body_bytes": 16_777_216,
             "ingest_stream_max_items": 100_000_000,
         });
-        let backend = match bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") {
-            Some(url) => {
-                cfg["storage_driver"] = json!("postgres");
-                cfg["database_url"] = json!(database(&url).await);
-                "postgres"
-            }
-            None => "sqlite",
-        };
         let raw = serde_json::from_str::<Value>(&cfg.to_string()).unwrap_or_else(|e| panic!("{e}"));
         let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
         let live = boot(
@@ -274,7 +243,6 @@ fn ingest_throughput() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
         let port = live.port();
-        println!("backend: {backend}");
         singles(port).await;
         batches(port, 1, "b1").await;
         batches(port, 4, "b4").await;

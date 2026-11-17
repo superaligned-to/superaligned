@@ -7,8 +7,10 @@ use bfm_core::compat::Env;
 use bfm_server::boot::{BootOpts, boot, runtime};
 use bfm_service::config::parse_config;
 use bfm_store::port::StateStore as _;
+use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
+use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, bind_state_store};
-use bfm_store::sqlite::{DEFAULT_FILE, open_sqlite};
+use bfm_store::testing::database_url;
 use bfm_store::vectors::AnyVectorStore;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use serde_json::Value;
@@ -100,12 +102,20 @@ fn queue_reads_on_a_large_store() {
             });
         let span = 14.0 * 86_400_000.0;
         if phase != "read" {
-            let store = open_sqlite(&dir.join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
+            let store = open_postgres_storage(PostgresOptions {
+                url: database_url(),
+                ..PostgresOptions::default()
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+            let vectors = ensure_vector_schema(&store)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
             let state = store.state();
             let _bound = bind_state_store(
                 &dir,
-                AnyStateStore::Sqlite(state.clone()),
-                Some(AnyVectorStore::Sqlite(store.vectors())),
+                AnyStateStore::Postgres(state.clone()),
+                Some(AnyVectorStore::Postgres(vectors)),
             );
             if phase == "open" {
                 println!("opened, rss {} MB", rss_mb());
@@ -184,7 +194,8 @@ fn queue_reads_on_a_large_store() {
         let raw = serde_json::from_str::<Value>(
             &json!({
                 "data_dir": dir.to_string_lossy(),
-                "storage_driver": "sqlite",
+                "storage_driver": "postgres",
+                "database_url": database_url(),
                 "embedding_driver": "none",
                 "listen_address": "127.0.0.1",
             })

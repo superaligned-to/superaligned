@@ -343,11 +343,7 @@ async fn ensure_dist(home: &str, data_dir: &str) -> Result<Vec<String>, String> 
     crate::commands::postgres::run_install(&l).await
 }
 
-pub async fn run_doctor_cli(
-    cfg: &Config,
-    argv: &[String],
-    sys: &Sys,
-) -> CommandResult {
+pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> CommandResult {
     let mut res = run_doctor(cfg, sys).await;
     if argv.iter().any(|a| a == "--verify") {
         let code = res.exit_code;

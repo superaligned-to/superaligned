@@ -4,7 +4,7 @@
 
 ```toml
 # ~/.bfm/bfm.toml
-storage_driver = "postgres-embedded"    # or "sqlite", or "postgres" with database_url
+storage_driver = "postgres-embedded"    # or "postgres" with database_url
 listen_port = 8787                      # ACLP listens on listen_port + 1
 embedding_driver = "openai-compatible"  # or "none" for keyword-only recall
 embedding_model = "text-embedding-3-small"
@@ -21,7 +21,6 @@ backup_driver = "none"                  # or "filesystem"
 ```bash
 bfm init                        # write bfm.toml
 bfm doctor                      # check service, models and hooks
-bfm migrate-store --to sqlite   # move the store
 bfm backup now                  # snapshot
 bfm ingest-queue stats          # work waiting for extraction
 ```
@@ -148,7 +147,6 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 | ----------------------------- | -------------------------------------------------------------------------------------------- |
 | `postgres-embedded` (default) | Managed PostgreSQL cluster under `<data_dir>/postgres`; binaries shared in `~/.bfm/postgres` |
 | `postgres`                    | The database named by `database_url`                                                         |
-| `sqlite`                      | `<data_dir>/memory.sqlite3`                                                                  |
 
 | Key                    | Default | Meaning                                                                                                                                     |
 | ---------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -156,7 +154,7 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 | `http_max_connections` | `64`    | Open HTTP connections `bfm serve` accepts, 1 to 65535; read-only                                                                            |
 | `allow_open_network`   | `false` | Allows a non-loopback `listen_address` or metrics address; the server has no authentication, so set it only on a trusted network; read-only |
 
-`bfm-server` is the Docker image's binary. It runs on PostgreSQL only and exits with an error when `BFM_STORAGE_DRIVER` is `sqlite` or `postgres-embedded`. It reads no config file; these variables build its configuration, and `BFM_DATABASE_URL`, `BFM_LLM_API_KEY` and `BFM_EMBEDDING_API_KEY` supply the secrets. The full variable reference and the deployment guide are in [self-hosting.md](self-hosting.md).
+`bfm-server` is the Docker image's binary. It runs on PostgreSQL only and exits with an error when `BFM_STORAGE_DRIVER` is `postgres-embedded`. It reads no config file; these variables build its configuration, and `BFM_DATABASE_URL`, `BFM_LLM_API_KEY` and `BFM_EMBEDDING_API_KEY` supply the secrets. The full variable reference and the deployment guide are in [self-hosting.md](self-hosting.md).
 
 | Variable                   | Key                    | Default             |
 | -------------------------- | ---------------------- | ------------------- |
@@ -182,7 +180,7 @@ Only `BFM_STORAGE_DRIVER`, `BFM_CACHE_DRIVER` and `BFM_LOG_LEVEL` override a con
 
 `bfm-server` has no authentication. It refuses to start on a non-loopback address unless `BFM_ALLOW_OPEN_NETWORK=true`. Requests are accepted only for loopback hosts and the host of `BFM_PUBLIC_URL`.
 
-`bfm migrate-store --to <driver>` copies and verifies the store before switching. The filesystem store of earlier builds was removed: set `storage_driver` to a driver above, then run `bfm migrate-store --from-tree <data_dir>` to copy its memories and state in. Inference and embedding calls go to the providers you configure; embeddings are optional.
+Storage is PostgreSQL only. BFM keeps its tables in the schema `bfm`; add `?schema=<name>` to `database_url` to use another schema of the same database. To move a store between databases, take a snapshot with `bfm backup now` and restore it with `bfm backup restore <id> --into <config>`. Inference and embedding calls go to the providers you configure; embeddings are optional.
 
 ## Ingest queue
 

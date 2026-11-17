@@ -73,8 +73,9 @@ fn workspace() -> Ws {
     let dir = temp_dir("cli-smoke-");
     let home = temp_dir("cli-smoke-home-");
     let raw = format!(
-        "data_dir = \"{d}/data\"\nstorage_driver = \"sqlite\"\nembedding_api_key = \"sk-test\"\n",
-        d = dir.path().display()
+        "data_dir = \"{d}/data\"\nstorage_driver = \"postgres\"\ndatabase_url = \"{u}\"\nembedding_api_key = \"sk-test\"\n",
+        d = dir.path().display(),
+        u = dir.database_url()
     );
     let file = dir.path().join("bfm.toml");
     if let Err(e) = std::fs::write(&file, raw) {
@@ -367,8 +368,9 @@ fn write_cfg(file: &Path, data: &Path) {
         let _ = std::fs::create_dir_all(dir);
     }
     let raw = format!(
-        "data_dir = \"{}\"\nstorage_driver = \"sqlite\"\nembedding_api_key = \"sk-test\"\n",
-        data.display()
+        "data_dir = \"{}\"\nstorage_driver = \"postgres\"\ndatabase_url = \"{}\"\nembedding_api_key = \"sk-test\"\n",
+        data.display(),
+        bfm_store::testing::fresh_url()
     );
     let _ = std::fs::write(file, raw);
     let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));

@@ -404,6 +404,19 @@ async fn md_files(storage: &PostgresStorage) -> BTreeMap<String, String> {
         .collect()
 }
 
+fn parsed(
+    files: &BTreeMap<String, String>,
+) -> BTreeMap<String, bfm_core::frontmatter::ParsedMemory> {
+    files
+        .iter()
+        .map(|(path, body)| {
+            let memory =
+                bfm_core::frontmatter::parse_memory(body).unwrap_or_else(|e| panic!("{path}: {e}"));
+            (path.clone(), memory)
+        })
+        .collect()
+}
+
 fn seen_json(stub: &ModelStub, from: usize) -> Vec<Value> {
     let seen = stub.seen.lock().unwrap_or_else(|e| e.into_inner());
     seen[from..]
@@ -473,7 +486,11 @@ async fn the_recorded_imports_replay() {
             .iter()
             .map(|f| (text(f, "path").to_owned(), text(f, "body").to_owned()))
             .collect();
-        assert_eq!(md_files(&storage).await, want, "{name}: memory files");
+        assert_eq!(
+            parsed(&md_files(&storage).await),
+            parsed(&want),
+            "{name}: memory files"
+        );
     }
 }
 

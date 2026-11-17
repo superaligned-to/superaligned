@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bfm_cli::commands::backup::bundle::{RestoreOpts, create_from, manifest, restore_into};
-use bfm_cli::commands::migrate_store::side::Side;
-use bfm_cli::commands::migrate_store::units::{Opts, copy, preflight};
-use bfm_cli::commands::migrate_store::verify::{Digest, compare, digest};
+use bfm_cli::commands::backup::side::Side;
+use bfm_cli::commands::backup::units::{Opts, copy, preflight};
+use bfm_cli::commands::backup::verify::{Digest, compare, digest};
 use bfm_cli::sys::Sys;
 use bfm_cli::tree;
 use bfm_core::compat::Env;
@@ -22,7 +22,7 @@ use bfm_service::config::{Config, parse_config};
 use bfm_service::ingest_log_sweep::sweep_logs;
 use bfm_service::settings::SECRET_KEYS;
 use bfm_store::backup::{BackupSink as _, FsSink, SharedSink};
-use bfm_store::sqlite::DEFAULT_FILE;
+use bfm_store::testing::fresh_url;
 use bfm_tests::conformance::write_in;
 use bfm_tests::temp_dir;
 use serde_json::Value;
@@ -96,10 +96,14 @@ async fn fixture(data: &Path, secrets: bool) {
     }
 }
 
-async fn into_sqlite(data: &Path, extra: &[(&str, &str)]) {
+const NO_DB: &str = "postgres://u@127.0.0.1:1/x";
+
+async fn into_db(url: &str, data: &Path, extra: &[(&str, &str)]) {
     let src = Side::tree(data);
-    let dst = Side::sqlite(&data.join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
-    preflight(&src, &dst, false)
+    let dst = Side::postgres("test postgres", url, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    preflight(&src, &dst)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     copy(&src, &dst, Opts::default())
@@ -108,6 +112,7 @@ async fn into_sqlite(data: &Path, extra: &[(&str, &str)]) {
     for (k, body) in extra {
         dst.write(k, body).await.unwrap_or_else(|e| panic!("{e}"));
     }
+    dst.close().await;
 }
 
 fn free_port() -> u16 {
@@ -116,14 +121,15 @@ fn free_port() -> u16 {
         .map_or(1, |a| a.port())
 }
 
-fn raw_config(data: &Path, driver: &str, backups: &Path) -> Value {
+fn raw_config(data: &Path, url: &str, backups: &Path) -> Value {
     Value::Object(
         vec![
             (
                 "data_dir".into(),
                 Value::String(data.to_string_lossy().into()),
             ),
-            ("storage_driver".into(), Value::String(driver.into())),
+            ("storage_driver".into(), Value::String("postgres".into())),
+            ("database_url".into(), Value::String(url.into())),
             ("embedding_driver".into(), Value::String("none".into())),
             ("listen_address".into(), Value::String("127.0.0.1".into())),
             ("listen_port".into(), num(f64::from(free_port()))),
@@ -138,12 +144,12 @@ fn raw_config(data: &Path, driver: &str, backups: &Path) -> Value {
     )
 }
 
-fn config(home: &Path, name: &str, data: &Path, driver: &str, backups: &Path) -> String {
+fn config(home: &Path, name: &str, data: &Path, url: &str, backups: &Path) -> String {
     let path = home.join(name);
     put(
         home,
         name,
-        &bfm_core::toml_json::to_string(&raw_config(data, driver, backups)),
+        &bfm_core::toml_json::to_string(&raw_config(data, url, backups)),
     );
     use std::os::unix::fs::PermissionsExt as _;
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
@@ -152,7 +158,7 @@ fn config(home: &Path, name: &str, data: &Path, driver: &str, backups: &Path) ->
 
 fn parsed(root: &Path, data: &Path, backups: &Path) -> Config {
     parse_config(
-        &raw_config(data, "sqlite", backups),
+        &raw_config(data, NO_DB, backups),
         &Env::new(),
         &root.to_string_lossy(),
     )
@@ -201,12 +207,13 @@ fn settings_at(data: &Path) -> Value {
 }
 
 #[tokio::test]
-async fn a_backup_restores_into_sqlite_with_the_digest_it_was_taken_with() {
+async fn a_backup_restores_into_postgres_with_the_digest_it_was_taken_with() {
     let home = temp_dir("memory-backup-home-");
     let (data, backups) = (home.path().join("data"), home.path().join("backups"));
     fixture(&data, true).await;
-    into_sqlite(&data, &[]).await;
-    let c = config(home.path(), "bfm.toml", &data, "sqlite", &backups);
+    let (from, to) = (fresh_url(), fresh_url());
+    into_db(&from, &data, &[]).await;
+    let c = config(home.path(), "bfm.toml", &data, &from, &backups);
 
     let (code, out, err) = cli(home.path(), &["backup", "now", "--config", &c]).await;
     assert_eq!(code, 0, "{err:?}");
@@ -234,10 +241,10 @@ async fn a_backup_restores_into_sqlite_with_the_digest_it_was_taken_with() {
             .await
             .unwrap_or_else(|e| panic!("{e}")),
     );
-    for (name, driver) in [("db.json", "sqlite")] {
+    for (name, driver) in [("db.json", "postgres")] {
         let dst = home.path().join(name.replace(".json", ""));
         let _ = std::fs::create_dir_all(&dst);
-        let into = config(home.path(), name, &dst, driver, &backups);
+        let into = config(home.path(), name, &dst, &to, &backups);
         let (code, out, err) = cli(
             home.path(),
             &["backup", "restore", "--config", &c, &id, "--into", &into],
@@ -248,8 +255,11 @@ async fn a_backup_restores_into_sqlite_with_the_digest_it_was_taken_with() {
             out.iter().any(|l| l.contains("and verified them")),
             "{out:?}"
         );
-        let side = Side::sqlite(&dst.join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
+        let side = Side::postgres("test postgres", &to, None)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
         let got = without_settings(&digest(&side).await.unwrap_or_else(|e| panic!("{e}")));
+        side.close().await;
         assert_eq!(compare(&live, &got), None, "{driver}");
         assert_eq!(
             got.totals(),
@@ -285,7 +295,8 @@ async fn backups_are_off_until_configured() {
                     "data_dir".into(),
                     Value::String(data.to_string_lossy().into()),
                 ),
-                ("storage_driver".into(), Value::String("sqlite".into())),
+                ("storage_driver".into(), Value::String("postgres".into())),
+                ("database_url".into(), Value::String(NO_DB.into())),
             ]
             .into_iter()
             .collect(),
@@ -310,7 +321,9 @@ async fn no_secret_reaches_a_backup_or_the_queue_archive() {
         .map(|i| format!("{{\"at\":\"{old}\",\"stage\":\"observed\",\"observationId\":\"s{i}\",\"text\":\"old {i}\"}}\n"))
         .collect();
     put(&data, "default/ingest-log.jsonl", &swept);
-    into_sqlite(
+    let from = fresh_url();
+    into_db(
+        &from,
         &data,
         &[(
             "state/tokens.json",
@@ -318,9 +331,17 @@ async fn no_secret_reaches_a_backup_or_the_queue_archive() {
         )],
     )
     .await;
-    let db =
-        bfm_store::sqlite::open_sqlite(&data.join(DEFAULT_FILE)).unwrap_or_else(|e| panic!("{e}"));
-    let _bound = db.bind(&data);
+    let db = bfm_store::postgres::open_postgres_storage(bfm_store::postgres::PostgresOptions {
+        url: from.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let bound = bfm_store::registry::bind_state_store(
+        &data,
+        bfm_store::registry::AnyStateStore::Postgres(db.state()),
+        None,
+    );
     let sink = FsSink::new(&backups);
     sweep_logs(
         &data,
@@ -340,7 +361,9 @@ async fn no_secret_reaches_a_backup_or_the_queue_archive() {
             .is_empty()
     );
 
-    let c = config(home.path(), "bfm.toml", &data, "sqlite", &backups);
+    drop(bound);
+    let _ = db.close().await;
+    let c = config(home.path(), "bfm.toml", &data, &from, &backups);
     let (code, out, err) = cli(home.path(), &["backup", "now", "--config", &c]).await;
     assert_eq!(code, 0, "{err:?}");
     assert!(
@@ -407,7 +430,6 @@ async fn only_allow_listed_files_are_bundled() {
         "state/governance/gov-1.json",
         "default/notes.txt",
         "elsewhere/documents.json",
-        "memory.sqlite3",
     ];
     for k in allowed.iter().chain(denied.iter()) {
         put(&data, k, "{}\n");
@@ -442,7 +464,7 @@ async fn only_allow_listed_files_are_bundled() {
     ]);
     assert_eq!(got, want);
     for k in denied {
-        if k == "memory.sqlite3" || k == "state/server.json" || k.starts_with("logs/") {
+        if k == "state/server.json" || k.starts_with("logs/") {
             continue;
         }
         assert!(
@@ -490,10 +512,6 @@ async fn a_restore_keeps_the_targets_endpoints_unless_asked() {
     }
 }
 
-fn database_url() -> Option<String> {
-    bfm_core::compat::env_var("BFM_TEST_DATABASE_URL")
-}
-
 fn schema() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()
@@ -504,10 +522,7 @@ fn schema() -> String {
 
 #[tokio::test]
 async fn a_tree_backup_restores_into_postgres_and_back() {
-    let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL backup lane skipped (set BFM_TEST_DATABASE_URL)");
-        return;
-    };
+    let url = bfm_store::testing::database_url();
     let root = temp_dir("memory-backup-pg-");
     let (data, back) = (root.path().join("data"), root.path().join("back"));
     let backups = root.path().join("backups");

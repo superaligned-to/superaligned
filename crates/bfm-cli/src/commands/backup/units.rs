@@ -71,10 +71,10 @@ async fn is_empty(dst: &Side) -> Result<bool, String> {
 }
 
 /// Refuses what would lose or mix data before anything is written.
-pub async fn preflight(src: &Side, dst: &Side, resume: bool) -> Result<(), String> {
-    if !resume && !is_empty(dst).await? {
+pub async fn preflight(src: &Side, dst: &Side) -> Result<(), String> {
+    if !is_empty(dst).await? {
         return Err(format!(
-            "the destination ({}) already holds data; empty it, pick another location, or pass --resume to continue an interrupted run",
+            "the destination ({}) already holds data; empty it or pick another location",
             dst.label
         ));
     }

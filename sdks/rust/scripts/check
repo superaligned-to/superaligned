@@ -22,5 +22,9 @@ msrv=$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml)
 RUSTUP_TOOLCHAIN="$msrv" CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/msrv" cargo check --all-features
 
 if [ -n "${BFM_LIVE_BIN:-}" ]; then
-  cargo test --test live -- --ignored
+  if [ -n "${BFM_LIVE_DATABASE_URL:-}" ]; then
+    cargo test --test live -- --ignored
+  else
+    echo "live lane skipped: set BFM_LIVE_DATABASE_URL to a PostgreSQL database"
+  fi
 fi

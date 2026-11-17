@@ -1,8 +1,6 @@
 use std::path::Path;
 
-use bfm_service::config::{
-    Config, StorageDriver, load_config_file, read_config_path,
-};
+use bfm_service::config::{Config, StorageDriver, load_config_file, read_config_path};
 
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
@@ -261,9 +259,6 @@ mod tests {
     fn container_is_not_a_command() {
         assert!(!usage().iter().any(|l| l.contains("container")));
     }
-
-    use std::os::unix::fs::PermissionsExt as _;
-    use std::path::PathBuf;
 
     use super::*;
 }

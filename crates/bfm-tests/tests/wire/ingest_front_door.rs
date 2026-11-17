@@ -17,44 +17,15 @@ struct Daemon {
     _dir: bfm_tests::TempDir,
 }
 
-async fn fresh_database(url: &str) -> String {
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let mut config: tokio_postgres::Config = url.parse().unwrap_or_else(|e| panic!("{e}"));
-    config.ssl_mode(tokio_postgres::config::SslMode::Disable);
-    let (client, conn) = config
-        .connect(tokio_postgres::NoTls)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    tokio::spawn(async move {
-        let _ = conn.await;
-    });
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let name = format!(
-        "door_{nanos:x}_{}",
-        COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    );
-    client
-        .execute(&format!("create database {name}"), &[])
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let cut = url.rfind('/').unwrap_or(url.len());
-    format!("{}/{name}", &url[..cut])
-}
-
 async fn start(extra: Value) -> Daemon {
     let dir = temp_dir("memory-ingest-door-");
     let mut cfg = json!({
         "data_dir": dir.path().to_string_lossy(),
-        "storage_driver": "sqlite",
+        "storage_driver": "postgres",
+        "database_url": dir.database_url(),
         "embedding_driver": "none",
         "listen_address": "127.0.0.1",
     });
-    if let Some(url) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") {
-        cfg["storage_driver"] = json!("postgres");
-        cfg["database_url"] = json!(fresh_database(&url).await);
-    }
     if let (Some(base), Some(more)) = (cfg.as_object_mut(), extra.as_object()) {
         for (k, v) in more {
             base.insert(k.clone(), v.clone());
