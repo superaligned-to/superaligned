@@ -134,8 +134,10 @@ impl Bound {
                 .await
                 .is_err()
             {
-                eprintln!(
-                    "test schema {schema} was left behind: dropping it took over {CLOSE_LIMIT:?}"
+                bfm_core::log::warn(
+                    "store",
+                    "a test schema was left behind: dropping it timed out",
+                    &[("schema", serde_json::Value::String(schema))],
                 );
             }
         });
