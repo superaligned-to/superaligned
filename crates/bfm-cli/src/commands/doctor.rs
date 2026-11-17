@@ -1,22 +1,14 @@
-use std::sync::Arc;
-
 use bfm_core::compat::Env;
 use bfm_service::config::Config;
-use bfm_service::config::LlmProvider;
 use bfm_service::doctor::{
     ProbeFetch, ProbeOutcome, ProbeRequest, RateSample, ReqwestProbeFetch, error_of,
     is_throttle_message, probe_once, refusal,
 };
 use bfm_service::embeddings::{EmbeddingConfig, create_embeddings, describe_embeddings};
-use bfm_service::llm::cli::{ContainedRunner, Readiness, contained_env};
-use bfm_service::llm::codex::{
-    LoginStatus, ProbeLoginOptions, ProcessSpawner, Spawner, probe_login,
-};
 use bfm_service::llm::select::{describe_provider, keyless_public_endpoint, select_transport};
 use bfm_service::llm::{
     CompleteRequest, LlmClient, LlmOptions, Tier, create_llm_client, user_message,
 };
-use bfm_service::llm::{claude, opencode};
 use serde_json::Value;
 use url::Url;
 
@@ -70,22 +62,16 @@ pub fn real_harness_probe(
 }
 
 pub struct DoctorOpts {
-    pub login: Option<LoginStatus>,
-    pub spawner: Option<Arc<dyn Spawner>>,
     pub now: Box<dyn Fn() -> f64 + Send + Sync>,
     pub rate_probe_calls: u32,
-    pub cli: Option<Result<Readiness, String>>,
     pub ollama_keep_alive: bool,
 }
 
 impl Default for DoctorOpts {
     fn default() -> Self {
         Self {
-            login: None,
-            spawner: None,
             now: Box::new(now_ms),
             rate_probe_calls: 5,
-            cli: None,
             ollama_keep_alive: false,
         }
     }
@@ -275,65 +261,8 @@ pub async fn probe_sustained_rate(
     })
 }
 
-pub async fn cli_check(cfg: &Config) -> Option<Result<Readiness, String>> {
-    let env = contained_env(std::env::vars());
-    let r = match cfg.llm_provider {
-        LlmProvider::Claude => {
-            claude::readiness(
-                &ContainedRunner,
-                &cfg.claude_executable,
-                cfg.claude_home.as_deref(),
-                &env,
-            )
-            .await
-        }
-        LlmProvider::OpenCode => {
-            opencode::readiness(
-                &ContainedRunner,
-                &cfg.opencode_executable,
-                &cfg.opencode_home,
-                &env,
-            )
-            .await
-        }
-        LlmProvider::Codex | LlmProvider::OpenAi | LlmProvider::ChatGpt => return None,
-    };
-    Some(r.map_err(|e| e.message))
-}
-
-fn report_cli(
-    name: &str,
-    r: &Result<Readiness, String>,
-    out: &mut Vec<String>,
-    err: &mut Vec<String>,
-) -> bool {
-    let r = match r {
-        Ok(r) => r,
-        Err(e) => {
-            err.push(format!("{name} CLI: {e}"));
-            return true;
-        }
-    };
-    out.push(format!("{name} CLI: {} ({})", r.executable, r.version));
-    out.push(format!("{name} auth: {}", r.login.detail));
-    if !r.ready() {
-        err.push(format!(
-            "{name} is not authenticated - extraction cannot run"
-        ));
-        return true;
-    }
-    if !r.login.subscription {
-        out.push(
-            "warning: authenticated by API key, so calls bill credits rather than the subscription"
-                .to_owned(),
-        );
-    }
-    false
-}
-
 pub async fn run_doctor_with<F: ProbeFetch>(
     cfg: &Config,
-    opts: &DoctorOpts,
     harness: &HarnessProbe<F>,
 ) -> CommandResult {
     let mut out = vec![format!("provider: {}", describe_provider(cfg))];
@@ -341,40 +270,6 @@ pub async fn run_doctor_with<F: ProbeFetch>(
     let mut failed = false;
     if let Some(k) = keyless_public_endpoint(cfg) {
         out.push(format!("warning: {k}"));
-    }
-    if cfg.llm_provider == bfm_service::config::LlmProvider::Codex {
-        let spawner: Arc<dyn Spawner> = opts
-            .spawner
-            .clone()
-            .unwrap_or_else(|| Arc::new(ProcessSpawner));
-        let login = match &opts.login {
-            Some(l) => l.clone(),
-            None => {
-                probe_login(&ProbeLoginOptions {
-                    executable: cfg.codex_executable.clone(),
-                    codex_home: cfg.codex_home.clone(),
-                    spawner: Arc::clone(&spawner),
-                })
-                .await
-            }
-        };
-        out.push(format!("codex auth: {}", login.detail));
-        if !login.authenticated {
-            err.push("codex is not authenticated - extraction cannot run".to_owned());
-            failed = true;
-        } else {
-            if !login.subscription {
-                out.push("warning: authenticated by API key, so calls bill credits rather than the subscription".to_owned());
-            }
-        }
-    }
-    if cfg.llm_provider == LlmProvider::ChatGpt {
-        failed |= chatgpt_check(cfg, &mut out, &mut err).await;
-    }
-    if let Some(r) = &opts.cli
-        && report_cli(cfg.llm_provider.as_str(), r, &mut out, &mut err)
-    {
-        failed = true;
     }
     out.extend(bfm_service::llm::select::describe_routes(
         &bfm_service::settings::effective_base(cfg),
@@ -430,25 +325,12 @@ pub fn build_client(cfg: &Config) -> Result<LlmClient, String> {
     }))
 }
 
-pub async fn run_doctor_login(
-    cfg: &Config,
-    sys: &Sys,
-    login: Option<LoginStatus>,
-) -> CommandResult {
+pub async fn run_doctor(cfg: &Config, sys: &Sys) -> CommandResult {
     let harness = match real_harness_probe(&sys.home, &sys.env) {
         Ok(h) => h,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let opts = DoctorOpts {
-        login,
-        cli: cli_check(cfg).await,
-        ..DoctorOpts::default()
-    };
-    run_doctor_with(cfg, &opts, &harness).await
-}
-
-pub async fn run_doctor(cfg: &Config, sys: &Sys) -> CommandResult {
-    run_doctor_login(cfg, sys, None).await
+    run_doctor_with(cfg, &harness).await
 }
 
 fn ask_yes(q: &str) -> bool {
@@ -501,7 +383,7 @@ pub async fn run_doctor_cli(
                     emb: emb.as_deref(),
                 };
                 let items = verify::items(cfg);
-                for l in verify::disclose(cfg, &items, rate, &opts).await {
+                for l in verify::disclose(cfg, &items, rate, &opts) {
                     println!("{l}");
                 }
                 let run = verify::run(cfg, items, rate, &deps).await;
@@ -570,47 +452,3 @@ pub async fn run_doctor_cli(
 
 #[cfg(test)]
 mod tests;
-
-async fn chatgpt_check(cfg: &Config, out: &mut Vec<String>, err: &mut Vec<String>) -> bool {
-    use bfm_service::llm::chatgpt_auth::{ChatGptTokens, Endpoints, Store, list_models, status};
-
-    bfm_service::tls::install_crypto_provider();
-    let store = Store::in_dir(std::path::Path::new(&cfg.data_dir));
-    let creds = match store.load() {
-        Ok(c) => c,
-        Err(e) => {
-            err.push(format!("chatgpt auth: {}", e.message));
-            return true;
-        }
-    };
-    out.push(format!("chatgpt auth: {}", status(creds.as_ref())));
-    if creds.is_none() {
-        err.push("not signed in with ChatGPT - run `bfm login chatgpt`".to_owned());
-        return true;
-    }
-    let http = match bfm_service::llm::openai::http_client() {
-        Ok(h) => h,
-        Err(e) => {
-            err.push(e.message);
-            return true;
-        }
-    };
-    let tokens = ChatGptTokens::new(store, http.clone(), Endpoints::default());
-    match list_models(&tokens, &http, &cfg.llm_base_url).await {
-        Ok(models) => {
-            out.push(format!("chatgpt models: {}", models.join(", ")));
-            let mut bad = false;
-            for m in [&cfg.model_fast, &cfg.model_deep] {
-                if !models.contains(m) {
-                    err.push(format!("model {m} is not available on this ChatGPT plan"));
-                    bad = true;
-                }
-            }
-            bad
-        }
-        Err(e) => {
-            err.push(format!("chatgpt models: {}", e.message));
-            true
-        }
-    }
-}

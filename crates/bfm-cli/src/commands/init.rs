@@ -7,7 +7,6 @@ use bfm_service::config::{
     secret_env_value,
 };
 use bfm_service::embeddings::EmbeddingConfig;
-use bfm_service::llm::codex::LoginStatus;
 use bfm_service::settings::read_store;
 use inquire::validator::Validation;
 use inquire::{Confirm, MultiSelect, Password, Select, Text};
@@ -22,17 +21,15 @@ use super::embeddings;
 use super::init_agent::{harness_menu, harness_of, run_agent_init};
 use super::init_consent::{consent, save, unsaved};
 use super::init_discover::{
-    Found, Kind, Model, State, discover_net, discover_ollama, harnesses as harnesses_found,
-    keyed_origins, ollama_base, probe_note, render,
+    Found, Kind, Model, State, discover_net, discover_ollama, keyed_origins, ollama_base, render,
 };
 use super::init_plan::{
-    CliBackend, InitAnswers, OWNED_KEYS, QUICK_SETUP_EMBEDDING_ID, QuickSetupEnv, ROUTE_KEYS,
-    StorageChoice, build_config, check_prompt, collected_secrets, defaults, directories_to_create,
-    final_line, is_loopback_url, keep_prev_embedding, keep_prev_llm, merge_config, models_state,
-    quick_setup_models, quick_setup_provider, read_quick_setup_env, reembed_prompt, restart_hint,
-    review_lines, route_problem, same_store, schema_defaults, should_auto_start, space_changed,
-    storage_labels, terms_note, validate_built_config, validate_data_dir, validate_port,
-    validate_postgres_url, validate_url,
+    InitAnswers, OWNED_KEYS, QUICK_SETUP_EMBEDDING_ID, QuickSetupEnv, ROUTE_KEYS, StorageChoice,
+    build_config, check_prompt, collected_secrets, defaults, directories_to_create, final_line,
+    is_loopback_url, keep_prev_embedding, keep_prev_llm, merge_config, models_state,
+    quick_setup_models, read_quick_setup_env, reembed_prompt, restart_hint, review_lines,
+    same_store, schema_defaults, should_auto_start, space_changed, storage_labels,
+    validate_built_config, validate_data_dir, validate_port, validate_postgres_url, validate_url,
 };
 use super::postgres::{host_pin, run_install};
 use crate::args::{has, index_of};
@@ -93,21 +90,17 @@ fn note(body: &str, title: &str) {
 }
 
 fn required(v: &str) -> Option<String> {
-    v.trim()
-        .is_empty()
-        .then(|| "name a model (OpenCode wants provider/model)".to_owned())
+    v.trim().is_empty().then(|| "name a model".to_owned())
 }
 
 const MANUAL: &str = "manual, not verified";
 
 struct Detected {
-    ready: Vec<CliBackend>,
     found: Vec<Found>,
     ollama: Option<Found>,
-    codex_login: Option<LoginStatus>,
 }
 
-async fn detect_backends(env: &Env, harnesses: bool) -> Ask<Detected> {
+async fn detect_backends(env: &Env) -> Ask<Detected> {
     let origins = keyed_origins(env);
     let send_keys = !origins.is_empty()
         && confirm(
@@ -117,51 +110,21 @@ async fn detect_backends(env: &Env, harnesses: bool) -> Ask<Detected> {
             ),
             false,
         )?;
-    if let Some(l) = probe_note(harnesses) {
-        println!("{l}");
-    }
-    let (hs, net) = tokio::join!(
-        async {
-            if harnesses {
-                harnesses_found().await
-            } else {
-                (Vec::new(), None)
-            }
-        },
-        discover_net(env, send_keys)
-    );
-    let (mut found, codex_login) = hs;
-    let ready = CliBackend::ALL
-        .into_iter()
-        .filter(|b| {
-            found
-                .iter()
-                .any(|f| f.id == b.provider() && f.state == State::Authenticated)
-        })
-        .collect();
-    let ollama = net.iter().find(|f| f.id == "ollama").cloned();
-    found.extend(net);
+    let found = discover_net(env, send_keys).await;
+    let ollama = found.iter().find(|f| f.id == "ollama").cloned();
     for l in render(&found) {
         println!("{l}");
     }
-    Ok(Detected {
-        ready,
-        found,
-        ollama,
-        codex_login,
-    })
+    Ok(Detected { found, ollama })
 }
 
-fn models_for(det: &Detected, prov: &str, base: Option<&str>, env: &Env) -> Option<Vec<Model>> {
+fn models_for(det: &Detected, base: Option<&str>, env: &Env) -> Option<Vec<Model>> {
     let by = |id: &str| {
         det.found
             .iter()
             .find(|f| f.id == id)
             .and_then(|f| f.models.clone())
     };
-    if prov != "openai" {
-        return by(prov);
-    }
     let base = base?.trim_end_matches('/');
     if base == format!("{}/v1", ollama_base(env)) {
         return by("ollama");
@@ -248,7 +211,6 @@ async fn ollama_choice(det: &mut Detected, env: &Env) -> Ask<Option<(String, Str
 
 enum Src {
     Keep,
-    Harness(CliBackend),
     Ollama,
     Endpoint,
     Url,
@@ -264,16 +226,9 @@ async fn ask_default(
         let mut menu: Vec<(String, Src)> = Vec::new();
         if let Some(p) = prev {
             menu.push((
-                format!(
-                    "Keep current  ({} / {})",
-                    p.llm_provider.as_str(),
-                    p.model_fast
-                ),
+                format!("Keep current  ({} at {})", p.model_fast, p.llm_base_url),
                 Src::Keep,
             ));
-        }
-        for b in &det.ready {
-            menu.push((b.label().to_owned(), Src::Harness(*b)));
         }
         let ollama = match &det.ollama {
             Some(f) if f.state == State::Reachable => {
@@ -300,7 +255,7 @@ async fn ask_default(
             Src::Url,
         ));
         let idx = select(
-            "Which model provider should run text jobs?",
+            "Which endpoint should run text jobs?",
             menu.iter().map(|(l, _)| l.clone()).collect(),
         )?;
         a.routes.clear();
@@ -311,19 +266,9 @@ async fn ask_default(
                 }
                 return Ok(());
             }
-            Src::Harness(b) => {
-                let hint = b.models().map(|m| m.0);
-                let m = ask_model(
-                    "Model",
-                    models_for(det, b.provider(), None, env).as_deref(),
-                    hint.as_deref(),
-                )?;
-                set_llm(a, b.provider(), None, None, m);
-                return Ok(());
-            }
             Src::Ollama => {
                 if let Some((base, m)) = ollama_choice(det, env).await? {
-                    set_llm(a, "openai", Some(base), None, m);
+                    set_llm(a, base, None, m);
                     return Ok(());
                 }
             }
@@ -331,111 +276,47 @@ async fn ask_default(
                 let Some(base) = env_value(env, "BFM_LLM_BASE_URL") else {
                     continue;
                 };
-                let m = ask_model(
-                    "Model",
-                    models_for(det, "openai", Some(&base), env).as_deref(),
-                    None,
-                )?;
+                let m = ask_model("Model", models_for(det, Some(&base), env).as_deref(), None)?;
                 let key = ask_key(None, false)?;
-                set_llm(a, "openai", Some(base), key, m);
+                set_llm(a, base, key, m);
                 return Ok(());
             }
             Src::Url => {
                 let (base, key) = ask_url(prev, env)?;
                 let openai = schema_defaults().llm_base_url;
                 let hint = (base == openai).then(|| defaults().model_fast);
-                let m = match models_for(det, "openai", Some(&base), env) {
+                let m = match models_for(det, Some(&base), env) {
                     Some(ms) => ask_model("Model", Some(&ms), hint.as_deref())?,
                     None => typed("Model", hint.as_deref())?,
                 };
-                set_llm(a, "openai", Some(base), key, m);
+                set_llm(a, base, key, m);
                 return Ok(());
             }
         }
     }
 }
 
-fn set_llm(a: &mut InitAnswers, prov: &str, base: Option<String>, key: Option<String>, m: String) {
-    a.llm_provider = prov.to_owned();
-    a.llm_base_url = base;
+fn set_llm(a: &mut InitAnswers, base: String, key: Option<String>, m: String) {
+    a.llm_base_url = Some(base);
     a.llm_api_key = key;
     a.model_fast.clone_from(&m);
     a.model_deep = m;
 }
 
-fn ask_route(
-    job: &'static str,
-    a: &mut InitAnswers,
-    det: &Detected,
-    prev: Option<&Config>,
-    env: &Env,
-) -> Ask<()> {
-    let allowed = |p: &str| job != "extraction" || matches!(p, "openai" | "codex");
-    let mut provs: Vec<String> = Vec::new();
-    provs.push(a.llm_provider.clone());
-    provs.extend(det.ready.iter().map(|b| b.provider().to_owned()));
-    provs.push("openai".to_owned());
-    provs.retain(|p| allowed(p));
-    let mut seen = Vec::new();
-    provs.retain(|p| {
-        let fresh = !seen.contains(p);
-        seen.push(p.clone());
-        fresh
-    });
-    let labels = provs
-        .iter()
-        .map(|p| {
-            if *p == a.llm_provider {
-                format!("{p}  (same as the default)")
-            } else {
-                p.clone()
-            }
-        })
-        .collect();
-    let prov = provs[select(&format!("Provider for {job}"), labels)?].clone();
-    let have_openai = a.llm_provider == "openai" || a.routes.iter().any(|(_, p, _)| p == "openai");
-    if prov == "openai" && !have_openai {
-        let (base, key) = ask_url(prev, env)?;
-        a.llm_base_url = Some(base);
-        a.llm_api_key = key;
-    }
-    let base = a.llm_base_url.clone();
-    let hint = (prov == a.llm_provider).then(|| a.model_fast.clone());
-    let m = ask_model(
-        &format!("Model for {job}"),
-        models_for(det, &prov, base.as_deref(), env).as_deref(),
-        hint.as_deref(),
-    )?;
-    a.routes.retain(|(j, _, _)| *j != job);
-    a.routes.push((job, prov, m));
-    Ok(())
-}
-
-fn ask_routes(
-    a: &mut InitAnswers,
-    det: &Detected,
-    prev: Option<&Config>,
-    env: &Env,
-    quick: bool,
-) -> Ask<()> {
-    let mut jobs: Vec<&'static str> = ROUTE_KEYS.iter().map(|r| r.0).collect();
-    if quick {
-        if route_problem(a).is_none() {
-            return Ok(());
-        }
-        jobs = vec!["extraction"];
-    } else if confirm("Use this for every text job?", a.routes.is_empty())? {
+fn ask_routes(a: &mut InitAnswers, det: &Detected, env: &Env) -> Ask<()> {
+    if confirm("Use this model for every text job?", a.routes.is_empty())? {
         a.routes.clear();
-        if route_problem(a).is_none() {
-            return Ok(());
-        }
-        jobs = vec!["extraction"];
+        return Ok(());
     }
-    if let Some(p) = route_problem(a) {
-        note(&p, "Extraction needs its own route");
-    }
-    for job in jobs {
-        ask_route(job, a, det, prev, env)?;
+    let ms = models_for(det, a.llm_base_url.as_deref(), env);
+    a.routes.clear();
+    for (job, _) in ROUTE_KEYS {
+        let m = ask_model(
+            &format!("Model for {job}"),
+            ms.as_deref(),
+            Some(&a.model_fast),
+        )?;
+        a.routes.push((job, m));
     }
     Ok(())
 }
@@ -735,7 +616,7 @@ async fn collect(det: &mut Detected, prev: Option<&Config>, env: &Env) -> Ask<In
         ..InitAnswers::default()
     };
     ask_default(&mut a, det, prev, env).await?;
-    ask_routes(&mut a, det, prev, env, false)?;
+    ask_routes(&mut a, det, env)?;
     let ollama = det.ollama.clone();
     ask_embeddings(&mut a, prev, ollama.as_ref(), env).await?;
     a.listen_address = if select(
@@ -761,21 +642,16 @@ async fn collect(det: &mut Detected, prev: Option<&Config>, env: &Env) -> Ask<In
 
 struct Quick {
     answers: InitAnswers,
-    login: Option<LoginStatus>,
     env_secrets: Vec<&'static str>,
 }
 
 async fn collect_quick(sys: &Sys, prev: Option<&Config>) -> Ask<Quick> {
     let env: QuickSetupEnv = read_quick_setup_env(&sys.env);
     let sd = schema_defaults();
-    let mut det = detect_backends(&sys.env, !env.has_llm_key).await?;
-    let chosen = quick_setup_provider(env.has_llm_key, &det.ready);
+    let mut det = detect_backends(&sys.env).await?;
     if let Some(p) = &env.llm_base_url_problem {
         println!("{p}");
     }
-    let backend = CliBackend::ALL
-        .into_iter()
-        .find(|b| Some(b.provider()) == chosen);
     let d = defaults();
     let mut a = InitAnswers {
         data_dir: d.data_dir.to_owned(),
@@ -783,47 +659,32 @@ async fn collect_quick(sys: &Sys, prev: Option<&Config>) -> Ask<Quick> {
         listen_port: d.listen_port,
         ..InitAnswers::default()
     };
-    match (chosen, backend) {
-        (Some("openai"), _) => {
-            let base = match env.llm_base_url.clone() {
-                Some(b) => b,
-                None => text(
-                    "Base URL of the OpenAI-compatible endpoint",
-                    Some(&sd.llm_base_url),
-                    validate_url,
-                )?,
-            };
-            let (f, dp) = match quick_setup_models(&base, &env) {
-                Some(m) => m,
-                None => {
-                    let ms = models_for(&det, "openai", Some(&base), &sys.env);
-                    let m = ask_model("Model", ms.as_deref(), None)?;
-                    (m.clone(), m)
-                }
-            };
-            set_llm(&mut a, "openai", Some(base), None, f);
-            a.model_deep = dp;
-        }
-        (_, Some(b)) => {
-            let (f, dp) = match b.models() {
-                Some(m) => m,
-                None => {
-                    let ms = models_for(&det, b.provider(), None, &sys.env);
-                    let m = ask_model("Model", ms.as_deref(), None)?;
-                    (m.clone(), m)
-                }
-            };
-            set_llm(&mut a, b.provider(), None, None, f);
-            a.model_deep = dp;
-        }
-        _ => ask_default(&mut a, &mut det, prev, &sys.env).await?,
+    if env.has_llm_key {
+        let base = match env.llm_base_url.clone() {
+            Some(b) => b,
+            None => text(
+                "Base URL of the OpenAI-compatible endpoint",
+                Some(&sd.llm_base_url),
+                validate_url,
+            )?,
+        };
+        let (f, dp) = match quick_setup_models(&base, &env) {
+            Some(m) => m,
+            None => {
+                let ms = models_for(&det, Some(&base), &sys.env);
+                let m = ask_model("Model", ms.as_deref(), None)?;
+                (m.clone(), m)
+            }
+        };
+        set_llm(&mut a, base, None, f);
+        a.model_deep = dp;
+    } else {
+        ask_default(&mut a, &mut det, prev, &sys.env).await?;
     }
-    ask_routes(&mut a, &det, prev, &sys.env, true)?;
-    let is_codex = a.llm_provider == "codex" || a.routes.iter().any(|(_, p, _)| p == "codex");
     let Some(entry) = find_entry(QUICK_SETUP_EMBEDDING_ID) else {
         return Err(PromptCancelled);
     };
-    let reuse = (a.llm_provider == "openai" && a.llm_base_url.as_deref() == Some(entry.base_url))
+    let reuse = (a.llm_base_url.as_deref() == Some(entry.base_url))
         .then(|| a.llm_api_key.clone())
         .flatten();
     if let Some(p) = prev {
@@ -844,7 +705,6 @@ async fn collect_quick(sys: &Sys, prev: Option<&Config>) -> Ask<Quick> {
     }
     Ok(Quick {
         answers: a,
-        login: if is_codex { det.codex_login } else { None },
         env_secrets,
     })
 }
@@ -1026,17 +886,12 @@ async fn start_service(target: &str, sys: &Sys) -> CommandResult {
     installed
 }
 
-async fn auto_start(
-    target: &str,
-    login: Option<LoginStatus>,
-    service: bool,
-    sys: &Sys,
-) -> CommandResult {
+async fn auto_start(target: &str, service: bool, sys: &Sys) -> CommandResult {
     let cfg = match load_config_file(target, &sys.env, &sys.home, true) {
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e.text().to_owned()]),
     };
-    let doctor = super::doctor::run_doctor_login(&cfg, sys, login).await;
+    let doctor = super::doctor::run_doctor(&cfg, sys).await;
     if !doctor.out.is_empty() {
         note(&doctor.out.join("\n"), "doctor");
     }
@@ -1140,16 +995,12 @@ fn note_after_switch(sys: &Sys) {
     );
 }
 
-async fn review_and_confirm(
-    a: &InitAnswers,
-    existing: Option<&Value>,
-    login: Option<&LoginStatus>,
-) -> Ask<bool> {
+async fn review_and_confirm(a: &InitAnswers, existing: Option<&Value>) -> Ask<bool> {
     let keys: Vec<String> = read_store(&expand_tilde(&a.data_dir))
         .await
         .map(|e| e.into_iter().map(|(k, _)| k).collect())
         .unwrap_or_default();
-    for l in review_lines(a, existing, login, &keys) {
+    for l in review_lines(a, existing, &keys) {
         println!("{l}");
     }
     let ok = confirm("Save these changes?", false)?;
@@ -1188,20 +1039,20 @@ async fn run_reconfigure(target: &str, sys: &Sys) -> Ask<CommandResult> {
         Ok(c) => c,
         Err(e) => return Ok(CommandResult::fail(vec![e.text().to_owned()])),
     };
-    let mut det = detect_backends(&sys.env, true).await?;
+    let mut det = detect_backends(&sys.env).await?;
     let mut a = InitAnswers {
         data_dir: prev.data_dir.clone(),
         ..InitAnswers::default()
     };
     ask_default(&mut a, &mut det, Some(&prev), &sys.env).await?;
-    ask_routes(&mut a, &det, Some(&prev), &sys.env, false)?;
+    ask_routes(&mut a, &det, &sys.env)?;
     let ollama = det.ollama.clone();
     ask_embeddings(&mut a, Some(&prev), ollama.as_ref(), &sys.env).await?;
-    if !review_and_confirm(&a, Some(&existing), det.codex_login.as_ref()).await? {
+    if !review_and_confirm(&a, Some(&existing)).await? {
         return Ok(CommandResult::ok(Vec::new()));
     }
     let merged = merge_config(&existing, &build_config(&a), &OWNED_KEYS);
-    let (probe, g) = consent(&merged, det.codex_login.as_ref(), sys).await?;
+    let (probe, g) = consent(&merged, sys).await?;
     match save(&g, target, &merged, &sys.home) {
         Ok(true) => {}
         Ok(false) => return Ok(unsaved(target)),
@@ -1252,29 +1103,23 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
     } else {
         None
     };
-    let mut login = quick.as_ref().and_then(|q| q.login.clone());
     let mut answers = match &quick {
         Some(q) => q.answers.clone(),
         None => {
-            let mut det = detect_backends(&sys.env, true).await?;
-            let a = collect(&mut det, prev.as_ref(), &sys.env).await?;
-            login = det.codex_login;
-            a
+            let mut det = detect_backends(&sys.env).await?;
+            collect(&mut det, prev.as_ref(), &sys.env).await?
         }
     };
     answers.storage = choose_storage(&answers.data_dir, quick_setup, &sys.home).await?;
-    if let Some((body, title)) = terms_note(&answers.llm_provider) {
-        note(body, title);
-    }
     let mut cfg = build_config(&answers);
     if let Some(problem) = validate_built_config(&cfg, &sys.home) {
         eprintln!("the answers do not produce a loadable config: {problem}");
         return Ok(cancelled_result());
     }
-    if !review_and_confirm(&answers, read_existing(target).as_ref(), login.as_ref()).await? {
+    if !review_and_confirm(&answers, read_existing(target).as_ref()).await? {
         return Ok(CommandResult::ok(Vec::new()));
     }
-    let (probe, g) = consent(&cfg, login.as_ref(), sys).await?;
+    let (probe, g) = consent(&cfg, sys).await?;
     if !g.save {
         return Ok(unsaved(target));
     }
@@ -1347,7 +1192,7 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
         println!("Server setup complete; {}.", models_state(&probe));
         return Ok(CommandResult::ok(Vec::new()));
     }
-    let result = auto_start(target, login, service, sys).await;
+    let result = auto_start(target, service, sys).await;
     println!("{}", final_line(&probe, result.exit_code == 0));
     Ok(result)
 }
@@ -1436,7 +1281,6 @@ mod tests {
     fn answers() -> InitAnswers {
         InitAnswers {
             data_dir: "~/.bfm/data".to_owned(),
-            llm_provider: "openai".to_owned(),
             llm_base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
             model_fast: "m1".to_owned(),
             model_deep: "m1".to_owned(),
@@ -1466,7 +1310,7 @@ mod tests {
         assert!(write_config(&target, &build_config(&answers()), &home).is_ok());
         let c = load(&target, &home);
         assert_eq!(c.model_fast, "m1");
-        assert!(c.judge_provider.is_none() && c.extraction_provider.is_none());
+        assert!(c.judge_model.is_none() && c.extraction_model.is_none());
         let mut a = answers();
         a.keyword_only = true;
         assert!(write_config(&target, &build_config(&a), &home).is_ok());
@@ -1518,7 +1362,7 @@ mod tests {
         assert!(write_config(&target, &build_config(&answers()), &home).is_ok());
         let before = std::fs::read(&target).ok();
         let mut a = answers();
-        a.llm_provider = "claude".to_owned();
+        a.model_fast = "m2".to_owned();
         let next = build_config(&a);
         let p = Probe::Failed(vec!["incompatible"]);
         assert_eq!(

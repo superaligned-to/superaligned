@@ -1,8 +1,0 @@
-{
-  "loggedIn": false,
-  "authMethod": "none",
-  "apiProvider": "firstParty",
-  "analyticsDisabled": false,
-  "projectsDirectory": "/home/u/.claude/projects",
-  "configDirectory": "/home/u/.claude"
-}

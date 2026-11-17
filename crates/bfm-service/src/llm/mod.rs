@@ -1,25 +1,15 @@
-//! The LLM seam: one client, five transports, two tiers.
+//! The LLM seam: one client, one transport, two tiers.
 //!
-//! Call sites ask for `fast` or `deep` and never name a model, so switching
-//! between the Codex CLI and any Chat Completions endpoint is a config edit
-//! rather than a sweep through the tree. The in-flight cap lives here rather
-//! than in the transport because the observe operation is caller-driven: an
-//! agent looping on observe would otherwise spawn one subprocess per flush
-//! until the host runs out.
+//! Call sites ask for `fast` or `deep` and never name a model. The in-flight
+//! cap lives here rather than in the transport because the observe operation
+//! is caller-driven: an agent looping on observe would otherwise start one
+//! request per flush.
 //!
-//! The transports are [`openai`] (Chat Completions over HTTP) and the CLI
-//! backends [`codex`], [`claude`] and [`opencode`], each spawned per call
-//! (the last two through the shared [`cli`] plumbing); [`select`] is the one
-//! place that turns configuration into a transport, so `serve` and `doctor`
-//! cannot end up disagreeing about which provider is in use.
+//! The transport is [`openai`] (Chat Completions over HTTP); [`select`] is the
+//! one place that turns configuration into a transport, so `serve` and
+//! `doctor` cannot disagree about the endpoint in use.
 
-pub mod chatgpt;
-pub mod chatgpt_auth;
-pub mod claude;
-pub mod cli;
-pub mod codex;
 pub mod openai;
-pub mod opencode;
 pub mod select;
 
 use std::future::Future;
@@ -234,11 +224,7 @@ pub trait Transport: Send + Sync {
         &'a self,
         _request: SessionRequest,
     ) -> TransportFuture<'a, Result<Box<dyn crate::agent::Session>, LlmError>> {
-        Box::pin(async {
-            Err(LlmError::message(
-                "extraction needs an OpenAI-compatible endpoint or the Codex CLI: set extraction_provider (openai, codex or chatgpt): this provider cannot run tool calls",
-            ))
-        })
+        Box::pin(async { Err(LlmError::message("this transport cannot run tool calls")) })
     }
 }
 

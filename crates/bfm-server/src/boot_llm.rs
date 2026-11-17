@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use bfm_service::admin::eff::Eff;
 use bfm_service::agent::Session;
-use bfm_service::config::{Config, LlmProvider};
-use bfm_service::llm::select::{route, select_transport};
+use bfm_service::config::Config;
+use bfm_service::llm::select::{model_for, select_transport};
 use bfm_service::llm::{
     CompletionResult, Job, LlmClient, LlmError, LlmOptions, SessionRequest, Transport,
     TransportFuture, TransportRequest, create_llm_client,
@@ -12,7 +12,7 @@ use bfm_service::settings::{StoreEntries, read_store_async, resolve};
 
 pub type ModelCell = Arc<RwLock<(String, String)>>;
 
-type Key = (String, String, Option<String>);
+type Key = (String, Option<String>);
 
 struct Routed {
     cfg: Config,
@@ -29,19 +29,8 @@ impl Routed {
             .map_err(|e| LlmError::message(e.text().to_owned()))?;
         let entries = resolve(&self.cfg, &store);
         let e = Eff(&entries);
-        let (provider, model) = match job {
-            Some(j) => {
-                let r = route(&entries, j)?;
-                (r.provider, Some(r.model))
-            }
-            None => (
-                LlmProvider::parse(e.string("llm_provider").as_str())
-                    .unwrap_or(self.cfg.llm_provider),
-                None,
-            ),
-        };
+        let model = job.map(|j| model_for(&entries, j));
         let key: Key = (
-            provider.as_str().to_owned(),
             e.string("llm_base_url"),
             e.str("llm_api_key").map(str::to_owned),
         );
@@ -50,15 +39,10 @@ impl Routed {
             return Ok((Arc::clone(t), model));
         }
         let mut cfg = self.cfg.clone();
-        cfg.llm_provider = provider;
-        cfg.llm_base_url.clone_from(&key.1);
-        cfg.llm_api_key.clone_from(&key.2);
+        cfg.llm_base_url.clone_from(&key.0);
+        cfg.llm_api_key.clone_from(&key.1);
         let t = select_transport(&cfg, None)?;
-        let live: Vec<String> = ["llm_provider", "extraction_provider", "judge_provider"]
-            .iter()
-            .filter_map(|k| e.str(k).map(str::to_owned))
-            .collect();
-        held.retain(|(k, _)| k.0 != key.0 && live.contains(&k.0));
+        held.clear();
         held.push((key, Arc::clone(&t)));
         Ok((t, model))
     }
@@ -166,69 +150,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn routed_at(dir: &std::path::Path, extra: &str) -> Routed {
-        let raw = format!(
-            r#"{{"data_dir":"{}","embedding_driver":"none","llm_provider":"openai","llm_base_url":"http://127.0.0.1:9","llm_api_key":"k","model_fast":"fast-m"{extra}}}"#,
-            dir.display()
-        );
-        let v = serde_json::from_str::<Value>(&raw).unwrap_or_else(|e| panic!("{e}"));
-        let cfg =
-            parse_config(&v, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
-        Routed {
-            cfg,
-            held: Mutex::new(Vec::new()),
-        }
-    }
-
     fn tmp_dir(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("nm-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
         dir
-    }
-
-    #[tokio::test]
-    async fn each_job_resolves_its_own_provider_without_spawning() {
-        bfm_service::tls::install_crypto_provider();
-        let dir = tmp_dir("routed-jobs");
-        let _bound = bfm_store::testing::sqlite_at(&dir);
-        let routed = routed_at(&dir, r#","judge_provider":"claude""#);
-        routed
-            .current(Some(Job::Judge))
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        routed
-            .current(Some(Job::Extraction))
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        routed.current(None).await.unwrap_or_else(|e| panic!("{e}"));
-        let mut providers: Vec<String> = routed
-            .held
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .iter()
-            .map(|(k, _)| k.0.clone())
-            .collect();
-        providers.sort();
-        assert_eq!(providers, ["claude", "openai"]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn a_mixed_openai_chatgpt_store_is_a_route_error_not_a_reroute() {
-        let dir = tmp_dir("routed-mixed");
-        let _bound = bfm_store::testing::sqlite_at(&dir);
-        let routed = routed_at(&dir, "");
-        let mut store = bfm_service::settings::read_store_async(&dir.to_string_lossy())
-            .await
-            .unwrap_or_default();
-        store.insert(
-            "judge_provider".to_owned(),
-            Value::String("chatgpt".to_owned()),
-        );
-        let entries = resolve(&routed.cfg, &store);
-        let err = route(&entries, Job::Judge).err().map(|e| e.message);
-        assert!(err.unwrap_or_default().contains("judge_provider"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

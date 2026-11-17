@@ -33,20 +33,11 @@
       "audited": false
     },
     {
-      "name": "the-claude-executable-is-read-only",
-      "patch": {
-        "claude_executable": "/tmp/claude"
-      },
-      "message": "claude_executable is read-only; change it in the config file and restart",
-      "storeUntouched": true,
-      "audited": false
-    },
-    {
       "name": "an-unknown-llm-provider",
       "patch": {
         "llm_provider": "gemini"
       },
-      "message": "llm_provider: Invalid enum value. Expected 'codex' | 'openai' | 'claude' | 'opencode', received 'gemini'",
+      "message": "llm_provider: Invalid enum value. Expected 'openai', received 'gemini'",
       "storeUntouched": true,
       "audited": false
     },

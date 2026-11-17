@@ -352,9 +352,6 @@ fn compile_patch_patterns(parsed: &Map<String, Value>) -> Result<(), SettingsErr
 }
 
 fn invariant_of(effective: &StoreEntries) -> Option<String> {
-    if let Err(conflict) = crate::llm::select::check_routes(effective) {
-        return Some(conflict);
-    }
     let number = |key: &str| -> u32 {
         effective_get(effective, key)
             .and_then(Value::as_f64)
@@ -1132,9 +1129,8 @@ mod tests {
             r#"{"nope":1}"#,
             r#"{"ingest_log_max_age_days":1}"#,
             r#"{"storage_driver":"postgres"}"#,
-            r#"{"extraction_provider":"claude"}"#,
-            r#"{"extraction_provider":"opencode"}"#,
-            r#"{"judge_provider":"chatgpt"}"#,
+            r#"{"llm_provider":"codex"}"#,
+            r#"{"judge_provider":"openai"}"#,
         ] {
             let result = write_store(&config, &patch(raw), "actor", "at").await;
             assert!(result.is_err(), "{raw} should have been refused");
@@ -1155,10 +1151,6 @@ mod tests {
         let mut effective: StoreEntries = vec![
             ("model_fast".to_owned(), Value::String("f".to_owned())),
             ("judge_enabled".to_owned(), Value::Bool(true)),
-            (
-                "judge_provider".to_owned(),
-                Value::String("claude".to_owned()),
-            ),
             ("judge_model".to_owned(), Value::String("j".to_owned())),
         ]
         .into_iter()
@@ -1168,11 +1160,8 @@ mod tests {
             Value::String("openai".to_owned()),
         );
         let text = narrative(&effective).join("\n");
-        assert!(text.contains("Extraction runs on openai (f)"), "{text}");
-        assert!(
-            text.contains("judged for durability on claude (j)"),
-            "{text}"
-        );
+        assert!(text.contains("Extraction runs on f"), "{text}");
+        assert!(text.contains("judged for durability on j"), "{text}");
     }
 
     #[tokio::test]

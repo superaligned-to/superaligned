@@ -13,7 +13,6 @@ pub mod init_consent;
 pub mod init_discover;
 pub mod init_plan;
 pub mod install;
-pub mod login;
 pub mod memories;
 pub mod migrate_store;
 pub mod openapi;

@@ -4,38 +4,21 @@
 //! implementation. This lane replays it:
 //!
 //! - `extractJson` accept/refuse cases;
-//! - the event-stream readers: `summarizeFailure` ranking and unwrapping,
-//!   `summarizeStderr`, `turnFailed`, `parseUsage`;
-//! - `probeLogin`'s three answers and its invocation shape, through a
-//!   scripted spawner;
 //! - the OpenAI transport's pure halves (URL join, headers, content/usage
 //!   readers, `describeFailure`);
 //! - the OpenAI request over a real socket: a local stub server records what
 //!   the transport sent (path, method, headers, body) and the recorded
-//!   request/response pair must match;
-//! - the Codex transport over a real subprocess: stub executables stand in
-//!   for `codex`, proving the argv, the `CODEX_HOME` environment, the
-//!   `--output-last-message` file read, the usage parse and the failure
-//!   message with its exit code.
+//!   request/response pair must match.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use bfm_service::llm::codex::{
-    CodexTransport, CodexTransportOptions, LoginStatus, ProbeLoginOptions, ProcessSpawner,
-    SpawnResult, Spawner, parse_usage, probe_login, summarize_failure, summarize_stderr,
-    turn_failed,
-};
 use bfm_service::llm::openai::{
     OpenAiTransport, build_headers, chat_completions_url, describe_failure, read_content,
     read_usage,
 };
 use bfm_service::llm::{
-    ChatMessage, ChatRole, CompletionUsage, LlmError, Transport, TransportFuture, TransportRequest,
-    extract_json,
+    ChatMessage, ChatRole, CompletionUsage, Transport, TransportRequest, extract_json,
 };
-use bfm_tests::temp_dir;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -96,153 +79,6 @@ fn the_recorded_extract_json_cases_replay() {
             let error = result.err().unwrap_or_else(|| panic!("{input}: accepted"));
             assert_eq!(error.message, text(case, "message"), "{input}");
         }
-    }
-}
-
-#[test]
-fn the_recorded_event_stream_readers_replay() {
-    let fixture = fixture();
-    for case in array(field(&fixture, "codex"), "events") {
-        let name = text(case, "name");
-        let stdout = text(case, "stdout");
-        let stderr = text(case, "stderr");
-        assert_eq!(
-            turn_failed(stdout),
-            field(case, "turnFailed").as_bool().unwrap_or(false),
-            "{name}: turnFailed"
-        );
-        assert_eq!(
-            summarize_failure(stdout, stderr),
-            text(case, "summary"),
-            "{name}"
-        );
-        assert_eq!(
-            summarize_stderr(stderr),
-            text(case, "stderrSummary"),
-            "{name}"
-        );
-        let usage = parse_usage(stdout);
-        let recorded = field(case, "usage");
-        assert_eq!(
-            usage.input_tokens,
-            opt_number(recorded, "inputTokens"),
-            "{name}: input"
-        );
-        assert_eq!(
-            usage.output_tokens,
-            opt_number(recorded, "outputTokens"),
-            "{name}: output"
-        );
-        assert_eq!(
-            usage.cached_input_tokens,
-            opt_number(recorded, "cachedInputTokens"),
-            "{name}: cached"
-        );
-    }
-}
-
-/// One recorded invocation: executable, argv, stdin and environment.
-type Invocation = (String, Vec<String>, String, BTreeMap<String, String>);
-
-/// A spawner that answers from a script and records every invocation.
-struct ScriptedSpawner {
-    result: Mutex<Option<Result<SpawnResult, LlmError>>>,
-    invocations: Mutex<Vec<Invocation>>,
-}
-
-impl ScriptedSpawner {
-    fn new(code: Option<i32>, stdout: String, stderr: String) -> Arc<Self> {
-        Arc::new(Self {
-            result: Mutex::new(Some(Ok(SpawnResult {
-                code,
-                stdout,
-                stderr,
-            }))),
-            invocations: Mutex::new(Vec::new()),
-        })
-    }
-}
-
-impl Spawner for ScriptedSpawner {
-    fn spawn<'a>(
-        &'a self,
-        executable: &'a str,
-        args: &'a [String],
-        input: &'a str,
-        env: &'a BTreeMap<String, String>,
-        _timeout_ms: u64,
-        _signal: Option<tokio::sync::watch::Receiver<bool>>,
-    ) -> TransportFuture<'a, Result<SpawnResult, LlmError>> {
-        Box::pin(async move {
-            if let Ok(mut invocations) = self.invocations.lock() {
-                invocations.push((
-                    executable.to_owned(),
-                    args.to_vec(),
-                    input.to_owned(),
-                    env.clone(),
-                ));
-            }
-            let mut result = self
-                .result
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            match result.take() {
-                Some(result) => result,
-                None => Err(LlmError::message("the scripted spawner has no answer left")),
-            }
-        })
-    }
-}
-
-#[tokio::test]
-async fn the_recorded_login_cases_replay_through_the_spawner() {
-    let fixture = fixture();
-    for case in array(&fixture, "login") {
-        let name = text(case, "name");
-        let spawner = ScriptedSpawner::new(
-            Some(
-                field(case, "code")
-                    .as_f64()
-                    .unwrap_or_else(|| panic!("{name}: code")) as i32,
-            ),
-            text(case, "stdout").to_owned(),
-            text(case, "stderr").to_owned(),
-        );
-        let status = probe_login(&ProbeLoginOptions {
-            executable: "codex".to_owned(),
-            codex_home: "/tmp/codex-home".to_owned(),
-            spawner: Arc::clone(&spawner) as Arc<dyn Spawner>,
-        })
-        .await;
-        let recorded = field(case, "status");
-        assert_eq!(
-            status,
-            LoginStatus {
-                authenticated: field(recorded, "authenticated").as_bool().unwrap_or(false),
-                subscription: field(recorded, "subscription").as_bool().unwrap_or(false),
-                detail: text(recorded, "detail").to_owned(),
-            },
-            "{name}"
-        );
-        let invocation = field(case, "invocation");
-        let recorded_args: Vec<String> = array(invocation, "args")
-            .iter()
-            .map(|arg| arg.as_str().unwrap_or_default().to_owned())
-            .collect();
-        let invocations = spawner
-            .invocations
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        let (executable, args, input, env) =
-            invocations.first().unwrap_or_else(|| panic!("{name}"));
-        assert_eq!(*executable, text(invocation, "executable"), "{name}");
-        assert_eq!(*args, recorded_args, "{name}");
-        assert_eq!(*input, text(invocation, "input"), "{name}");
-        assert_eq!(
-            env.get("CODEX_HOME").map(String::as_str),
-            Some(text(invocation, "codexHome")),
-            "{name}"
-        );
     }
 }
 
@@ -456,117 +292,4 @@ async fn the_recorded_openai_requests_go_out_over_a_real_socket() {
             "{name}: body"
         );
     }
-}
-
-fn write_script(dir: &std::path::Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    std::fs::write(&path, body).unwrap_or_else(|error| panic!("{error}"));
-    let mut permissions = std::fs::metadata(&path)
-        .unwrap_or_else(|error| panic!("{error}"))
-        .permissions();
-    use std::os::unix::fs::PermissionsExt;
-    permissions.set_mode(0o755);
-    std::fs::set_permissions(&path, permissions).unwrap_or_else(|error| panic!("{error}"));
-    path
-}
-
-fn transport_with(executable: PathBuf, codex_home: &str) -> CodexTransport {
-    CodexTransport::new(CodexTransportOptions {
-        data_dir: None,
-        executable: executable.to_string_lossy().into_owned(),
-        codex_home: codex_home.to_owned(),
-        reasoning_effort: None,
-        spawner: Arc::new(ProcessSpawner),
-    })
-}
-
-#[tokio::test]
-async fn the_codex_transport_runs_a_real_subprocess_and_reads_its_output() {
-    let dir = temp_dir("memory-codex-stub");
-    let marker = dir.path().join("codex-home.txt");
-    let executable = write_script(
-        dir.path(),
-        "codex-ok.sh",
-        &format!(
-            r#"#!/bin/sh
-out=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --output-last-message) out="$2"; shift 2;;
-    *) shift;;
-  esac
-done
-echo '{{"type":"turn.completed","usage":{{"input_tokens":5,"output_tokens":2}}}}'
-printf '  the answer from codex  ' > "$out"
-printf '%s' "$CODEX_HOME" > "{marker}"
-exit 0
-"#,
-            marker = marker.display()
-        ),
-    );
-    let transport = transport_with(executable, "/tmp/codex-home-recording");
-    let result = transport
-        .complete(TransportRequest {
-            model: "gpt-5.5".to_owned(),
-            job: None,
-            messages: vec![ChatMessage {
-                role: ChatRole::User,
-                content: "hello".to_owned(),
-            }],
-            timeout_ms: 10_000,
-            signal: None,
-        })
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(result.content, "the answer from codex");
-    assert_eq!(
-        result.usage,
-        Some(CompletionUsage {
-            input_tokens: Some(5.0),
-            output_tokens: Some(2.0)
-        })
-    );
-    // The host's codex home is exported to the subprocess, not inherited from
-    // the parent environment.
-    let home = std::fs::read_to_string(&marker).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(home, "/tmp/codex-home-recording");
-
-    // A failing exit with an error event reports the ranked message and code.
-    let failing = write_script(
-        dir.path(),
-        "codex-fail.sh",
-        "#!/bin/sh\necho '{\"type\":\"error\",\"message\":\"unsupported model\"}'\necho 'detail failed' >&2\nexit 1\n",
-    );
-    let transport = transport_with(failing, "/tmp/codex-home");
-    let error = transport
-        .complete(TransportRequest {
-            model: "gpt-5.5".to_owned(),
-            job: None,
-            messages: vec![],
-            timeout_ms: 10_000,
-            signal: None,
-        })
-        .await
-        .err()
-        .unwrap_or_else(|| panic!("expected a failure"));
-    assert_eq!(
-        error.message,
-        "codex exec failed (exit 1): unsupported model"
-    );
-
-    // A timeout kills the subprocess and names the budget.
-    let hanging = write_script(dir.path(), "codex-hang.sh", "#!/bin/sh\nsleep 5\n");
-    let transport = transport_with(hanging, "/tmp/codex-home");
-    let error = transport
-        .complete(TransportRequest {
-            model: "gpt-5.5".to_owned(),
-            job: None,
-            messages: vec![],
-            timeout_ms: 150,
-            signal: None,
-        })
-        .await
-        .err()
-        .unwrap_or_else(|| panic!("expected a timeout"));
-    assert_eq!(error.message, "codex exec exceeded 150ms");
 }

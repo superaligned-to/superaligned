@@ -62,7 +62,7 @@ bfm-scrub = { path = "crates/bfm-scrub", version = "0.1.0" }
 # ACLP over loopback HTTP: the callback server `bfm serve` hosts.
 # Loopback HTTP only, so the `tls` feature is off.
 aclp = { version = "0.1", default-features = false }
-# Async runtime: net, time, signal, process (Codex CLI, daemon, graceful
+# Async runtime: net, time, signal, process (managed PostgreSQL, daemon, graceful
 # shutdown). The feature list is deliberately trimmed, not `full`.
 tokio = { version = "1.53", features = [
   "rt-multi-thread",

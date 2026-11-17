@@ -760,7 +760,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 fn extraction_fault(message: String) -> Fault {
     if refused_credentials(&message) {
         return Fault::unavailable(
-            "the extraction model refused the credentials: set llm_api_key (or extraction_provider) in bfm.toml, see docs/configuration.md",
+            "the extraction model refused the credentials: set llm_api_key in bfm.toml, see docs/configuration.md",
         );
     }
     Fault::internal(message)

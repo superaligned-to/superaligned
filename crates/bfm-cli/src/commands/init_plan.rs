@@ -5,7 +5,6 @@ use bfm_core::json::num;
 use bfm_service::config::{
     Config, EmbeddingDriver, expand_tilde, is_loopback_host, parse_config, secret_env_value,
 };
-use bfm_service::llm::codex::LoginStatus;
 use serde_json::{Map, Value};
 use url::Url;
 
@@ -54,7 +53,6 @@ pub fn validate_postgres_url(raw: &str) -> Option<String> {
 pub struct InitAnswers {
     pub data_dir: String,
     pub storage: StorageChoice,
-    pub llm_provider: String,
     pub llm_base_url: Option<String>,
     pub llm_api_key: Option<String>,
     pub model_fast: String,
@@ -64,7 +62,7 @@ pub struct InitAnswers {
     pub embedding_dimensions: Option<u32>,
     pub embedding_api_key: Option<String>,
     pub keyword_only: bool,
-    pub routes: Vec<(&'static str, String, String)>,
+    pub routes: Vec<(&'static str, String)>,
     pub listen_address: String,
     pub listen_port: u16,
 }
@@ -101,61 +99,6 @@ pub fn defaults() -> Defaults {
 }
 
 pub const QUICK_SETUP_EMBEDDING_ID: &str = "openai-3-small";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CliBackend {
-    Codex,
-    Claude,
-    OpenCode,
-}
-
-impl CliBackend {
-    pub const ALL: [Self; 3] = [Self::Codex, Self::Claude, Self::OpenCode];
-
-    pub fn provider(self) -> &'static str {
-        match self {
-            Self::Codex => "codex",
-            Self::Claude => "claude",
-            Self::OpenCode => "opencode",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Codex => "Codex CLI  (uses a signed-in ChatGPT subscription, no API key)",
-            Self::Claude => "Claude Code  (uses a signed-in Claude subscription, no API key)",
-            Self::OpenCode => "OpenCode  (uses the providers OpenCode is signed in to)",
-        }
-    }
-
-    // OpenCode names `provider/model` from whatever the operator connected.
-    pub fn models(self) -> Option<(String, String)> {
-        match self {
-            Self::Codex => {
-                let d = defaults();
-                Some((d.model_fast, d.model_deep))
-            }
-            Self::Claude => Some(("haiku".to_owned(), "sonnet".to_owned())),
-            Self::OpenCode => None,
-        }
-    }
-}
-
-pub const CLAUDE_TERMS_NOTE: &str = "BFM will run `claude -p` in the background with this machine's Claude Code login,\nwith no tools, no MCP servers and no hooks. Every observer call counts\nagainst that plan's usage limits, and Anthropic's terms for the plan govern automated\nuse: read the Consumer Terms (https://www.anthropic.com/legal/consumer-terms) or your\norganization's agreement before leaving it on.";
-
-pub fn terms_note(provider: &str) -> Option<(&'static str, &'static str)> {
-    (provider == "claude").then_some((CLAUDE_TERMS_NOTE, "Anthropic terms"))
-}
-
-pub fn quick_setup_provider(has_llm_key: bool, ready: &[CliBackend]) -> Option<&'static str> {
-    if has_llm_key {
-        return Some("openai");
-    }
-    match ready {
-        [only] => Some(only.provider()),
-        _ => None,
-    }
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuickSetupEnv {
@@ -240,20 +183,15 @@ fn present(v: &Option<String>) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub const ROUTE_KEYS: [(&str, &str, &str); 2] = [
-    ("extraction", "extraction_provider", "extraction_model"),
-    ("judge", "judge_provider", "judge_model"),
-];
+pub const ROUTE_KEYS: [(&str, &str); 2] =
+    [("extraction", "extraction_model"), ("judge", "judge_model")];
 
-pub const OWNED_KEYS: [&str; 14] = [
-    "llm_provider",
+pub const OWNED_KEYS: [&str; 11] = [
     "llm_base_url",
     "llm_api_key",
     "model_fast",
     "model_deep",
-    "extraction_provider",
     "extraction_model",
-    "judge_provider",
     "judge_model",
     "embedding_driver",
     "embedding_base_url",
@@ -263,26 +201,6 @@ pub const OWNED_KEYS: [&str; 14] = [
 ];
 
 const SECRET_KEYS: [&str; 2] = ["llm_api_key", "embedding_api_key"];
-
-fn uses_openai(a: &InitAnswers) -> bool {
-    a.llm_provider == "openai" || a.routes.iter().any(|(_, p, _)| p == "openai")
-}
-
-pub fn route_problem(a: &InitAnswers) -> Option<String> {
-    if !matches!(a.llm_provider.as_str(), "claude" | "opencode") {
-        return None;
-    }
-    let ok = a
-        .routes
-        .iter()
-        .any(|(j, p, _)| *j == "extraction" && matches!(p.as_str(), "openai" | "codex"));
-    (!ok).then(|| {
-        format!(
-            "{} cannot run extraction; route extraction to openai or codex",
-            a.llm_provider
-        )
-    })
-}
 
 pub fn merge_config(existing: &Value, built: &Value, owned: &[&str]) -> Value {
     let Value::Object(old) = existing else {
@@ -304,7 +222,6 @@ pub fn merge_config(existing: &Value, built: &Value, owned: &[&str]) -> Value {
 }
 
 pub fn keep_prev_llm(prev: &Config, env: &Env, a: &mut InitAnswers) {
-    a.llm_provider = prev.llm_provider.as_str().to_owned();
     a.model_fast.clone_from(&prev.model_fast);
     a.model_deep.clone_from(&prev.model_deep);
     a.llm_base_url = Some(prev.llm_base_url.clone());
@@ -313,17 +230,13 @@ pub fn keep_prev_llm(prev: &Config, env: &Env, a: &mut InitAnswers) {
         .clone()
         .filter(|_| secret_env_value(env, "llm_api_key").is_none());
     a.routes.clear();
-    for (job, _, _) in ROUTE_KEYS {
-        let (p, m) = match job {
-            "extraction" => (prev.extraction_provider, prev.extraction_model.as_ref()),
-            _ => (prev.judge_provider, prev.judge_model.as_ref()),
+    for (job, _) in ROUTE_KEYS {
+        let m = match job {
+            "extraction" => prev.extraction_model.as_ref(),
+            _ => prev.judge_model.as_ref(),
         };
-        if p.is_some() || m.is_some() {
-            a.routes.push((
-                job,
-                p.map_or_else(|| a.llm_provider.clone(), |p| p.as_str().to_owned()),
-                m.cloned().unwrap_or_else(|| a.model_fast.clone()),
-            ));
+        if let Some(m) = m {
+            a.routes.push((job, m.clone()));
         }
     }
 }
@@ -357,7 +270,6 @@ fn goes(base: &str) -> String {
 pub fn review_lines(
     a: &InitAnswers,
     existing: Option<&Value>,
-    login: Option<&LoginStatus>,
     store_keys: &[String],
 ) -> Vec<String> {
     let mut out = vec!["Review".to_owned()];
@@ -365,34 +277,20 @@ pub fn review_lines(
         .llm_base_url
         .clone()
         .unwrap_or_else(|| schema_defaults().llm_base_url);
-    for (job, _, _) in ROUTE_KEYS {
-        let (prov, model) = a.routes.iter().find(|(j, _, _)| *j == job).map_or(
-            (a.llm_provider.clone(), a.model_fast.clone()),
-            |(_, p, m)| (p.clone(), m.clone()),
-        );
-        let (where_to, billing) = if prov == "openai" {
-            (
-                goes(&base),
-                if present(&a.llm_api_key).is_some() {
-                    "API key"
-                } else {
-                    "unknown"
-                },
-            )
-        } else {
-            (
-                format!(
-                    "leaves this machine via the provider {prov} is signed in to (a harness is not local inference)"
-                ),
-                if prov == "codex" && login.is_some_and(|l| l.subscription) {
-                    "subscription"
-                } else {
-                    "unknown"
-                },
-            )
-        };
+    let billing = if present(&a.llm_api_key).is_some() {
+        "API key"
+    } else {
+        "unknown"
+    };
+    for (job, _) in ROUTE_KEYS {
+        let model = a
+            .routes
+            .iter()
+            .find(|(j, _)| *j == job)
+            .map_or(&a.model_fast, |(_, m)| m);
         out.push(format!(
-            "  {job}: {prov} / {model}; text {where_to}; billing {billing}"
+            "  {job}: {model}; text {}; billing {billing}",
+            goes(&base)
         ));
     }
     let conc = existing.and_then(|e| e.get("llm_concurrency")).map_or_else(
@@ -469,32 +367,24 @@ pub fn build_config(a: &InitAnswers) -> Value {
             c.push(("embedding_dimensions", num(f64::from(n))));
         }
     }
-    c.push(("llm_provider", str_val(&a.llm_provider)));
     c.push(("model_fast", str_val(&a.model_fast)));
     c.push(("model_deep", str_val(&a.model_deep)));
-    for (job, prov, model) in &a.routes {
-        let Some((_, pkey, mkey)) = ROUTE_KEYS.iter().find(|(j, _, _)| j == job) else {
+    for (job, model) in &a.routes {
+        let Some((_, mkey)) = ROUTE_KEYS.iter().find(|(j, _)| j == job) else {
             continue;
         };
-        if *prov != a.llm_provider {
-            c.push((pkey, str_val(prov)));
-        }
-        if *prov != a.llm_provider || *model != a.model_fast {
+        if *model != a.model_fast {
             c.push((mkey, str_val(model)));
         }
     }
-    if uses_openai(a) {
-        c.push((
-            "llm_base_url",
-            str_val(a.llm_base_url.as_deref().unwrap_or(d.embedding_base_url)),
-        ));
-    }
+    c.push((
+        "llm_base_url",
+        str_val(a.llm_base_url.as_deref().unwrap_or(d.embedding_base_url)),
+    ));
     if let Some(k) = present(&a.embedding_api_key).filter(|_| !a.keyword_only) {
         c.push(("embedding_api_key", str_val(&k)));
     }
-    if let Some(k) = present(&a.llm_api_key)
-        && uses_openai(a)
-    {
+    if let Some(k) = present(&a.llm_api_key) {
         c.push(("llm_api_key", str_val(&k)));
     }
     obj(c)
@@ -568,9 +458,7 @@ pub fn collected_secrets(a: &InitAnswers) -> Vec<(&'static str, String)> {
     if let Some(k) = present(&a.embedding_api_key).filter(|_| !a.keyword_only) {
         out.push(("BFM_EMBEDDING_API_KEY", k));
     }
-    if let Some(k) = present(&a.llm_api_key)
-        && uses_openai(a)
-    {
+    if let Some(k) = present(&a.llm_api_key) {
         out.push(("BFM_LLM_API_KEY", k));
     }
     out
@@ -640,7 +528,6 @@ mod tests {
         InitAnswers {
             data_dir: "~/.bfm/data".to_owned(),
             storage: StorageChoice::Embedded,
-            llm_provider: "openai".to_owned(),
             llm_base_url: Some("https://api.openai.com/v1".to_owned()),
             llm_api_key: Some(" sk-llm ".to_owned()),
             model_fast: "m1".to_owned(),
@@ -669,44 +556,7 @@ mod tests {
             cfg.get("llm_api_key").and_then(Value::as_str),
             Some("sk-llm")
         );
-        let mut a = answers();
-        a.llm_provider = "codex".to_owned();
-        let c = build_config(&a);
-        assert!(c.get("llm_api_key").is_none());
-        assert!(c.get("llm_base_url").is_none());
-    }
-
-    #[test]
-    fn a_cli_backend_writes_its_provider_and_models_only() {
-        let mut a = answers();
-        a.llm_provider = "claude".to_owned();
-        a.model_fast = "haiku".to_owned();
-        a.model_deep = "sonnet".to_owned();
-        let c = build_config(&a);
-        assert_eq!(validate_built_config(&c, "/home/x"), None);
-        assert_eq!(c.get("llm_provider"), Some(&str_val("claude")));
-        assert_eq!(c.get("model_fast"), Some(&str_val("haiku")));
-        assert!(c.get("llm_api_key").is_none() && c.get("llm_base_url").is_none());
-        assert!(
-            collected_secrets(&a)
-                .iter()
-                .all(|(k, _)| *k != "BFM_LLM_API_KEY")
-        );
-        a.llm_provider = "opencode".to_owned();
-        assert_eq!(validate_built_config(&build_config(&a), "/home/x"), None);
-        assert_eq!(terms_note("opencode"), None);
-        let (body, title) = terms_note("claude").unwrap_or_default();
-        assert_eq!(title, "Anthropic terms");
-        assert!(body.contains("https://www.anthropic.com/legal/consumer-terms"));
-        assert_eq!(
-            CliBackend::Claude.models(),
-            Some(("haiku".to_owned(), "sonnet".to_owned()))
-        );
-        assert_eq!(CliBackend::OpenCode.models(), None);
-        assert_eq!(
-            CliBackend::ALL.map(CliBackend::provider),
-            ["codex", "claude", "opencode"]
-        );
+        assert!(cfg.get("llm_provider").is_none());
     }
 
     #[test]
@@ -759,19 +609,6 @@ mod tests {
         assert_eq!(
             bad.llm_base_url_problem.as_deref(),
             Some("BFM_LLM_BASE_URL: that is not a URL")
-        );
-        assert_eq!(
-            quick_setup_provider(true, &[CliBackend::Claude]),
-            Some("openai")
-        );
-        assert_eq!(quick_setup_provider(false, &[]), None);
-        assert_eq!(
-            quick_setup_provider(false, &[CliBackend::Claude]),
-            Some("claude")
-        );
-        assert_eq!(
-            quick_setup_provider(false, &[CliBackend::Codex, CliBackend::OpenCode]),
-            None
         );
     }
 
@@ -889,82 +726,33 @@ mod tests {
         assert!(remote.contains("https://api.openai.com") && remote.contains("bill"));
     }
 
-    fn route(job: &'static str, p: &str, m: &str) -> (&'static str, String, String) {
-        (job, p.to_owned(), m.to_owned())
-    }
-
     #[test]
     fn defaults_write_no_route_keys() {
         let cfg = build_config(&answers());
         assert_eq!(validate_built_config(&cfg, "/home/x"), None);
-        for (_, p, m) in ROUTE_KEYS {
-            assert!(cfg.get(p).is_none() && cfg.get(m).is_none());
+        for (_, m) in ROUTE_KEYS {
+            assert!(cfg.get(m).is_none());
         }
         let mut a = answers();
-        a.routes = vec![route("judge", "openai", "m1")];
-        let same = build_config(&a);
-        assert!(same.get("judge_provider").is_none() && same.get("judge_model").is_none());
+        a.routes = vec![("judge", "m1".to_owned())];
+        assert!(build_config(&a).get("judge_model").is_none());
     }
 
     #[test]
-    fn overrides_write_only_the_differing_keys_and_show_two_routes() {
+    fn a_job_model_is_written_only_when_it_differs_and_the_review_shows_it() {
         let mut a = answers();
         a.llm_base_url = Some("http://127.0.0.1:11434/v1".to_owned());
-        a.routes = vec![
-            route("judge", "claude", "j"),
-            route("extraction", "codex", "x"),
-        ];
+        a.routes = vec![("judge", "j".to_owned())];
         let cfg = build_config(&a);
         assert_eq!(validate_built_config(&cfg, "/home/x"), None);
-        assert_eq!(cfg.get("judge_provider"), Some(&str_val("claude")));
         assert_eq!(cfg.get("judge_model"), Some(&str_val("j")));
-        assert_eq!(cfg.get("extraction_provider"), Some(&str_val("codex")));
-        assert_eq!(cfg.get("extraction_model"), Some(&str_val("x")));
-        let r = review_lines(&a, None, None, &[]);
-        let ex = r.iter().find(|l| l.contains("extraction: codex / x"));
-        let ju = r.iter().find(|l| l.contains("judge: claude / j"));
-        assert!(ex.is_some_and(|l| l.contains("via the provider codex")));
-        assert!(ju.is_some_and(|l| l.contains("via the provider claude")));
-        a.routes.clear();
-        let local = review_lines(&a, None, None, &[]);
+        assert!(cfg.get("extraction_model").is_none());
+        let r = review_lines(&a, None, &[]);
         assert!(
-            local
-                .iter()
-                .any(|l| l.contains("extraction: openai / m1; text stays on this machine"))
+            r.iter()
+                .any(|l| l.contains("extraction: m1; text stays on this machine"))
         );
-    }
-
-    #[test]
-    fn claude_or_opencode_default_needs_an_extraction_route() {
-        let mut a = answers();
-        a.llm_provider = "claude".to_owned();
-        assert!(route_problem(&a).is_some());
-        a.routes = vec![route("judge", "codex", "j")];
-        assert!(route_problem(&a).is_some());
-        a.routes = vec![route("extraction", "claude", "x")];
-        assert!(route_problem(&a).is_some());
-        a.routes = vec![route("extraction", "codex", "x")];
-        assert_eq!(route_problem(&a), None);
-        a.llm_provider = "opencode".to_owned();
-        assert_eq!(route_problem(&a), None);
-        a.routes.clear();
-        assert!(route_problem(&a).is_some());
-        a.llm_provider = "codex".to_owned();
-        assert_eq!(route_problem(&a), None);
-    }
-
-    #[test]
-    fn a_route_to_openai_under_another_default_carries_the_endpoint() {
-        let mut a = answers();
-        a.llm_provider = "claude".to_owned();
-        a.routes = vec![route("extraction", "openai", "gpt")];
-        let cfg = build_config(&a);
-        assert_eq!(validate_built_config(&cfg, "/home/x"), None);
-        assert_eq!(
-            cfg.get("llm_base_url"),
-            Some(&str_val("https://api.openai.com/v1"))
-        );
-        assert_eq!(cfg.get("llm_api_key"), Some(&str_val("sk-llm")));
+        assert!(r.iter().any(|l| l.contains("judge: j; text stays")));
     }
 
     #[test]
@@ -1002,27 +790,23 @@ mod tests {
         let mut a = answers();
         a.llm_api_key = None;
         a.llm_base_url = Some("http://10.0.0.7:8000/v1".to_owned());
-        let r = review_lines(&a, Some(&existing), None, &["model_fast".to_owned()]).join("\n");
+        let r = review_lines(&a, Some(&existing), &["model_fast".to_owned()]).join("\n");
         assert!(r.contains("configured, not verified"));
         assert!(r.contains("billing unknown") && !r.contains("billing API key"));
         assert!(r.contains("embedding_model: nomic-embed-text -> text-embedding-3-small"));
         assert!(r.contains("does not re-embed"));
         assert!(r.contains("llm_api_key: removed") && !r.contains("sk-"));
         assert!(r.contains("settings.toml sets model_fast"));
-        let fresh = review_lines(&a, None, None, &[]).join("\n");
+        let fresh = review_lines(&a, None, &[]).join("\n");
         assert!(!fresh.contains("does not re-embed"));
     }
 
     #[test]
     fn keeping_the_current_llm_restores_routes_and_a_restart_is_named() {
-        let prev = prev_cfg(&[
-            ("judge_provider", str_val("claude")),
-            ("judge_model", str_val("j")),
-        ]);
+        let prev = prev_cfg(&[("judge_model", str_val("j"))]);
         let mut a = InitAnswers::default();
         keep_prev_llm(&prev, &Env::new(), &mut a);
-        assert_eq!(a.llm_provider, "openai");
-        assert_eq!(a.routes, vec![route("judge", "claude", "j")]);
+        assert_eq!(a.routes, vec![("judge", "j".to_owned())]);
         let env = env_of([("BFM_LLM_API_KEY", "sk-env")]);
         let mut keyed = prev_cfg(&[]);
         keyed.llm_api_key = Some("sk-env".to_owned());

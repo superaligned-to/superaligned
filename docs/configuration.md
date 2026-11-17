@@ -8,7 +8,7 @@ storage_driver = "postgres-embedded"    # or "sqlite", or "postgres" with databa
 listen_port = 8787                      # ACLP listens on listen_port + 1
 embedding_driver = "openai-compatible"  # or "none" for keyword-only recall
 embedding_model = "text-embedding-3-small"
-llm_provider = "openai"
+llm_base_url = "https://api.openai.com/v1"  # any OpenAI-compatible endpoint
 model_fast = "gpt-5.5"                  # extraction
 recall_token_budget = 4000
 recall_prompt_min_similarity = 0.6      # hook recall abstains below this
@@ -32,9 +32,9 @@ MIT licensed. See [LICENSE](LICENSE).
 
 Every config file of a local install is TOML: `bfm.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI or API), `~/.bfm/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.bfm/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.
 
-`bfm doctor` makes no inference or embedding call. For every text route (extraction and judge, shown once when they share a provider and model) and the embedding model it prints `configured, not verified`: the configuration is there, but nothing has proved the model works. Service readiness is not proof of extraction or embedding readiness. The state is computed from the effective config each run, so changing a model never inherits an earlier success.
+`bfm doctor` makes no inference or embedding call. For every text route (extraction and judge, shown once when they share a model) and the embedding model it prints `configured, not verified`: the configuration is there, but nothing has proved the model works. Service readiness is not proof of extraction or embedding readiness. The state is computed from the effective config each run, so changing a model never inherits an earlier success.
 
-`bfm doctor --verify` is the opt-in check. It first prints one line per route with the number of calls, the model, the destination (`local`, `remote (<host>)` or `via <cli> CLI to its provider (remote)`) and the billing (`none`, `API key`, `subscription` or `unknown`), plus `synthetic input only; nothing from your memories or files is sent`. It then makes one call per unique route, one after the other: a text route must answer a fixed synthetic note with JSON shaped `{"facts":[{"text":...}]}`; an OpenAI-compatible extraction route also gets one tools request, and a codex extraction route is checked for tool support; the embedding route embeds one fixed sentence and must return finite values of the configured `embedding_dimensions`. The claude and opencode providers cannot serve extraction and fail without a call. Each route ends as `verified`, `failed (<kind>)` or `configured, not verified`, and any failure exits 1. `--verify --rate` adds a 5-call sustained-rate sample. Nothing is changed, re-routed or re-embedded.
+`bfm doctor --verify` is the opt-in check. It first prints one line per route with the number of calls, the model, the destination (`local` or `remote (<host>)`) and the billing (`none`, `API key` or `unknown`), plus `synthetic input only; nothing from your memories or files is sent`. It then makes one call per unique route, one after the other: a text route must answer a fixed synthetic note with JSON shaped `{"facts":[{"text":...}]}`; the extraction route also gets one tools request; the embedding route embeds one fixed sentence and must return finite values of the configured `embedding_dimensions`. Each route ends as `verified`, `failed (<kind>)` or `configured, not verified`, and any failure exits 1. `--verify --rate` adds a 5-call sustained-rate sample. Nothing is changed, re-routed or re-embedded.
 
 | Failure kind   | Meaning                                                 | Fix                                                                               |
 | -------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -54,20 +54,20 @@ Optional disposable end-to-end check, never run during install or against privat
 
 `bfm doctor --probe-hooks` goes further than the static checks: it runs each installed harness's real aclp hook command with a synthetic `session.started` event in a scratch aclp config, and reports whether the event was delivered to BFM. Plugin-style harnesses (OpenCode, OMP, Amp, Cline) run inside their host, so they are checked statically (the plugin file and a Node import of the aclp runtime). Add `--with-prompt` to also send a synthetic prompt and report whether context came back; that records one synthetic turn in the ingest log, which the idle flush sends to extraction.
 
-## Per-job routing
+## Models
 
-Extraction and the durability judge use `llm_provider` and `model_fast` unless a key below overrides them.
+BFM talks to one OpenAI-compatible endpoint, set by `llm_base_url` and `llm_api_key`. OpenAI, a gateway, a hosted provider and a local Ollama (`http://127.0.0.1:11434/v1`) all work. `llm_provider` accepts only `openai`; any other value is refused when the config loads.
 
-| Key                   | Values                       | Default        |
-| --------------------- | ---------------------------- | -------------- |
-| `extraction_provider` | `openai`, `codex`, `chatgpt` | `llm_provider` |
-| `extraction_model`    | model name                   | `model_fast`   |
-| `judge_provider`      | any `llm_provider` value     | `llm_provider` |
-| `judge_model`         | model name                   | `model_fast`   |
+Extraction and the durability judge use `model_fast` unless a key below overrides it.
 
-Extraction runs tool calls, so `claude` and `opencode` are refused for it. `openai` and `chatgpt` both read `llm_base_url`, so they cannot be mixed across `llm_provider`, `extraction_provider` and `judge_provider`. A job whose route is unavailable fails with that route's error and is never sent to another provider. Embeddings are configured separately and are not affected.
+| Key                | Values     | Default      |
+| ------------------ | ---------- | ------------ |
+| `extraction_model` | model name | `model_fast` |
+| `judge_model`      | model name | `model_fast` |
 
-`bfm init` asks `Use this for every text job?` and, on no, a provider and model for each job. It writes a job's key only when it differs from the default, and when the default is `claude` or `opencode` it requires an `extraction_provider` of `openai` or `codex`.
+Extraction runs tool calls, so its model must support them. Embeddings are configured separately and are not affected.
+
+`bfm init` asks `Use this model for every text job?` and, on no, a model for each job. It writes a job's key only when it differs from `model_fast`.
 
 ## Profiles
 

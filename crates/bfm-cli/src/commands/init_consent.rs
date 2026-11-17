@@ -1,6 +1,5 @@
 use bfm_service::config::parse_config;
 use bfm_service::embeddings::create_embeddings;
-use bfm_service::llm::codex::LoginStatus;
 use inquire::Confirm;
 use serde_json::Value;
 
@@ -18,11 +17,7 @@ fn confirm(msg: &str) -> Ask<bool> {
     cancelled(Confirm::new(msg).with_default(false).prompt())
 }
 
-pub async fn consent(
-    raw: &Value,
-    login: Option<&LoginStatus>,
-    sys: &Sys,
-) -> Ask<(Probe, SaveChoice)> {
+pub async fn consent(raw: &Value, sys: &Sys) -> Ask<(Probe, SaveChoice)> {
     let declined = |p: Probe| {
         let g = save_choice(&p, false);
         (p, g)
@@ -31,12 +26,11 @@ pub async fn consent(
         return Ok(declined(Probe::Declined));
     };
     let opts = DoctorOpts {
-        login: login.cloned(),
         ollama_keep_alive: true,
         ..DoctorOpts::default()
     };
     let items = vfy::items(&cfg);
-    for l in vfy::disclose(&cfg, &items, false, &opts).await {
+    for l in vfy::disclose(&cfg, &items, false, &opts) {
         println!("{l}");
     }
     let n = vfy::total_calls(&items);
