@@ -15,7 +15,6 @@ pub enum StorageChoice {
     #[default]
     Embedded,
     Postgres(String),
-    Sqlite,
 }
 
 impl StorageChoice {
@@ -24,7 +23,6 @@ impl StorageChoice {
         match self {
             Self::Embedded => "postgres-embedded",
             Self::Postgres(_) => "postgres",
-            Self::Sqlite => "sqlite",
         }
     }
 }
@@ -37,7 +35,6 @@ pub fn storage_labels(download_mb: Option<u64>) -> Vec<String> {
             "Managed PostgreSQL (recommended)  (BFM downloads PostgreSQL 18, {size}into ~/.bfm/postgres and runs it with `serve`)"
         ),
         "Existing PostgreSQL  (paste a postgres:// URL; pgvector used when available)".to_owned(),
-        "SQLite file  (one file, no server: <data directory>/memory.sqlite3)".to_owned(),
     ]
 }
 
@@ -568,7 +565,6 @@ mod tests {
                 "postgres",
                 Some("postgres://u@db:5432/nm"),
             ),
-            (StorageChoice::Sqlite, "sqlite", None),
         ] {
             let mut a = answers();
             a.storage = choice;
@@ -581,7 +577,7 @@ mod tests {
         assert!(labels[0].starts_with("Managed PostgreSQL (recommended)"));
         assert!(labels[0].contains("~88 MB"));
         assert_eq!(validate_postgres_url("postgresql://x/y"), None);
-        assert!(validate_postgres_url("sqlite:///x").is_some());
+        assert!(validate_postgres_url("mysql://x").is_some());
     }
 
     #[test]

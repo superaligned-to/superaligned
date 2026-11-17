@@ -89,7 +89,7 @@ mod tests {
     use std::path::Path;
 
     use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
-    use bfm_store::sqlite::SqliteStorage;
+    use bfm_store::postgres::PostgresStorage;
     use serde_json::Value;
 
     use super::*;
@@ -126,7 +126,7 @@ mod tests {
         }
     }
 
-    async fn seeded(dir: &TempDir, ids: &[&str]) -> Arc<SqliteStorage> {
+    async fn seeded(dir: &TempDir, ids: &[&str]) -> Arc<PostgresStorage> {
         let st = Arc::new(dir.storage());
         for id in ids {
             let fm = MemoryFrontmatter::new(*id, MemoryCategory::Fact, AT, AT, "test", "team");

@@ -20,13 +20,11 @@ use crate::locator::{path_to_locator, resolve_path};
 use crate::port::{LockFailed, StateStore, StateStoreKind, StoreError, TailRead};
 use crate::postgres::PostgresStateStore;
 pub use crate::postgres::detached;
-use crate::sqlite::SqliteStateStore;
 use crate::vectors::AnyVectorStore;
 
 /// The closed set of runtime state backends.
 pub enum AnyStateStore {
     Postgres(PostgresStateStore),
-    Sqlite(SqliteStateStore),
 }
 
 impl AnyStateStore {
@@ -34,42 +32,36 @@ impl AnyStateStore {
     pub fn kind(&self) -> StateStoreKind {
         match self {
             AnyStateStore::Postgres(store) => store.kind(),
-            AnyStateStore::Sqlite(store) => store.kind(),
         }
     }
 
     pub async fn read(&self, key: &str) -> Result<Option<String>, StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.read(key).await,
-            AnyStateStore::Sqlite(store) => store.read(key).await,
         }
     }
 
     pub async fn write(&self, key: &str, body: &str) -> Result<(), StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.write(key, body).await,
-            AnyStateStore::Sqlite(store) => store.write(key, body).await,
         }
     }
 
     pub async fn append(&self, key: &str, body: &str) -> Result<(), StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.append(key, body).await,
-            AnyStateStore::Sqlite(store) => store.append(key, body).await,
         }
     }
 
     pub async fn remove(&self, key: &str) -> Result<(), StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.remove(key).await,
-            AnyStateStore::Sqlite(store) => store.remove(key).await,
         }
     }
 
     pub async fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.list(prefix).await,
-            AnyStateStore::Sqlite(store) => store.list(prefix).await,
         }
     }
 
@@ -77,14 +69,12 @@ impl AnyStateStore {
     pub fn has_read_tail(&self) -> bool {
         match self {
             AnyStateStore::Postgres(store) => store.has_read_tail(),
-            AnyStateStore::Sqlite(store) => store.has_read_tail(),
         }
     }
 
     pub async fn read_tail(&self, key: &str, bytes: usize) -> Result<Option<TailRead>, StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.read_tail(key, bytes).await,
-            AnyStateStore::Sqlite(store) => store.read_tail(key, bytes).await,
         }
     }
 
@@ -92,14 +82,12 @@ impl AnyStateStore {
     pub fn has_stream_seek(&self) -> bool {
         match self {
             AnyStateStore::Postgres(store) => store.has_stream_seek(),
-            AnyStateStore::Sqlite(store) => store.has_stream_seek(),
         }
     }
 
     pub async fn stream_bounds(&self, key: &str) -> Result<Option<(i64, i64)>, StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.stream_bounds(key).await,
-            AnyStateStore::Sqlite(store) => store.stream_bounds(key).await,
         }
     }
 
@@ -111,21 +99,18 @@ impl AnyStateStore {
     ) -> Result<Vec<(i64, String)>, StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.stream_seek(key, from, limit).await,
-            AnyStateStore::Sqlite(store) => store.stream_seek(key, from, limit).await,
         }
     }
 
     pub async fn stream_count(&self, key: &str) -> Result<u64, StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.stream_count(key).await,
-            AnyStateStore::Sqlite(store) => store.stream_count(key).await,
         }
     }
 
     pub async fn stream_nth(&self, key: &str, n: u64) -> Result<Option<i64>, StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.stream_nth(key, n).await,
-            AnyStateStore::Sqlite(store) => store.stream_nth(key, n).await,
         }
     }
 
@@ -136,21 +121,18 @@ impl AnyStateStore {
     ) -> Result<(), StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.stream_replace_many(key, entries).await,
-            AnyStateStore::Sqlite(store) => store.stream_replace_many(key, entries).await,
         }
     }
 
     pub async fn revision(&self) -> Result<String, StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.revision().await,
-            AnyStateStore::Sqlite(store) => store.revision().await,
         }
     }
 
     pub async fn projection_revision(&self) -> Result<Option<String>, StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.projection_revision().await,
-            AnyStateStore::Sqlite(store) => store.projection_revision().await,
         }
     }
 
@@ -162,7 +144,6 @@ impl AnyStateStore {
     {
         match self {
             AnyStateStore::Postgres(store) => store.with_lock(key, work).await,
-            AnyStateStore::Sqlite(store) => store.with_lock(key, work).await,
         }
     }
 
@@ -174,14 +155,12 @@ impl AnyStateStore {
     {
         match self {
             AnyStateStore::Postgres(store) => store.with_lock_result(key, work).await,
-            _ => self.with_lock(key, work).await,
         }
     }
 
     pub async fn close(&self) -> Result<(), StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.close().await,
-            AnyStateStore::Sqlite(store) => store.close().await,
         }
     }
 }
@@ -191,7 +170,7 @@ impl AnyStateStore {
 #[must_use]
 pub fn access_error(kind: StateStoreKind, error: StoreError) -> StoreError {
     match kind {
-        StateStoreKind::Postgres | StateStoreKind::Sqlite if !error.is_persistence() => {
+        StateStoreKind::Postgres if !error.is_persistence() => {
             StoreError::Persistence(Box::new(error))
         }
         _ => error,
@@ -419,10 +398,8 @@ pub async fn list_state_files(directory: &Path) -> Result<Vec<String>, StoreErro
 mod tests {
     use super::*;
 
-    fn bound(dir: &Path, file: &str) -> (crate::sqlite::SqliteStore, StateBinding) {
-        let store = crate::sqlite::open_sqlite(&dir.join(file)).unwrap_or_else(|e| panic!("{e}"));
-        let binding = store.bind(dir);
-        (store, binding)
+    fn bound(dir: &Path) -> crate::testing::TempDir {
+        crate::testing::bound_at(dir.to_path_buf())
     }
 
     #[tokio::test]
@@ -440,8 +417,8 @@ mod tests {
     #[tokio::test]
     async fn a_bound_root_routes_reads_and_writes_through_its_store() {
         let dir = crate::tests_support::temp_dir("memory-registry-bound-");
-        let (store, binding) = bound(&dir.path().join("data"), "db.sqlite3");
-        let probe = store.state();
+        let store = bound(&dir.path().join("data"));
+        let probe = store.store().state();
         let target = dir.path().join("data").join("state").join("sample.json");
         write_state_file(&target, "bound")
             .await
@@ -455,21 +432,21 @@ mod tests {
             Some("bound".to_owned())
         );
         assert!(!target.exists());
-        drop(binding);
+        drop(store);
         assert!(write_state_file(&target, "after").await.is_err());
     }
 
     #[tokio::test]
     async fn the_most_specific_bound_root_wins() {
         let dir = crate::tests_support::temp_dir("memory-registry-specific-");
-        let (_outer, _ob) = bound(dir.path(), "outer.sqlite3");
-        let (inner, _ib) = bound(&dir.path().join("sub"), "inner.sqlite3");
+        let _outer = bound(dir.path());
+        let inner = bound(&dir.path().join("sub"));
         let target = dir.path().join("sub").join("state").join("x.json");
         write_state_file(&target, "{}")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
-            inner.state().read("state/x.json").await.ok().flatten(),
+            inner.store().state().read("state/x.json").await.ok().flatten(),
             Some("{}".to_owned())
         );
     }
@@ -477,7 +454,7 @@ mod tests {
     #[tokio::test]
     async fn a_missing_resource_reads_as_none_and_reads_as_an_error_when_forced() {
         let dir = crate::tests_support::temp_dir("memory-registry-missing-");
-        let (_s, _b) = bound(dir.path(), "db.sqlite3");
+        let _s = bound(dir.path());
         let target = dir.path().join("state").join("never.json");
         assert_eq!(read_state(&target).await.ok().flatten(), None);
         let error = match read_state_file(&target).await {
@@ -490,7 +467,7 @@ mod tests {
     #[tokio::test]
     async fn listing_reports_only_direct_children() {
         let dir = crate::tests_support::temp_dir("memory-registry-listing-");
-        let (_s, _b) = bound(dir.path(), "db.sqlite3");
+        let _s = bound(dir.path());
         write_state_file(&dir.path().join("costs").join("a.json"), "{}")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
@@ -507,17 +484,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_sqlite_root_routes_state_and_vectors_until_unbound() {
-        let dir = crate::tests_support::temp_dir("memory-registry-sqlite-");
+    async fn a_bound_root_routes_state_and_vectors_until_unbound() {
+        let dir = crate::tests_support::temp_dir("memory-registry-root-");
         let root = dir.path().join("data");
-        let store = crate::sqlite::open_sqlite(&dir.path().join("db.sqlite3"))
-            .unwrap_or_else(|e| panic!("{e}"));
-        let probe = store.state();
-        let binding = bind_state_store(
-            &root,
-            AnyStateStore::Sqlite(store.state()),
-            Some(AnyVectorStore::Sqlite(store.vectors())),
-        );
+        let store = bound(&root);
+        let probe = store.store().state();
         write_state_file(&root.join("team").join("documents.json"), "{}")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
@@ -532,7 +503,7 @@ mod tests {
         assert!(vector_store_at(&root).is_some());
         assert!(vector_store_at(&root.join("team")).is_some());
         assert!(vector_store_at(dir.path()).is_none());
-        drop(binding);
+        drop(store);
         assert!(vector_store_at(&root).is_none());
     }
 
@@ -546,6 +517,5 @@ mod tests {
             StoreError::Persistence(Box::new(StoreError::message("inner"))),
         );
         assert!(already.is_persistence());
-        assert!(access_error(StateStoreKind::Sqlite, StoreError::message("boom")).is_persistence());
     }
 }

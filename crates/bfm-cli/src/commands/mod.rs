@@ -14,7 +14,6 @@ pub mod init_discover;
 pub mod init_plan;
 pub mod install;
 pub mod memories;
-pub mod migrate_store;
 pub mod openapi;
 pub mod postgres;
 pub mod purge;

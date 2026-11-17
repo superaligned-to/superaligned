@@ -7,10 +7,9 @@ use bfm_store::backup::{SharedSink, check_key};
 use serde::{Deserialize, Serialize};
 
 use super::allow::{ENDPOINT_KEYS, keys_under, namespace_dirs, prune, rebuild_settings};
-use crate::commands::migrate_store::side::Side;
-use crate::commands::migrate_store::units::{Copied, Opts, copy, preflight};
-use crate::commands::migrate_store::verify::{Digest, compare, digest};
-use crate::commands::migrate_store::{open_side, source_of};
+use super::side::{Side, open_side, source_of};
+use super::units::{Copied, Opts, copy, preflight};
+use super::verify::{Digest, compare, digest};
 use crate::pg_embedded::dist::sha256_file;
 use crate::pg_embedded::{Running, dump_into};
 

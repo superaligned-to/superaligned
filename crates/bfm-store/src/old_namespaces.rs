@@ -7,26 +7,16 @@ pub(crate) const FOUND: &str =
     "select namespace from memories union select namespace from ingest_queue order by 1";
 
 /// The statements that move everything stored under `name` to the one pool.
-/// `schema` is the PostgreSQL schema; `None` writes the SQLite dialect.
 #[must_use]
-pub fn rename_sql(name: &str, schema: Option<&str>) -> String {
+pub fn rename_sql(name: &str, schema: &str) -> String {
     let enc = encode_namespace(name);
     let old = format!("\"namespace\":{}", Value::String(name.to_owned())).replace('\'', "''");
     let new = format!("\"namespace\":\"{NAMESPACE}\"");
-    let (path, front, body) = match schema {
-        Some(s) => (
-            format!(" set local search_path to {s}, public;"),
-            format!("jsonb_set(frontmatter, '{{namespace}}', '\"{NAMESPACE}\"')"),
-            format!("convert_to(replace(convert_from(body, 'UTF8'), '{old}', '{new}'), 'UTF8')"),
-        ),
-        None => (
-            String::new(),
-            format!("json_set(frontmatter, '$.namespace', '{NAMESPACE}')"),
-            format!("cast(replace(cast(body as text), '{old}', '{new}') as blob)"),
-        ),
-    };
+    let front = format!("jsonb_set(frontmatter, '{{namespace}}', '\"{NAMESPACE}\"')");
+    let body =
+        format!("convert_to(replace(convert_from(body, 'UTF8'), '{old}', '{new}'), 'UTF8')");
     let mut sql = format!(
-        "begin;{path} update memories set namespace = '{NAMESPACE}', frontmatter = {front};"
+        "begin; set local search_path to {schema}, public; update memories set namespace = '{NAMESPACE}', frontmatter = {front};"
     );
     for table in ["graph_nodes", "ingest_queue"] {
         sql.push_str(&format!(" update {table} set namespace = '{NAMESPACE}';"));
@@ -58,7 +48,7 @@ pub fn rename_sql(name: &str, schema: Option<&str>) -> String {
 ///
 /// Names every namespace found; for a single one, lists the statements that
 /// rename it.
-pub fn only_default(found: &[String], schema: Option<&str>) -> Result<(), StoreError> {
+pub fn only_default(found: &[String], schema: &str) -> Result<(), StoreError> {
     let old: Vec<&str> = found
         .iter()
         .map(String::as_str)
@@ -174,7 +164,7 @@ mod tests {
     fn only_the_default_pool_passes() {
         let of = |names: &[&str]| {
             let found: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
-            only_default(&found, None).err().map(|e| e.to_string())
+            only_default(&found, "bfm").err().map(|e| e.to_string())
         };
         assert_eq!(of(&[]), None);
         assert_eq!(of(&["default"]), None);
@@ -187,50 +177,6 @@ mod tests {
             assert!(msg.contains("Merge them by hand"), "{msg}");
             assert!(!msg.contains("begin;"), "{msg}");
         }
-    }
-
-    #[tokio::test]
-    async fn a_sqlite_store_under_one_old_namespace_is_refused_and_its_statements_rename_it() {
-        let dir = crate::tests_support::temp_dir("memory-sqlite-old-ns-");
-        let file = dir.path().join(crate::sqlite::DEFAULT_FILE);
-        let store = crate::sqlite::open_sqlite(&file).unwrap_or_else(|e| panic!("{e}"));
-        seed(&store.storage(), &store.state()).await;
-        let sql = rename_sql("team", None);
-        refused(store.only_default().await, &sql);
-        drop(store);
-        let conn = rusqlite::Connection::open(&file).unwrap_or_else(|e| panic!("{e}"));
-        conn.execute_batch(
-            "insert into vector_spaces(space_id, model, dimensions) values ('s', 'm', 1); \
-             insert into vectors(namespace, space_id, hash, memory_id, embedding) values \
-             ('team', 's', 'h', 'mem-1', x'00'), ('sources:team', 's', 'h', 't', x'00')",
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        conn.execute_batch(&sql).unwrap_or_else(|e| panic!("{e}"));
-        let left: i64 = conn
-            .query_row(LEFT, [], |r| r.get(0))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(left, 0);
-        drop(conn);
-        let store = crate::sqlite::open_sqlite(&file).unwrap_or_else(|e| panic!("{e}"));
-        assert!(store.only_default().await.is_ok());
-        renamed(&store.storage(), &store.state()).await;
-    }
-
-    #[tokio::test]
-    async fn a_sqlite_store_under_two_namespaces_is_refused_by_name() {
-        let dir = crate::tests_support::temp_dir("memory-sqlite-two-ns-");
-        let file = dir.path().join(crate::sqlite::DEFAULT_FILE);
-        let store = crate::sqlite::open_sqlite(&file).unwrap_or_else(|e| panic!("{e}"));
-        seed(&store.storage(), &store.state()).await;
-        let job = NewItem::queued("ops", "observe", "turn", AT, "{}".to_owned());
-        assert!(store.state().enqueue(&[job], None, 0).await.is_ok());
-        let msg = store
-            .only_default()
-            .await
-            .err()
-            .unwrap_or_else(|| panic!("two namespaces must be refused"))
-            .to_string();
-        assert!(msg.contains("(\"ops\", \"team\")"), "{msg}");
     }
 
     #[tokio::test]
@@ -253,7 +199,7 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         seed(&store.storage(), &store.state()).await;
-        let sql = rename_sql("team", Some(&schema));
+        let sql = rename_sql("team", &schema);
         refused(store.only_default().await, &sql);
         drop(vectors);
         store.close().await.unwrap_or_else(|e| panic!("{e}"));

@@ -26,7 +26,6 @@ use serde_json::Value;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StateStoreKind {
     Postgres,
-    Sqlite,
 }
 
 impl StateStoreKind {
@@ -34,7 +33,6 @@ impl StateStoreKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             StateStoreKind::Postgres => "postgres",
-            StateStoreKind::Sqlite => "sqlite",
         }
     }
 }
@@ -586,8 +584,7 @@ pub trait StateStore: Send + Sync {
         std::future::ready(Ok(None))
     }
 
-    /// Serializes read/modify/write operations for one key. Backend-specific:
-    /// the SQLite backend queues in-process work per key, the PostgreSQL
+    /// Serializes read/modify/write operations for one key: the PostgreSQL
     /// backend takes an advisory lock inside a transaction.
     fn with_lock<T, F, Fut>(&self, key: &str, work: F) -> impl Future<Output = T> + Send
     where

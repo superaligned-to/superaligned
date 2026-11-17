@@ -11,7 +11,6 @@ macro_rules! both {
     ($self:ident, $s:ident => $call:expr) => {
         match $self {
             AnyStateStore::Postgres($s) => $call,
-            AnyStateStore::Sqlite($s) => $call,
         }
     };
 }

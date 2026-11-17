@@ -1,17 +1,14 @@
 use std::path::Path;
 
-use bfm_core::compat::Env;
 use bfm_service::config::{
-    Config, StorageDriver, load_config_file, parse_config, read_config_path,
+    Config, StorageDriver, load_config_file, read_config_path,
 };
-use serde_json::Value;
 
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
     alias, doctor, embeddings, export, ingest, ingest_log, ingest_queue, init, install, memories,
-    migrate_store, openapi, postgres, purge, replay, serve, service, sources, stats,
+    openapi, postgres, purge, replay, serve, service, sources, stats,
 };
-use crate::harness::plan::is_harness_id;
 use crate::pg_embedded;
 use crate::result::CommandResult;
 use crate::server_guard::{locked, serve_lock_path};
@@ -61,8 +58,6 @@ pub fn usage() -> Vec<String> {
             "                            snapshot the store, list or check snapshots, or restore one",
             "  postgres install|status|upgrade",
             "                            manage the pinned embedded PostgreSQL",
-            "  migrate-store --to <sqlite|postgres|postgres-embedded> | --from-tree <dir> [--resume] [--verify-only] [--dry-run] [--no-switch]",
-            "                            move the store to another driver",
             "",
             "  --config <path>           config file (default ./bfm.toml, then ~/.bfm/bfm.toml)",
         ]
@@ -82,39 +77,6 @@ const STORE_BOUND: [&str; 8] = [
     "embeddings",
     "sources",
 ];
-const COMMANDS: [&str; 24] = [
-    "openapi",
-    "init",
-    "memories",
-    "postgres",
-    "install",
-    "serve",
-    "start",
-    "stop",
-    "restart",
-    "status",
-    "service",
-    "purge",
-    "ingest",
-    "ingest-log",
-    "ingest-queue",
-    "export",
-    "migrate-store",
-    "backup",
-    "doctor",
-    "stats",
-    "alias",
-    "embeddings",
-    "sources",
-    "replay-transcripts",
-];
-
-fn usage_only(command: &str, rest: &[String]) -> bool {
-    !COMMANDS.contains(&command)
-        || rest.iter().any(|a| a == "--help" || a == "-h")
-        || (command == "install" && !rest.first().is_some_and(|h| is_harness_id(h)))
-}
-
 fn resolved(cwd: &str, target: &str) -> std::path::PathBuf {
     let p = Path::new(target);
     if p.is_absolute() {
@@ -122,31 +84,6 @@ fn resolved(cwd: &str, target: &str) -> std::path::PathBuf {
     } else {
         Path::new(cwd).join(p)
     }
-}
-
-fn has_tree(dir: &str) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.path().join("memories").is_dir()))
-}
-
-pub fn legacy_tree_notice(config_path: &Path, env: &Env, home: &str) -> Option<String> {
-    if env.get("BFM_STORAGE_DRIVER").is_some_and(|v| !v.is_empty()) {
-        return None;
-    }
-    let path = std::fs::canonicalize(config_path).ok()?;
-    let v = bfm_core::toml_json::parse(&std::fs::read_to_string(&path).ok()?).ok()?;
-    if !matches!(v, Value::Object(_)) || v.get("storage_driver").is_some() {
-        return None;
-    }
-    let cfg = parse_config(&v, env, home).ok()?;
-    if !has_tree(&cfg.data_dir) {
-        return None;
-    }
-    Some(format!(
-        "bfm: {} holds a filesystem store, which is no longer supported: set storage_driver in {} to sqlite or postgres-embedded, then run bfm migrate-store --from-tree {}",
-        cfg.data_dir,
-        path.display(),
-        cfg.data_dir
-    ))
 }
 
 pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
@@ -164,7 +101,6 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     if command == "--version" {
         return CommandResult::ok(vec![format!("bfm {}", env!("CARGO_PKG_VERSION"))]);
     }
-    let usage = usage_only(command, &argv[1..]);
     if command == "init" {
         return init::run_init(&argv[1..], sys).await;
     }
@@ -201,12 +137,6 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
             };
         }
     }
-    if !usage
-        && let Some(line) =
-            legacy_tree_notice(&resolved(&sys.cwd, &config_path), &sys.env, &sys.home)
-    {
-        eprintln!("{line}");
-    }
     let mut cfg = match load_config_file(&config_path, &sys.env, &sys.home, true) {
         Ok(c) => c,
         Err(err) => {
@@ -240,11 +170,7 @@ pub async fn open_store(
     } else {
         None
     };
-    let db = matches!(
-        cfg.storage_driver,
-        StorageDriver::Postgres | StorageDriver::Sqlite
-    );
-    if !(db && bound) {
+    if !(cfg.storage_driver == StorageDriver::Postgres && bound) {
         return Ok((None, pg));
     }
     match open_backend(cfg).await {
@@ -303,13 +229,12 @@ async fn run_bound(
         "ingest-log" => ingest_log::run_ingest_log(cfg, rest).await,
         "ingest-queue" => ingest_queue::run_ingest_queue(cfg, rest).await,
         "export" => export::run_export(cfg, rest, backend).await,
-        "migrate-store" => migrate_store::run_migrate_store(cfg, rest, config_path, sys).await,
         "backup" => crate::commands::backup::run_backup(cfg, rest, sys).await,
         "stats" => stats::run(cfg, rest, backend).await,
         "alias" => alias::run_alias(cfg, rest).await,
         "embeddings" => embeddings::run(cfg, rest, backend, &sys.home).await,
         "sources" => sources::run(cfg, rest, backend).await,
-        "doctor" => doctor::run_doctor_cli(cfg, rest, config_path, sys).await,
+        "doctor" => doctor::run_doctor_cli(cfg, rest, sys).await,
         _ => {
             let mut e = vec![format!("unknown command: {command}")];
             e.extend(usage());
@@ -334,7 +259,6 @@ mod tests {
 
     #[test]
     fn container_is_not_a_command() {
-        assert!(usage_only("container", &[]));
         assert!(!usage().iter().any(|l| l.contains("container")));
     }
 
@@ -342,68 +266,4 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-
-    struct Home(PathBuf);
-
-    impl Drop for Home {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    impl Home {
-        fn p(&self, rel: &str) -> PathBuf {
-            self.0.join(rel)
-        }
-
-        fn put(&self, rel: &str, body: &str, mode: u32) {
-            let p = self.p(rel);
-            if let Some(d) = p.parent() {
-                assert!(std::fs::create_dir_all(d).is_ok());
-            }
-            assert!(std::fs::write(&p, body).is_ok());
-            assert!(std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).is_ok());
-        }
-
-        fn s(&self) -> String {
-            self.0.to_string_lossy().into_owned()
-        }
-    }
-
-    #[test]
-    fn a_leftover_filesystem_store_is_named_and_others_are_left_alone() {
-        let h = Home(std::env::temp_dir().join(format!("nm-home-{}", uuid::Uuid::new_v4())));
-        assert!(std::fs::create_dir_all(&h.0).is_ok());
-        let env = Env::new();
-        let write = |data: &str, extra: &str| {
-            h.put(
-                "cfg/bfm.toml",
-                &format!(
-                    r#"data_dir = "{data}"
-embedding_api_key = "sk-test"
-{extra}"#
-                ),
-                0o600,
-            );
-            h.p("cfg/bfm.toml")
-        };
-        let data = h.p("data").to_string_lossy().into_owned();
-        let cfg = write(&data, "");
-        assert_eq!(legacy_tree_notice(&cfg, &env, &h.s()), None);
-        h.put("data/logs/server.log", "", 0o600);
-        h.put("data/postgres/PG_VERSION", "18", 0o600);
-        assert_eq!(legacy_tree_notice(&cfg, &env, &h.s()), None);
-        h.put("data/team/memories/a.md", "x", 0o600);
-        let mut drv = Env::new();
-        drv.insert("BFM_STORAGE_DRIVER".to_owned(), "sqlite".to_owned());
-        assert_eq!(legacy_tree_notice(&cfg, &drv, &h.s()), None);
-        let note = legacy_tree_notice(&cfg, &env, &h.s()).unwrap_or_default();
-        assert!(note.contains("migrate-store --from-tree"), "{note}");
-        let cfg = write(
-            &data,
-            r#"storage_driver = "postgres"
-database_url = "postgres://x@y/z""#,
-        );
-        assert_eq!(legacy_tree_notice(&cfg, &env, &h.s()), None);
-    }
 }

@@ -1,14 +1,14 @@
 //! The SQLite contract lane: the shared conformance scenarios
-//! (`bfm_tests::conformance`) against `SqliteStorageFactory` and the
+//! (`bfm_tests::conformance`) against `PostgresStorageFactory` and the
 //! SQLite state store, plus what is SQLite's own.
 
 use bfm_store::port::{StateStore, StorageFactory, StorageLike};
-use bfm_store::sqlite::{DEFAULT_FILE, SqliteStateStore, SqliteStorageFactory, open_sqlite};
+use bfm_store::sqlite::{DEFAULT_FILE, SqliteStateStore, PostgresStorageFactory, open_sqlite};
 use bfm_store::vectors::AnyVectorStore;
 use bfm_tests::conformance::{self, ok, write};
 use bfm_tests::temp_dir;
 
-const F: SqliteStorageFactory = SqliteStorageFactory;
+const F: PostgresStorageFactory = PostgresStorageFactory;
 
 macro_rules! storage_case {
     ($name:ident) => {

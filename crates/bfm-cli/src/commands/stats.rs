@@ -1,4 +1,4 @@
-use crate::backend::{Backend, NO_STORE, Storage};
+use crate::backend::{Backend, NO_STORE};
 use crate::result::CommandResult;
 use bfm_service::config::Config;
 use bfm_store::port::StorageLike;
@@ -21,8 +21,7 @@ async fn rebuild<S: StorageLike>(cfg: &Config, args: &[String], storage: &S) -> 
 
 pub async fn run(cfg: &Config, args: &[String], backend: Option<&Backend>) -> CommandResult {
     match backend.map(|b| &b.storage) {
-        Some(Storage::Pg(s)) => rebuild(cfg, args, s).await,
-        Some(Storage::Sqlite(s)) => rebuild(cfg, args, s).await,
+        Some(s) => rebuild(cfg, args, s).await,
         None => CommandResult::fail(vec![NO_STORE.to_owned()]),
     }
 }

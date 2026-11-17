@@ -5,22 +5,49 @@ use bfm_service::config::{Config, load_config_file};
 use bfm_store::backup::SharedSink;
 
 use crate::args::{last_of, parse_long};
-use crate::commands::migrate_store::side::Side;
-use crate::commands::migrate_store::verify::{compare, digest};
-use crate::commands::migrate_store::{open_side, refuse_if_serving, source_of};
+use crate::commands::service::{old_plist_path, plist_path};
+use crate::daemon::RealOps;
+use crate::server_guard::{Guard, busy, real_launchd, serve_lock_path};
 use crate::result::CommandResult;
 use crate::sys::{Sys, now_ms};
 
 pub mod allow;
 pub mod bundle;
 pub mod schedule;
+pub mod side;
+pub mod units;
+pub mod verify;
 
 use bundle::{Manifest, RestoreOpts, TmpDir, fetch, fetch_dump, manifest};
+use side::{Side, open_side, source_of};
+use verify::{compare, digest};
 
 pub const USAGE: &str = "usage: bfm backup now | list | verify <id> | restore <id> [--into <config>] [--keep-endpoints] [--dry-run]";
 
 const VALUED: [&str; 2] = ["--into", "--config"];
 const BARE: [&str; 2] = ["--dry-run", "--keep-endpoints"];
+
+fn refuse_if_serving(cfg: &Config, home: &str, what: &str) -> Result<(), String> {
+    let agent = std::path::Path::new(&plist_path(home)).exists()
+        || std::path::Path::new(&old_plist_path(home)).exists();
+    let none = || None;
+    let g = Guard {
+        locks: vec![serve_lock_path(home)],
+        data_dirs: vec![cfg.data_dir.clone()],
+        endpoints: vec![(
+            cfg.listen_address.clone(),
+            u16::try_from(cfg.listen_port).unwrap_or(0),
+        )],
+        launchd: if agent { &real_launchd } else { &none },
+    };
+    match busy(&g, &RealOps) {
+        Some(b) => Err(format!(
+            "{what} refused: a BFM server is running. {}",
+            b.message()
+        )),
+        None => Ok(()),
+    }
+}
 
 fn sink_of(cfg: &Config) -> Result<SharedSink, String> {
     open_sink(cfg)?.ok_or_else(|| {

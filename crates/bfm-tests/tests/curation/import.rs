@@ -39,7 +39,7 @@ use bfm_service::llm::{
 };
 use bfm_service::persist::PersistDeps;
 use bfm_store::port::StorageLike as _;
-use bfm_store::sqlite::SqliteStorage;
+use bfm_store::postgres::PostgresStorage;
 use bfm_tests::temp_dir;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -296,7 +296,7 @@ async fn extract_json(
 }
 
 struct Deps {
-    storage: Arc<SqliteStorage>,
+    storage: Arc<PostgresStorage>,
     client: Arc<LlmClient>,
     now: String,
     ns: String,
@@ -362,7 +362,7 @@ impl ImportDeps for Deps {
     }
 }
 
-async fn new_store(prefix: &str) -> (bfm_tests::TempDir, Arc<SqliteStorage>) {
+async fn new_store(prefix: &str) -> (bfm_tests::TempDir, Arc<PostgresStorage>) {
     let dir = temp_dir(prefix);
     let storage = Arc::new(dir.storage());
     storage
@@ -373,7 +373,7 @@ async fn new_store(prefix: &str) -> (bfm_tests::TempDir, Arc<SqliteStorage>) {
 }
 
 fn deps_for(
-    storage: &Arc<SqliteStorage>,
+    storage: &Arc<PostgresStorage>,
     client: &Arc<LlmClient>,
     now: &str,
     ns: &str,
@@ -388,7 +388,7 @@ fn deps_for(
     }
 }
 
-async fn md_files(storage: &SqliteStorage) -> BTreeMap<String, String> {
+async fn md_files(storage: &PostgresStorage) -> BTreeMap<String, String> {
     use bfm_core::frontmatter::serialize_memory;
     let files = storage
         .read_all_memories(None)

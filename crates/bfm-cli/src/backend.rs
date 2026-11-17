@@ -7,29 +7,22 @@ use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use bfm_store::postgres::{PostgresOptions, PostgresStorage, PostgresStore, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, StateBinding, bind_state_store};
-use bfm_store::sqlite::{SqliteStorage, open_sqlite, sqlite_file};
 use bfm_store::vectors::AnyVectorStore;
 
 pub const NO_STORE: &str = "this command needs the store open";
 
-pub enum Storage {
-    Pg(PostgresStorage),
-    Sqlite(SqliteStorage),
-}
-
 pub struct Backend {
-    pub storage: Storage,
+    pub storage: PostgresStorage,
     binding: StateBinding,
-    pg: Option<(PostgresStore, Arc<AnyCache>)>,
+    store: PostgresStore,
+    cache: Arc<AnyCache>,
 }
 
 impl Backend {
     pub async fn close(self) {
         drop(self.binding);
-        if let Some((store, cache)) = self.pg {
-            let _ = store.close().await;
-            cache.close().await;
-        }
+        let _ = self.store.close().await;
+        self.cache.close().await;
     }
 }
 
@@ -71,20 +64,10 @@ pub async fn open_backend(cfg: &Config) -> Result<Backend, String> {
                 Some(AnyVectorStore::Postgres(vectors)),
             );
             Ok(Backend {
-                storage: Storage::Pg(store.storage()),
+                storage: store.storage(),
                 binding,
-                pg: Some((store, cache)),
-            })
-        }
-        StorageDriver::Sqlite => {
-            let file = sqlite_file(cfg.database_url.as_deref(), &dir).map_err(|e| e.to_string())?;
-            let store = open_sqlite(&file).map_err(|e| e.to_string())?;
-            store.only_default().await.map_err(|e| e.to_string())?;
-            let binding = store.bind(&dir);
-            Ok(Backend {
-                storage: Storage::Sqlite(store.storage()),
-                binding,
-                pg: None,
+                store,
+                cache,
             })
         }
     }

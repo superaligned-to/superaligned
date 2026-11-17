@@ -364,7 +364,7 @@ impl bfm_service::llm::Transport for NoFacts {
 const AT_MS: f64 = 1_772_323_200_000.0;
 const MAX_MS: f64 = 15.0 * 60_000.0;
 
-type Svc = bfm_service::service::MemoryService<bfm_store::sqlite::SqliteStorage>;
+type Svc = bfm_service::service::MemoryService<bfm_store::postgres::PostgresStorage>;
 
 async fn idle_service(
     dir: &std::path::Path,
@@ -385,7 +385,7 @@ async fn service_with(
     let cfg =
         bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), "/nonexistent-home")
             .unwrap_or_else(|e| panic!("{e:?}"));
-    let storage = Arc::new(bfm_store::testing::sqlite_at(dir));
+    let storage = Arc::new(bfm_store::testing::store_at(dir));
     storage
         .ensure_directories()
         .await
@@ -775,7 +775,7 @@ async fn service_with_depth(
     let cfg =
         bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), "/nonexistent-home")
             .unwrap_or_else(|e| panic!("{e:?}"));
-    let storage = Arc::new(bfm_store::testing::sqlite_at(dir));
+    let storage = Arc::new(bfm_store::testing::store_at(dir));
     storage
         .ensure_directories()
         .await

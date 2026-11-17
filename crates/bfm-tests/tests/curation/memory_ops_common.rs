@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
-use bfm_store::sqlite::SqliteStorage;
+use bfm_store::postgres::PostgresStorage;
 use bfm_tests::{TempDir, memory_frontmatter_entries, temp_dir};
 use serde_json::Value;
 
@@ -90,7 +90,7 @@ pub fn write_of(seed: &Value) -> MemoryWrite {
     }
 }
 
-pub async fn open_store(prefix: &str) -> (TempDir, SqliteStorage) {
+pub async fn open_store(prefix: &str) -> (TempDir, PostgresStorage) {
     let dir = temp_dir(prefix);
     let storage = dir.storage();
     ok(storage.ensure_directories().await, "ensure_directories");

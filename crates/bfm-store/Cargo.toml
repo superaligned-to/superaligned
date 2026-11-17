@@ -1,6 +1,6 @@
 [package]
 name = "bfm-store"
-description = "Persistence for Memory: the StorageLike/StateStore/Cache ports, PostgreSQL and SQLite backends."
+description = "Persistence for Memory: the StorageLike/StateStore/Cache ports, and the PostgreSQL backend."
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -28,7 +28,4 @@ tokio-postgres = { workspace = true }
 tokio-postgres-rustls = { workspace = true }
 rustls = { workspace = true }
 rustls-native-certs = { workspace = true }
-# SQLite: a single-file store; the reasons and the ceiling raise live in
-# scripts/check-crates.mjs.
-rusqlite = { workspace = true }
 uuid = { workspace = true }

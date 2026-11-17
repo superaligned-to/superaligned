@@ -44,7 +44,6 @@ macro_rules! enum_field {
 
 enum_field!(
     StorageDriver,
-    Sqlite => "sqlite",
     Postgres => "postgres",
     PostgresEmbedded => "postgres-embedded",
 );
@@ -521,7 +520,7 @@ pub fn parse_config(raw: &Value, env: &Env, home: &str) -> Result<Config, Config
     }
     if merged.get("storage_driver").and_then(Value::as_str) == Some("filesystem") {
         return Err(ConfigError::message(
-            "storage_driver \"filesystem\" was removed: set sqlite, postgres or postgres-embedded, then run bfm migrate-store --from-tree <data_dir>",
+            "storage_driver \"filesystem\" was removed: set postgres or postgres-embedded",
         ));
     }
 
@@ -578,23 +577,6 @@ pub fn parse_config(raw: &Value, env: &Env, home: &str) -> Result<Config, Config
     if config.storage_driver == StorageDriver::Postgres && config.database_url.is_none() {
         return Err(ConfigError::message(
             "database_url is required for postgres storage",
-        ));
-    }
-    let sqlite_url = config
-        .database_url
-        .as_deref()
-        .is_some_and(|url| url.starts_with("sqlite:"));
-    if config.storage_driver == StorageDriver::Postgres && sqlite_url {
-        return Err(ConfigError::message(
-            "database_url must use postgres protocol for postgres storage",
-        ));
-    }
-    if config.storage_driver == StorageDriver::Sqlite
-        && config.database_url.is_some()
-        && !sqlite_url
-    {
-        return Err(ConfigError::message(
-            "database_url must use sqlite protocol for sqlite storage",
         ));
     }
     if config.storage_driver != StorageDriver::Postgres
@@ -942,19 +924,19 @@ mod tests {
             ),
             (
                 r#"{"storage_driver":"mysql"}"#,
-                "invalid config - storage_driver: Invalid enum value. Expected 'sqlite' | 'postgres' | 'postgres-embedded', received 'mysql'",
+                "invalid config - storage_driver: Invalid enum value. Expected 'postgres' | 'postgres-embedded', received 'mysql'",
             ),
             (
                 r#"{"storage_driver":"filesystem"}"#,
-                "storage_driver \"filesystem\" was removed: set sqlite, postgres or postgres-embedded, then run bfm migrate-store --from-tree <data_dir>",
+                "storage_driver \"filesystem\" was removed: set postgres or postgres-embedded",
             ),
             (
-                r#"{"storage_driver":"sqlite","database_url":"postgres://user@host/db"}"#,
-                "database_url must use sqlite protocol for sqlite storage",
+                r#"{"storage_driver":"sqlite"}"#,
+                "invalid config - storage_driver: Invalid enum value. Expected 'postgres' | 'postgres-embedded', received 'sqlite'",
             ),
             (
                 r#"{"storage_driver":"postgres","database_url":"sqlite:///tmp/x.sqlite3"}"#,
-                "database_url must use postgres protocol for postgres storage",
+                "invalid config - database_url: must use postgres protocol",
             ),
             (
                 r#"{"backup_pg_dump":1}"#,
@@ -1055,17 +1037,6 @@ mod tests {
                 msg.contains(&format!("Unrecognized key(s) in object: '{key}'")),
                 "{msg}"
             );
-        }
-    }
-
-    #[test]
-    fn sqlite_storage_takes_a_sqlite_url_or_none() {
-        for raw in [
-            r#"{"storage_driver":"sqlite"}"#,
-            r#"{"storage_driver":"sqlite","database_url":"sqlite:///tmp/nm.sqlite3"}"#,
-        ] {
-            let cfg = parse(raw).unwrap_or_else(|err| panic!("{raw}: {err}"));
-            assert_eq!(cfg.storage_driver, StorageDriver::Sqlite);
         }
     }
 

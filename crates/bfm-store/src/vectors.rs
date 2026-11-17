@@ -3,7 +3,6 @@
 
 use crate::port::StoreError;
 use crate::postgres_vectors::PgVectors;
-use crate::sqlite::SqliteVectors;
 
 /// An embedding space as stored: the id is `model@dimensions[+revision]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,14 +38,12 @@ pub struct ScoredRow {
 
 pub enum AnyVectorStore {
     Postgres(PgVectors),
-    Sqlite(SqliteVectors),
 }
 
 impl AnyVectorStore {
     pub async fn space_status(&self, ns: &str, space_id: &str) -> Result<SpaceStatus, StoreError> {
         match self {
             AnyVectorStore::Postgres(s) => s.space_status(ns, space_id).await,
-            AnyVectorStore::Sqlite(s) => s.space_status(ns, space_id).await,
         }
     }
 
@@ -59,7 +56,6 @@ impl AnyVectorStore {
     ) -> Result<(), StoreError> {
         match self {
             AnyVectorStore::Postgres(s) => s.upsert(space, rows).await,
-            AnyVectorStore::Sqlite(s) => s.upsert(space, rows).await,
         }
     }
 
@@ -71,7 +67,6 @@ impl AnyVectorStore {
     ) -> Result<Vec<VectorRow>, StoreError> {
         match self {
             AnyVectorStore::Postgres(s) => s.lookup(ns, space_id, hashes).await,
-            AnyVectorStore::Sqlite(s) => s.lookup(ns, space_id, hashes).await,
         }
     }
 
@@ -86,7 +81,6 @@ impl AnyVectorStore {
     ) -> Result<Vec<ScoredRow>, StoreError> {
         match self {
             AnyVectorStore::Postgres(s) => s.search(namespaces, space_id, query, limit).await,
-            AnyVectorStore::Sqlite(s) => s.search(namespaces, space_id, query, limit).await,
         }
     }
 
@@ -94,21 +88,18 @@ impl AnyVectorStore {
     pub async fn forget(&self, ns: &str, memory_id: &str) -> Result<(), StoreError> {
         match self {
             AnyVectorStore::Postgres(s) => s.forget(ns, memory_id).await,
-            AnyVectorStore::Sqlite(s) => s.forget(ns, memory_id).await,
         }
     }
 
     pub async fn count(&self, ns: &str, space_id: &str) -> Result<u64, StoreError> {
         match self {
             AnyVectorStore::Postgres(s) => s.count(ns, space_id).await,
-            AnyVectorStore::Sqlite(s) => s.count(ns, space_id).await,
         }
     }
 
     pub async fn drop_space(&self, ns: &str, space_id: &str) -> Result<u64, StoreError> {
         match self {
             AnyVectorStore::Postgres(s) => s.drop_space(ns, space_id).await,
-            AnyVectorStore::Sqlite(s) => s.drop_space(ns, space_id).await,
         }
     }
 
@@ -123,7 +114,6 @@ impl AnyVectorStore {
     ) -> Result<Vec<VectorRow>, StoreError> {
         match self {
             AnyVectorStore::Postgres(s) => s.iter(ns, space_id, after, limit).await,
-            AnyVectorStore::Sqlite(s) => s.iter(ns, space_id, after, limit).await,
         }
     }
 
@@ -131,7 +121,6 @@ impl AnyVectorStore {
     pub async fn layout(&self) -> Result<Vec<(String, SpaceHeader)>, StoreError> {
         match self {
             AnyVectorStore::Postgres(s) => s.layout().await,
-            AnyVectorStore::Sqlite(s) => s.layout().await,
         }
     }
 
@@ -139,7 +128,6 @@ impl AnyVectorStore {
     pub async fn revision(&self) -> Result<String, StoreError> {
         match self {
             AnyVectorStore::Postgres(s) => s.revision().await,
-            AnyVectorStore::Sqlite(s) => s.revision().await,
         }
     }
 }

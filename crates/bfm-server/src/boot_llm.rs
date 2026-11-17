@@ -123,7 +123,7 @@ mod tests {
                 .map_or(0, |d| d.as_nanos())
         ));
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let _bound = bfm_store::testing::sqlite_at(&dir);
+        let _bound = bfm_store::testing::store_at(&dir);
         let raw = format!(
             r#"{{"data_dir":"{}","embedding_driver":"none","llm_provider":"openai","llm_base_url":"http://127.0.0.1:9","llm_api_key":"k"}}"#,
             dir.display()
@@ -207,7 +207,7 @@ mod tests {
             }
         });
         let dir = tmp_dir("routed-body");
-        let _bound = bfm_store::testing::sqlite_at(&dir);
+        let _bound = bfm_store::testing::store_at(&dir);
         let raw = format!(
             r#"{{"data_dir":"{}","embedding_driver":"none","llm_provider":"openai","llm_base_url":"http://127.0.0.1:{port}/v1","llm_api_key":"k","model_fast":"fast-m","judge_model":"jud-m"}}"#,
             dir.display()

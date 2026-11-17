@@ -371,7 +371,7 @@ mod tests {
     use bfm_core::entity_alias::{AliasEntry, Verdict};
     use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
     use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
-    use bfm_store::sqlite::SqliteStorage;
+    use bfm_store::postgres::PostgresStorage;
 
     use super::*;
     use crate::entity_alias::append_alias_entries;
@@ -389,7 +389,7 @@ mod tests {
         }
     }
 
-    async fn proj(p: &Projections, st: &SqliteStorage, dir: &Path) -> Arc<Projection> {
+    async fn proj(p: &Projections, st: &PostgresStorage, dir: &Path) -> Arc<Projection> {
         p.get(st, dir, &["team".to_owned()])
             .await
             .unwrap_or_else(|e| panic!("{e}"))

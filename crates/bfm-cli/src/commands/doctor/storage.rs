@@ -1,19 +1,16 @@
 use std::path::Path;
 
 use bfm_service::config::{Config, StorageDriver};
-use bfm_store::port::StorageLike as _;
 use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;
-use bfm_store::sqlite::{open_sqlite, sqlite_file};
 
-use crate::commands::migrate_store::redact;
+use crate::commands::backup::side::redact;
 use crate::pg_embedded::{Layout, cluster, dist, pins, read_install, target};
 
 #[derive(Debug, Default)]
 pub struct Report {
     pub out: Vec<String>,
     pub err: Vec<String>,
-    pub memories: usize,
 }
 
 /// Markdown files under `<dir>/<ns>/memories`, counted without parsing them.
@@ -145,29 +142,6 @@ async fn embedded(home: &str, data_dir: &str, r: &mut Report) {
 pub async fn report(cfg: &Config, home: &str) -> Report {
     let mut r = Report::default();
     match cfg.storage_driver {
-        StorageDriver::Sqlite => {
-            match sqlite_file(cfg.database_url.as_deref(), Path::new(&cfg.data_dir)) {
-                Ok(f) if !f.exists() => r.out.push(format!(
-                    "storage: sqlite {} (created on first use)",
-                    f.display()
-                )),
-                Ok(f) => match open_sqlite(&f) {
-                    Ok(s) => match s.storage().read_all_memories(None).await {
-                        Ok(m) => {
-                            r.memories = m.len();
-                            r.out.push(format!(
-                                "storage: sqlite {} ({} memories), vectors in the file",
-                                f.display(),
-                                r.memories
-                            ));
-                        }
-                        Err(e) => r.err.push(format!("storage: sqlite {}: {e}", f.display())),
-                    },
-                    Err(e) => r.err.push(format!("storage: sqlite {}: {e}", f.display())),
-                },
-                Err(e) => r.err.push(format!("storage: {e}")),
-            }
-        }
         StorageDriver::Postgres => {
             let url = cfg.database_url.clone().unwrap_or_default();
             match vector_mode(&url).await {
@@ -185,42 +159,16 @@ pub async fn report(cfg: &Config, home: &str) -> Report {
     let left = memory_files(Path::new(&cfg.data_dir));
     if left > 0 {
         r.out.push(format!(
-            "storage: {left} memory files from the old filesystem store are in {dir} and are not read; `bfm migrate-store --from-tree {dir}` copies them in, after which they can be deleted",
+            "storage: {left} memory files from the old filesystem store are in {dir} and are not read by this version",
             dir = cfg.data_dir
         ));
     }
     r
 }
 
-/// Data on a driver other than the default is worth moving, but only on an
-/// explicit yes: with no terminal the doctor names the command and stops.
-pub fn offer(
-    driver: StorageDriver,
-    memories: usize,
-    prompt: bool,
-    ask: &dyn Fn(&str) -> bool,
-) -> (Option<String>, bool) {
-    if memories == 0 || driver != StorageDriver::Sqlite {
-        return (None, false);
-    }
-    let hint = format!(
-        "storage: managed PostgreSQL is the default now; `bfm migrate-store --to postgres-embedded` copies these {memories} memories into it, verifies them and leaves the {} copy untouched",
-        driver.as_str()
-    );
-    if !prompt {
-        return (Some(hint), false);
-    }
-    let yes = ask(&format!(
-        "Move these {memories} memories into managed PostgreSQL now? The {} copy stays as it is.",
-        driver.as_str()
-    ));
-    (Some(hint), yes)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
 
     #[test]
     fn a_cluster_left_at_the_shared_root_is_reported_with_the_move() {
@@ -244,29 +192,6 @@ mod tests {
         let _ = std::fs::create_dir_all(l.data());
         assert_eq!(stranded_cluster(&l), None);
         let _ = std::fs::remove_dir_all(&h);
-    }
-
-    #[test]
-    fn the_doctor_never_moves_data_without_a_yes() {
-        let asked = Cell::new(0);
-        let no = |_: &str| {
-            asked.set(asked.get() + 1);
-            false
-        };
-        let (hint, go) = offer(StorageDriver::Sqlite, 3, false, &no);
-        assert!(!go && asked.get() == 0);
-        assert!(hint.is_some_and(|h| h.contains("migrate-store --to postgres-embedded")));
-        let (_, go) = offer(StorageDriver::Sqlite, 3, true, &no);
-        assert!(!go && asked.get() == 1);
-        let (_, go) = offer(StorageDriver::Sqlite, 3, true, &|_| true);
-        assert!(go);
-        for (d, n) in [
-            (StorageDriver::Sqlite, 0),
-            (StorageDriver::Postgres, 5),
-            (StorageDriver::PostgresEmbedded, 5),
-        ] {
-            assert_eq!(offer(d, n, true, &|_| true), (None, false));
-        }
     }
 
     #[test]

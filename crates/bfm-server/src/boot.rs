@@ -18,7 +18,6 @@ use bfm_store::port::StorageLike;
 use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, bind_state_store};
-use bfm_store::sqlite::{open_sqlite, sqlite_file};
 use bfm_store::vectors::AnyVectorStore;
 use serde_json::Value;
 use tokio::sync::watch;
@@ -192,17 +191,6 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
                     cache.close().await;
                 })
             });
-            assemble(cfg, opts, storage, closer).await
-        }
-        StorageDriver::Sqlite => {
-            let file = sqlite_file(cfg.database_url.as_deref(), &dir).map_err(fail)?;
-            let store = open_sqlite(&file).map_err(fail)?;
-            store.only_default().await.map_err(fail)?;
-            phase("store open", &mut at);
-            let binding = store.bind(&dir);
-            let storage = Arc::new(store.storage());
-            let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> =
-                Box::new(move || tokio::spawn(async move { drop(binding) }));
             assemble(cfg, opts, storage, closer).await
         }
     }
@@ -567,7 +555,8 @@ mod tests {
     async fn a_network_address_is_refused_until_the_override_is_set() {
         let raw = serde_json::json!({
             "data_dir": "/nonexistent",
-            "storage_driver": "sqlite",
+            "storage_driver": "postgres",
+            "database_url": "postgres://u@127.0.0.1:1/x",
             "listen_address": "0.0.0.0",
         });
         let cfg =

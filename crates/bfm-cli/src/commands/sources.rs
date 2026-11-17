@@ -9,7 +9,7 @@ use bfm_store::port::StorageLike;
 
 use super::doctor::embedding_config;
 use crate::args::parse_long;
-use crate::backend::{Backend, NO_STORE, Storage};
+use crate::backend::{Backend, NO_STORE};
 use crate::result::CommandResult;
 
 const USAGE: &str = "usage: bfm sources backfill [--batch <n>] [--dry-run]";
@@ -92,8 +92,7 @@ pub async fn run(cfg: &Config, argv: &[String], backend: Option<&Backend>) -> Co
         return CommandResult::fail(vec![USAGE.to_owned()]);
     }
     match backend.map(|b| &b.storage) {
-        Some(Storage::Pg(s)) => run_with(cfg, argv, s).await,
-        Some(Storage::Sqlite(s)) => run_with(cfg, argv, s).await,
+        Some(s) => run_with(cfg, argv, s).await,
         None => CommandResult::fail(vec![NO_STORE.to_owned()]),
     }
 }

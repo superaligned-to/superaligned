@@ -118,13 +118,11 @@ mod tests {
     }
 
     #[test]
-    fn sqlite_and_embedded_postgres_are_refused() {
-        for driver in ["sqlite", "postgres-embedded"] {
-            let e = config_of(&env_of([URL, ("BFM_STORAGE_DRIVER", driver)]))
-                .err()
-                .unwrap_or_default();
-            assert!(e.contains("Postgres only"), "{driver}: {e}");
-        }
+    fn embedded_postgres_is_refused() {
+        let e = config_of(&env_of([URL, ("BFM_STORAGE_DRIVER", "postgres-embedded")]))
+            .err()
+            .unwrap_or_default();
+        assert!(e.contains("Postgres only"), "{e}");
     }
 
     #[test]

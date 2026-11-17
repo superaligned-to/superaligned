@@ -333,13 +333,6 @@ pub async fn run_doctor(cfg: &Config, sys: &Sys) -> CommandResult {
     run_doctor_with(cfg, &harness).await
 }
 
-fn ask_yes(q: &str) -> bool {
-    inquire::Confirm::new(q)
-        .with_default(false)
-        .prompt()
-        .unwrap_or(false)
-}
-
 async fn ensure_dist(home: &str, data_dir: &str) -> Result<Vec<String>, String> {
     let l = crate::pg_embedded::Layout::at(home, data_dir);
     let ready = crate::pg_embedded::read_install(&l)?
@@ -353,7 +346,6 @@ async fn ensure_dist(home: &str, data_dir: &str) -> Result<Vec<String>, String> 
 pub async fn run_doctor_cli(
     cfg: &Config,
     argv: &[String],
-    config_path: &str,
     sys: &Sys,
 ) -> CommandResult {
     let mut res = run_doctor(cfg, sys).await;
@@ -416,38 +408,7 @@ pub async fn run_doctor_cli(
         res.err.extend(r.err);
         res.exit_code = 1;
     }
-    let prompt = crate::prompt::can_prompt(&crate::prompt::current_io());
-    if let Some(h) = storage::offer(cfg.storage_driver, r.memories, false, &|_| false).0 {
-        res.out.push(h);
-    }
-    let asked = std::cell::Cell::new(false);
-    let (_, yes) = storage::offer(cfg.storage_driver, r.memories, prompt, &|q| {
-        crate::emit(&res);
-        asked.set(true);
-        ask_yes(q)
-    });
-    if !asked.get() {
-        return res;
-    }
-    if !yes {
-        return CommandResult {
-            exit_code: res.exit_code,
-            out: vec!["left the store as it is".to_owned()],
-            err: Vec::new(),
-            linger: false,
-        };
-    }
-    let mut next = CommandResult::ok(Vec::new());
-    match ensure_dist(&sys.home, &cfg.data_dir).await {
-        Ok(lines) => next.out.extend(lines),
-        Err(e) => return CommandResult::fail(vec![format!("could not install PostgreSQL: {e}")]),
-    }
-    let to = ["--to".to_owned(), "postgres-embedded".to_owned()];
-    let moved = crate::commands::migrate_store::run_migrate_store(cfg, &to, config_path, sys).await;
-    next.out.extend(moved.out);
-    next.err.extend(moved.err);
-    next.exit_code = moved.exit_code.max(res.exit_code);
-    next
+    res
 }
 
 #[cfg(test)]

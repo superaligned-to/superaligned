@@ -17,8 +17,8 @@ use bfm_service::service::{
     graph_options_of, resolve_agent_settings, snapshot,
 };
 use bfm_store::port::StorageLike;
-use bfm_store::registry::StateBinding;
-use bfm_store::sqlite::{DEFAULT_FILE, SqliteStorage, SqliteStore, open_sqlite};
+use bfm_store::postgres::PostgresStorage;
+use bfm_store::testing::{TempDir, bound_at};
 use serde_json::Value;
 
 pub struct HashEmbeddings {
@@ -83,14 +83,14 @@ pub struct Prompt {
 }
 
 pub struct Bench {
-    pub svc: MemoryService<SqliteStorage>,
-    pub storage: Arc<SqliteStorage>,
+    pub svc: MemoryService<PostgresStorage>,
+    pub storage: Arc<PostgresStorage>,
     pub embeddings: Arc<HashEmbeddings>,
     pub token_id: String,
     pub read_namespaces: Vec<String>,
     pub write_namespace: String,
     pub data_dir: PathBuf,
-    _bound: (SqliteStore, StateBinding),
+    _bound: TempDir,
 }
 
 pub async fn open_bench(
@@ -100,9 +100,8 @@ pub async fn open_bench(
     dims: u32,
     clock: Clock,
 ) -> Result<Bench, String> {
-    let store = open_sqlite(&work.join(DEFAULT_FILE)).map_err(|e| e.to_string())?;
-    let binding = store.bind(work);
-    let storage = Arc::new(store.storage());
+    let bound = bound_at(work.to_path_buf());
+    let storage = Arc::new(bound.storage());
     let embeddings = Arc::new(HashEmbeddings::new(model, dims)?);
     let svc = open_service(work, storage.clone(), embeddings.clone(), clock).await?;
     Ok(Bench {
@@ -113,7 +112,7 @@ pub async fn open_bench(
         read_namespaces: vec![ns.to_owned()],
         write_namespace: ns.to_owned(),
         data_dir: work.to_path_buf(),
-        _bound: (store, binding),
+        _bound: bound,
     })
 }
 

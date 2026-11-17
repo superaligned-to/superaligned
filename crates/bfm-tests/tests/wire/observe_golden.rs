@@ -29,7 +29,7 @@ use bfm_service::llm::{
 use bfm_service::persist::{PersistDeps, PersistLogRecord, PersistRequest, persist_facts};
 use bfm_service::sanitize::parse_never_store;
 use bfm_store::port::StorageLike;
-use bfm_store::sqlite::SqliteStorage;
+use bfm_store::postgres::PostgresStorage;
 use bfm_tests::temp_dir;
 use serde_json::Value;
 
@@ -233,7 +233,7 @@ async fn seed_storage<S: StorageLike>(storage: &S, seeds: &[Value]) {
     }
 }
 
-async fn recorded_files(storage: &SqliteStorage) -> BTreeMap<String, String> {
+async fn recorded_files(storage: &PostgresStorage) -> BTreeMap<String, String> {
     let files = storage
         .read_all_memories(None)
         .await

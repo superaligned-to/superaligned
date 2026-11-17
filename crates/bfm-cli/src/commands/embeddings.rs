@@ -8,7 +8,7 @@ use bfm_store::port::StorageLike;
 
 use super::doctor::embedding_config;
 use crate::args::parse_long;
-use crate::backend::{Backend, NO_STORE, Storage};
+use crate::backend::{Backend, NO_STORE};
 use crate::result::CommandResult;
 use crate::server_guard::{locked, serve_lock_path};
 
@@ -134,8 +134,7 @@ pub async fn run(
         return CommandResult::fail(vec![USAGE.to_owned()]);
     }
     match backend.map(|b| &b.storage) {
-        Some(Storage::Pg(s)) => run_with(cfg, argv, s, home).await,
-        Some(Storage::Sqlite(s)) => run_with(cfg, argv, s, home).await,
+        Some(s) => run_with(cfg, argv, s, home).await,
         None => CommandResult::fail(vec![NO_STORE.to_owned()]),
     }
 }

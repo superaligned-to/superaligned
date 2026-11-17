@@ -12,7 +12,7 @@ use std::path::Path;
 
 use super::store_write::{now_iso, obj, str_val};
 use crate::args::{last_of, parse_long};
-use crate::backend::{Backend, NO_STORE, Storage};
+use crate::backend::{Backend, NO_STORE};
 use crate::result::CommandResult;
 
 pub const EXPORT_FORMAT_VERSION: u32 = 1;
@@ -274,8 +274,7 @@ async fn export_markdown<S: StorageLike>(storage: &S, b: Bounds, out: &str) -> C
 
 pub async fn run_export(cfg: &Config, argv: &[String], backend: Option<&Backend>) -> CommandResult {
     match backend.map(|b| &b.storage) {
-        Some(Storage::Pg(s)) => run_export_with(cfg, argv, s).await,
-        Some(Storage::Sqlite(s)) => run_export_with(cfg, argv, s).await,
+        Some(s) => run_export_with(cfg, argv, s).await,
         None => CommandResult::fail(vec![NO_STORE.to_owned()]),
     }
 }
@@ -289,8 +288,7 @@ mod tests {
     async fn export_markdown_writes_one_file_per_memory() {
         let root = std::env::temp_dir().join(format!("nm-export-md-{}", uuid::Uuid::new_v4()));
         let (data, out) = (root.join("data"), root.join("out"));
-        let db = bfm_store::sqlite::open_sqlite(&root.join("db.sqlite3"))
-            .unwrap_or_else(|e| panic!("{e}"));
+        let db = bfm_store::testing::temp_dir("nm-export-store-");
         let s = db.storage();
         for (id, ns, day) in [
             ("a1", "default", "01"),

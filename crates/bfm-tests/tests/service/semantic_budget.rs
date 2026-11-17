@@ -26,7 +26,7 @@ use bfm_service::llm::{
 use bfm_service::service::{MemoryService, RecallIn, RecallOut, ServiceDeps};
 use bfm_service::vector_store::vector_store_for;
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
-use bfm_store::sqlite::SqliteStorage;
+use bfm_store::postgres::PostgresStorage;
 use bfm_tests::temp_dir;
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;
@@ -496,7 +496,7 @@ async fn invalid_raw_budgets_are_refused_at_entry_before_scope_resolution_or_emb
 // A real SQLite backend with latency only on projection reads. All memory
 // data and mutations still pass through the shipped storage implementation.
 struct SlowProjection {
-    inner: SqliteStorage,
+    inner: PostgresStorage,
     delay_ms: u64,
 }
 

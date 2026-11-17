@@ -1243,7 +1243,7 @@ impl PostgresStore {
             .await
             .map_err(store_error)?;
         let found: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
-        crate::old_namespaces::only_default(&found, Some(backend.schema()))
+        crate::old_namespaces::only_default(&found, backend.schema())
     }
 
     /// The installation identity a locator embeds.

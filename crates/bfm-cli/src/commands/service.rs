@@ -536,7 +536,7 @@ mod tests {
             .and_then(|l| l.local_addr())
             .map_or(0, |a| a.port());
         let raw = bfm_core::toml_json::parse(&format!(
-            "storage_driver = \"sqlite\"\nembedding_api_key = \"sk\"\nlisten_port = {port}\n"
+            "storage_driver = \"postgres\"\ndatabase_url = \"postgres://u@127.0.0.1:1/x\"\nembedding_api_key = \"sk\"\nlisten_port = {port}\n"
         ))
         .unwrap_or_else(|e| panic!("{e}"));
         bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), "/h")

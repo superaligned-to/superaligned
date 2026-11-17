@@ -71,7 +71,7 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
-        parse_config(&env_config(&env, "/data", "sqlite"), &env, "/home/x")
+        parse_config(&env_config(&env, "/data", "postgres-embedded"), &env, "/home/x")
             .map_err(|e| e.text().to_owned())
     }
 
@@ -152,10 +152,10 @@ mod tests {
 
     #[test]
     fn the_driver_is_the_callers() {
-        let raw = env_config(&env_of([]), "/data", "sqlite");
+        let raw = env_config(&env_of([]), "/data", "postgres-embedded");
         assert_eq!(
             raw.get("storage_driver").and_then(Value::as_str),
-            Some("sqlite")
+            Some("postgres-embedded")
         );
     }
 

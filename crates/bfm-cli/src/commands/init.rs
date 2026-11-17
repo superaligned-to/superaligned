@@ -12,7 +12,7 @@ use inquire::validator::Validation;
 use inquire::{Confirm, MultiSelect, Password, Select, Text};
 use serde_json::Value;
 
-use super::doctor::storage::{memory_files, vector_mode};
+use super::doctor::storage::vector_mode;
 use super::embedding_catalog::{
     CatalogEntry, EMBEDDING_CATALOG, LOCAL_EMBEDDING_ID, ProvisionPlan, Provisioner,
     check_embedding, find_entry, plan_ollama, plan_provision, same_model,
@@ -757,14 +757,9 @@ async fn choose_storage(data_dir: &str, quick: bool, home: &str) -> Ask<StorageC
         match idx {
             0 => match setup_embedded(home, &expand_tilde(data_dir)).await? {
                 Ok(()) => return Ok(StorageChoice::Embedded),
-                Err(e) => {
-                    println!("managed PostgreSQL is not available: {e}");
-                    if confirm("Use a SQLite file instead?", true)? {
-                        return Ok(StorageChoice::Sqlite);
-                    }
-                }
+                Err(e) => println!("managed PostgreSQL is not available: {e}"),
             },
-            1 => {
+            _ => {
                 let url = text("PostgreSQL URL", None, validate_postgres_url)?;
                 match vector_mode(url.trim()).await {
                     Ok(m) => {
@@ -774,42 +769,8 @@ async fn choose_storage(data_dir: &str, quick: bool, home: &str) -> Ask<StorageC
                     Err(e) => println!("could not use that database: {e}"),
                 }
             }
-            _ => return Ok(StorageChoice::Sqlite),
         }
     }
-}
-
-async fn copy_existing_files(a: &InitAnswers, target: &str, sys: &Sys) -> Ask<()> {
-    let dir = expand_tilde(&a.data_dir);
-    let n = memory_files(Path::new(&dir));
-    if n == 0 {
-        return Ok(());
-    }
-    let to = a.storage.driver();
-    if !confirm(
-        &format!("Copy the {n} memories already in {dir} into {to} now? The files stay."),
-        true,
-    )? {
-        note(
-            &format!("bfm migrate-store --from-tree {dir}  (with storage_driver set to {to})"),
-            "The files were left out of the new store",
-        );
-        return Ok(());
-    }
-    let cfg = match load_config_file(target, &sys.env, &sys.home, true) {
-        Ok(c) => c,
-        Err(e) => {
-            println!("could not reload {target}: {}", e.text());
-            return Ok(());
-        }
-    };
-    let mut argv = vec!["--from-tree".to_owned(), dir.clone()];
-    if let StorageChoice::Postgres(url) = &a.storage {
-        argv.extend(["--database-url".to_owned(), url.clone()]);
-    }
-    let r = super::migrate_store::run_migrate_store(&cfg, &argv, target, sys).await;
-    r.out.iter().chain(&r.err).for_each(|l| println!("{l}"));
-    Ok(())
 }
 
 pub(super) fn write_config(target: &str, cfg: &Value, home: &str) -> Result<(), String> {
@@ -1171,7 +1132,6 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
             "Keys",
         );
     }
-    copy_existing_files(&answers, target, sys).await?;
     offer_local_hooks(target)?;
     if !g.auto_start {
         manual_next_steps();

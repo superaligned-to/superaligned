@@ -144,7 +144,7 @@ pub const EXTRACTION_INSTRUCTION_MAX: usize = 8000;
 pub const NEVER_STORE_MAX: usize = 64;
 pub const NEVER_STORE_PATTERN_MAX: usize = 256;
 
-const STORAGE_DRIVERS: [&str; 3] = ["sqlite", "postgres", "postgres-embedded"];
+const STORAGE_DRIVERS: [&str; 2] = ["postgres", "postgres-embedded"];
 const LOG_LEVELS: [&str; 3] = ["error", "warn", "info"];
 const NONE_MEMORY: [&str; 2] = ["none", "memory"];
 const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
@@ -227,7 +227,7 @@ pub(crate) const FIELDS: [Field; 73] = [
         scope: Scope::Config,
         default: Default::None,
         validator: Validator::UrlProtocol {
-            prefixes: &["postgres:", "postgresql:", "sqlite:"],
+            prefixes: &["postgres:", "postgresql:"],
             message: "must use postgres protocol",
         },
     },

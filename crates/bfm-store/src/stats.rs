@@ -135,14 +135,6 @@ mod tests {
         assert_eq!(incremental, rebuilt);
     }
 
-    #[tokio::test]
-    async fn sqlite_deltas_match_rebuilds() {
-        let dir = crate::tests_support::temp_dir("memory-stats-");
-        let db = crate::sqlite::open_sqlite(&dir.path().join("sqlite.db"))
-            .unwrap_or_else(|err| panic!("{err}"));
-        check(db.storage()).await;
-    }
-
     async fn wait_for_blocked(
         backend: &std::sync::Arc<crate::postgres::Backend>,
         pid: i32,
