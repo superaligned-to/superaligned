@@ -18,7 +18,9 @@ targets = [
 
 [advisories]
 # A finding is never silenced without a reason.
-ignore = []
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono is marked unmaintained with no fixed version; bfm-reldate's public API takes chrono::NaiveDate, so a replacement is a breaking release. Review by 2027-02-01." },
+]
 
 [licenses]
 # Permissive licences accepted without an exception: MIT/Apache-2.0/BSD/ISC/Unicode.
