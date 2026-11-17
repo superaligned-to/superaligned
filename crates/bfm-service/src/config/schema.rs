@@ -154,7 +154,7 @@ const LLM_PROVIDERS: [&str; 5] = ["codex", "openai", "claude", "opencode", "chat
 const EXTRACTION_PROVIDERS: [&str; 3] = ["openai", "codex", "chatgpt"];
 const BACKUP_DRIVERS: [&str; 3] = ["none", "filesystem", "s3"];
 
-pub(crate) const FIELDS: [Field; 80] = [
+pub(crate) const FIELDS: [Field; 81] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -413,20 +413,14 @@ pub(crate) const FIELDS: [Field; 80] = [
         mutability: Mutability::Mutable { settings: 3 },
         scope: Scope::Config,
         default: Default::Str("gpt-5.5"),
-        validator: Validator::Str {
-            min1: true,
-            transform: Transform::Keep,
-        },
+        validator: Validator::Model,
     },
     Field {
         key: "model_deep",
         mutability: Mutability::Mutable { settings: 4 },
         scope: Scope::Config,
         default: Default::Str("gpt-5.6-sol"),
-        validator: Validator::Str {
-            min1: true,
-            transform: Transform::Keep,
-        },
+        validator: Validator::Model,
     },
     Field {
         key: "extraction_provider",
@@ -440,10 +434,7 @@ pub(crate) const FIELDS: [Field; 80] = [
         mutability: Mutability::Mutable { settings: 36 },
         scope: Scope::Config,
         default: Default::None,
-        validator: Validator::Str {
-            min1: true,
-            transform: Transform::Keep,
-        },
+        validator: Validator::Model,
     },
     Field {
         key: "judge_provider",
@@ -457,10 +448,7 @@ pub(crate) const FIELDS: [Field; 80] = [
         mutability: Mutability::Mutable { settings: 38 },
         scope: Scope::Config,
         default: Default::None,
-        validator: Validator::Str {
-            min1: true,
-            transform: Transform::Keep,
-        },
+        validator: Validator::Model,
     },
     Field {
         key: "buffer_max_turns",
@@ -750,6 +738,13 @@ pub(crate) const FIELDS: [Field; 80] = [
         scope: Scope::Config,
         default: Default::Int(64),
         validator: Validator::Intish { min: 1, max: 65535 },
+    },
+    Field {
+        key: "allow_open_network",
+        mutability: Mutability::ReadOnly { registry: 43 },
+        scope: Scope::Config,
+        default: Default::Bool(false),
+        validator: Validator::Boolish,
     },
     // The settings store's own keys: they never appear in the config file,
     // and their defaults are computed at runtime rather than read from here.

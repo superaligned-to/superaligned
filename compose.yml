@@ -26,6 +26,7 @@ services:
     environment:
       BFM_DATABASE_URL: postgres://bfm:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/bfm
       BFM_PUBLIC_URL: ${BFM_PUBLIC_URL:-}
+      BFM_ALLOW_OPEN_NETWORK: "true"
       BFM_EMBEDDING_DRIVER: ${BFM_EMBEDDING_DRIVER:-none}
     ports:
       - 127.0.0.1:${BFM_PORT:-8787}:8787
