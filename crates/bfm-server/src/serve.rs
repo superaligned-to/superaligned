@@ -14,7 +14,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper::header::HeaderValue;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::Value;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -22,7 +22,7 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use crate::pipeline::{Head, Server, panic_reply};
-use crate::reply::Reply;
+use crate::reply::{Reply, err_reply};
 use crate::routes::match_route;
 use crate::seam::Auth;
 use crate::stream::{STREAM_PATH, StreamOpen};
@@ -32,6 +32,15 @@ type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
 // Leave bounded time for in-flight requests before boot closes database/cache resources.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(15);
+const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Copy)]
+struct Limits {
+    grace: Duration,
+    header: Duration,
+    request: Duration,
+}
 
 fn head_of(req: &Request<Incoming>, peer: SocketAddr) -> Head {
     let uri = req.uri();
@@ -84,6 +93,7 @@ async fn respond<G: Auth>(
     req: Request<Incoming>,
     peer: SocketAddr,
     route: &str,
+    limit: Duration,
 ) -> Result<Response<Body>, BoxErr> {
     let head = head_of(&req, peer);
     let head_only = head.method == "HEAD";
@@ -101,7 +111,7 @@ async fn respond<G: Auth>(
             }
         });
     }
-    let handler = server.handle(head, body);
+    let handler = tokio::time::timeout(limit, server.handle(head, body));
     tokio::pin!(handler);
     let result = std::future::poll_fn(|cx| {
         match catch_unwind(AssertUnwindSafe(|| handler.as_mut().poll(cx))) {
@@ -112,7 +122,15 @@ async fn respond<G: Auth>(
     })
     .await;
     match result {
-        Ok(reply) => Ok(to_response(reply, head_only)),
+        Ok(Ok(reply)) => Ok(to_response(reply, head_only)),
+        Ok(Err(_)) => {
+            log::warn(
+                "server",
+                "request timed out",
+                &[("route", Value::String(route.to_owned()))],
+            );
+            Ok(to_response(err_reply(504, "request timed out"), head_only))
+        }
         Err(payload) => {
             let msg = payload
                 .downcast_ref::<&str>()
@@ -152,6 +170,7 @@ async fn observed<G: Auth>(
     server: Arc<Server<G>>,
     req: Request<Incoming>,
     peer: SocketAddr,
+    limit: Duration,
 ) -> Result<Response<Body>, BoxErr> {
     let route = route_label(&server, req.method().as_str(), req.uri().path());
     let id = request_id(req.headers().get("x-request-id"));
@@ -162,7 +181,7 @@ async fn observed<G: Auth>(
     });
     let started = Instant::now();
     let mut res = {
-        let fut = respond(server, req, peer, &route);
+        let fut = respond(server, req, peer, &route, limit);
         tokio::pin!(fut);
         std::future::poll_fn(|cx| log::scoped(&mut scope, || fut.as_mut().poll(cx))).await
     };
@@ -218,10 +237,13 @@ async fn conn<G: Auth>(
     stream: TcpStream,
     peer: SocketAddr,
     mut shutdown: watch::Receiver<bool>,
+    limits: Limits,
 ) {
-    let svc = service_fn(move |req| observed(Arc::clone(&server), req, peer));
-    let connection =
-        hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(stream), svc);
+    let svc = service_fn(move |req| observed(Arc::clone(&server), req, peer, limits.request));
+    let connection = hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(limits.header)
+        .serve_connection(TokioIo::new(stream), svc);
     tokio::pin!(connection);
     tokio::select! {
         _ = &mut connection => {}
@@ -238,7 +260,12 @@ pub async fn serve<G: Auth>(
     shutdown: impl Future<Output = ()>,
     max_connections: usize,
 ) {
-    serve_bounded(listener, server, shutdown, max_connections, SHUTDOWN_GRACE).await;
+    let limits = Limits {
+        grace: SHUTDOWN_GRACE,
+        header: HEADER_TIMEOUT,
+        request: REQUEST_TIMEOUT,
+    };
+    serve_bounded(listener, server, shutdown, max_connections, limits).await;
 }
 
 async fn serve_bounded<G: Auth>(
@@ -246,7 +273,7 @@ async fn serve_bounded<G: Auth>(
     server: Arc<Server<G>>,
     shutdown: impl Future<Output = ()>,
     capacity: usize,
-    grace: Duration,
+    limits: Limits,
 ) {
     tokio::pin!(shutdown);
     let (stop, stopped) = watch::channel(false);
@@ -258,13 +285,13 @@ async fn serve_bounded<G: Auth>(
             _ = connections.join_next(), if !connections.is_empty() => {}
             accepted = listener.accept(), if connections.len() < capacity => {
                 let Ok((stream, peer)) = accepted else { continue };
-                connections.spawn(conn(Arc::clone(&server), stream, peer, stopped.clone()));
+                connections.spawn(conn(Arc::clone(&server), stream, peer, stopped.clone(), limits));
             }
         }
     }
     drop(listener);
     let _ = stop.send(true);
-    let drained = tokio::time::timeout(grace, async {
+    let drained = tokio::time::timeout(limits.grace, async {
         while connections.join_next().await.is_some() {}
     })
     .await;
@@ -348,6 +375,15 @@ mod tests {
     );
 
     async fn start(capacity: usize, grace: Duration) -> Result<Fixture, BoxErr> {
+        let limits = Limits {
+            grace,
+            header: HEADER_TIMEOUT,
+            request: REQUEST_TIMEOUT,
+        };
+        start_with(capacity, limits).await
+    }
+
+    async fn start_with(capacity: usize, limits: Limits) -> Result<Fixture, BoxErr> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let backend = Arc::new(Blocking {
@@ -377,7 +413,7 @@ mod tests {
                 let _ = stopped.await;
             },
             capacity,
-            grace,
+            limits,
         ));
         Ok((address, backend, stop, task))
     }
@@ -521,6 +557,46 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(1), stream.read_to_end(&mut remaining)).await;
         assert!(read.is_ok(), "idle socket must reach EOF");
         read??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_never_finishes_its_header_is_closed() -> Result<(), BoxErr> {
+        let limits = Limits {
+            grace: Duration::from_secs(1),
+            header: Duration::from_millis(100),
+            request: REQUEST_TIMEOUT,
+        };
+        let (address, _backend, stop, task) = start_with(2, limits).await?;
+        let mut stream = TcpStream::connect(address).await?;
+        stream
+            .write_all(b"GET /v1/health HTTP/1.1\r\nHost: ")
+            .await?;
+        let mut rest = Vec::new();
+        let read =
+            tokio::time::timeout(Duration::from_secs(2), stream.read_to_end(&mut rest)).await;
+        assert!(read.is_ok(), "a stalled header must close the connection");
+        read??;
+        assert!(stop.send(()).is_ok());
+        tokio::time::timeout(Duration::from_secs(1), task).await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_request_that_outlives_the_limit_answers_504() -> Result<(), BoxErr> {
+        let limits = Limits {
+            grace: Duration::from_secs(1),
+            header: HEADER_TIMEOUT,
+            request: Duration::from_millis(100),
+        };
+        let (address, backend, stop, task) = start_with(2, limits).await?;
+        let mut stream = request(address).await?;
+        let mut buf = [0; 1024];
+        let n = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut buf)).await??;
+        assert!(buf[..n].starts_with(b"HTTP/1.1 504"));
+        assert_eq!(backend.active.load(Ordering::SeqCst), 0);
+        assert!(stop.send(()).is_ok());
+        tokio::time::timeout(Duration::from_secs(1), task).await??;
         Ok(())
     }
 }
