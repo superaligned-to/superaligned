@@ -72,10 +72,6 @@ impl Auth for BearerAuth {
             })
         })
     }
-
-    fn cors_allow_headers(&self) -> &'static str {
-        "authorization, content-type"
-    }
 }
 
 struct WhoAmI;
@@ -283,35 +279,6 @@ async fn a_backend_serves_its_own_routes_with_the_admitted_principal() {
         former_ee_route.body.contains("\"code\":\"not_found\""),
         "{}",
         former_ee_route.body
-    );
-}
-
-#[tokio::test]
-async fn allowed_origins_receive_the_auth_cors_headers() {
-    let doc = fixture();
-    let origin = doc["uiOrigins"][0]
-        .as_str()
-        .unwrap_or_else(|| panic!("fixture lists a UI origin"))
-        .to_owned();
-    let live = boot(BearerAuth, Arc::new(WhoAmI), server_cfg(&doc)).await;
-    let host = format!("127.0.0.1:{}", live.port);
-
-    let preflight = request(
-        live.port,
-        &host,
-        serde_json::json!({
-            "method": "OPTIONS", "target": "/v1/whoami",
-            "headers": [["Host", "{host}"], ["Origin", origin]]
-        }),
-    )
-    .await;
-    assert_eq!(preflight.status, 204);
-    assert_eq!(
-        preflight
-            .headers
-            .get("access-control-allow-headers")
-            .map(String::as_str),
-        Some("authorization, content-type")
     );
 }
 

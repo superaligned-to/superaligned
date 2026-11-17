@@ -171,13 +171,14 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         assert_eq!(ready, json!({"ok": true}));
         assert!(health["alerts"]["providers"].is_object(), "{health}");
 
-        let (status, caps) = call(port, "GET", "/v1/capabilities", None).await;
-        assert_eq!(status, 200, "{caps}");
-        assert_eq!(caps["edition"], "oss");
-        let listed =
-            |k: &str, v: &str| caps[k].as_array().is_some_and(|a| a.iter().any(|x| x == v));
-        assert!(listed("routes", "GET /v1/ingest-log"), "{caps}");
-        assert!(listed("mcpTools", "ingest_log"), "{caps}");
+        for (method, target, body) in [
+            ("GET", "/v1/capabilities", None),
+            ("PATCH", "/v1/settings", Some(json!({"llm_base_url": "http://x.test"}))),
+            ("POST", "/v1/settings/connection-tests", Some(json!({}))),
+        ] {
+            let (status, gone) = call(port, method, target, body).await;
+            assert_eq!(status, 404, "{method} {target}: {gone}");
+        }
         for name in [
             "system_diagnostics",
             "settings_get",

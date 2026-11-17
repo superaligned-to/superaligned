@@ -213,9 +213,10 @@ impl<G: Auth> Server<G> {
             let input = BrowserGuardInput {
                 method: head.method.clone(),
                 origin: head.header("origin").map(str::to_owned),
+                host: head.header("host").map(str::to_owned),
                 sec_fetch_site: head.header("sec-fetch-site").map(str::to_owned),
             };
-            if let Some(msg) = browser_guard_refusal(&input, &self.policy) {
+            if let Some(msg) = browser_guard_refusal(&input) {
                 return Err(err_reply(403, &msg));
             }
             if !is_stream_type(head.header("content-type")) {
@@ -394,7 +395,6 @@ impl<G: Auth> Server<G> {
             url,
         };
         let out = self.backend.call(&call).await;
-        self.swr.clear();
         let mut credit = 0.0;
         let mut retry_after = None;
         match out {

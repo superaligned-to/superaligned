@@ -12,7 +12,6 @@ pub fn is_api_path(pathname: &str) -> bool {
 
 #[derive(Clone, Debug, Default)]
 pub struct GuardPolicy {
-    pub origins: BTreeSet<String>,
     pub hosts: BTreeSet<String>,
 }
 
@@ -28,14 +27,14 @@ pub fn guard_policy_for(config: &Config) -> GuardPolicy {
     if !bind.is_empty() && !is_wildcard_bind(bind) {
         hosts.insert(bare_hostname(bind));
     }
-    let mut origins = BTreeSet::new();
-    for origin in &config.ui_origins {
-        if let Some((origin, hostname)) = origin_parts(origin) {
-            origins.insert(origin);
-            hosts.insert(hostname);
-        }
+    let public = config
+        .public_url
+        .as_deref()
+        .and_then(|u| url::Url::parse(u).ok());
+    if let Some(host) = public.as_ref().and_then(url::Url::host_str) {
+        hosts.insert(bare_hostname(host));
     }
-    GuardPolicy { origins, hosts }
+    GuardPolicy { hosts }
 }
 
 #[must_use]
@@ -100,18 +99,17 @@ pub fn absolute_form_host(target: &str) -> Option<String> {
 pub struct BrowserGuardInput {
     pub method: String,
     pub origin: Option<String>,
+    pub host: Option<String>,
     pub sec_fetch_site: Option<String>,
 }
 
 #[must_use]
-pub fn browser_guard_refusal(input: &BrowserGuardInput, policy: &GuardPolicy) -> Option<String> {
+pub fn browser_guard_refusal(input: &BrowserGuardInput) -> Option<String> {
     let mutation = input.method != "GET" && input.method != "HEAD";
     if let Some(origin) = &input.origin
-        && !origin_allowed(origin, policy)
+        && !same_origin(origin, input.host.as_deref())
     {
-        return Some(format!(
-            "Origin {origin} is not an origin this server serves"
-        ));
+        return Some(format!("Origin {origin} is not this server's own origin"));
     }
     if let Some(site) = &input.sec_fetch_site {
         let site = site.trim().to_lowercase();
@@ -183,35 +181,24 @@ impl ParsedUrl {
     }
 }
 
-fn origin_allowed(origin: &str, policy: &GuardPolicy) -> bool {
-    let value = origin.trim().to_lowercase();
-    if value.is_empty() || value == "null" {
-        return false;
-    }
-    if policy.origins.contains(&value) {
-        return true;
-    }
-    let Ok(parsed) = url::Url::parse(&value) else {
+fn same_origin(origin: &str, host: Option<&str>) -> bool {
+    let Ok(parsed) = url::Url::parse(origin.trim()) else {
         return false;
     };
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return false;
-    }
-    matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some_and(is_loopback_host)
-}
-
-fn origin_parts(value: &str) -> Option<(String, String)> {
-    let parsed = url::Url::parse(value).ok()?;
     if !matches!(parsed.scheme(), "http" | "https")
         || !parsed.username().is_empty()
         || parsed.password().is_some()
     {
-        return None;
+        return false;
     }
-    Some((
-        parsed.origin().ascii_serialization().to_lowercase(),
-        bare_hostname(parsed.host_str()?),
-    ))
+    let Some(name) = parsed.host_str() else {
+        return false;
+    };
+    let authority = match parsed.port() {
+        Some(port) => format!("{name}:{port}"),
+        None => name.to_owned(),
+    };
+    host.is_some_and(|h| h.trim().eq_ignore_ascii_case(&authority))
 }
 
 fn bare_hostname(value: &str) -> String {
@@ -242,13 +229,6 @@ fn is_port_digits(port: &str) -> bool {
     (1..=5).contains(&port.len()) && port.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn is_loopback_host(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost")
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
-}
-
 #[must_use]
 pub fn is_loopback_bind(address: &str) -> bool {
     let address = address.trim().trim_start_matches('[').trim_end_matches(']');
@@ -272,22 +252,43 @@ mod tests {
         let policy = GuardPolicy::default();
         assert!(host_refusal(Some("attacker.example"), &policy).is_some());
         assert!(
-            browser_guard_refusal(
-                &BrowserGuardInput {
-                    method: "POST".to_owned(),
-                    origin: Some("https://attacker.example".to_owned()),
-                    sec_fetch_site: Some("cross-site".to_owned()),
-                },
-                &policy,
-            )
+            browser_guard_refusal(&BrowserGuardInput {
+                method: "POST".to_owned(),
+                origin: Some("https://attacker.example".to_owned()),
+                host: Some("localhost:8787".to_owned()),
+                sec_fetch_site: Some("cross-site".to_owned()),
+            })
             .is_some()
         );
     }
 
     #[test]
-    fn ui_origins_admit_their_host_and_origin() {
+    fn an_origin_passes_only_when_it_is_the_host_the_request_names() {
+        let of = |origin: &str, host: &str| {
+            browser_guard_refusal(&BrowserGuardInput {
+                method: "GET".to_owned(),
+                origin: Some(origin.to_owned()),
+                host: Some(host.to_owned()),
+                sec_fetch_site: None,
+            })
+        };
+        assert_eq!(of("https://bfm.test", "bfm.test"), None);
+        assert_eq!(of("http://[::1]:8787", "[::1]:8787"), None);
+        for (origin, host) in [
+            ("http://localhost:3000", "localhost:8787"),
+            ("http://127.0.0.1:8787", "localhost:8787"),
+            ("https://evil.test", "bfm.test"),
+            ("http://user:pw@bfm.test", "bfm.test"),
+            ("null", "bfm.test"),
+        ] {
+            assert!(of(origin, host).is_some(), "{origin} {host}");
+        }
+    }
+
+    #[test]
+    fn the_public_url_admits_its_host() {
         let raw = bfm_core::toml_json::parse(
-            "data_dir = \"/data\"\nlisten_address = \"127.0.0.1\"\nui_origins = [\"https://bfm.test:8443\"]\n",
+            "data_dir = \"/data\"\nlisten_address = \"127.0.0.1\"\npublic_url = \"https://bfm.test:8443\"\n",
         )
         .unwrap_or(serde_json::Value::Null);
         let cfg = bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), "/home/x")
@@ -295,7 +296,6 @@ mod tests {
         let policy = guard_policy_for(&cfg);
         assert!(host_refusal(Some("bfm.test:8443"), &policy).is_none());
         assert!(host_refusal(Some("evil.test"), &policy).is_some());
-        assert!(policy.origins.contains("https://bfm.test:8443"));
     }
 
     #[test]

@@ -164,7 +164,7 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 | `BFM_LOG_LEVEL`            | `log_level`            | `info`              |
 | `BFM_LISTEN_ADDRESS`       | `listen_address`       | `0.0.0.0`           |
 | `BFM_LISTEN_PORT`          | `listen_port`          | `8787`              |
-| `BFM_PUBLIC_URL`           | `ui_origins` (one URL) | none                |
+| `BFM_PUBLIC_URL`           | `public_url`           | none                |
 | `BFM_LLM_PROVIDER`         | `llm_provider`         | `openai`            |
 | `BFM_LLM_BASE_URL`         | `llm_base_url`         | none                |
 | `BFM_MODEL_FAST`           | `model_fast`           | none                |

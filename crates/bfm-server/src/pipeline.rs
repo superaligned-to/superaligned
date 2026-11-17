@@ -13,12 +13,10 @@ use serde_json::Value;
 use crate::reply::{Reply, err_body, err_reply, fail_reply, not_found};
 use crate::routes::{HEALTHZ_PRODUCT, MAX_BODY, match_route};
 use crate::seam::{AccessRequest, Auth, Backend, Call, Fail, McpCall, Out};
-use crate::swr::{Swr, ttl_of};
 use bfm_core::log;
 
 pub struct ServerCfg {
     pub policy: GuardPolicy,
-    pub ui_origins: Vec<String>,
     pub ingest: IngestLimits,
 }
 
@@ -48,8 +46,6 @@ pub struct Server<G: Auth> {
     pub(crate) auth: G,
     pub(crate) backend: Arc<dyn Backend<G::Principal>>,
     pub(crate) policy: GuardPolicy,
-    allowed: Vec<String>,
-    pub(crate) swr: Swr,
     pub(crate) ingest: IngestLimits,
 }
 
@@ -156,8 +152,6 @@ impl<G: Auth> Server<G> {
             auth,
             backend,
             policy: cfg.policy,
-            allowed: cfg.ui_origins,
-            swr: Swr::default(),
             ingest: cfg.ingest,
         }
     }
@@ -246,30 +240,7 @@ impl<G: Auth> Server<G> {
             return not_found();
         }
 
-        let mut extra: Vec<(String, String)> = Vec::new();
-        let origin = head.header("origin");
-        if let Some(o) = origin
-            && self.allowed.iter().any(|a| a == o)
-        {
-            extra.push(("access-control-allow-origin".to_owned(), o.to_owned()));
-            extra.push(("vary".to_owned(), "origin".to_owned()));
-            extra.push((
-                "access-control-allow-headers".to_owned(),
-                self.auth.cors_allow_headers().to_owned(),
-            ));
-            extra.push((
-                "access-control-allow-methods".to_owned(),
-                "GET, POST, PATCH, DELETE, OPTIONS".to_owned(),
-            ));
-            extra.push(("access-control-max-age".to_owned(), "600".to_owned()));
-        }
-        let mut reply = if method == "OPTIONS" {
-            Reply::empty(204)
-        } else {
-            self.protected(&head, &url, body).await
-        };
-        reply.headers.extend(extra);
-        reply
+        self.protected(&head, &url, body).await
     }
 
     async fn protected(&self, head: &Head, url: &ParsedUrl, body: Incoming) -> Reply {
@@ -310,9 +281,10 @@ impl<G: Auth> Server<G> {
             let input = BrowserGuardInput {
                 method: method.to_owned(),
                 origin: head.header("origin").map(str::to_owned),
+                host: head.header("host").map(str::to_owned),
                 sec_fetch_site: head.header("sec-fetch-site").map(str::to_owned),
             };
-            if let Some(msg) = browser_guard_refusal(&input, &self.policy) {
+            if let Some(msg) = browser_guard_refusal(&input) {
                 return Ok(err_reply(403, &msg));
             }
         }
@@ -396,35 +368,11 @@ impl<G: Auth> Server<G> {
             body: &body,
             url,
         };
-        let run = || async {
-            Ok::<Reply, Fail>(match self.backend.call(&call).await? {
-                Out::Json(v) => Reply::json(200, &v),
-                Out::Accepted(v) => Reply::json(202, &v),
-                Out::Coded(status, v) => Reply::json(status, &v),
-            })
-        };
-        if method != "GET" {
-            let reply = run().await;
-            self.swr.clear();
-            return reply;
-        }
-        let Some(ttl) = ttl_of(
-            key,
-            bfm_core::compat::header_value(&head.headers, "stale-ok"),
-        ) else {
-            return run().await;
-        };
-        let id = format!(
-            "{key}?{}|{}|{}",
-            url.search, access.token_id, access.write_namespace
-        );
-        let reply = self
-            .swr
-            .get_or(&id, ttl, || async {
-                run().await.unwrap_or_else(|f| fail_reply(&f))
-            })
-            .await;
-        Ok(reply)
+        Ok(match self.backend.call(&call).await? {
+            Out::Json(v) => Reply::json(200, &v),
+            Out::Accepted(v) => Reply::json(202, &v),
+            Out::Coded(status, v) => Reply::json(status, &v),
+        })
     }
 }
 

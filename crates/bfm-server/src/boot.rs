@@ -390,7 +390,6 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
         backend,
         ServerCfg {
             policy: edition.guard_policy(&cfg),
-            ui_origins: cfg.ui_origins.clone(),
             ingest: crate::IngestLimits::of(&cfg),
         },
     ));

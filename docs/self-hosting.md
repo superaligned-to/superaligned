@@ -136,7 +136,7 @@ Back up the database through your provider's point-in-time recovery. With the bu
 
 ## Reverse proxy
 
-`bfm-server` accepts requests only for loopback hosts and the host of `BFM_PUBLIC_URL` (and the bind address); any other `Host` header is refused. Browser origins are accepted only from `BFM_PUBLIC_URL`. Behind a proxy, set it to the public address:
+`bfm-server` accepts requests only for loopback hosts and the host of `BFM_PUBLIC_URL` (and the bind address); any other `Host` header is refused. A request that carries an `Origin` header is refused unless the origin is the address the request was sent to, so a web page on another site cannot call the API; the server sends no CORS headers. Behind a proxy, set it to the public address:
 
 ```bash
 export BFM_PUBLIC_URL=https://bfm.example.com

@@ -66,7 +66,7 @@ pub struct Config {
     pub data_dir: String,
     pub profiles: Vec<String>,
     pub listen_address: String,
-    pub ui_origins: Vec<String>,
+    pub public_url: Option<String>,
     pub probe_set_path: Option<String>,
     pub listen_port: u32,
     pub aclp_listen_port: Option<u32>,
@@ -205,7 +205,7 @@ impl Config {
             data_dir: string_of(object, "data_dir"),
             profiles: strings_of(object, "profiles"),
             listen_address: string_of(object, "listen_address"),
-            ui_origins: strings_of(object, "ui_origins"),
+            public_url: optional_string_of(object, "public_url"),
             probe_set_path: optional_string_of(object, "probe_set_path"),
             listen_port: number_of(object, "listen_port"),
             aclp_listen_port: optional_number_of(object, "aclp_listen_port"),
@@ -541,6 +541,11 @@ pub fn parse_config(raw: &Value, env: &Env, home: &str) -> Result<Config, Config
             "namespaces were removed: delete the namespaces and default_namespace keys, unset BFM_NAMESPACE and move profile ids to profiles; a store that holds data under another namespace is refused at start with the statements that rename it",
         ));
     }
+    if merged.contains_key("ui_origins") {
+        return Err(ConfigError::message(
+            "ui_origins was removed: the server no longer answers browser origins; delete the key, and set public_url to the address clients use when the server sits behind a proxy",
+        ));
+    }
     if merged.get("storage_driver").and_then(Value::as_str) == Some("filesystem") {
         return Err(ConfigError::message(
             "storage_driver \"filesystem\" was removed: set sqlite, postgres or postgres-embedded, then run bfm migrate-store --from-tree <data_dir>",
@@ -644,7 +649,7 @@ impl Config {
         put("data_dir", Value::String(self.data_dir.clone()));
         put("profiles", string_array(&self.profiles));
         put("listen_address", Value::String(self.listen_address.clone()));
-        put("ui_origins", string_array(&self.ui_origins));
+        put_optional(&mut put, "public_url", self.public_url.as_deref());
         put_optional(&mut put, "probe_set_path", self.probe_set_path.as_deref());
         put("listen_port", num(f64::from(self.listen_port)));
         if let Some(value) = self.aclp_listen_port {
@@ -970,7 +975,7 @@ mod tests {
             config.opencode_home,
             format!("{}/.config/opencode", crate::config::default_home())
         );
-        assert!(config.ui_origins.is_empty());
+        assert_eq!(config.public_url, None);
     }
 
     #[test]
@@ -988,8 +993,8 @@ mod tests {
     fn refusal_text_matches_the_recorded_node_text() {
         for (raw, expected) in [
             (
-                r#"{"listen_port":3.5,"mmr_lambda":2,"backup_pg_dump":"maybe","nope":1,"ui_origins":[1]}"#,
-                "invalid config - ui_origins.0: Expected string, received number; listen_port: must be an integer in [1, 65535], got 3.5; mmr_lambda: must be a number in [0, 1]; backup_pg_dump: not a boolean: \"maybe\"; <root>: Unrecognized key(s) in object: 'nope'",
+                r#"{"listen_port":3.5,"mmr_lambda":2,"backup_pg_dump":"maybe","nope":1}"#,
+                "invalid config - listen_port: must be an integer in [1, 65535], got 3.5; mmr_lambda: must be a number in [0, 1]; backup_pg_dump: not a boolean: \"maybe\"; <root>: Unrecognized key(s) in object: 'nope'",
             ),
             (
                 r#"{"data_dir":""}"#,
@@ -1076,6 +1081,29 @@ mod tests {
             let msg = error_of(raw);
             assert!(msg.starts_with("namespaces were removed"), "{msg}");
             assert!(msg.contains("profiles"), "{msg}");
+        }
+    }
+
+    #[test]
+    fn the_origins_key_is_refused_with_what_to_do() {
+        let msg = error_of(r#"{"ui_origins":["https://app.example"]}"#);
+        assert!(msg.starts_with("ui_origins was removed"), "{msg}");
+        assert!(msg.contains("public_url"), "{msg}");
+    }
+
+    #[test]
+    fn model_and_public_urls_take_http_or_https_only() {
+        for key in ["llm_base_url", "embedding_base_url", "public_url"] {
+            for url in ["file:///etc/passwd", "ftp://x.test/v1", "gopher://x.test"] {
+                let msg = error_of(&format!(r#"{{"{key}":"{url}"}}"#));
+                assert_eq!(
+                    msg,
+                    format!("invalid config - {key}: must be an http or https url")
+                );
+            }
+            for url in ["http://127.0.0.1:11434/v1", "https://api.x.test/v1"] {
+                assert!(parse(&format!(r#"{{"{key}":"{url}"}}"#)).is_ok(), "{key}");
+            }
         }
     }
 

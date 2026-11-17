@@ -38,23 +38,6 @@
     },
     "additionalProperties": true
   },
-  "Capabilities": {
-    "type": "object",
-    "required": ["edition", "version", "apiVersion", "routes", "mcpTools"],
-    "properties": {
-      "edition": { "type": "string", "enum": ["oss", "ee"] },
-      "version": { "type": "string" },
-      "apiVersion": { "type": "integer" },
-      "routes": {
-        "type": "array",
-        "items": { "type": "string" },
-        "description": "Route keys served by this edition, as METHOD /path."
-      },
-      "mcpTools": { "type": "array", "items": { "type": "string" } },
-      "importSources": { "type": "array", "items": { "type": "string" } }
-    },
-    "additionalProperties": true
-  },
   "Health": {
     "type": "object",
     "required": ["ok"],
@@ -110,26 +93,10 @@
         "type": "object",
         "additionalProperties": true,
         "description": "Effective settings by snake_case key. Secrets are null."
-      },
-      "changed": {
-        "type": "array",
-        "items": { "type": "string" },
-        "description": "Present on PATCH: the keys that changed."
       }
     },
     "additionalProperties": true
   },
-  "SettingsPatch": {
-    "type": "object",
-    "description": "Settings keys to change, snake_case. A key set to null returns to its default.",
-    "additionalProperties": true
-  },
-  "ConnectionTestRequest": {
-    "type": "object",
-    "required": ["target"],
-    "properties": { "target": { "type": "string", "enum": ["provider", "embeddings", "all"] } }
-  },
-  "ConnectionTestResult": { "type": "object", "additionalProperties": true },
   "MemoryWrite": {
     "type": "object",
     "required": ["content", "category"],
@@ -251,55 +218,6 @@
     "type": "object",
     "required": ["forgotten"],
     "properties": { "forgotten": { "type": "boolean" } }
-  },
-  "MemoryCounts": {
-    "type": "object",
-    "required": ["total"],
-    "properties": {
-      "groupBy": { "type": "string" },
-      "total": { "type": "integer" },
-      "groups": {
-        "type": "array",
-        "items": {
-          "type": "object",
-          "required": ["key", "count"],
-          "properties": { "key": { "type": "string" }, "count": { "type": "integer" } }
-        }
-      }
-    },
-    "additionalProperties": true
-  },
-  "MemoryChanges": {
-    "type": "object",
-    "required": ["items", "totals", "total", "limit", "nextCursor"],
-    "properties": {
-      "namespace": { "type": "string" },
-      "namespaces": { "type": "array", "items": { "type": "string" } },
-      "window": { "$ref": "#/components/schemas/Window" },
-      "items": {
-        "type": "array",
-        "items": {
-          "type": "object",
-          "required": ["kind", "id", "at"],
-          "properties": {
-            "kind": {
-              "type": "string",
-              "description": "new, superseded, retracted, revision_removed, removed, contradicted or correction."
-            },
-            "label": { "type": "string" },
-            "id": { "type": "string" },
-            "at": { "type": "string" },
-            "namespace": { "type": "string" }
-          },
-          "additionalProperties": true
-        }
-      },
-      "totals": { "type": "object", "additionalProperties": { "type": "integer" } },
-      "total": { "type": "integer" },
-      "limit": { "type": "integer" },
-      "nextCursor": { "type": ["string", "null"] },
-      "coverage": { "type": "object", "additionalProperties": true }
-    }
   },
   "Window": {
     "type": "object",

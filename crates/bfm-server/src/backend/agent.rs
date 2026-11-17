@@ -3,20 +3,18 @@ use std::collections::HashSet;
 use bfm_core::access::AccessContext;
 use bfm_core::pagination::PageRequest;
 use bfm_core::recall::Surface;
-use bfm_service::admin::changes::{ChangesInput, ChangesRequest, build_changes};
 use bfm_service::buffer::Role;
 use bfm_service::fault::{Fault, ServiceCode};
 use bfm_service::memory_fields::memory_fields;
 use bfm_service::service::{
-    CountRequest, ListRequest, MemoryService, ObserveRequest, RecallIn, RecallOverrides,
-    WriteRequest, Written,
+    ListRequest, MemoryService, ObserveRequest, RecallIn, RecallOverrides, WriteRequest, Written,
 };
 use bfm_service::settings::StoreEntries;
 use bfm_store::port::StorageLike;
 use serde_json::Value;
 
 use super::admin_views::alerts;
-use super::agent_conv::{bflag, bnum, braw, bstr, fault_of_admin, n, obj, qs, qstr, s};
+use super::agent_conv::{bflag, bnum, braw, bstr, n, obj, qs, qstr, s};
 use super::agent_search::{SearchPage, SearchPageReq, search_page};
 use super::{ServiceBackend, fail_of};
 use crate::mcp::tools::GET_MANY_MAX;
@@ -261,44 +259,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         "GET /v1/health" => {
             let eff = svc.settings().read().await;
             Ok(Out::Json(health_json(svc.health().await, &eff.0, access)))
-        }
-        "GET /v1/memories/counts" => svc
-            .count_memories(
-                access,
-                &CountRequest {
-                    group_by: qs(url, "groupBy").unwrap_or(Value::Null),
-                    category: qs(url, "category"),
-                    entity_ref: qs(url, "entityRef"),
-                    since: qs(url, "since"),
-                    until: qs(url, "until"),
-                },
-            )
-            .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
-        "GET /v1/memories/changes" => {
-            async {
-                let cs = svc.changes_scope(access).await.map_err(|f| fail_of(&f))?;
-                let input = ChangesInput {
-                    memories: &cs.memories,
-                    corrections: &cs.corrections,
-                    namespaces: &cs.read,
-                    namespace: None,
-                    token_id: access.token_id,
-                    admin: access.capabilities.admin,
-                    now: &cs.now,
-                };
-                let req = ChangesRequest {
-                    since: qstr(url, "since"),
-                    until: qstr(url, "until"),
-                    limit: qs(url, "limit"),
-                    cursor: qs(url, "cursor"),
-                };
-                build_changes(&input, &req)
-                    .map(Out::Json)
-                    .map_err(|e| fail_of(&fault_of_admin(e)))
-            }
-            .await
         }
         "GET /v1/graph" => svc
             .graph_view(access, qstr(url, "asOf").as_deref())

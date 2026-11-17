@@ -199,11 +199,6 @@ async fn real_responses_match_their_documented_schemas() {
     };
 
     run(
-        "GET /v1/capabilities",
-        call(port, "GET", "/v1/capabilities", None).await,
-        &d,
-    );
-    run(
         "GET /v1/health",
         call(port, "GET", "/v1/health", None).await,
         &d,
@@ -250,16 +245,6 @@ async fn real_responses_match_their_documented_schemas() {
     run(
         "GET /v1/memories/{id}",
         call(port, "GET", &format!("/v1/memories/{id}"), None).await,
-        &d,
-    );
-    run(
-        "GET /v1/memories/counts",
-        call(port, "GET", "/v1/memories/counts?groupBy=category", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/memories/changes",
-        call(port, "GET", "/v1/memories/changes", None).await,
         &d,
     );
     run(
@@ -450,28 +435,6 @@ async fn real_responses_match_their_documented_schemas() {
     run(
         "POST /v1/corrections/{id}/undo",
         call(port, "POST", "/v1/corrections/nope/undo", Some(&empty)).await,
-        &d,
-    );
-    run(
-        "POST /v1/settings/connection-tests",
-        call(
-            port,
-            "POST",
-            "/v1/settings/connection-tests",
-            Some(&json!({"target": "bogus"})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "PATCH /v1/settings",
-        call(
-            port,
-            "PATCH",
-            "/v1/settings",
-            Some(&json!({"recall_token_budget": 3000})),
-        )
-        .await,
         &d,
     );
     run(

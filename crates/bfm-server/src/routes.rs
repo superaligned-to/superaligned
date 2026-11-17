@@ -3,17 +3,12 @@ pub const MAX_BODY: usize = 1_000_000;
 pub const HEALTHZ_PRODUCT: &str = "bfm";
 pub const OLD_HEALTHZ_PRODUCT: &str = "memory";
 
-pub const ROUTES: [&str; 34] = [
-    "GET /v1/capabilities",
+pub const ROUTES: [&str; 29] = [
     "GET /v1/health",
     "GET /v1/diagnostics",
     "GET /v1/settings",
-    "PATCH /v1/settings",
-    "POST /v1/settings/connection-tests",
     "GET /v1/memories",
     "POST /v1/memories",
-    "GET /v1/memories/counts",
-    "GET /v1/memories/changes",
     "POST /v1/memories/confirm",
     "GET /v1/memories/{id}",
     "DELETE /v1/memories/{id}",
@@ -55,7 +50,7 @@ fn bind<'k>(pattern: &str, key: &'k str) -> Option<Option<&'k str>> {
 }
 
 /// The route pattern `key` (`METHOD /path`) hits and the `{id}` it carries.
-/// A literal segment wins over `{id}`, so `/v1/memories/counts` is never an id.
+/// A literal segment wins over `{id}`.
 #[must_use]
 pub fn match_route<'p, 'k>(routes: &[&'p str], key: &'k str) -> Option<(&'p str, Option<&'k str>)> {
     if let Some(exact) = routes.iter().find(|r| **r == key) {
@@ -72,11 +67,7 @@ mod tests {
     use super::{ROUTES, match_route};
 
     #[test]
-    fn literal_segments_win_over_ids() {
-        assert_eq!(
-            match_route(&ROUTES, "GET /v1/memories/counts"),
-            Some(("GET /v1/memories/counts", None))
-        );
+    fn ids_bind_to_their_pattern() {
         assert_eq!(
             match_route(&ROUTES, "GET /v1/memories/m_1"),
             Some(("GET /v1/memories/{id}", Some("m_1")))

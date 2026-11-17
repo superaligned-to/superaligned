@@ -43,15 +43,6 @@ pub fn header_name(suffix: &str) -> String {
     format!("x-bfm-{suffix}")
 }
 
-#[must_use]
-pub fn header_value<'a>(headers: &'a [(String, String)], suffix: &str) -> Option<&'a str> {
-    let n = header_name(suffix);
-    headers
-        .iter()
-        .find(|(k, _)| *k == n)
-        .map(|(_, v)| v.as_str())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,12 +64,5 @@ mod tests {
         assert_eq!(state_dir("/h"), "/h/.bfm");
         assert_eq!(state_dir("/h/"), "/h/.bfm");
         assert_eq!(home_config("/h/"), "/h/.bfm/bfm.toml");
-    }
-
-    #[test]
-    fn a_header_resolves_under_the_bfm_name_only() {
-        let h = |k: &str| vec![(k.to_owned(), "5".to_owned())];
-        assert_eq!(header_value(&h("x-bfm-stale-ok"), "stale-ok"), Some("5"));
-        assert_eq!(header_value(&h("x-other"), "stale-ok"), None);
     }
 }

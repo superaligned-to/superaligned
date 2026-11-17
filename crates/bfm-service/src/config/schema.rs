@@ -39,9 +39,6 @@ pub(crate) enum Validator {
         message: &'static str,
     },
     Enum(&'static [&'static str]),
-    StrList {
-        min1: bool,
-    },
     Profiles,
     StrictNumber {
         min: f64,
@@ -183,11 +180,13 @@ pub(crate) const FIELDS: [Field; 80] = [
         },
     },
     Field {
-        key: "ui_origins",
+        key: "public_url",
         mutability: Mutability::ReadOnly { registry: 5 },
         scope: Scope::Config,
-        default: Default::EmptyList,
-        validator: Validator::StrList { min1: true },
+        default: Default::None,
+        validator: Validator::Url {
+            transform: Transform::Keep,
+        },
     },
     Field {
         key: "probe_set_path",
