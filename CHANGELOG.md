@@ -71,6 +71,7 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 - **scripts:** Delete the custom typescript checker
 - **sdks:** Refresh the recorded contract commit
 - **release:** Prepare 0.2.0
+
 ## [0.1.0] - 2026-11-15
 
 ### Features
