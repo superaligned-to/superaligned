@@ -224,6 +224,33 @@ async fn purging_a_removed_memory_removes_the_turn_only_it_cited() {
         capabilities: bfm_core::access::Capabilities { admin: true },
         ..bench.access_context()
     };
+    for (expect, want) in [
+        (None, "apply needs expect"),
+        (Some(2.0), "expect does not match"),
+    ] {
+        let refused = bench
+            .svc
+            .purge(
+                &admin,
+                &bfm_service::service::PurgeRequest {
+                    window_days: Some(30.0),
+                    apply: true,
+                    expect,
+                },
+            )
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("an apply with expect {expect:?} must be refused"));
+        assert!(refused.message().starts_with(want), "{}", refused.message());
+    }
+    assert!(
+        bench
+            .storage
+            .get_memory_by_id(&id, None)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_some()
+    );
     let report = bench
         .svc
         .purge(
@@ -231,6 +258,7 @@ async fn purging_a_removed_memory_removes_the_turn_only_it_cited() {
             &bfm_service::service::PurgeRequest {
                 window_days: Some(30.0),
                 apply: true,
+                expect: Some(1.0),
             },
         )
         .await

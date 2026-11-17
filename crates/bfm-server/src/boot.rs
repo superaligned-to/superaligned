@@ -373,6 +373,9 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     })?;
     let aclp_addr = aclp_listener.local_addr().map_err(fail)?;
     let metrics_listener = match env_value(&env, "BFM_METRICS_LISTEN") {
+        Some(a) if !cfg.allow_open_network && !loopback(&a) => {
+            return Err(open_network("BFM_METRICS_LISTEN", &a));
+        }
         Some(a) => Some(
             tokio::net::TcpListener::bind(a.as_str())
                 .await

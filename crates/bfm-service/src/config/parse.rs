@@ -999,6 +999,10 @@ mod tests {
                 "invalid config - data_dir: String must contain at least 1 character(s)",
             ),
             (
+                r#"{"model_fast":"--dangerously-skip","model_deep":"a b","judge_model":"org/m-1.5:8b_x"}"#,
+                "invalid config - model_fast: a model name holds only letters, digits and . _ : / -, and does not start with -; model_deep: a model name holds only letters, digits and . _ : / -, and does not start with -",
+            ),
+            (
                 r#"{"storage_driver":"mysql"}"#,
                 "invalid config - storage_driver: Invalid enum value. Expected 'sqlite' | 'postgres' | 'postgres-embedded', received 'mysql'",
             ),

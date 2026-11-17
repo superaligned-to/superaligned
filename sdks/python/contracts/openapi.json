@@ -1729,7 +1729,7 @@
           "purges"
         ],
         "summary": "Purge forgotten memories older than a window",
-        "description": "Reports what would be purged unless apply is true.",
+        "description": "Reports what would be purged unless apply is true. An apply must carry expect, the purged count of a prior dry run.",
         "requestBody": {
           "required": false,
           "content": {
@@ -1756,6 +1756,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "413": {
             "$ref": "#/components/responses/TooLarge"
@@ -3745,7 +3748,12 @@
           },
           "apply": {
             "type": "boolean",
-            "description": "false (default) reports what would be purged."
+            "description": "false (default) reports what would be purged. true needs expect."
+          },
+          "expect": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Required with apply: the number of purged memories a dry run with the same windowDays reported. A different number answers 409 and purges nothing."
           }
         }
       },

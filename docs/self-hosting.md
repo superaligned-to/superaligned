@@ -179,6 +179,8 @@ services:
       BFM_METRICS_LISTEN: 0.0.0.0:9464
 ```
 
+A non-loopback metrics address also needs `BFM_ALLOW_OPEN_NETWORK=true`.
+
 `GET /metrics` on that listener returns Prometheus text format 0.0.4. The public listener never serves it, so do not publish port `9464` to the internet: leave it out of `ports` and let Prometheus reach it over the private network. The families are listed in [configuration.md](configuration.md#metrics). To check it from the host, run `docker run --rm --network <project>_default alpine wget -qO- http://bfm:9464/metrics`, where `<project>` is the Compose project name.
 
 Logs are one JSON object per line on stdout, with `ts`, `level`, `component` and `msg`. `BFM_LOG_LEVEL` sets the lowest level written: `error`, `warn` or `info`. Read them with `docker compose logs bfm`.

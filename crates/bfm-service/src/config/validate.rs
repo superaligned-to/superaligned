@@ -104,6 +104,35 @@ pub(crate) fn validate(
                 None
             }
         },
+        Validator::Model => match value {
+            Value::String(text) => {
+                if text.is_empty() {
+                    issue(issues, path, "String must contain at least 1 character(s)");
+                    return None;
+                }
+                let ok = !text.starts_with('-')
+                    && text
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b));
+                if !ok {
+                    issue(
+                        issues,
+                        path,
+                        "a model name holds only letters, digits and . _ : / -, and does not start with -",
+                    );
+                    return None;
+                }
+                Some(Value::String(text.clone()))
+            }
+            other => {
+                issue(
+                    issues,
+                    path,
+                    format!("Expected string, received {}", type_name(other)),
+                );
+                None
+            }
+        },
         Validator::Boolish => match value {
             Value::Bool(flag) => Some(Value::Bool(*flag)),
             Value::String(text) => match text.trim().to_lowercase().as_str() {

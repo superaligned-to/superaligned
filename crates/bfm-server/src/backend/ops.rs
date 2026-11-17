@@ -271,6 +271,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 &PurgeRequest {
                     window_days: bnum(body, "windowDays"),
                     apply: bflag(body, "apply"),
+                    expect: bnum(body, "expect"),
                 },
             )
             .await

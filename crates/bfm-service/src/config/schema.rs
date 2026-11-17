@@ -25,6 +25,7 @@ pub(crate) enum Validator {
         min1: bool,
         transform: Transform,
     },
+    Model,
     Boolish,
     Intish {
         min: i64,
