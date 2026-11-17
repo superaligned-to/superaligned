@@ -30,7 +30,7 @@ All keys and defaults: [docs/configuration.md](docs/configuration.md).
 
 MIT licensed. See [LICENSE](LICENSE).
 
-Every config file of a local install is TOML: `bfm.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI, API or dashboard), `~/.bfm/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.bfm/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.
+Every config file of a local install is TOML: `bfm.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI or API), `~/.bfm/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.bfm/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.
 
 `bfm doctor` makes no inference or embedding call. For every text route (extraction and judge, shown once when they share a provider and model) and the embedding model it prints `configured, not verified`: the configuration is there, but nothing has proved the model works. Service readiness is not proof of extraction or embedding readiness. The state is computed from the effective config each run, so changing a model never inherits an earlier success.
 
@@ -178,8 +178,6 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 | `BFM_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`                |
 
 Only `BFM_STORAGE_DRIVER`, `BFM_CACHE_DRIVER` and `BFM_LOG_LEVEL` override a config file; the other variables apply only when `bfm-server` builds its configuration. An empty or whitespace-only value counts as unset.
-
-`BFM_UI_DIR` names a directory with a built UI (`index.html` required); `bfm-server` serves it on non-API GET and HEAD paths and exits with an error when `index.html` is missing, and with it unset those paths answer 404.
 
 `bfm-server` has no authentication. Requests are accepted only for loopback hosts and the host of `BFM_PUBLIC_URL`.
 

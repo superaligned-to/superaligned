@@ -1,9 +1,0 @@
-{
-  "target": "react",
-  "routesDirectory": "./src/routes",
-  "generatedRouteTree": "./src/routeTree.gen.ts",
-  "addExtensions": true,
-  "quoteStyle": "double",
-  "semicolons": true,
-  "autoCodeSplitting": false
-}

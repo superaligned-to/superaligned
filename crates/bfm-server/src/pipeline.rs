@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::transport::{
@@ -21,7 +20,6 @@ pub struct ServerCfg {
     pub policy: GuardPolicy,
     pub ui_origins: Vec<String>,
     pub ingest: IngestLimits,
-    pub ui_dir: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -53,7 +51,6 @@ pub struct Server<G: Auth> {
     allowed: Vec<String>,
     pub(crate) swr: Swr,
     pub(crate) ingest: IngestLimits,
-    ui_dir: Option<PathBuf>,
 }
 
 pub struct Head {
@@ -162,7 +159,6 @@ impl<G: Auth> Server<G> {
             allowed: cfg.ui_origins,
             swr: Swr::default(),
             ingest: cfg.ingest,
-            ui_dir: cfg.ui_dir,
         }
     }
 
@@ -247,12 +243,7 @@ impl<G: Auth> Server<G> {
         }
 
         if !is_api_path(&url.pathname) && (method == "GET" || method == "HEAD") {
-            return match &self.ui_dir {
-                Some(dir) if url.pathname != "/metrics" => {
-                    crate::ui::serve(dir, &url.pathname).await
-                }
-                _ => not_found(),
-            };
+            return not_found();
         }
 
         let mut extra: Vec<(String, String)> = Vec::new();

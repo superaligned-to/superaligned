@@ -4,33 +4,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // GEN-EP-006/008: count every distinct dependencies/optionalDependencies name,
-// including workspace source packages. Nine is the architecture, not a budget
-// for bespoke substitutes: Geist typography, React + DOM, Effect typed
-// effects, XState + React actors, and TanStack query/form/router.
-// Router generation is development-only. Retaining these established engines
-// avoids custom async orchestration, state machines, caching, forms or routing.
-export const MAX_RUNTIME_DEPS = 9;
+// including workspace source packages.
 // Openclaw ships a self-contained bundle; no install-time runtime packages.
 export const MAX_OPENCLAW_RUNTIME_DEPS = 0;
-export const REQUIRED_UI_DEPENDENCIES = Object.freeze([
-  "@fontsource-variable/geist",
-  "react",
-  "react-dom",
-  "effect",
-  "xstate",
-  "@xstate/react",
-  "@tanstack/react-query",
-  "@tanstack/react-form",
-  "@tanstack/react-router",
-]);
 export const INSTALL_SCRIPT_ALLOWLIST = Object.freeze({
-  "@tailwindcss/oxide":
-    "Native Tailwind CSS scanner setup; the workspace explicitly permits this upstream binary installer.",
-  esbuild: "Vite's esbuild binary setup; the workspace explicitly permits the platform binary installer.",
+  esbuild: "tsx's esbuild binary setup; the workspace explicitly permits the platform binary installer.",
 });
 const MANIFEST_IDENTITIES = Object.freeze({
   "package.json": "bfm",
-  "apps/ui/package.json": "bfm-ui",
   "apps/openclaw/package.json": "@superaligned/bfm-openclaw",
 });
 const LIFECYCLE = ["preinstall", "install", "postinstall"];
@@ -60,25 +41,12 @@ export function checkDependencies({ manifests = {}, installedPackages, onlyBuilt
       }
     }
   }
-  const ui = manifests["apps/ui/package.json"] ?? {};
   const plugin = manifests["apps/openclaw/package.json"] ?? {};
-  for (const name of REQUIRED_UI_DEPENDENCIES) {
-    if (!specifier(ui.dependencies?.[name])) errors.push(`bfm-ui requires runtime dependency ${name}`);
-  }
-  if (
-    !specifier(ui.devDependencies?.["@tanstack/router-plugin"]) ||
-    runtimeNames(ui).includes("@tanstack/router-plugin")
-  ) {
-    errors.push("@tanstack/router-plugin must be present only in bfm-ui devDependencies");
-  }
-  const counts = { ui: runtimeNames(ui).length, openclaw: runtimeNames(plugin).length };
-  for (const [name, count, ceiling] of [
-    ["bfm-ui", counts.ui, MAX_RUNTIME_DEPS],
-    ["bfm-openclaw", counts.openclaw, MAX_OPENCLAW_RUNTIME_DEPS],
-  ]) {
-    if (count > ceiling)
-      errors.push(`${name} has ${count} runtime dependencies, over the ${ceiling} ceiling (GEN-EP-006)`);
-  }
+  const counts = { openclaw: runtimeNames(plugin).length };
+  if (counts.openclaw > MAX_OPENCLAW_RUNTIME_DEPS)
+    errors.push(
+      `bfm-openclaw has ${counts.openclaw} runtime dependencies, over the ${MAX_OPENCLAW_RUNTIME_DEPS} ceiling (GEN-EP-006)`,
+    );
   const allowed = Object.keys(INSTALL_SCRIPT_ALLOWLIST).sort();
   if (
     !Array.isArray(onlyBuiltDependencies) ||
@@ -172,7 +140,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       process.exitCode = 1;
     } else {
       console.log(
-        `check:dependencies  ok - UI ${result.counts.ui}/${MAX_RUNTIME_DEPS}, Openclaw ${result.counts.openclaw}/${MAX_OPENCLAW_RUNTIME_DEPS}; installed lifecycle checked`,
+        `check:dependencies  ok - Openclaw ${result.counts.openclaw}/${MAX_OPENCLAW_RUNTIME_DEPS}; installed lifecycle checked`,
       );
     }
   } catch (error) {

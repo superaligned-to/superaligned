@@ -64,7 +64,6 @@ pub struct BootOpts {
     pub quiet: bool,
     /// The ACLP callback port; unset follows `aclp_listen_port`, then the HTTP port plus one.
     pub aclp_port: Option<u16>,
-    pub ui_dir: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -421,7 +420,6 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
             policy: edition.guard_policy(&cfg),
             ui_origins: cfg.ui_origins.clone(),
             ingest: crate::IngestLimits::of(&cfg),
-            ui_dir: opts.ui_dir.clone(),
         },
     ));
     let (stop, rx) = watch::channel(false);

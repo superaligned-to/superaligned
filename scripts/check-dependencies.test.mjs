@@ -1,51 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  checkDependencies,
-  INSTALL_SCRIPT_ALLOWLIST,
-  MAX_OPENCLAW_RUNTIME_DEPS,
-  MAX_RUNTIME_DEPS,
-  REQUIRED_UI_DEPENDENCIES,
-} from "./check-dependencies.mjs";
+import { checkDependencies, INSTALL_SCRIPT_ALLOWLIST, MAX_OPENCLAW_RUNTIME_DEPS } from "./check-dependencies.mjs";
 
 function fixture() {
   const manifests = {
-    "package.json": { name: "bfm", private: true, type: "module" },
-    "apps/ui/package.json": {
-      name: "bfm-ui",
-      private: true,
-      type: "module",
-      dependencies: Object.fromEntries(REQUIRED_UI_DEPENDENCIES.map((name) => [name, "1.0.0"])),
-      devDependencies: { "@tanstack/router-plugin": "1.0.0" },
-    },
+    "package.json": { name: "bfm", private: true, type: "module", devDependencies: { typescript: "1.0.0" } },
     "apps/openclaw/package.json": { name: "@superaligned/bfm-openclaw", private: true, type: "module" },
   };
-  const names = new Set(
-    Object.values(manifests).flatMap((manifest) =>
-      Object.keys({ ...manifest.dependencies, ...manifest.devDependencies, ...manifest.peerDependencies }),
-    ),
-  );
-  const workspaceNames = new Set(Object.values(manifests).map((manifest) => manifest.name));
-  const installedPackages = [...names]
-    .filter((name) => !workspaceNames.has(name))
-    .map((name) => ({ name, version: "1.0.0" }));
-  return { manifests, installedPackages, onlyBuiltDependencies: ["@tailwindcss/oxide", "esbuild"] };
+  return {
+    manifests,
+    installedPackages: [{ name: "typescript", version: "1.0.0" }],
+    onlyBuiltDependencies: ["esbuild"],
+  };
 }
 
-test("GEN-EP-006 exports the nine architectural dependencies and zero-dependency plugin ceilings", () => {
-  assert.equal(MAX_RUNTIME_DEPS, 9);
+test("GEN-EP-006 exports the zero-dependency plugin ceiling", () => {
   assert.equal(MAX_OPENCLAW_RUNTIME_DEPS, 0);
-  assert.equal(REQUIRED_UI_DEPENDENCIES.length, 9);
-  assert.equal(new Set(REQUIRED_UI_DEPENDENCIES).size, 9);
-  assert.deepEqual(Object.keys(INSTALL_SCRIPT_ALLOWLIST).sort(), ["@tailwindcss/oxide", "esbuild"]);
-});
-
-test("nine required dependencies pass, ten fail", () => {
-  const input = fixture();
-  assert.equal(checkDependencies(input).ok, true);
-  input.manifests["apps/ui/package.json"].dependencies.extra = "1.0.0";
-  input.installedPackages.push({ name: "extra", version: "1.0.0" });
-  assert.match(checkDependencies(input).errors.join("\n"), /10 runtime dependencies.*9/);
+  assert.deepEqual(Object.keys(INSTALL_SCRIPT_ALLOWLIST), ["esbuild"]);
+  assert.equal(checkDependencies(fixture()).ok, true);
 });
 
 test("Openclaw zero boundary passes; one runtime or optional dependency fails", () => {
@@ -54,23 +26,6 @@ test("Openclaw zero boundary passes; one runtime or optional dependency fails", 
     input.manifests["apps/openclaw/package.json"][field] = { extra: "1" };
     assert.match(checkDependencies(input).errors.join("\n"), /1 runtime dependencies.*0/);
   }
-});
-
-test("every required dependency must be present with a nonempty specifier", () => {
-  for (const name of REQUIRED_UI_DEPENDENCIES) {
-    for (const value of [undefined, "", null, {}]) {
-      const input = fixture();
-      if (value === undefined) delete input.manifests["apps/ui/package.json"].dependencies[name];
-      else input.manifests["apps/ui/package.json"].dependencies[name] = value;
-      assert.equal(checkDependencies(input).ok, false, `${name}: ${value}`);
-    }
-  }
-});
-
-test("router plugin stays development-only", () => {
-  const noPlugin = fixture();
-  delete noPlugin.manifests["apps/ui/package.json"].devDependencies["@tanstack/router-plugin"];
-  assert.equal(checkDependencies(noPlugin).ok, false);
 });
 
 test("all manifest identities and installed package inventory are required", () => {
@@ -97,14 +52,14 @@ test("all install lifecycle phases fail on transitive dependencies", () => {
   }
 });
 
-test("only the two reasoned workspace lifecycle exceptions pass", () => {
+test("only the reasoned workspace lifecycle exception passes", () => {
   for (const [name, reason] of Object.entries(INSTALL_SCRIPT_ALLOWLIST)) {
     assert.ok(reason.length > 20);
     const input = fixture();
     input.installedPackages.push({ name, version: "1", scripts: { postinstall: "node setup.js" } });
     assert.equal(checkDependencies(input).ok, true, name);
   }
-  for (const allowlist of [[], ["esbuild"], ["esbuild", "@tailwindcss/oxide", "unexpected"]]) {
+  for (const allowlist of [[], ["esbuild", "unexpected"]]) {
     const input = fixture();
     input.onlyBuiltDependencies = allowlist;
     assert.equal(checkDependencies(input).ok, false);
@@ -113,12 +68,12 @@ test("only the two reasoned workspace lifecycle exceptions pass", () => {
 
 test("missing required installed dependency cannot pass a nonempty inventory", () => {
   const input = fixture();
-  input.installedPackages = input.installedPackages.filter((pkg) => pkg.name !== "effect");
-  assert.match(checkDependencies(input).errors.join("\n"), /effect.*absent from the installed graph/);
+  input.installedPackages = [{ name: "other", version: "1.0.0" }];
+  assert.match(checkDependencies(input).errors.join("\n"), /typescript.*absent from the installed graph/);
 });
 
 test("workspace manifests also refuse install lifecycle code", () => {
   const input = fixture();
-  input.manifests["apps/ui/package.json"].scripts = { preinstall: "node local.js" };
-  assert.match(checkDependencies(input).errors.join("\n"), /bfm-ui.*lifecycle/);
+  input.manifests["apps/openclaw/package.json"].scripts = { preinstall: "node local.js" };
+  assert.match(checkDependencies(input).errors.join("\n"), /bfm-openclaw.*lifecycle/);
 });

@@ -367,7 +367,6 @@ mod tests {
                 policy: crate::transport::guard_policy_for(&cfg),
                 ui_origins: Vec::new(),
                 ingest: crate::IngestLimits::of(&cfg),
-                ui_dir: None,
             },
         ));
         let (stop, stopped) = oneshot::channel();

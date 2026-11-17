@@ -7,8 +7,7 @@ minimumReleaseAgeExclude:
   - "@superaligned/aclp"
 engineStrict: true
 
-# Native Tailwind CSS scanner and Vite's esbuild binary require their install
-# setup. All other lifecycle scripts remain disabled (GEN-EP-008).
+# tsx's esbuild binary requires its install setup. All other lifecycle scripts
+# remain disabled (GEN-EP-008).
 onlyBuiltDependencies:
-  - "@tailwindcss/oxide"
   - esbuild

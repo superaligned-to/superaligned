@@ -43,14 +43,7 @@ test("the check run orders format and lint, types, builds, guards and all test l
   assert.ok(names.indexOf("typescript") < names.indexOf("javascript-build"));
   assert.ok(names.indexOf("javascript-build") < names.indexOf("structural-guards"));
   assert.ok(names.indexOf("structural-guards") < names.indexOf("guard-tests"));
-  for (const lane of [
-    "ui-tests",
-    "integrations",
-    "rust-default",
-    "rust-minimal",
-    "rust-all-features",
-    "postgres-portable",
-  ]) {
+  for (const lane of ["integrations", "rust-default", "rust-minimal", "rust-all-features", "postgres-portable"]) {
     assert.ok(names.includes(lane), `${lane} must remain in the full check run`);
   }
   for (const lane of ["rust-default", "rust-minimal", "rust-all-features"]) {

@@ -35,11 +35,6 @@ Skipped lanes and why:
 - [ ] If a count moved: the rule, the guard and the commit title are in this
   PR
 
-## Screenshots
-
-<!-- Required for a visible UI change: desktop and mobile widths. Remove this
-     section when nothing visible changed. -->
-
 ## Security
 
 <!-- Does this touch credentials, auth, logging, purge or egress? If yes, say
