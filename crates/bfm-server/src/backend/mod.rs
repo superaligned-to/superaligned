@@ -64,7 +64,7 @@ pub fn fail_of(fault: &Fault) -> Fail {
     }
 }
 
-/// Serves every edition's principal: the engine needs only the granted access,
+/// Serves every principal: the engine needs only the granted access,
 /// so each call is narrowed to the principal-free shape the handlers read.
 impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceBackend<S> {
     fn refresh(&self) -> Fut<'_, Result<(), Fail>> {

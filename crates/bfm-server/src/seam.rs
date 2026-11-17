@@ -86,7 +86,7 @@ pub struct McpCall<'a, P = ()> {
     pub rpc: &'a Value,
 }
 
-/// Executes admitted `/v1` and `/mcp` requests for one edition's principal type.
+/// Executes admitted `/v1` and `/mcp` requests for one principal type.
 pub trait Backend<P = ()>: Send + Sync + 'static {
     fn refresh(&self) -> Fut<'_, Result<(), Fail>>;
 
@@ -143,7 +143,7 @@ impl Grant {
     }
 }
 
-/// Decides who a request is and what it may touch; the edition-specific part of
+/// Decides who a request is and what it may touch; the replaceable part of
 /// the pipeline.
 pub trait Auth: Send + Sync + 'static {
     type Principal: Send + Sync + 'static;

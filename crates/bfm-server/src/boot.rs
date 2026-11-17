@@ -12,7 +12,7 @@ use bfm_service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
 use bfm_service::llm::select::keyless_public_endpoint;
 use bfm_service::sanitize::{NeverStoreRule, parse_never_store};
 use bfm_service::service::{Clock, IDLE_FLUSH_INTERVAL, MemoryService, ServiceDeps};
-use bfm_service::settings::{StoreEntries, open_settings};
+use bfm_service::settings::open_settings;
 use bfm_service::token_usage::open_token_usage;
 use bfm_service::vector_store::import_pg_sidecars;
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
@@ -31,9 +31,9 @@ use crate::boot_llm::{build_client, models_cell, sync_models};
 use crate::boot_observe;
 use crate::local::LocalAuth;
 use crate::pipeline::{Server, ServerCfg};
-use crate::seam::{Auth, Backend};
+use crate::seam::Backend;
 use crate::serve::{listen, serve};
-use crate::transport::{GuardPolicy, guard_policy_for};
+use crate::transport::guard_policy_for;
 use bfm_core::log;
 
 const WORKER_STACK: usize = 64 * 1024 * 1024;
@@ -132,83 +132,17 @@ pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .thread_stack_size(WORKER_STACK)
         .build()
 }
-/// What an edition adds to the shared boot: its settings overlay and the auth
-/// and backend it serves.
-pub trait Edition: Send + Sync + 'static {
-    type Auth: Auth;
-
-    fn resolve_settings(&self, cfg: &Config, store: &StoreEntries) -> StoreEntries {
-        bfm_service::settings::resolve(cfg, store)
-    }
-
-    fn guard_policy(&self, cfg: &Config) -> GuardPolicy {
-        guard_policy_for(cfg)
-    }
-
-    /// Wraps the assembled engine backend in this edition's auth and backend.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the edition's own wiring cannot be built.
-    fn serve<S: StorageLike + 'static>(
-        &self,
-        engine: Engine<S>,
-    ) -> Result<Serving<Self::Auth>, BootError>;
-}
-
-/// the auth and backend an edition serves requests through.
-pub type Serving<G> = (G, Arc<dyn Backend<<G as Auth>::Principal>>);
-
-/// The engine boot assembled, handed to the edition before serving.
-pub struct Engine<S: StorageLike + 'static> {
-    pub backend: ServiceBackend<S>,
-    pub read_namespaces: Vec<String>,
-    /// The stored settings as boot read them, after storage was bound.
-    pub entries: StoreEntries,
-    pub port: u16,
-}
-
-/// The OSS edition: a loopback service where every caller is the local operator.
-pub struct Local;
-
-impl Edition for Local {
-    type Auth = LocalAuth;
-
-    fn serve<S: StorageLike + 'static>(
-        &self,
-        engine: Engine<S>,
-    ) -> Result<Serving<LocalAuth>, BootError> {
-        let auth = LocalAuth::new(engine.read_namespaces, NAMESPACE.to_owned());
-        Ok((auth, Arc::new(engine.backend)))
-    }
-}
-
-/// Boots the OSS service.
+/// Boots the service.
 ///
 /// # Errors
 ///
-/// Fails when storage, settings or the listener cannot be set up.
-pub async fn boot(cfg: Config, opts: BootOpts) -> Result<Booted, BootError> {
-    boot_with(cfg, opts, Local).await
-}
-
-/// Boots the shared engine and serves it through `edition`.
-///
-/// # Errors
-///
-/// Fails when exposure, storage, settings, the edition's wiring or the
-/// listener cannot be set up.
-pub async fn boot_with<E: Edition>(
-    cfg: Config,
-    mut opts: BootOpts,
-    edition: E,
-) -> Result<Booted, BootError> {
+/// Fails when exposure, storage, settings or the listener cannot be set up.
+pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> {
     log::reset_problems();
     log::set_level(log::Level::parse(cfg.log_level.as_str()).unwrap_or(log::Level::Info));
     let env = opts.env.clone().unwrap_or_else(process_env);
     bfm_service::backup::open_sink(&cfg).map_err(BootError)?;
     opts.env = Some(env);
-    let edition = Arc::new(edition);
     bfm_service::tls::install_crypto_provider();
     let dir = PathBuf::from(&cfg.data_dir);
     let mut at = std::time::Instant::now();
@@ -257,7 +191,7 @@ pub async fn boot_with<E: Edition>(
                     cache.close().await;
                 })
             });
-            assemble(cfg, opts, storage, closer, Arc::clone(&edition)).await
+            assemble(cfg, opts, storage, closer).await
         }
         StorageDriver::Sqlite => {
             let file = sqlite_file(cfg.database_url.as_deref(), &dir).map_err(fail)?;
@@ -268,7 +202,7 @@ pub async fn boot_with<E: Edition>(
             let storage = Arc::new(store.storage());
             let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> =
                 Box::new(move || tokio::spawn(async move { drop(binding) }));
-            assemble(cfg, opts, storage, closer, Arc::clone(&edition)).await
+            assemble(cfg, opts, storage, closer).await
         }
     }
 }
@@ -296,12 +230,11 @@ fn embeddings_of(cfg: &Config) -> Result<Option<Arc<dyn Embeddings>>, BootError>
     .map_err(fail)
 }
 
-async fn assemble<S: StorageLike + 'static, E: Edition>(
+async fn assemble<S: StorageLike + 'static>(
     cfg: Config,
     opts: BootOpts,
     storage: Arc<S>,
     closer: Box<dyn FnOnce() -> JoinHandle<()> + Send>,
-    edition: Arc<E>,
 ) -> Result<Booted, BootError> {
     let env = opts.env.clone().unwrap_or_else(process_env);
     let mut at = std::time::Instant::now();
@@ -379,17 +312,13 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     let aclp_namespaces = read_namespaces.clone();
     let warm_namespaces = read_namespaces.clone();
     let stats_namespaces = (!opts.quiet).then(|| read_namespaces.clone());
-    let (auth, backend) = edition.serve(Engine {
-        backend,
-        read_namespaces,
-        entries,
-        port: addr.port(),
-    })?;
+    let auth = LocalAuth::new(read_namespaces, NAMESPACE.to_owned());
+    let backend: Arc<dyn Backend> = Arc::new(backend);
     let http = Arc::new(Server::new(
         auth,
         backend,
         ServerCfg {
-            policy: edition.guard_policy(&cfg),
+            policy: guard_policy_for(&cfg),
             ui_origins: cfg.ui_origins.clone(),
             ingest: crate::IngestLimits::of(&cfg),
         },
@@ -464,7 +393,6 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
         }));
         tasks.push(spawn_observability(
             cfg.clone(),
-            Arc::clone(&edition),
             !opts.container,
             rx.clone(),
         ));
@@ -527,9 +455,8 @@ fn dir_of(cfg: &Config) -> PathBuf {
     PathBuf::from(&cfg.data_dir)
 }
 
-fn spawn_observability<E: Edition>(
+fn spawn_observability(
     cfg: Config,
-    edition: Arc<E>,
     scheduled: bool,
     mut rx: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
@@ -538,13 +465,13 @@ fn spawn_observability<E: Edition>(
         if minutes == 0 {
             return;
         }
-        boot_observe::pass(&cfg, &*edition, scheduled).await;
+        boot_observe::pass(&cfg, scheduled).await;
         let mut tick = tokio::time::interval(Duration::from_secs(minutes * 60));
         tick.tick().await;
         loop {
             tokio::select! {
                 () = stopped(&mut rx) => return,
-                _ = tick.tick() => boot_observe::pass(&cfg, &*edition, scheduled).await,
+                _ = tick.tick() => boot_observe::pass(&cfg, scheduled).await,
             }
         }
     })

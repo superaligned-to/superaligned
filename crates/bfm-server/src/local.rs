@@ -1,4 +1,4 @@
-//! The OSS auth: every request on the loopback service is the local operator.
+//! The local auth: every request on the loopback service is the local operator.
 
 use bfm_core::access::Capabilities;
 

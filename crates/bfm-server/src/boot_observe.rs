@@ -10,7 +10,6 @@ use bfm_service::settings::{StoreEntries, read_store_async};
 use bfm_store::backup::{BackupSink, SharedSink};
 use serde_json::Value;
 
-use crate::boot::Edition;
 use bfm_core::log;
 
 fn now_ms() -> f64 {
@@ -75,12 +74,12 @@ pub async fn sweep_all(
 
 /// `scheduled`: a backup scheduler runs beside this server, so a missing
 /// backup is news. Without one (container mode) nobody would produce it.
-pub async fn pass<E: Edition>(cfg: &Config, edition: &E, scheduled: bool) {
+pub async fn pass(cfg: &Config, scheduled: bool) {
     let at = now_ms();
     let Ok(store) = read_store_async(&cfg.data_dir).await else {
         return;
     };
-    let entries = edition.resolve_settings(cfg, &store);
+    let entries = bfm_service::settings::resolve(cfg, &store);
     let sink = match bfm_service::backup::open_sink(cfg) {
         Ok(s) => {
             sweep_all(
