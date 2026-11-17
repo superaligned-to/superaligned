@@ -49,7 +49,7 @@ Export both keys, then run `docker compose up -d --wait` again. `BFM_LLM_API_KEY
 
 ## No authentication
 
-This server has no login: it admits every caller that reaches it, with full access. Publish the port on loopback or a private network, or put it behind a proxy that authenticates callers. Sign-in, users and roles are part of the EE edition.
+This server has no login: it admits every caller that reaches it, with full access. Publish the port on loopback or a private network, or put it behind a proxy that authenticates callers. Sign-in and users are not built yet.
 
 ## Environment reference
 

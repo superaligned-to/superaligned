@@ -6,13 +6,11 @@ dist/
 .DS_Store
 tsconfig.tsbuildinfo
 .tanstack/
-apps/ui/src/routeTree.gen.ts
 __pycache__/
 
 # Rust: one workspace-level target dir; Cargo.lock is committed on purpose
 # so it is not ignored here.
 target/
-apps/desktop/src-tauri/gen/
 
 # Never commit a live config, a corpus, or a key.
 .env
@@ -20,8 +18,5 @@ apps/desktop/src-tauri/gen/
 !.env.example
 bfm.toml
 data/
-# ... except the UI's data layer, which is source: the pattern above is for a
-# runtime store, and it would otherwise swallow apps/ui/src/data/ wholesale.
-!apps/ui/src/data/
 
 .worktrees

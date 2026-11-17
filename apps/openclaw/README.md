@@ -14,7 +14,7 @@ An OpenClaw memory-slot plugin that reaches the BFM daemon's local ACLP endpoint
 | `before_compaction`    | `session.ended` notification, which makes the daemon extract the session's buffered turns before the context shrinks        |
 | `session_end`          | `session.ended`, except reason `compaction`, which sends nothing (`before_compaction` already flushed)                      |
 
-The ACLP session id is OpenClaw's `sessionId`, falling back to `sessionKey`. The daemon binds the namespace. Incognito sessions are skipped.
+The ACLP session id is OpenClaw's `sessionId`, falling back to `sessionKey`. Incognito sessions are skipped.
 
 ## Memory provider runtime
 

@@ -18,9 +18,9 @@ BFM by superaligned is pre-1.0. Security fixes are applied to the latest code on
 
 ## Local access
 
-The OSS service has no authentication. Every request to it is an
+The service has no authentication. Every request to it is an
 administrator, so it binds to loopback by default. A non-loopback
-`listenAddress`, or the self-host image, gives every client that can reach the
+`listen_address`, or the self-host image, gives every client that can reach the
 port full access: restrict the network path or put an authenticating proxy in
 front of it.
 

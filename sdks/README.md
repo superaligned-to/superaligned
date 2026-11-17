@@ -1,6 +1,6 @@
 # SDKs
 
-Clients for the BFM HTTP API. Each one is an independent project with its own toolchain, lockfile, checks and version. None of them is published yet.
+Clients for the BFM HTTP API. Each one is an independent project with its own toolchain, lockfile, checks and version. The Rust SDK is published on crates.io as `bfm`; the other two are not published yet.
 
 | SDK        | Directory         | Package                | Checks                                |
 | ---------- | ----------------- | ---------------------- | ----------------------------------- |

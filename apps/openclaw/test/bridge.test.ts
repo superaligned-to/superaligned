@@ -55,15 +55,11 @@ test("a real memory daemon answers hooks over ACLP and search over REST", {
     cfg,
     [
       `data_dir = ${JSON.stringify(join(home, "data"))}`,
-      'storage_driver = "filesystem"',
+      'storage_driver = "sqlite"',
       'embedding_driver = "none"',
       'listen_address = "127.0.0.1"',
       `listen_port = ${port}`,
       `aclp_listen_port = ${aclp}`,
-      'default_namespace = "alpha"',
-      "",
-      "[[namespaces]]",
-      'name = "alpha"',
       "",
     ].join("\n"),
   );

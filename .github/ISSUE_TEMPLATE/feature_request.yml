@@ -21,7 +21,7 @@ body:
     id: proposal
     attributes:
       label: What you propose
-      description: The smallest change that solves it. Name the surface (CLI, HTTP, MCP, hook, UI, docs).
+      description: The smallest change that solves it. Name the surface (CLI, HTTP, MCP, hook, docs).
     validations:
       required: true
   - type: textarea
@@ -38,7 +38,6 @@ body:
         - Extraction or memory format
         - Storage driver or migration
         - Harness or MCP surface
-        - Browser control plane
         - Auth or self-hosting
         - Documentation or tooling
     validations:
