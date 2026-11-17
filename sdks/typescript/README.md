@@ -2,7 +2,7 @@
 
 TypeScript client for the BFM HTTP API, built on [Effect](https://effect.website). Write memories, recall them with a prompt, and send turns and items for BFM to extract from.
 
-The package is not on npm yet. It needs Node 24 or newer, or a browser, and one runtime dependency, `effect`.
+The package is not on npm yet. It needs Node 24 or newer and one runtime dependency, `effect`.
 
 ## Recall
 

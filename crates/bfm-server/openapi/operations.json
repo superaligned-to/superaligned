@@ -1,12 +1,4 @@
 {
-  "GET /v1/capabilities": {
-    "operationId": "capabilities",
-    "tag": "system",
-    "coverage": "full",
-    "summary": "Edition, version and the routes this server serves",
-    "description": "Read once by an SDK that wants to check whether an EE-only route exists before calling it.",
-    "responses": { "200": { "ref": "Capabilities" } }
-  },
   "GET /v1/health": {
     "operationId": "health",
     "tag": "system",
@@ -29,25 +21,6 @@
     "summary": "Effective settings, with secrets masked",
     "responses": { "200": { "ref": "Settings" } },
     "errors": [403]
-  },
-  "PATCH /v1/settings": {
-    "operationId": "settings.update",
-    "tag": "settings",
-    "coverage": "partial",
-    "summary": "Change settings",
-    "description": "Keys are snake_case. The reply is the effective settings plus the keys that changed.",
-    "body": { "ref": "SettingsPatch", "required": true },
-    "responses": { "200": { "ref": "Settings" } },
-    "errors": [400, 403, 413]
-  },
-  "POST /v1/settings/connection-tests": {
-    "operationId": "settings.testConnections",
-    "tag": "settings",
-    "coverage": "partial",
-    "summary": "Test the configured model provider and embeddings endpoint",
-    "body": { "ref": "ConnectionTestRequest", "required": true },
-    "responses": { "200": { "ref": "ConnectionTestResult" } },
-    "errors": [400, 403, 413]
   },
   "GET /v1/memories": {
     "operationId": "memories.list",
@@ -100,39 +73,6 @@
       "200": { "ref": "MemoryWritten", "example": { "id": "mem-c54d686ee84cb4196aa70fc8", "duplicate": false } }
     },
     "errors": [400, 403, 404, 413]
-  },
-  "GET /v1/memories/counts": {
-    "operationId": "memories.counts",
-    "tag": "memories",
-    "coverage": "full",
-    "summary": "Count memories, optionally grouped",
-    "query": [
-      {
-        "name": "groupBy",
-        "type": "string",
-        "enum": ["category", "entityRef", "source", "tag", "subject", "threadId", "day", "week"]
-      },
-      { "name": "category", "type": "string" },
-      { "name": "entityRef", "type": "string" },
-      { "name": "since", "type": "string" },
-      { "name": "until", "type": "string" }
-    ],
-    "responses": { "200": { "ref": "MemoryCounts" } },
-    "errors": [400, 403]
-  },
-  "GET /v1/memories/changes": {
-    "operationId": "memories.changes",
-    "tag": "memories",
-    "coverage": "full",
-    "summary": "What changed over a window: new, superseded, retracted, removed, contradicted and corrections",
-    "query": [
-      { "name": "since", "type": "string", "description": "Defaults to 7 days before until." },
-      { "name": "until", "type": "string", "description": "Defaults to now." },
-      { "name": "limit", "type": "integer" },
-      { "name": "cursor", "type": "string" }
-    ],
-    "responses": { "200": { "ref": "MemoryChanges" } },
-    "errors": [400, 403]
   },
   "POST /v1/memories/confirm": {
     "operationId": "memories.confirm",

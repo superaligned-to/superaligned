@@ -11,7 +11,6 @@ pub mod routes;
 pub mod seam;
 pub mod serve;
 pub mod stream;
-pub mod swr;
 pub mod transport;
 
 pub use local::LocalAuth;

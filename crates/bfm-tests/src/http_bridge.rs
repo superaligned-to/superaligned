@@ -88,20 +88,13 @@ pub fn fixture() -> Value {
 }
 
 pub fn server_cfg(doc: &Value) -> ServerCfg {
-    let origins: Vec<Value> = doc["uiOrigins"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|o| o.as_str().map(s))
-        .collect();
     let raw = obj(vec![
         ("data_dir", s("/tmp/memory-http-bridge")),
-        ("ui_origins", Value::Array(origins)),
+        ("public_url", doc["publicUrl"].clone()),
     ]);
     let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|err| panic!("{err:?}"));
     ServerCfg {
         policy: guard_policy_for(&cfg),
-        ui_origins: cfg.ui_origins.clone(),
         ingest: bfm_server::IngestLimits::of(&cfg),
     }
 }

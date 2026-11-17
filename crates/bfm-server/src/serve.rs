@@ -357,7 +357,6 @@ mod tests {
             backend.clone(),
             crate::ServerCfg {
                 policy: crate::transport::guard_policy_for(&cfg),
-                ui_origins: Vec::new(),
                 ingest: crate::IngestLimits::of(&cfg),
             },
         ));

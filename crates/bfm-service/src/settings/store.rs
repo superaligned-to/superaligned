@@ -766,17 +766,6 @@ impl SettingsStore {
         Ok(())
     }
 
-    pub async fn write(
-        &mut self,
-        patch: &Value,
-        actor: &str,
-        at: &str,
-    ) -> Result<WriteOutcome, SettingsError> {
-        let outcome = write_store(&self.config, patch, actor, at).await?;
-        self.snapshot = outcome.effective.clone();
-        Ok(outcome)
-    }
-
     pub async fn describe(
         &self,
         env: &bfm_core::compat::Env,
@@ -1073,7 +1062,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_handle_re_reads_the_store_it_writes() {
+    async fn the_handle_re_reads_the_store_on_refresh() {
         let dir = temp_dir("memory-settings-handle-");
         let config = config_at(&dir.path().to_string_lossy());
         let mut handle = open_settings(&config)
@@ -1083,22 +1072,9 @@ mod tests {
             effective_get(handle.read(), "judge_enabled"),
             Some(&Value::Bool(true))
         );
-        handle
-            .write(
-                &patch(r#"{"judge_enabled":false}"#),
-                "google:abc",
-                "2026-10-16T00:00:00.000Z",
-            )
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(
-            effective_get(handle.read(), "judge_enabled"),
-            Some(&Value::Bool(false)),
-            "the handle's snapshot follows its own write"
-        );
         write_store(
             &config,
-            &patch(r#"{"judge_enabled":true}"#),
+            &patch(r#"{"judge_enabled":false}"#),
             "google:abc",
             "2026-10-16T00:00:01.000Z",
         )
@@ -1106,7 +1082,7 @@ mod tests {
         .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             effective_get(handle.read(), "judge_enabled"),
-            Some(&Value::Bool(false)),
+            Some(&Value::Bool(true)),
             "the snapshot is stale until it is refreshed"
         );
         handle
@@ -1115,7 +1091,7 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             effective_get(handle.read(), "judge_enabled"),
-            Some(&Value::Bool(true))
+            Some(&Value::Bool(false))
         );
     }
 

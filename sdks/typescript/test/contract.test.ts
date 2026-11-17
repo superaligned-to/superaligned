@@ -28,13 +28,8 @@ const operations = Object.entries(spec.paths).flatMap(([path, methods]) =>
 )
 
 const notImplemented = [
-  'capabilities',
   'diagnostics',
   'settings.get',
-  'settings.update',
-  'settings.testConnections',
-  'memories.counts',
-  'memories.changes',
   'memories.confirm',
   'graph',
   'recalls.diagnose',

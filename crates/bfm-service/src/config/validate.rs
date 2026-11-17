@@ -157,7 +157,13 @@ pub(crate) fn validate(
         }
         Validator::Url { transform } => match value {
             Value::String(text) => match url::Url::parse(text) {
-                Ok(_) => Some(Value::String(apply_transform(transform, text))),
+                Ok(u) if matches!(u.scheme(), "http" | "https") => {
+                    Some(Value::String(apply_transform(transform, text)))
+                }
+                Ok(_) => {
+                    issue(issues, path, "must be an http or https url");
+                    None
+                }
                 Err(_) => {
                     issue(issues, path, "Invalid url");
                     None
@@ -220,43 +226,6 @@ pub(crate) fn validate(
                         enum_values(values),
                         type_name(other)
                     ),
-                );
-                None
-            }
-        },
-        Validator::StrList { min1 } => match value {
-            Value::Array(items) => {
-                let before = issues.len();
-                let mut out = Vec::with_capacity(items.len());
-                for (index, item) in items.iter().enumerate() {
-                    path.push(index.to_string());
-                    match item {
-                        Value::String(text) => {
-                            if min1 && text.is_empty() {
-                                issue(issues, path, "String must contain at least 1 character(s)");
-                            } else {
-                                out.push(Value::String(text.clone()));
-                            }
-                        }
-                        other => issue(
-                            issues,
-                            path,
-                            format!("Expected string, received {}", type_name(other)),
-                        ),
-                    }
-                    path.pop();
-                }
-                if issues.len() == before {
-                    Some(Value::Array(out))
-                } else {
-                    None
-                }
-            }
-            other => {
-                issue(
-                    issues,
-                    path,
-                    format!("Expected array, received {}", type_name(other)),
                 );
                 None
             }

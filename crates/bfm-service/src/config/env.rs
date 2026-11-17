@@ -21,7 +21,7 @@ pub const ENV_KEYS: [EnvKey; 16] = [
     ek("BFM_LOG_LEVEL", "log_level", true),
     ek("BFM_LISTEN_ADDRESS", "listen_address", false),
     ek("BFM_LISTEN_PORT", "listen_port", false),
-    ek("BFM_PUBLIC_URL", "ui_origins", false),
+    ek("BFM_PUBLIC_URL", "public_url", false),
     ek("BFM_LLM_PROVIDER", "llm_provider", false),
     ek("BFM_LLM_BASE_URL", "llm_base_url", false),
     ek("BFM_MODEL_FAST", "model_fast", false),
@@ -59,14 +59,7 @@ pub fn env_config(env: &Env, data_dir: &str, storage_driver: &str) -> Value {
         let Some(v) = trimmed(env, e.name) else {
             continue;
         };
-        match e.key {
-            "ui_origins" => {
-                m.insert(e.key.to_owned(), Value::Array(vec![s(&v)]));
-            }
-            _ => {
-                m.insert(e.key.to_owned(), s(&v));
-            }
-        }
+        m.insert(e.key.to_owned(), s(&v));
     }
     Value::Object(m)
 }
@@ -103,7 +96,7 @@ mod tests {
         assert_eq!(cfg.listen_port, 8787);
         assert_eq!(cfg.pg_pool_max, 10);
         assert_eq!(cfg.http_max_connections, 64);
-        assert!(cfg.ui_origins.is_empty());
+        assert_eq!(cfg.public_url, None);
     }
 
     #[test]
@@ -120,7 +113,7 @@ mod tests {
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.listen_address, "127.0.0.1");
         assert_eq!(cfg.listen_port, 18787);
-        assert_eq!(cfg.ui_origins, ["http://bfm.test"]);
+        assert_eq!(cfg.public_url.as_deref(), Some("http://bfm.test"));
         assert_eq!(cfg.embedding_base_url, "http://emb.test/v1");
         assert_eq!(cfg.embedding_dimensions, Some(768));
         assert_eq!(cfg.pg_pool_max, 20);

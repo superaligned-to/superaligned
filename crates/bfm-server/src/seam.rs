@@ -179,9 +179,4 @@ pub trait Auth: Send + Sync + 'static {
         principal: &'a Self::Principal,
         req: &'a AccessRequest<'a>,
     ) -> Fut<'a, Result<Grant, Fail>>;
-
-    /// The `access-control-allow-headers` value sent to allowed browser origins.
-    fn cors_allow_headers(&self) -> &'static str {
-        "content-type"
-    }
 }

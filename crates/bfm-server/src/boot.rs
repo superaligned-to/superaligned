@@ -319,7 +319,6 @@ async fn assemble<S: StorageLike + 'static>(
         backend,
         ServerCfg {
             policy: guard_policy_for(&cfg),
-            ui_origins: cfg.ui_origins.clone(),
             ingest: crate::IngestLimits::of(&cfg),
         },
     ));

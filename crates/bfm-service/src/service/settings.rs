@@ -1,7 +1,7 @@
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use crate::settings::{SettingsError, SettingsStore, StoreEntries, WriteOutcome};
+use crate::settings::{SettingsError, SettingsStore, StoreEntries};
 
 pub struct SharedSettings {
     inner: Mutex<SettingsStore>,
@@ -21,15 +21,6 @@ impl SharedSettings {
 
     pub async fn refresh(&self) -> Result<(), SettingsError> {
         self.inner.lock().await.refresh().await
-    }
-
-    pub async fn write(
-        &self,
-        patch: &Value,
-        actor: &str,
-        at: &str,
-    ) -> Result<WriteOutcome, SettingsError> {
-        self.inner.lock().await.write(patch, actor, at).await
     }
 }
 

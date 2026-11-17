@@ -130,48 +130,53 @@ async fn a_content_type_is_required_only_when_a_request_carries_a_body() {
 }
 
 #[tokio::test]
-async fn cors_allows_only_content_type_and_rejects_foreign_origins() {
+async fn a_browser_origin_passes_only_when_it_is_the_server_itself() {
     let doc = fixture();
     let live = boot(local_auth(), Arc::new(Stub), server_cfg(&doc)).await;
     let host = format!("127.0.0.1:{}", live.port);
+    let from = |origin: &str| {
+        serde_json::json!({
+            "method": "GET",
+            "target": "/v1/health",
+            "headers": [["Host", "{host}"], ["Origin", origin]]
+        })
+    };
+    let own = parse(
+        &exchange(live.port, wire(&from("http://{host}"), &host)).await,
+        &host,
+    );
+    assert_eq!(own.status, 200, "{}", own.body);
+    for origin in [
+        "https://app.example",
+        "http://localhost:3000",
+        "http://127.0.0.1:1",
+        "null",
+    ] {
+        let denied = parse(
+            &exchange(live.port, wire(&from(origin), &host)).await,
+            &host,
+        );
+        assert_eq!(denied.status, 403, "{origin}");
+        assert!(
+            denied.body.contains("is not this server's own origin"),
+            "{}",
+            denied.body
+        );
+        assert!(!denied.headers.contains_key("access-control-allow-origin"));
+    }
+
     let preflight = serde_json::json!({
         "method": "OPTIONS",
         "target": "/v1/memories",
         "headers": [
             ["Host", "{host}"],
             ["Origin", "https://app.example"],
-            ["Access-Control-Request-Method", "POST"],
-            ["Access-Control-Request-Headers", "content-type"]
+            ["Access-Control-Request-Method", "POST"]
         ]
     });
-    let allowed = parse(&exchange(live.port, wire(&preflight, &host)).await, &host);
-    assert_eq!(allowed.status, 204);
-    assert_eq!(
-        allowed
-            .headers
-            .get("access-control-allow-headers")
-            .map(String::as_str),
-        Some("content-type")
-    );
-    assert_eq!(
-        allowed
-            .headers
-            .get("access-control-allow-origin")
-            .map(String::as_str),
-        Some("https://app.example")
-    );
-
-    let foreign = serde_json::json!({
-        "method": "GET",
-        "target": "/v1/health",
-        "headers": [
-            ["Host", "{host}"],
-            ["Origin", "https://evil.example"]
-        ]
-    });
-    let denied = parse(&exchange(live.port, wire(&foreign, &host)).await, &host);
-    assert_eq!(denied.status, 403);
-    assert!(!denied.headers.contains_key("access-control-allow-origin"));
+    let refused = parse(&exchange(live.port, wire(&preflight, &host)).await, &host);
+    assert_eq!(refused.status, 403);
+    assert!(!refused.headers.contains_key("access-control-allow-origin"));
 }
 
 #[tokio::test]
@@ -243,24 +248,4 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
             .any(|l| l.contains(r#""msg":"request failed""#))
     );
     bfm_core::log::set_sink(None);
-}
-
-#[tokio::test]
-async fn the_stale_ok_header_marks_the_hit_under_the_bfm_name_only() {
-    let doc = fixture();
-    let live = boot(local_auth(), Arc::new(Stub), server_cfg(&doc)).await;
-    let host = format!("127.0.0.1:{}", live.port);
-    let name = "x-bfm-stale-ok";
-    let target = format!("/v1/graph?asOf={name}");
-    let req = serde_json::json!({
-        "method": "GET",
-        "target": target,
-        "headers": [["Host", &host], [name, "30"]]
-    });
-    let first = parse(&exchange(live.port, wire(&req, &host)).await, &host);
-    assert_eq!(first.status, 200, "{}", first.body);
-    assert!(!first.headers.contains_key("x-bfm-cache"));
-    let hit = parse(&exchange(live.port, wire(&req, &host)).await, &host);
-    assert_eq!(hit.status, 200);
-    assert!(hit.headers.contains_key("x-bfm-cache"));
 }

@@ -7,13 +7,8 @@ use crate::ops::{self, Op, Verb};
 const DOC: &str = include_str!("../contracts/openapi.json");
 
 const NOT_YET: &[&str] = &[
-    "capabilities",
     "diagnostics",
     "settings.get",
-    "settings.update",
-    "settings.testConnections",
-    "memories.counts",
-    "memories.changes",
     "memories.confirm",
     "recalls.diagnose",
     "recalls.diagnosis",
