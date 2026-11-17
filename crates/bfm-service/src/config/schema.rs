@@ -666,7 +666,7 @@ pub(crate) const FIELDS: [Field; 73] = [
     },
     Field {
         key: "allow_open_network",
-        mutability: Mutability::ReadOnly { registry: 43 },
+        mutability: Mutability::ReadOnly { registry: 37 },
         scope: Scope::Config,
         default: Default::Bool(false),
         validator: Validator::Boolish,
