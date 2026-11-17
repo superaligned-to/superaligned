@@ -426,7 +426,7 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
 
                 hooks.capture_prompt(&params, &prompt);
 
-                if bfm_core::recall::gated(&prompt) {
+                if bfm_core::recall::skipped(&prompt) {
                     return Ok(ContextReply::default());
                 }
 

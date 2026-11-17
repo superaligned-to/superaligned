@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::reply::{Reply, err_body, err_reply, fail_reply, not_found};
 use crate::routes::{HEALTHZ_PRODUCT, MAX_BODY, match_route};
-use crate::seam::{AccessRequest, Backend, Call, Fail, Gate, McpCall, Out};
+use crate::seam::{AccessRequest, Auth, Backend, Call, Fail, McpCall, Out};
 use crate::swr::{Swr, ttl_of};
 use bfm_core::log;
 
@@ -44,10 +44,10 @@ impl IngestLimits {
     }
 }
 
-/// The HTTP/MCP request pipeline; the gate supplies identity and access, the
+/// The HTTP/MCP request pipeline; the auth supplies identity and access, the
 /// backend serves admitted calls.
-pub struct Server<G: Gate> {
-    pub(crate) gate: G,
+pub struct Server<G: Auth> {
+    pub(crate) auth: G,
     pub(crate) backend: Arc<dyn Backend<G::Principal>>,
     pub(crate) policy: GuardPolicy,
     allowed: Vec<String>,
@@ -143,7 +143,7 @@ async fn read_body(
     serde_json::from_str::<Value>(&text).map_err(|_| Fail::range("request body is not valid JSON"))
 }
 
-/// An over-limit body becomes `MAX_BODY + 1` bytes so a gate's endpoint can
+/// An over-limit body becomes `MAX_BODY + 1` bytes so an auth's endpoint can
 /// still answer 413 itself.
 async fn capped_bytes(body: Incoming) -> Vec<u8> {
     match Limited::new(body, MAX_BODY).collect().await {
@@ -152,11 +152,11 @@ async fn capped_bytes(body: Incoming) -> Vec<u8> {
     }
 }
 
-impl<G: Gate> Server<G> {
+impl<G: Auth> Server<G> {
     #[must_use]
-    pub fn new(gate: G, backend: Arc<dyn Backend<G::Principal>>, cfg: ServerCfg) -> Self {
+    pub fn new(auth: G, backend: Arc<dyn Backend<G::Principal>>, cfg: ServerCfg) -> Self {
         Self {
-            gate,
+            auth,
             backend,
             policy: cfg.policy,
             allowed: cfg.ui_origins,
@@ -238,9 +238,9 @@ impl<G: Gate> Server<G> {
             );
         }
 
-        if self.gate.claims(&method, &url.pathname) {
+        if self.auth.claims(&method, &url.pathname) {
             let bytes = capped_bytes(body).await;
-            let reply = self.gate.exempt(&head, &bytes).await;
+            let reply = self.auth.exempt(&head, &bytes).await;
             return reply.unwrap_or_else(|| {
                 err_reply(404, &format!("no such route: {method} {}", url.pathname))
             });
@@ -264,7 +264,7 @@ impl<G: Gate> Server<G> {
             extra.push(("vary".to_owned(), "origin".to_owned()));
             extra.push((
                 "access-control-allow-headers".to_owned(),
-                self.gate.cors_allow_headers().to_owned(),
+                self.auth.cors_allow_headers().to_owned(),
             ));
             extra.push((
                 "access-control-allow-methods".to_owned(),
@@ -310,7 +310,7 @@ impl<G: Gate> Server<G> {
     ) -> Result<Reply, Fail> {
         let method = head.method.as_str();
         self.backend.refresh().await?;
-        let admitted = match self.gate.authenticate(head, url).await {
+        let admitted = match self.auth.authenticate(head, url).await {
             Ok(admitted) => admitted,
             Err(reply) => return Ok(reply),
         };
@@ -349,7 +349,7 @@ impl<G: Gate> Server<G> {
             body: &body,
             rpc,
         };
-        let grant = match self.gate.access(&admitted.principal, &request).await {
+        let grant = match self.auth.access(&admitted.principal, &request).await {
             Ok(grant) => grant,
             Err(fail) => return Ok(refuse(rpc, &body, &fail)),
         };

@@ -19,9 +19,9 @@ cargo install cargo-deny --version 0.20.2 --locked
 pnpm install --frozen-lockfile
 ```
 
-## The gate
+## Checks
 
-`pnpm check:all` is the one gate, locally and in CI. It needs disposable
+`pnpm check:all` is the one check command, locally and in CI. It needs disposable
 services: PostgreSQL 18 with pgvector and PostgreSQL 18 without pgvector. CI
 pins both by image digest.
 
@@ -39,16 +39,16 @@ the embedded PostgreSQL tests need outbound HTTPS for the pinned downloads.
 
 `apps/desktop` is its own Cargo project with its own `Cargo.lock` and is not
 part of `check:all`. `pnpm check:desktop` runs its fmt, clippy and tests; CI
-should run it as a separate macOS job, not in the Linux gate. The updater
+should run it as a separate macOS job, not in the Linux checks. The updater
 stays behind the `updater` cargo feature until a signing key and endpoint
 exist. Never commit the key: pass it through `TAURI_SIGNING_PRIVATE_KEY`.
 
 ## SDKs
 
 `sdks/typescript`, `sdks/rust` and `sdks/python` are independent projects, not
-part of `check:all` or the root Cargo workspace. Run each gate from its own
+part of `check:all` or the root Cargo workspace. Run each check script from its own
 directory: `pnpm install --frozen-lockfile && pnpm run check` for TypeScript,
-`scripts/check` for Rust and for Python. Add `--live` to the Python gate, or set
+`scripts/check` for Rust and for Python. Add `--live` to the Python checks, or set
 `BFM_LIVE_BIN` for the other two, to run the live lane against a server built
 with `cargo build -p bfm-cli --bin bfm`. `docs/openapi.json` is the one
 contract: after a route change run `bfm openapi --write docs/openapi.json`,
@@ -98,7 +98,7 @@ boundary rather than compressing it.
 ## Commits
 
 Use `type(scope): summary`, with `!` for a breaking change, and keep one theme
-per commit. Run the gate before review and report any check you could not run.
+per commit. Run the checks before review and report any check you could not run.
 Add the test that would fail without the change. Never commit live
 configuration, credentials or data directories. Contributions are accepted
 under the [MIT License](LICENSE).

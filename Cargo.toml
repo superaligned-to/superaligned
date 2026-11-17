@@ -40,7 +40,7 @@ unsafe_code = "forbid"
 # it (clippy requires explicit priorities when a member lint differs from its
 # group).
 all = { level = "deny", priority = -1 }
-# The gate runs clippy with `-D warnings`, so these two are as fatal as `deny`
+# The checks run clippy with `-D warnings`, so these two are as fatal as `deny`
 # unless a site carries an `#[allow]`; every such site is recorded in the debt
 # list below and reviewed when it is added.
 unwrap_used = "warn"

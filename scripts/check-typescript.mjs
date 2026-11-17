@@ -450,7 +450,7 @@ function checkCompilerConfigs(files, configs, errors) {
  * authored TS/TSX/MTS/CTS is parsed, while JS/assets/declarations prove imports.
  * `configs` contains tsconfig JSON/JSONC files, including inherited configs.
  * Optional `manifests` contains { path, source } package.json export contracts.
- * This does not replace tsc --noEmit: compiler diagnostics run in the gate.
+ * This does not replace tsc --noEmit: compiler diagnostics run in the checks.
  */
 export function checkTypeScript({ files, configs, baseline = LEGACY_UNSAFE_BASELINE, manifests = [] }) {
   const normalizedFiles = files.map((file) => ({ ...file, path: normalized(file.path) }));

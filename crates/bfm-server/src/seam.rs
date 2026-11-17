@@ -103,7 +103,7 @@ pub trait Backend<P = ()>: Send + Sync + 'static {
     fn mcp<'a>(&'a self, call: &'a McpCall<'a, P>) -> Fut<'a, Result<Value, Fail>>;
 }
 
-/// A caller the gate let through, and whether it presented a bearer credential.
+/// A caller that passed authentication, and whether it presented a bearer credential.
 ///
 /// A bearer-carrying request is not a browser form post, so the pipeline skips
 /// the browser-origin guard and the JSON content-type requirement for it.
@@ -145,10 +145,10 @@ impl Grant {
 
 /// Decides who a request is and what it may touch; the edition-specific part of
 /// the pipeline.
-pub trait Gate: Send + Sync + 'static {
+pub trait Auth: Send + Sync + 'static {
     type Principal: Send + Sync + 'static;
 
-    /// Whether this gate serves `pathname` itself, before authentication.
+    /// Whether this implementation serves `pathname` itself, before authentication.
     fn claims(&self, _method: &str, _pathname: &str) -> bool {
         false
     }

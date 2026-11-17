@@ -1976,7 +1976,7 @@
   "corrections": {
     "scenarios": [
       {
-        "name": "apply-gates",
+        "name": "apply-checks",
         "floor": 0.7,
         "now": "2026-06-15T12:00:00.000Z",
         "seeds": [

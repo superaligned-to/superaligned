@@ -175,8 +175,8 @@ name = "wire_http_transport"
 path = "tests/wire/http_transport.rs"
 
 [[test]]
-name = "wire_gate_seam"
-path = "tests/wire/gate_seam.rs"
+name = "wire_auth_seam"
+path = "tests/wire/auth_seam.rs"
 
 
 [[test]]

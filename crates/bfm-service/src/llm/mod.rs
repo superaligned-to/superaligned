@@ -336,7 +336,7 @@ pub struct LlmClient {
 }
 
 impl LlmClient {
-    /// `complete`: resolve the model, acquire the gate, drive the transport.
+    /// `complete`: resolve the model, acquire a slot, drive the transport.
     pub async fn complete(&self, request: &CompleteRequest) -> Result<CompletionResult, LlmError> {
         let (fast, deep) = (self.options.models)();
         let model = match request.tier {
@@ -615,7 +615,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_gate_counts_in_flight_and_refuses_a_full_queue() {
+    async fn the_limiter_counts_in_flight_and_refuses_a_full_queue() {
         struct Pending;
         impl Transport for Pending {
             fn complete<'a>(

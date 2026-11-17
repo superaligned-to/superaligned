@@ -433,7 +433,7 @@
   },
   {
     "name": "ingest_log",
-    "description": "Page through the ingest log, newest first. Without since it reads a bounded window at the end of the queue. It carries what the pipeline deliberately did not memorise — text refused by the judge, text under the importance floor, and turns dropped at the buffer gate — beside the verdict trail for everything else. Retained text is access-controlled: callers may read entries allowed by their access context, while the generic admin capability can read every entry. Text reads are budgeted and audited; a refused text read returns the entry redacted. See system_diagnostics with section ingest for the aggregate the slices explain.",
+    "description": "Page through the ingest log, newest first. Without since it reads a bounded window at the end of the queue. It carries what the pipeline deliberately did not memorise — text refused by the judge, text under the importance floor, and turns dropped at the buffer auth — beside the verdict trail for everything else. Retained text is access-controlled: callers may read entries allowed by their access context, while the generic admin capability can read every entry. Text reads are budgeted and audited; a refused text read returns the entry redacted. See system_diagnostics with section ingest for the aggregate the slices explain.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,

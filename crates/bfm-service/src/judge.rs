@@ -1,4 +1,4 @@
-//! The durability judge: a second, cheap gate after the heuristic.
+//! The durability judge: a second, cheap check after the heuristic.
 //!
 //! The heuristic scores what a fact looks like; the judge asks whether it will
 //! still be true and useful later. Runs on the fast tier — this fires per

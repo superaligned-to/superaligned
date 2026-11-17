@@ -2,7 +2,7 @@
 //!
 //! `fixtures/curation/memory-ops-cases.json`'s `purge` section is recorded
 //! from the reference implementation: a seeded corpus with
-//! one record per gate, the three ledgers a purge erases from, and the vector
+//! one record per check, the three ledgers a purge erases from, and the vector
 //! sidecar. Each run replays against a fresh store and compares the report,
 //! the surviving memories and the bytes of every file the purge rewrites.
 

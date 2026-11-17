@@ -112,8 +112,8 @@ pub async fn read_recall_feedback(data_dir: &Path) -> Result<Vec<RecallFeedbackE
 
 /// `appendRecallFeedback`: never throws — a verdict is advisory.
 pub async fn append_recall_feedback(data_dir: &Path, entry: &RecallFeedbackEntry) {
-    let gate = recall_feedback_path(data_dir);
-    one_per_file(&gate, || async {
+    let lock_path = recall_feedback_path(data_dir);
+    one_per_file(&lock_path, || async {
         let target = recall_feedback_path(data_dir);
         let line = match serde_json::to_string(entry) {
             Ok(line) => line,

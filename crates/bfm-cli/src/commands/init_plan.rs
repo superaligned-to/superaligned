@@ -654,18 +654,18 @@ pub enum Probe {
     Failed(Vec<&'static str>),
 }
 
-pub struct Gate {
+pub struct SaveChoice {
     pub save: bool,
     pub auto_start: bool,
 }
 
-pub fn gate(p: &Probe, save_anyway: bool) -> Gate {
+pub fn save_choice(p: &Probe, save_anyway: bool) -> SaveChoice {
     match p {
-        Probe::Failed(_) => Gate {
+        Probe::Failed(_) => SaveChoice {
             save: save_anyway,
             auto_start: false,
         },
-        _ => Gate {
+        _ => SaveChoice {
             save: true,
             auto_start: true,
         },
@@ -1113,7 +1113,7 @@ mod tests {
 
     #[test]
     fn a_declined_probe_saves_and_reports_not_verified() {
-        let g = gate(&Probe::Declined, false);
+        let g = save_choice(&Probe::Declined, false);
         assert!(g.save && g.auto_start);
         assert_eq!(
             final_line(&Probe::Declined, true),
@@ -1132,9 +1132,9 @@ mod tests {
     #[test]
     fn a_failed_probe_saves_only_when_asked_and_never_auto_starts() {
         let p = Probe::Failed(vec!["credentials", "incompatible"]);
-        let no = gate(&p, false);
+        let no = save_choice(&p, false);
         assert!(!no.save && !no.auto_start);
-        let yes = gate(&p, true);
+        let yes = save_choice(&p, true);
         assert!(yes.save && !yes.auto_start);
         assert_eq!(
             final_line(&p, true),

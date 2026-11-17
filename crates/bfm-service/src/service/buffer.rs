@@ -26,24 +26,24 @@ pub struct PendingEntry {
 
 pub struct SharedBuffer {
     inner: Mutex<TurnBuffer>,
-    gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    key_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl SharedBuffer {
     pub fn new(now: impl Fn() -> f64 + Send + Sync + 'static) -> Self {
         Self {
             inner: Mutex::new(TurnBuffer::new(now)),
-            gates: Mutex::new(HashMap::new()),
+            key_locks: Mutex::new(HashMap::new()),
         }
     }
 
-    pub async fn gate(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
-        let gate = {
-            let mut gates = self.gates.lock().unwrap_or_else(|e| e.into_inner());
-            gates.retain(|_, g| Arc::strong_count(g) > 1);
-            Arc::clone(gates.entry(key.to_owned()).or_default())
+    pub async fn key_lock(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut key_locks = self.key_locks.lock().unwrap_or_else(|e| e.into_inner());
+            key_locks.retain(|_, g| Arc::strong_count(g) > 1);
+            Arc::clone(key_locks.entry(key.to_owned()).or_default())
         };
-        gate.lock_owned().await
+        lock.lock_owned().await
     }
 
     pub fn lock(&self) -> MutexGuard<'_, TurnBuffer> {

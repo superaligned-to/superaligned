@@ -1,6 +1,6 @@
 ## What changed
 
-<!-- One or two sentences. Name the surface: crate, app, docs, or gate. -->
+<!-- One or two sentences. Name the surface: crate, app, docs, or checks. -->
 
 ## Why
 

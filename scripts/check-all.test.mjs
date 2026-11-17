@@ -1,29 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkGateEnvironment, gateSteps } from "./check-all.mjs";
+import { checkEnvironment, checkSteps } from "./check-all.mjs";
 
 const environment = {
   BFM_TEST_DATABASE_URL: "postgres://localhost/native_test",
   BFM_TEST_PORTABLE_DATABASE_URL: "postgres://localhost/portable_test",
 };
 
-test("the full gate requires every external service and an unprivileged supported host", () => {
-  assert.deepEqual(checkGateEnvironment(environment, { uid: 501, platform: "darwin", arch: "arm64" }), []);
+test("the full check run requires every external service and an unprivileged supported host", () => {
+  assert.deepEqual(checkEnvironment(environment, { uid: 501, platform: "darwin", arch: "arm64" }), []);
   for (const variable of Object.keys(environment)) {
     const incomplete = { ...environment, [variable]: "" };
     assert.ok(
-      checkGateEnvironment(incomplete, { uid: 501, platform: "darwin", arch: "arm64" }).some((error) =>
+      checkEnvironment(incomplete, { uid: 501, platform: "darwin", arch: "arm64" }).some((error) =>
         error.includes(variable),
       ),
     );
   }
   assert.ok(
-    checkGateEnvironment(environment, { uid: 0, platform: "linux", arch: "x64" }).some((error) =>
-      error.includes("root"),
-    ),
+    checkEnvironment(environment, { uid: 0, platform: "linux", arch: "x64" }).some((error) => error.includes("root")),
   );
   assert.ok(
-    checkGateEnvironment(environment, { uid: 501, platform: "win32", arch: "x64" }).some((error) =>
+    checkEnvironment(environment, { uid: 501, platform: "win32", arch: "x64" }).some((error) =>
       error.includes("embedded"),
     ),
   );
@@ -31,15 +29,15 @@ test("the full gate requires every external service and an unprivileged supporte
 
 test("native and portable mode require distinct database endpoints", () => {
   assert.ok(
-    checkGateEnvironment(
+    checkEnvironment(
       { ...environment, BFM_TEST_PORTABLE_DATABASE_URL: environment.BFM_TEST_DATABASE_URL },
       { uid: 501, platform: "linux", arch: "x64" },
     ).some((error) => error.includes("distinct")),
   );
 });
 
-test("the gate orders format and lint, types, builds, guards and all test lanes", () => {
-  const steps = gateSteps(environment);
+test("the check run orders format and lint, types, builds, guards and all test lanes", () => {
+  const steps = checkSteps(environment);
   const names = steps.map((step) => step.name);
   assert.ok(names.indexOf("biome") < names.indexOf("typescript"));
   assert.ok(names.indexOf("typescript") < names.indexOf("javascript-build"));
@@ -53,7 +51,7 @@ test("the gate orders format and lint, types, builds, guards and all test lanes"
     "rust-all-features",
     "postgres-portable",
   ]) {
-    assert.ok(names.includes(lane), `${lane} must remain in the full gate`);
+    assert.ok(names.includes(lane), `${lane} must remain in the full check run`);
   }
   for (const lane of ["rust-default", "rust-minimal", "rust-all-features"]) {
     const step = steps.find((candidate) => candidate.name === lane);
@@ -69,7 +67,7 @@ test("the gate orders format and lint, types, builds, guards and all test lanes"
 });
 
 test("committed bundle freshness is checked without writing before workspace builds", () => {
-  const steps = gateSteps(environment);
+  const steps = checkSteps(environment);
   const freshnessIndex = steps.findIndex((step) => step.name === "committed-bundle-freshness");
   const buildIndex = steps.findIndex((step) => step.name === "javascript-build");
   assert.ok(freshnessIndex >= 0, "a committed bundle must be compared before any build can overwrite it");

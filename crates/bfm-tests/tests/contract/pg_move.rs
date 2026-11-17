@@ -1,6 +1,6 @@
 //! The PostgreSQL `move_memory` lane.
 //!
-//! Gated on `BFM_TEST_DATABASE_URL`; without it every test returns early
+//! Needs `BFM_TEST_DATABASE_URL`; without it every test returns early
 //! with a note, as the other PostgreSQL lanes do. One row-locked
 //! transaction that retargets the namespace, refuses an identity mismatch, a
 //! missing row and a record that changed since it was read, and treats an

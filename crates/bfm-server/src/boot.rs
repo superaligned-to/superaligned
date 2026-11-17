@@ -30,9 +30,9 @@ use tokio::task::JoinHandle;
 use crate::backend::ServiceBackend;
 use crate::boot_llm::{build_client, models_cell, sync_models};
 use crate::boot_observe;
-use crate::local::LocalGate;
+use crate::local::LocalAuth;
 use crate::pipeline::{Server, ServerCfg};
-use crate::seam::{Backend, Gate};
+use crate::seam::{Auth, Backend};
 use crate::serve::{listen, serve};
 use crate::transport::{GuardPolicy, guard_policy_for};
 use bfm_core::log;
@@ -135,9 +135,9 @@ pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .build()
 }
 /// What an edition adds to the shared boot: its settings overlay, where
-/// namespaces come from, and the gate and backend it serves.
+/// namespaces come from, and the auth and backend it serves.
 pub trait Edition: Send + Sync + 'static {
-    type Gate: Gate;
+    type Auth: Auth;
 
     fn resolve_settings(&self, cfg: &Config, store: &StoreEntries) -> StoreEntries {
         bfm_service::settings::resolve(cfg, store)
@@ -157,7 +157,7 @@ pub trait Edition: Send + Sync + 'static {
         guard_policy_for(cfg)
     }
 
-    /// Wraps the assembled engine backend in this edition's gate and backend.
+    /// Wraps the assembled engine backend in this edition's auth and backend.
     ///
     /// # Errors
     ///
@@ -165,7 +165,7 @@ pub trait Edition: Send + Sync + 'static {
     fn serve<S: StorageLike + 'static>(
         &self,
         engine: Engine<S>,
-    ) -> Result<Serving<Self::Gate>, BootError>;
+    ) -> Result<Serving<Self::Auth>, BootError>;
 }
 
 fn configured_namespaces(e: &Eff<'_>) -> Vec<String> {
@@ -185,8 +185,8 @@ fn configured_namespaces(e: &Eff<'_>) -> Vec<String> {
     namespaces
 }
 
-/// The gate and backend an edition serves requests through.
-pub type Serving<G> = (G, Arc<dyn Backend<<G as Gate>::Principal>>);
+/// the auth and backend an edition serves requests through.
+pub type Serving<G> = (G, Arc<dyn Backend<<G as Auth>::Principal>>);
 
 /// The engine boot assembled, handed to the edition before serving.
 pub struct Engine<S: StorageLike + 'static> {
@@ -201,15 +201,15 @@ pub struct Engine<S: StorageLike + 'static> {
 pub struct Local;
 
 impl Edition for Local {
-    type Gate = LocalGate;
+    type Auth = LocalAuth;
 
     fn serve<S: StorageLike + 'static>(
         &self,
         engine: Engine<S>,
-    ) -> Result<Serving<LocalGate>, BootError> {
+    ) -> Result<Serving<LocalAuth>, BootError> {
         let write_namespace = engine.backend.cfg.default_namespace.clone();
-        let gate = LocalGate::new(engine.read_namespaces, write_namespace);
-        Ok((gate, Arc::new(engine.backend)))
+        let auth = LocalAuth::new(engine.read_namespaces, write_namespace);
+        Ok((auth, Arc::new(engine.backend)))
     }
 }
 
@@ -408,14 +408,14 @@ async fn assemble<S: StorageLike + 'static, E: Edition>(
     let aclp_namespaces = read_namespaces.clone();
     let warm_namespaces = read_namespaces.clone();
     let stats_namespaces = (!opts.quiet).then(|| read_namespaces.clone());
-    let (gate, backend) = edition.serve(Engine {
+    let (auth, backend) = edition.serve(Engine {
         backend,
         read_namespaces,
         entries,
         port: addr.port(),
     })?;
     let http = Arc::new(Server::new(
-        gate,
+        auth,
         backend,
         ServerCfg {
             policy: edition.guard_policy(&cfg),

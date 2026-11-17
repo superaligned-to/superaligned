@@ -23,7 +23,7 @@ use tokio_postgres::NoTls;
 enum Hold {
     Sleep(Duration),
     Barrier(usize),
-    Gate,
+    Release,
 }
 
 struct Probe {
@@ -89,7 +89,7 @@ impl Transport for Fake {
                     };
                     let _ = tokio::time::timeout(Duration::from_secs(20), wait).await;
                 }
-                Hold::Gate => {
+                Hold::Release => {
                     if let Ok(permit) = p.release.acquire().await {
                         permit.forget();
                     }
@@ -389,7 +389,7 @@ fn a_refused_api_key_is_unavailable_and_leaks_no_provider_detail() {
 #[test]
 fn a_turn_arriving_mid_extraction_is_kept_and_extracted_once() {
     on_worker(async {
-        let Some(fx) = fixture(Hold::Gate).await else {
+        let Some(fx) = fixture(Hold::Release).await else {
             return;
         };
         let first = {

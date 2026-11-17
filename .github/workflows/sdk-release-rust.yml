@@ -44,7 +44,7 @@ jobs:
         with:
           tool: cargo-deny@0.20.2
 
-      - name: Run the SDK gate
+      - name: Run the SDK checks
         run: scripts/check
 
       - name: Dry-run the publish

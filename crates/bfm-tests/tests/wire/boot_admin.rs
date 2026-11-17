@@ -93,10 +93,10 @@ fn an_unobserved_harness_event_is_a_no_op() {
         };
         let turn =
             json!({"sessionKey": "s1", "role": "user", "content": "the release moves to Friday"});
-        let mut gated = turn.clone();
-        gated["harnessEvent"] = json!("tool.completed");
+        let mut skipped = turn.clone();
+        skipped["harnessEvent"] = json!("tool.completed");
         assert_eq!(
-            text_of(&tool(port, "turn_observe", gated).await),
+            text_of(&tool(port, "turn_observe", skipped).await),
             json!({"extracted": 0})
         );
         assert_eq!(stored().await, 0);

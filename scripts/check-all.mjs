@@ -8,7 +8,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // GEN-EP-009/010: tests that return early without infrastructure must not make
 // a local run greener than CI. Dedicated native and portable databases are
 // required because PG_VECTOR_MODE asserts the server's mode; it cannot set it.
-export function checkGateEnvironment(environment, host) {
+export function checkEnvironment(environment, host) {
   const errors = [];
   for (const variable of ["BFM_TEST_DATABASE_URL", "BFM_TEST_PORTABLE_DATABASE_URL"]) {
     if (!environment[variable]?.trim())
@@ -23,12 +23,12 @@ export function checkGateEnvironment(environment, host) {
   if (host.uid === 0)
     errors.push("Run as a normal user: root skips filesystem permission coverage and cannot run embedded initdb");
   if (!["darwin", "linux"].includes(host.platform) || !["arm64", "x64"].includes(host.arch)) {
-    errors.push("The full gate requires embedded PostgreSQL support: macOS 15+ or Linux, arm64 or x64");
+    errors.push("The full check run requires embedded PostgreSQL support: macOS 15+ or Linux, arm64 or x64");
   }
   return errors;
 }
 
-export function gateSteps(environment) {
+export function checkSteps(environment) {
   const native = { BFM_TEST_PG_VECTOR_MODE: "native", BFM_TEST_EMBEDDED_PG: "1" };
   return [
     { name: "biome", command: ["pnpm", "check:format"] },
@@ -107,7 +107,7 @@ export function gateSteps(environment) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  const errors = checkGateEnvironment(process.env, {
+  const errors = checkEnvironment(process.env, {
     uid: process.getuid?.(),
     platform: process.platform,
     arch: process.arch,
@@ -118,7 +118,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   }
 
   const started = Date.now();
-  for (const step of gateSteps(process.env)) {
+  for (const step of checkSteps(process.env)) {
     console.log(`check:all  ${step.name}`);
     const [command, ...args] = step.command;
     const result = spawnSync(command, args, { cwd: root, env: { ...process.env, ...step.env }, stdio: "inherit" });

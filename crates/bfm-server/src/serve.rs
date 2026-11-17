@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::pipeline::{Head, Server, panic_reply};
 use crate::reply::Reply;
 use crate::routes::match_route;
-use crate::seam::Gate;
+use crate::seam::Auth;
 use crate::stream::{STREAM_PATH, StreamOpen};
 use bfm_core::log;
 
@@ -79,7 +79,7 @@ fn to_response(reply: Reply, head_only: bool) -> Response<Body> {
     })
 }
 
-async fn respond<G: Gate>(
+async fn respond<G: Auth>(
     server: Arc<Server<G>>,
     req: Request<Incoming>,
     peer: SocketAddr,
@@ -124,7 +124,7 @@ async fn respond<G: Gate>(
     }
 }
 
-fn route_label<G: Gate>(server: &Server<G>, method: &str, path: &str) -> String {
+fn route_label<G: Auth>(server: &Server<G>, method: &str, path: &str) -> String {
     let method = if method == "HEAD" { "GET" } else { method };
     let key = format!("{method} {path}");
     if let Some((tpl, _)) = match_route(server.backend.routes(), &key) {
@@ -148,7 +148,7 @@ fn request_id(hv: Option<&HeaderValue>) -> String {
     ok.unwrap_or_else(|| Uuid::new_v4().simple().to_string())
 }
 
-async fn observed<G: Gate>(
+async fn observed<G: Auth>(
     server: Arc<Server<G>>,
     req: Request<Incoming>,
     peer: SocketAddr,
@@ -213,7 +213,7 @@ pub async fn listen(addr: &str, port: u16) -> std::io::Result<TcpListener> {
     Ok(listener)
 }
 
-async fn conn<G: Gate>(
+async fn conn<G: Auth>(
     server: Arc<Server<G>>,
     stream: TcpStream,
     peer: SocketAddr,
@@ -232,7 +232,7 @@ async fn conn<G: Gate>(
     }
 }
 
-pub async fn serve<G: Gate>(
+pub async fn serve<G: Auth>(
     listener: TcpListener,
     server: Arc<Server<G>>,
     shutdown: impl Future<Output = ()>,
@@ -241,7 +241,7 @@ pub async fn serve<G: Gate>(
     serve_bounded(listener, server, shutdown, max_connections, SHUTDOWN_GRACE).await;
 }
 
-async fn serve_bounded<G: Gate>(
+async fn serve_bounded<G: Auth>(
     listener: TcpListener,
     server: Arc<Server<G>>,
     shutdown: impl Future<Output = ()>,
@@ -361,7 +361,7 @@ mod tests {
             "/home/test",
         )?;
         let server = Arc::new(Server::new(
-            crate::LocalGate::new(vec!["main".to_owned()], "main".to_owned()),
+            crate::LocalAuth::new(vec!["main".to_owned()], "main".to_owned()),
             backend.clone(),
             crate::ServerCfg {
                 policy: crate::transport::guard_policy_for(&cfg),

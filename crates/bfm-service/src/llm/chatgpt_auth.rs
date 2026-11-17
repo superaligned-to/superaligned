@@ -361,7 +361,7 @@ pub struct ChatGptTokens {
     store: Store,
     http: reqwest::Client,
     ep: Endpoints,
-    gate: tokio::sync::Mutex<()>,
+    refresh_lock: tokio::sync::Mutex<()>,
 }
 
 impl ChatGptTokens {
@@ -371,7 +371,7 @@ impl ChatGptTokens {
             store,
             http,
             ep,
-            gate: tokio::sync::Mutex::new(()),
+            refresh_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -390,7 +390,7 @@ impl ChatGptTokens {
         if let Some(t) = Self::fresh(&creds) {
             return Ok(t);
         }
-        let _gate = self.gate.lock().await;
+        let _held = self.refresh_lock.lock().await;
         creds = self
             .store
             .load()?

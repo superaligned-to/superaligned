@@ -11,10 +11,10 @@ use crate::json::num;
 use crate::search::local::LocalSearchBackend;
 
 #[test]
-fn empty_prompts_and_task_notifications_are_gated() {
-    assert!(gated("  "));
-    assert!(gated("<task-notification>done</task-notification>"));
-    assert!(!gated("deploy staging"));
+fn empty_prompts_and_task_notifications_are_skipped() {
+    assert!(skipped("  "));
+    assert!(skipped("<task-notification>done</task-notification>"));
+    assert!(!skipped("deploy staging"));
 }
 
 fn trace_of(vector: &[f64]) -> RecallTrace {
@@ -891,7 +891,7 @@ fn a_conclusion_never_leaks_into_the_context_through_an_entity_card() {
     };
     assert!(
         !result.context.contains("grew steadily"),
-        "the entities section is a read path and obeys the same gate"
+        "the entities section is a read path and obeys the same check"
     );
 }
 

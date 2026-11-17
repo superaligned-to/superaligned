@@ -4,7 +4,7 @@ use std::sync::Arc;
 use bfm_core::compat::Env;
 use bfm_server::backend::agent_conv::list_response;
 use bfm_server::transport::guard_policy_for;
-use bfm_server::{Backend, Call, Fail, Fut, Gate, LocalGate, McpCall, Out, Server, ServerCfg};
+use bfm_server::{Auth, Backend, Call, Fail, Fut, LocalAuth, McpCall, Out, Server, ServerCfg};
 use bfm_service::config::parse_config;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -119,8 +119,8 @@ pub fn server_cfg(doc: &Value) -> ServerCfg {
 }
 
 #[must_use]
-pub fn local_gate() -> LocalGate {
-    LocalGate::new(vec!["team".to_owned()], "team".to_owned())
+pub fn local_auth() -> LocalAuth {
+    LocalAuth::new(vec!["team".to_owned()], "team".to_owned())
 }
 
 pub struct Live {
@@ -134,12 +134,12 @@ impl Drop for Live {
     }
 }
 
-pub async fn boot<G: Gate>(
-    gate: G,
+pub async fn boot<G: Auth>(
+    auth: G,
     backend: Arc<dyn Backend<G::Principal>>,
     cfg: ServerCfg,
 ) -> Live {
-    let server = Server::new(gate, backend, cfg);
+    let server = Server::new(auth, backend, cfg);
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap_or_else(|err| panic!("{err}"));

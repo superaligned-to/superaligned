@@ -64,7 +64,7 @@ jobs:
             sdks/rust/target
           key: sdk-rust-${{ runner.os }}-${{ hashFiles('sdks/rust/rust-toolchain.toml') }}-${{ hashFiles('sdks/rust/Cargo.lock') }}
 
-      - name: Run the SDK gate
+      - name: Run the SDK checks
         run: scripts/check
 
   live:

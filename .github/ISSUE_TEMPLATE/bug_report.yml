@@ -73,7 +73,7 @@ body:
       label: Diagnostics
       description: |
         Output of `bfm doctor`, and the relevant `pnpm check:all` or test
-        failure line. Say which database lanes skipped if you ran the gate.
+        failure line. Say which database lanes skipped if you ran the checks.
       render: text
   - type: textarea
     id: logs

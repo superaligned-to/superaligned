@@ -20,11 +20,11 @@ use super::embedding_catalog::{
 };
 use super::embeddings;
 use super::init_agent::{harness_menu, harness_of, run_agent_init};
+use super::init_consent::{consent, save, unsaved};
 use super::init_discover::{
     Found, Kind, Model, State, discover_net, discover_ollama, harnesses as harnesses_found,
     keyed_origins, ollama_base, probe_note, render,
 };
-use super::init_gate::{consent, save, unsaved};
 use super::init_plan::{
     CliBackend, InitAnswers, OWNED_KEYS, QUICK_SETUP_EMBEDDING_ID, QUICK_SETUP_NAMESPACES,
     QuickSetupEnv, ROUTE_KEYS, StorageChoice, build_config, check_prompt, collected_secrets,
@@ -1409,7 +1409,7 @@ fn cancelled_result() -> CommandResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::init_plan::{Probe, gate};
+    use crate::commands::init_plan::{Probe, save_choice};
 
     #[test]
     fn the_menu_lists_downloaded_models_before_the_catalogue() {
@@ -1531,9 +1531,15 @@ mod tests {
         a.llm_provider = "claude".to_owned();
         let next = build_config(&a);
         let p = Probe::Failed(vec!["incompatible"]);
-        assert_eq!(save(&gate(&p, false), &target, &next, &home), Ok(false));
+        assert_eq!(
+            save(&save_choice(&p, false), &target, &next, &home),
+            Ok(false)
+        );
         assert_eq!(std::fs::read(&target).ok(), before);
-        assert_eq!(save(&gate(&p, true), &target, &next, &home), Ok(true));
+        assert_eq!(
+            save(&save_choice(&p, true), &target, &next, &home),
+            Ok(true)
+        );
         assert_ne!(std::fs::read(&target).ok(), before);
     }
 }

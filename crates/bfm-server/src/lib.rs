@@ -15,10 +15,10 @@ pub mod swr;
 pub mod transport;
 mod ui;
 
-pub use local::LocalGate;
+pub use local::LocalAuth;
 pub use pipeline::{Head, IngestLimits, Server, ServerCfg};
 pub use reply::Reply;
-pub use seam::{AccessRequest, Admitted, Backend, Call, Fail, Fut, Gate, Grant, McpCall, Out};
+pub use seam::{AccessRequest, Admitted, Auth, Backend, Call, Fail, Fut, Grant, McpCall, Out};
 pub use serve::{listen, serve};
 
 pub mod backend;

@@ -420,8 +420,8 @@ pub async fn record_dropped(target: &Path) -> Result<(), StoreError> {
 /// Losing observability must not lose the memory it observes: a dropped append
 /// is counted, not propagated.
 pub async fn append_log_entry(data_dir: &Path, entry: &LogEntry) {
-    let gate = log_path_for(data_dir, &entry.namespace);
-    one_per_file_lock(&gate, || async {
+    let lock_path = log_path_for(data_dir, &entry.namespace);
+    one_per_file_lock(&lock_path, || async {
         let target = log_path_for(data_dir, &entry.namespace);
         let line = match serde_json::to_string(entry) {
             Ok(line) => line,

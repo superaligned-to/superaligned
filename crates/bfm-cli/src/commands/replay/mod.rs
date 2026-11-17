@@ -397,10 +397,10 @@ async fn send(
         .map_err(|e| e.to_string())?
         .to_string();
     let pause = Duration::from_millis((1000 * o.conc / o.rate) as u64);
-    let gate = Arc::new(Semaphore::new(o.conc));
+    let limit = Arc::new(Semaphore::new(o.conc));
     let mut set = JoinSet::new();
     for g in groups {
-        let (f, u, s) = (Arc::clone(fetch), url.clone(), Arc::clone(&gate));
+        let (f, u, s) = (Arc::clone(fetch), url.clone(), Arc::clone(&limit));
         set.spawn(async move {
             let _p = s.acquire_owned().await;
             post_session(f, u, g, pause).await

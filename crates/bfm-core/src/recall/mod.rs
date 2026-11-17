@@ -51,7 +51,7 @@ pub enum Surface {
 }
 
 #[must_use]
-pub fn gated(prompt: &str) -> bool {
+pub fn skipped(prompt: &str) -> bool {
     let p = prompt.trim();
     p.is_empty() || p.starts_with("<task-notification")
 }

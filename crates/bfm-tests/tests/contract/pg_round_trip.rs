@@ -5,7 +5,7 @@
 //! lock behavior of a pending transaction. Every test talks to the real
 //! server named by the environment; nothing here mocks a database.
 //!
-//! The lane is env-gated exactly as the Node suites are:
+//! The lane depends on the environment exactly as the Node suites are:
 //!
 //! ```text
 //! BFM_TEST_DATABASE_URL   postgres://user:password@host:port/db
@@ -751,7 +751,7 @@ async fn a_pending_transaction_does_not_hold_the_global_revision_lock() {
     );
 
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
-    let (gate_tx, gate_rx) = tokio::sync::oneshot::channel::<()>();
+    let (hold_tx, hold_rx) = tokio::sync::oneshot::channel::<()>();
     let state = a.state();
     let storage = a.storage();
     let held = tokio::spawn(async move {
@@ -759,7 +759,7 @@ async fn a_pending_transaction_does_not_hold_the_global_revision_lock() {
             .with_lock_result("pending/session", || async {
                 state.write("pending/session", "held").await?;
                 let _ = ready_tx.send(());
-                let _ = gate_rx.await;
+                let _ = hold_rx.await;
                 storage.record_access("one", "2026-09-21T00:00:00Z").await
             })
             .await
@@ -780,7 +780,7 @@ async fn a_pending_transaction_does_not_hold_the_global_revision_lock() {
         "unrelated access",
     );
 
-    let _ = gate_tx.send(());
+    let _ = hold_tx.send(());
     ok(
         held.await.unwrap_or_else(|error| panic!("{error}")),
         "held workflow",

@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::doctor::{DoctorOpts, build_client, embedding_config};
 use super::init::write_config;
-use super::init_plan::{Gate, Probe, gate};
+use super::init_plan::{Probe, SaveChoice, save_choice};
 use super::verify as vfy;
 use crate::prompt::{PromptCancelled, cancelled};
 use crate::result::CommandResult;
@@ -18,9 +18,13 @@ fn confirm(msg: &str) -> Ask<bool> {
     cancelled(Confirm::new(msg).with_default(false).prompt())
 }
 
-pub async fn consent(raw: &Value, login: Option<&LoginStatus>, sys: &Sys) -> Ask<(Probe, Gate)> {
+pub async fn consent(
+    raw: &Value,
+    login: Option<&LoginStatus>,
+    sys: &Sys,
+) -> Ask<(Probe, SaveChoice)> {
     let declined = |p: Probe| {
-        let g = gate(&p, false);
+        let g = save_choice(&p, false);
         (p, g)
     };
     let Ok(cfg) = parse_config(raw, &sys.env, &sys.home) else {
@@ -55,11 +59,11 @@ pub async fn consent(raw: &Value, login: Option<&LoginStatus>, sys: &Sys) -> Ask
         return Ok(declined(Probe::Passed));
     }
     let p = Probe::Failed(vfy::kinds(&run.res));
-    let g = gate(&p, confirm("Save anyway?")?);
+    let g = save_choice(&p, confirm("Save anyway?")?);
     Ok((p, g))
 }
 
-pub fn save(g: &Gate, target: &str, cfg: &Value, home: &str) -> Result<bool, String> {
+pub fn save(g: &SaveChoice, target: &str, cfg: &Value, home: &str) -> Result<bool, String> {
     if !g.save {
         return Ok(false);
     }

@@ -43,7 +43,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: sdks/python/uv.lock
 
-      - name: Run the SDK gate
+      - name: Run the SDK checks
         env:
           UV_PYTHON: "3.13"
         run: scripts/check

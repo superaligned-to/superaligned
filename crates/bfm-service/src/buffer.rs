@@ -80,7 +80,7 @@ pub enum TriggerDecision {
     KeepBuffering,
 }
 
-/// Which gate decided. `KeepBuffering` alone cannot tell a turn too short to
+/// Which rule decided. `KeepBuffering` alone cannot tell a turn too short to
 /// extract from one waiting on its neighbours, and the caller has no way to
 /// recover the difference without restating the policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

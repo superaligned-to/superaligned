@@ -76,8 +76,8 @@ jobs:
             target
           key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
 
-      # GEN-EP-010: exactly the local gate, including every storage lane.
-      - name: Run the complete gate
+      # GEN-EP-010: exactly the local checks, including every storage lane.
+      - name: Run every check
         run: pnpm check:all
 
       - name: Build workspaces

@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use bfm_core::log;
 use bfm_server::{Backend, Call, Fail, Fut, McpCall, Out};
-use bfm_tests::http_bridge::{Stub, boot, exchange, fixture, local_gate, parse, server_cfg, wire};
+use bfm_tests::http_bridge::{Stub, boot, exchange, fixture, local_auth, parse, server_cfg, wire};
 use serde_json::Value;
 
 static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -49,7 +49,7 @@ fn reqs(lines: &[serde_json::Value]) -> Vec<&serde_json::Value> {
 async fn every_request_logs_one_access_line_with_its_id() {
     log::set_sink(Some(sink));
     let doc = fixture();
-    let live = boot(local_gate(), Arc::new(Logs(Stub)), server_cfg(&doc)).await;
+    let live = boot(local_auth(), Arc::new(Logs(Stub)), server_cfg(&doc)).await;
     let host = format!("127.0.0.1:{}", live.port);
     let get = |target: &str, headers: Vec<(&str, &str)>| {
         let mut hs = vec![vec!["Host".to_owned(), host.clone()]];

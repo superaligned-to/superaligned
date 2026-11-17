@@ -4,16 +4,16 @@ use bfm_core::access::Capabilities;
 use bfm_server::reply::err_reply;
 use bfm_server::transport::ParsedUrl;
 use bfm_server::{
-    AccessRequest, Admitted, Backend, Call, Fail, Fut, Gate, Grant, Head, McpCall, Out, Reply,
+    AccessRequest, Admitted, Auth, Backend, Call, Fail, Fut, Grant, Head, McpCall, Out, Reply,
 };
 use bfm_tests::http_bridge::{boot, exchange, fixture, parse, server_cfg, wire};
 use serde_json::Value;
 
 const EXTRA_ROUTES: [&str; 3] = ["GET /v1/health", "GET /v1/whoami", "POST /v1/whoami"];
 
-struct BearerGate;
+struct BearerAuth;
 
-impl Gate for BearerGate {
+impl Auth for BearerAuth {
     type Principal = String;
 
     fn claims(&self, _method: &str, pathname: &str) -> bool {
@@ -142,9 +142,9 @@ async fn request(port: u16, host: &str, spec: serde_json::Value) -> bfm_tests::h
 }
 
 #[tokio::test]
-async fn a_gate_serves_its_claimed_paths_before_authentication() {
+async fn auth_serves_its_claimed_paths_before_authentication() {
     let doc = fixture();
-    let live = boot(BearerGate, Arc::new(WhoAmI), server_cfg(&doc)).await;
+    let live = boot(BearerAuth, Arc::new(WhoAmI), server_cfg(&doc)).await;
     let host = format!("127.0.0.1:{}", live.port);
 
     let status = request(
@@ -166,9 +166,9 @@ async fn a_gate_serves_its_claimed_paths_before_authentication() {
 }
 
 #[tokio::test]
-async fn a_gate_refuses_unauthenticated_and_denied_callers() {
+async fn auth_refuses_unauthenticated_and_denied_callers() {
     let doc = fixture();
-    let live = boot(BearerGate, Arc::new(WhoAmI), server_cfg(&doc)).await;
+    let live = boot(BearerAuth, Arc::new(WhoAmI), server_cfg(&doc)).await;
     let host = format!("127.0.0.1:{}", live.port);
 
     let anonymous = request(
@@ -218,7 +218,7 @@ async fn a_gate_refuses_unauthenticated_and_denied_callers() {
 #[tokio::test]
 async fn a_backend_serves_its_own_routes_with_the_admitted_principal() {
     let doc = fixture();
-    let live = boot(BearerGate, Arc::new(WhoAmI), server_cfg(&doc)).await;
+    let live = boot(BearerAuth, Arc::new(WhoAmI), server_cfg(&doc)).await;
     let host = format!("127.0.0.1:{}", live.port);
 
     let whoami = request(
@@ -287,13 +287,13 @@ async fn a_backend_serves_its_own_routes_with_the_admitted_principal() {
 }
 
 #[tokio::test]
-async fn allowed_origins_receive_the_gate_cors_headers() {
+async fn allowed_origins_receive_the_auth_cors_headers() {
     let doc = fixture();
     let origin = doc["uiOrigins"][0]
         .as_str()
         .unwrap_or_else(|| panic!("fixture lists a UI origin"))
         .to_owned();
-    let live = boot(BearerGate, Arc::new(WhoAmI), server_cfg(&doc)).await;
+    let live = boot(BearerAuth, Arc::new(WhoAmI), server_cfg(&doc)).await;
     let host = format!("127.0.0.1:{}", live.port);
 
     let preflight = request(
@@ -318,7 +318,7 @@ async fn allowed_origins_receive_the_gate_cors_headers() {
 #[tokio::test]
 async fn readyz_answers_without_a_credential_and_healthz_ignores_it() {
     let doc = fixture();
-    let cold = boot(BearerGate, Arc::new(Cold), server_cfg(&doc)).await;
+    let cold = boot(BearerAuth, Arc::new(Cold), server_cfg(&doc)).await;
     let host = format!("127.0.0.1:{}", cold.port);
     let get = |t: &'static str| serde_json::json!({"method": "GET", "target": t, "headers": [["Host", "{host}"]]});
 
@@ -331,7 +331,7 @@ async fn readyz_answers_without_a_credential_and_healthz_ignores_it() {
     let health = request(cold.port, &host, get("/healthz")).await;
     assert_eq!(health.status, 200);
 
-    let warm = boot(BearerGate, Arc::new(WhoAmI), server_cfg(&doc)).await;
+    let warm = boot(BearerAuth, Arc::new(WhoAmI), server_cfg(&doc)).await;
     let host = format!("127.0.0.1:{}", warm.port);
     let res = request(warm.port, &host, get("/readyz")).await;
     assert_eq!(res.status, 200);

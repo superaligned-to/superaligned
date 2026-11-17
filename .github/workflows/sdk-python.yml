@@ -58,7 +58,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: sdks/python/uv.lock
 
-      - name: Run the SDK gate
+      - name: Run the SDK checks
         env:
           UV_PYTHON: ${{ matrix.python }}
         run: scripts/check

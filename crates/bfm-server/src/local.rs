@@ -1,21 +1,21 @@
-//! The OSS gate: every request on the loopback service is the local operator.
+//! The OSS auth: every request on the loopback service is the local operator.
 
 use bfm_core::access::Capabilities;
 use serde_json::Value;
 
 use crate::pipeline::Head;
 use crate::reply::Reply;
-use crate::seam::{AccessRequest, Admitted, Fail, Fut, Gate, Grant};
+use crate::seam::{AccessRequest, Admitted, Auth, Fail, Fut, Grant};
 use crate::transport::ParsedUrl;
 
 /// Admits every protected request as the local administrator over the
 /// configured namespaces.
-pub struct LocalGate {
+pub struct LocalAuth {
     read_namespaces: Vec<String>,
     write_namespace: String,
 }
 
-impl LocalGate {
+impl LocalAuth {
     #[must_use]
     pub fn new(read_namespaces: Vec<String>, write_namespace: String) -> Self {
         Self {
@@ -48,7 +48,7 @@ impl LocalGate {
     }
 }
 
-impl Gate for LocalGate {
+impl Auth for LocalAuth {
     type Principal = ();
 
     fn authenticate<'a>(

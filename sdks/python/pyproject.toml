@@ -58,7 +58,7 @@ ignore = [
 "src/bfm/_models.py" = ["RUF012"]  # pydantic copies a mutable default for each instance
 "src/bfm/_resources_sync.py" = ["UP028"]  # generated from the async source, which cannot use yield from
 "tests/**" = ["ANN", "S", "PLR", "RUF", "E501"]  # tests assert freely, start local processes and hold long literals
-"scripts/**" = ["S"]  # the gate scripts run subprocesses
+"scripts/**" = ["S"]  # the check scripts run subprocesses
 "examples/**" = ["S"]
 
 [tool.pyright]

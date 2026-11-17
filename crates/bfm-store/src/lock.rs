@@ -8,23 +8,23 @@ tokio::task_local! {
     static HELD_LOCKS: RefCell<HashSet<String>>;
 }
 
-/// Per-id async gates shared by the memory chains and the state store. Ids are
+/// Per-id async locks shared by the memory chains and the state store. Ids are
 /// opaque strings; entries are dropped once they settle and nothing waits.
 struct LockTable {
-    gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl LockTable {
     fn new() -> Self {
         Self {
-            gates: Mutex::new(HashMap::new()),
+            locks: Mutex::new(HashMap::new()),
         }
     }
 
-    fn lock_gates(
+    fn lock_table(
         &self,
     ) -> std::sync::MutexGuard<'_, HashMap<String, Arc<tokio::sync::Mutex<()>>>> {
-        match self.gates.lock() {
+        match self.locks.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         }
@@ -44,11 +44,11 @@ impl LockTable {
         if Self::held(id) {
             return work().await;
         }
-        let gate = {
-            let mut gates = self.lock_gates();
-            Arc::clone(gates.entry(id.to_owned()).or_default())
+        let lock = {
+            let mut locks = self.lock_table();
+            Arc::clone(locks.entry(id.to_owned()).or_default())
         };
-        let guard = gate.lock().await;
+        let guard = lock.lock().await;
         let next = HELD_LOCKS
             .try_with(|held| {
                 let mut next = held.borrow().clone();
@@ -63,15 +63,15 @@ impl LockTable {
         let result = HELD_LOCKS.scope(RefCell::new(next), work()).await;
         drop(guard);
         {
-            let mut gates = self.lock_gates();
-            // Gate references: this table and our local handle. Anything more
+            let mut locks = self.lock_table();
+            // Lock references: this table and our local handle. Anything more
             // is a waiter, and removing the entry under a waiter would let a
             // third caller run concurrently with it.
-            if gates
+            if locks
                 .get(id)
-                .is_some_and(|gate| Arc::strong_count(gate) <= 2)
+                .is_some_and(|lock| Arc::strong_count(lock) <= 2)
             {
-                gates.remove(id);
+                locks.remove(id);
             }
         }
         result

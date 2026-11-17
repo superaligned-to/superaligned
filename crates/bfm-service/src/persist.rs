@@ -530,7 +530,7 @@ async fn bump_recurrence<S: StorageLike>(
 }
 
 /// `semanticDuplicate`: degrade rather than fail the write — dedup is a quality
-/// gate, not a correctness one, and a lost memory is unrecoverable.
+/// check, not a correctness one, and a lost memory is unrecoverable.
 async fn semantic_duplicate<S: StorageLike>(
     deps: &PersistDeps<'_, S>,
     content: &str,

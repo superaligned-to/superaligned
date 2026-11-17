@@ -16,7 +16,7 @@ use tokio::task::AbortHandle;
 
 use crate::pipeline::{Head, Server};
 use crate::reply::{Reply, err_reply, fail_reply};
-use crate::seam::{AccessRequest, Admitted, Call, Gate, Grant, Out};
+use crate::seam::{AccessRequest, Admitted, Auth, Call, Grant, Out};
 use crate::transport::{BrowserGuardInput, ParsedUrl, browser_guard_refusal};
 
 pub const STREAM_PATH: &str = "/v1/ingest/stream";
@@ -188,7 +188,7 @@ fn is_stream_type(value: Option<&str>) -> bool {
         })
 }
 
-impl<G: Gate> Server<G> {
+impl<G: Auth> Server<G> {
     pub async fn open_stream(self: Arc<Self>, head: Head, body: Incoming) -> StreamOpen {
         match self.admit_stream(&head).await {
             Err(reply) => StreamOpen::Refused(reply),
@@ -208,7 +208,7 @@ impl<G: Gate> Server<G> {
     ) -> Result<(Admitted<G::Principal>, Grant, ParsedUrl), Reply> {
         let url = self.check_head(head)?;
         self.backend.refresh().await.map_err(|f| fail_reply(&f))?;
-        let admitted = self.gate.authenticate(head, &url).await?;
+        let admitted = self.auth.authenticate(head, &url).await?;
         if !admitted.bearer {
             let input = BrowserGuardInput {
                 method: head.method.clone(),
@@ -234,7 +234,7 @@ impl<G: Gate> Server<G> {
             rpc: false,
         };
         let grant = self
-            .gate
+            .auth
             .access(&admitted.principal, &req)
             .await
             .map_err(|f| fail_reply(&f))?;

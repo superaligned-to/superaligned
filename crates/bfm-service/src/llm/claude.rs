@@ -6,7 +6,7 @@
 //! allowlisted environment and a throwaway working directory.
 //! [`build_claude_args`] is the only builder of the argv. `--bare`
 //! and `--dangerously-skip-permissions` are never passed: the first skips the
-//! subscription login, the second lifts the permission gate.
+//! subscription login, the second lifts the permission check.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

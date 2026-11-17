@@ -176,7 +176,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             return Ok(0);
         }
 
-        let _gate = self.buffer.gate(&key).await;
+        let _held = self.buffer.key_lock(&key).await;
         let Some((turns, observation_ids)) = self.begin_batch(req, &key, &stamp).await? else {
             return Ok(0);
         };

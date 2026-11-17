@@ -1,6 +1,6 @@
 //! The PostgreSQL vector lane: the shared vector scenario against
 //! `PgVectors`, plus what is PostgreSQL's own (the mode choice, the ladder
-//! staying at v3, revision bumps). Env-gated like `contract_pg_round_trip`;
+//! staying at v3, revision bumps). Depends on the environment like `contract_pg_round_trip`;
 //! `BFM_TEST_PG_VECTOR_MODE=native|portable` makes CI assert which image
 //! it ran against.
 
