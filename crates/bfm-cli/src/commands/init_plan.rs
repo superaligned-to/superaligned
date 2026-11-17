@@ -1,14 +1,12 @@
-use std::path::Path;
-
-use bfm_core::compat::{Env, env_value};
+use bfm_core::compat::Env;
 use bfm_core::json::num;
-use bfm_service::config::{
-    Config, EmbeddingDriver, expand_tilde, is_loopback_host, parse_config, secret_env_value,
-};
-use serde_json::{Map, Value};
+use bfm_service::config::{Config, parse_config};
+use serde_json::Value;
 use url::Url;
 
 use super::store_write::{obj, str_val};
+
+pub const DATA_DIR: &str = "~/.bfm/data";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum StorageChoice {
@@ -46,22 +44,26 @@ pub fn validate_postgres_url(raw: &str) -> Option<String> {
     Some("a postgres:// or postgresql:// URL".to_owned())
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Embedding {
+    #[default]
+    None,
+    Endpoint {
+        base_url: String,
+        api_key: Option<String>,
+        model: String,
+        dimensions: Option<u32>,
+    },
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct InitAnswers {
-    pub data_dir: String,
     pub storage: StorageChoice,
-    pub llm_base_url: Option<String>,
+    pub llm_base_url: String,
     pub llm_api_key: Option<String>,
     pub model_fast: String,
     pub model_deep: String,
-    pub embedding_base_url: String,
-    pub embedding_model: String,
-    pub embedding_dimensions: Option<u32>,
-    pub embedding_api_key: Option<String>,
-    pub keyword_only: bool,
-    pub routes: Vec<(&'static str, String)>,
-    pub listen_address: String,
-    pub listen_port: u16,
+    pub embedding: Embedding,
 }
 
 pub fn schema_defaults() -> Config {
@@ -70,82 +72,6 @@ pub fn schema_defaults() -> Config {
         Ok(c) => c,
         Err(e) => panic!("config defaults do not parse: {}", e.text()),
     }
-}
-
-pub struct Defaults {
-    pub data_dir: &'static str,
-    pub embedding_base_url: &'static str,
-    pub embedding_model: &'static str,
-    pub model_fast: String,
-    pub model_deep: String,
-    pub listen_port: u16,
-    pub listen_address: &'static str,
-}
-
-pub fn defaults() -> Defaults {
-    let c = schema_defaults();
-    Defaults {
-        data_dir: "~/.bfm/data",
-        embedding_base_url: "https://api.openai.com/v1",
-        embedding_model: "text-embedding-3-small",
-        model_fast: c.model_fast,
-        model_deep: c.model_deep,
-        listen_port: 8787,
-        listen_address: "127.0.0.1",
-    }
-}
-
-pub const QUICK_SETUP_EMBEDDING_ID: &str = "openai-3-small";
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct QuickSetupEnv {
-    pub has_llm_key: bool,
-    pub has_embedding_key: bool,
-    pub llm_base_url: Option<String>,
-    pub llm_base_url_problem: Option<String>,
-    pub model_fast: Option<String>,
-    pub model_deep: Option<String>,
-}
-
-pub fn read_quick_setup_env(env: &Env) -> QuickSetupEnv {
-    let has = |k: &str| secret_env_value(env, k).is_some_and(|v| !v.trim().is_empty());
-    let read = |name: &str| {
-        env_value(env, name)
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-    };
-    let raw = read("BFM_LLM_BASE_URL");
-    let problem = raw.as_deref().and_then(validate_url);
-    QuickSetupEnv {
-        has_llm_key: has("llm_api_key"),
-        has_embedding_key: has("embedding_api_key"),
-        llm_base_url: match (&raw, &problem) {
-            (Some(r), None) => Some(r.trim_end_matches('/').to_owned()),
-            _ => None,
-        },
-        llm_base_url_problem: problem.map(|p| format!("BFM_LLM_BASE_URL: {p}")),
-        model_fast: read("BFM_MODEL_FAST"),
-        model_deep: read("BFM_MODEL_DEEP"),
-    }
-}
-
-pub fn quick_setup_models(base_url: &str, env: &QuickSetupEnv) -> Option<(String, String)> {
-    if let (Some(f), Some(d)) = (&env.model_fast, &env.model_deep) {
-        return Some((f.clone(), d.clone()));
-    }
-    if base_url == schema_defaults().llm_base_url {
-        let d = defaults();
-        return Some((d.model_fast, d.model_deep));
-    }
-    None
-}
-
-pub fn validate_port(raw: &str) -> Option<String> {
-    let n = raw.trim().parse::<f64>().unwrap_or(f64::NAN);
-    if !n.is_finite() || n.fract() != 0.0 || !(1.0..=65535.0).contains(&n) {
-        return Some("a port is an integer between 1 and 65535".to_owned());
-    }
-    None
 }
 
 pub fn validate_url(raw: &str) -> Option<String> {
@@ -158,84 +84,12 @@ pub fn validate_url(raw: &str) -> Option<String> {
     None
 }
 
-pub fn validate_server_url(raw: &str) -> Option<String> {
-    validate_url(raw)
-}
-
-pub fn validate_data_dir(raw: &str) -> Option<String> {
+pub fn validate_dimensions(raw: &str) -> Option<String> {
     let v = raw.trim();
-    if v.is_empty() {
-        return Some("a data directory is required".to_owned());
+    if v.is_empty() || v.parse::<u32>().is_ok_and(|n| (1..=32768).contains(&n)) {
+        return None;
     }
-    if !Path::new(&expand_tilde(v)).is_absolute() {
-        return Some("give an absolute path, or one starting with ~".to_owned());
-    }
-    None
-}
-
-fn present(v: &Option<String>) -> Option<String> {
-    v.as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
-pub const ROUTE_KEYS: [(&str, &str); 2] =
-    [("extraction", "extraction_model"), ("judge", "judge_model")];
-
-pub const OWNED_KEYS: [&str; 11] = [
-    "llm_base_url",
-    "llm_api_key",
-    "model_fast",
-    "model_deep",
-    "extraction_model",
-    "judge_model",
-    "embedding_driver",
-    "embedding_base_url",
-    "embedding_model",
-    "embedding_dimensions",
-    "embedding_api_key",
-];
-
-const SECRET_KEYS: [&str; 2] = ["llm_api_key", "embedding_api_key"];
-
-pub fn merge_config(existing: &Value, built: &Value, owned: &[&str]) -> Value {
-    let Value::Object(old) = existing else {
-        return built.clone();
-    };
-    let mut out: Map<String, Value> = old
-        .iter()
-        .filter(|(k, _)| !owned.contains(&k.as_str()))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    if let Value::Object(new) = built {
-        out.extend(
-            new.iter()
-                .filter(|(k, _)| owned.contains(&k.as_str()))
-                .map(|(k, v)| (k.clone(), v.clone())),
-        );
-    }
-    Value::Object(out)
-}
-
-pub fn keep_prev_llm(prev: &Config, env: &Env, a: &mut InitAnswers) {
-    a.model_fast.clone_from(&prev.model_fast);
-    a.model_deep.clone_from(&prev.model_deep);
-    a.llm_base_url = Some(prev.llm_base_url.clone());
-    a.llm_api_key = prev
-        .llm_api_key
-        .clone()
-        .filter(|_| secret_env_value(env, "llm_api_key").is_none());
-    a.routes.clear();
-    for (job, _) in ROUTE_KEYS {
-        let m = match job {
-            "extraction" => prev.extraction_model.as_ref(),
-            _ => prev.judge_model.as_ref(),
-        };
-        if let Some(m) = m {
-            a.routes.push((job, m.clone()));
-        }
-    }
+    Some("a whole number between 1 and 32768, or blank".to_owned())
 }
 
 pub fn restart_hint(running: bool, service: bool) -> Option<&'static str> {
@@ -245,220 +99,39 @@ pub fn restart_hint(running: bool, service: bool) -> Option<&'static str> {
     running.then_some("bfm restart")
 }
 
-fn shown(v: Option<&Value>) -> String {
-    match v {
-        None | Some(Value::Null) => "unset".to_owned(),
-        Some(Value::String(s)) => s.clone(),
-        Some(o) => o.to_string(),
-    }
-}
-
-fn goes(base: &str) -> String {
-    if is_loopback_url(base) {
-        "stays on this machine".to_owned()
-    } else {
-        let o = Url::parse(base.trim())
-            .ok()
-            .map_or_else(|| base.to_owned(), |u| u.origin().ascii_serialization());
-        format!("leaves this machine: {o}")
-    }
-}
-
-pub fn review_lines(
-    a: &InitAnswers,
-    existing: Option<&Value>,
-    store_keys: &[String],
-) -> Vec<String> {
-    let mut out = vec!["Review".to_owned()];
-    let base = a
-        .llm_base_url
-        .clone()
-        .unwrap_or_else(|| schema_defaults().llm_base_url);
-    let billing = if present(&a.llm_api_key).is_some() {
-        "API key"
-    } else {
-        "unknown"
-    };
-    for (job, _) in ROUTE_KEYS {
-        let model = a
-            .routes
-            .iter()
-            .find(|(j, _)| *j == job)
-            .map_or(&a.model_fast, |(_, m)| m);
-        out.push(format!(
-            "  {job}: {model}; text {}; billing {billing}",
-            goes(&base)
-        ));
-    }
-    let conc = existing.and_then(|e| e.get("llm_concurrency")).map_or_else(
-        || schema_defaults().llm_concurrency.to_string(),
-        |v| shown(Some(v)),
-    );
-    out.push(format!("  llm_concurrency: {conc}"));
-    if a.keyword_only {
-        out.push("  embeddings: keyword search only".to_owned());
-    } else {
-        out.push(format!(
-            "  embeddings: {}; text {}",
-            a.embedding_model,
-            goes(&a.embedding_base_url)
-        ));
-    }
-    let built = build_config(a);
-    let mut changed = Vec::new();
-    for k in OWNED_KEYS {
-        let (old, new) = (existing.and_then(|e| e.get(k)), built.get(k));
-        if old == new {
-            continue;
-        }
-        changed.push(k);
-        out.push(if SECRET_KEYS.contains(&k) {
-            format!("  {k}: {}", if new.is_some() { "set" } else { "removed" })
-        } else {
-            format!("  {k}: {} -> {}", shown(old), shown(new))
-        });
-    }
-    if let Some(e) = existing
-        && [
-            "embedding_driver",
-            "embedding_model",
-            "embedding_dimensions",
-        ]
-        .iter()
-        .any(|k| e.get(k) != built.get(k))
-    {
-        out.push(
-            "  warning: saving does not re-embed existing vectors; they stay in the old space until `bfm embeddings rebuild` switches them"
-                .to_owned(),
-        );
-    }
-    for k in changed
-        .iter()
-        .filter(|k| store_keys.iter().any(|s| s == *k))
-    {
-        out.push(format!(
-            "  note: state/settings.toml sets {k}, which overrides this value until changed there"
-        ));
-    }
-    out.push("  configured, not verified".to_owned());
-    out
-}
-
 pub fn build_config(a: &InitAnswers) -> Value {
-    let d = defaults();
     let mut c: Vec<(&str, Value)> = vec![
-        ("data_dir", str_val(&a.data_dir)),
+        ("data_dir", str_val(DATA_DIR)),
         ("storage_driver", str_val(a.storage.driver())),
-        ("listen_address", str_val(&a.listen_address)),
-        ("listen_port", num(f64::from(a.listen_port))),
     ];
     if let StorageChoice::Postgres(url) = &a.storage {
         c.push(("database_url", str_val(url.trim())));
     }
-    if a.keyword_only {
-        c.push(("embedding_driver", str_val("none")));
-    } else {
-        c.push(("embedding_base_url", str_val(&a.embedding_base_url)));
-        c.push(("embedding_model", str_val(&a.embedding_model)));
-        if let Some(n) = a.embedding_dimensions {
-            c.push(("embedding_dimensions", num(f64::from(n))));
-        }
+    c.push(("llm_base_url", str_val(&a.llm_base_url)));
+    if let Some(k) = &a.llm_api_key {
+        c.push(("llm_api_key", str_val(k)));
     }
     c.push(("model_fast", str_val(&a.model_fast)));
     c.push(("model_deep", str_val(&a.model_deep)));
-    for (job, model) in &a.routes {
-        let Some((_, mkey)) = ROUTE_KEYS.iter().find(|(j, _)| j == job) else {
-            continue;
-        };
-        if *model != a.model_fast {
-            c.push((mkey, str_val(model)));
+    match &a.embedding {
+        Embedding::None => c.push(("embedding_driver", str_val("none"))),
+        Embedding::Endpoint {
+            base_url,
+            api_key,
+            model,
+            dimensions,
+        } => {
+            c.push(("embedding_base_url", str_val(base_url)));
+            c.push(("embedding_model", str_val(model)));
+            if let Some(n) = dimensions {
+                c.push(("embedding_dimensions", num(f64::from(*n))));
+            }
+            if let Some(k) = api_key {
+                c.push(("embedding_api_key", str_val(k)));
+            }
         }
     }
-    c.push((
-        "llm_base_url",
-        str_val(a.llm_base_url.as_deref().unwrap_or(d.embedding_base_url)),
-    ));
-    if let Some(k) = present(&a.embedding_api_key).filter(|_| !a.keyword_only) {
-        c.push(("embedding_api_key", str_val(&k)));
-    }
-    if let Some(k) = present(&a.llm_api_key) {
-        c.push(("llm_api_key", str_val(&k)));
-    }
     obj(c)
-}
-
-pub fn space_changed(prev: &Config, a: &InitAnswers) -> bool {
-    if a.keyword_only {
-        return false;
-    }
-    prev.embedding_driver == EmbeddingDriver::None
-        || prev.embedding_model != a.embedding_model
-        || prev.embedding_dimensions != a.embedding_dimensions
-}
-
-pub fn same_store(prev: &Config, next: &Config) -> bool {
-    prev.storage_driver == next.storage_driver
-        && prev.data_dir == next.data_dir
-        && prev.database_url == next.database_url
-}
-
-pub fn keep_prev_embedding(prev: &Config, env: &Env, a: &mut InitAnswers) {
-    if prev.embedding_driver == EmbeddingDriver::None {
-        a.keyword_only = true;
-        return;
-    }
-    a.keyword_only = false;
-    a.embedding_base_url.clone_from(&prev.embedding_base_url);
-    a.embedding_model.clone_from(&prev.embedding_model);
-    a.embedding_dimensions = prev.embedding_dimensions;
-    a.embedding_api_key = prev
-        .embedding_api_key
-        .clone()
-        .filter(|_| secret_env_value(env, "embedding_api_key").is_none());
-}
-
-pub fn is_loopback_url(raw: &str) -> bool {
-    Url::parse(raw.trim())
-        .ok()
-        .and_then(|u| u.host_str().map(is_loopback_host))
-        .unwrap_or(false)
-}
-
-pub fn check_prompt(raw: &str) -> String {
-    let host = Url::parse(raw.trim())
-        .ok()
-        .map_or_else(|| raw.to_owned(), |u| u.origin().ascii_serialization());
-    if is_loopback_url(raw) {
-        format!("Send one short test text to {host} (this machine) to check the model answers?")
-    } else {
-        format!(
-            "Send one short test text to {host} (a remote host, which may bill the call) to check the model answers?"
-        )
-    }
-}
-
-pub fn reembed_prompt(raw: &str) -> String {
-    let host = Url::parse(raw.trim())
-        .ok()
-        .map_or_else(|| raw.to_owned(), |u| u.origin().ascii_serialization());
-    if is_loopback_url(raw) {
-        format!("Send the text of every stored memory to {host} (this machine) to re-embed them?")
-    } else {
-        format!(
-            "Send the text of every stored memory to {host} (a remote host, which may bill the calls) to re-embed them?"
-        )
-    }
-}
-
-pub fn collected_secrets(a: &InitAnswers) -> Vec<(&'static str, String)> {
-    let mut out = Vec::new();
-    if let Some(k) = present(&a.embedding_api_key).filter(|_| !a.keyword_only) {
-        out.push(("BFM_EMBEDDING_API_KEY", k));
-    }
-    if let Some(k) = present(&a.llm_api_key) {
-        out.push(("BFM_LLM_API_KEY", k));
-    }
-    out
 }
 
 pub fn validate_built_config(cfg: &Value, home: &str) -> Option<String> {
@@ -467,382 +140,64 @@ pub fn validate_built_config(cfg: &Value, home: &str) -> Option<String> {
         .map(|e| e.text().to_owned())
 }
 
-pub fn directories_to_create(a: &InitAnswers) -> Vec<String> {
-    vec![expand_tilde(&a.data_dir)]
-}
-
-pub fn should_auto_start(doctor_exit_code: u32) -> bool {
-    doctor_exit_code == 0
-}
-
-pub enum Probe {
-    Declined,
-    Passed,
-    Failed(Vec<&'static str>),
-}
-
-pub struct SaveChoice {
-    pub save: bool,
-    pub auto_start: bool,
-}
-
-pub fn save_choice(p: &Probe, save_anyway: bool) -> SaveChoice {
-    match p {
-        Probe::Failed(_) => SaveChoice {
-            save: save_anyway,
-            auto_start: false,
-        },
-        _ => SaveChoice {
-            save: true,
-            auto_start: true,
-        },
-    }
-}
-
-pub fn models_state(p: &Probe) -> String {
-    match p {
-        Probe::Declined => "models configured, not verified".to_owned(),
-        Probe::Passed => "models verified".to_owned(),
-        Probe::Failed(k) => format!("verification failed: {}", k.join(", ")),
-    }
-}
-
-pub fn final_line(p: &Probe, running: bool) -> String {
-    match (p, running) {
-        (Probe::Failed(_), _) => format!("Server setup complete, but {}", models_state(p)),
-        (_, true) => format!("BFM is running; {}", models_state(p)),
-        (_, false) => "Server setup complete, but BFM is not running yet.".to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use bfm_core::compat::env_of;
+    use bfm_service::config::{EmbeddingDriver, StorageDriver};
 
     fn answers() -> InitAnswers {
         InitAnswers {
-            data_dir: "~/.bfm/data".to_owned(),
-            storage: StorageChoice::Embedded,
-            llm_base_url: Some("https://api.openai.com/v1".to_owned()),
-            llm_api_key: Some(" sk-llm ".to_owned()),
+            llm_base_url: "http://127.0.0.1:11434/v1".to_owned(),
+            llm_api_key: Some("k".to_owned()),
             model_fast: "m1".to_owned(),
             model_deep: "m2".to_owned(),
-            embedding_base_url: "https://api.openai.com/v1".to_owned(),
-            embedding_model: "text-embedding-3-small".to_owned(),
-            embedding_dimensions: Some(1536),
-            embedding_api_key: Some("sk-emb".to_owned()),
-            keyword_only: false,
-            routes: Vec::new(),
-            listen_address: "127.0.0.1".to_owned(),
-            listen_port: 8787,
+            embedding: Embedding::Endpoint {
+                base_url: "http://127.0.0.1:11434/v1".to_owned(),
+                api_key: None,
+                model: "nomic-embed-text".to_owned(),
+                dimensions: Some(768),
+            },
+            ..InitAnswers::default()
         }
     }
 
-    #[test]
-    fn built_config_loads_and_keeps_the_review_posture() {
-        let cfg = build_config(&answers());
-        assert_eq!(validate_built_config(&cfg, "/home/x"), None);
-        assert_eq!(
-            cfg.get("storage_driver").and_then(Value::as_str),
-            Some("postgres-embedded")
-        );
-        assert!(cfg.get("database_url").is_none());
-        assert_eq!(
-            cfg.get("llm_api_key").and_then(Value::as_str),
-            Some("sk-llm")
-        );
-        assert!(cfg.get("llm_provider").is_none());
+    fn parsed(a: &InitAnswers) -> Config {
+        parse_config(&build_config(a), &Env::new(), "/home/u").unwrap_or_else(|e| panic!("{e}"))
     }
 
     #[test]
-    fn each_storage_choice_writes_a_loadable_driver() {
-        for (choice, driver, url) in [
-            (StorageChoice::Embedded, "postgres-embedded", None),
-            (
-                StorageChoice::Postgres("postgres://u@db:5432/nm".to_owned()),
-                "postgres",
-                Some("postgres://u@db:5432/nm"),
-            ),
-        ] {
-            let mut a = answers();
-            a.storage = choice;
-            let cfg = build_config(&a);
-            assert_eq!(validate_built_config(&cfg, "/home/x"), None, "{driver}");
-            assert_eq!(cfg.get("storage_driver"), Some(&str_val(driver)));
-            assert_eq!(cfg.get("database_url").and_then(Value::as_str), url);
-        }
-        let labels = storage_labels(Some(88));
-        assert!(labels[0].starts_with("Managed PostgreSQL (recommended)"));
-        assert!(labels[0].contains("~88 MB"));
-        assert_eq!(validate_postgres_url("postgresql://x/y"), None);
-        assert!(validate_postgres_url("mysql://x").is_some());
+    fn the_answers_build_a_config_that_loads() {
+        let c = parsed(&answers());
+        assert_eq!(c.storage_driver, StorageDriver::PostgresEmbedded);
+        assert_eq!(c.llm_base_url, "http://127.0.0.1:11434/v1");
+        assert_eq!(c.llm_api_key.as_deref(), Some("k"));
+        assert_eq!((c.model_fast.as_str(), c.model_deep.as_str()), ("m1", "m2"));
+        assert_eq!(c.embedding_model, "nomic-embed-text");
+        assert_eq!(c.embedding_dimensions, Some(768));
+        assert!(c.embedding_api_key.is_none());
     }
 
     #[test]
-    fn ports_are_validated() {
-        assert!(validate_port("8787").is_none());
-        assert!(validate_port("0").is_some());
-        assert!(validate_port("70000").is_some());
-        assert!(validate_url("ftp://x").is_some());
-        assert!(validate_url("http://x:1/v1").is_none());
-        assert!(validate_data_dir("relative").is_some());
-        assert!(validate_data_dir("~/x").is_none());
-    }
-
-    #[test]
-    fn quick_setup_reads_the_environment() {
-        let env = env_of([
-            ("BFM_LLM_API_KEY", "k"),
-            ("BFM_LLM_BASE_URL", "http://127.0.0.1:11434/v1/"),
-        ]);
-        let q = read_quick_setup_env(&env);
-        assert!(q.has_llm_key && !q.has_embedding_key);
-        assert_eq!(q.llm_base_url.as_deref(), Some("http://127.0.0.1:11434/v1"));
-        assert_eq!(quick_setup_models("http://127.0.0.1:11434/v1", &q), None);
-        let bad = read_quick_setup_env(&env_of([("BFM_LLM_BASE_URL", "nope")]));
-        assert_eq!(
-            bad.llm_base_url_problem.as_deref(),
-            Some("BFM_LLM_BASE_URL: that is not a URL")
-        );
-    }
-
-    fn prev_cfg(extra: &[(&str, Value)]) -> Config {
+    fn each_storage_choice_and_keyword_only_load() {
         let mut a = answers();
-        a.embedding_base_url = "http://127.0.0.1:11434/v1".to_owned();
-        a.embedding_model = "nomic-embed-text".to_owned();
-        a.embedding_dimensions = Some(768);
-        a.embedding_api_key = Some("sk-file".to_owned());
-        let Value::Object(mut f) = build_config(&a) else {
-            panic!("config is not an object");
-        };
-        for (k, v) in extra {
-            f.insert((*k).to_owned(), v.clone());
-        }
-        parse_config(&Value::Object(f), &Env::new(), "/home/x")
-            .unwrap_or_else(|e| panic!("{}", e.text()))
+        a.storage = StorageChoice::Postgres(" postgres://u:pw@db:5432/x ".to_owned());
+        a.embedding = Embedding::None;
+        let c = parsed(&a);
+        assert_eq!(c.storage_driver, StorageDriver::Postgres);
+        assert_eq!(c.database_url.as_deref(), Some("postgres://u:pw@db:5432/x"));
+        assert_eq!(c.embedding_driver, EmbeddingDriver::None);
     }
 
     #[test]
-    fn keyword_only_writes_no_embedding_endpoint() {
-        let mut a = answers();
-        a.keyword_only = true;
-        let c = build_config(&a);
-        assert_eq!(validate_built_config(&c, "/home/x"), None);
-        assert_eq!(c.get("embedding_driver"), Some(&str_val("none")));
-        for k in [
-            "embedding_model",
-            "embedding_base_url",
-            "embedding_dimensions",
-            "embedding_api_key",
-        ] {
-            assert!(c.get(k).is_none(), "{k}");
-        }
-        assert!(
-            collected_secrets(&a)
-                .iter()
-                .all(|(k, _)| *k != "BFM_EMBEDDING_API_KEY")
-        );
-    }
-
-    #[test]
-    fn only_a_new_model_or_width_changes_the_space() {
-        let prev = prev_cfg(&[]);
-        let mut a = answers();
-        a.embedding_model = "nomic-embed-text".to_owned();
-        a.embedding_dimensions = Some(768);
-        a.embedding_base_url = "http://127.0.0.1:11434/v1".to_owned();
-        assert!(!space_changed(&prev, &a));
-        a.embedding_base_url = "http://10.0.0.7:11434/v1".to_owned();
-        assert!(!space_changed(&prev, &a));
-        a.embedding_model = "mxbai-embed-large".to_owned();
-        assert!(space_changed(&prev, &a));
-        a.embedding_model = "nomic-embed-text".to_owned();
-        a.embedding_dimensions = Some(384);
-        assert!(space_changed(&prev, &a));
-        a.keyword_only = true;
-        assert!(!space_changed(&prev, &a));
-        let none = prev_cfg(&[("embedding_driver", str_val("none"))]);
-        a.keyword_only = false;
-        assert!(space_changed(&none, &a));
-    }
-
-    #[test]
-    fn the_store_is_the_same_only_when_driver_dir_and_url_match() {
-        let a = prev_cfg(&[]);
-        assert!(same_store(&a, &prev_cfg(&[])));
-        assert!(!same_store(
-            &a,
-            &prev_cfg(&[("data_dir", str_val("/elsewhere"))])
-        ));
-        assert!(!same_store(
-            &a,
-            &prev_cfg(&[
-                ("storage_driver", str_val("postgres")),
-                ("database_url", str_val("postgres://u@db/x")),
-            ])
-        ));
-    }
-
-    #[test]
-    fn keeping_the_previous_embedding_restores_it_without_env_keys() {
-        let prev = prev_cfg(&[]);
-        let mut a = answers();
-        a.embedding_model = "mxbai-embed-large".to_owned();
-        a.embedding_dimensions = Some(1024);
-        keep_prev_embedding(&prev, &Env::new(), &mut a);
-        assert_eq!(a.embedding_model, "nomic-embed-text");
-        assert_eq!(a.embedding_dimensions, Some(768));
-        assert_eq!(a.embedding_base_url, "http://127.0.0.1:11434/v1");
-        assert_eq!(a.embedding_api_key.as_deref(), Some("sk-file"));
-        let env = env_of([("BFM_EMBEDDING_API_KEY", "sk-env")]);
-        keep_prev_embedding(&prev, &env, &mut a);
-        assert_eq!(a.embedding_api_key, None);
-        let none = prev_cfg(&[("embedding_driver", str_val("none"))]);
-        keep_prev_embedding(&none, &Env::new(), &mut a);
-        assert!(a.keyword_only);
-    }
-
-    #[test]
-    fn the_check_prompt_names_the_origin_and_the_billing_risk() {
-        assert!(is_loopback_url("http://127.0.0.1:11434/v1"));
-        assert!(!is_loopback_url("https://api.openai.com/v1"));
-        let local = check_prompt("http://localhost:11434/v1");
-        assert!(local.contains("http://localhost:11434") && local.contains("this machine"));
-        let remote = check_prompt("https://api.openai.com/v1");
-        assert!(remote.contains("https://api.openai.com") && remote.contains("bill"));
-    }
-
-    #[test]
-    fn the_reembed_prompt_names_the_origin_and_the_billing_risk() {
-        let local = reembed_prompt("http://localhost:11434/v1");
-        assert!(local.contains("http://localhost:11434") && local.contains("this machine"));
-        let remote = reembed_prompt("https://api.openai.com/v1");
-        assert!(remote.contains("https://api.openai.com") && remote.contains("bill"));
-    }
-
-    #[test]
-    fn defaults_write_no_route_keys() {
-        let cfg = build_config(&answers());
-        assert_eq!(validate_built_config(&cfg, "/home/x"), None);
-        for (_, m) in ROUTE_KEYS {
-            assert!(cfg.get(m).is_none());
-        }
-        let mut a = answers();
-        a.routes = vec![("judge", "m1".to_owned())];
-        assert!(build_config(&a).get("judge_model").is_none());
-    }
-
-    #[test]
-    fn a_job_model_is_written_only_when_it_differs_and_the_review_shows_it() {
-        let mut a = answers();
-        a.llm_base_url = Some("http://127.0.0.1:11434/v1".to_owned());
-        a.routes = vec![("judge", "j".to_owned())];
-        let cfg = build_config(&a);
-        assert_eq!(validate_built_config(&cfg, "/home/x"), None);
-        assert_eq!(cfg.get("judge_model"), Some(&str_val("j")));
-        assert!(cfg.get("extraction_model").is_none());
-        let r = review_lines(&a, None, &[]);
-        assert!(
-            r.iter()
-                .any(|l| l.contains("extraction: m1; text stays on this machine"))
-        );
-        assert!(r.iter().any(|l| l.contains("judge: j; text stays")));
-    }
-
-    #[test]
-    fn merge_keeps_unowned_keys_and_secrets_byte_for_byte() {
-        let existing = obj(vec![
-            ("data_dir", str_val("/d")),
-            ("database_url", str_val("postgres://u:pw@db/x")),
-            ("model_fast", str_val("old")),
-            ("llm_api_key", str_val("sk-old")),
-            ("embedding_api_key", str_val("sk-emb-old")),
-        ]);
-        let mut a = answers();
-        a.keyword_only = true;
-        a.data_dir = "/other".to_owned();
-        let merged = merge_config(&existing, &build_config(&a), &OWNED_KEYS);
-        assert_eq!(merged.get("data_dir"), Some(&str_val("/d")));
-        assert_eq!(
-            merged.get("database_url"),
-            Some(&str_val("postgres://u:pw@db/x"))
-        );
-        assert_eq!(merged.get("model_fast"), Some(&str_val("m1")));
-        assert_eq!(merged.get("embedding_driver"), Some(&str_val("none")));
-        assert!(merged.get("embedding_api_key").is_none());
-        let other = obj(vec![("webhook_secret", str_val("s3"))]);
-        let m2 = merge_config(&other, &build_config(&answers()), &OWNED_KEYS);
-        assert_eq!(m2.get("webhook_secret"), Some(&str_val("s3")));
-    }
-
-    #[test]
-    fn the_review_is_unverified_unknown_billing_and_warns_on_reembedding() {
-        let existing = obj(vec![
-            ("embedding_model", str_val("nomic-embed-text")),
-            ("llm_api_key", str_val("sk-old")),
-        ]);
-        let mut a = answers();
-        a.llm_api_key = None;
-        a.llm_base_url = Some("http://10.0.0.7:8000/v1".to_owned());
-        let r = review_lines(&a, Some(&existing), &["model_fast".to_owned()]).join("\n");
-        assert!(r.contains("configured, not verified"));
-        assert!(r.contains("billing unknown") && !r.contains("billing API key"));
-        assert!(r.contains("embedding_model: nomic-embed-text -> text-embedding-3-small"));
-        assert!(r.contains("does not re-embed"));
-        assert!(r.contains("llm_api_key: removed") && !r.contains("sk-"));
-        assert!(r.contains("settings.toml sets model_fast"));
-        let fresh = review_lines(&a, None, &[]).join("\n");
-        assert!(!fresh.contains("does not re-embed"));
-    }
-
-    #[test]
-    fn keeping_the_current_llm_restores_routes_and_a_restart_is_named() {
-        let prev = prev_cfg(&[("judge_model", str_val("j"))]);
-        let mut a = InitAnswers::default();
-        keep_prev_llm(&prev, &Env::new(), &mut a);
-        assert_eq!(a.routes, vec![("judge", "j".to_owned())]);
-        let env = env_of([("BFM_LLM_API_KEY", "sk-env")]);
-        let mut keyed = prev_cfg(&[]);
-        keyed.llm_api_key = Some("sk-env".to_owned());
-        keep_prev_llm(&keyed, &env, &mut a);
-        assert_eq!(a.llm_api_key, None);
-        keep_prev_llm(&keyed, &Env::new(), &mut a);
-        assert_eq!(a.llm_api_key.as_deref(), Some("sk-env"));
-        assert_eq!(restart_hint(false, false), None);
+    fn inputs_are_validated() {
+        assert!(validate_url("https://api.openai.com/v1").is_none());
+        assert!(validate_url("ftp://x").is_some() && validate_url("nope").is_some());
+        assert!(validate_postgres_url("postgresql://h/db").is_none());
+        assert!(validate_postgres_url("mysql://h/db").is_some());
+        assert!(validate_dimensions("").is_none() && validate_dimensions("768").is_none());
+        assert!(validate_dimensions("0").is_some() && validate_dimensions("wide").is_some());
         assert_eq!(restart_hint(true, false), Some("bfm restart"));
-        assert_eq!(restart_hint(true, true), Some("bfm service restart"));
-    }
-
-    #[test]
-    fn a_declined_probe_saves_and_reports_not_verified() {
-        let g = save_choice(&Probe::Declined, false);
-        assert!(g.save && g.auto_start);
-        assert_eq!(
-            final_line(&Probe::Declined, true),
-            "BFM is running; models configured, not verified"
-        );
-        assert_eq!(
-            final_line(&Probe::Passed, true),
-            "BFM is running; models verified"
-        );
-        assert_eq!(
-            final_line(&Probe::Passed, false),
-            "Server setup complete, but BFM is not running yet."
-        );
-    }
-
-    #[test]
-    fn a_failed_probe_saves_only_when_asked_and_never_auto_starts() {
-        let p = Probe::Failed(vec!["credentials", "incompatible"]);
-        let no = save_choice(&p, false);
-        assert!(!no.save && !no.auto_start);
-        let yes = save_choice(&p, true);
-        assert!(yes.save && !yes.auto_start);
-        assert_eq!(
-            final_line(&p, true),
-            "Server setup complete, but verification failed: credentials, incompatible"
-        );
+        assert_eq!(restart_hint(false, true), Some("bfm service restart"));
+        assert_eq!(restart_hint(false, false), None);
     }
 }

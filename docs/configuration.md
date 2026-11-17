@@ -40,8 +40,6 @@ Every config file of a local install is TOML: `bfm.toml` (the install), `<data_d
 
 Errors pass through the log scrubber, so a key in a provider message is masked.
 
-`bfm init` offers the same check after the review and before it writes the config: it shows the disclosure, then asks `Send these N synthetic checks now?` (default no). If you decline, the config is saved and reported as `configured, not verified`. If a check fails, it prints the failures and asks `Save anyway?` (default no): no leaves the existing file untouched and exits 1; yes saves the config but does not start BFM.
-
 Manual smoke test of `--verify` without a real provider: put a scratch `bfm.toml` in a temp directory with `llm_base_url = "http://127.0.0.1:9099/v1"`, `llm_api_key = "test"` and `embedding_driver = "none"`, serve any local fake OpenAI-compatible endpoint on that port (one that answers chat completions with `{"facts":[{"text":"standup is at 10am"}]}` and accepts a tools request), and run `bfm --config <tmp>/bfm.toml doctor --verify`. Point `llm_base_url` at a closed port to see `failed (unavailable)`.
 
 Optional disposable end-to-end check, never run during install or against private data: use a scratch `bfm.toml` with its own `data_dir` and a spare listen port, start `bfm serve --config <scratch>/bfm.toml`, send one synthetic turn with `bfm ingest --kind turn --config <scratch>/bfm.toml` (or `bfm doctor --probe-hooks --with-prompt`), wait for the idle flush to run extraction, check `bfm memories` and a recall as in [api.md](api.md), then stop the server and delete the scratch directory. That makes real extraction and embedding calls, so it bills like any other run.
@@ -60,8 +58,6 @@ Extraction and the durability judge use `model_fast` unless a key below override
 | `judge_model`      | model name | `model_fast` |
 
 Extraction runs tool calls, so its model must support them. Embeddings are configured separately and are not affected.
-
-`bfm init` asks `Use this model for every text job?` and, on no, a model for each job. It writes a job's key only when it differs from `model_fast`.
 
 ## Profiles
 
@@ -115,13 +111,11 @@ Profiles can lower recall quality or change recall latency: they change what is 
 
 ## Local embeddings
 
-Local embeddings go through an OpenAI-compatible endpoint, with Ollama as the supported path. BFM does not run a model in its own process. `bfm init` lists the embedding models Ollama already has, then the catalogue, and the first choice for a local model is `nomic-embed-text` (768 dimensions): it is small, runs on a laptop CPU and is widely used for retrieval. `all-minilm` (384 dimensions) is the smaller option and `mxbai-embed-large` (1024 dimensions) the larger one. Each catalogue entry states its approximate download and RAM size, dimensions, language and license.
+Local embeddings go through an OpenAI-compatible endpoint, with Ollama as the supported path. BFM does not run a model in its own process. A good first local model is `nomic-embed-text` (768 dimensions): it is small, runs on a laptop CPU and is widely used for retrieval. `all-minilm` (384 dimensions) is smaller and `mxbai-embed-large` (1024 dimensions) is larger. In `bfm init`, choose another endpoint for embeddings and enter the Ollama URL (`http://127.0.0.1:11434/v1`) and the model name.
 
-BFM never downloads a model. When the model is missing, `bfm init` prints the command to run yourself, for example `ollama pull nomic-embed-text`, and offers to check again. Choose `None` to run on keyword search alone.
+BFM never downloads a model. Pull it yourself first, for example `ollama pull nomic-embed-text`. Choose `None` in `bfm init` to run on keyword search alone.
 
-Setup can send one short test text to the endpoint to confirm the model answers and to read its vector width. It asks first, and names the host and whether it is local or remote, because a remote host may bill the call.
-
-Changing the model or dimensions changes the embedding space. When `bfm init` runs on an existing config with the same store, it runs `bfm embeddings rebuild`: a dry run first, then the rebuild after you confirm. The old vectors stay in place until the new ones are complete, and the config only changes once the rebuild succeeds. If a server is running, run `bfm restart`, then `bfm embeddings rebuild` to cover memories written during the switch. Free the old vectors later with `bfm embeddings rebuild --prune-old`, with the server stopped.
+Changing the model or dimensions changes the embedding space. After changing either, run `bfm embeddings rebuild`: use `--dry-run` first to see the count. The old vectors stay in place until the new ones are complete. If a server is running, run `bfm restart` before the rebuild. Free the old vectors later with `bfm embeddings rebuild --prune-old`, with the server stopped.
 
 Recall latency with a local model is not measured: Ollama is not installed on the build machine and no x86 host was available. The only figure on record is the remote baseline of 250-400 ms per recall. To measure on your own machine, start Ollama and run:
 

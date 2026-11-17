@@ -4,7 +4,7 @@ use inquire::validator::Validation;
 use inquire::{Confirm, MultiSelect, Text};
 use url::Url;
 
-use super::init_plan::validate_server_url;
+use super::init_plan::validate_url;
 use crate::harness::install::apply;
 use crate::harness::plan::{InstallOpts, plan_for_env};
 use crate::http::{client, failure_text};
@@ -153,7 +153,7 @@ pub async fn run_agent_init(home: &str) -> Result<CommandResult, PromptCancelled
         Text::new("Where is the BFM server?")
             .with_initial_value("http://127.0.0.1:8787")
             .with_validator(|v: &str| {
-                Ok(match validate_server_url(v) {
+                Ok(match validate_url(v) {
                     Some(m) => Validation::Invalid(m.into()),
                     None => Validation::Valid,
                 })
