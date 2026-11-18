@@ -24,7 +24,7 @@ All keys and defaults: [docs/configuration.md](docs/configuration.md).
 
 MIT licensed. See [LICENSE](LICENSE).
 
-Every config file of a local install is TOML: `bfm.toml` (the install), `<data_dir>/state/settings.toml` (the settings you change at runtime, through the CLI or API), `~/.bfm/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.bfm/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.
+Every config file of a local install is TOML: `bfm.toml` (the install), `<data_dir>/state/settings.toml` (an optional document in the store whose values override `bfm.toml`; nothing creates it on a new install, a backup restore can write it, and installs from before 0.2 hold one), `~/.bfm/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.bfm/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.
 
 `bfm doctor` makes no inference or embedding call. For every text route (extraction and judge, shown once when they share a model) and the embedding model it prints `configured, not verified`: the configuration is there, but nothing has proved the model works. Service readiness is not proof of extraction or embedding readiness. The state is computed from the effective config each run, so changing a model never inherits an earlier success.
 

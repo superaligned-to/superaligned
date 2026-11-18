@@ -170,15 +170,6 @@ pub async fn read_store(data_dir: &str) -> Result<StoreEntries, SettingsError> {
     read_store_async(data_dir).await
 }
 
-fn editable_of(effective: &StoreEntries) -> StoreEntries {
-    editable_keys()
-        .into_iter()
-        .filter_map(|key| {
-            effective_get(effective, key).map(|value| (key.to_owned(), value.clone()))
-        })
-        .collect()
-}
-
 fn render_store(store: &StoreEntries) -> String {
     let order = editable_keys();
     let mut sorted: Vec<(&String, &Value)> = store.iter().collect();
@@ -193,22 +184,6 @@ fn render_store(store: &StoreEntries) -> String {
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     toml_json::to_string(&Value::Object(sorted))
-}
-
-pub async fn seed_store(config: &Config) -> Result<(), SettingsError> {
-    let path = settings_path(&config.data_dir);
-    if matches!(read_state(&path).await, Ok(Some(_)))
-        || matches!(
-            read_state(&legacy_settings_path(&config.data_dir)).await,
-            Ok(Some(_))
-        )
-    {
-        return Ok(());
-    }
-    let seeded = editable_of(&resolve(config, &Map::new()));
-    write_state_file(&path, &render_store(&seeded))
-        .await
-        .map_err(|error| SettingsError::message(error.to_string()))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -624,7 +599,6 @@ fn migrated_path(legacy: &Path) -> PathBuf {
 }
 
 pub async fn open_settings(config: &Config) -> Result<SettingsStore, SettingsError> {
-    seed_store(config).await?;
     migrate_store(config).await?;
     let snapshot = resolve(config, &read_store_async(&config.data_dir).await?);
     Ok(SettingsStore {
@@ -654,55 +628,6 @@ mod tests {
             Ok(value) => value,
             Err(error) => panic!("{value} is not JSON: {error}"),
         }
-    }
-
-    #[tokio::test]
-    async fn seeding_writes_the_editable_keys_in_schema_order() {
-        let dir = temp_dir("memory-settings-seed-");
-        let config = config_at(&dir.path().to_string_lossy());
-        seed_store(&config)
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        let raw = read_file(&settings_path(&config.data_dir)).await;
-        assert!(raw.ends_with('\n'), "the file ends with a newline");
-        let parsed = match toml_json::parse(&raw) {
-            Ok(parsed) => parsed,
-            Err(error) => panic!("{error}"),
-        };
-        let keys: Vec<&str> = match parsed.as_object() {
-            Some(entries) => entries.keys().map(String::as_str).collect(),
-            None => panic!("not an object"),
-        };
-        assert!(!keys.is_empty(), "the seeded key set is nonempty");
-        let entries = parsed.as_object().cloned().unwrap_or_default();
-        let is_table = |key: &str| {
-            entries.get_key_value(key).is_some_and(|(_, v)| {
-                matches!(v, Value::Object(_))
-                    || v.as_array()
-                        .is_some_and(|a| a.first().is_some_and(|f| matches!(f, Value::Object(_))))
-            })
-        };
-        let (scalars, tables): (Vec<&str>, Vec<&str>) =
-            keys.iter().copied().partition(|key| !is_table(key));
-        for group in [scalars, tables] {
-            let mut remaining = editable_keys().into_iter();
-            for key in &group {
-                assert!(
-                    remaining.any(|schema_key| schema_key == *key),
-                    "{key} is out of schema order"
-                );
-            }
-        }
-        assert_eq!(keys[0], "profiles");
-        write_file(&settings_path(&config.data_dir), "{}\n").await;
-        seed_store(&config)
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(
-            read_file(&settings_path(&config.data_dir)).await,
-            "{}\n",
-            "a present file is never rewritten by the seed"
-        );
     }
 
     async fn write_file(path: &Path, body: &str) {
