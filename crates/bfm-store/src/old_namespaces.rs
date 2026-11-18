@@ -6,36 +6,52 @@ use crate::port::StoreError;
 pub(crate) const FOUND: &str =
     "select namespace from memories union select namespace from ingest_queue order by 1";
 
-/// The statements that move everything stored under `name` to the one pool.
+/// The statements that move everything stored under `names` to the one pool.
 #[must_use]
-pub fn rename_sql(name: &str, schema: &str) -> String {
-    let enc = encode_namespace(name);
-    let old = format!("\"namespace\":{}", Value::String(name.to_owned())).replace('\'', "''");
-    let new = format!("\"namespace\":\"{NAMESPACE}\"");
+pub fn rename_sql(names: &[&str], schema: &str) -> String {
+    let lit = |v: &str| v.replace('\'', "''");
     let front = format!("jsonb_set(frontmatter, '{{namespace}}', '\"{NAMESPACE}\"')");
-    let body = format!("convert_to(replace(convert_from(body, 'UTF8'), '{old}', '{new}'), 'UTF8')");
     let mut sql = format!(
-        "begin; set local search_path to {schema}, public; update memories set namespace = '{NAMESPACE}', frontmatter = {front};"
+        "begin; set local search_path to {schema}, public; update memories set namespace = '{NAMESPACE}', frontmatter = {front} where namespace <> '{NAMESPACE}';"
     );
     for table in ["graph_nodes", "ingest_queue"] {
-        sql.push_str(&format!(" update {table} set namespace = '{NAMESPACE}';"));
-    }
-    let lit = name.replace('\'', "''");
-    for pre in ["", "sources:"] {
         sql.push_str(&format!(
-            " update vectors set namespace = '{pre}{NAMESPACE}' where namespace = '{pre}{lit}';"
+            " update {table} set namespace = '{NAMESPACE}' where namespace <> '{NAMESPACE}';"
         ));
     }
-    for table in ["documents", "stream_entries"] {
-        sql.push_str(&format!(" update {table} set body = {body};"));
-        for dir in ["", "stats/", "ingest-log/"] {
-            let from = format!("{dir}{enc}/");
-            let n = from.len();
+    let new = format!("\"namespace\":\"{NAMESPACE}\"");
+    let mut body = "convert_from(body, 'UTF8')".to_owned();
+    let mut arms = String::new();
+    let mut hits = Vec::new();
+    for name in names {
+        for pre in ["", "sources:", "janitor-entities:"] {
             sql.push_str(&format!(
-                " update {table} set key = '{dir}{NAMESPACE}/' || substr(key, {}) where substr(key, 1, {n}) = '{from}';",
-                n + 1
+                " update vectors set namespace = '{pre}{NAMESPACE}' where namespace = '{pre}{}';",
+                lit(name)
             ));
         }
+        let old = lit(&format!(
+            "\"namespace\":{}",
+            Value::String((*name).to_owned())
+        ));
+        body = format!("replace({body}, '{old}', '{new}')");
+        hits.push(format!("position(convert_to('{old}', 'UTF8') in body) > 0"));
+        let enc = lit(&encode_namespace(name));
+        for dir in ["", "stats/", "ingest-log/", "state/janitor-entities/"] {
+            let from = format!("{dir}{enc}/");
+            let n = from.chars().count();
+            arms.push_str(&format!(
+                " when left(key, {n}) = '{from}' then '{dir}{NAMESPACE}/' || substr(key, {})",
+                n + 1
+            ));
+            hits.push(format!("left(key, {n}) = '{from}'"));
+        }
+    }
+    for table in ["documents", "stream_entries"] {
+        sql.push_str(&format!(
+            " update {table} set key = case{arms} else key end, body = convert_to({body}, 'UTF8') where {};",
+            hits.join(" or ")
+        ));
     }
     sql.push_str(" commit;");
     sql
@@ -45,30 +61,26 @@ pub fn rename_sql(name: &str, schema: &str) -> String {
 ///
 /// # Errors
 ///
-/// Names every namespace found; for a single one, lists the statements that
-/// rename it.
+/// Names every namespace found and lists the statements that move them to
+/// the one pool.
 pub fn only_default(found: &[String], schema: &str) -> Result<(), StoreError> {
     let old: Vec<&str> = found
         .iter()
         .map(String::as_str)
         .filter(|n| *n != NAMESPACE)
         .collect();
-    let intro = "namespaces were removed and only \"default\" is read; nothing was changed";
-    match (old.as_slice(), found.len()) {
-        ([], _) => Ok(()),
-        ([name], 1) => Err(StoreError::message(format!(
-            "this store holds its data under the namespace \"{name}\": {intro}. To keep the data, stop every bfm process, back up the database, run the statements below against it, then start again. They are one transaction, so a statement that fails changes nothing. If the stored settings (document key state/settings.toml) hold a namespaces entry, delete it and move that namespace's profile ids into a top-level profiles list.\n{}",
-            rename_sql(name, schema)
-        ))),
-        _ => Err(StoreError::message(format!(
-            "this store holds data under more than one namespace ({}): {intro}. Merge them by hand into \"default\" before starting.",
-            found
-                .iter()
-                .map(|n| format!("\"{n}\""))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))),
+    if old.is_empty() {
+        return Ok(());
     }
+    let held = found
+        .iter()
+        .map(|n| format!("\"{n}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(StoreError::message(format!(
+        "this store holds data under the namespaces {held}: namespaces were removed and only \"{NAMESPACE}\" is read; nothing was changed. To keep the data, stop every bfm process, back up the database, run the statements below against it, then start again. They move everything into \"{NAMESPACE}\" in one transaction, so a statement that fails changes nothing; one fails when two namespaces hold the same key, and those need a merge by hand.\n{}",
+        rename_sql(&old, schema)
+    )))
 }
 
 #[cfg(test)]
@@ -82,10 +94,10 @@ mod tests {
     const AT: &str = "2026-03-01T00:00:00.000Z";
     const LEFT: &str = "select (select count(*) from memories where namespace <> 'default') \
         + (select count(*) from graph_nodes where namespace <> 'default') \
-        + (select count(*) from vectors where namespace not in ('default', 'sources:default')) \
+        + (select count(*) from vectors where namespace not in ('default', 'sources:default', 'janitor-entities:default')) \
         + (select count(*) from ingest_queue where namespace <> 'default') \
-        + (select count(*) from documents where key like '%team/%') \
-        + (select count(*) from stream_entries where key like '%team/%')";
+        + (select count(*) from documents where key like '%team/%' or key like '%ops/%') \
+        + (select count(*) from stream_entries where key like '%team/%' or key like '%ops/%')";
 
     async fn seed<S: StorageLike, T: StateStore + IngestQueueStore>(storage: &S, state: &T) {
         let fm = MemoryFrontmatter::new("mem-1", MemoryCategory::Fact, AT, AT, "test", "team");
@@ -100,6 +112,8 @@ mod tests {
             ("team/aliases.jsonl", "{\"alias\":\"a\"}\n"),
             ("team/source-turns.jsonl", "{\"turn\":1}\n"),
             ("stats/team/ingest.json", "{}"),
+            ("state/janitor-entities/team/catalog.json", "{}"),
+            ("state/costs/started-at", "kept"),
         ] {
             state
                 .write(key, body)
@@ -134,6 +148,8 @@ mod tests {
             ("default/aliases.jsonl", "{\"alias\":\"a\"}\n"),
             ("default/source-turns.jsonl", "{\"turn\":1}\n"),
             ("stats/default/ingest.json", "{}"),
+            ("state/janitor-entities/default/catalog.json", "{}"),
+            ("state/costs/started-at", "kept"),
             (
                 "default/ingest-log.jsonl",
                 "{\"namespace\":\"default\",\"id\":1}\n",
@@ -146,7 +162,16 @@ mod tests {
             );
         }
         let queued = state.stats(Some(NAMESPACE)).await.map(|s| s.queued);
-        assert_eq!(queued.ok(), Some(1));
+        assert_eq!(queued.ok(), Some(2));
+        assert_eq!(
+            state
+                .read("default/documents.json")
+                .await
+                .ok()
+                .flatten()
+                .as_deref(),
+            Some("{}")
+        );
         assert_eq!(state.stats(Some("team")).await.ok(), Some(Stats::default()));
     }
 
@@ -155,7 +180,10 @@ mod tests {
             .err()
             .unwrap_or_else(|| panic!("a store under team must be refused"))
             .to_string();
-        assert!(msg.contains("under the namespace \"team\""), "{msg}");
+        assert!(
+            msg.contains("under the namespaces \"ops\", \"team\""),
+            "{msg}"
+        );
         assert!(msg.ends_with(sql), "{msg}");
     }
 
@@ -167,19 +195,31 @@ mod tests {
         };
         assert_eq!(of(&[]), None);
         assert_eq!(of(&["default"]), None);
-        for names in [["default", "team"], ["ops", "team"]] {
-            let msg = of(&names).unwrap_or_else(|| panic!("{names:?} must be refused"));
-            assert!(
-                msg.contains(&format!("(\"{}\", \"{}\")", names[0], names[1])),
-                "{msg}"
-            );
-            assert!(msg.contains("Merge them by hand"), "{msg}");
-            assert!(!msg.contains("begin;"), "{msg}");
+        let msg = of(&["default", "team"]).unwrap_or_else(|| panic!("team must be refused"));
+        assert!(msg.contains("\"default\", \"team\""), "{msg}");
+        assert!(msg.ends_with(&rename_sql(&["team"], "bfm")), "{msg}");
+    }
+
+    #[test]
+    fn each_table_is_updated_once_and_only_where_it_names_an_old_namespace() {
+        let sql = rename_sql(&["a_b", "it's"], "bfm");
+        for table in ["documents", "stream_entries"] {
+            assert_eq!(sql.matches(&format!("update {table} set")).count(), 1);
         }
+        assert!(sql.contains("left(key, 4) = 'a_b/'"), "{sql}");
+        assert!(
+            sql.contains("left(key, 27) = 'state/janitor-entities/a_b/'"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("where namespace = 'janitor-entities:it''s'"),
+            "{sql}"
+        );
+        assert!(sql.contains("left(key, 9) = 'it~0027s/'"), "{sql}");
     }
 
     #[tokio::test]
-    async fn a_postgres_store_under_one_old_namespace_is_refused_and_its_statements_rename_it() {
+    async fn a_postgres_store_under_old_namespaces_is_refused_and_its_statements_merge_them() {
         let Some(url) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
             eprintln!("PostgreSQL namespace test skipped: BFM_TEST_DATABASE_URL is unset");
             return;
@@ -198,7 +238,16 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         seed(&store.storage(), &store.state()).await;
-        let sql = rename_sql("team", &schema);
+        let extra = NewItem::queued("ops", "observe", "turn", AT, "{}".to_owned());
+        if store.state().enqueue(&[extra], None, 0).await.is_err() {
+            panic!("the job was not queued");
+        }
+        store
+            .state()
+            .write("ops/documents.json", "{}")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let sql = rename_sql(&["ops", "team"], &schema);
         refused(store.only_default().await, &sql);
         drop(vectors);
         store.close().await.unwrap_or_else(|e| panic!("{e}"));
