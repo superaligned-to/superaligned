@@ -8,8 +8,8 @@ years and seasons, absolute or relative (`yesterday`, `next Friday`,
 of a guess. No NLP and no time zones, and `chrono` is the only dependency.
 
 ```rust
+use bfm_reldate::chrono::NaiveDate;
 use bfm_reldate::{Granularity, resolve};
-use chrono::NaiveDate;
 
 let said = NaiveDate::from_ymd_opt(2023, 5, 25).unwrap();
 let r = resolve("last Sunday", said).unwrap();

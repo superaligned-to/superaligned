@@ -1,5 +1,7 @@
 #![doc = include_str!("../README.md")]
 
+pub use chrono;
+
 use chrono::{Datelike, Duration, Months, NaiveDate, Weekday};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
