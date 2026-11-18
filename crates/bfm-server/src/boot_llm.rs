@@ -8,7 +8,6 @@ use bfm_service::llm::{
     CompletionResult, Job, LlmClient, LlmError, LlmOptions, SessionRequest, Transport,
     TransportFuture, TransportRequest, create_llm_client,
 };
-use bfm_service::settings::{StoreEntries, read_store_async, resolve};
 
 pub type ModelCell = Arc<RwLock<(String, String)>>;
 
@@ -21,14 +20,8 @@ struct Routed {
 }
 
 impl Routed {
-    async fn current(
-        &self,
-        job: Option<Job>,
-    ) -> Result<(Arc<dyn Transport>, Option<String>), LlmError> {
-        let store = read_store_async(&self.cfg.data_dir)
-            .await
-            .map_err(|e| LlmError::message(e.text().to_owned()))?;
-        let entries = resolve(&self.cfg, &store);
+    fn current(&self, job: Option<Job>) -> Result<(Arc<dyn Transport>, Option<String>), LlmError> {
+        let entries = bfm_service::config::effective(&self.cfg);
         let e = Eff(&entries);
         let model = job.map(|j| model_for(&entries, j));
         if let Some(t) = &self.fixed {
@@ -58,7 +51,7 @@ impl Transport for Routed {
         mut request: TransportRequest,
     ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
         Box::pin(async move {
-            let (t, model) = self.current(request.job).await?;
+            let (t, model) = self.current(request.job)?;
             if let Some(m) = model {
                 request.model = m;
             }
@@ -71,7 +64,7 @@ impl Transport for Routed {
         mut request: SessionRequest,
     ) -> TransportFuture<'a, Result<Box<dyn Session>, LlmError>> {
         Box::pin(async move {
-            let (t, model) = self.current(request.job).await?;
+            let (t, model) = self.current(request.job)?;
             if let Some(m) = model {
                 request.model = m;
             }
@@ -86,12 +79,6 @@ pub fn models_cell(cfg: &Config) -> ModelCell {
         cfg.model_fast.clone(),
         cfg.model_deep.clone(),
     )))
-}
-
-pub fn sync_models(cell: &ModelCell, entries: &StoreEntries) {
-    let e = Eff(entries);
-    let mut g = cell.write().unwrap_or_else(|p| p.into_inner());
-    *g = (e.string("model_fast"), e.string("model_deep"));
 }
 
 #[must_use]

@@ -1,31 +1,9 @@
 use serde_json::Value;
-use tokio::sync::Mutex;
 
-use crate::settings::{SettingsError, SettingsStore, StoreEntries};
-
-pub struct SharedSettings {
-    inner: Mutex<SettingsStore>,
-}
-
-impl SharedSettings {
-    #[must_use]
-    pub fn new(store: SettingsStore) -> Self {
-        Self {
-            inner: Mutex::new(store),
-        }
-    }
-
-    pub async fn read(&self) -> Eff {
-        Eff(self.inner.lock().await.read().clone())
-    }
-
-    pub async fn refresh(&self) -> Result<(), SettingsError> {
-        self.inner.lock().await.refresh().await
-    }
-}
+use crate::config::Entries;
 
 #[derive(Clone, Debug)]
-pub struct Eff(pub StoreEntries);
+pub struct Eff(pub Entries);
 
 impl Eff {
     #[must_use]

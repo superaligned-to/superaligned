@@ -18,14 +18,15 @@ pub mod side;
 pub mod units;
 pub mod verify;
 
-use bundle::{Manifest, RestoreOpts, TmpDir, fetch, fetch_dump, manifest};
+use bundle::{Manifest, TmpDir, fetch, fetch_dump, manifest};
 use side::{Side, open_side, source_of};
 use verify::{compare, digest};
 
-pub const USAGE: &str = "usage: bfm backup now | list | verify <id> | restore <id> [--into <config>] [--keep-endpoints] [--dry-run]";
+pub const USAGE: &str =
+    "usage: bfm backup now | list | verify <id> | restore <id> [--into <config>] [--dry-run]";
 
 const VALUED: [&str; 2] = ["--into", "--config"];
-const BARE: [&str; 2] = ["--dry-run", "--keep-endpoints"];
+const BARE: [&str; 1] = ["--dry-run"];
 
 fn refuse_if_serving(cfg: &Config, home: &str, what: &str) -> Result<(), String> {
     let agent = std::path::Path::new(&plist_path(home)).exists()
@@ -113,10 +114,7 @@ pub async fn run_backup(cfg: &Config, argv: &[String], sys: &Sys) -> CommandResu
         ["verify", id] => verify(&sink, id).await,
         ["restore", id] => {
             let into = last_of(&parsed, "--into");
-            let opts = RestoreOpts {
-                keep_endpoints: on("--keep-endpoints"),
-            };
-            restore(cfg, sys, &sink, id, into, on("--dry-run"), &opts).await
+            restore(cfg, sys, &sink, id, into, on("--dry-run")).await
         }
         _ => Err(vec![USAGE.to_owned()]),
     };
@@ -244,7 +242,6 @@ async fn restore(
     id: &str,
     into: Option<&str>,
     dry: bool,
-    opts: &RestoreOpts,
 ) -> Result<Vec<String>, Vec<String>> {
     let one = |e: String| vec![e];
     let target = match into {
@@ -268,7 +265,7 @@ async fn restore(
     let (dst, run) = open_side(&source_of(&target), &sys.home)
         .await
         .map_err(|e| vec![format!("destination: {e}")])?;
-    let res = bundle::restore_into(sink, &m, &dst, opts).await;
+    let res = bundle::restore_into(sink, &m, &dst).await;
     let label = dst.label.clone();
     dst.close().await;
     if let Some(r) = run
@@ -276,7 +273,7 @@ async fn restore(
     {
         eprintln!("bfm: could not stop the embedded PostgreSQL: {e}");
     }
-    let c = res.map_err(one)?;
+    let (c, skipped) = res.map_err(one)?;
     let mut out = vec![
         format!("restored {} into {label}", m.id),
         format!(
@@ -284,11 +281,18 @@ async fn restore(
             c.memories, c.keys, c.vectors
         ),
     ];
-    if !opts.keep_endpoints {
+    if !skipped.is_empty() {
         out.push(format!(
-            "kept this install's {} and secrets; pass --keep-endpoints to take the backup's",
-            allow::ENDPOINT_KEYS.join(", ")
+            "skipped {} the store no longer keeps: {}",
+            skipped.len(),
+            skipped.join(", ")
         ));
+    }
+    if skipped.iter().any(|k| k.starts_with("state/settings.")) {
+        out.push(
+            "settings now live in the config file; copy any you need from the backup's state/settings.toml"
+                .to_owned(),
+        );
     }
     Ok(out)
 }

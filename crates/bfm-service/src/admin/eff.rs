@@ -1,13 +1,13 @@
-use crate::settings::{StoreEntries, effective_get};
+use crate::config::Entries;
 use bfm_core::json::num;
 use serde_json::Value;
 
-pub struct Eff<'a>(pub &'a StoreEntries);
+pub struct Eff<'a>(pub &'a Entries);
 
 impl<'a> Eff<'a> {
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&'a Value> {
-        effective_get(self.0, key)
+        self.0.get(key)
     }
 
     #[must_use]
@@ -61,13 +61,4 @@ pub fn n(value: impl Into<f64>) -> Value {
 #[must_use]
 pub fn arr_s(items: &[String]) -> Value {
     Value::Array(items.iter().cloned().map(s).collect())
-}
-
-pub async fn effective(
-    cfg: &crate::config::Config,
-) -> Result<StoreEntries, crate::settings::SettingsError> {
-    Ok(crate::settings::resolve(
-        cfg,
-        &crate::settings::read_store_async(&cfg.data_dir).await?,
-    ))
 }

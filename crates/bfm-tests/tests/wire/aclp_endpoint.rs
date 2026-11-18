@@ -317,10 +317,6 @@ fn discovery_advertises_the_endpoint_its_events_and_input_submitted_as_a_request
 struct NoTools;
 
 impl bfm_server::Backend for NoTools {
-    fn refresh(&self) -> bfm_server::Fut<'_, Result<(), bfm_server::Fail>> {
-        Box::pin(async { Ok(()) })
-    }
-
     fn routes(&self) -> &[&str] {
         &[]
     }

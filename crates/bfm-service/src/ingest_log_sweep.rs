@@ -250,7 +250,7 @@ pub async fn sweep_logs(
         }
     }
     if let Some(days) = audit_retention_days {
-        let _ = crate::settings::sweep_audit(&data_dir.to_string_lossy(), days, now_ms).await;
+        let _ = crate::audit::sweep_audit(&data_dir.to_string_lossy(), days, now_ms).await;
     }
     swept
 }

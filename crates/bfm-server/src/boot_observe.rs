@@ -1,12 +1,13 @@
 use std::path::Path;
 
 use bfm_service::admin::eff::Eff;
+use bfm_service::audit::AUDIT_RETENTION_DAYS;
 use bfm_service::config::Config;
+use bfm_service::config::Entries;
 use bfm_service::correction_ledger::{CorrectionRetention, sweep_corrections};
 use bfm_service::ingest_log_sweep::sweep_logs;
 use bfm_service::recall_feedback::{RecallFeedbackRetention, sweep_recall_feedback};
 use bfm_service::recall_log::{RecallSweepPolicy, sweep_recall_logs};
-use bfm_service::settings::{StoreEntries, read_store_async};
 use bfm_store::backup::{BackupSink, SharedSink};
 use serde_json::Value;
 
@@ -19,7 +20,7 @@ fn now_ms() -> f64 {
 }
 
 pub async fn sweep_all(
-    entries: &StoreEntries,
+    entries: &Entries,
     namespaces: Vec<String>,
     at: f64,
     sink: Option<&dyn BackupSink>,
@@ -28,11 +29,8 @@ pub async fn sweep_all(
     let dir = Path::new(e.str("data_dir").unwrap_or_default());
     let retention = e.num("ingest_log_retention_days");
     let max_age = e.num("ingest_log_max_age_days");
-    let recall = e.get("recall_log_retention_days").and_then(Value::as_f64);
-    let audit = e
-        .get("audit_retention_days")
-        .and_then(Value::as_f64)
-        .map(|d| d.max(0.0) as u32);
+    let recall = Some(bfm_service::recall_log::RECALL_LOG_RETENTION_DAYS);
+    let audit = Some(AUDIT_RETENTION_DAYS);
     let _ = sweep_logs(
         dir,
         &namespaces,
@@ -76,10 +74,7 @@ pub async fn sweep_all(
 /// backup is news. Without one (container mode) nobody would produce it.
 pub async fn pass(cfg: &Config, scheduled: bool) {
     let at = now_ms();
-    let Ok(store) = read_store_async(&cfg.data_dir).await else {
-        return;
-    };
-    let entries = bfm_service::settings::resolve(cfg, &store);
+    let entries = bfm_service::config::effective(cfg);
     let sink = match bfm_service::backup::open_sink(cfg) {
         Ok(s) => {
             sweep_all(

@@ -24,7 +24,7 @@ All keys and defaults: [docs/configuration.md](docs/configuration.md).
 
 MIT licensed. See [LICENSE](LICENSE).
 
-Every config file of a local install is TOML: `bfm.toml` (the install), `<data_dir>/state/settings.toml` (an optional document in the store whose values override `bfm.toml`; nothing creates it on a new install, a backup restore can write it, and installs from before 0.2 hold one), `~/.bfm/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.bfm/profiles/`. An older `settings.json` or `harness.json` is converted once on the next start or install and kept next to it as `.migrated`.
+Every config file of a local install is TOML: `bfm.toml` (the install), `~/.bfm/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.bfm/profiles/`. Settings live in `bfm.toml` and the environment only; a store that still holds a settings document from an earlier version refuses to start and prints the lines to copy into `bfm.toml`.
 
 `bfm doctor` makes no inference or embedding call. For every text route (extraction and judge, shown once when they share a model) and the embedding model it prints `configured, not verified`: the configuration is there, but nothing has proved the model works. Service readiness is not proof of extraction or embedding readiness. The state is computed from the effective config each run, so changing a model never inherits an earlier success.
 
@@ -184,11 +184,23 @@ Turns from harness hooks and the ACLP endpoint are queued in the store before ex
 
 `bfm ingest-queue stats` shows the depth, `bfm ingest-queue --status failed` lists parked items, and `bfm ingest-queue retry` puts them back.
 
+## Extraction
+
+| Key                      | Default        | Meaning                                                                    |
+| ------------------------ | -------------- | -------------------------------------------------------------------------- |
+| `signal_words`           | built-in lists | `high`, `medium` and `low` phrases that send a session to extraction early |
+| `extraction_instruction` | built-in       | The instruction the extraction model receives                              |
+| `judge_enabled`          | `true`         | Judge each extracted fact for durability before it is written              |
+| `corrections_enabled`    | `true`         | Apply detected corrections to the memories they name                       |
+| `never_store_patterns`   | `[]`           | Patterns a fact must not match to be written                               |
+
+`signal_words` is a table: `[signal_words]` with `high`, `medium` and `low` lists.
+
 ## Operator patterns
 
 `never_store_patterns` and the `signal_words` lists hold patterns you write. They use [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax) and always match case-insensitively. `\w`, `\d`, `\s` and `\b` follow Unicode, and `\uXXXX`, `\u{...}`, `\p{...}` and named groups `(?<name>x)` work. Look-around and backreferences are not supported.
 
-A pattern that does not compile is refused. A settings write names the field and index, for example `never_store_patterns[0] is not a valid regex`, and leaves the store unchanged. The same pattern in a stored file stops startup with the same message.
+A pattern that does not compile stops startup with the field and index, for example `never_store_patterns[0] is not a valid regex`.
 
 ## Metrics
 
@@ -228,4 +240,4 @@ Backups are off until `backup_driver` is set.
 | `backup_pg_dump`                 | `false`                     | Also store a `pg_dump`; it holds secrets in plain text                        |
 | `backup_ingest_log_archive_days` | `365`                       | Days the archived ingest log text, saved before each retention sweep, is kept |
 
-A snapshot holds the store's memories, state and non-secret settings, never credentials, harness homes, logs or audit trails. `bfm backup now`, `list`, `verify <id>` and `restore <id> [--into <config>]` work on any driver; a restore keeps the target's endpoints and secrets unless `--keep-endpoints` is passed. A container runs no scheduler, so run `bfm backup now` from your own.
+A snapshot holds the store's memories and state, never settings, credentials, harness homes, logs or audit trails. `bfm backup now`, `list`, `verify <id>` and `restore <id> [--into <config>]` work on any driver; a restore lists the keys it left out, such as the stored settings of a snapshot taken before 0.2. A container runs no scheduler, so run `bfm backup now` from your own.

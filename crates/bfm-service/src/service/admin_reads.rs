@@ -293,9 +293,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         access: &AccessContext<'_>,
         hours: Option<f64>,
     ) -> Result<Value, Fault> {
-        let eff = self.settings.read().await;
+        let eff = &self.settings;
         let ns = self.writable(access);
-        let hours = window_hours(&eff, hours)?;
+        let hours = window_hours(eff, hours)?;
         let now_ms = parse_instant(&self.now()).unwrap_or(0.0);
         let to = now_ms;
         let from = now_ms - hours * HOUR_MS;

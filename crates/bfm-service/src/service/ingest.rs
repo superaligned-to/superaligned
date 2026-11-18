@@ -486,7 +486,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 ),
             ));
         }
-        self.refresh().await?;
         let policy = self.ingest_policy().await?;
         let now = self.now_ms() as f64;
         let mut results: Vec<Option<IngestResult>> = vec![None; items.len()];

@@ -63,15 +63,6 @@ pub fn fail_of(fault: &Fault) -> Fail {
 /// Serves every principal: the engine needs only the granted access,
 /// so each call is narrowed to the principal-free shape the handlers read.
 impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceBackend<S> {
-    fn refresh(&self) -> Fut<'_, Result<(), Fail>> {
-        Box::pin(async move {
-            self.svc.refresh().await.map_err(|f| fail_of(&f))?;
-            let eff = self.svc.settings().read().await;
-            crate::boot_llm::sync_models(&self.models, &eff.0);
-            Ok(())
-        })
-    }
-
     fn ready(&self) -> Fut<'_, Vec<&'static str>> {
         Box::pin(self.svc.readiness())
     }

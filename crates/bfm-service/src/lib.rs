@@ -13,6 +13,7 @@ pub use bfm_core::temporal::parse_instant;
 pub mod activity;
 pub mod admin;
 pub mod agent;
+pub mod audit;
 pub mod backup;
 pub mod buffer;
 pub mod chunk;

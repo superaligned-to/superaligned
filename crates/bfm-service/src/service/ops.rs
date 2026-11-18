@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::agent::clamp;
 use super::{MemoryService, assert_safe_id, memory_id_shape, require_text};
+use crate::audit::{AuditEntry, append_audit_strict};
 use crate::correction_apply::{
     CorrectionUndoDeps, CorrectionUndoOutcome, CorrectionUndoRequest, UndoAudit, UndoError,
     undo_correction,
@@ -22,7 +23,6 @@ use crate::recall_feedback::{
     RECALL_FEEDBACK_WRITE_CAP, RecallFeedbackEntry, append_recall_feedback,
     is_recall_feedback_verdict,
 };
-use crate::settings::{AuditEntry, append_audit_strict};
 
 pub const MIN_PURGE_WINDOW_DAYS: f64 = 30.0;
 

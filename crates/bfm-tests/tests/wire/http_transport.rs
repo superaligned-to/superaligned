@@ -186,9 +186,6 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
 
     struct Panics(Stub);
     impl Backend for Panics {
-        fn refresh(&self) -> Fut<'_, Result<(), Fail>> {
-            self.0.refresh()
-        }
         fn routes(&self) -> &[&str] {
             self.0.routes()
         }

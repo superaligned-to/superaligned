@@ -89,7 +89,7 @@ pub struct Deps<'a> {
 }
 
 pub fn items(cfg: &Config) -> Vec<Item> {
-    let base = bfm_service::settings::effective_base(cfg);
+    let base = bfm_service::config::effective(cfg);
     let mut out: Vec<Item> = Vec::new();
     for job in [Job::Extraction, Job::Judge] {
         let target = Target::Text {

@@ -69,11 +69,11 @@ Cargo workspace or `package.json`.
 ## Adding a setting
 
 `crates/bfm-service/src/config/schema.rs` owns every key. Add one `Field`
-entry there with its default, validator, scope and mutability order, and the
-config file, the settings API (stored as TOML in `state/settings.toml`), the secret and read-only registries and the
-editable list all follow. A typed key also needs its struct field, its
-`from_object` line and its `to_json_value` line in `config/parse.rs`. The
-invariant tests in `schema.rs`, `settings/schema.rs` and `parse.rs` catch a
+entry there with its default, validator and mutability order, and the config
+file, the settings view, the secret and read-only registries and the editable
+list all follow. A typed key also needs its struct field, its `from_object`
+line and its `to_json_value` line in `config/parse.rs`. The invariant tests in
+`schema.rs` and `parse.rs` catch a
 missed registry, a default its own validator refuses, a key listed twice, a key
 that is both live and legacy, and a writer that drops a field.
 

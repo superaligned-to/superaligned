@@ -281,11 +281,6 @@ pub(crate) fn validate(
                 None
             }
         },
-        Validator::StrictNumber { min, max } => {
-            let before = issues.len();
-            validate_store_number(path, value, min, max, issues);
-            store_validated(issues, before, value)
-        }
         Validator::StrictBool => {
             let before = issues.len();
             validate_store_bool(path, value, issues);
@@ -335,40 +330,6 @@ pub(crate) fn default_value(field: &Field) -> Option<Value> {
         Default::Bool(value) => Some(Value::Bool(value)),
         Default::Int(value) => Some(num(value as f64)),
         Default::EmptyList => Some(Value::Array(Vec::new())),
-    }
-}
-
-fn validate_store_number(
-    path: &[String],
-    value: &Value,
-    min: f64,
-    max: f64,
-    issues: &mut Vec<String>,
-) {
-    match value {
-        Value::Number(n) => {
-            let number = n.as_f64().unwrap_or_default();
-            if number < min {
-                issue(
-                    issues,
-                    path,
-                    format!("Number must be greater than or equal to {min}"),
-                );
-            } else if number > max {
-                issue(
-                    issues,
-                    path,
-                    format!("Number must be less than or equal to {max}"),
-                );
-            } else if number.fract() != 0.0 {
-                issue(issues, path, "Expected integer, received float");
-            }
-        }
-        other => issue(
-            issues,
-            path,
-            format!("Expected number, received {}", type_name(other)),
-        ),
     }
 }
 

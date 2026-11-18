@@ -96,6 +96,11 @@ pub struct Config {
     pub backup_ingest_log_archive_days: u32,
     pub pg_pool_max: u32,
     pub http_max_connections: u32,
+    pub signal_words: Option<Value>,
+    pub extraction_instruction: Option<String>,
+    pub judge_enabled: bool,
+    pub corrections_enabled: bool,
+    pub never_store_patterns: Vec<String>,
 }
 
 fn field<'a>(object: &'a Map<String, Value>, key: &str) -> &'a Value {
@@ -202,6 +207,11 @@ impl Config {
             backup_ingest_log_archive_days: number_of(object, "backup_ingest_log_archive_days"),
             pg_pool_max: number_of(object, "pg_pool_max"),
             http_max_connections: number_of(object, "http_max_connections"),
+            signal_words: object.get("signal_words").cloned(),
+            extraction_instruction: optional_string_of(object, "extraction_instruction"),
+            judge_enabled: bool_of(object, "judge_enabled"),
+            corrections_enabled: bool_of(object, "corrections_enabled"),
+            never_store_patterns: strings_of(object, "never_store_patterns"),
         }
     }
 }
@@ -654,6 +664,20 @@ impl Config {
             num(f64::from(self.http_max_connections)),
         );
         put("allow_open_network", Value::Bool(self.allow_open_network));
+        if let Some(words) = &self.signal_words {
+            put("signal_words", words.clone());
+        }
+        put_optional(
+            &mut put,
+            "extraction_instruction",
+            self.extraction_instruction.as_deref(),
+        );
+        put("judge_enabled", Value::Bool(self.judge_enabled));
+        put("corrections_enabled", Value::Bool(self.corrections_enabled));
+        put(
+            "never_store_patterns",
+            string_array(&self.never_store_patterns),
+        );
         Value::Object(object.into_iter().collect())
     }
 

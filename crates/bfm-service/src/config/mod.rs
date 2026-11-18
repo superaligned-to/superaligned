@@ -5,6 +5,7 @@
 //! `parse` is the reader, the loader and the discovery chains.
 
 use bfm_core::compat::{Env, env_value};
+use serde_json::{Map, Value};
 
 pub struct SecretEnv {
     pub key: &'static str,
@@ -101,6 +102,7 @@ impl std::error::Error for ConfigError {}
 mod env;
 mod parse;
 pub(crate) mod schema;
+mod stored;
 pub(crate) mod validate;
 
 pub use env::env_config;
@@ -110,3 +112,35 @@ pub use parse::{
     read_config_path,
 };
 pub use schema::{config_key_count, config_keys};
+pub use stored::stored_settings_refusal;
+
+pub type Entries = Map<String, Value>;
+
+#[must_use]
+pub fn effective(cfg: &Config) -> Entries {
+    let mut out = match cfg.to_json_value() {
+        Value::Object(entries) => entries,
+        _ => Map::new(),
+    };
+    out.entry("signal_words").or_insert_with(|| {
+        Value::Object(
+            crate::signal::default_signal_words()
+                .into_iter()
+                .map(|(level, words)| {
+                    (
+                        level.to_owned(),
+                        Value::Array(
+                            words
+                                .into_iter()
+                                .map(|w| Value::String(w.to_owned()))
+                                .collect(),
+                        ),
+                    )
+                })
+                .collect(),
+        )
+    });
+    out.entry("extraction_instruction")
+        .or_insert_with(|| Value::String(crate::extraction::extraction_instruction()));
+    out
+}

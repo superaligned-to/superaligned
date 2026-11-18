@@ -206,7 +206,6 @@ impl<G: Auth> Server<G> {
         head: &Head,
     ) -> Result<(Admitted<G::Principal>, Grant, ParsedUrl), Reply> {
         let url = self.check_head(head)?;
-        self.backend.refresh().await.map_err(|f| fail_reply(&f))?;
         let admitted = self.auth.authenticate(head, &url).await?;
         if !admitted.bearer {
             let input = BrowserGuardInput {

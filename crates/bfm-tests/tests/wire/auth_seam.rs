@@ -91,10 +91,6 @@ impl Auth for BearerAuth {
 struct WhoAmI;
 
 impl Backend<String> for WhoAmI {
-    fn refresh(&self) -> Fut<'_, Result<(), Fail>> {
-        Box::pin(async { Ok(()) })
-    }
-
     fn routes(&self) -> &[&str] {
         &EXTRA_ROUTES
     }
@@ -128,10 +124,6 @@ struct Cold;
 impl Backend<String> for Cold {
     fn ready(&self) -> Fut<'_, Vec<&'static str>> {
         Box::pin(async { vec!["database_unreachable", "embeddings_warming"] })
-    }
-
-    fn refresh(&self) -> Fut<'_, Result<(), Fail>> {
-        Box::pin(async { Ok(()) })
     }
 
     fn routes(&self) -> &[&str] {

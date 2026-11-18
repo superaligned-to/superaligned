@@ -194,5 +194,6 @@ Logs are one JSON object per line on stdout, with `ts`, `level`, `component` and
 - The only model provider is an OpenAI-compatible endpoint: `llm_base_url`, `llm_api_key`, `model_fast`, `model_deep`. Remove `llm_provider` and the Codex, Claude and opencode settings.
 - Tuning settings became constants. A configuration that still holds a removed key fails with `Unrecognized key(s)` and names the key; delete it. [configuration.md](configuration.md) lists the settings that remain.
 - `ui_origins` is replaced by `public_url`. Browser access from other origins is removed, with the dashboard.
+- Settings are no longer stored in the database. A store that still holds a settings document refuses to start and prints the lines to copy into the config file and the SQL that deletes the document. Per-agent overrides are gone.
 - A server on a non-loopback address needs `BFM_ALLOW_OPEN_NETWORK=true`.
 - `POST /v1/purges` with `apply: true` needs `expect`, the count a dry run returned.

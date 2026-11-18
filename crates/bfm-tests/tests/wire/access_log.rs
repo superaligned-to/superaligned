@@ -24,9 +24,6 @@ fn take() -> Vec<serde_json::Value> {
 struct Logs(Stub);
 
 impl Backend for Logs {
-    fn refresh(&self) -> Fut<'_, Result<(), Fail>> {
-        self.0.refresh()
-    }
     fn routes(&self) -> &[&str] {
         self.0.routes()
     }

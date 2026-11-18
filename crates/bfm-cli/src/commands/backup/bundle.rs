@@ -6,7 +6,7 @@ use bfm_service::config::{Config, StorageDriver};
 use bfm_store::backup::{SharedSink, check_key};
 use serde::{Deserialize, Serialize};
 
-use super::allow::{ENDPOINT_KEYS, keys_under, namespace_dirs, prune, rebuild_settings};
+use super::allow::{keys_under, namespace_dirs, prune};
 use super::side::{Side, open_side, source_of};
 use super::units::{Copied, Opts, copy, preflight};
 use super::verify::{Digest, compare, digest};
@@ -251,26 +251,20 @@ async fn snapshot(
     preflight(src, &dst).await?;
     copy(src, &dst, Opts::default()).await?;
     dst.close().await;
-    let mut excluded = prune(tree, &namespace_dirs([bfm_core::namespaces::NAMESPACE]))?;
-    excluded.extend(rebuild_settings(tree, &[])?);
+    let excluded = prune(tree, &namespace_dirs([bfm_core::namespaces::NAMESPACE]))?;
     let d = digest(&Side::tree(tree)).await?;
     let dumped = pg_dump(cfg, run, &tmp.join(PG_DUMP)).await?;
     Ok((d, excluded, dumped))
 }
 
-pub struct RestoreOpts {
-    pub keep_endpoints: bool,
-}
-
 /// Downloads `m`, checks it against its manifest, keeps only allow-listed
-/// keys and the target's own endpoints and secrets, copies it into an empty
-/// `dst` and checks the copy.
+/// keys, copies it into an empty `dst` and checks the copy. Returns the copy
+/// counts and the keys left out.
 pub async fn restore_into(
     sink: &SharedSink,
     m: &Manifest,
     dst: &Side,
-    opts: &RestoreOpts,
-) -> Result<Copied, String> {
+) -> Result<(Copied, Vec<String>), String> {
     if m.format != FORMAT {
         return Err(format!(
             "backup format {} is not {FORMAT}; use a matching engine",
@@ -283,18 +277,12 @@ pub async fn restore_into(
     if let Some(why) = compare(&m.sums.digest(), &digest(&src).await?) {
         return Err(format!("the backup does not match its manifest: {why}"));
     }
-    prune(&tmp.0, &namespace_dirs(m.namespaces()))?;
-    let also: &[&str] = if opts.keep_endpoints {
-        &[]
-    } else {
-        &ENDPOINT_KEYS
-    };
-    rebuild_settings(&tmp.0, also)?;
+    let skipped = prune(&tmp.0, &namespace_dirs(m.namespaces()))?;
     let want = digest(&src).await?;
     preflight(&src, dst).await?;
     let c = copy(&src, dst, Opts::default()).await?;
     match compare(&want, &digest(dst).await?) {
-        None => Ok(c),
+        None => Ok((c, skipped)),
         Some(why) => Err(format!("restored, but verify failed: {why}")),
     }
 }

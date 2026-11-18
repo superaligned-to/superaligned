@@ -1,7 +1,5 @@
 use bfm_store::port::StoreError;
 
-use crate::settings::SettingsError;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
     BadRequest,
@@ -56,16 +54,13 @@ macro_rules! leaf_error {
 leaf_error!(ServiceAdminError);
 leaf_error!(TokenAdminError);
 leaf_error!(RecallAdminError);
-leaf_error!(AgentSettingsError);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AdminError {
     Service(ServiceAdminError),
     Token(TokenAdminError),
     Recall(RecallAdminError),
-    Agent(AgentSettingsError),
     Forbidden(String),
-    Settings(SettingsError),
     Store(String),
     Range(String),
     Other(String),
@@ -78,9 +73,7 @@ impl AdminError {
             AdminError::Service(_) => "ServiceAdminError",
             AdminError::Token(_) => "TokenAdminError",
             AdminError::Recall(_) => "RecallAdminError",
-            AdminError::Agent(_) => "AgentSettingsError",
             AdminError::Forbidden(_) => "ForbiddenError",
-            AdminError::Settings(_) => "SettingsError",
             AdminError::Range(_) => "RangeError",
             AdminError::Store(_) | AdminError::Other(_) => "Error",
         }
@@ -92,7 +85,6 @@ impl AdminError {
             AdminError::Service(e) => Some(e.code.as_str()),
             AdminError::Token(e) => Some(e.code.as_str()),
             AdminError::Recall(e) => Some(e.code.as_str()),
-            AdminError::Agent(e) => Some(e.code.as_str()),
             AdminError::Forbidden(_) => Some("forbidden"),
             _ => None,
         }
@@ -104,9 +96,7 @@ impl AdminError {
             AdminError::Service(e) => e.message.clone(),
             AdminError::Token(e) => e.message.clone(),
             AdminError::Recall(e) => e.message.clone(),
-            AdminError::Agent(e) => e.message.clone(),
             AdminError::Forbidden(message) => message.clone(),
-            AdminError::Settings(e) => e.text().to_owned(),
             AdminError::Store(m) | AdminError::Range(m) | AdminError::Other(m) => m.clone(),
         }
     }
@@ -133,8 +123,6 @@ macro_rules! from_leaf {
 from_leaf!(ServiceAdminError, Service);
 from_leaf!(TokenAdminError, Token);
 from_leaf!(RecallAdminError, Recall);
-from_leaf!(AgentSettingsError, Agent);
-from_leaf!(SettingsError, Settings);
 
 impl From<StoreError> for AdminError {
     fn from(e: StoreError) -> Self {

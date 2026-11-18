@@ -49,6 +49,46 @@ fn text_of(b: &Value) -> Value {
 }
 
 #[test]
+fn stored_settings_refuse_the_start_and_print_what_to_copy() {
+    let rt = runtime().unwrap_or_else(|error| panic!("{error}"));
+    rt.block_on(async {
+        let dir = temp_dir("memory-boot-stored-settings-");
+        let raw = json!({
+            "data_dir": dir.path().to_string_lossy(),
+            "storage_driver": "postgres",
+            "database_url": dir.database_url(),
+            "listen_address": "127.0.0.1",
+        });
+        let cfg = parse_config(&raw, &Env::new(), "/home/test")
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        bfm_store::registry::write_state_file(
+            &dir.path().join("state").join("settings.toml"),
+            "model_fast = \"m-stored\"\nllm_api_key = \"sk-stored\"\n",
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+        let err = boot(
+            cfg,
+            BootOpts {
+                port: Some(0),
+                env: Some(Env::new()),
+                ..BootOpts::default()
+            },
+        )
+        .await
+        .err()
+        .map(|e| e.0)
+        .unwrap_or_else(|| panic!("a stored settings document must refuse the start"));
+        assert!(err.contains("model_fast = \"m-stored\""), "{err}");
+        assert!(!err.contains("sk-stored"), "{err}");
+        assert!(
+            err.contains(".documents where key in ('state/settings.toml'"),
+            "{err}"
+        );
+    });
+}
+
+#[test]
 fn an_unknown_harness_event_is_refused() {
     let rt = runtime().unwrap_or_else(|error| panic!("{error}"));
     rt.block_on(async {

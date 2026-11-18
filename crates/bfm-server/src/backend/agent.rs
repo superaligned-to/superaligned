@@ -5,12 +5,12 @@ use bfm_core::pagination::PageRequest;
 use bfm_core::recall::Surface;
 use bfm_core::temporal::lifecycle_of;
 use bfm_service::buffer::Role;
+use bfm_service::config::Entries;
 use bfm_service::fault::{Fault, ServiceCode};
 use bfm_service::memory_fields::memory_fields;
 use bfm_service::service::{
     ListRequest, MemoryService, ObserveRequest, RecallIn, RecallOverrides, WriteRequest, Written,
 };
-use bfm_service::settings::StoreEntries;
 use bfm_store::port::StorageLike;
 use serde_json::Value;
 
@@ -166,7 +166,7 @@ pub async fn get_many<S: StorageLike + 'static>(
     ]))
 }
 
-pub fn health_json(svc_health: Value, eff: &StoreEntries, access: &AccessContext<'_>) -> Value {
+pub fn health_json(svc_health: Value, eff: &Entries, access: &AccessContext<'_>) -> Value {
     let mut out = svc_health;
     if let Ok(alerts) = alerts(eff, access) {
         out["alerts"] = alerts;
@@ -282,10 +282,11 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .await
             .map(|file| Out::Json(memory_file_json(&file)))
             .map_err(|f| fail_of(&f)),
-        "GET /v1/health" => {
-            let eff = svc.settings().read().await;
-            Ok(Out::Json(health_json(svc.health().await, &eff.0, access)))
-        }
+        "GET /v1/health" => Ok(Out::Json(health_json(
+            svc.health().await,
+            &svc.settings().0,
+            access,
+        ))),
         "GET /v1/graph" => svc
             .graph_view(
                 access,

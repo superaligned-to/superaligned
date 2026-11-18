@@ -269,7 +269,6 @@ impl<G: Auth> Server<G> {
         key: &str,
     ) -> Result<Reply, Fail> {
         let method = head.method.as_str();
-        self.backend.refresh().await?;
         let admitted = match self.auth.authenticate(head, url).await {
             Ok(admitted) => admitted,
             Err(reply) => return Ok(reply),

@@ -85,7 +85,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         context: &AccessContext<'_>,
         req: &WriteRequest,
     ) -> Result<Written, Fault> {
-        self.refresh().await?;
         let namespace = context.write_namespace;
         let namespaces = context.read_namespaces.to_vec();
         let lock = write_lock_path(&self.data_dir, namespace);

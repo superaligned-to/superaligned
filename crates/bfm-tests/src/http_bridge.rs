@@ -31,10 +31,6 @@ fn failure_for(id: &str) -> Option<Fail> {
 }
 
 impl Backend for Stub {
-    fn refresh(&self) -> Fut<'_, Result<(), Fail>> {
-        Box::pin(async { Ok(()) })
-    }
-
     fn routes(&self) -> &[&str] {
         &bfm_server::routes::ROUTES
     }

@@ -22,17 +22,14 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     let access = call.access;
     let json = |r: Result<Value, Fail>| Some(r.map(Out::Json));
     match call.key {
-        "GET /v1/diagnostics" => {
-            let eff = b.svc.settings().read().await;
-            json(diagnostics(&eff.0, access))
-        }
+        "GET /v1/diagnostics" => json(diagnostics(&b.svc.settings().0, access)),
         "GET /v1/settings" => {
             if let Err(f) = admin_of(access, "settings") {
                 return Some(Err(f));
             }
-            let view = match describe_settings(&b.cfg, &b.env).await {
+            let view = match describe_settings(&b.cfg).await {
                 Ok(v) => v,
-                Err(e) => return Some(Err(Fail::other(e.text().to_owned()))),
+                Err(e) => return Some(Err(Fail::other(e.to_string()))),
             };
             json(Ok(settings_json(&view)))
         }

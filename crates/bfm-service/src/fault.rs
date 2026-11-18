@@ -1,8 +1,6 @@
 use bfm_core::pagination::PagingError;
 use bfm_store::port::StoreError;
 
-use crate::settings::SettingsError;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServiceCode {
     Forbidden,
@@ -146,12 +144,6 @@ impl From<StoreError> for Fault {
         if err.is_busy() {
             return Fault::service(ServiceCode::Unavailable, "storage is busy; retry shortly");
         }
-        Fault::Internal(err.to_string())
-    }
-}
-
-impl From<SettingsError> for Fault {
-    fn from(err: SettingsError) -> Self {
         Fault::Internal(err.to_string())
     }
 }

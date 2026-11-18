@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bfm_cli::commands::backup::bundle::{RestoreOpts, create_from, manifest, restore_into};
+use bfm_cli::commands::backup::bundle::{create_from, manifest, restore_into};
 use bfm_cli::commands::backup::side::Side;
 use bfm_cli::commands::backup::units::{Opts, copy, preflight};
 use bfm_cli::commands::backup::verify::{Digest, compare, digest};
@@ -91,8 +91,6 @@ async fn fixture(data: &Path, secrets: bool) {
             "state/tokens.json",
             &format!("{{\"tokens\":[{{\"secret\":\"{}\"}}]}}", secret("tokens")),
         );
-    } else {
-        put(data, "state/settings.toml", "model_fast = \"m-fast\"\n");
     }
 }
 
@@ -197,13 +195,6 @@ fn every_file(root: &Path) -> Vec<PathBuf> {
         }
     }
     out
-}
-
-fn settings_at(data: &Path) -> Value {
-    bfm_core::toml_json::parse(
-        &std::fs::read_to_string(data.join("state/settings.toml")).unwrap_or_default(),
-    )
-    .unwrap_or(Value::Null)
 }
 
 #[tokio::test]
@@ -409,6 +400,8 @@ async fn only_allow_listed_files_are_bundled() {
     ];
     let denied = [
         "bfm.toml",
+        "state/settings.toml",
+        "state/settings.json",
         "harness.json",
         "harness.toml",
         "harness-credential.json",
@@ -457,7 +450,6 @@ async fn only_allow_listed_files_are_bundled() {
         .collect();
     let mut want: BTreeSet<&str> = allowed.iter().copied().collect();
     want.extend([
-        "state/settings.toml",
         "default/ingest-log.jsonl",
         "default/aliases.jsonl",
         "default/vectors.jsonl",
@@ -472,43 +464,6 @@ async fn only_allow_listed_files_are_bundled() {
             "{k} not reported: {:?}",
             m.excluded
         );
-    }
-}
-
-#[tokio::test]
-async fn a_restore_keeps_the_targets_endpoints_unless_asked() {
-    let root = temp_dir("memory-backup-endpoints-");
-    let (data, backups) = (root.path().join("data"), root.path().join("backups"));
-    fixture(&data, true).await;
-    let sink: SharedSink = Arc::new(FsSink::new(&backups));
-    let cfg = parsed(root.path(), &data, &backups);
-    let m = create_from(&cfg, &Side::tree(&data), None, &sink, T0)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    for (keep, dir) in [(false, "a"), (true, "b")] {
-        let dst = root.path().join(dir);
-        let _ = std::fs::create_dir_all(&dst);
-        restore_into(
-            &sink,
-            &m,
-            &Side::tree(&dst),
-            &RestoreOpts {
-                keep_endpoints: keep,
-            },
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-        let s = settings_at(&dst);
-        assert_eq!(s.get("model_fast").and_then(Value::as_str), Some("m-fast"));
-        let url = s.get("llm_base_url").and_then(Value::as_str);
-        if keep {
-            assert_eq!(url, Some("https://llm.source.example/v1"));
-        } else {
-            assert_eq!(url, None, "{s:?}");
-        }
-        for k in SECRET_KEYS {
-            assert!(s.get(k).is_none(), "{k}");
-        }
     }
 }
 
@@ -530,9 +485,6 @@ async fn a_tree_backup_restores_into_postgres_and_back() {
     let sink: SharedSink = Arc::new(FsSink::new(&backups));
     let cfg = parsed(root.path(), &data, &backups);
     let src = Side::tree(&data);
-    let keep = RestoreOpts {
-        keep_endpoints: true,
-    };
     let first = create_from(&cfg, &src, None, &sink, T0)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -540,7 +492,7 @@ async fn a_tree_backup_restores_into_postgres_and_back() {
     let pg = Side::postgres("test postgres", &url, Some(&schema()))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    restore_into(&sink, &first, &pg, &keep)
+    restore_into(&sink, &first, &pg)
         .await
         .unwrap_or_else(|e| panic!("fs -> pg: {e}"));
     let second = create_from(&cfg, &pg, None, &sink, T0 + 100_000.0)
@@ -553,7 +505,7 @@ async fn a_tree_backup_restores_into_postgres_and_back() {
     let m = manifest(&sink, &second.id)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    restore_into(&sink, &m, &fs_back, &keep)
+    restore_into(&sink, &m, &fs_back)
         .await
         .unwrap_or_else(|e| panic!("pg -> fs: {e}"));
     let (a, b) = (
@@ -579,10 +531,7 @@ async fn a_tampered_manifest_cannot_write_outside_the_restore() {
     }
     let dst = root.path().join("dst");
     let _ = std::fs::create_dir_all(&dst);
-    let opts = RestoreOpts {
-        keep_endpoints: false,
-    };
-    let e = restore_into(&sink, &m, &Side::tree(&dst), &opts)
+    let e = restore_into(&sink, &m, &Side::tree(&dst))
         .await
         .err()
         .unwrap_or_default();
@@ -595,7 +544,7 @@ async fn a_tampered_manifest_cannot_write_outside_the_restore() {
     if let Some(p) = m.parts.first_mut() {
         p.size += 1;
     }
-    let e = restore_into(&sink, &m, &Side::tree(&dst), &opts)
+    let e = restore_into(&sink, &m, &Side::tree(&dst))
         .await
         .err()
         .unwrap_or_default();

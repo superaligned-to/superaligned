@@ -22,6 +22,8 @@ use crate::sanitize::{NeverStoreRule, screen_content};
 use crate::stream_sweep::{Plan, Verdict, sweep};
 use bfm_core::scrub::scrub_text;
 
+pub const RECALL_LOG_RETENTION_DAYS: f64 = 7.0;
+
 /// The recall parameters a line records.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

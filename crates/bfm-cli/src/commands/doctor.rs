@@ -272,7 +272,7 @@ pub async fn run_doctor_with<F: ProbeFetch>(
         out.push(format!("warning: {k}"));
     }
     out.extend(bfm_service::llm::select::describe_routes(
-        &bfm_service::settings::effective_base(cfg),
+        &bfm_service::config::effective(cfg),
     ));
     let run = verify::Run::pending(cfg);
     run.report(&mut out, &mut err);

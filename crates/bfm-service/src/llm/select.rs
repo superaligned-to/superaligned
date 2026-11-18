@@ -4,7 +4,7 @@ use crate::config::{Config, is_private_host};
 
 use super::openai::{OpenAiTransport, OpenAiTransportOptions, http_client};
 use super::{Job, LlmError, Transport};
-use crate::settings::{StoreEntries, effective_get};
+use crate::config::Entries;
 
 pub fn select_transport(
     config: &Config,
@@ -53,8 +53,9 @@ pub fn describe_provider(config: &Config) -> String {
     format!("openai-compatible at {}", config.llm_base_url)
 }
 
-fn entry<'a>(entries: &'a StoreEntries, key: &str) -> Option<&'a str> {
-    effective_get(entries, key)
+fn entry<'a>(entries: &'a Entries, key: &str) -> Option<&'a str> {
+    entries
+        .get(key)
         .and_then(serde_json::Value::as_str)
         .filter(|v| !v.is_empty())
 }
@@ -62,7 +63,7 @@ fn entry<'a>(entries: &'a StoreEntries, key: &str) -> Option<&'a str> {
 const JOBS: [Job; 2] = [Job::Extraction, Job::Judge];
 
 #[must_use]
-pub fn model_for(entries: &StoreEntries, job: Job) -> String {
+pub fn model_for(entries: &Entries, job: Job) -> String {
     entry(entries, &format!("{}_model", job.as_str()))
         .or_else(|| entry(entries, "model_fast"))
         .unwrap_or_default()
@@ -70,7 +71,7 @@ pub fn model_for(entries: &StoreEntries, job: Job) -> String {
 }
 
 #[must_use]
-pub fn describe_routes(entries: &StoreEntries) -> Vec<String> {
+pub fn describe_routes(entries: &Entries) -> Vec<String> {
     JOBS.iter()
         .map(|&job| format!("{}: {}", job.as_str(), model_for(entries, job)))
         .collect()
@@ -102,7 +103,7 @@ mod tests {
         assert_eq!(keyless_public_endpoint(&config), None);
     }
 
-    fn entries(pairs: &[(&str, &str)]) -> StoreEntries {
+    fn entries(pairs: &[(&str, &str)]) -> Entries {
         pairs
             .iter()
             .map(|(k, v)| ((*k).to_owned(), serde_json::Value::String((*v).to_owned())))

@@ -62,9 +62,7 @@ use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use serde_json::Value;
 
 use crate::cache::AnyCache;
-#[cfg(test)]
-use crate::port::StateStore;
-use crate::port::{ListPage, ListQuery, MemoryPatch, StorageLike, StoreError};
+use crate::port::{ListPage, ListQuery, MemoryPatch, StateStore, StorageLike, StoreError};
 use crate::schema::{self, DEFAULT_SCHEMA};
 
 /// The epoch the Node implementation dates an absent patch `updated` to.
@@ -1244,6 +1242,21 @@ impl PostgresStore {
             .map_err(store_error)?;
         let found: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
         crate::old_namespaces::only_default(&found, backend.schema())
+    }
+
+    pub async fn stored_settings(&self) -> Result<Option<(&'static str, String)>, StoreError> {
+        let st = self.state();
+        for key in ["state/settings.toml", "state/settings.json"] {
+            if let Some(body) = st.read(key).await? {
+                return Ok(Some((key, body)));
+            }
+        }
+        Ok(None)
+    }
+
+    #[must_use]
+    pub fn schema(&self) -> &str {
+        self.storage.backend.schema()
     }
 
     /// The installation identity a locator embeds.

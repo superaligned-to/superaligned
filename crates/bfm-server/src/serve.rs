@@ -336,10 +336,6 @@ mod tests {
     }
 
     impl Backend for Blocking {
-        fn refresh(&self) -> Fut<'_, Result<(), Fail>> {
-            Box::pin(async { Ok(()) })
-        }
-
         fn routes(&self) -> &[&str] {
             &crate::routes::ROUTES
         }

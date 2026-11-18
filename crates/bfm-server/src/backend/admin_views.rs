@@ -1,8 +1,9 @@
 use bfm_core::access::AccessContext;
 use bfm_service::admin::eff::Eff;
+use bfm_service::config::Entries;
 use bfm_service::llm::Job;
 use bfm_service::llm::select::model_for;
-use bfm_service::settings::{SettingsView, StoreEntries};
+use bfm_service::settings::SettingsView;
 use serde_json::Value;
 
 use crate::seam::Fail;
@@ -50,10 +51,7 @@ fn present(e: &Eff<'_>, key: &str) -> bool {
     e.get(key).is_some_and(|value| *value != Value::Null)
 }
 
-pub(super) fn diagnostics(
-    entries: &StoreEntries,
-    access: &AccessContext<'_>,
-) -> Result<Value, Fail> {
+pub(super) fn diagnostics(entries: &Entries, access: &AccessContext<'_>) -> Result<Value, Fail> {
     if !access.capabilities.admin {
         return Err(Fail::new(403, "diagnostics is not authorized"));
     }
@@ -65,7 +63,7 @@ pub(super) fn diagnostics(
     ]))
 }
 
-pub(super) fn alerts(entries: &StoreEntries, access: &AccessContext<'_>) -> Result<Value, Fail> {
+pub(super) fn alerts(entries: &Entries, access: &AccessContext<'_>) -> Result<Value, Fail> {
     if !access.capabilities.admin {
         return Err(Fail::new(403, "alerts is not authorized"));
     }
@@ -109,7 +107,7 @@ pub(super) fn alerts(entries: &StoreEntries, access: &AccessContext<'_>) -> Resu
     ]))
 }
 
-fn routes(entries: &StoreEntries) -> Value {
+fn routes(entries: &Entries) -> Value {
     obj([Job::Extraction, Job::Judge]
         .into_iter()
         .map(|j| {

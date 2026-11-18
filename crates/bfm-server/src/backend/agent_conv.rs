@@ -66,13 +66,8 @@ pub fn fault_of_admin(err: AdminError) -> Fault {
             ServiceCode::parse(e.code.as_str()).unwrap_or(ServiceCode::BadRequest),
             e.message,
         ),
-        AdminError::Agent(e) => Fault::service(
-            ServiceCode::parse(e.code.as_str()).unwrap_or(ServiceCode::BadRequest),
-            e.message,
-        ),
         AdminError::Forbidden(message) => Fault::service(ServiceCode::Forbidden, message),
         AdminError::Range(m) => Fault::range(m),
-        AdminError::Settings(e) => Fault::internal(e.text().to_owned()),
         AdminError::Store(m) | AdminError::Other(m) => Fault::internal(m),
     }
 }

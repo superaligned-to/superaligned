@@ -27,7 +27,7 @@ async fn settings_description_masks_secrets() {
     );
     let config =
         parse_config(&raw, &Env::new(), FIXTURE_HOME).unwrap_or_else(|error| panic!("{error}"));
-    let view = describe_settings(&config, &Env::new())
+    let view = describe_settings(&config)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     assert!(

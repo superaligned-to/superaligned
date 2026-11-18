@@ -5,16 +5,6 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use bfm_core::namespaces::encode_namespace;
-use bfm_core::toml_json;
-use bfm_service::settings::{SECRET_KEYS, editable_keys, parse_patch};
-use serde_json::Value;
-
-pub const SETTINGS: &str = "state/settings.toml";
-const LEGACY_SETTINGS: &str = "state/settings.json";
-
-/// Settings that point an install at somewhere else; a restore keeps the
-/// target's own unless asked not to.
-pub const ENDPOINT_KEYS: [&str; 1] = ["llm_base_url"];
 
 const NAMESPACE_FILES: [&str; 8] = [
     "ingest-log.jsonl",
@@ -26,9 +16,7 @@ const NAMESPACE_FILES: [&str; 8] = [
     "vectors.jsonl",
     "source-turns.jsonl",
 ];
-const STATE_FILES: [&str; 7] = [
-    "settings.toml",
-    "settings.json",
+const STATE_FILES: [&str; 5] = [
     "corrections.jsonl",
     "corrections-dropped.json",
     "recall-feedback.jsonl",
@@ -112,49 +100,6 @@ pub fn prune(root: &Path, namespaces: &BTreeSet<String>) -> Result<Vec<String>, 
     Ok(out)
 }
 
-/// Rebuilds `state/settings.toml` from its editable, non-secret keys through
-/// the settings parser, dropping `also`. A snapshot that still carries the
-/// legacy `state/settings.json` is converted. Returns the keys it left out.
-pub fn rebuild_settings(root: &Path, also: &[&str]) -> Result<Vec<String>, String> {
-    let path = root.join(SETTINGS);
-    let legacy = root.join(LEGACY_SETTINGS);
-    let (raw, from_json) = match std::fs::read_to_string(&path) {
-        Ok(raw) => (raw, false),
-        Err(_) => match std::fs::read_to_string(&legacy) {
-            Ok(raw) => (raw, true),
-            Err(_) => return Ok(Vec::new()),
-        },
-    };
-    let parsed = if from_json {
-        serde_json::from_str::<Value>(&raw).map_err(|e| format!("{LEGACY_SETTINGS}: {e}"))?
-    } else {
-        toml_json::parse(&raw).map_err(|e| format!("{SETTINGS}: {e}"))?
-    };
-    let Value::Object(entries) = parsed else {
-        return Err(format!("{SETTINGS}: not a table"));
-    };
-    let editable = editable_keys();
-    let (kept, dropped): (Vec<_>, Vec<_>) = entries.into_iter().partition(|(k, _)| {
-        editable.contains(&k.as_str())
-            && !SECRET_KEYS.contains(&k.as_str())
-            && !also.contains(&k.as_str())
-    });
-    let parsed = parse_patch(&Value::Object(kept.into_iter().collect()))
-        .map_err(|e| format!("{SETTINGS}: {e}"))?;
-    crate::private_file::write_private(
-        &path.to_string_lossy(),
-        &toml_json::to_string(&Value::Object(parsed)),
-    )
-    .map_err(|e| format!("{SETTINGS}: {e}"))?;
-    if from_json {
-        std::fs::remove_file(&legacy).map_err(|e| format!("{LEGACY_SETTINGS}: {e}"))?;
-    }
-    Ok(dropped
-        .into_iter()
-        .map(|(k, _)| format!("{SETTINGS}: {k}"))
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,8 +111,6 @@ mod tests {
             "team/ingest-log.jsonl",
             "team/memories/a/b.md",
             "team/vectors.jsonl",
-            "state/settings.toml",
-            "state/settings.json",
             "state/pending/abc.json",
             "stats/team/ingest-hours/1.json",
         ] {
@@ -175,6 +118,8 @@ mod tests {
         }
         for k in [
             "bfm.toml",
+            "state/settings.toml",
+            "state/settings.json",
             "codex/auth.json",
             "claude/.credentials.json",
             "logs/server.log",
@@ -189,23 +134,5 @@ mod tests {
         ] {
             assert!(!allowed(k, &ns), "{k}");
         }
-    }
-
-    #[test]
-    fn a_legacy_json_snapshot_is_rebuilt_as_toml_without_secrets() {
-        let dir = std::env::temp_dir().join(format!("memory-allow-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(dir.join("state")).unwrap_or_else(|e| panic!("{e}"));
-        std::fs::write(
-            dir.join(LEGACY_SETTINGS),
-            r#"{"model_fast":"m","llm_api_key":"sk-secret","not_a_setting":1}"#,
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        let left_out = rebuild_settings(&dir, &[]).unwrap_or_else(|e| panic!("{e}"));
-        let toml = std::fs::read_to_string(dir.join(SETTINGS)).unwrap_or_default();
-        assert!(toml.contains("model_fast = \"m\""), "{toml}");
-        assert!(!toml.contains("sk-secret"), "{toml}");
-        assert!(!dir.join(LEGACY_SETTINGS).exists());
-        assert_eq!(left_out.len(), 2, "{left_out:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

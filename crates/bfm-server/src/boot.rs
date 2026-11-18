@@ -11,7 +11,6 @@ use bfm_service::llm::Transport;
 use bfm_service::llm::select::keyless_public_endpoint;
 use bfm_service::sanitize::{NeverStoreRule, parse_never_store};
 use bfm_service::service::{Clock, IDLE_FLUSH_INTERVAL, MemoryService, ServiceDeps};
-use bfm_service::settings::open_settings;
 use bfm_service::vector_store::import_pg_sidecars;
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use bfm_store::port::StorageLike;
@@ -24,7 +23,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::backend::ServiceBackend;
-use crate::boot_llm::{build_client, models_cell, sync_models};
+use crate::boot_llm::{build_client, models_cell};
 use crate::boot_observe;
 use crate::local::LocalAuth;
 use crate::pipeline::{Server, ServerCfg};
@@ -177,6 +176,13 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
             .await
             .map_err(fail)?;
             store.only_default().await.map_err(fail)?;
+            if let Some((key, body)) = store.stored_settings().await.map_err(fail)? {
+                return Err(BootError(bfm_service::config::stored_settings_refusal(
+                    key,
+                    &body,
+                    store.schema(),
+                )));
+            }
             phase("store open", &mut at);
             let vectors = ensure_vector_schema(&store).await.map_err(fail)?;
             phase("vector schema", &mut at);
@@ -252,16 +258,12 @@ async fn assemble<S: StorageLike + 'static>(
 ) -> Result<Booted, BootError> {
     let env = opts.env.clone().unwrap_or_else(process_env);
     let mut at = std::time::Instant::now();
-    let store = open_settings(&cfg).await.map_err(fail)?;
-    phase("settings", &mut at);
-    let entries = store.read().clone();
     if opts.transport.is_none()
         && let Some(note) = keyless_public_endpoint(&cfg)
     {
         log::warn("server", &note, &[]);
     }
     let cell = models_cell(&cfg);
-    sync_models(&cell, &entries);
     let client = build_client(&cfg, &cell, opts.transport.clone());
     let embeddings = match &opts.embeddings {
         Some(e) => Some(Arc::clone(e)),
@@ -273,7 +275,6 @@ async fn assemble<S: StorageLike + 'static>(
     let mut deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage), Arc::clone(&client));
     deps.embeddings = embeddings.clone();
     deps.never_store = never_store;
-    deps.settings = Some(store);
     deps.clock = clock.clone();
     let svc = Arc::new(MemoryService::open(deps).await.map_err(fail)?);
     svc.begin_warm();

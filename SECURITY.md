@@ -26,7 +26,7 @@ front of it.
 
 ## Secret handling
 
-Provider API keys live in the environment or the 0600 settings store. They are
+Provider API keys live in the config file or the environment. They are
 reported as set or unset, never read back, and never logged, audited or echoed
 in an error body. Log scrubbing redacts credential-shaped values before a line
 is written.

@@ -273,8 +273,6 @@ fn memories(result: &Value) -> Vec<ContextItem> {
 
 impl Ctx {
     async fn tool(&self, name: &str, args: Value) -> Result<Value, String> {
-        self.backend.refresh().await.map_err(|f| f.message)?;
-
         let access = self.grant.context();
 
         let rpc = object(vec![

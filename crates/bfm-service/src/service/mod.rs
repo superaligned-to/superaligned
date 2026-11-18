@@ -38,7 +38,6 @@ use crate::import_sources::UrlFetchOptions;
 use crate::ingest_log::{LogEntry, append_log_entry};
 use crate::llm::{LlmClient, TransportFuture};
 use crate::sanitize::NeverStoreRule;
-use crate::settings::{SettingsStore, open_settings};
 
 pub use crate::fault::{Fault, ServiceCode, ServiceError};
 pub use admin_reads::{IngestLogIn, LOG_SLICE_MAX, RecallLogIn};
@@ -57,7 +56,7 @@ pub use queue_admin::IngestQueueIn;
 pub use read::{CountRequest, ListRequest, SearchRequest};
 pub use recall::{RecallIn, RecallOut};
 pub use scoped::{COUNT_GROUPS_MAX, ChangesScope, TITLE_MAX, title_of};
-pub use settings::{Eff, SharedSettings};
+pub use settings::Eff;
 pub use vectors::{
     ArmedSearch, NoSearch, ReadSetVectors, VectorHalf, arm_one, read_set_vectors, snapshot,
 };
@@ -117,7 +116,6 @@ pub struct ServiceDeps<S: StorageLike + 'static> {
     pub embeddings: Option<Arc<dyn Embeddings>>,
     pub never_store: Vec<NeverStoreRule>,
     pub log: Option<LogSink>,
-    pub settings: Option<SettingsStore>,
     pub import_fetch: Option<UrlFetchOptions>,
     pub clock: Clock,
 }
@@ -132,7 +130,6 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
             embeddings: None,
             never_store: Vec::new(),
             log: None,
-            settings: None,
             import_fetch: None,
             clock: Clock::system(),
         }
@@ -146,7 +143,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) client: Arc<LlmClient>,
     pub(crate) embeddings: Option<Arc<dyn Embeddings>>,
     pub(crate) sink: LogSink,
-    pub(crate) settings: Arc<SharedSettings>,
+    pub(crate) settings: Eff,
     pub(crate) policy: PolicyReader,
     pub(crate) clock: Clock,
     pub(crate) buffer: Arc<SharedBuffer>,
@@ -189,10 +186,7 @@ pub fn assert_safe_id(id: &Value) -> Result<String, Fault> {
 
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn open(deps: ServiceDeps<S>) -> Result<Self, Fault> {
-        let store = match deps.settings {
-            Some(store) => store,
-            None => open_settings(&deps.cfg).await?,
-        };
+        let settings = Eff(crate::config::effective(&deps.cfg));
         let data_dir = PathBuf::from(&deps.cfg.data_dir);
         let sink: LogSink = match deps.log {
             Some(sink) => sink,
@@ -223,7 +217,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             client: deps.client,
             embeddings: deps.embeddings,
             sink,
-            settings: Arc::new(SharedSettings::new(store)),
+            settings,
             policy: PolicyReader::new(deps.never_store),
             clock: deps.clock,
             import_fetch: deps.import_fetch,
@@ -241,12 +235,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 
     #[must_use]
-    pub fn settings(&self) -> &Arc<SharedSettings> {
+    pub fn settings(&self) -> &Eff {
         &self.settings
-    }
-
-    pub async fn refresh(&self) -> Result<(), Fault> {
-        Ok(self.settings.refresh().await?)
     }
 
     pub(crate) fn now(&self) -> String {
@@ -254,8 +244,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 
     pub(crate) async fn ingest_policy(&self) -> Result<IngestPolicy, Fault> {
-        let eff = self.settings.read().await;
-        self.policy.read(&eff).map_err(Fault::internal)
+        let eff = &self.settings;
+        self.policy.read(eff).map_err(Fault::internal)
     }
 
     pub(crate) async fn reindex(&self, namespace: &str) {

@@ -95,7 +95,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 "observedAt must be an ISO 8601 timestamp",
             ));
         }
-        self.refresh().await?;
         let namespace = context.write_namespace.to_owned();
         let key = format!("{namespace}\u{0}{}", req.session_key);
         self.remember_writer(&key, context, req);
@@ -497,7 +496,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let pending = self
             .record_corrections(&namespace, &req.session_key, &turns, &output.corrections)
             .await?;
-        let eff = self.settings.read().await;
+        let eff = &self.settings;
         let applied = if (!pending.is_empty() || !id_corrections.is_empty())
             && eff.flag("corrections_enabled")
         {

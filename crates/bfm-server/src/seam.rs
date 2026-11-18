@@ -88,8 +88,6 @@ pub struct McpCall<'a, P = ()> {
 
 /// Executes admitted `/v1` and `/mcp` requests for one principal type.
 pub trait Backend<P = ()>: Send + Sync + 'static {
-    fn refresh(&self) -> Fut<'_, Result<(), Fail>>;
-
     /// Why this backend cannot serve yet; empty means ready.
     fn ready(&self) -> Fut<'_, Vec<&'static str>> {
         Box::pin(std::future::ready(Vec::new()))
