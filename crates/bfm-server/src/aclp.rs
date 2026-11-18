@@ -329,6 +329,7 @@ impl Ctx {
             ("limit", num(MAX_ITEMS as f64)),
             ("sessionKey", text(session)),
             ("harnessEvent", text(RECALL_EVENT)),
+            ("semanticBudgetMs", num(1000.0)),
             ("withMemories", Value::Bool(true)),
         ];
 

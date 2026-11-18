@@ -195,22 +195,23 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
             .local_addr()
             .expect("embedding fixture address")
             .port();
-        let slow = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let delay_ms = Arc::new(AtomicU64::new(0));
         let calls = Arc::new(AtomicU64::new(0));
         let provider = {
-            let slow = Arc::clone(&slow);
+            let delay_ms = Arc::clone(&delay_ms);
             let calls = Arc::clone(&calls);
             tokio::spawn(async move {
                 while let Ok((mut sock, _)) = listener.accept().await {
-                    let slow = Arc::clone(&slow);
+                    let delay_ms = Arc::clone(&delay_ms);
                     let calls = Arc::clone(&calls);
                     tokio::spawn(async move {
                         let body = read_request(&mut sock).await;
                         calls.fetch_add(1, Ordering::SeqCst);
                         let req: Value = serde_json::from_slice(&body)
                             .expect("decode embedding fixture request");
-                        if slow.load(Ordering::SeqCst) {
-                            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        let delay = delay_ms.load(Ordering::SeqCst);
+                        if delay > 0 {
+                            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                         }
                         let count = req["input"].as_array().map_or(1, Vec::len);
                         let data: Vec<Value> = (0..count)
@@ -241,7 +242,7 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
                 "embedding_api_key": "test-only",
                 "embedding_model": "budget-fixture",
                 "embedding_dimensions": 2,
-                "embedding_timeout_ms": 2000,
+                "embedding_timeout_ms": 10000,
                 "listen_address": "127.0.0.1"
             })
             .to_string(),
@@ -249,10 +250,18 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
         .expect("parse propagation configuration");
         let cfg = parse_config(&config, &Env::new(), "/home/test")
             .expect("validate propagation configuration");
+        bfm_store::registry::write_state_file(
+            &dir.path().join("state").join("settings.json"),
+            &json!({"agent_overrides": {"local": {"observeEvents": ["context.resolve"]}}})
+                .to_string(),
+        )
+        .await
+        .expect("limit the fixture to recall");
         let live = boot(
             cfg,
             BootOpts {
                 port: Some(0),
+                env: Some(Env::new()),
                 quiet: true,
                 ..BootOpts::default()
             },
@@ -296,7 +305,7 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
             );
         }
 
-        slow.store(true, Ordering::SeqCst);
+        delay_ms.store(500, Ordering::SeqCst);
         for mcp in [false, true] {
             let args = json!({"prompt": "cobalt deployment guide", "semanticBudgetMs": 150});
             let (target, body) = if mcp {
@@ -343,6 +352,38 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
                 "budgeted query embedding must make one attempt"
             );
         }
+        delay_ms.store(6000, Ordering::SeqCst);
+        let before = calls.load(Ordering::SeqCst);
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            request(
+                live.aclp_addr.port(),
+                "/aclp",
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": "budget-recall",
+                    "method": "input.submitted",
+                    "params": {
+                        "sessionId": "budget-recall",
+                        "content": [{"type": "text", "text": "find the cobalt deployment guide"}]
+                    }
+                }),
+            ),
+        )
+        .await
+        .expect("ACLP recall must finish before the caller deadline");
+        assert_eq!(response.status, 200, "{}", response.body);
+        assert!(
+            response
+                .json
+                .as_ref()
+                .and_then(|value| value.pointer("/result/context"))
+                .and_then(Value::as_array)
+                .is_some_and(|items| items.iter().any(|item| item["id"] == id)),
+            "ACLP must inject the lexical match: {}",
+            response.body
+        );
+        assert_eq!(calls.load(Ordering::SeqCst) - before, 1);
         live.stop().await;
         provider.abort();
     });
