@@ -205,18 +205,9 @@
     "tag": "recalls",
     "coverage": "partial",
     "summary": "Explain why a recall returned what it did",
-    "description": "mode explain and sweep answer at once. probe starts a job and answers 202 with a jobId; poll it with GET /v1/recalls/diagnoses/{id}. Needs the admin capability.",
     "body": { "ref": "RecallDiagnose", "required": true },
-    "responses": { "200": { "ref": "RecallDiagnosis" }, "202": { "ref": "JobAccepted" } },
-    "errors": [400, 403, 413]
-  },
-  "GET /v1/recalls/diagnoses/{id}": {
-    "operationId": "recalls.diagnosis",
-    "tag": "recalls",
-    "coverage": "partial",
-    "summary": "Progress of a probe run",
     "responses": { "200": { "ref": "RecallDiagnosis" } },
-    "errors": [400, 403, 404]
+    "errors": [400, 403, 413]
   },
   "POST /v1/turns": {
     "operationId": "turns.send",

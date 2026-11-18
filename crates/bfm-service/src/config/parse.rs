@@ -58,7 +58,6 @@ pub struct Config {
     pub profiles: Vec<String>,
     pub listen_address: String,
     pub public_url: Option<String>,
-    pub probe_set_path: Option<String>,
     pub listen_port: u32,
     pub aclp_listen_port: Option<u32>,
     pub storage_driver: StorageDriver,
@@ -162,7 +161,6 @@ impl Config {
             profiles: strings_of(object, "profiles"),
             listen_address: string_of(object, "listen_address"),
             public_url: optional_string_of(object, "public_url"),
-            probe_set_path: optional_string_of(object, "probe_set_path"),
             listen_port: number_of(object, "listen_port"),
             aclp_listen_port: optional_number_of(object, "aclp_listen_port"),
             storage_driver: StorageDriver::parse(enum_of("storage_driver"))
@@ -556,7 +554,6 @@ impl Config {
         put("profiles", string_array(&self.profiles));
         put("listen_address", Value::String(self.listen_address.clone()));
         put_optional(&mut put, "public_url", self.public_url.as_deref());
-        put_optional(&mut put, "probe_set_path", self.probe_set_path.as_deref());
         put("listen_port", num(f64::from(self.listen_port)));
         if let Some(value) = self.aclp_listen_port {
             put("aclp_listen_port", num(f64::from(value)));
@@ -929,7 +926,7 @@ mod tests {
 
     #[test]
     fn keys_of_removed_features_and_earlier_names_are_refused() {
-        for key in ["token_store_path", "journal_retention_days"] {
+        for key in ["token_store_path", "journal_retention_days", "probe_set_path"] {
             let msg = error_of(&format!(r#"{{"{key}":1}}"#));
             assert!(
                 msg.contains(&format!("Unrecognized key(s) in object: '{key}'")),

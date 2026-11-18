@@ -33,7 +33,6 @@ const notImplemented = [
   'memories.confirm',
   'graph',
   'recalls.diagnose',
-  'recalls.diagnosis',
   'ingest.stream',
   'ingestLog.list',
   'ingestLog.health',

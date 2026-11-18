@@ -98,8 +98,6 @@ pub enum Role {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DiagnoseRecallReq {
     pub prompt: Option<String>,
-    pub mode: Option<String>,
-    pub combinations: Option<Vec<Value>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -204,11 +202,6 @@ pub trait McpBackend: Send + Sync {
         &self,
         access: &AccessContext<'_>,
         req: &DiagnoseRecallReq,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn probe_status(
-        &self,
-        access: &AccessContext<'_>,
-        job_id: Option<&str>,
     ) -> impl Future<Output = McpResult> + Send;
     fn start_import(
         &self,

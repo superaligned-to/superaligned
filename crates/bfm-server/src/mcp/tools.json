@@ -45,29 +45,14 @@
   },
   {
     "name": "recall_diagnose",
-    "description": "Explain why a recall returned what it did: which ceiling bound the result and how the candidate scores were distributed. Mode 'sweep' compares parameter sets against one prompt; mode 'probe' scores them across the configured prompt set and returns a jobId; call recall_diagnose again with only that jobId to poll its progress. Both require the generic admin capability. Returns measurements, and identifiers only for what the winning parameters selected. Use it to debug a recall; retrieve with recall_run, and use memory_search for an explicit lookup.",
+    "description": "Explain why a recall returned what it did: which ceiling bound the result, which memories were selected and whether the context was truncated. Use it to debug a recall; retrieve with recall_run, and use memory_search for an explicit lookup.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "prompt": {
           "type": "string",
-          "description": "the prompt to diagnose; omit when polling with jobId"
-        },
-        "mode": {
-          "type": "string",
-          "enum": ["explain", "sweep", "probe"]
-        },
-        "combinations": {
-          "type": "array",
-          "description": "sweep only; each entry may set limit, budgetTokens, maxHops, beamWidth, maxNodes, minScore, hopDecay, mmrLambda",
-          "items": {
-            "type": "object"
-          }
-        },
-        "jobId": {
-          "type": "string",
-          "description": "poll a probe run started in probe mode, instead of diagnosing a prompt"
+          "description": "the prompt to diagnose"
         }
       }
     }

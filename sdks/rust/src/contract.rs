@@ -11,7 +11,6 @@ const NOT_YET: &[&str] = &[
     "settings.get",
     "memories.confirm",
     "recalls.diagnose",
-    "recalls.diagnosis",
     "ingest.stream",
     "ingestLog.list",
     "ingestLog.health",

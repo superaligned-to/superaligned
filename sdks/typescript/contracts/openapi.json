@@ -757,7 +757,6 @@
           "recalls"
         ],
         "summary": "Explain why a recall returned what it did",
-        "description": "mode explain and sweep answer at once. probe starts a job and answers 202 with a jobId; poll it with GET /v1/recalls/diagnoses/{id}. Needs the admin capability.",
         "requestBody": {
           "required": true,
           "content": {
@@ -779,16 +778,6 @@
               }
             }
           },
-          "202": {
-            "description": "Accepted",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/JobAccepted"
-                }
-              }
-            }
-          },
           "400": {
             "$ref": "#/components/responses/InvalidRequest"
           },
@@ -797,47 +786,6 @@
           },
           "413": {
             "$ref": "#/components/responses/TooLarge"
-          }
-        },
-        "x-coverage": "partial"
-      }
-    },
-    "/v1/recalls/diagnoses/{id}": {
-      "get": {
-        "operationId": "recalls.diagnosis",
-        "tags": [
-          "recalls"
-        ],
-        "summary": "Progress of a probe run",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RecallDiagnosis"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
           }
         },
         "x-coverage": "partial"
@@ -2752,22 +2700,6 @@
         "properties": {
           "prompt": {
             "type": "string"
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "explain",
-              "sweep",
-              "probe"
-            ]
-          },
-          "combinations": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            },
-            "description": "sweep and probe only."
           }
         },
         "additionalProperties": true
@@ -2775,8 +2707,15 @@
       "RecallDiagnosis": {
         "type": "object",
         "properties": {
-          "mode": {
-            "type": "string"
+          "bind": {},
+          "selected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
           }
         },
         "additionalProperties": true

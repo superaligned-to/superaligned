@@ -410,17 +410,11 @@ async fn run_tool<B: McpBackend>(
 ) -> McpResult {
     match name {
         "recall_diagnose" => {
-            if let Some(job) = a.s("jobId") {
-                return backend.probe_status(principal, Some(&job)).await;
-            }
-            let combinations = a.raw("combinations").and_then(Value::as_array);
             backend
                 .diagnose_recall(
                     principal,
                     &DiagnoseRecallReq {
                         prompt: a.s("prompt"),
-                        mode: a.s("mode"),
-                        combinations: combinations.cloned(),
                     },
                 )
                 .await

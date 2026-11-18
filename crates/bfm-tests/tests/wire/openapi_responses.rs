@@ -308,14 +308,9 @@ async fn real_responses_match_their_documented_schemas() {
             port,
             "POST",
             "/v1/recalls/diagnoses",
-            Some(&json!({"prompt": "Which datastore?", "mode": "explain"})),
+            Some(&json!({"prompt": "Which datastore?"})),
         )
         .await,
-        &d,
-    );
-    run(
-        "GET /v1/recalls/diagnoses/{id}",
-        call(port, "GET", "/v1/recalls/diagnoses/nope", None).await,
         &d,
     );
     run(

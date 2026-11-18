@@ -1,13 +1,13 @@
 use bfm_service::activity::{ActivityRequest, UnlinkedInput};
 use bfm_service::service::{
-    ConfirmRequest, Diagnosis, IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn, StartImport,
+    ConfirmRequest, IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn, StartImport,
     Verdict,
 };
 use bfm_store::port::StorageLike;
 use serde_json::Value;
 
 use super::agent::recall_in;
-use super::agent_conv::{bflag, bnum, braw, bstr, list_response, n, obj, qstr, s};
+use super::agent_conv::{bflag, bnum, braw, list_response, n, obj, qstr, s};
 use super::{ServiceBackend, fail_of};
 use crate::seam::{Call, Fail, Out};
 use bfm_core::json::ser;
@@ -90,7 +90,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     let p = c.access;
     let body = c.body;
     let url = c.url;
-    let null = Value::Null;
     let id = || c.id.map_or(Value::Null, s);
     let out: Result<Out, Fail> = match c.key {
         "GET /v1/ingest-log/health" => svc
@@ -196,37 +195,8 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 .map(Out::Json)
                 .map_err(|f| fail_of(&f))
         }
-        "POST /v1/recalls/diagnoses" => {
-            async {
-                let req = recall_in(body);
-                let diag = svc
-                    .diagnose_recall(p, body.get("mode"), &req)
-                    .await
-                    .map_err(|f| fail_of(&f))?;
-                let combos = body.get("combinations").unwrap_or(&null);
-                match diag {
-                    Diagnosis::Explain(v) => Ok(Out::Json(v)),
-                    Diagnosis::Delegated {
-                        mode: "probe",
-                        diagnostic,
-                    } => svc
-                        .start_probe(&diagnostic, combos)
-                        .await
-                        .map(Out::Accepted)
-                        .map_err(|f| fail_of(&f)),
-                    Diagnosis::Delegated { diagnostic, .. } => {
-                        let prompt = bstr(body, "prompt").unwrap_or_default();
-                        svc.diagnose_sweep(&diagnostic, &prompt, combos)
-                            .await
-                            .map(Out::Json)
-                            .map_err(|f| fail_of(&f))
-                    }
-                }
-            }
-            .await
-        }
-        "GET /v1/recalls/diagnoses/{id}" => svc
-            .probe_status(p, &id())
+        "POST /v1/recalls/diagnoses" => svc
+            .diagnose_recall(p, &recall_in(body))
             .await
             .map(Out::Json)
             .map_err(|f| fail_of(&f)),

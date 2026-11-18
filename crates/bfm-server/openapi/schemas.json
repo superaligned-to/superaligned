@@ -481,18 +481,18 @@
   },
   "RecallDiagnose": {
     "type": "object",
+    "properties": { "prompt": { "type": "string" } },
+    "additionalProperties": true
+  },
+  "RecallDiagnosis": {
+    "type": "object",
     "properties": {
-      "prompt": { "type": "string" },
-      "mode": { "type": "string", "enum": ["explain", "sweep", "probe"] },
-      "combinations": {
-        "type": "array",
-        "items": { "type": "object", "additionalProperties": true },
-        "description": "sweep and probe only."
-      }
+      "bind": {},
+      "selected": { "type": "array", "items": { "type": "string" } },
+      "truncated": { "type": "boolean" }
     },
     "additionalProperties": true
   },
-  "RecallDiagnosis": { "type": "object", "properties": { "mode": { "type": "string" } }, "additionalProperties": true },
   "JobAccepted": {
     "type": "object",
     "required": ["jobId"],

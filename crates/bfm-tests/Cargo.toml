@@ -137,10 +137,6 @@ name = "curation_purge"
 path = "tests/curation/purge.rs"
 
 [[test]]
-name = "curation_sweep"
-path = "tests/curation/sweep.rs"
-
-[[test]]
 name = "curation_correction"
 path = "tests/curation/correction.rs"
 

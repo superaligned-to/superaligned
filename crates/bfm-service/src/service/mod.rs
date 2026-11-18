@@ -47,7 +47,6 @@ pub use agent::{
     RecallOverrides, ResolvedSettings, clamp, graph_options_of, resolve_agent_settings,
 };
 pub use buffer::SharedBuffer;
-pub use diagnose::Diagnosis;
 pub use idle_flush::IDLE_FLUSH_INTERVAL;
 pub use imports::StartImport;
 pub use ingest::{IngestOut, IngestResult, Reject, Verdict};
@@ -159,7 +158,6 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) imports: ImportJobs,
     pub(crate) import_fetch: Option<UrlFetchOptions>,
     pub(crate) feedback: FeedbackWindows,
-    pub(crate) probes: crate::admin::probe_jobs::ProbeJobs,
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) sources: sources::SourceStore,
     pub(crate) recorder: recorder::Recorder,
@@ -212,8 +210,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         };
         let wall = deps.clock.wall_ms.clone();
         let now = deps.clock.now.clone();
-        let probe_now = deps.clock.now.clone();
-        let conc = deps.cfg.llm_concurrency as usize;
         let recorder = recorder::Recorder::spawn(Arc::clone(&deps.storage), data_dir.clone());
         Ok(Self {
             imports: ImportJobs::new(&data_dir, move || now()),
@@ -233,7 +229,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             clock: deps.clock,
             import_fetch: deps.import_fetch,
             feedback: FeedbackWindows::new(),
-            probes: crate::admin::probe_jobs::ProbeJobs::new(conc.max(1), probe_now),
             projections: Arc::default(),
             sources: sources::SourceStore::default(),
             recorder,

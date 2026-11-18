@@ -128,12 +128,6 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
     ) -> McpResult {
         let mut f: Vec<(&'static str, Value)> = Vec::new();
         put(&mut f, "prompt", opt_s(&req.prompt));
-        put(&mut f, "mode", opt_s(&req.mode));
-        put(
-            &mut f,
-            "combinations",
-            req.combinations.clone().map(Value::Array),
-        );
         self.call(
             principal,
             &RouteCall {
@@ -141,20 +135,6 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
                 id: None,
                 query: Vec::new(),
                 body: obj(f),
-            },
-        )
-        .await
-    }
-
-    async fn probe_status(&self, principal: &AccessContext<'_>, job_id: Option<&str>) -> McpResult {
-        let id = job_id.ok_or_else(|| McpError::bad_request("jobId must be a string"))?;
-        self.call(
-            principal,
-            &RouteCall {
-                key: "GET /v1/recalls/diagnoses/{id}",
-                id: Some(id),
-                query: Vec::new(),
-                body: obj(vec![]),
             },
         )
         .await
