@@ -5,7 +5,7 @@ use bfm_service::config::{Config, StorageDriver, load_config_file, read_config_p
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
     alias, doctor, embeddings, export, ingest, ingest_log, ingest_queue, init, install, memories,
-    openapi, postgres, purge, replay, serve, service, sources, stats,
+    openapi, postgres, purge, serve, service, sources, stats,
 };
 use crate::pg_embedded;
 use crate::result::CommandResult;
@@ -42,8 +42,6 @@ pub fn usage() -> Vec<String> {
             "                            embed every memory in the configured embedding model's space",
             "  sources backfill [--batch <n>] [--dry-run]",
             "                            rebuild source turns from the ingest log and link memories to them",
-            "  replay-transcripts [--apply]",
-            "                            replay Claude Code and Codex transcripts into BFM; dry-run unless --apply",
             "  ingest [--file <path>] [--stream]",
             "                            send JSON or NDJSON items to the ingest queue of the running daemon",
             "  ingest-log              print ingest log entries, newest first, as JSONL",
@@ -108,9 +106,6 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     }
     if command == "memories" {
         return memories::run_memories(&rest, sys).await;
-    }
-    if command == "replay-transcripts" {
-        return replay::run_replay(&rest, sys).await;
     }
     let explicit = argv.iter().any(|a| a == "--config");
     let config_path = match read_config_path(argv, &sys.cwd, &sys.home) {

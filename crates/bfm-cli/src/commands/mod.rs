@@ -14,7 +14,6 @@ pub mod memories;
 pub mod openapi;
 pub mod postgres;
 pub mod purge;
-pub mod replay;
 pub mod serve;
 pub mod service;
 pub mod sources;
