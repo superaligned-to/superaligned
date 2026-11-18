@@ -1297,7 +1297,6 @@ pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresS
         .execute(COMMIT, &[])
         .await
         .map_err(store_error)?;
-    schema::rename_log_keys(migration.client(), &schema).await?;
     chunk::chunk_documents(migration.client(), &schema).await?;
     graph::backfill(migration.client()).await?;
     migration.keep();

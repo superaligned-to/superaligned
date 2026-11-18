@@ -16,11 +16,7 @@ const LEGACY_SETTINGS: &str = "state/settings.json";
 /// target's own unless asked not to.
 pub const ENDPOINT_KEYS: [&str; 1] = ["llm_base_url"];
 
-const NAMESPACE_FILES: [&str; 12] = [
-    "ingest-journal.jsonl",
-    "ingest-journal-dropped.json",
-    "recall-journal.jsonl",
-    "recall-journal-dropped.json",
+const NAMESPACE_FILES: [&str; 8] = [
     "ingest-log.jsonl",
     "ingest-log-dropped.json",
     "recall-log.jsonl",

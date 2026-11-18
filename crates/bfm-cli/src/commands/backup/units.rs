@@ -108,7 +108,6 @@ pub async fn copy(src: &Side, dst: &Side, opts: Opts) -> Result<Copied, String> 
             continue;
         };
         if is_stream(&k) {
-            let k = bfm_store::renames::current_key(&k);
             let have = dst.read(&k).await?.unwrap_or_default();
             let Some(rest) = body.strip_prefix(have.as_str()) else {
                 return Err(format!(
@@ -121,8 +120,7 @@ pub async fn copy(src: &Side, dst: &Side, opts: Opts) -> Result<Copied, String> 
             }
         } else {
             steps.tick()?;
-            dst.write(&bfm_store::renames::current_key(&k), &body)
-                .await?;
+            dst.write(&k, &body).await?;
         }
         c.keys += 1;
     }

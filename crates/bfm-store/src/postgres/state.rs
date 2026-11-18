@@ -165,11 +165,7 @@ impl StateStore for PostgresStateStore {
             .query(LIST_KEYS, &[&prefix])
             .await
             .map_err(store_error)?;
-        Ok(rows
-            .iter()
-            .map(|row| row.get::<_, String>(0))
-            .filter(|k| !crate::renames::is_marker(k))
-            .collect())
+        Ok(rows.iter().map(|row| row.get::<_, String>(0)).collect())
     }
 
     fn has_stream_seek(&self) -> bool {

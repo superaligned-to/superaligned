@@ -93,10 +93,7 @@ fn err(e: StoreError) -> String {
 #[must_use]
 pub fn keep(key: &str) -> bool {
     let parts: Vec<&str> = key.split('/').collect();
-    if matches!(parts.first(), Some(&"logs"))
-        || key == "state/server.json"
-        || bfm_store::renames::is_marker(key)
-    {
+    if matches!(parts.first(), Some(&"logs")) || key == "state/server.json" {
         return false;
     }
     if parts.get(1) == Some(&"memories") {
