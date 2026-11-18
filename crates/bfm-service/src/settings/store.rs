@@ -759,13 +759,8 @@ mod tests {
             Some(&Value::Bool(true))
         );
         let path = settings_path(&config.data_dir);
-        let stored = read_file(&path).await;
-        assert!(stored.contains("judge_enabled = true"), "{stored}");
-        write_file(
-            &path,
-            &stored.replace("judge_enabled = true", "judge_enabled = false"),
-        )
-        .await;
+        assert_eq!(read_file(&path).await, "", "nothing seeds the store");
+        write_file(&path, "judge_enabled = false\n").await;
         assert_eq!(
             effective_get(handle.read(), "judge_enabled"),
             Some(&Value::Bool(true)),
