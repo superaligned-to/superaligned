@@ -23,7 +23,7 @@ pub const fn code_of(status: u16) -> &'static str {
         409 => "conflict",
         413 => "too_large",
         429 => "rate_limited",
-        503 => "unavailable",
+        503 | 504 => "unavailable",
         500.. => "internal",
         _ => "invalid_request",
     }
