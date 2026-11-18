@@ -56,7 +56,6 @@ import { fileURLToPath } from "node:url";
 // Unchanged by `bfm-reldate` (2026-11-15): it is a workspace member, so it never
 // counts, and its only dependency, `chrono`, was already counted.
 // Unchanged by `bfm-beam` (2026-11-15): a workspace member with no dependencies.
-// Unchanged by `bfm-scrub` (2026-11-15): an internal workspace member with no dependencies.
 // Unchanged by `bfm-ctxpack` (2026-11-15): a workspace member with no dependencies.
 // Raised to 24 (2026-11-15): `regex` replaces the hand-written operator-pattern
 // matcher (`pattern.rs`, ~1000 lines of ECMAScript-flavoured parsing). It is
@@ -119,7 +118,7 @@ export const MAX_BUILD_SCRIPT_CRATES = 48;
 // Lowered to 23 (2026-11-07) when `cron` and `chrono-tz` went.
 export const MAX_PROC_MACRO_CRATES = 23;
 
-export const SHIPPED_CRATES = ["bfm-core", "bfm-store", "bfm-service", "bfm-server", "bfm-cli", "bfm-scrub"];
+export const SHIPPED_CRATES = ["bfm-core", "bfm-store", "bfm-service", "bfm-server", "bfm-cli"];
 
 export const TOOL_CRATES = ["bfm-tests"];
 

@@ -19,7 +19,6 @@ workspace = true
 # Pinned; the reasons and the ceiling live in scripts/check-crates.mjs.
 # Unused until the modules that need them land.
 bfm-core = { workspace = true }
-bfm-scrub = { workspace = true }
 bfm-store = { workspace = true }
 bfm-service = { workspace = true }
 bfm-server = { workspace = true }

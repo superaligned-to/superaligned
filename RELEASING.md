@@ -34,6 +34,6 @@ Each has a tag prefix: `<crate>-v` for a crate, and `sdk-rs-v`, `sdk-ts-v` or
 
 ## Internal crates
 
-`bfm-core`, `bfm-store`, `bfm-service`, `bfm-server`, `bfm-cli`, `bfm-scrub`
+`bfm-core`, `bfm-store`, `bfm-service`, `bfm-server`, `bfm-cli`
 and `bfm-tests` set `publish = false` and keep the workspace version. They are
 never published.

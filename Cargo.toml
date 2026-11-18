@@ -20,7 +20,6 @@ members = [
   "crates/bfm-server",
   "crates/bfm-cli",
   "crates/bfm-tests",
-  "crates/bfm-scrub",
   "libs/*",
 ]
 
@@ -58,7 +57,6 @@ bfm-cli = { path = "crates/bfm-cli", version = "0.2.0" }
 bfm-beam = { path = "libs/bfm-beam", version = "0.1.0" }
 bfm-ctxpack = { path = "libs/bfm-ctxpack", version = "0.1.0" }
 bfm-reldate = { path = "libs/bfm-reldate", version = "0.1.0" }
-bfm-scrub = { path = "crates/bfm-scrub", version = "0.2.0" }
 # ACLP over loopback HTTP: the callback server `bfm serve` hosts.
 # Loopback HTTP only, so the `tls` feature is off.
 aclp = { version = "0.1", default-features = false }

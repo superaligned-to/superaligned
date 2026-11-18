@@ -21,7 +21,7 @@ use bfm_store::port::StoreError;
 use serde_json::Value;
 
 use crate::sanitize::{NeverStoreRule, screen_content};
-use bfm_scrub::scrub_text;
+use bfm_core::scrub::scrub_text;
 
 /// The verdicts a buffer entry can carry.
 pub const BUFFER_VERDICTS: [&str; 5] = ["queued", "held", "below_min_chars", "deduped", "empty"];

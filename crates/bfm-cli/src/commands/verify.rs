@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 
-use bfm_scrub::scrub_text;
+use bfm_core::scrub::scrub_text;
 use bfm_service::agent::backend::chat::probe as probe_chat_tools;
 use bfm_service::config::Config;
 use bfm_service::doctor::{is_throttle_message, sustained_rate_line};

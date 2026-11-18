@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use bfm_scrub::scrub_text;
+use crate::scrub::scrub_text;
 use serde_json::{Map, Value};
 
 pub type Sink = fn(&str);

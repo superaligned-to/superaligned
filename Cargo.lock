@@ -110,7 +110,6 @@ name = "bfm-cli"
 version = "0.2.0"
 dependencies = [
  "bfm-core",
- "bfm-scrub",
  "bfm-server",
  "bfm-service",
  "bfm-store",
@@ -135,7 +134,6 @@ dependencies = [
  "bfm-beam",
  "bfm-ctxpack",
  "bfm-reldate",
- "bfm-scrub",
  "chrono",
  "regex",
  "serde",
@@ -154,10 +152,6 @@ version = "0.1.1"
 dependencies = [
  "chrono",
 ]
-
-[[package]]
-name = "bfm-scrub"
-version = "0.2.0"
 
 [[package]]
 name = "bfm-server"
@@ -184,7 +178,6 @@ dependencies = [
  "bfm-core",
  "bfm-ctxpack",
  "bfm-reldate",
- "bfm-scrub",
  "bfm-store",
  "chrono",
  "getrandom 0.4.3",
