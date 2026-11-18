@@ -9,6 +9,7 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 ### Features
 
 - **sdk-rust:** Read the memory graph and show linking and ingest in the README
+- **api:** Accept sources and links on writes, patch attributes in place and keep replaced memories readable
 
 ### Fixes
 
@@ -65,6 +66,7 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 - **store:** Log a left-behind test schema instead of printing it
 - **curation:** Share the memory-ops helper from the test library without a dead-code allowance
 - **sdk-ts:** Give the live server a temporary home instead of the real one
+- **settings:** Expect no stored document until one is written
 
 ### Chores
 
@@ -79,6 +81,7 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 - **release:** Prepare 0.2.0
 - **release:** Regenerate the api contract and changelog for 0.2.0
 - **release:** Let the changelog repeat section headings per release
+- **release:** Regenerate the changelog for 0.2.0
 
 ## [0.1.0] - 2026-11-15
 
