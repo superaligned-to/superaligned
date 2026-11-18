@@ -50,7 +50,7 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     )
     chmodSync(cfg, 0o600)
     server = spawn(bin ?? '', ['serve', '--config', cfg], {
-      env: { ...process.env, BFM_NO_PROMPT: '1' },
+      env: { PATH: process.env.PATH ?? '', HOME: join(dir, 'home'), BFM_NO_PROMPT: '1' },
       stdio: 'ignore',
     })
     baseUrl = `http://127.0.0.1:${port}`
