@@ -6,8 +6,7 @@
 //! sidecar. Each run replays against a fresh store and compares the report,
 //! the surviving memories and the bytes of every file the purge rewrites.
 
-#[path = "memory_ops_common.rs"]
-mod common;
+use bfm_tests::memory_ops as common;
 
 use std::path::Path;
 

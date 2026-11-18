@@ -6,8 +6,7 @@
 //! The lane replays the packed context, the included ids, the clamping flag
 //! and the per-knob influence, and asserts the single-search property.
 
-#[path = "memory_ops_common.rs"]
-mod common;
+use bfm_tests::memory_ops as common;
 
 use bfm_core::graph::store::{build_view, live_corpus};
 use bfm_core::json::num;
