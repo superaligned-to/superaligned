@@ -5,7 +5,7 @@ use bfm_service::config::{Config, load_config_file};
 use bfm_store::backup::SharedSink;
 
 use crate::args::{last_of, parse_long};
-use crate::commands::service::{old_plist_path, plist_path};
+use crate::commands::service::{installed, old_plist_path};
 use crate::daemon::RealOps;
 use crate::result::CommandResult;
 use crate::server_guard::{Guard, busy, real_launchd, serve_lock_path};
@@ -29,8 +29,7 @@ const VALUED: [&str; 2] = ["--into", "--config"];
 const BARE: [&str; 1] = ["--dry-run"];
 
 fn refuse_if_serving(cfg: &Config, home: &str, what: &str) -> Result<(), String> {
-    let agent = std::path::Path::new(&plist_path(home)).exists()
-        || std::path::Path::new(&old_plist_path(home)).exists();
+    let agent = installed(home) || std::path::Path::new(&old_plist_path(home)).exists();
     let none = || None;
     let g = Guard {
         locks: vec![serve_lock_path(home)],

@@ -105,6 +105,19 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     if command == "memories" {
         return memories::run_memories(&rest, sys).await;
     }
+    let owned;
+    let sys = if command == "service" {
+        match service::sudo_sys(sys) {
+            Ok(Some(s)) => {
+                owned = s;
+                &owned
+            }
+            Ok(None) => sys,
+            Err(e) => return CommandResult::fail(vec![e]),
+        }
+    } else {
+        sys
+    };
     let explicit = argv.iter().any(|a| a == "--config");
     let config_path = match read_config_path(argv, &sys.cwd, &sys.home) {
         Ok(p) => p,

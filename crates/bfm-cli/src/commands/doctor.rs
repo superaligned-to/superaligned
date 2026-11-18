@@ -404,6 +404,16 @@ pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> Command
         res.err.extend(r.err);
         res.exit_code = 1;
     }
+    if cfg!(target_os = "macos")
+        && let Ok(c) = super::service::real_ctx(sys)
+    {
+        let (out, err) = super::service::doctor_report(cfg, &c).await;
+        res.out.extend(out);
+        if !err.is_empty() {
+            res.err.extend(err);
+            res.exit_code = 1;
+        }
+    }
     res
 }
 

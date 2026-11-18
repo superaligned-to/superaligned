@@ -312,12 +312,12 @@ fn offer_local_hooks(config_path: &str) -> Ask<()> {
 
 fn restart_note(sys: &Sys) {
     let svc = if cfg!(target_os = "macos") {
-        super::service::plist_path(&sys.home)
+        super::service::installed(&sys.home)
     } else {
-        super::systemd::unit_path(&sys.home)
+        Path::new(&super::systemd::unit_path(&sys.home)).exists()
     };
     let running = locked(&serve_lock_path(&sys.home));
-    if let Some(cmd) = restart_hint(running, Path::new(&svc).exists()) {
+    if let Some(cmd) = restart_hint(running, svc) {
         note(
             cmd,
             "Restart BFM so it reads the saved config; setup does not restart it",

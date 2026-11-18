@@ -120,7 +120,7 @@ pub fn lingering<O: Ops>(c: &Linux<'_, O>) -> bool {
 fn linger_note<O: Ops>(c: &Linux<'_, O>) -> Option<String> {
     (!lingering(c)).then(|| {
         format!(
-            "BFM starts when you log in; run `loginctl enable-linger {}` to start it at boot",
+            "BFM starts when you log in; run `bfm service install --boot` (loginctl enable-linger {}) to start it at boot",
             c.user
         )
     })
@@ -133,7 +133,26 @@ fn listening(cfg: &Config) -> String {
     )
 }
 
-async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> CommandResult {
+fn enable_linger<O: Ops>(c: &Linux<'_, O>) -> Result<(), String> {
+    let done = (c.run)("loginctl", &["enable-linger", &c.user]);
+
+    if done.status == Some(0) {
+        return Ok(());
+    }
+
+    Err(format!(
+        "loginctl enable-linger {} failed: {}",
+        c.user,
+        done.stderr.trim()
+    ))
+}
+
+async fn install<O: Ops>(
+    cfg: &Config,
+    config_path: &str,
+    boot: bool,
+    c: &Linux<'_, O>,
+) -> CommandResult {
     if daemon_running(&cfg.data_dir, c.ops) {
         let msg = "a `bfm start` daemon is running on the same port. Run `bfm stop` first.";
 
@@ -186,7 +205,14 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> C
         format!("log: {log_path}"),
     ];
 
-    out.extend(linger_note(c));
+    if boot {
+        match enable_linger(c) {
+            Ok(()) => out.push("BFM now starts at boot, before anyone logs in".to_owned()),
+            Err(e) => return res(1, out, vec![e]),
+        }
+    } else {
+        out.extend(linger_note(c));
+    }
 
     if health == Health::Answering {
         out.push(listening(cfg));
@@ -299,11 +325,12 @@ async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
 pub async fn run<O: Ops>(
     cfg: &Config,
     sub: Option<&str>,
+    boot: bool,
     config_path: &str,
     c: &Linux<'_, O>,
 ) -> Option<CommandResult> {
     Some(match sub {
-        Some("install") => install(cfg, config_path, c).await,
+        Some("install") => install(cfg, config_path, boot, c).await,
         Some("uninstall") => uninstall(c),
         Some("restart") => restart(cfg, c).await,
         Some("status") => status(cfg, c).await,
@@ -351,5 +378,80 @@ mod tests {
             unit_path("/home/x"),
             "/home/x/.config/systemd/user/bfm.service"
         );
+    }
+
+    struct Quiet;
+
+    impl Ops for Quiet {
+        fn identify(&self, _pid: u32) -> Option<String> {
+            None
+        }
+        fn signal(&self, _pid: u32, _sig: &str) {}
+        fn launch(&self, _args: &[String], _log: &str, _cwd: &str) -> Option<u32> {
+            None
+        }
+        async fn probe(&self, _a: &str, _p: u16) -> Health {
+            Health::Answering
+        }
+        async fn free(&self, _a: &str, _p: u16) -> bool {
+            true
+        }
+        fn log_tail(&self, _l: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn now(&self) -> f64 {
+            0.0
+        }
+        async fn wait(&self, _ms: u64) {}
+    }
+
+    #[tokio::test]
+    async fn install_boot_enables_linger_instead_of_printing_the_note() {
+        let home = std::env::temp_dir().join(format!("bfm-unit-{}", uuid::Uuid::new_v4()));
+        let home = home.to_string_lossy().into_owned();
+        let raw = bfm_core::toml_json::parse(&format!(
+            "storage_driver = \"postgres\"\ndatabase_url = \"postgres://u@127.0.0.1:1/x\"\nembedding_api_key = \"sk\"\ndata_dir = \"{home}/data\"\n"
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), &home)
+            .unwrap_or_else(|e| panic!("{}", e.text()));
+        let seen = std::sync::Mutex::new(Vec::<String>::new());
+        let fake = |p: &str, a: &[&str]| {
+            seen.lock()
+                .unwrap_or_else(|e| panic!("{e}"))
+                .push(format!("{p} {}", a.join(" ")));
+            Exec {
+                status: Some(0),
+                stdout: "no".to_owned(),
+                stderr: String::new(),
+            }
+        };
+        let c = Linux {
+            home: home.clone(),
+            user: "rob".to_owned(),
+            exe: "/opt/bfm".to_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &fake,
+            ops: &Quiet,
+        };
+        let r = super::run(&cfg, Some("install"), true, "/x.toml", &c).await;
+        let r = r.unwrap_or_else(|| panic!("install is a known command"));
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        let calls = seen.lock().map(|s| s.clone()).unwrap_or_default();
+        assert!(
+            calls.iter().any(|l| l == "loginctl enable-linger rob"),
+            "{calls:?}"
+        );
+        assert!(
+            r.out.iter().any(|l| l.contains("starts at boot")),
+            "{:?}",
+            r.out
+        );
+        assert!(
+            !r.out.iter().any(|l| l.contains("starts when you log in")),
+            "{:?}",
+            r.out
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
