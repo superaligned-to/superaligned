@@ -17,11 +17,14 @@ __all__ = [
     "IngestItem",
     "IngestOutcome",
     "IngestResult",
+    "MemoryAttributeEdit",
     "MemoryFile",
     "MemoryForgotten",
     "MemoryFrontmatter",
+    "MemoryLink",
     "MemoryListItem",
     "MemorySearchItem",
+    "MemorySource",
     "MemoryWritten",
     "Page",
     "RecallFeedbackResult",
@@ -31,6 +34,8 @@ __all__ = [
     "RecallTrace",
     "RecalledMemory",
     "ScoredId",
+    "StoredMemoryLink",
+    "StoredMemorySource",
     "TurnResult",
 ]
 
@@ -105,6 +110,65 @@ class MemorySearchItem(WireModel):
     importance: Importance | None = None
 
 
+class MemorySource(WireModel):
+    """One source of a memory; a written source needs a quote, an id or a url."""
+
+    kind: str | None = None
+    id: str | None = None
+    url: str | None = None
+    title: str | None = None
+    author: str | None = None
+    channel: str | None = None
+    observed_at: str | None = None
+    quote: str | None = Field(default=None, max_length=2000)
+    turn_id: str | None = None
+
+
+class MemoryLink(WireModel):
+    """An edge from a memory to a stored memory; a ``relation`` link needs a label."""
+
+    kind: Literal["supports", "contradicts", "elaborates", "corrects", "relation"]
+    target_id: str
+    label: str | None = Field(default=None, max_length=64)
+    weight: float | None = Field(default=None, ge=0, le=1)
+
+
+class StoredMemorySource(WireModel):
+    """One source of a stored memory, as the server holds it."""
+
+    kind: str | None = None
+    id: str | None = None
+    url: str | None = None
+    title: str | None = None
+    author: str | None = None
+    channel: str | None = None
+    observed_at: str | None = None
+    quote: str | None = None
+    turn_id: str | None = None
+    session_key: str | None = None
+    char_start: int | None = None
+    char_end: int | None = None
+
+
+class StoredMemoryLink(WireModel):
+    """An edge of a stored memory; ``kind`` may be one this client does not know."""
+
+    kind: str
+    target_id: str
+    label: str | None = None
+    weight: float | None = None
+
+
+class MemoryAttributeEdit(WireModel):
+    """One patch of a memory's attributes and the values it replaced."""
+
+    at: str
+    set: dict[str, JsonValue]
+    removed: list[str]
+    previous: dict[str, JsonValue]
+    agent: str | None = None
+
+
 class MemoryFrontmatter(WireModel):
     """The metadata of one stored memory."""
 
@@ -117,6 +181,11 @@ class MemoryFrontmatter(WireModel):
     status: str | None = None
     source: str | None = None
     thread_id: str | None = None
+    superseded_by: str | None = None
+    structured_attributes: dict[str, JsonValue] = {}
+    sources: list[StoredMemorySource] = []
+    links: list[StoredMemoryLink] = []
+    attribute_edits: list[MemoryAttributeEdit] = []
     importance: Importance | None = None
 
 

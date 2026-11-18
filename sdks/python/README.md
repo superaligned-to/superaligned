@@ -64,10 +64,12 @@ asyncio.run(main())
 | Group | Methods |
 | --- | --- |
 | `client` | `health()` |
-| `client.memories` | `write()`, `list()`, `search()`, `get()`, `forget()`, `iter()` |
+| `client.memories` | `write()`, `list()`, `search()`, `get()`, `update()`, `forget()`, `iter()` |
 | `client.recalls` | `run()`, `list()`, `feedback()`, `iter()` |
 | `client.turns` | `send()` |
 | `client.ingest` | `send()` |
+
+`memories.write()` takes `sources`, a list of `MemorySource` saying where the claim came from, and `links`, a list of `MemoryLink` to stored memories. `memories.update()` merges keys into one memory's `structured_attributes`: a string sets a key and `None` removes it. `memories.get()` also returns a replaced memory, with `frontmatter.status == "superseded"` and `frontmatter.superseded_by` naming its successor. A stored memory's `frontmatter.sources` and `frontmatter.links` are `StoredMemorySource` and `StoredMemoryLink`, which accept more than a write does.
 
 `ingest.send()` queues one item or a list and returns at once. Read `result.results` for the outcome of each item.
 

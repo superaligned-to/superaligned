@@ -12,8 +12,10 @@ from ._models import (
     IngestResult,
     MemoryFile,
     MemoryForgotten,
+    MemoryLink,
     MemoryListItem,
     MemorySearchItem,
+    MemorySource,
     MemoryWritten,
     Page,
     RecallFeedbackResult,
@@ -21,7 +23,15 @@ from ._models import (
     RecallResult,
     TurnResult,
 )
-from ._requests import IngestBatch, MemoryWrite, RecallFeedback, RecallRequest, TurnRequest, body
+from ._requests import (
+    IngestBatch,
+    MemoryAttributesPatch,
+    MemoryWrite,
+    RecallFeedback,
+    RecallRequest,
+    TurnRequest,
+    body,
+)
 
 T = TypeVar("T")
 
@@ -47,6 +57,8 @@ class AsyncMemories:
         session_key: str | None = None,
         entity_ref: str | None = None,
         structured_attributes: dict[str, str] | None = None,
+        sources: Sequence[MemorySource] | None = None,
+        links: Sequence[MemoryLink] | None = None,
         idempotency_key: str | None = None,
         timeout: float | None = None,
     ) -> MemoryWritten:
@@ -59,6 +71,8 @@ class AsyncMemories:
             session_key=session_key,
             entity_ref=entity_ref,
             structured_attributes=structured_attributes,
+            sources=None if sources is None else list(sources),
+            links=None if links is None else list(links),
             idempotency_key=idempotency_key,
         )
         call = build_call("POST", "/v1/memories", MemoryWritten.model_validate_json, body=payload)
@@ -147,6 +161,23 @@ class AsyncMemories:
         """Fetch one memory by id."""
         call = build_call(
             "GET", f"/v1/memories/{quote(memory_id, safe='')}", MemoryFile.model_validate_json
+        )
+        return await self._c.call(call, timeout=timeout)
+
+    async def update(
+        self,
+        memory_id: str,
+        structured_attributes: dict[str, str | None],
+        *,
+        timeout: float | None = None,
+    ) -> MemoryFile:
+        """Merge keys into one memory's attributes: a string sets a key, ``None`` removes it."""
+        payload = body(MemoryAttributesPatch, structured_attributes=structured_attributes)
+        call = build_call(
+            "PATCH",
+            f"/v1/memories/{quote(memory_id, safe='')}",
+            MemoryFile.model_validate_json,
+            body=payload,
         )
         return await self._c.call(call, timeout=timeout)
 

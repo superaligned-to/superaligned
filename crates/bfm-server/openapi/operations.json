@@ -63,7 +63,7 @@
     "tag": "memories",
     "coverage": "full",
     "summary": "Store one memory directly, bypassing extraction",
-    "description": "Writing the same content again answers 200 with the id of the memory that already holds it and duplicate true. Send idempotencyKey to make a retry of a changed request safe as well. The body needs Content-Type: application/json.",
+    "description": "Writing the same content again answers 200 with the id of the memory that already holds it and duplicate true. Send idempotencyKey to make a retry of a changed request safe as well. sources records where the claim came from and links draws edges to stored memories; both are stored on the memory the way extraction stores them. An invalid source or link, or a link to a memory that is not stored, refuses the whole write with 400. A duplicate write stores nothing, so its sources and links are not added to the memory already held. The body needs Content-Type: application/json.",
     "body": {
       "ref": "MemoryWrite",
       "required": true,
@@ -88,8 +88,23 @@
     "tag": "memories",
     "coverage": "full",
     "summary": "Fetch one memory",
+    "description": "A replaced memory is returned too, with status superseded and supersededBy naming its successor, so a trail can show what was replaced. A forgotten or archived memory answers 404. Lists and search still return current memories only.",
     "responses": { "200": { "ref": "MemoryFile" } },
     "errors": [400, 403, 404]
+  },
+  "PATCH /v1/memories/{id}": {
+    "operationId": "memories.update",
+    "tag": "memories",
+    "coverage": "full",
+    "summary": "Merge keys into one memory's structuredAttributes",
+    "description": "A string sets a key and null removes it; keys left out are kept. The memory is changed in place: it keeps its id and content and no new memory is written. Each change is appended to the memory's attributeEdits with the values it replaced; the newest 50 are kept. A patch that changes nothing writes nothing. The reply is the updated memory.",
+    "body": {
+      "ref": "MemoryAttributesPatch",
+      "required": true,
+      "example": { "structuredAttributes": { "owner": "platform", "draft": null } }
+    },
+    "responses": { "200": { "ref": "MemoryFile" } },
+    "errors": [400, 403, 404, 413]
   },
   "DELETE /v1/memories/{id}": {
     "operationId": "memories.forget",
@@ -105,7 +120,15 @@
     "tag": "graph",
     "coverage": "partial",
     "summary": "The memory graph",
-    "query": [{ "name": "asOf", "type": "string", "description": "ISO instant; the graph as it was believed then." }],
+    "description": "An edge carries its kind, weight and confidence. A relation edge also carries its label. An edge built from a written link carries the weight its writer gave it.",
+    "query": [
+      { "name": "asOf", "type": "string", "description": "ISO instant; the graph as it was believed then." },
+      {
+        "name": "attributes",
+        "type": "boolean",
+        "description": "true adds structuredAttributes to each memory node that has any."
+      }
+    ],
     "responses": { "200": { "ref": "Graph" } },
     "errors": [400, 403]
   },

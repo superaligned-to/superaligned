@@ -35,6 +35,7 @@ fn verb_key(verb: Verb) -> &'static str {
     match verb {
         Verb::Get => "get",
         Verb::Post => "post",
+        Verb::Patch => "patch",
         Verb::Delete => "delete",
     }
 }
@@ -140,6 +141,14 @@ fn request_examples_are_what_the_builders_produce() {
     assert_eq!(
         serde_json::to_value(write).ok(),
         Some(request_example("memories.write"))
+    );
+
+    let patch = crate::AttributesPatch::new()
+        .set("owner", "platform")
+        .remove("draft");
+    assert_eq!(
+        serde_json::to_value(patch).ok(),
+        Some(request_example("memories.update"))
     );
 
     let recall = crate::Recall::new("Which datastore do we use?").with_memories(true);

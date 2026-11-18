@@ -200,6 +200,10 @@ name = "wire_ingest_front_door"
 path = "tests/wire/ingest_front_door.rs"
 
 [[test]]
+name = "wire_provenance"
+path = "tests/wire/provenance.rs"
+
+[[test]]
 name = "wire_aclp_endpoint"
 path = "tests/wire/aclp_endpoint.rs"
 

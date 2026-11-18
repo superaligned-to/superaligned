@@ -104,6 +104,19 @@ def test_write_then_recall_round_trip(server):
         assert client.recalls.feedback([written.id], "used").accepted == [written.id]
         assert client.recalls.list(summary=True).items
 
+        linked = client.memories.write(
+            "PostgreSQL was chosen for its JSON support.",
+            "fact",
+            sources=[bfm.MemorySource(kind="doc", id="adr-7", quote="jsonb settled it")],
+            links=[bfm.MemoryLink(kind="supports", target_id=written.id, weight=0.5)],
+        )
+        assert linked.id
+        patched = client.memories.update(linked.id, {"owner": "platform"})
+        assert patched.frontmatter.structured_attributes == {"owner": "platform"}
+        assert patched.frontmatter.sources[0].quote == "jsonb settled it"
+        assert patched.frontmatter.links[0].target_id == written.id
+        assert client.memories.update(linked.id, {"owner": None}).frontmatter.attribute_edits
+
         assert client.memories.forget(written.id).forgotten is True
         after = client.recalls.run("Which datastore do we use?", with_memories=True)
         assert written.id not in [m.id for m in after.memories or []]

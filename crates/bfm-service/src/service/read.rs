@@ -7,7 +7,7 @@ use bfm_core::search::collapse::{
     COLLAPSE_LEXICAL, CollapseOptions, CollapsibleRow, collapse_near_duplicates,
 };
 use bfm_core::source_turn::linked_turn_ids;
-use bfm_core::temporal::is_current;
+use bfm_core::temporal::{is_current, is_indexable};
 use serde_json::Value;
 
 use bfm_core::types::MemoryFile;
@@ -145,6 +145,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         context: &AccessContext<'_>,
         raw_id: &Value,
     ) -> Result<MemoryFile, Fault> {
+        let file = self.read(context, raw_id).await?;
+        if !is_current(&file.frontmatter, (self.clock.wall_ms)()) {
+            let id = file.frontmatter.id().unwrap_or_default();
+            return Err(Fault::not_found(format!("no such memory: {id}")));
+        }
+        Ok(file)
+    }
+
+    /// A stored memory by id, current or replaced. Only a forgotten or
+    /// archived record reads as missing.
+    pub async fn read(
+        &self,
+        context: &AccessContext<'_>,
+        raw_id: &Value,
+    ) -> Result<MemoryFile, Fault> {
         let id = assert_safe_id(raw_id)?;
         let missing = || Fault::not_found(format!("no such memory: {id}"));
         let Some(file) = self.storage.get_memory_by_id(&id, None).await? else {
@@ -163,7 +178,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 "memory resolves outside the data directory",
             ));
         }
-        if !is_current(&file.frontmatter, (self.clock.wall_ms)()) {
+        if !is_indexable(&file.frontmatter) {
             return Err(missing());
         }
         Ok(file)

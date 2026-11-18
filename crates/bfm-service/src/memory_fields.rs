@@ -42,7 +42,19 @@ pub fn memory_fields(fm: &MemoryFrontmatter, include_quotes: bool) -> Value {
 
 fn provenance_fields(src: &Value, include_quote: bool) -> Value {
     let mut out: Vec<(String, Value)> = Vec::new();
-    let mut keys = vec!["sessionKey", "observedAt", "charStart", "charEnd"];
+    let mut keys = vec![
+        "sessionKey",
+        "turnId",
+        "observedAt",
+        "charStart",
+        "charEnd",
+        "kind",
+        "id",
+        "url",
+        "title",
+        "author",
+        "channel",
+    ];
     if include_quote {
         keys.push("quote");
     }

@@ -102,6 +102,25 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     expect(feedback.accepted).toContain(id)
     expect((await run(client.recalls.list())).items.length).toBeGreaterThan(0)
 
+    const linked = await run(
+      client.memories.write({
+        content: 'PostgreSQL was chosen for its JSON support.',
+        category: 'fact',
+        sources: [{ kind: 'doc', id: 'adr-7', quote: 'jsonb settled it' }],
+        links: [{ kind: 'supports', targetId: id, weight: 0.5 }],
+      }),
+    )
+    const patched = await run(
+      client.memories.update(linked.id ?? '', { structuredAttributes: { owner: 'platform' } }),
+    )
+    expect(patched.frontmatter.structuredAttributes).toEqual({ owner: 'platform' })
+    expect(patched.frontmatter.sources?.[0]?.quote).toBe('jsonb settled it')
+    expect(patched.frontmatter.links?.[0]?.targetId).toBe(id)
+    const cleared = await run(
+      client.memories.update(linked.id ?? '', { structuredAttributes: { owner: null } }),
+    )
+    expect(cleared.frontmatter.attributeEdits?.length).toBe(2)
+
     expect((await run(client.memories.forget(id))).forgotten).toBe(true)
     expect((await Effect.runPromise(Effect.flip(client.memories.get(id))))._tag).toBe('NotFound')
   })

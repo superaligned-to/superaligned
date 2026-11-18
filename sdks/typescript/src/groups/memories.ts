@@ -3,6 +3,7 @@ import type { RequestOptions, Settings } from '../config.ts'
 import type { BfmError } from '../errors.ts'
 import { OPERATIONS } from '../operations.ts'
 import {
+  MemoryAttributesPatch,
   MemoryFile,
   MemoryForgotten,
   MemoryList,
@@ -78,6 +79,25 @@ export const memories = (settings: Settings) => ({
         response: MemoryFile,
       },
       opts,
+    ),
+  update: (
+    id: string,
+    input: MemoryAttributesPatch,
+    opts?: RequestOptions,
+  ): Effect.Effect<MemoryFile, BfmError> =>
+    validated(MemoryAttributesPatch, input, 'patch').pipe(
+      Effect.flatMap((body) =>
+        call(
+          settings,
+          {
+            op: OPERATIONS.memoriesUpdate,
+            path: pathOf(OPERATIONS.memoriesUpdate, id),
+            body,
+            response: MemoryFile,
+          },
+          opts,
+        ),
+      ),
     ),
   forget: (id: string, opts?: RequestOptions): Effect.Effect<MemoryForgotten, BfmError> =>
     call(

@@ -49,6 +49,34 @@ async fn main() -> Result<(), bfm::Error> {
 
 Writing the same content twice returns the existing id with `duplicate: true`.
 
+A write can say where the claim came from and how it relates to stored
+memories. `update` then changes a memory's attributes in place.
+
+```rust,no_run
+use bfm::{AttributesPatch, Client, Link, LinkKind, Source, Write};
+
+async fn cite(bfm: &Client, earlier: &str) -> Result<(), bfm::Error> {
+    let w = bfm
+        .memories()
+        .write(
+            &Write::new("Orbit moved to PostgreSQL 18 for JSON indexing.", "decision")
+                .source(Source::new().kind("slack").url("https://chat.example/p1").quote("go with 18"))
+                .link(Link::new(LinkKind::Corrects, earlier))
+                .link(Link::relation("rests_on", earlier).weight(0.5)),
+        )
+        .await?;
+    if let Some(id) = w.id {
+        let patch = AttributesPatch::new().set("owner", "platform").remove("draft");
+        let file = bfm.memories().update(&id, &patch).await?;
+        println!("{:?}", file.frontmatter.structured_attributes);
+    }
+    Ok(())
+}
+```
+
+`get` also returns a replaced memory, with the status `superseded` and
+`superseded_by` naming its successor.
+
 ## Ingest raw material
 
 Don't write memories by hand when you have the source. Send conversation turns
@@ -105,6 +133,10 @@ async fn orbit(bfm: &Client) -> Result<(), bfm::Error> {
     Ok(())
 }
 ```
+
+`graph_with_attributes` reads the same graph with each memory node's
+`structured_attributes`. A `relation` edge carries its `label`, and an edge
+built from a written link carries the weight its writer gave it.
 
 ## Errors
 

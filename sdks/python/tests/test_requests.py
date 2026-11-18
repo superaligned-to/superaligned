@@ -49,6 +49,98 @@ def test_memory_write_encodes_camel_case_and_drops_unset_fields(kind):
     }
 
 
+def test_memory_write_sends_sources_and_links(kind):
+    _, seen = run(
+        kind,
+        json_reply({"id": "mem-2", "duplicate": False}),
+        lambda c: c.memories.write(
+            "Use PostgreSQL 18.",
+            "decision",
+            sources=[bfm.MemorySource(kind="slack", id="C1/p1", quote="go with 18", turn_id="t1")],
+            links=[
+                bfm.MemoryLink(kind="corrects", target_id="mem-1"),
+                bfm.MemoryLink(kind="relation", target_id="mem-0", label="rests_on", weight=0.5),
+            ],
+        ),
+    )
+    assert body_of(seen.last) == {
+        "content": "Use PostgreSQL 18.",
+        "category": "decision",
+        "sources": [{"kind": "slack", "id": "C1/p1", "quote": "go with 18", "turnId": "t1"}],
+        "links": [
+            {"kind": "corrects", "targetId": "mem-1"},
+            {"kind": "relation", "targetId": "mem-0", "label": "rests_on", "weight": 0.5},
+        ],
+    }
+    with pytest.raises(bfm.InvalidRequestError):
+        run(kind, json_reply({}), lambda c: c.memories.write("x", "fact", links=[{"kind": "x"}]))
+
+
+def test_memory_update_patches_the_attributes_and_decodes_the_file(kind):
+    reply = {
+        "id": "mem/1",
+        "frontmatter": {
+            "id": "mem/1",
+            "status": "superseded",
+            "supersededBy": "mem-2",
+            "structuredAttributes": {"owner": "platform"},
+            "sources": [{"kind": "slack", "quote": "q", "sessionKey": "s1"}],
+            "links": [{"kind": "relation", "targetId": "mem-0", "label": "rests_on"}],
+            "attributeEdits": [
+                {
+                    "at": "2026-11-17T10:00:00.000Z",
+                    "set": {"owner": "platform"},
+                    "removed": ["draft"],
+                    "previous": {"draft": "yes"},
+                }
+            ],
+        },
+        "content": "x",
+    }
+    got, seen = run(
+        kind,
+        json_reply(reply),
+        lambda c: c.memories.update("mem/1", {"owner": "platform", "draft": None}),
+    )
+    assert seen.last.method == "PATCH"
+    assert seen.last.url.raw_path.decode() == "/v1/memories/mem%2F1"
+    assert seen.last.headers["content-type"] == "application/json"
+    assert body_of(seen.last) == {"structuredAttributes": {"owner": "platform", "draft": None}}
+    assert got.frontmatter.superseded_by == "mem-2"
+    assert got.frontmatter.structured_attributes == {"owner": "platform"}
+    assert got.frontmatter.sources[0].quote == "q"
+    assert got.frontmatter.links[0].target_id == "mem-0"
+    assert got.frontmatter.attribute_edits[0].removed == ["draft"]
+    with pytest.raises(bfm.InvalidRequestError):
+        run(kind, json_reply(reply), lambda c: c.memories.update("mem-1", {}))
+
+
+def test_memory_get_decodes_stored_sources_and_links_wider_than_a_write_accepts(kind):
+    reply = {
+        "frontmatter": {
+            "sources": [
+                {
+                    "sessionKey": "s1",
+                    "observedAt": "2026-11-17T10:00:00.000Z",
+                    "quote": "q" * 5000,
+                    "charStart": 4,
+                    "charEnd": 5004,
+                    "later": True,
+                }
+            ],
+            "links": [
+                {"kind": "derived_from", "targetId": "mem-0", "label": "l" * 100, "weight": 3}
+            ],
+        },
+        "content": "x",
+    }
+    got, _ = run(kind, json_reply(reply), lambda c: c.memories.get("mem-1"))
+    source = got.frontmatter.sources[0]
+    assert len(source.quote) == 5000
+    assert (source.session_key, source.char_start, source.char_end) == ("s1", 4, 5004)
+    assert got.frontmatter.links[0].kind == "derived_from"
+
+
 def test_memory_list_search_get_and_forget_routes(kind):
     page = {"items": [{"id": "mem-1", "content": "x"}], "nextCursor": None, "total": 1}
     _, seen = run(

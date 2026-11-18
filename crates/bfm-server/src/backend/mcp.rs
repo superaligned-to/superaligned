@@ -225,6 +225,8 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             session_key: req.session_key.clone(),
             entity_ref: req.entity_ref.clone(),
             structured_attributes: req.structured_attributes.clone(),
+            sources: req.sources.clone(),
+            links: req.links.clone(),
             idempotency_key: req.idempotency_key.clone(),
             agent: self.agent.cloned(),
         };
@@ -341,7 +343,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
     async fn get(&self, principal: &AccessContext<'_>, id: Option<&Value>) -> McpResult {
         self.b
             .svc
-            .get(principal, id.unwrap_or(&Value::Null))
+            .read(principal, id.unwrap_or(&Value::Null))
             .await
             .map(|f| memory_file_json(&f))
             .map_err(fault_err)

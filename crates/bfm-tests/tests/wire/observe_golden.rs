@@ -26,7 +26,9 @@ use bfm_service::llm::{
     CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
     TransportRequest, create_llm_client,
 };
-use bfm_service::persist::{PersistDeps, PersistLogRecord, PersistRequest, persist_facts};
+use bfm_service::persist::{
+    PersistDeps, PersistLogRecord, PersistRequest, Provenance, persist_facts,
+};
 use bfm_service::sanitize::parse_never_store;
 use bfm_store::port::StorageLike;
 use bfm_store::postgres::PostgresStorage;
@@ -307,6 +309,7 @@ async fn the_recorded_persist_cases_replay() {
                 document_ref: None,
                 chunk_hash: None,
                 observed_at: None,
+                provenance: Provenance::default(),
                 turns: Vec::new(),
             },
             &mut |record| records.push(record),

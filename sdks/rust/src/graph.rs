@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::client::Client;
 use crate::error::Error;
@@ -59,6 +62,9 @@ pub struct GraphNode {
     /// When the fact stops holding, as an ISO 8601 instant.
     #[serde(default)]
     pub invalid_at: Option<String>,
+    /// The memory's attributes, when the graph was read with them and it has any.
+    #[serde(default)]
+    pub structured_attributes: BTreeMap<String, Value>,
 }
 
 /// A link between two [`GraphNode`]s.
@@ -71,7 +77,10 @@ pub struct GraphEdge {
     pub to: String,
     /// What links them, such as `about` (a memory to its entity), `relation` or `supersedes`.
     pub kind: String,
-    /// How much the link is worth when recall walks it.
+    /// The relation's name; only on a `relation` link.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// The weight a written link gave the edge, else the weight of its kind.
     pub weight: f64,
     /// How sure the server is that the link exists.
     pub confidence: f64,
@@ -87,6 +96,17 @@ impl Client {
         let query = as_of
             .map(|t| vec![("asOf", t.to_owned())])
             .unwrap_or_default();
+        self.send(Call::new(ops::GRAPH).query(query)).await
+    }
+
+    /// Read the graph like [`Client::graph`], with each memory node carrying its attributes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] when the request fails or the server refuses it.
+    pub async fn graph_with_attributes(&self, as_of: Option<&str>) -> Result<Graph, Error> {
+        let mut query: Vec<_> = as_of.map(|t| ("asOf", t.to_owned())).into_iter().collect();
+        query.push(("attributes", "true".to_owned()));
         self.send(Call::new(ops::GRAPH).query(query)).await
     }
 }

@@ -3,7 +3,7 @@ pub const MAX_BODY: usize = 1_000_000;
 pub const HEALTHZ_PRODUCT: &str = "bfm";
 pub const OLD_HEALTHZ_PRODUCT: &str = "memory";
 
-pub const ROUTES: [&str; 29] = [
+pub const ROUTES: [&str; 30] = [
     "GET /v1/health",
     "GET /v1/diagnostics",
     "GET /v1/settings",
@@ -11,6 +11,7 @@ pub const ROUTES: [&str; 29] = [
     "POST /v1/memories",
     "POST /v1/memories/confirm",
     "GET /v1/memories/{id}",
+    "PATCH /v1/memories/{id}",
     "DELETE /v1/memories/{id}",
     "GET /v1/graph",
     "POST /v1/recalls",

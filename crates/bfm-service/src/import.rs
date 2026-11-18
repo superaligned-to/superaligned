@@ -15,7 +15,7 @@ use crate::buffer::{Role, Turn};
 use crate::chunk::{Chunk, ChunkOptions, chunk_document};
 use crate::extraction::{ExtractedFact, extraction_guidance};
 use crate::llm::LlmClient;
-use crate::persist::{PersistDeps, PersistRequest, persist_facts};
+use crate::persist::{PersistDeps, PersistRequest, Provenance, persist_facts};
 
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -140,6 +140,7 @@ pub async fn persist_via_facts<S: StorageLike>(
         document_ref: Some(slug.to_owned()),
         chunk_hash: Some(chunk.hash.clone()),
         observed_at: None,
+        provenance: Provenance::default(),
         turns: Vec::new(),
     };
     let out = persist_facts(deps, &req, &mut |_| {}).await?;

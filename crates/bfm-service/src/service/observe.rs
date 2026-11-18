@@ -31,7 +31,7 @@ use crate::ingest_log::{
 };
 use crate::llm::TransportFuture;
 use crate::llm::openai::refused_credentials;
-use crate::persist::{PersistDeps, PersistLogRecord, PersistRequest, persist_facts};
+use crate::persist::{PersistDeps, PersistLogRecord, PersistRequest, Provenance, persist_facts};
 use crate::sanitize::screen_content;
 use crate::sources;
 use bfm_core::source_turn::SourceTurn;
@@ -461,6 +461,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     document_ref: None,
                     chunk_hash: None,
                     observed_at: turns.last().map(|t| t.at.clone()),
+                    provenance: Provenance::default(),
                     turns: self.batch_turns(
                         &namespace,
                         &observation_ids,
@@ -698,6 +699,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         document_ref: None,
                         chunk_hash: None,
                         observed_at: None,
+                        provenance: Provenance::default(),
                         turns: Vec::new(),
                     },
                     &mut |_| {},

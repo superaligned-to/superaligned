@@ -25,6 +25,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         context: &AccessContext<'_>,
         as_of: Option<&str>,
+        attributes: bool,
     ) -> Result<Value, Fault> {
         let read = context.read_namespaces;
         let namespace = context.write_namespace;
@@ -110,6 +111,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 if let Some(v) = fm.get("agent") {
                     f.push(("agent".to_owned(), v.clone()));
                 }
+                if attributes
+                    && let Some(v) = fm.get("structuredAttributes")
+                    && v.as_object().is_some_and(|o| !o.is_empty())
+                {
+                    f.push(("structuredAttributes".to_owned(), v.clone()));
+                }
             }
             nodes.push((n.id.clone(), Value::Object(f.into_iter().collect())));
         }
@@ -121,7 +128,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 if !seen.insert(key.clone()) {
                     continue;
                 }
-                edges.push((key, edge_json(e)));
+                let link = by_id.get(e.from.as_str()).and_then(|m| link_of(m, e));
+                edges.push((key, edge_json(e, link)));
             }
         }
         nodes.sort_by(|a, b| utf16_cmp(&a.0, &b.0));
@@ -162,16 +170,35 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 }
 
-fn edge_json(e: &GraphEdge) -> Value {
-    Value::Object(
-        vec![
-            ("from".to_owned(), s(&e.from)),
-            ("to".to_owned(), s(&e.to)),
-            ("kind".to_owned(), s(e.kind.as_str())),
-            ("weight".to_owned(), num(e.weight_of())),
-            ("confidence".to_owned(), num(e.confidence)),
-        ]
-        .into_iter()
-        .collect(),
-    )
+/// The stored link an edge was built from, which carries the label and
+/// weight its writer gave it.
+fn link_of<'a>(origin: &'a MemoryFile, e: &GraphEdge) -> Option<&'a Value> {
+    let str_of = |l: &'a Value, k: &str| l.get(k).and_then(Value::as_str);
+    origin
+        .frontmatter
+        .get("links")?
+        .as_array()?
+        .iter()
+        .find(|l| {
+            str_of(l, "kind") == Some(e.kind.as_str()) && str_of(l, "targetId") == Some(&e.to)
+        })
+}
+
+fn edge_json(e: &GraphEdge, link: Option<&Value>) -> Value {
+    let weight = link
+        .and_then(|l| l.get("weight"))
+        .and_then(Value::as_f64)
+        .unwrap_or_else(|| e.weight_of());
+    let label = e.label.as_deref().or_else(|| link?.get("label")?.as_str());
+    let mut f = vec![
+        ("from".to_owned(), s(&e.from)),
+        ("to".to_owned(), s(&e.to)),
+        ("kind".to_owned(), s(e.kind.as_str())),
+    ];
+    if let Some(label) = label {
+        f.push(("label".to_owned(), s(label)));
+    }
+    f.push(("weight".to_owned(), num(weight)));
+    f.push(("confidence".to_owned(), num(e.confidence)));
+    Value::Object(f.into_iter().collect())
 }

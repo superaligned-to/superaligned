@@ -64,6 +64,102 @@ describe('requests', () => {
     expect(m.calls[1]?.headers.get('content-type')).toBe('application/json')
   })
 
+  it('memories.write sends sources and links', async () => {
+    const m = mockFetch(() => json({ id: 'mem-2', duplicate: false }))
+    const c = await clientOf(m.fetch)
+    const input = {
+      content: 'Use PostgreSQL 18.',
+      category: 'decision',
+      sources: [{ kind: 'slack', id: 'C1/p1', quote: 'go with 18', turnId: 't1' }],
+      links: [
+        { kind: 'corrects', targetId: 'mem-1' },
+        { kind: 'relation', targetId: 'mem-0', label: 'rests_on', weight: 0.5 },
+      ],
+    } as const
+    await Effect.runPromise(c.memories.write(input))
+    expect(m.calls[0]?.body).toEqual(input)
+    const refused = await Effect.runPromise(
+      Effect.flip(
+        c.memories.write({
+          content: 'x',
+          category: 'fact',
+          links: [{ kind: 'supports', targetId: 'mem-1', weight: 2 }],
+        }),
+      ),
+    )
+    expect(refused._tag).toBe('InvalidRequest')
+    expect(m.calls.length).toBe(1)
+  })
+
+  it('memories.update patches the attributes and decodes the file', async () => {
+    const m = mockFetch(() =>
+      json({
+        content: 'x',
+        frontmatter: {
+          id: 'a/b',
+          status: 'superseded',
+          supersededBy: 'mem-2',
+          structuredAttributes: { owner: 'platform' },
+          sources: [{ kind: 'slack', quote: 'q', sessionKey: 's1' }],
+          links: [{ kind: 'relation', targetId: 'mem-0', label: 'rests_on' }],
+          attributeEdits: [
+            {
+              at: '2026-11-17T10:00:00.000Z',
+              set: { owner: 'platform' },
+              removed: ['draft'],
+              previous: { draft: 'yes' },
+            },
+          ],
+        },
+      }),
+    )
+    const c = await clientOf(m.fetch)
+    const file = await Effect.runPromise(
+      c.memories.update('a/b', { structuredAttributes: { owner: 'platform', draft: null } }),
+    )
+    expect(m.calls[0]?.method).toBe('PATCH')
+    expect(m.calls[0]?.url.pathname).toBe('/v1/memories/a%2Fb')
+    expect(m.calls[0]?.headers.get('content-type')).toBe('application/json')
+    expect(m.calls[0]?.body).toEqual({ structuredAttributes: { owner: 'platform', draft: null } })
+    expect(file.frontmatter.supersededBy).toBe('mem-2')
+    expect(file.frontmatter.structuredAttributes).toEqual({ owner: 'platform' })
+    expect(file.frontmatter.sources?.[0]?.quote).toBe('q')
+    expect(file.frontmatter.links?.[0]?.targetId).toBe('mem-0')
+    expect(file.frontmatter.attributeEdits?.[0]?.removed).toEqual(['draft'])
+  })
+
+  it('memories.get decodes stored sources and links wider than a write accepts', async () => {
+    const quote = 'q'.repeat(5000)
+    const m = mockFetch(() =>
+      json({
+        content: 'x',
+        frontmatter: {
+          sources: [
+            {
+              sessionKey: 's1',
+              observedAt: '2026-11-17T10:00:00.000Z',
+              quote,
+              charStart: 4,
+              charEnd: 5004,
+              later: true,
+            },
+          ],
+          links: [{ kind: 'derived_from', targetId: 'mem-0', label: 'l'.repeat(100), weight: 3 }],
+        },
+      }),
+    )
+    const c = await clientOf(m.fetch)
+    const file = await Effect.runPromise(c.memories.get('mem-1'))
+    expect(file.frontmatter.sources?.[0]).toEqual({
+      sessionKey: 's1',
+      observedAt: '2026-11-17T10:00:00.000Z',
+      quote,
+      charStart: 4,
+      charEnd: 5004,
+    })
+    expect(file.frontmatter.links?.[0]?.kind).toBe('derived_from')
+  })
+
   it('recalls.run posts the prompt and decodes the context', async () => {
     const m = mockFetch(() =>
       json({

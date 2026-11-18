@@ -283,7 +283,7 @@
           "memories"
         ],
         "summary": "Store one memory directly, bypassing extraction",
-        "description": "Writing the same content again answers 200 with the id of the memory that already holds it and duplicate true. Send idempotencyKey to make a retry of a changed request safe as well. The body needs Content-Type: application/json.",
+        "description": "Writing the same content again answers 200 with the id of the memory that already holds it and duplicate true. Send idempotencyKey to make a retry of a changed request safe as well. sources records where the claim came from and links draws edges to stored memories; both are stored on the memory the way extraction stores them. An invalid source or link, or a link to a memory that is not stored, refuses the whole write with 400. A duplicate write stores nothing, so its sources and links are not added to the memory already held. The body needs Content-Type: application/json.",
         "requestBody": {
           "required": true,
           "content": {
@@ -377,6 +377,7 @@
           "memories"
         ],
         "summary": "Fetch one memory",
+        "description": "A replaced memory is returned too, with status superseded and supersededBy naming its successor, so a trail can show what was replaced. A forgotten or archived memory answers 404. Lists and search still return current memories only.",
         "parameters": [
           {
             "name": "id",
@@ -406,6 +407,65 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      },
+      "patch": {
+        "operationId": "memories.update",
+        "tags": [
+          "memories"
+        ],
+        "summary": "Merge keys into one memory's structuredAttributes",
+        "description": "A string sets a key and null removes it; keys left out are kept. The memory is changed in place: it keeps its id and content and no new memory is written. Each change is appended to the memory's attributeEdits with the values it replaced; the newest 50 are kept. A patch that changes nothing writes nothing. The reply is the updated memory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryAttributesPatch"
+              },
+              "example": {
+                "structuredAttributes": {
+                  "owner": "platform",
+                  "draft": null
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryFile"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
           }
         },
         "x-coverage": "full"
@@ -458,6 +518,7 @@
           "graph"
         ],
         "summary": "The memory graph",
+        "description": "An edge carries its kind, weight and confidence. A relation edge also carries its label. An edge built from a written link carries the weight its writer gave it.",
         "parameters": [
           {
             "name": "asOf",
@@ -466,6 +527,14 @@
               "type": "string"
             },
             "description": "ISO instant; the graph as it was believed then."
+          },
+          {
+            "name": "attributes",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true adds structuredAttributes to each memory node that has any."
           }
         ],
         "responses": {
@@ -1815,8 +1884,122 @@
             },
             "description": "A later memory with the same entityRef and attribute supersedes this one."
           },
+          "sources": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/MemorySource"
+            },
+            "description": "Where the claim came from."
+          },
+          "links": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/MemoryLink"
+            },
+            "description": "Edges from this memory to stored memories; one per kind and target."
+          },
           "idempotencyKey": {
             "type": "string"
+          }
+        }
+      },
+      "MemorySource": {
+        "type": "object",
+        "description": "One source of a memory. A written source needs a quote, an id or a url. A stored source also carries sessionKey and observedAt.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "What the source is, such as slack, email, doc or meeting."
+          },
+          "id": {
+            "type": "string",
+            "description": "The source's id in its own system."
+          },
+          "url": {
+            "type": "string",
+            "description": "http or https address of the source."
+          },
+          "title": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string",
+            "description": "Who said or wrote it."
+          },
+          "channel": {
+            "type": "string",
+            "description": "Channel, thread or folder it sits in."
+          },
+          "observedAt": {
+            "type": "string",
+            "description": "ISO instant it was said. Defaults to now."
+          },
+          "quote": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "The exact words the memory rests on."
+          },
+          "turnId": {
+            "type": "string",
+            "description": "Id of the conversation turn it came from. A stored source turn is also listed in sourceTurnIds."
+          }
+        },
+        "additionalProperties": true
+      },
+      "MemoryLink": {
+        "type": "object",
+        "required": [
+          "kind",
+          "targetId"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "supports",
+              "contradicts",
+              "elaborates",
+              "corrects",
+              "relation"
+            ],
+            "description": "How this memory relates to the target. relation needs a label."
+          },
+          "targetId": {
+            "type": "string",
+            "description": "Id of a stored memory the caller can read."
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Name of a relation link, such as rests_on: letters, digits, underscores, hyphens and dots. Refused on any other kind."
+          },
+          "weight": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "How much the edge is worth. The graph returns it on the edge; recall still walks the edge at its kind's weight."
+          }
+        }
+      },
+      "MemoryAttributesPatch": {
+        "type": "object",
+        "required": [
+          "structuredAttributes"
+        ],
+        "properties": {
+          "structuredAttributes": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 64,
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Keys to set, or null to remove."
           }
         }
       },
@@ -2047,6 +2230,63 @@
               },
               "threadId": {
                 "type": "string"
+              },
+              "supersededBy": {
+                "type": "string",
+                "description": "Id of the memory that replaced this one."
+              },
+              "structuredAttributes": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MemorySource"
+                }
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MemoryLink"
+                }
+              },
+              "attributeEdits": {
+                "type": "array",
+                "description": "Each attribute patch, oldest first: when, what it set and removed, and the values it replaced.",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "at",
+                    "set",
+                    "removed",
+                    "previous"
+                  ],
+                  "properties": {
+                    "at": {
+                      "type": "string"
+                    },
+                    "agent": {
+                      "type": "string"
+                    },
+                    "set": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "removed": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "previous": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
               },
               "importance": {
                 "$ref": "#/components/schemas/Importance"
@@ -3221,15 +3461,64 @@
             "type": "array",
             "items": {
               "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "memory or entity."
+                },
+                "supersededBy": {
+                  "type": "string"
+                },
+                "structuredAttributes": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "description": "Only with attributes=true, on a memory node that has any."
+                }
+              },
               "additionalProperties": true
             }
           },
           "edges": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": true
+              "$ref": "#/components/schemas/GraphEdge"
             }
+          }
+        },
+        "additionalProperties": true
+      },
+      "GraphEdge": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "kind",
+          "weight"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "about, supports, contradicts, elaborates, corrects, co_occurs, supersedes or relation."
+          },
+          "label": {
+            "type": "string",
+            "description": "The relation's name; only on a relation edge."
+          },
+          "weight": {
+            "type": "number",
+            "description": "The weight a written link gave the edge, else the weight of its kind."
+          },
+          "confidence": {
+            "type": "number"
           }
         },
         "additionalProperties": true

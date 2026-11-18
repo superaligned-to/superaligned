@@ -174,6 +174,8 @@ pub enum MemoryLinkKind {
     Contradicts,
     Elaborates,
     Corrects,
+    /// A caller-named relation between two memories; the link carries its label.
+    Relation,
 }
 
 impl MemoryLinkKind {
@@ -184,6 +186,7 @@ impl MemoryLinkKind {
             MemoryLinkKind::Contradicts => "contradicts",
             MemoryLinkKind::Elaborates => "elaborates",
             MemoryLinkKind::Corrects => "corrects",
+            MemoryLinkKind::Relation => "relation",
         }
     }
 
@@ -194,6 +197,7 @@ impl MemoryLinkKind {
             "contradicts" => MemoryLinkKind::Contradicts,
             "elaborates" => MemoryLinkKind::Elaborates,
             "corrects" => MemoryLinkKind::Corrects,
+            "relation" => MemoryLinkKind::Relation,
             _ => return None,
         })
     }
@@ -244,12 +248,36 @@ pub struct ProvenanceSource {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     pub observed_at: String,
+    /// Empty when a direct write cites a source without quoting it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub quote: String,
     /// Half-open span into the source turn: [charStart, charEnd).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub char_start: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub char_end: Option<u64>,
+    /// What a direct write said about where the claim came from. Extraction
+    /// leaves these absent.
+    #[serde(flatten)]
+    pub origin: SourceOrigin,
+}
+
+/// The caller-described origin of a source: what it is and where to find it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceOrigin {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -257,6 +285,24 @@ pub struct ProvenanceSource {
 pub struct MemoryLink {
     pub kind: MemoryLinkKind,
     pub target_id: String,
+    /// The relation's name; required on a `relation` link, absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// How much the edge is worth, in [0, 1]; the kind's weight when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+}
+
+impl MemoryLink {
+    #[must_use]
+    pub fn new(kind: MemoryLinkKind, target_id: impl Into<String>) -> Self {
+        Self {
+            kind,
+            target_id: target_id.into(),
+            label: None,
+            weight: None,
+        }
+    }
 }
 
 /// How often a later observed fact restated a claim the store already held.
@@ -605,6 +651,7 @@ mod tests {
             MemoryLinkKind::Contradicts,
             MemoryLinkKind::Elaborates,
             MemoryLinkKind::Corrects,
+            MemoryLinkKind::Relation,
         ] {
             assert_eq!(MemoryLinkKind::parse(kind.as_str()), Some(kind));
         }
@@ -634,6 +681,7 @@ mod tests {
             quote: "q".to_owned(),
             char_start: Some(1),
             char_end: Some(2),
+            origin: SourceOrigin::default(),
         };
         assert_eq!(
             to_json(&source),
@@ -660,13 +708,45 @@ mod tests {
             "{\"count\":2,\"firstSeen\":\"2026-03-01T00:00:00.000Z\",\"lastSeen\":\"2026-04-01T00:00:00.000Z\"}"
         );
 
-        let link = MemoryLink {
-            kind: MemoryLinkKind::Corrects,
-            target_id: "mem-2".to_owned(),
-        };
+        let link = MemoryLink::new(MemoryLinkKind::Corrects, "mem-2");
         assert_eq!(
             to_json(&link),
             "{\"kind\":\"corrects\",\"targetId\":\"mem-2\"}"
+        );
+    }
+
+    #[test]
+    fn a_written_source_and_a_labelled_link_carry_their_extra_keys() {
+        let source = ProvenanceSource {
+            session_key: "direct".to_owned(),
+            turn_id: None,
+            observed_at: "2026-03-01T00:00:00.000Z".to_owned(),
+            quote: String::new(),
+            char_start: None,
+            char_end: None,
+            origin: SourceOrigin {
+                kind: Some("slack".to_owned()),
+                url: Some("https://example.test/m/1".to_owned()),
+                ..SourceOrigin::default()
+            },
+        };
+        let raw = to_json(&source);
+        assert_eq!(
+            raw,
+            "{\"sessionKey\":\"direct\",\"observedAt\":\"2026-03-01T00:00:00.000Z\",\"kind\":\"slack\",\"url\":\"https://example.test/m/1\"}"
+        );
+        let back: ProvenanceSource =
+            serde_json::from_str(&raw).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(back, source);
+
+        let link = MemoryLink {
+            label: Some("rests_on".to_owned()),
+            weight: Some(0.4),
+            ..MemoryLink::new(MemoryLinkKind::Relation, "mem-2")
+        };
+        assert_eq!(
+            to_json(&link),
+            "{\"kind\":\"relation\",\"targetId\":\"mem-2\",\"label\":\"rests_on\",\"weight\":0.4}"
         );
     }
 

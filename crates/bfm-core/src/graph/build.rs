@@ -322,6 +322,7 @@ pub fn assemble_with<F: Borrow<GraphFacts>>(
                     MemoryLinkKind::Contradicts => EdgeKind::Contradicts,
                     MemoryLinkKind::Elaborates => EdgeKind::Elaborates,
                     MemoryLinkKind::Corrects => EdgeKind::Corrects,
+                    MemoryLinkKind::Relation => EdgeKind::Relation,
                 },
             )
             .confident(f.confidence);

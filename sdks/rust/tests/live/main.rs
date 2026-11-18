@@ -8,8 +8,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use bfm::{
-    Client, ErrorKind, Feedback, Item, Kind, MemoryQuery, Recall, RecallQuery, Search, Verdict,
-    Write,
+    AttributesPatch, Client, ErrorKind, Feedback, Item, Kind, Link, LinkKind, MemoryQuery, Recall,
+    RecallQuery, Search, Source, Verdict, Write,
 };
 use serde_json::json;
 use tokio::process::{Child, Command};
@@ -200,6 +200,49 @@ async fn write_then_recall_against_a_real_server() {
         .await
         .unwrap_err();
     assert_eq!(missing.kind(), ErrorKind::NotFound);
+
+    let linked = client
+        .memories()
+        .write(
+            &Write::new("PostgreSQL was chosen for its JSON support.", "fact")
+                .source(
+                    Source::new()
+                        .kind("doc")
+                        .id("adr-7")
+                        .quote("jsonb settled it"),
+                )
+                .link(Link::new(LinkKind::Supports, &id).weight(0.5)),
+        )
+        .await
+        .unwrap()
+        .id
+        .unwrap();
+    let patched = client
+        .memories()
+        .update(&linked, &AttributesPatch::new().set("owner", "platform"))
+        .await
+        .unwrap();
+    assert_eq!(
+        patched.frontmatter.structured_attributes.get("owner"),
+        Some(&json!("platform"))
+    );
+    assert_eq!(
+        patched.frontmatter.sources[0].quote.as_deref(),
+        Some("jsonb settled it")
+    );
+    assert_eq!(patched.frontmatter.links[0].target_id, id);
+    assert_eq!(patched.frontmatter.attribute_edits.len(), 1);
+
+    let graph = client.graph_with_attributes(None).await.unwrap();
+    let node = graph.nodes.iter().find(|n| n.id == linked).unwrap();
+    assert_eq!(
+        node.structured_attributes.get("owner"),
+        Some(&json!("platform"))
+    );
+    assert!(graph.edges.iter().any(|e| e.from == linked
+        && e.to == id
+        && e.kind == "supports"
+        && (e.weight - 0.5).abs() < f64::EPSILON));
 
     assert!(client.memories().forget(&id).await.unwrap());
 }

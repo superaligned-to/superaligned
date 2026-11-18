@@ -16,14 +16,182 @@ pub struct Memories<'a> {
 }
 
 impl Client {
-    /// The memory calls: write, list, search, get and forget.
+    /// The memory calls: write, list, search, get, update and forget.
     pub fn memories(&self) -> Memories<'_> {
         Memories { client: self }
     }
 }
 
+/// One source of a memory to write. It needs a quote, an id or a url.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct Source {
+    /// What the source is, such as `slack`, `email`, `doc` or `meeting`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The source's id in its own system.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The http or https address of the source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Its title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Who said or wrote it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// The channel, thread or folder it sits in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// When it was said, as an ISO 8601 instant. The server defaults it to now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<String>,
+    /// The exact words the memory rests on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
+    /// The id of the conversation turn it came from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+}
+
+impl Source {
+    /// An empty source. Set a quote, an id or a url before writing it.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// What the source is, such as `slack`, `email`, `doc` or `meeting`.
+    #[must_use]
+    pub fn kind(mut self, kind: impl Into<String>) -> Self {
+        self.kind = Some(kind.into());
+        self
+    }
+
+    /// The source's id in its own system.
+    #[must_use]
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// The http or https address of the source.
+    #[must_use]
+    pub fn url(mut self, url: impl Into<String>) -> Self {
+        self.url = Some(url.into());
+        self
+    }
+
+    /// Its title.
+    #[must_use]
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// Who said or wrote it.
+    #[must_use]
+    pub fn author(mut self, author: impl Into<String>) -> Self {
+        self.author = Some(author.into());
+        self
+    }
+
+    /// The channel, thread or folder it sits in.
+    #[must_use]
+    pub fn channel(mut self, channel: impl Into<String>) -> Self {
+        self.channel = Some(channel.into());
+        self
+    }
+
+    /// When it was said, as an ISO 8601 instant.
+    #[must_use]
+    pub fn observed_at(mut self, instant: impl Into<String>) -> Self {
+        self.observed_at = Some(instant.into());
+        self
+    }
+
+    /// The exact words the memory rests on, at most 2000 characters.
+    #[must_use]
+    pub fn quote(mut self, quote: impl Into<String>) -> Self {
+        self.quote = Some(quote.into());
+        self
+    }
+
+    /// The id of the conversation turn it came from.
+    #[must_use]
+    pub fn turn_id(mut self, turn: impl Into<String>) -> Self {
+        self.turn_id = Some(turn.into());
+        self
+    }
+}
+
+/// How a memory relates to the target of a [`Link`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum LinkKind {
+    /// It backs the target up.
+    Supports,
+    /// It disagrees with the target.
+    Contradicts,
+    /// It adds detail to the target.
+    Elaborates,
+    /// It corrects the target.
+    Corrects,
+    /// A named relation; the link carries its label.
+    Relation,
+}
+
+/// An edge to write from a memory to a stored memory.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct Link {
+    /// How the memory relates to the target.
+    pub kind: LinkKind,
+    /// The id of the stored memory it points at.
+    pub target_id: String,
+    /// The name of a relation link, such as `rests_on`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// How much the edge is worth, from 0 to 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+}
+
+impl Link {
+    /// A link of this kind to a stored memory. Use [`Link::relation`] for a named relation.
+    pub fn new(kind: LinkKind, target_id: impl Into<String>) -> Self {
+        Self {
+            kind,
+            target_id: target_id.into(),
+            label: None,
+            weight: None,
+        }
+    }
+
+    /// A named relation to a stored memory. The label holds letters, digits,
+    /// underscores, hyphens and dots, at most 64 characters.
+    pub fn relation(label: impl Into<String>, target_id: impl Into<String>) -> Self {
+        Self {
+            kind: LinkKind::Relation,
+            target_id: target_id.into(),
+            label: Some(label.into()),
+            weight: None,
+        }
+    }
+
+    /// How much the edge is worth, from 0 to 1. The graph returns it on the edge.
+    #[must_use]
+    pub fn weight(mut self, weight: f64) -> Self {
+        self.weight = Some(weight);
+        self
+    }
+}
+
 /// A memory to store directly, without extraction.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Write {
     content: String,
@@ -36,6 +204,10 @@ pub struct Write {
     entity_ref: Option<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     structured_attributes: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sources: Vec<Source>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    links: Vec<Link>,
     #[serde(skip_serializing_if = "Option::is_none")]
     idempotency_key: Option<String>,
 }
@@ -53,6 +225,8 @@ impl Write {
             session_key: None,
             entity_ref: None,
             structured_attributes: BTreeMap::new(),
+            sources: Vec::new(),
+            links: Vec::new(),
             idempotency_key: None,
         }
     }
@@ -85,10 +259,53 @@ impl Write {
         self
     }
 
+    /// Add a source saying where the claim came from. At most 20.
+    #[must_use]
+    pub fn source(mut self, source: Source) -> Self {
+        self.sources.push(source);
+        self
+    }
+
+    /// Add an edge from this memory to a stored one. At most 50, one per kind and target.
+    #[must_use]
+    pub fn link(mut self, link: Link) -> Self {
+        self.links.push(link);
+        self
+    }
+
     /// Make a retry safe: the same key stores one memory.
     #[must_use]
     pub fn idempotency_key(mut self, key: impl Into<String>) -> Self {
         self.idempotency_key = Some(key.into());
+        self
+    }
+}
+
+/// Keys to merge into one memory's attributes. Keys left out are kept.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttributesPatch {
+    structured_attributes: BTreeMap<String, Option<String>>,
+}
+
+impl AttributesPatch {
+    /// A patch that changes nothing yet. The server needs at least one key.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set an attribute.
+    #[must_use]
+    pub fn set(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.structured_attributes
+            .insert(name.into(), Some(value.into()));
+        self
+    }
+
+    /// Remove an attribute.
+    #[must_use]
+    pub fn remove(mut self, name: impl Into<String>) -> Self {
+        self.structured_attributes.insert(name.into(), None);
         self
     }
 }
@@ -368,6 +585,83 @@ pub struct MemorySearchItem {
     pub importance: Option<Importance>,
 }
 
+/// One source of a stored memory, as the server holds it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct StoredSource {
+    /// What the source is, such as `slack`, `email`, `doc` or `meeting`.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The source's id in its own system.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The http or https address of the source.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Its title.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Who said or wrote it.
+    #[serde(default)]
+    pub author: Option<String>,
+    /// The channel, thread or folder it sits in.
+    #[serde(default)]
+    pub channel: Option<String>,
+    /// When it was said, as an ISO 8601 instant.
+    #[serde(default)]
+    pub observed_at: Option<String>,
+    /// The exact words the memory rests on.
+    #[serde(default)]
+    pub quote: Option<String>,
+    /// The id of the conversation turn it came from.
+    #[serde(default)]
+    pub turn_id: Option<String>,
+    /// The conversation it came from.
+    #[serde(default)]
+    pub session_key: Option<String>,
+    /// Where the quote starts in the source turn.
+    #[serde(default)]
+    pub char_start: Option<f64>,
+    /// Where the quote ends in the source turn.
+    #[serde(default)]
+    pub char_end: Option<f64>,
+}
+
+/// An edge of a stored memory, as the server holds it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct StoredLink {
+    /// How the memory relates to the target, such as `supports` or `relation`.
+    pub kind: String,
+    /// The id of the memory it points at.
+    pub target_id: String,
+    /// The name of a relation link.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// How much the edge is worth.
+    #[serde(default)]
+    pub weight: Option<f64>,
+}
+
+/// One patch of a memory's attributes and the values it replaced.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct AttributeEdit {
+    /// When it was made, as an ISO 8601 instant.
+    pub at: String,
+    /// The agent that made it.
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// The keys it set and their new values.
+    pub set: BTreeMap<String, Value>,
+    /// The keys it removed.
+    pub removed: Vec<String>,
+    /// The values it replaced.
+    pub previous: BTreeMap<String, Value>,
+}
+
 /// The metadata stored with a memory.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -391,7 +685,7 @@ pub struct Frontmatter {
     /// When the fact was observed.
     #[serde(default)]
     pub observed_at: Option<String>,
-    /// Its status, such as `active`.
+    /// Its status, such as `active`, or `superseded` once a later memory replaced it.
     #[serde(default)]
     pub status: Option<String>,
     /// Where it came from.
@@ -400,6 +694,21 @@ pub struct Frontmatter {
     /// The conversation thread it belongs to.
     #[serde(default)]
     pub thread_id: Option<String>,
+    /// The id of the memory that replaced this one.
+    #[serde(default)]
+    pub superseded_by: Option<String>,
+    /// Its attributes.
+    #[serde(default)]
+    pub structured_attributes: BTreeMap<String, Value>,
+    /// Where the claim came from.
+    #[serde(default)]
+    pub sources: Vec<StoredSource>,
+    /// Its edges to other memories.
+    #[serde(default)]
+    pub links: Vec<StoredLink>,
+    /// Each attribute patch, oldest first.
+    #[serde(default)]
+    pub attribute_edits: Vec<AttributeEdit>,
     /// Its importance.
     #[serde(default)]
     pub importance: Option<Importance>,
@@ -460,7 +769,8 @@ impl Memories<'_> {
             .await
     }
 
-    /// Fetch one memory by id.
+    /// Fetch one memory by id. A replaced memory is returned too, with the status
+    /// `superseded` and `superseded_by` naming its successor.
     ///
     /// # Errors
     ///
@@ -469,6 +779,20 @@ impl Memories<'_> {
     pub async fn get(&self, id: &str) -> Result<MemoryFile, Error> {
         self.client
             .send(Call::new(ops::MEMORIES_GET).param(id))
+            .await
+    }
+
+    /// Merge keys into one memory's attributes and return the updated memory.
+    ///
+    /// The memory keeps its id and its text.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) when the id is unknown,
+    /// or another [`Error`] when the request is over the size limit, fails or is refused.
+    pub async fn update(&self, id: &str, patch: &AttributesPatch) -> Result<MemoryFile, Error> {
+        self.client
+            .send(Call::new(ops::MEMORIES_UPDATE).param(id).json(patch)?)
             .await
     }
 

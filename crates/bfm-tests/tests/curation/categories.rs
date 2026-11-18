@@ -6,7 +6,9 @@ use bfm_service::llm::{
     CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
     TransportRequest, create_llm_client,
 };
-use bfm_service::persist::{PersistDeps, PersistOutcome, PersistRequest, persist_facts};
+use bfm_service::persist::{
+    PersistDeps, PersistOutcome, PersistRequest, Provenance, persist_facts,
+};
 use bfm_store::port::StorageLike;
 use bfm_tests::temp_dir;
 use serde_json::Value;
@@ -102,6 +104,7 @@ async fn persist_one<S: StorageLike>(
             document_ref: None,
             chunk_hash: None,
             observed_at: None,
+            provenance: Provenance::default(),
             turns: Vec::new(),
         },
         &mut |_| {},
@@ -230,6 +233,7 @@ async fn relations_and_links_of_a_fact_are_stored_with_the_note() {
             document_ref: None,
             chunk_hash: None,
             observed_at: None,
+            provenance: Provenance::default(),
             turns: Vec::new(),
         },
         &mut |_| {},

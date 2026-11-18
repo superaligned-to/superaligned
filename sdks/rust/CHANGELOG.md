@@ -2,6 +2,12 @@
 
 All notable changes to `bfm`. Generated with git-cliff from commits under `sdks/rust`.
 
+## [Unreleased]
+
+### Features
+
+- **sdk-rust:** Write sources and links, patch attributes with `update`, and read graph attributes and edge labels
+
 ## [0.2.0] - 2026-11-17
 
 ### Features

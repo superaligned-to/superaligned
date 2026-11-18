@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use bfm_core::access::AccessContext;
 use bfm_core::pagination::PageRequest;
 use bfm_core::recall::Surface;
+use bfm_core::temporal::lifecycle_of;
 use bfm_service::buffer::Role;
 use bfm_service::fault::{Fault, ServiceCode};
 use bfm_service::memory_fields::memory_fields;
@@ -108,14 +109,27 @@ pub async fn projected<S: StorageLike + 'static>(
     access: &AccessContext<'_>,
     id: &str,
 ) -> Result<Value, Fault> {
-    let file = svc.get(access, &s(id)).await?;
+    let file = svc.read(access, &s(id)).await?;
+    let fm = &file.frontmatter;
     let mut f = vec![
         (
             "id".to_owned(),
-            file.frontmatter.get("id").cloned().unwrap_or(Value::Null),
+            fm.get("id").cloned().unwrap_or(Value::Null),
         ),
         ("content".to_owned(), s(&file.content)),
     ];
+    if lifecycle_of(fm).is_some() {
+        for key in [
+            "status",
+            "supersededBy",
+            "supersededAt",
+            "supersessionCause",
+        ] {
+            if let Some(val) = fm.get(key) {
+                f.push((key.to_owned(), val.clone()));
+            }
+        }
+    }
     if let Value::Object(extra) = memory_fields(&file.frontmatter, access.capabilities.admin) {
         f.extend(extra);
     }
@@ -199,6 +213,8 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     session_key: bstr(body, "sessionKey"),
                     entity_ref: bstr(body, "entityRef"),
                     structured_attributes: pairs_of(body.get("structuredAttributes")),
+                    sources: body.get("sources").cloned(),
+                    links: body.get("links").cloned(),
                     idempotency_key: bstr(body, "idempotencyKey"),
                     agent: c.agent.cloned(),
                 };
@@ -252,7 +268,17 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .map(|()| Out::Json(obj(vec![("forgotten", Value::Bool(true))])))
             .map_err(|f| fail_of(&f)),
         "GET /v1/memories/{id}" => svc
-            .get(access, &id())
+            .read(access, &id())
+            .await
+            .map(|file| Out::Json(memory_file_json(&file)))
+            .map_err(|f| fail_of(&f)),
+        "PATCH /v1/memories/{id}" => svc
+            .update_attributes(
+                access,
+                &id(),
+                body.get("structuredAttributes").unwrap_or(&Value::Null),
+                c.agent,
+            )
             .await
             .map(|file| Out::Json(memory_file_json(&file)))
             .map_err(|f| fail_of(&f)),
@@ -261,7 +287,11 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             Ok(Out::Json(health_json(svc.health().await, &eff.0, access)))
         }
         "GET /v1/graph" => svc
-            .graph_view(access, qstr(url, "asOf").as_deref())
+            .graph_view(
+                access,
+                qstr(url, "asOf").as_deref(),
+                url.get("attributes") == Some("true"),
+            )
             .await
             .map(Out::Json)
             .map_err(|f| fail_of(&f)),

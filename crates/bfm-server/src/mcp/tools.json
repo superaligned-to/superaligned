@@ -104,7 +104,7 @@
   },
   {
     "name": "memory_write",
-    "description": "Store one memory directly, bypassing extraction. subject names who asserted it: user, agent, or world.",
+    "description": "Store one memory directly, bypassing extraction. subject names who asserted it: user, agent, or world. sources records where the claim came from and links draws edges to stored memories; both are stored on the memory as extraction stores them, and an invalid entry refuses the whole write. A write that repeats a stored memory or an idempotencyKey returns duplicate and adds nothing.",
     "inputSchema": {
       "type": "object",
       "required": ["content", "category"],
@@ -136,6 +136,55 @@
             "type": "string"
           },
           "description": "string key-value attributes; a later memory with the same entityRef and attribute supersedes this one"
+        },
+        "sources": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "where the claim came from; each source needs a quote, an id or a url",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "type": "string", "description": "what the source is, such as slack, email, doc or meeting" },
+              "id": { "type": "string", "description": "the source's id in its own system" },
+              "url": { "type": "string", "description": "http or https address of the source" },
+              "title": { "type": "string", "description": "title of the source" },
+              "author": { "type": "string", "description": "who said or wrote it" },
+              "channel": { "type": "string", "description": "channel, thread or folder it sits in" },
+              "observedAt": { "type": "string", "description": "ISO instant it was said; defaults to now" },
+              "quote": { "type": "string", "maxLength": 2000, "description": "the exact words the memory rests on" },
+              "turnId": { "type": "string", "description": "id of the conversation turn it came from" }
+            }
+          }
+        },
+        "links": {
+          "type": "array",
+          "maxItems": 50,
+          "description": "edges from this memory to stored memories; one per kind and target",
+          "items": {
+            "type": "object",
+            "required": ["kind", "targetId"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["supports", "contradicts", "elaborates", "corrects", "relation"],
+                "description": "how this memory relates to the target; relation needs a label"
+              },
+              "targetId": { "type": "string", "description": "id of a stored memory the caller can read" },
+              "label": {
+                "type": "string",
+                "maxLength": 64,
+                "description": "name of a relation link, such as rests_on; letters, digits, underscores, hyphens and dots"
+              },
+              "weight": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "how much the edge is worth; the kind's weight when absent"
+              }
+            }
+          }
         },
         "idempotencyKey": {
           "type": "string",
@@ -282,7 +331,7 @@
   },
   {
     "name": "memory_list",
-    "description": "Enumerate memories in the caller's read context without a query, newest first: ids and titles. Use it to take stock of what is stored; use memory_search for ranked matches to a query. The page is capped and a per-context window budget bounds how many rows may be enumerated. Two other views share this tool: groupBy counts memories grouped by category, entityRef, source, tag, subject, threadId, UTC day or ISO week (total counts matches; groups come back largest first, capped at 100), and since or until without groupBy lists what changed over a window, newest first: new, superseded (with cause), retracted, removed by a later document revision, removed, contradicted, and correction events (defaults to the last 7 days; correction hints require the generic admin capability, so other callers see counts and ids).",
+    "description": "Enumerate memories in the caller's read context without a query, newest first: ids and titles. Use it to take stock of what is stored; use memory_search for ranked matches to a query. The page is capped and a per-context window budget bounds how many rows may be enumerated. Two other views share this tool: groupBy counts memories grouped by category, entityRef, source, tag, subject, threadId, UTC day or ISO week (total counts matches; groups come back largest first, capped at 100), and since or until without groupBy lists what changed over a window, newest first: new, superseded (with cause), retracted, removed by a later document revision, removed, contradicted (with contradictedBy and the edge), and correction events (defaults to the last 7 days; correction hints require the generic admin capability, so other callers see counts and ids).",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -326,7 +375,7 @@
   },
   {
     "name": "memory_get",
-    "description": "Fetch one memory by id, or up to 50 with ids. Pass exactly one of id and ids. With ids, any that are missing or outside the caller's scope are listed separately under missing.",
+    "description": "Fetch one memory by id, or up to 50 with ids. Pass exactly one of id and ids. A replaced memory is returned with its status and supersededBy, so a trail can show what was replaced; a forgotten one is missing. With ids, any that are missing or outside the caller's scope are listed separately under missing.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -343,6 +392,28 @@
           "minItems": 1,
           "maxItems": 50,
           "description": "memory ids"
+        }
+      }
+    }
+  },
+  {
+    "name": "memory_update",
+    "description": "Merge keys into one memory's structuredAttributes in place. A string sets a key and null removes it; keys left out are kept. The memory keeps its id and content, and each change is appended to its attributeEdits with the values it replaced. Returns the updated memory.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["id", "structuredAttributes"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "memory id"
+        },
+        "structuredAttributes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": ["string", "null"]
+          },
+          "description": "keys to set, or null to remove"
         }
       }
     }

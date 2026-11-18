@@ -42,6 +42,7 @@ pub mod persist;
 
 pub mod agent_identity;
 pub mod profile;
+pub mod provenance;
 pub mod purge;
 pub mod random;
 pub mod recall_feedback;

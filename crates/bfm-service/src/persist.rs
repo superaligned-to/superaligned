@@ -18,7 +18,7 @@ use bfm_core::content_hash::compute_hash;
 use bfm_core::json::num;
 use bfm_core::supersession::{plan_contradictions, plan_supersession};
 use bfm_core::temporal::is_current;
-use bfm_core::types::{MemoryFile, MemoryLink, MemoryLinkKind};
+use bfm_core::types::{MemoryFile, MemoryLink, MemoryLinkKind, ProvenanceSource, SourceOrigin};
 use bfm_core::write_envelope::{
     ComposeOptions, EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in,
     sealed_to_memory_write,
@@ -90,6 +90,16 @@ pub trait VectorIndex: Send + Sync {
     fn upsert<'a>(&'a self, entries: &'a [(String, String, Vec<f64>)]) -> VectorFuture<'a, ()>;
 }
 
+/// Where a direct write says its fact came from. Extraction leaves it empty
+/// and reads the same things off each fact and the batch's turns.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Provenance {
+    pub sources: Vec<ProvenanceSource>,
+    pub links: Vec<MemoryLink>,
+    /// Stored source turns the sources name.
+    pub turn_ids: Vec<String>,
+}
+
 /// The persist request.
 #[derive(Clone, Debug, Default)]
 pub struct PersistRequest {
@@ -111,6 +121,8 @@ pub struct PersistRequest {
     pub workspace: Option<String>,
     /// The batch's source turns as `(id, text)`; a fact links to the one it came from.
     pub turns: Vec<(String, String)>,
+    /// Caller-supplied sources and links, set on every memory the batch writes.
+    pub provenance: Provenance,
 }
 
 /// The dependencies the write path runs with. `S` is the concrete store: the
@@ -293,19 +305,43 @@ pub async fn persist_facts<S: StorageLike>(
         )
         .iter()
         .filter_map(|plan| {
-            plan.predecessor.frontmatter.id().map(|id| MemoryLink {
-                kind: MemoryLinkKind::Contradicts,
-                target_id: id.to_owned(),
-            })
+            plan.predecessor
+                .frontmatter
+                .id()
+                .map(|id| MemoryLink::new(MemoryLinkKind::Contradicts, id))
         })
         .collect();
 
         links.extend(fact.links.iter().filter_map(|(kind, target)| {
-            MemoryLinkKind::parse(kind).map(|kind| MemoryLink {
-                kind,
-                target_id: target.clone(),
-            })
+            MemoryLinkKind::parse(kind).map(|kind| MemoryLink::new(kind, target.clone()))
         }));
+        // A link the caller wrote says more than one the plan derived, so it
+        // replaces the derived link to the same record.
+        for link in &request.provenance.links {
+            links.retain(|l| (l.kind, &l.target_id) != (link.kind, &link.target_id));
+            links.push(link.clone());
+        }
+        let mut turn_ids =
+            crate::sources::link_turns(&fact.content, fact.quote.as_deref(), &request.turns);
+        for id in &request.provenance.turn_ids {
+            if !turn_ids.contains(id) {
+                turn_ids.push(id.clone());
+            }
+        }
+        let mut sources: Vec<ProvenanceSource> = fact
+            .quote
+            .iter()
+            .map(|quote| ProvenanceSource {
+                session_key: request.session_key.clone(),
+                turn_id: None,
+                observed_at: request.observed_at.clone().unwrap_or_else(|| at.clone()),
+                quote: quote.clone(),
+                char_start: None,
+                char_end: None,
+                origin: SourceOrigin::default(),
+            })
+            .collect();
+        sources.extend(request.provenance.sources.iter().cloned());
 
         let mut envelope = compose_memory_envelope_in(
             &MemoryWriteInput {
@@ -326,21 +362,8 @@ pub async fn persist_facts<S: StorageLike>(
                 tags: fact.tags.clone(),
                 valid_at: fact.valid_at.clone(),
                 observed_at: request.observed_at.clone(),
-                source_turn_ids: Some(crate::sources::link_turns(
-                    &fact.content,
-                    fact.quote.as_deref(),
-                    &request.turns,
-                )),
-                sources: fact.quote.as_ref().map(|quote| {
-                    vec![bfm_core::types::ProvenanceSource {
-                        session_key: request.session_key.clone(),
-                        turn_id: None,
-                        observed_at: request.observed_at.clone().unwrap_or_else(|| at.clone()),
-                        quote: quote.clone(),
-                        char_start: None,
-                        char_end: None,
-                    }]
-                }),
+                source_turn_ids: Some(turn_ids),
+                sources: (!sources.is_empty()).then_some(sources),
                 ..MemoryWriteInput::default()
             },
             &EnvelopeContext {

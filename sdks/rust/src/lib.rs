@@ -20,8 +20,9 @@ pub use graph::{Graph, GraphEdge, GraphNode};
 pub use health::{Alerts, Health, Problem};
 pub use ingest::{Ingest, IngestResult, Item, ItemResult, ItemStatus, Kind};
 pub use memories::{
-    Frontmatter, Importance, Memories, MemoryFile, MemoryListItem, MemoryQuery, MemorySearchItem,
-    Search, SearchOrder, Write, Written,
+    AttributeEdit, AttributesPatch, Frontmatter, Importance, Link, LinkKind, Memories, MemoryFile,
+    MemoryListItem, MemoryQuery, MemorySearchItem, Search, SearchOrder, Source, StoredLink,
+    StoredSource, Write, Written,
 };
 pub use page::{Page, Paging};
 pub use recalls::{

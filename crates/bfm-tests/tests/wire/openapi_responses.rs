@@ -439,6 +439,17 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
     run(
+        "PATCH /v1/memories/{id}",
+        call(
+            port,
+            "PATCH",
+            &format!("/v1/memories/{id}"),
+            Some(&json!({"structuredAttributes": {"owner": "platform"}})),
+        )
+        .await,
+        &d,
+    );
+    run(
         "DELETE /v1/memories/{id}",
         call(port, "DELETE", &format!("/v1/memories/{id}"), Some(&empty)).await,
         &d,

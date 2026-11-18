@@ -67,7 +67,7 @@ struct RouteTool {
     body: &'static [&'static str],
 }
 
-const ROUTE_TOOLS: [RouteTool; 12] = [
+const ROUTE_TOOLS: [RouteTool; 13] = [
     RouteTool {
         name: "system_health",
         key: "GET /v1/health",
@@ -148,6 +148,13 @@ const ROUTE_TOOLS: [RouteTool; 12] = [
         id: None,
         query: &["cursor", "limit"],
         body: &[],
+    },
+    RouteTool {
+        name: "memory_update",
+        key: "PATCH /v1/memories/{id}",
+        id: Some("id"),
+        query: &[],
+        body: &["structuredAttributes"],
     },
     RouteTool {
         name: "correction_undo",
@@ -459,6 +466,8 @@ async fn run_tool<B: McpBackend>(
                         session_key: a.s("sessionKey"),
                         entity_ref: a.s("entityRef"),
                         structured_attributes: a.raw("structuredAttributes").and_then(pairs_of),
+                        sources: a.raw("sources").cloned(),
+                        links: a.raw("links").cloned(),
                         idempotency_key: a.s("idempotencyKey"),
                     },
                 )

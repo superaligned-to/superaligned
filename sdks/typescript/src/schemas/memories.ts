@@ -1,6 +1,29 @@
 import { Schema } from 'effect'
 import { Importance, Page } from './common.ts'
 
+export const MemorySource = Schema.Struct({
+  kind: Schema.optionalKey(Schema.String),
+  id: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
+  title: Schema.optionalKey(Schema.String),
+  author: Schema.optionalKey(Schema.String),
+  channel: Schema.optionalKey(Schema.String),
+  observedAt: Schema.optionalKey(Schema.String),
+  quote: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
+  turnId: Schema.optionalKey(Schema.String),
+})
+export type MemorySource = typeof MemorySource.Type
+
+export const MemoryLink = Schema.Struct({
+  kind: Schema.Literals(['supports', 'contradicts', 'elaborates', 'corrects', 'relation']),
+  targetId: Schema.String,
+  label: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+  weight: Schema.optionalKey(
+    Schema.Number.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(1)),
+  ),
+})
+export type MemoryLink = typeof MemoryLink.Type
+
 export const MemoryWrite = Schema.Struct({
   content: Schema.String,
   category: Schema.String,
@@ -8,9 +31,16 @@ export const MemoryWrite = Schema.Struct({
   sessionKey: Schema.optionalKey(Schema.String),
   entityRef: Schema.optionalKey(Schema.String),
   structuredAttributes: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  sources: Schema.optionalKey(Schema.Array(MemorySource).check(Schema.isMaxLength(20))),
+  links: Schema.optionalKey(Schema.Array(MemoryLink).check(Schema.isMaxLength(50))),
   idempotencyKey: Schema.optionalKey(Schema.String),
 })
 export type MemoryWrite = typeof MemoryWrite.Type
+
+export const MemoryAttributesPatch = Schema.Struct({
+  structuredAttributes: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+})
+export type MemoryAttributesPatch = typeof MemoryAttributesPatch.Type
 
 export const MemoryWritten = Schema.Struct({
   id: Schema.NullOr(Schema.String),
@@ -69,6 +99,47 @@ export const MemoryFile = Schema.Struct({
     status: Schema.optionalKey(Schema.String),
     source: Schema.optionalKey(Schema.String),
     threadId: Schema.optionalKey(Schema.String),
+    supersededBy: Schema.optionalKey(Schema.String),
+    structuredAttributes: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+    sources: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          kind: Schema.optionalKey(Schema.String),
+          id: Schema.optionalKey(Schema.String),
+          url: Schema.optionalKey(Schema.String),
+          title: Schema.optionalKey(Schema.String),
+          author: Schema.optionalKey(Schema.String),
+          channel: Schema.optionalKey(Schema.String),
+          observedAt: Schema.optionalKey(Schema.String),
+          quote: Schema.optionalKey(Schema.String),
+          turnId: Schema.optionalKey(Schema.String),
+          sessionKey: Schema.optionalKey(Schema.String),
+          charStart: Schema.optionalKey(Schema.Number),
+          charEnd: Schema.optionalKey(Schema.Number),
+        }),
+      ),
+    ),
+    links: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          kind: Schema.String,
+          targetId: Schema.String,
+          label: Schema.optionalKey(Schema.String),
+          weight: Schema.optionalKey(Schema.Number),
+        }),
+      ),
+    ),
+    attributeEdits: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          at: Schema.String,
+          agent: Schema.optionalKey(Schema.String),
+          set: Schema.Record(Schema.String, Schema.Unknown),
+          removed: Schema.Array(Schema.String),
+          previous: Schema.Record(Schema.String, Schema.Unknown),
+        }),
+      ),
+    ),
     importance: Schema.optionalKey(Importance),
   }),
   locator: Schema.optionalKey(Schema.String),

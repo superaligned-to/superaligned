@@ -17,7 +17,7 @@ use bfm_service::llm::{
     CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
     TransportRequest, create_llm_client,
 };
-use bfm_service::persist::{PersistDeps, PersistRequest, persist_facts};
+use bfm_service::persist::{PersistDeps, PersistRequest, Provenance, persist_facts};
 use bfm_store::port::{StorageLike, StoreError};
 use bfm_tests::temp_dir;
 use serde_json::Value;
@@ -130,6 +130,7 @@ async fn put<S: StorageLike>(storage: &S, ns: &str, content: &str) -> MemoryFile
             document_ref: None,
             chunk_hash: None,
             observed_at: None,
+            provenance: Provenance::default(),
             turns: Vec::new(),
         },
         &mut |_| {},
@@ -192,6 +193,7 @@ async fn correct<S: StorageLike>(
                     document_ref: None,
                     chunk_hash: None,
                     observed_at: None,
+                    provenance: Provenance::default(),
                     turns: Vec::new(),
                 },
                 &mut |_| {},

@@ -8,7 +8,7 @@ from pydantic import Field, ValidationError
 
 from ._base import WireModel
 from ._errors import InvalidRequestError
-from ._models import IngestItem
+from ._models import IngestItem, MemoryLink, MemorySource
 
 M = TypeVar("M", bound=WireModel)
 
@@ -20,7 +20,13 @@ class MemoryWrite(WireModel):
     session_key: str | None = None
     entity_ref: str | None = None
     structured_attributes: dict[str, str] | None = None
+    sources: list[MemorySource] | None = Field(default=None, max_length=20)
+    links: list[MemoryLink] | None = Field(default=None, max_length=50)
     idempotency_key: str | None = None
+
+
+class MemoryAttributesPatch(WireModel):
+    structured_attributes: dict[str, str | None] = Field(min_length=1, max_length=64)
 
 
 class RecallRequest(WireModel):

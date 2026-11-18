@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use bfm_core::graph::types::{EdgeKind, edge_weight};
 use bfm_core::json::{num, to_num};
 use bfm_core::pagination::scope_fingerprint;
 use bfm_core::temporal::{LifecycleKind, lifecycle_of, parse_instant};
@@ -224,6 +225,19 @@ fn collect(input: &ChangesInput<'_>, from: f64, to: f64) -> Vec<Value> {
             fields.insert(
                 "contradictedBy".to_owned(),
                 arr_s(&[fm_text(file, "id").to_owned()]),
+            );
+            let weight = link
+                .get("weight")
+                .and_then(Value::as_f64)
+                .unwrap_or_else(|| edge_weight(EdgeKind::Contradicts));
+            fields.insert(
+                "edge".to_owned(),
+                obj(vec![
+                    ("from", s(fm_text(file, "id"))),
+                    ("to", s(fm_text(target, "id"))),
+                    ("kind", s(EdgeKind::Contradicts.as_str())),
+                    ("weight", n(weight)),
+                ]),
             );
             events.push(Value::Object(fields));
         }

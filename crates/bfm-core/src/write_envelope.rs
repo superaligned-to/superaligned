@@ -575,6 +575,7 @@ mod tests {
             quote: "a".to_owned(),
             char_start: Some(4),
             char_end: Some(2),
+            origin: crate::types::SourceOrigin::default(),
         }]);
         let envelope =
             compose_memory_envelope(&input, &context(), ComposeOptions { salvage: true })
@@ -629,6 +630,7 @@ mod tests {
             quote: "a durable fact".to_owned(),
             char_start: None,
             char_end: None,
+            origin: crate::types::SourceOrigin::default(),
         }]);
         let envelope =
             compose_memory_envelope(&input, &context(), ComposeOptions { salvage: true })

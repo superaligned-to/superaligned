@@ -1,15 +1,23 @@
 use bfm_core::access::AccessContext;
+use bfm_core::temporal::is_indexable;
+use bfm_core::types::{MemoryFile, MemoryLink};
 use bfm_store::idempotency::{has_fingerprint, record_fingerprint, write_lock_path};
-use bfm_store::port::StorageLike;
+use bfm_store::port::{MemoryPatch, StorageLike};
 use bfm_store::registry::with_state_lock;
+use serde_json::{Map, Value};
 
 use crate::extraction::ExtractedFact;
 use crate::fault::Fault;
 
 use crate::agent_identity::AgentIdentity;
-use crate::persist::{PersistDeps, PersistRequest, persist_facts};
+use crate::persist::{PersistDeps, PersistRequest, Provenance, persist_facts};
+use crate::provenance::{
+    ATTRIBUTES_MAX, AttributePatch, parse_attribute_patch, parse_links, parse_sources,
+};
 
-use super::MemoryService;
+use super::{MemoryService, ServiceCode};
+
+pub const ATTRIBUTE_EDITS_MAX: usize = 50;
 
 #[derive(Clone, Debug)]
 pub struct WriteRequest {
@@ -19,6 +27,8 @@ pub struct WriteRequest {
     pub session_key: Option<String>,
     pub entity_ref: Option<String>,
     pub structured_attributes: Option<Vec<(String, String)>>,
+    pub sources: Option<Value>,
+    pub links: Option<Value>,
     pub idempotency_key: Option<String>,
     pub agent: Option<AgentIdentity>,
 }
@@ -39,6 +49,8 @@ impl WriteRequest {
             session_key: None,
             entity_ref: None,
             structured_attributes: None,
+            sources: None,
+            links: None,
             idempotency_key: None,
             agent: None,
         }
@@ -100,6 +112,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         {
             return Ok((String::new(), true));
         }
+        let session_key = req.session_key.as_deref().unwrap_or("direct");
+        let provenance = self
+            .provenance_of(req, session_key, namespace, namespaces)
+            .await?;
         let policy = self.ingest_policy().await?;
         let now = || self.now();
         let outcome = persist_facts(
@@ -135,14 +151,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 namespace: namespace.to_owned(),
                 namespaces: namespaces.to_vec(),
                 agent: tag_of(req.agent.as_ref()),
-                session_key: req
-                    .session_key
-                    .clone()
-                    .unwrap_or_else(|| "direct".to_owned()),
+                session_key: session_key.to_owned(),
                 source: "write".to_owned(),
                 document_ref: None,
                 chunk_hash: None,
                 observed_at: None,
+                provenance,
                 turns: Vec::new(),
             },
             &mut |_| {},
@@ -168,5 +182,163 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         let id = written.frontmatter.id().unwrap_or_default().to_owned();
         Ok((id, false))
+    }
+
+    async fn provenance_of(
+        &self,
+        req: &WriteRequest,
+        session_key: &str,
+        namespace: &str,
+        namespaces: &[String],
+    ) -> Result<Provenance, Fault> {
+        let sources = match &req.sources {
+            Some(raw) => parse_sources(raw, session_key, &self.now())?,
+            None => Vec::new(),
+        };
+        let links = match &req.links {
+            Some(raw) => parse_links(raw)?,
+            None => Vec::new(),
+        };
+        for (i, link) in links.iter().enumerate() {
+            self.link_target(i, link, namespaces).await?;
+        }
+        let mut turn_ids: Vec<String> = Vec::new();
+        if sources.iter().any(|s| s.turn_id.is_some()) {
+            self.sources.load(&self.data_dir, namespace).await?;
+        }
+        for id in sources.iter().filter_map(|s| s.turn_id.as_ref()) {
+            if self.sources.has(namespace, id) && !turn_ids.contains(id) {
+                turn_ids.push(id.clone());
+            }
+        }
+        Ok(Provenance {
+            sources,
+            links,
+            turn_ids,
+        })
+    }
+
+    async fn link_target(
+        &self,
+        i: usize,
+        link: &MemoryLink,
+        namespaces: &[String],
+    ) -> Result<(), Fault> {
+        let found = self.storage.get_memory_by_id(&link.target_id, None).await?;
+        let readable = found.is_some_and(|f| {
+            let ns = f.frontmatter.get("namespace").and_then(Value::as_str);
+            is_indexable(&f.frontmatter) && ns.is_some_and(|ns| namespaces.iter().any(|n| n == ns))
+        });
+        if readable {
+            return Ok(());
+        }
+        Err(Fault::bad_request(format!(
+            "links[{i}].targetId names no stored memory: {}",
+            link.target_id
+        )))
+    }
+
+    pub async fn update_attributes(
+        &self,
+        context: &AccessContext<'_>,
+        raw_id: &Value,
+        raw_patch: &Value,
+        agent: Option<&AgentIdentity>,
+    ) -> Result<MemoryFile, Fault> {
+        let patch = parse_attribute_patch(raw_patch)?;
+        let file = self.read(context, raw_id).await?;
+        let fm = &file.frontmatter;
+        let namespace = fm
+            .get("namespace")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if !context.can_write(&namespace) {
+            return Err(Fault::service(
+                ServiceCode::Forbidden,
+                "memory namespace is not writable",
+            ));
+        }
+        let id = fm.id().unwrap_or_default().to_owned();
+        let lock = write_lock_path(&self.data_dir, &namespace);
+        let tag = tag_of(agent);
+        let (file, changed) =
+            with_state_lock(&lock, || self.patch_attributes(&id, &patch, tag)).await?;
+        if changed {
+            self.reindex(&namespace).await;
+        }
+        Ok(file)
+    }
+
+    async fn patch_attributes(
+        &self,
+        id: &str,
+        patch: &AttributePatch,
+        agent: Option<String>,
+    ) -> Result<(MemoryFile, bool), Fault> {
+        let missing = || Fault::not_found(format!("no such memory: {id}"));
+        let file = self
+            .storage
+            .get_memory_by_id(id, None)
+            .await?
+            .ok_or_else(missing)?;
+        let mut attrs: Map<String, Value> = match file.frontmatter.get("structuredAttributes") {
+            Some(Value::Object(o)) => o.clone(),
+            _ => Map::new(),
+        };
+        let mut set = Map::new();
+        let mut removed = Vec::new();
+        let mut previous = Map::new();
+        for (key, val) in &patch.set {
+            let val = Value::String(val.clone());
+            let old = attrs.insert(key.clone(), val.clone());
+            if old.as_ref() == Some(&val) {
+                continue;
+            }
+            set.insert(key.clone(), val);
+            if let Some(old) = old {
+                previous.insert(key.clone(), old);
+            }
+        }
+        for key in &patch.removed {
+            if let Some(old) = attrs.remove(key) {
+                removed.push(Value::String(key.clone()));
+                previous.insert(key.clone(), old);
+            }
+        }
+        if set.is_empty() && removed.is_empty() {
+            return Ok((file, false));
+        }
+        if attrs.len() > ATTRIBUTES_MAX {
+            return Err(Fault::bad_request(format!(
+                "a memory holds at most {ATTRIBUTES_MAX} structuredAttributes"
+            )));
+        }
+        let now = self.now();
+        let mut edit = Map::new();
+        edit.insert("at".to_owned(), Value::String(now.clone()));
+        if let Some(agent) = agent {
+            edit.insert("agent".to_owned(), Value::String(agent));
+        }
+        edit.insert("set".to_owned(), Value::Object(set));
+        edit.insert("removed".to_owned(), Value::Array(removed));
+        edit.insert("previous".to_owned(), Value::Object(previous));
+        let mut edits = match file.frontmatter.get("attributeEdits") {
+            Some(Value::Array(items)) => items.clone(),
+            _ => Vec::new(),
+        };
+        edits.push(Value::Object(edit));
+        let excess = edits.len().saturating_sub(ATTRIBUTE_EDITS_MAX);
+        edits.drain(..excess);
+        let mut update = MemoryPatch::new();
+        update.set("structuredAttributes", Value::Object(attrs));
+        update.set("attributeEdits", Value::Array(edits));
+        update.set("updated", now);
+        let file = self
+            .storage
+            .update_memory(id, &update, &[])
+            .await?
+            .ok_or_else(missing)?;
+        Ok((file, true))
     }
 }

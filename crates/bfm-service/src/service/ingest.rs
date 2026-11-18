@@ -219,6 +219,8 @@ fn fact_request(
             .and_then(Value::as_str)
             .map(str::to_owned),
         structured_attributes: pairs_of(body).ok()?,
+        sources: None,
+        links: None,
         idempotency_key: key,
         agent,
     })

@@ -81,6 +81,7 @@ const bodies: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, Schema.De
   ['health', S.Health, S.Health],
   ['memories.write', S.MemoryWrite, S.MemoryWritten],
   ['memories.get', S.MemoryFile, S.MemoryFile],
+  ['memories.update', S.MemoryAttributesPatch, S.MemoryFile],
   ['memories.forget', S.MemoryForgotten, S.MemoryForgotten],
   ['recalls.run', S.RecallRequest, S.RecallResult],
   ['recalls.list', S.RecallLog, S.RecallLog],

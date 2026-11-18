@@ -129,6 +129,8 @@ pub struct WriteReq {
     pub session_key: Option<String>,
     pub entity_ref: Option<String>,
     pub structured_attributes: Option<Vec<(String, String)>>,
+    pub sources: Option<Value>,
+    pub links: Option<Value>,
     pub idempotency_key: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
