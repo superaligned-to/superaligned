@@ -17,7 +17,6 @@ pub mod purge;
 pub mod serve;
 pub mod service;
 pub mod sources;
-pub mod stats;
 pub mod store_write;
 pub mod systemd;
 #[cfg(test)]

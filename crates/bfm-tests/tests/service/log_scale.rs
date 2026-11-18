@@ -183,7 +183,7 @@ fn queue_reads_on_a_large_store() {
                 return;
             }
             let t = Instant::now();
-            bfm_service::overview_stats::rebuild_ingest(&dir, NS)
+            bfm_service::ingest_stats::rebuild_ingest(&dir, NS)
                 .await
                 .unwrap_or_else(|e| panic!("{e}"));
             println!("rollup rebuilt in {:.1}s", t.elapsed().as_secs_f64());
@@ -223,7 +223,6 @@ fn queue_reads_on_a_large_store() {
             ("activity 24h", "/v1/activity".to_owned()),
             ("activity 7d", format!("/v1/activity?since={week}")),
             ("ingest-log/health", "/v1/ingest-log/health".to_owned()),
-            ("overview", "/v1/overview".to_owned()),
             ("ingest-log page", "/v1/ingest-log?limit=50".to_owned()),
         ] {
             let (cold, bytes) = get(port, &target).await;

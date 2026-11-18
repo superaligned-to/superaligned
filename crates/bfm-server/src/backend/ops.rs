@@ -97,11 +97,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .await
             .map(Out::Json)
             .map_err(|f| fail_of(&f)),
-        "GET /v1/overview" => svc
-            .overview(p)
-            .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
         "GET /v1/ingest-log" => {
             let req = IngestLogIn {
                 cursor: qstr(url, "cursor"),

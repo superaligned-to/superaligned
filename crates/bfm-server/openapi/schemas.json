@@ -713,21 +713,6 @@
     },
     "additionalProperties": true
   },
-  "Overview": {
-    "type": "object",
-    "properties": {
-      "namespace": { "type": "string" },
-      "lastWriteAt": { "type": ["string", "null"] },
-      "today": { "type": "object", "additionalProperties": true },
-      "weekAverage": { "type": "object", "additionalProperties": true },
-      "agents": { "type": "array", "items": {} },
-      "needsYou": { "type": "array", "items": {} },
-      "days": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
-      "memories": { "type": "object", "additionalProperties": true },
-      "storage": { "type": "object", "additionalProperties": true }
-    },
-    "additionalProperties": true
-  },
   "Graph": {
     "type": "object",
     "required": ["nodes", "edges"],

@@ -124,8 +124,6 @@ pub async fn append_recall_feedback(data_dir: &Path, entry: &RecallFeedbackEntry
             .is_err()
         {
             let _ = record_dropped(&recall_feedback_dropped_path(data_dir)).await;
-        } else {
-            let _ = crate::overview_stats::feedback_appended(data_dir, entry).await;
         }
     })
     .await;
@@ -205,7 +203,6 @@ pub async fn sweep_recall_feedback(
         {
             return RecallFeedbackSweep::default();
         }
-        let _ = crate::overview_stats::refresh_feedback(data_dir).await;
         RecallFeedbackSweep { removed }
     })
     .await
@@ -260,12 +257,7 @@ pub async fn erase_recall_feedback_for(data_dir: &Path, ids: &[String]) -> u64 {
         } else {
             format!("{}\n", kept.join("\n"))
         };
-        if bfm_store::registry::write_state_file(&target, &body)
-            .await
-            .is_ok()
-        {
-            let _ = crate::overview_stats::refresh_feedback(data_dir).await;
-        }
+        let _ = bfm_store::registry::write_state_file(&target, &body).await;
         erased
     })
     .await

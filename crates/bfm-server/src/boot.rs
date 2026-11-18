@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use bfm_core::compat::{Env, env_value, process_env};
@@ -12,7 +12,6 @@ use bfm_service::llm::select::keyless_public_endpoint;
 use bfm_service::sanitize::{NeverStoreRule, parse_never_store};
 use bfm_service::service::{Clock, IDLE_FLUSH_INTERVAL, MemoryService, ServiceDeps};
 use bfm_service::settings::open_settings;
-use bfm_service::token_usage::open_token_usage;
 use bfm_service::vector_store::import_pg_sidecars;
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use bfm_store::port::StorageLike;
@@ -280,8 +279,6 @@ async fn assemble<S: StorageLike + 'static>(
     svc.begin_warm();
     phase("service", &mut at);
 
-    let usage = open_token_usage(&dir_of(&cfg)).await.map_err(fail)?;
-
     let port = opts
         .port
         .unwrap_or(u16::try_from(cfg.listen_port).map_err(fail)?);
@@ -327,7 +324,6 @@ async fn assemble<S: StorageLike + 'static>(
         embeddings,
         clock,
         env,
-        usage: Arc::new(Mutex::new(usage)),
         models: cell.clone(),
     };
     let aclp_backend: Arc<dyn Backend> = Arc::new(backend.clone());
@@ -335,7 +331,6 @@ async fn assemble<S: StorageLike + 'static>(
     let backend: Arc<dyn Backend> = Arc::new(backend);
     let aclp_grant = auth.internal("local");
     let aclp_authorization = auth.aclp_authorization();
-    let stats_grant = auth.internal("system:overview");
     let warm_namespaces = aclp_grant.read_namespaces.clone();
     let http = Arc::new(Server::new(
         auth,
@@ -388,24 +383,6 @@ async fn assemble<S: StorageLike + 'static>(
         )));
     }
     if !opts.quiet {
-        let stats_svc = Arc::clone(&svc);
-        let mut stats_stop = rx.clone();
-        tasks.push(tokio::spawn(async move {
-            let access = stats_grant.context();
-            loop {
-                if let Err(err) = stats_svc.refresh_overview_stats(&access).await {
-                    log::warn(
-                        "server",
-                        "overview stats refresh failed",
-                        &[("error", Value::String(err.to_string()))],
-                    );
-                }
-                tokio::select! {
-                    () = tokio::time::sleep(std::time::Duration::from_secs(600)) => {},
-                    () = stopped(&mut stats_stop) => break,
-                }
-            }
-        }));
         tasks.push(spawn_observability(
             cfg.clone(),
             !opts.container,
@@ -464,10 +441,6 @@ async fn stopped(rx: &mut watch::Receiver<bool>) {
             return;
         }
     }
-}
-
-fn dir_of(cfg: &Config) -> PathBuf {
-    PathBuf::from(&cfg.data_dir)
 }
 
 fn spawn_observability(

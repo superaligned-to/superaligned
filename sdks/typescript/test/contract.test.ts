@@ -40,7 +40,6 @@ const notImplemented = [
   'ingestQueue.stats',
   'ingestQueue.retry',
   'activity',
-  'overview',
   'imports.start',
   'imports.get',
   'documents.list',

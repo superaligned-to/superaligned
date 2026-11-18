@@ -345,14 +345,6 @@
     "responses": { "200": { "ref": "Activity" } },
     "errors": [400, 403]
   },
-  "GET /v1/overview": {
-    "operationId": "overview",
-    "tag": "activity",
-    "coverage": "partial",
-    "summary": "Corpus, ingest and recall overview",
-    "responses": { "200": { "ref": "Overview" } },
-    "errors": [403]
-  },
   "POST /v1/imports": {
     "operationId": "imports.start",
     "tag": "imports",

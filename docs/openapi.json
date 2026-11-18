@@ -1307,31 +1307,6 @@
         "x-coverage": "partial"
       }
     },
-    "/v1/overview": {
-      "get": {
-        "operationId": "overview",
-        "tags": [
-          "activity"
-        ],
-        "summary": "Corpus, ingest and recall overview",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Overview"
-                }
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          }
-        },
-        "x-coverage": "partial"
-      }
-    },
     "/v1/imports": {
       "post": {
         "operationId": "imports.start",
@@ -3322,52 +3297,6 @@
             }
           },
           "coverage": {
-            "type": "object",
-            "additionalProperties": true
-          }
-        },
-        "additionalProperties": true
-      },
-      "Overview": {
-        "type": "object",
-        "properties": {
-          "namespace": {
-            "type": "string"
-          },
-          "lastWriteAt": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "today": {
-            "type": "object",
-            "additionalProperties": true
-          },
-          "weekAverage": {
-            "type": "object",
-            "additionalProperties": true
-          },
-          "agents": {
-            "type": "array",
-            "items": {}
-          },
-          "needsYou": {
-            "type": "array",
-            "items": {}
-          },
-          "days": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "memories": {
-            "type": "object",
-            "additionalProperties": true
-          },
-          "storage": {
             "type": "object",
             "additionalProperties": true
           }

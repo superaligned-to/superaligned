@@ -301,9 +301,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let from = now_ms - hours * HOUR_MS;
         let base_from = from - BASELINE_DAYS * DAY_MS;
         let entries = read_log_since(&self.data_dir, &ns, from).await?;
-        let rollup = crate::overview_stats::ingest(&self.data_dir, &ns).await?;
+        let rollup = crate::ingest_stats::ingest(&self.data_dir, &ns).await?;
         let base_arrived =
-            crate::overview_stats::ingest_window(&self.data_dir, &ns, &rollup, base_from, from)
+            crate::ingest_stats::ingest_window(&self.data_dir, &ns, &rollup, base_from, from)
                 .await?
                 .arrived as f64;
         let dropped = read_dropped_appends(&self.data_dir, &ns).await?;

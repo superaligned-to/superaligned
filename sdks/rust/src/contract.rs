@@ -18,7 +18,6 @@ const NOT_YET: &[&str] = &[
     "ingestQueue.stats",
     "ingestQueue.retry",
     "activity",
-    "overview",
     "imports.start",
     "imports.get",
     "documents.list",

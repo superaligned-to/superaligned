@@ -195,7 +195,7 @@ fn local_capture_and_memory_share_one_pool_without_login() {
             let res = tool(port, name, json!({})).await;
             assert!(res.get("error").is_none(), "{name}: {res}");
         }
-        for section in ["health", "overview", "ingest"] {
+        for section in ["health", "ingest"] {
             let res = tool(port, "system_diagnostics", json!({"section": section})).await;
             assert!(res.get("error").is_none(), "{section}: {res}");
         }

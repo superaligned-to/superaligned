@@ -67,7 +67,7 @@ struct RouteTool {
     body: &'static [&'static str],
 }
 
-const ROUTE_TOOLS: [RouteTool; 13] = [
+const ROUTE_TOOLS: [RouteTool; 12] = [
     RouteTool {
         name: "system_health",
         key: "GET /v1/health",
@@ -78,13 +78,6 @@ const ROUTE_TOOLS: [RouteTool; 13] = [
     RouteTool {
         name: "system_diagnostics",
         key: "GET /v1/diagnostics",
-        id: None,
-        query: &[],
-        body: &[],
-    },
-    RouteTool {
-        name: "system_overview",
-        key: "GET /v1/overview",
         id: None,
         query: &[],
         body: &[],
@@ -582,11 +575,10 @@ async fn run_tool<B: McpBackend>(
             let name = match a.s("section").as_deref() {
                 None | Some("diagnostics") => "system_diagnostics",
                 Some("health") => "system_health",
-                Some("overview") => "system_overview",
                 Some("ingest") => "ingest_health",
                 Some(_) => {
                     return Err(McpError::bad_request(
-                        "section must be one of diagnostics, health, overview, ingest",
+                        "section must be one of diagnostics, health, ingest",
                     ));
                 }
             };

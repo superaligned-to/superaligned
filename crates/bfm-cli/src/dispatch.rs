@@ -5,7 +5,7 @@ use bfm_service::config::{Config, StorageDriver, load_config_file, read_config_p
 use crate::backend::{Backend, open_backend};
 use crate::commands::{
     alias, doctor, embeddings, export, ingest, ingest_log, ingest_queue, init, install, memories,
-    openapi, postgres, purge, serve, service, sources, stats,
+    openapi, postgres, purge, serve, service, sources,
 };
 use crate::pg_embedded;
 use crate::result::CommandResult;
@@ -35,7 +35,6 @@ pub fn usage() -> Vec<String> {
     v.extend(
         [
             "  purge                     remove confirmed, long-invisible records from disk",
-            "  stats rebuild  rebuild the overview counts",
             "  alias list|remove <name>",
             "                            list entity aliases, or remove one and restore the previous target",
             "  embeddings rebuild [--batch <n>] [--dry-run] [--prune-old]",
@@ -63,12 +62,11 @@ pub fn usage() -> Vec<String> {
     v
 }
 
-const STORE_BOUND: [&str; 8] = [
+const STORE_BOUND: [&str; 7] = [
     "purge",
     "ingest-log",
     "ingest-queue",
     "export",
-    "stats",
     "alias",
     "embeddings",
     "sources",
@@ -223,7 +221,6 @@ async fn run_bound(
         "ingest-queue" => ingest_queue::run_ingest_queue(cfg, rest).await,
         "export" => export::run_export(cfg, rest, backend).await,
         "backup" => crate::commands::backup::run_backup(cfg, rest, sys).await,
-        "stats" => stats::run(cfg, rest, backend).await,
         "alias" => alias::run_alias(cfg, rest).await,
         "embeddings" => embeddings::run(cfg, rest, backend, &sys.home).await,
         "sources" => sources::run(cfg, rest, backend).await,

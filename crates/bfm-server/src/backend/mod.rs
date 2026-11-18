@@ -15,7 +15,6 @@ use bfm_service::embeddings::Embeddings;
 use bfm_service::fault::Fault;
 use bfm_service::llm::LlmClient;
 use bfm_service::service::{Clock, MemoryService};
-use bfm_service::token_usage::TokenUsage;
 use bfm_store::port::StorageLike;
 use serde_json::Value;
 
@@ -26,7 +25,6 @@ pub struct ServiceBackend<S: StorageLike + 'static> {
     pub embeddings: Option<Arc<dyn Embeddings>>,
     pub clock: Clock,
     pub env: Env,
-    pub usage: Arc<std::sync::Mutex<TokenUsage>>,
     pub models: crate::boot_llm::ModelCell,
 }
 
@@ -39,7 +37,6 @@ impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
             embeddings: self.embeddings.clone(),
             clock: self.clock.clone(),
             env: self.env.clone(),
-            usage: Arc::clone(&self.usage),
             models: self.models.clone(),
         }
     }

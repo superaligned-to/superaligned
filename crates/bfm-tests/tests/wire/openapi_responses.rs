@@ -392,11 +392,6 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
     run(
-        "GET /v1/overview",
-        call(port, "GET", "/v1/overview", None).await,
-        &d,
-    );
-    run(
         "GET /v1/graph",
         call(port, "GET", "/v1/graph", None).await,
         &d,

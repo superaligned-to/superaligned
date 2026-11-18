@@ -36,8 +36,6 @@ pub mod ingest_log_sweep;
 pub mod judge;
 pub mod llm;
 pub mod memory_fields;
-pub mod memory_summary;
-pub mod overview;
 pub mod persist;
 
 pub mod agent_identity;
@@ -57,10 +55,8 @@ pub mod sources;
 pub mod sources_backfill;
 pub mod stream_sweep;
 pub mod tls;
-pub mod token_usage;
-pub mod usage;
 pub mod vector_store;
 
-pub mod overview_stats;
+pub mod ingest_stats;
 #[cfg(test)]
 pub mod test_support;

@@ -420,14 +420,14 @@
   },
   {
     "name": "system_diagnostics",
-    "description": "System state by section. diagnostics (the default, admin only): the data directory and the configured models. health: liveness, plus the recent problems and provider settings for an admin caller. overview: the corpus, ingest and recall overview. ingest: the ingest funnel over windowHours (observations in, buffer verdicts, extractions, facts produced and written, rejections by reason, last-write timestamp, yield percentage, duplicate share, dropped appends), which says whether memory is being formed.",
+    "description": "System state by section. diagnostics (the default, admin only): the data directory and the configured models. health: liveness, plus the recent problems and provider settings for an admin caller. ingest: the ingest funnel over windowHours (observations in, buffer verdicts, extractions, facts produced and written, rejections by reason, last-write timestamp, yield percentage, duplicate share, dropped appends), which says whether memory is being formed.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "section": {
           "type": "string",
-          "enum": ["diagnostics", "health", "overview", "ingest"]
+          "enum": ["diagnostics", "health", "ingest"]
         },
         "windowHours": {
           "type": "integer",
