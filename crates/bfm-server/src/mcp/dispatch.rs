@@ -3,7 +3,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bfm_core::access::AccessContext;
-use bfm_service::agent_settings::OBSERVE_EVENTS;
+use bfm_service::service::OBSERVE_EVENTS;
 use serde_json::{Map, Value};
 
 use super::tools::{

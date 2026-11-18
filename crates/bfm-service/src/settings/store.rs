@@ -9,7 +9,6 @@ use bfm_store::registry::{read_state, remove_state_file, with_state_lock, write_
 use serde_json::Map;
 use serde_json::Value;
 
-use crate::agent_settings::migrate_stored_settings;
 use crate::buffer::{BUFFER_MAX_MINUTES, BUFFER_MAX_TURNS, EXTRACTION_MIN_CHARS};
 use crate::config::Config;
 use crate::config::validate::type_name;
@@ -65,9 +64,7 @@ pub fn store_defaults() -> StoreEntries {
     put("corrections_enabled", Value::Bool(true));
     put("never_store_patterns", Value::Array(Vec::new()));
     put("recall_log_retention_days", num(7.0));
-    put("agent_silence_hours", num(24.0));
     put("audit_retention_days", num(90.0));
-    put("agent_overrides", Value::Object(Map::new()));
     entries
 }
 
@@ -105,25 +102,9 @@ pub fn effective_get<'a>(effective: &'a StoreEntries, key: &str) -> Option<&'a V
     effective.get(key)
 }
 
-/// Strips the agent override scope a previous version wrote, and maps the
-/// pre-ACLP observe event names onto their successors, before the strict parse.
 #[must_use]
 pub fn upgraded_store(raw: &Value) -> Value {
-    let Value::Object(entries) = raw else {
-        return raw.clone();
-    };
-    let mut personal = entries.clone();
-    for (key, value) in &mut personal {
-        if let ("agent_overrides", Value::Object(overrides)) = (key.as_str(), value) {
-            for (_, value) in overrides {
-                if let Value::Object(fields) = value {
-                    fields.retain(|key, _| key != "scope");
-                }
-            }
-        }
-    }
-    let kept = Value::Object(personal);
-    migrate_stored_settings(&kept).unwrap_or(kept)
+    raw.clone()
 }
 
 pub fn parse_store(raw: &Value) -> Result<StoreEntries, SettingsError> {
@@ -564,16 +545,8 @@ async fn migrate_store(config: &Config) -> Result<(), SettingsError> {
     with_state_lock(&path, || async {
         let fail = |error: bfm_store::port::StoreError| SettingsError::message(error.to_string());
         let current = read_state(&path).await.map_err(fail)?;
-        if let Some(raw) = current {
-            let Some(next) = toml_json::parse(&raw)
-                .ok()
-                .and_then(|parsed| migrate_stored_settings(&parsed))
-            else {
-                return Ok(());
-            };
-            return write_state_file(&path, &toml_json::to_string(&next))
-                .await
-                .map_err(fail);
+        if current.is_some() {
+            return Ok(());
         }
         let Some(old) = read_state(&legacy).await.map_err(fail)? else {
             return Ok(());
@@ -644,8 +617,7 @@ mod tests {
         "model_fast": "m-fast",
         "judge_enabled": false,
         "never_store_patterns": ["secret\\w+"],
-        "signal_words": {"high": ["decid\\w*"], "medium": [], "low": ["remember"]},
-        "agent_overrides": {"google:1": {"limit": 4, "observeEvents": ["user-prompt-recall"]}}
+        "signal_words": {"high": ["decid\\w*"], "medium": [], "low": ["remember"]}
     }"#;
 
     #[tokio::test]
@@ -657,12 +629,6 @@ mod tests {
         let handle = open_settings(&config)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
-        let want =
-            r#"{"google:1":{"limit":4,"observeEvents":["context.resolve","message.received"]}}"#;
-        assert_eq!(
-            effective_get(handle.read(), "agent_overrides").map(Value::to_string),
-            Some(want.to_owned())
-        );
         assert_eq!(
             effective_get(handle.read(), "model_fast"),
             Some(&Value::String("m-fast".to_owned()))
@@ -677,10 +643,7 @@ mod tests {
         let path = settings_path(&config.data_dir);
         let body = read_file(&path).await;
         let stored = toml_json::parse(&body).unwrap_or(Value::Null);
-        assert_eq!(
-            stored.get("agent_overrides").map(Value::to_string),
-            Some(want.to_owned())
-        );
+        assert_eq!(stored.get("judge_enabled"), Some(&Value::Bool(false)));
         open_settings(&config)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
@@ -839,8 +802,7 @@ mod tests {
             r#"{
             "model_fast": "preserved-fast-model",
             "llm_api_key": "preserved-test-key",
-            "profiles": ["coding"],
-            "agent_overrides": {"capture": {"scope": "private", "observeEvents": ["message.received"]}}
+            "profiles": ["coding"]
         }"#,
         );
         let store = parse_store(&legacy).unwrap_or_else(|error| panic!("{error}"));
@@ -855,12 +817,6 @@ mod tests {
         assert_eq!(
             effective_get(&store, "profiles"),
             Some(&patch(r#"["coding"]"#))
-        );
-        assert_eq!(
-            effective_get(&store, "agent_overrides"),
-            Some(&patch(
-                r#"{"capture":{"observeEvents":["message.received"]}}"#
-            ))
         );
         assert!(parse_store(&patch(r#"{"unknownFutureSetting":1}"#)).is_err());
     }

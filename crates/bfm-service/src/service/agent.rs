@@ -2,9 +2,22 @@ use bfm_core::graph::traverse::TraversalOptions;
 use bfm_core::json::num;
 use serde_json::Value;
 
-use crate::agent_settings::{OBSERVE_EVENTS, RANGES};
+pub const OBSERVE_EVENTS: [&str; 4] = [
+    "context.resolve",
+    "message.received",
+    "tool.completed",
+    "session.ended",
+];
 
-use super::settings::Eff;
+const RANGES: [(&str, f64, f64); 7] = [
+    ("budgetTokens", 32.0, 100000.0),
+    ("limit", 1.0, 200.0),
+    ("maxHops", 0.0, 12.0),
+    ("beamWidth", 0.0, 512.0),
+    ("minScore", 0.0, 1.0),
+    ("hopDecay", 0.01, 1.0),
+    ("mmrLambda", 0.0, 1.0),
+];
 
 const MAX_NODES_RANGE: (f64, f64) = (1.0, 4096.0);
 
@@ -77,7 +90,7 @@ fn range_of(key: &str) -> (f64, f64) {
     RANGES
         .iter()
         .find(|(k, ..)| *k == key)
-        .map_or((f64::MIN, f64::MAX), |(_, lo, hi, _)| (*lo, *hi))
+        .map_or((f64::MIN, f64::MAX), |(_, lo, hi)| (*lo, *hi))
 }
 
 pub const RECALL_TOKEN_BUDGET: f64 = 4000.0;
@@ -101,42 +114,9 @@ fn global_settings() -> ResolvedSettings {
     }
 }
 
-fn override_of<'a>(eff: &'a Eff, token_id: &str) -> Option<&'a Value> {
-    eff.get("agent_overrides").and_then(|o| o.get(token_id))
-}
-
-fn stored(eff: &Eff, token_id: &str) -> ResolvedSettings {
-    let global = global_settings();
-    let Some(over) = override_of(eff, token_id) else {
-        return global;
-    };
-    let pick = |key: &str, fallback: f64| over.get(key).and_then(Value::as_f64).unwrap_or(fallback);
-    let events = match over.get("observeEvents") {
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(|i| i.as_str().map(str::to_owned))
-            .collect(),
-        _ => global.observe_events.clone(),
-    };
-    ResolvedSettings {
-        budget_tokens: pick("budgetTokens", global.budget_tokens),
-        limit: pick("limit", global.limit),
-        max_hops: pick("maxHops", global.max_hops),
-        beam_width: pick("beamWidth", global.beam_width),
-        min_score: pick("minScore", global.min_score),
-        hop_decay: pick("hopDecay", global.hop_decay),
-        mmr_lambda: pick("mmrLambda", global.mmr_lambda),
-        observe_events: events,
-    }
-}
-
 #[must_use]
-pub fn resolve_agent_settings(
-    eff: &Eff,
-    token_id: &str,
-    req: &RecallOverrides,
-) -> ResolvedSettings {
-    let base = stored(eff, token_id);
+pub fn recall_settings(req: &RecallOverrides) -> ResolvedSettings {
+    let base = global_settings();
     let one = |key: &str, val: Option<f64>, fallback: f64| {
         let (lo, hi) = range_of(key);
         clamp(val, lo, hi, fallback)
@@ -170,15 +150,6 @@ pub fn graph_options_of(r: &ResolvedSettings, max_nodes: Option<f64>) -> Travers
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Map;
-
-    fn eff(over: &[(&str, Value)]) -> Eff {
-        let mut entries = Map::new();
-        for (k, v) in over {
-            entries.insert((*k).to_owned(), v.clone());
-        }
-        Eff(entries)
-    }
 
     #[test]
     fn clamp_falls_back_on_anything_but_a_finite_number() {
@@ -189,30 +160,24 @@ mod tests {
     }
 
     #[test]
-    fn the_request_wins_over_the_override_which_wins_over_the_global_layer() {
-        let overrides = serde_json::from_str::<Value>(r#"{"tok-a":{"limit":5,"maxHops":1}}"#)
-            .unwrap_or(Value::Null);
-        let e = eff(&[("agent_overrides", overrides)]);
-        let base = resolve_agent_settings(&e, "tok-a", &RecallOverrides::default());
+    fn the_request_wins_over_the_defaults_within_the_ranges() {
+        let base = recall_settings(&RecallOverrides::default());
         assert_eq!(
             (base.limit, base.max_hops, base.beam_width),
-            (5.0, 1.0, GRAPH_BEAM_WIDTH)
+            (RECALL_MAX_RESULTS, GRAPH_MAX_HOPS, GRAPH_BEAM_WIDTH)
         );
         let asked = RecallOverrides {
             limit: Some(500.0),
-            max_hops: Some(3.0),
+            max_hops: Some(1.0),
             ..RecallOverrides::default()
         };
-        let got = resolve_agent_settings(&e, "tok-a", &asked);
-        assert_eq!((got.limit, got.max_hops), (200.0, 3.0));
-        let other = resolve_agent_settings(&e, "tok-b", &RecallOverrides::default());
-        assert_eq!(other.limit, RECALL_MAX_RESULTS);
+        let got = recall_settings(&asked);
+        assert_eq!((got.limit, got.max_hops), (200.0, 1.0));
     }
 
     #[test]
     fn the_node_cap_derives_from_the_beam_and_the_hops() {
-        let e = eff(&[]);
-        let r = resolve_agent_settings(&e, "tok-a", &RecallOverrides::default());
+        let r = recall_settings(&RecallOverrides::default());
         assert_eq!(graph_options_of(&r, None).max_nodes, 192);
         assert_eq!(graph_options_of(&r, Some(10.0)).max_nodes, 10);
         assert_eq!(graph_options_of(&r, Some(1e9)).max_nodes, 4096);

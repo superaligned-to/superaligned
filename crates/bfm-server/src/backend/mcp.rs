@@ -1,12 +1,11 @@
 use crate::transport::ParsedUrl;
 use bfm_core::access::AccessContext;
 use bfm_core::pagination::PageRequest;
-use bfm_core::recall::{RecallResult, Surface};
+use bfm_core::recall::Surface;
 use bfm_service::admin::changes::{ChangesInput, ChangesRequest, build_changes};
 use bfm_service::fault::{Fault, ServiceCode as FaultCode};
 use bfm_service::service::{
-    CountRequest, ListRequest, ObserveRequest, RecallIn, RecallOut, RecallOverrides, WriteRequest,
-    require_text, resolve_agent_settings,
+    CountRequest, ListRequest, ObserveRequest, RecallIn, RecallOverrides, WriteRequest,
 };
 use bfm_store::port::StorageLike;
 use serde_json::Value;
@@ -178,9 +177,6 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
 
     async fn observe(&self, principal: &AccessContext<'_>, req: &ObserveReq) -> McpResult {
         let svc = &*self.b.svc;
-        if !svc.observes(principal, req.harness_event.as_deref()).await {
-            return Ok(obj(vec![("extracted", n(0.0))]));
-        }
         let r = ObserveRequest {
             workspace: req.workspace.clone(),
             session_key: req.session_key.clone(),
@@ -224,33 +220,6 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             ..RecallOverrides::default()
         };
         let svc = &*self.b.svc;
-        if !svc.observes(principal, req.harness_event.as_deref()).await {
-            require_text("prompt", &s(&req.prompt)).map_err(fault_err)?;
-            if let Some(key) = &req.session_key {
-                require_text("sessionKey", key).map_err(fault_err)?;
-            }
-            let eff = svc.settings().read().await;
-            return Ok(RecallOut {
-                result: RecallResult {
-                    context: String::new(),
-                    truncated: false,
-                    included_memories: Vec::new(),
-                    omitted: Vec::new(),
-                    degraded: false,
-                    degraded_reason: None,
-                    seed_count: 0,
-                    expanded_count: 0,
-                    trace: None,
-                    bind: None,
-                },
-                settings: resolve_agent_settings(&eff, principal.token_id, &overrides),
-                trace: false,
-                stages: Vec::new(),
-                memories: req.with_memories.then(Vec::new),
-                abstained: None,
-            }
-            .to_json());
-        }
         let r = RecallIn {
             workspace: req.workspace.clone(),
             prompt: Some(s(&req.prompt)),

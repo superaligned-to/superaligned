@@ -250,13 +250,6 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
         .expect("parse propagation configuration");
         let cfg = parse_config(&config, &Env::new(), "/home/test")
             .expect("validate propagation configuration");
-        bfm_store::registry::write_state_file(
-            &dir.path().join("state").join("settings.json"),
-            &json!({"agent_overrides": {"local": {"observeEvents": ["context.resolve"]}}})
-                .to_string(),
-        )
-        .await
-        .expect("limit the fixture to recall");
         let live = boot(
             cfg,
             BootOpts {
@@ -383,7 +376,11 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
             "ACLP must inject the lexical match: {}",
             response.body
         );
-        assert_eq!(calls.load(Ordering::SeqCst) - before, 1);
+        assert_eq!(
+            calls.load(Ordering::SeqCst) - before,
+            2,
+            "one query embedding for the recall and one for the captured prompt"
+        );
         live.stop().await;
         provider.abort();
     });

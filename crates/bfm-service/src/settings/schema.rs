@@ -114,9 +114,6 @@ fn normalize_store_only(key: &str, value: &Value) -> Value {
     fn entries_of(value: &Value) -> Map<String, Value> {
         value.as_object().cloned().unwrap_or_default()
     }
-    fn number_or_bool(entries: &Map<String, Value>, key: &str) -> Option<Value> {
-        entries.get(key).cloned()
-    }
     match key {
         "extraction_instruction" => match value {
             Value::String(text) => Value::String(text.trim().to_owned()),
@@ -144,27 +141,6 @@ fn normalize_store_only(key: &str, value: &Value) -> Value {
                             })
                             .unwrap_or_default();
                         ((*level).to_owned(), Value::Array(list))
-                    })
-                    .collect(),
-            )
-        }
-        "agent_overrides" => {
-            let entries = entries_of(value);
-            Value::Object(
-                entries
-                    .iter()
-                    .map(|(id, override_value)| {
-                        let override_entries = entries_of(override_value);
-                        let mut out: Vec<(String, Value)> = Vec::new();
-                        for (setting, ..) in crate::agent_settings::RANGES {
-                            if let Some(found) = number_or_bool(&override_entries, setting) {
-                                out.push((setting.to_owned(), found));
-                            }
-                        }
-                        if let Some(found) = number_or_bool(&override_entries, "observeEvents") {
-                            out.push(("observeEvents".to_owned(), found));
-                        }
-                        (id.clone(), Value::Object(out.into_iter().collect()))
                     })
                     .collect(),
             )

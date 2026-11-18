@@ -17,7 +17,7 @@ use bfm_store::port::StorageLike;
 use crate::fault::Fault;
 use crate::recall_log::{RecallInput, RecallParams, RecordedWalk};
 
-use super::agent::{RecallOverrides, ResolvedSettings, graph_options_of, resolve_agent_settings};
+use super::agent::{RecallOverrides, ResolvedSettings, graph_options_of, recall_settings};
 use super::recall_json::recall_json;
 
 use super::recorder::Served;
@@ -180,8 +180,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .unwrap_or_default()
             .to_owned();
         let mut laps = Laps::new(&self.clock.mono_ms);
-        let eff = self.settings.read().await;
-        let settings = resolve_agent_settings(&eff, context.token_id, &req.overrides);
+        let settings = recall_settings(&req.overrides);
         let started = (self.clock.mono_ms)();
         let as_of_ms = match &req.as_of {
             None => None,

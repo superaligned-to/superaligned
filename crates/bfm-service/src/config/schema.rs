@@ -1,8 +1,6 @@
 //! The field table: one table owns every key's type, validator, mutability and
 //! default, and both the config file and the runtime settings store read it.
 
-pub(crate) use super::validate::{issue, type_name};
-
 #[derive(Clone, Copy)]
 pub(crate) enum Default {
     None,
@@ -55,7 +53,6 @@ pub(crate) enum Validator {
         trim: bool,
     },
     SignalWords,
-    AgentOverrides,
 }
 
 #[derive(Clone, Copy)]
@@ -148,7 +145,7 @@ const NONE_MEMORY: [&str; 2] = ["none", "memory"];
 const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const BACKUP_DRIVERS: [&str; 2] = ["none", "filesystem"];
 
-pub(crate) const FIELDS: [Field; 51] = [
+pub(crate) const FIELDS: [Field; 49] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -558,30 +555,13 @@ pub(crate) const FIELDS: [Field; 51] = [
         scope: Scope::Settings,
     },
     Field {
-        key: "agent_silence_hours",
-        default: Default::None,
-        validator: Validator::StrictNumber {
-            min: 1.0,
-            max: 8760.0,
-        },
-        mutability: Mutability::Mutable { settings: 32 },
-        scope: Scope::Settings,
-    },
-    Field {
         key: "audit_retention_days",
         default: Default::None,
         validator: Validator::StrictNumber {
             min: 1.0,
             max: 3650.0,
         },
-        mutability: Mutability::Mutable { settings: 33 },
-        scope: Scope::Settings,
-    },
-    Field {
-        key: "agent_overrides",
-        default: Default::None,
-        validator: Validator::AgentOverrides,
-        mutability: Mutability::Mutable { settings: 34 },
+        mutability: Mutability::Mutable { settings: 32 },
         scope: Scope::Settings,
     },
 ];

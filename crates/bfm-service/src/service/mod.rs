@@ -43,7 +43,7 @@ use crate::settings::{SettingsStore, open_settings};
 pub use crate::fault::{Fault, ServiceCode, ServiceError};
 pub use admin_reads::{IngestLogIn, LOG_SLICE_MAX, RecallLogIn};
 pub use agent::{
-    RecallOverrides, ResolvedSettings, clamp, graph_options_of, resolve_agent_settings,
+    OBSERVE_EVENTS, RecallOverrides, ResolvedSettings, clamp, graph_options_of, recall_settings,
 };
 pub use buffer::SharedBuffer;
 pub use idle_flush::IDLE_FLUSH_INTERVAL;

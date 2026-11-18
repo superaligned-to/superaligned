@@ -36,7 +36,7 @@ async fn tool(port: u16, name: &str, args: Value) -> Value {
     serde_json::from_str(text).unwrap_or(Value::Null)
 }
 
-async fn start(dir: &Path, settings: Option<Value>) -> Booted {
+async fn start(dir: &Path) -> Booted {
     let raw = serde_json::from_str::<Value>(
         &json!({
             "data_dir": dir.to_string_lossy(),
@@ -50,14 +50,6 @@ async fn start(dir: &Path, settings: Option<Value>) -> Booted {
     .unwrap_or_else(|error| panic!("{error}"));
     let cfg =
         parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|error| panic!("{error:?}"));
-    if let Some(settings) = settings {
-        bfm_store::registry::write_state_file(
-            &dir.join("state").join("settings.json"),
-            &settings.to_string(),
-        )
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-    }
     boot(
         cfg,
         BootOpts {
@@ -128,7 +120,7 @@ fn prompts_recall_context_and_events_are_captured_over_aclp() {
         .unwrap_or_else(|error| panic!("{error}"))
         .block_on(async {
             let dir = temp_dir("memory-aclp-endpoint-");
-            let live = start(dir.path(), None).await;
+            let live = start(dir.path()).await;
             tool(
                 live.port(),
                 "memory_write",
@@ -209,30 +201,13 @@ fn prompts_recall_context_and_events_are_captured_over_aclp() {
 }
 
 #[test]
-fn observe_policy_disables_recall_and_unsupported_calls_fail_closed() {
+fn unsupported_calls_fail_closed() {
     runtime()
         .unwrap_or_else(|error| panic!("{error}"))
         .block_on(async {
-            let dir = temp_dir("memory-aclp-policy-");
-            let policy =
-                json!({"agent_overrides": {"local": {"observeEvents": ["message.received"]}}});
-            let live = start(dir.path(), Some(policy)).await;
-            tool(
-                live.port(),
-                "memory_write",
-                json!({"content": MEMORY, "category": "fact"}),
-            )
-            .await;
+            let dir = temp_dir("memory-aclp-unsupported-");
+            let live = start(dir.path()).await;
             let client = client(&live);
-
-            let reply = client
-                .request(&input("Where does the amber renderer deploy?"), &schema())
-                .await
-                .unwrap_or_else(|error| panic!("{error}"));
-            assert!(
-                reply.context.is_empty(),
-                "context.resolve is not observed: {reply:?}"
-            );
 
             let unsupported = client
                 .request(
@@ -254,7 +229,7 @@ fn a_follow_up_recalls_from_the_last_prompt_and_the_workspace_is_accepted() {
         .unwrap_or_else(|error| panic!("{error}"))
         .block_on(async {
             let dir = temp_dir("memory-aclp-follow-up-");
-            let live = start(dir.path(), None).await;
+            let live = start(dir.path()).await;
             tool(
                 live.port(),
                 "memory_write",
@@ -315,7 +290,7 @@ fn discovery_advertises_the_endpoint_its_events_and_input_submitted_as_a_request
         .unwrap_or_else(|error| panic!("{error}"))
         .block_on(async {
             let dir = temp_dir("memory-aclp-discovery-");
-            let live = start(dir.path(), None).await;
+            let live = start(dir.path()).await;
             let url = format!("http://127.0.0.1:{}/aclp", live.aclp_addr.port());
             let doc = discover(&url, DiscoverOptions::new())
                 .await

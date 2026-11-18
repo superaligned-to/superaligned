@@ -34,7 +34,7 @@
         "harnessEvent": {
           "type": "string",
           "enum": ["context.resolve", "message.received", "tool.completed", "session.ended"],
-          "description": "the harness lifecycle event behind this call; a no-op when the agent's observeEvents leave it out"
+          "description": "the harness lifecycle event behind this call"
         },
         "workspace": {
           "type": "string",
@@ -211,7 +211,7 @@
         "harnessEvent": {
           "type": "string",
           "enum": ["context.resolve", "message.received", "tool.completed", "session.ended"],
-          "description": "the harness lifecycle event behind this call; a no-op when the agent's observeEvents leave it out"
+          "description": "the harness lifecycle event behind this call"
         },
         "workspace": {
           "type": "string",

@@ -33,8 +33,6 @@ const QUEUE: usize = 256;
 
 const DRAIN: Duration = Duration::from_secs(4);
 
-// Observe-policy names predate this transport; persisted `observeEvents`
-// settings still use them, so recall and capture keep their labels.
 const RECALL_EVENT: &str = "context.resolve";
 
 const MUTATING: [&str; 10] = [
@@ -487,7 +485,7 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
 ///
 /// A prompt sent as a request is captured and answered with recalled context; sent as a
 /// notification it is only captured. Recall and capture run through the in-process MCP
-/// tools, so namespace scoping and `observeEvents` policy match the `/mcp` surface.
+/// tools, so access matches the `/mcp` surface.
 pub async fn serve(
     listener: TcpListener,
     backend: Arc<dyn Backend>,

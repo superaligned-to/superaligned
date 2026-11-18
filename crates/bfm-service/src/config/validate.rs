@@ -311,11 +311,6 @@ pub(crate) fn validate(
             validate_signal_words(path, value, issues);
             store_validated(issues, before, value)
         }
-        Validator::AgentOverrides => {
-            let before = issues.len();
-            crate::agent_settings::validate_agent_overrides(path, value, issues);
-            store_validated(issues, before, value)
-        }
     }
 }
 

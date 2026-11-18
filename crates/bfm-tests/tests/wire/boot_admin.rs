@@ -49,7 +49,7 @@ fn text_of(b: &Value) -> Value {
 }
 
 #[test]
-fn an_unobserved_harness_event_is_a_no_op() {
+fn an_unknown_harness_event_is_refused() {
     let rt = runtime().unwrap_or_else(|error| panic!("{error}"));
     rt.block_on(async {
         let dir = temp_dir("memory-boot-harness-event-");
@@ -65,13 +65,6 @@ fn an_unobserved_harness_event_is_a_no_op() {
         .unwrap_or_else(|error| panic!("{error}"));
         let cfg = parse_config(&raw, &Env::new(), "/home/test")
             .unwrap_or_else(|error| panic!("{error:?}"));
-        bfm_store::registry::write_state_file(
-            &dir.path().join("state").join("settings.json"),
-            &json!({"agent_overrides": {"local": {"observeEvents": ["message.received"]}}})
-                .to_string(),
-        )
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
         let live = boot(
             cfg,
             BootOpts {
@@ -83,30 +76,6 @@ fn an_unobserved_harness_event_is_a_no_op() {
         .await
         .unwrap_or_else(|error| panic!("{error}"));
         let port = live.port();
-        let stored = || async {
-            use bfm_store::ingest_queue::IngestQueueStore as _;
-            let st = bfm_store::queue_any::queue_store(dir.path())
-                .unwrap_or_else(|e| panic!("{e}"))
-                .stats(None)
-                .await
-                .unwrap_or_else(|e| panic!("{e}"));
-            usize::try_from(st.queued + st.claimed).unwrap_or(0)
-        };
-        let turn =
-            json!({"sessionKey": "s1", "role": "user", "content": "the release moves to Friday"});
-        let mut skipped = turn.clone();
-        skipped["harnessEvent"] = json!("tool.completed");
-        assert_eq!(
-            text_of(&tool(port, "turn_observe", skipped).await),
-            json!({"extracted": 0})
-        );
-        assert_eq!(stored().await, 0);
-        tool(port, "turn_observe", turn).await;
-        assert_eq!(
-            stored().await,
-            1,
-            "a call without harnessEvent is unaffected"
-        );
         let bad = tool(
             port,
             "turn_observe",

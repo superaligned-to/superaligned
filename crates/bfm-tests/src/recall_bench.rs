@@ -14,7 +14,7 @@ use bfm_service::llm::{
 };
 use bfm_service::service::{
     ArmedSearch, Clock, MemoryService, RecallIn, RecallOverrides, ServiceDeps, arm_one,
-    graph_options_of, resolve_agent_settings, snapshot,
+    graph_options_of, recall_settings, snapshot,
 };
 use bfm_store::port::StorageLike;
 use bfm_store::postgres::PostgresStorage;
@@ -161,10 +161,8 @@ impl Bench {
     }
 
     pub async fn reference(&self, p: &Prompt, now_ms: f64) -> Result<RecallResult, String> {
-        let svc = &self.svc;
         let req = self.recall_in(p);
-        let eff = svc.settings().read().await;
-        let settings = resolve_agent_settings(&eff, &self.token_id, &req.overrides);
+        let settings = recall_settings(&req.overrides);
         let limit = cap_of(settings.limit as i64);
         let rreq = RecallRequest {
             prompt: p.text.clone(),

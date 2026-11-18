@@ -37,7 +37,6 @@ use crate::sources;
 use bfm_core::source_turn::SourceTurn;
 
 use super::MemoryService;
-use super::agent::{RecallOverrides, resolve_agent_settings};
 use super::policy::{IngestPolicy, categories_of, vocabulary_for};
 
 use super::vectors::{ArmedSearch, VectorHalf, arm_one, read_set_vectors, snapshot};
@@ -84,17 +83,6 @@ struct Pending {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    pub async fn observes(&self, context: &AccessContext<'_>, event: Option<&str>) -> bool {
-        let Some(ev) = event else {
-            return true;
-        };
-        let eff = self.settings.read().await;
-        resolve_agent_settings(&eff, context.token_id, &RecallOverrides::default())
-            .observe_events
-            .iter()
-            .any(|e| e == ev)
-    }
-
     pub async fn observe(
         &self,
         context: &AccessContext<'_>,
