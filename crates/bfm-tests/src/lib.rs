@@ -9,6 +9,7 @@
 pub mod conformance;
 pub mod http_bridge;
 pub mod lifecycle;
+pub mod memory_ops;
 pub mod recall_bench;
 pub mod stored_graph;
 

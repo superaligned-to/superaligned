@@ -9,8 +9,7 @@
 
 #![recursion_limit = "256"]
 
-#[path = "memory_ops_common.rs"]
-mod common;
+use bfm_tests::memory_ops as common;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

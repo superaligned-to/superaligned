@@ -1,14 +1,12 @@
-#![allow(dead_code)]
-
 use std::path::{Path, PathBuf};
 
+use crate::{TempDir, memory_frontmatter_entries, temp_dir};
 use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
 use bfm_store::postgres::PostgresStorage;
-use bfm_tests::{TempDir, memory_frontmatter_entries, temp_dir};
 use serde_json::Value;
 
-pub const FIXTURE: &str = include_str!("../../../../fixtures/curation/memory-ops-cases.json");
+pub const FIXTURE: &str = include_str!("../../../fixtures/curation/memory-ops-cases.json");
 
 pub fn fixture() -> Value {
     serde_json::from_str::<Value>(FIXTURE)
