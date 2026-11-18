@@ -4,7 +4,7 @@ All notable changes to BFM. Generated from conventional commits with `git cliff 
 
 Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/changelog-pre-0.1.md).
 
-## [0.2.0] - 2026-11-17
+## [0.2.0] - 2026-11-18
 
 ### Features
 
@@ -24,6 +24,8 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 - Require a dry-run count to apply a purge, check model names, keep metrics on loopback
 - **config:** Renumber the read-only settings after the merges
 - **server:** Write whole numbers as integers in serialised responses
+- **store:** Merge every old namespace in the printed statements with one update per table
+- **server:** Hide internal failure text from mcp callers and code the timeout as unavailable
 
 ### Refactors
 
@@ -45,6 +47,8 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 - **store:** Run every test on postgres and drop the sqlite dependency
 - **config:** Turn 22 tuning settings into constants
 - **cli:** Reduce init to endpoint, key, models, embeddings and storage
+- **store:** Drop the earlier log key names and their one-time rename
+- **settings:** Stop seeding a stored settings document from the config file
 
 ### Documentation
 
@@ -59,6 +63,8 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 
 - **cli:** Refuse a bad embedding driver in the reconfigure test
 - **store:** Log a left-behind test schema instead of printing it
+- **curation:** Share the memory-ops helper from the test library without a dead-code allowance
+- **sdk-ts:** Give the live server a temporary home instead of the real one
 
 ### Chores
 
@@ -71,6 +77,8 @@ Changes before 0.1 are in [docs/history/changelog-pre-0.1.md](docs/history/chang
 - **scripts:** Delete the custom typescript checker
 - **sdks:** Refresh the recorded contract commit
 - **release:** Prepare 0.2.0
+- **release:** Regenerate the api contract and changelog for 0.2.0
+- **release:** Let the changelog repeat section headings per release
 
 ## [0.1.0] - 2026-11-15
 
