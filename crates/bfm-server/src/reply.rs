@@ -67,11 +67,15 @@ pub fn err_reply(status: u16, msg: &str) -> Reply {
 /// The one body every unexpected failure answers; the detail stays in the log.
 #[must_use]
 pub fn internal_reply() -> Reply {
-    let msg = match log::request_id() {
+    Reply::json(500, &err_body("internal", &internal_msg()))
+}
+
+#[must_use]
+pub fn internal_msg() -> String {
+    match log::request_id() {
         Some(id) => format!("internal error; request id {id}"),
         None => "internal error".to_owned(),
-    };
-    Reply::json(500, &err_body("internal", &msg))
+    }
 }
 
 #[must_use]

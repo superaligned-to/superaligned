@@ -585,6 +585,7 @@ mod tests {
         let mut buf = [0; 1024];
         let n = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut buf)).await??;
         assert!(buf[..n].starts_with(b"HTTP/1.1 504"));
+        assert!(String::from_utf8_lossy(&buf[..n]).contains("\"code\":\"unavailable\""));
         assert_eq!(backend.active.load(Ordering::SeqCst), 0);
         assert!(stop.send(()).is_ok());
         tokio::time::timeout(Duration::from_secs(1), task).await??;

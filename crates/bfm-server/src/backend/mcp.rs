@@ -43,7 +43,8 @@ fn fault_err(f: Fault) -> McpError {
             e.msg,
         ),
         Fault::Range(m) => McpError::range(m),
-        Fault::NotAllowed(m) | Fault::Internal(m) => McpError::internal(m),
+        Fault::NotAllowed(m) => McpError::new(ErrKind::Service(ServiceCode::Forbidden), m),
+        Fault::Internal(m) => McpError::internal(m),
     }
 }
 
@@ -58,6 +59,7 @@ fn fail_err(f: Fail) -> McpError {
         409 => ErrKind::Service(ServiceCode::Conflict),
         413 => ErrKind::Service(ServiceCode::TooLarge),
         429 => ErrKind::Service(ServiceCode::RateLimited),
+        503 | 504 => ErrKind::Service(ServiceCode::Unavailable),
         _ => ErrKind::Internal,
     };
     McpError::new(kind, f.message)

@@ -201,6 +201,18 @@ async fn run_route<B: McpBackend>(
         .await
 }
 
+fn shown(err: &McpError) -> String {
+    if err.kind != ErrKind::Internal {
+        return err.msg.clone();
+    }
+    bfm_core::log::error(
+        "server",
+        "tool failed",
+        &[("error", Value::String(err.msg.clone()))],
+    );
+    crate::reply::internal_msg()
+}
+
 fn error_code(err: &McpError) -> i64 {
     match err.kind {
         ErrKind::Range => INVALID_PARAMS,
@@ -370,7 +382,7 @@ pub async fn dispatch_mcp<B: McpBackend>(
                 ("isError", Value::Bool(false)),
             ]),
         ),
-        Err(err) => fail(id, error_code(&err), &err.msg, err.code()),
+        Err(err) => fail(id, error_code(&err), &shown(&err), err.code()),
     }
 }
 
@@ -758,5 +770,20 @@ pub async fn handle_body<B: McpBackend>(
     RpcOutcome {
         status: 200,
         body: dispatch_mcp(backend, principal, &id, method, body.get("params")).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_internal_failure_shows_the_fixed_text_and_a_deliberate_one_its_own() {
+        let hidden = shown(&McpError::internal("relation \"memories\" does not exist"));
+        assert!(hidden.starts_with("internal error"), "{hidden}");
+        assert_eq!(
+            shown(&McpError::bad_request("limit is too large")),
+            "limit is too large"
+        );
     }
 }
