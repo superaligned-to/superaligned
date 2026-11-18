@@ -1,7 +1,6 @@
 use bfm_service::activity::{ActivityRequest, UnlinkedInput};
 use bfm_service::service::{
-    ConfirmRequest, IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn, StartImport,
-    Verdict,
+    ConfirmRequest, IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn, StartImport, Verdict,
 };
 use bfm_store::port::StorageLike;
 use serde_json::Value;

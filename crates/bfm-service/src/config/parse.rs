@@ -926,7 +926,11 @@ mod tests {
 
     #[test]
     fn keys_of_removed_features_and_earlier_names_are_refused() {
-        for key in ["token_store_path", "journal_retention_days", "probe_set_path"] {
+        for key in [
+            "token_store_path",
+            "journal_retention_days",
+            "probe_set_path",
+        ] {
             let msg = error_of(&format!(r#"{{"{key}":1}}"#));
             assert!(
                 msg.contains(&format!("Unrecognized key(s) in object: '{key}'")),
