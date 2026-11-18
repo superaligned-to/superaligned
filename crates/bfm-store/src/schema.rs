@@ -12,8 +12,6 @@
 //! text, because a schema upgraded by either engine must end up identical
 //! (a v1/v2/v3 schema structure diff is part of the contract lane).
 
-use bfm_core::log;
-use serde_json::Value;
 use tokio_postgres::Client;
 
 use crate::port::StoreError;
@@ -227,89 +225,6 @@ pub async fn migrate(client: &Client, schema: &str) -> Result<String, StoreError
         }
     }
     Ok(identity)
-}
-
-/// Renames the state keys the journals were stored under, once, in its own
-/// transaction on the migration connection.
-pub async fn rename_log_keys(client: &Client, schema: &str) -> Result<(), StoreError> {
-    use crate::renames::{MARKER, conflict, earlier_suffixes, pairs_of};
-    let fail = |error: tokio_postgres::Error| StoreError::message(error.to_string());
-    client.execute("begin", &[]).await.map_err(fail)?;
-    let run = async {
-        client
-            .execute(ADVISORY_XACT_LOCK, &[&migrate_lock_key(schema)])
-            .await
-            .map_err(fail)?;
-        let done = client
-            .query_opt("select 1 from documents where key = $1", &[&MARKER])
-            .await
-            .map_err(fail)?;
-        if done.is_some() {
-            return Ok(());
-        }
-        let mut keys = Vec::new();
-        for old in earlier_suffixes() {
-            let like = format!("%{old}");
-            let rows = client
-                .query(
-                    "select key from documents where key like $1 union select key from stream_entries where key like $1",
-                    &[&like],
-                )
-                .await
-                .map_err(fail)?;
-            keys.extend(rows.iter().map(|r| r.get::<_, String>(0)));
-        }
-        for (old, new) in pairs_of(&keys) {
-            let taken = client
-                .query_opt(
-                    "select 1 from documents where key = $1 union all select 1 from stream_entries where key = $1 limit 1",
-                    &[&new],
-                )
-                .await
-                .map_err(fail)?;
-            if taken.is_some() {
-                log::warn(
-                    "store",
-                    "schema conflict",
-                    &[("detail", Value::String(conflict(&old, &new).to_string()))],
-                );
-                continue;
-            }
-            client
-                .execute(
-                    "update documents set key = $2 where key = $1",
-                    &[&old, &new],
-                )
-                .await
-                .map_err(fail)?;
-            client
-                .execute(
-                    "update stream_entries set key = $2 where key = $1",
-                    &[&old, &new],
-                )
-                .await
-                .map_err(fail)?;
-        }
-        client
-            .execute(
-                "insert into documents(key, body) values ($1, convert_to('1', 'UTF8')) on conflict do nothing",
-                &[&MARKER],
-            )
-            .await
-            .map_err(fail)?;
-        Ok(())
-    };
-    match run.await {
-        Ok(()) => client
-            .execute("commit", &[])
-            .await
-            .map(|_| ())
-            .map_err(fail),
-        Err(error) => {
-            let _ = client.execute("rollback", &[]).await;
-            Err(error)
-        }
-    }
 }
 
 #[cfg(test)]
