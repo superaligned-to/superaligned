@@ -53,6 +53,13 @@ pub fn bin(dist: &Path, name: &str) -> PathBuf {
     dist.join("bin").join(name)
 }
 
+/// Pins the locale: without `LANG`, as when an app opens from Finder, the macOS postmaster refuses to start.
+pub fn tool(dist: &Path, name: &str) -> Command {
+    let mut c = Command::new(bin(dist, name));
+    c.env("LC_ALL", "C");
+    c
+}
+
 #[must_use]
 pub fn conf_body(sock: &Path) -> String {
     let dir = sock.to_string_lossy().replace('\'', "''");
@@ -83,7 +90,7 @@ pub async fn exec(cmd: &mut Command) -> Result<String, String> {
 pub async fn initdb(dist: &Path, data: &Path, user: &str, extra: &[&str]) -> Result<(), String> {
     super::private_dir(data)?;
     exec(
-        Command::new(bin(dist, "initdb"))
+        tool(dist, "initdb")
             .arg("-D")
             .arg(data)
             .args(["-U", user, "-E", "UTF8", "--locale=C"])
@@ -106,7 +113,7 @@ pub fn write_conf(data: &Path, sock: &Path) -> Result<(), String> {
 }
 
 pub async fn running(dist: &Path, data: &Path) -> bool {
-    Command::new(bin(dist, "pg_ctl"))
+    tool(dist, "pg_ctl")
         .arg("-D")
         .arg(data)
         .arg("status")
@@ -131,7 +138,7 @@ pub fn pid_socket(data: &Path) -> Option<PathBuf> {
 pub async fn start(dist: &Path, data: &Path, log: &Path, sock: &Path) -> Result<(), String> {
     write_conf(data, sock)?;
     exec(
-        Command::new(bin(dist, "pg_ctl"))
+        tool(dist, "pg_ctl")
             .arg("-D")
             .arg(data)
             .arg("-l")
@@ -145,7 +152,7 @@ pub async fn start(dist: &Path, data: &Path, log: &Path, sock: &Path) -> Result<
 
 pub async fn stop(dist: &Path, data: &Path) -> Result<(), String> {
     exec(
-        Command::new(bin(dist, "pg_ctl"))
+        tool(dist, "pg_ctl")
             .arg("-D")
             .arg(data)
             .args(["-m", "fast", "-w", "-t", "60", "stop"]),
@@ -162,7 +169,7 @@ pub async fn psql(
     sql: &str,
 ) -> Result<String, String> {
     exec(
-        Command::new(bin(dist, "psql"))
+        tool(dist, "psql")
             .arg("-h")
             .arg(sock)
             .args(["-p", &PORT.to_string(), "-U", user, "-d", db])
@@ -194,12 +201,7 @@ pub async fn ensure_db(dist: &Path, sock: &Path) -> Result<Names, String> {
 }
 
 pub async fn checksums(dist: &Path, data: &Path) -> Result<bool, String> {
-    let out = exec(
-        Command::new(bin(dist, "pg_controldata"))
-            .arg("-D")
-            .arg(data),
-    )
-    .await?;
+    let out = exec(tool(dist, "pg_controldata").arg("-D").arg(data)).await?;
     checksums_of(&out)
         .ok_or_else(|| "pg_controldata reported no data page checksum version".to_owned())
 }

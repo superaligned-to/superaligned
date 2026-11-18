@@ -1,7 +1,5 @@
 use std::path::Path;
 
-use tokio::process::Command;
-
 use super::pins::{Pin, major_of};
 use super::{Install, Layout, cluster, dist, read_install, write_install};
 
@@ -165,7 +163,7 @@ async fn migrate(
     let (before, names) = (seen.0.as_str(), &seen.1);
     cluster::initdb(new, next, names.user, &[flag]).await?;
     let upgrade = |check: bool| {
-        let mut c = Command::new(cluster::bin(new, "pg_upgrade"));
+        let mut c = cluster::tool(new, "pg_upgrade");
         c.current_dir(&l.cluster)
             .arg("-b")
             .arg(old.join("bin"))

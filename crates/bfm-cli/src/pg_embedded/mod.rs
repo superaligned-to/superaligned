@@ -187,7 +187,7 @@ impl Running {
                 self.data.display()
             )
         })?;
-        let mut cmd = tokio::process::Command::new(cluster::bin(&self.dist, "pg_dump"));
+        let mut cmd = cluster::tool(&self.dist, "pg_dump");
         cmd.arg("-h").arg(&sock).args([
             "-p",
             &cluster::PORT.to_string(),
