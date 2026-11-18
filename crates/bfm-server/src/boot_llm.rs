@@ -16,6 +16,7 @@ type Key = (String, Option<String>);
 
 struct Routed {
     cfg: Config,
+    fixed: Option<Arc<dyn Transport>>,
     held: Mutex<Vec<(Key, Arc<dyn Transport>)>>,
 }
 
@@ -30,6 +31,9 @@ impl Routed {
         let entries = resolve(&self.cfg, &store);
         let e = Eff(&entries);
         let model = job.map(|j| model_for(&entries, j));
+        if let Some(t) = &self.fixed {
+            return Ok((Arc::clone(t), model));
+        }
         let key: Key = (
             e.string("llm_base_url"),
             e.str("llm_api_key").map(str::to_owned),
@@ -91,11 +95,16 @@ pub fn sync_models(cell: &ModelCell, entries: &StoreEntries) {
 }
 
 #[must_use]
-pub fn build_client(cfg: &Config, cell: &ModelCell) -> Arc<LlmClient> {
+pub fn build_client(
+    cfg: &Config,
+    cell: &ModelCell,
+    fixed: Option<Arc<dyn Transport>>,
+) -> Arc<LlmClient> {
     let read = Arc::clone(cell);
     Arc::new(create_llm_client(LlmOptions {
         transport: Arc::new(Routed {
             cfg: cfg.clone(),
+            fixed,
             held: Mutex::new(Vec::new()),
         }),
         max_in_flight: cfg.llm_concurrency.max(1) as usize,
@@ -133,6 +142,7 @@ mod tests {
             parse_config(&v, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
         let routed = Routed {
             cfg,
+            fixed: None,
             held: Mutex::new(Vec::new()),
         };
         let r = routed
@@ -217,6 +227,7 @@ mod tests {
             parse_config(&v, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
         let routed = Routed {
             cfg,
+            fixed: None,
             held: Mutex::new(Vec::new()),
         };
         for job in [Job::Judge, Job::Extraction] {
@@ -232,6 +243,59 @@ mod tests {
         let bodies = bodies.lock().unwrap_or_else(|p| p.into_inner()).clone();
         assert!(bodies[0].contains(r#""model":"jud-m""#), "{}", bodies[0]);
         assert!(bodies[1].contains(r#""model":"fast-m""#), "{}", bodies[1]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct Fixed(Arc<Mutex<Vec<String>>>);
+
+    impl Transport for Fixed {
+        fn complete<'a>(
+            &'a self,
+            request: TransportRequest,
+        ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
+            Box::pin(async move {
+                self.0
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .push(request.model);
+                Ok(CompletionResult {
+                    content: "ok".to_owned(),
+                    usage: None,
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_fixed_transport_replaces_the_endpoint_and_still_gets_the_job_model() {
+        let dir = tmp_dir("routed-fixed");
+        let _bound = bfm_store::testing::store_at(&dir);
+        let raw = format!(
+            r#"{{"data_dir":"{}","embedding_driver":"none","llm_base_url":"http://127.0.0.1:9/v1","model_fast":"fast-m","judge_model":"jud-m"}}"#,
+            dir.display()
+        );
+        let v = serde_json::from_str::<Value>(&raw).unwrap_or_else(|e| panic!("{e}"));
+        let cfg =
+            parse_config(&v, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let routed = Routed {
+            cfg,
+            fixed: Some(Arc::new(Fixed(Arc::clone(&seen)))),
+            held: Mutex::new(Vec::new()),
+        };
+        for job in [Job::Judge, Job::Extraction] {
+            let req = TransportRequest {
+                model: "ignored".to_owned(),
+                job: Some(job),
+                messages: vec![bfm_service::llm::user_message("hi")],
+                timeout_ms: 5000,
+                signal: None,
+            };
+            let res = routed.complete(req).await.unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(res.content, "ok");
+        }
+        let seen = seen.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        assert_eq!(seen, ["jud-m", "fast-m"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

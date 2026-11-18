@@ -7,6 +7,7 @@ use bfm_core::compat::{Env, env_value, process_env};
 use bfm_core::json::num;
 use bfm_service::config::{CacheDriver, Config, StorageDriver};
 use bfm_service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
+use bfm_service::llm::Transport;
 use bfm_service::llm::select::keyless_public_endpoint;
 use bfm_service::sanitize::{NeverStoreRule, parse_never_store};
 use bfm_service::service::{Clock, IDLE_FLUSH_INTERVAL, MemoryService, ServiceDeps};
@@ -61,6 +62,11 @@ pub struct BootOpts {
     pub quiet: bool,
     /// The ACLP callback port; unset follows `aclp_listen_port`, then the HTTP port plus one.
     pub aclp_port: Option<u16>,
+    /// A host-supplied model transport used instead of the one `llm_base_url` selects. The
+    /// job's model is still resolved from settings and passed in each request.
+    pub transport: Option<Arc<dyn Transport>>,
+    /// Host-supplied embeddings used instead of the configured embedding driver.
+    pub embeddings: Option<Arc<dyn Embeddings>>,
 }
 
 #[derive(Debug)]
@@ -250,13 +256,18 @@ async fn assemble<S: StorageLike + 'static>(
     let store = open_settings(&cfg).await.map_err(fail)?;
     phase("settings", &mut at);
     let entries = store.read().clone();
-    if let Some(note) = keyless_public_endpoint(&cfg) {
+    if opts.transport.is_none()
+        && let Some(note) = keyless_public_endpoint(&cfg)
+    {
         log::warn("server", &note, &[]);
     }
     let cell = models_cell(&cfg);
     sync_models(&cell, &entries);
-    let client = build_client(&cfg, &cell);
-    let embeddings = embeddings_of(&cfg)?;
+    let client = build_client(&cfg, &cell, opts.transport.clone());
+    let embeddings = match &opts.embeddings {
+        Some(e) => Some(Arc::clone(e)),
+        None => embeddings_of(&cfg)?,
+    };
     let never_store = never_store_of(&cfg)?;
     let clock = opts.clock.clone().unwrap_or_else(Clock::system);
     bfm_service::costs::set_clock(opts.clock.as_ref().map(|c| Arc::clone(&c.now)));
