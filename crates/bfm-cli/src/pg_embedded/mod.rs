@@ -74,12 +74,12 @@ impl Layout {
     }
 
     #[must_use]
-    pub fn password_file(&self) -> PathBuf {
+    pub(crate) fn password_file(&self) -> PathBuf {
         self.cluster.join("password")
     }
 
-    pub fn init_auth(&self) -> Result<Option<PathBuf>, String> {
-        if cfg!(unix) {
+    pub(crate) fn init_auth(&self) -> Result<Option<PathBuf>, String> {
+        if crate::platform::UNIX_SOCKETS {
             return Ok(None);
         }
         private_dir(&self.cluster)?;
@@ -92,30 +92,31 @@ impl Layout {
         Ok(Some(f))
     }
 
-    fn password(&self) -> String {
-        std::fs::read_to_string(self.password_file())
+    fn password(&self) -> Result<String, String> {
+        let f = self.password_file();
+        std::fs::read_to_string(&f)
             .map(|s| s.trim().to_owned())
-            .unwrap_or_default()
+            .map_err(|e| format!("{}: {e}", f.display()))
     }
 
-    #[must_use]
-    pub fn running_addr(&self) -> Option<cluster::Addr> {
-        cluster::pid_addr(&self.data(), &self.password())
+    pub fn running_addr(&self) -> Result<Option<cluster::Addr>, String> {
+        cluster::pid_addr(&self.data(), || self.password())
     }
 
     pub fn addr(&self) -> Result<cluster::Addr, String> {
-        if cfg!(unix) {
+        if crate::platform::UNIX_SOCKETS {
             return self.socket_dir().map(cluster::Addr::Socket);
         }
         self.init_auth()?;
         Ok(cluster::Addr::Tcp {
             port: cluster::free_port()?,
-            password: self.password(),
+            password: self.password()?,
         })
     }
 
     pub fn socket_dir(&self) -> Result<PathBuf, String> {
-        let uid = private_dir(&self.cluster)?;
+        let uid = private_dir(&self.cluster)?
+            .ok_or_else(|| format!("{}: no owner uid to name a socket", self.cluster.display()))?;
         let dir = cluster::socket_dir(&self.run(), &std::env::temp_dir(), uid);
         owned_private_dir(&dir, uid)?;
         Ok(dir)
@@ -173,21 +174,21 @@ pub fn write_install(l: &Layout, i: &Install) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(err)
 }
 
-pub fn private_dir(p: &Path) -> Result<u32, String> {
+pub fn private_dir(p: &Path) -> Result<Option<u32>, String> {
     let err = |e: std::io::Error| format!("{}: {e}", p.display());
     crate::platform::create_private_dir(p).map_err(err)?;
     let m = std::fs::symlink_metadata(p).map_err(err)?;
     if !m.is_dir() {
         return Err(format!("{} is not a directory", p.display()));
     }
-    if !crate::platform::is_owner_only_dir(&m) {
+    if crate::platform::is_owner_only_dir(&m) == Some(false) {
         crate::platform::set_mode(p, 0o700).map_err(err)?;
     }
     Ok(crate::platform::uid(&m))
 }
 
 pub fn owned_private_dir(p: &Path, uid: u32) -> Result<(), String> {
-    if private_dir(p)? != uid {
+    if private_dir(p)? != Some(uid) {
         return Err(format!("{} is owned by another user", p.display()));
     }
     Ok(())
@@ -198,14 +199,30 @@ pub fn not_installed() -> String {
     "embedded PostgreSQL is not installed; run `bfm postgres install` (memory never downloads it while serving)".to_owned()
 }
 
-#[derive(Debug)]
 pub struct Running {
     pub dsn: String,
-    password: String,
+    password: Option<String>,
     pub names: cluster::Names,
     pub started: bool,
     dist: PathBuf,
     data: PathBuf,
+}
+
+impl std::fmt::Debug for Running {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let dsn = match self.password.as_deref().filter(|p| !p.is_empty()) {
+            Some(p) => self.dsn.replace(p, "<redacted>"),
+            None => self.dsn.clone(),
+        };
+        f.debug_struct("Running")
+            .field("dsn", &dsn)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("names", &self.names)
+            .field("started", &self.started)
+            .field("dist", &self.dist)
+            .field("data", &self.data)
+            .finish()
+    }
 }
 
 impl Running {
@@ -215,8 +232,12 @@ impl Running {
 
     /// `pg_dump -Fc` of the memory database, streamed into `out`.
     pub async fn dump(&self, out: &Path) -> Result<(), String> {
-        let addr = cluster::pid_addr(&self.data, &self.password)
-            .ok_or_else(|| format!("{}: no address in postmaster.pid", self.data.display()))?;
+        let addr = cluster::pid_addr(&self.data, || {
+            self.password
+                .clone()
+                .ok_or_else(|| format!("{}: no password for a TCP cluster", self.data.display()))
+        })?
+        .ok_or_else(|| format!("{}: no address in postmaster.pid", self.data.display()))?;
         let mut cmd = cluster::tool(&self.dist, "pg_dump");
         cluster::connect(&mut cmd, &addr);
         cmd.args(["-U", self.names.user, "-d", self.names.db, "-Fc", "-Z", "6"]);
@@ -293,12 +314,12 @@ pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
     let data = l.data();
     if cluster::running(&dist, &data).await {
         let addr = l
-            .running_addr()
+            .running_addr()?
             .ok_or_else(|| format!("{}: no address in postmaster.pid", data.display()))?;
         let names = cluster::ensure_db(&dist, &addr).await?;
         return Ok(Running {
             dsn: cluster::dsn(&addr, &names),
-            password: l.password(),
+            password: addr.password().map(str::to_owned),
             names,
             started: false,
             dist,
@@ -316,7 +337,7 @@ pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
     };
     Ok(Running {
         dsn: cluster::dsn(&addr, &names),
-        password: l.password(),
+        password: addr.password().map(str::to_owned),
         names,
         started: true,
         dist,

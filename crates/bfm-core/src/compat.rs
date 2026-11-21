@@ -15,7 +15,14 @@ pub fn env_of<const N: usize>(pairs: [(&str, &str); N]) -> Env {
 
 #[must_use]
 pub fn process_env() -> Env {
-    std::env::vars().collect()
+    let key = |k: String| {
+        if cfg!(windows) {
+            k.to_ascii_uppercase()
+        } else {
+            k
+        }
+    };
+    std::env::vars().map(|(k, v)| (key(k), v)).collect()
 }
 
 #[must_use]
@@ -26,6 +33,13 @@ pub fn env_value(env: &Env, name: &str) -> Option<String> {
 #[must_use]
 pub fn env_var(name: &str) -> Option<String> {
     env_value(&process_env(), name)
+}
+
+#[must_use]
+pub fn home_dir(env: &Env) -> Option<String> {
+    ["HOME", "USERPROFILE"]
+        .iter()
+        .find_map(|k| env_value(env, k))
 }
 
 #[must_use]
@@ -57,6 +71,15 @@ mod tests {
                 Some("n")
             );
         }
+    }
+
+    #[test]
+    fn home_prefers_home_then_a_nonempty_userprofile() {
+        let both = env_of([("HOME", "/h"), ("USERPROFILE", "C:\\Users\\u")]);
+        assert_eq!(home_dir(&both).as_deref(), Some("/h"));
+        let win = env_of([("HOME", ""), ("USERPROFILE", "C:\\Users\\u")]);
+        assert_eq!(home_dir(&win).as_deref(), Some("C:\\Users\\u"));
+        assert_eq!(home_dir(&env_of([("USERPROFILE", "")])), None);
     }
 
     #[test]

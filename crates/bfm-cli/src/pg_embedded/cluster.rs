@@ -11,10 +11,33 @@ pub const SOCKET_MAX: usize = 103;
 pub const CONF: &str = "memory.conf";
 const INCLUDE: &str = "include_if_exists = 'memory.conf'";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Addr {
     Socket(PathBuf),
     Tcp { port: u16, password: String },
+}
+
+impl Addr {
+    #[must_use]
+    pub(crate) fn password(&self) -> Option<&str> {
+        match self {
+            Self::Socket(_) => None,
+            Self::Tcp { password, .. } => Some(password),
+        }
+    }
+}
+
+impl std::fmt::Debug for Addr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Socket(p) => f.debug_tuple("Socket").field(p).finish(),
+            Self::Tcp { port, .. } => f
+                .debug_struct("Tcp")
+                .field("port", port)
+                .field("password", &"<redacted>")
+                .finish(),
+        }
+    }
 }
 
 pub const LOOPBACK: &str = "127.0.0.1";
@@ -158,21 +181,27 @@ pub async fn running(dist: &Path, data: &Path) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-#[must_use]
-pub fn pid_addr(data: &Path, password: &str) -> Option<Addr> {
-    let pid = std::fs::read_to_string(data.join("postmaster.pid")).ok()?;
+pub fn pid_addr(
+    data: &Path,
+    password: impl FnOnce() -> Result<String, String>,
+) -> Result<Option<Addr>, String> {
+    let Ok(pid) = std::fs::read_to_string(data.join("postmaster.pid")) else {
+        return Ok(None);
+    };
     let mut lines = pid.lines().skip(3).map(str::trim);
-    let port = lines.next()?.parse::<u16>().ok()?;
+    let Some(port) = lines.next().and_then(|p| p.parse::<u16>().ok()) else {
+        return Ok(None);
+    };
     match lines.next().filter(|s| !s.is_empty()) {
-        Some(sock) => Some(Addr::Socket(PathBuf::from(sock))),
-        None => Some(Addr::Tcp {
+        Some(sock) => Ok(Some(Addr::Socket(PathBuf::from(sock)))),
+        None => Ok(Some(Addr::Tcp {
             port,
-            password: password.to_owned(),
-        }),
+            password: password()?,
+        })),
     }
 }
 
-pub fn free_port() -> Result<u16, String> {
+pub(crate) fn free_port() -> Result<u16, String> {
     std::net::TcpListener::bind((LOOPBACK, 0))
         .and_then(|l| l.local_addr())
         .map(|a| a.port())
@@ -359,28 +388,43 @@ mod tests {
     }
 
     #[test]
+    fn debug_output_hides_the_tcp_password() {
+        let d = format!("{:?}", tcp(49152));
+        assert!(!d.contains("s3cret"), "{d}");
+        assert!(d.contains("49152"), "{d}");
+        assert_eq!(tcp(1).password(), Some("s3cret"));
+        assert_eq!(Addr::Socket(PathBuf::from("/s")).password(), None);
+    }
+
+    #[test]
     fn postmaster_pid_names_the_socket_or_the_tcp_port() {
         let d = std::env::temp_dir().join(format!("nm-pid-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::create_dir_all(&d);
-        assert_eq!(pid_addr(&d, "pw"), None);
+        let pw = || Ok("pw".to_owned());
+        let unread = || -> Result<String, String> { panic!("password read for a socket") };
+        assert_eq!(pid_addr(&d, unread), Ok(None));
         let _ = std::fs::write(
             d.join("postmaster.pid"),
             "123\n/data\n1700000000\n5432\n/tmp/memory-501\n\n  1234   5678\nready   \n",
         );
         assert_eq!(
-            pid_addr(&d, "pw"),
-            Some(Addr::Socket(PathBuf::from("/tmp/memory-501")))
+            pid_addr(&d, unread),
+            Ok(Some(Addr::Socket(PathBuf::from("/tmp/memory-501"))))
         );
         let _ = std::fs::write(
             d.join("postmaster.pid"),
             "123\nC:/data\n1700000000\n49152\n\n127.0.0.1\n  1234   5678\nready   \n",
         );
         assert_eq!(
-            pid_addr(&d, "pw"),
-            Some(Addr::Tcp {
+            pid_addr(&d, pw),
+            Ok(Some(Addr::Tcp {
                 port: 49152,
                 password: "pw".to_owned()
-            })
+            }))
+        );
+        assert_eq!(
+            pid_addr(&d, || Err("password: missing".to_owned())),
+            Err("password: missing".to_owned())
         );
         let _ = std::fs::remove_dir_all(&d);
     }

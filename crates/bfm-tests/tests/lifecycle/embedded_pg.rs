@@ -72,7 +72,10 @@ impl Drop for Halt {
                     .output();
             }
         }
-        if let Ok(uid) = std::fs::metadata(&self.0.cluster).map(|m| bfm_cli::platform::uid(&m)) {
+        if let Some(uid) = std::fs::metadata(&self.0.cluster)
+            .ok()
+            .and_then(|m| bfm_cli::platform::uid(&m))
+        {
             let sock = cluster::socket_dir(&self.0.run(), &std::env::temp_dir(), uid);
             if sock != self.0.run() {
                 let _ = std::fs::remove_dir_all(sock);
@@ -169,7 +172,11 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
     assert_eq!(cfg.storage_driver, StorageDriver::Postgres);
     assert_eq!(cfg.database_url.as_deref(), Some(first.dsn.as_str()));
     let conf = std::fs::read_to_string(l.data().join(cluster::CONF)).unwrap_or_default();
-    match l.running_addr().unwrap_or_else(|| panic!("no address")) {
+    match l
+        .running_addr()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("no address"))
+    {
         cluster::Addr::Socket(sock) => {
             assert!(cluster::socket_len(&sock) <= cluster::SOCKET_MAX);
             assert!(cluster::socket_len(&l.run()) > cluster::SOCKET_MAX);

@@ -95,8 +95,11 @@ async fn status(l: &Layout) -> Vec<String> {
     if dist::installed(&dist) && cluster::running(&dist, &l.data()).await {
         out.push(format!(
             "running: yes, {}",
-            l.running_addr()
-                .map_or_else(|| "address unknown".to_owned(), |a| cluster::describe(&a))
+            match l.running_addr() {
+                Ok(Some(a)) => cluster::describe(&a),
+                Ok(None) => "address unknown".to_owned(),
+                Err(e) => format!("address unknown ({e})"),
+            }
         ));
     } else {
         out.push("running: no".to_owned());

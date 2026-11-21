@@ -124,9 +124,17 @@ async fn embedded(home: &str, data_dir: &str, r: &mut Report) {
         );
         return;
     }
-    let Some(addr) = l.running_addr() else {
-        r.out.push("storage: cluster running".to_owned());
-        return;
+    let addr = match l.running_addr() {
+        Ok(Some(a)) => a,
+        Ok(None) => {
+            r.out.push("storage: cluster running".to_owned());
+            return;
+        }
+        Err(e) => {
+            r.err
+                .push(format!("storage: cluster running but unreachable: {e}"));
+            return;
+        }
     };
     match vector_mode(&cluster::dsn(&addr, &cluster::NEW)).await {
         Ok(m) => r.out.push(format!(
