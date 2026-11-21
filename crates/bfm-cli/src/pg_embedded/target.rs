@@ -83,6 +83,7 @@ pub fn target(h: &Host) -> Result<&'static str, String> {
             (_, true) => "x86_64-unknown-linux-gnu",
             (_, false) => "x86_64-unknown-linux-musl",
         }),
+        "windows" if arch == "x86_64" => Ok("x86_64-pc-windows-msvc"),
         os => Err(format!("embedded PostgreSQL is not supported on {os}")),
     }
 }
@@ -127,6 +128,10 @@ mod tests {
                 h("linux", "aarch64", false, None),
                 Ok("aarch64-unknown-linux-musl"),
             ),
+            (
+                h("windows", "x86_64", false, None),
+                Ok("x86_64-pc-windows-msvc"),
+            ),
         ];
         for (host, want) in cases {
             assert_eq!(
@@ -140,7 +145,7 @@ mod tests {
         }
     }
 
-    fn cases_targets() -> [&'static str; 6] {
+    fn cases_targets() -> [&'static str; 7] {
         [
             "aarch64-apple-darwin",
             "x86_64-apple-darwin",
@@ -148,6 +153,7 @@ mod tests {
             "x86_64-unknown-linux-musl",
             "aarch64-unknown-linux-gnu",
             "aarch64-unknown-linux-musl",
+            "x86_64-pc-windows-msvc",
         ]
     }
 
@@ -166,7 +172,7 @@ mod tests {
                 .unwrap_or_default()
                 .contains("unknown")
         );
-        assert!(target(&h("windows", "x86_64", false, None)).is_err());
+        assert!(target(&h("windows", "aarch64", false, None)).is_err());
         assert!(target(&h("linux", "riscv64", true, None)).is_err());
         assert_eq!(macos_major("15.7.1\n"), Some(15));
         assert_eq!(macos_major("26.5.2"), Some(26));

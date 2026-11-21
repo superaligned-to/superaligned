@@ -1,11 +1,15 @@
 use super::*;
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
+
 fn home() -> PathBuf {
     let p = std::env::temp_dir().join(format!("nm-pgh-{}", uuid::Uuid::new_v4()));
     let _ = std::fs::create_dir_all(&p);
     p
 }
 
+#[cfg(unix)]
 fn mode(p: &Path) -> u32 {
     std::fs::metadata(p).map_or(0, |m| m.permissions().mode() & 0o777)
 }
@@ -37,6 +41,7 @@ fn binaries_are_shared_and_each_data_dir_gets_its_own_cluster() {
     assert_eq!(b.log(), Path::new("/srv/bench/store/postgres/postgres.log"));
 }
 
+#[cfg(unix)]
 #[test]
 fn each_cluster_gets_its_own_socket_dir() {
     let h = home();
@@ -69,8 +74,11 @@ fn install_json_round_trips_privately() {
     let i = Install::of(&pin);
     assert_eq!(write_install(&l, &i), Ok(()));
     assert_eq!(read_install(&l), Ok(Some(i)));
-    assert_eq!(mode(&l.install_file()), 0o600);
-    assert_eq!(mode(&l.root), 0o700);
+    #[cfg(unix)]
+    {
+        assert_eq!(mode(&l.install_file()), 0o600);
+        assert_eq!(mode(&l.root), 0o700);
+    }
     let raw = std::fs::read_to_string(l.install_file()).unwrap_or_default();
     assert!(raw.contains("\"pg\": \"18.6.1\""), "{raw}");
     assert!(
@@ -83,6 +91,7 @@ fn install_json_round_trips_privately() {
     let _ = std::fs::remove_dir_all(&h);
 }
 
+#[cfg(unix)]
 #[test]
 fn private_dirs_are_tightened_and_symlinks_refused() {
     let h = home();
@@ -161,9 +170,9 @@ async fn a_missing_cluster_beside_an_upgrade_backup_is_not_reinitialized() {
     let pin = pins::pin("aarch64-apple-darwin").unwrap_or_else(|| panic!("no pin"));
     let inst = Install::of(&pin);
     let _ = write_install(&l, &inst);
-    let bin = l.dist(&inst.pg, &inst.target).join("bin");
-    let _ = std::fs::create_dir_all(&bin);
-    let _ = std::fs::write(bin.join("postgres"), "");
+    let pg = cluster::bin(&l.dist(&inst.pg, &inst.target), "postgres");
+    let _ = std::fs::create_dir_all(pg.parent().unwrap_or(Path::new(".")));
+    let _ = std::fs::write(&pg, "");
     let backup = l.cluster.join("data.pg17-1700000000");
     let _ = std::fs::create_dir_all(&backup);
     let err = ensure_running(&l).await.err().unwrap_or_default();
@@ -172,6 +181,7 @@ async fn a_missing_cluster_beside_an_upgrade_backup_is_not_reinitialized() {
     let _ = std::fs::remove_dir_all(&h);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_dump_lands_in_the_file_and_a_failed_one_leaves_none() {
     let h = home();

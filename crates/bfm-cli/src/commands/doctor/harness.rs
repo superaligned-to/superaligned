@@ -118,6 +118,5 @@ fn check_aclp(i: &Install, hs: &[&&str], out: &mut Vec<String>, err: &mut Vec<St
 }
 
 pub fn is_executable(p: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    crate::platform::is_executable(std::path::Path::new(p))
 }

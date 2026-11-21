@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use bfm_core::compat::Env;
 use serde_json::Value;
 
@@ -28,10 +26,9 @@ pub fn ours(rows: &[Row]) -> Option<&Row> {
 const NEED: &str = "ACLP hooks need Node.js 22+ and either the aclp CLI (npm i -g @superaligned/aclp) or npx on PATH";
 
 pub fn on_path(name: &str, env: &Env) -> Option<String> {
-    env.get("PATH")?
-        .split(':')
-        .filter(|d| !d.is_empty())
-        .map(|d| Path::new(d).join(name))
+    std::env::split_paths(env.get("PATH")?)
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(|d| d.join(name))
         .find(|p| p.is_file())
         .map(|p| p.to_string_lossy().into_owned())
 }

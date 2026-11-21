@@ -1,5 +1,4 @@
 use std::io::{Read as _, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
@@ -67,11 +66,10 @@ async fn download(client: &reqwest::Client, url: &str, part: &Path) -> Result<()
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(|e| format!("download {url}: {e}"))?;
-    let mut f = std::fs::OpenOptions::new()
+    let mut f = crate::platform::private_opts()
         .write(true)
         .create(true)
         .truncate(true)
-        .mode(0o600)
         .open(part)
         .map_err(err)?;
     while let Some(chunk) = res

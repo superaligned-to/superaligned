@@ -16,7 +16,7 @@ use bfm_tests::{TempDir, temp_dir};
 use serde_json::Value;
 use tokio_postgres::NoTls;
 
-const PG17: [(&str, &str); 6] = [
+const PG17: [(&str, &str); 7] = [
     (
         "aarch64-apple-darwin",
         "f4b2ff0587d80b6f22bf09ec2d133a3c2949b6423318d3fed0f4ddddddf2f004",
@@ -41,6 +41,10 @@ const PG17: [(&str, &str); 6] = [
         "aarch64-unknown-linux-musl",
         "1791b7126eafafa519996fcca88f5c4066e659879d73fe7bcceacb994de02776",
     ),
+    (
+        "x86_64-pc-windows-msvc",
+        "9855f1b2a9acf127e148fbdd929ef118bfe2fc095c9358a7da74bdc02cedfc27",
+    ),
 ];
 
 fn enabled() -> bool {
@@ -61,16 +65,14 @@ impl Drop for Halt {
         };
         for d in dists.flatten() {
             for data in [self.0.data(), self.0.cluster.join("data.next")] {
-                let _ = std::process::Command::new(d.path().join("bin/pg_ctl"))
+                let _ = std::process::Command::new(cluster::bin(&d.path(), "pg_ctl"))
                     .arg("-D")
                     .arg(&data)
                     .args(["-m", "immediate", "-w", "stop"])
                     .output();
             }
         }
-        if let Ok(uid) =
-            std::fs::metadata(&self.0.cluster).map(|m| std::os::unix::fs::MetadataExt::uid(&m))
-        {
+        if let Ok(uid) = std::fs::metadata(&self.0.cluster).map(|m| bfm_cli::platform::uid(&m)) {
             let sock = cluster::socket_dir(&self.0.run(), &std::env::temp_dir(), uid);
             if sock != self.0.run() {
                 let _ = std::fs::remove_dir_all(sock);
@@ -166,12 +168,18 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
     assert!(first.started);
     assert_eq!(cfg.storage_driver, StorageDriver::Postgres);
     assert_eq!(cfg.database_url.as_deref(), Some(first.dsn.as_str()));
-    let sock = cluster::pid_socket(&l.data()).unwrap_or_else(|| panic!("no socket"));
-    assert!(cluster::socket_len(&sock) <= cluster::SOCKET_MAX);
-    assert!(cluster::socket_len(&l.run()) > cluster::SOCKET_MAX);
-    assert!(!sock.starts_with(&l.cluster), "{}", sock.display());
     let conf = std::fs::read_to_string(l.data().join(cluster::CONF)).unwrap_or_default();
-    assert!(conf.contains("listen_addresses = ''"), "{conf}");
+    match l.running_addr().unwrap_or_else(|| panic!("no address")) {
+        cluster::Addr::Socket(sock) => {
+            assert!(cluster::socket_len(&sock) <= cluster::SOCKET_MAX);
+            assert!(cluster::socket_len(&l.run()) > cluster::SOCKET_MAX);
+            assert!(!sock.starts_with(&l.cluster), "{}", sock.display());
+            assert!(conf.contains("listen_addresses = ''"), "{conf}");
+        }
+        cluster::Addr::Tcp { .. } => {
+            assert!(conf.contains("listen_addresses = '127.0.0.1'"), "{conf}");
+        }
+    }
 
     let backend = open_backend(&cfg).await.unwrap_or_else(|e| panic!("{e}"));
     backend.close().await;
@@ -244,11 +252,7 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
     let body = config(&home, "postgres-embedded").to_json_value();
     std::fs::write(&cfg_file, bfm_core::toml_json::to_string(&body))
         .unwrap_or_else(|e| panic!("{e}"));
-    let mut perm = std::fs::metadata(&cfg_file)
-        .unwrap_or_else(|e| panic!("{e}"))
-        .permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut perm, 0o600);
-    std::fs::set_permissions(&cfg_file, perm).unwrap_or_else(|e| panic!("{e}"));
+    bfm_cli::platform::set_mode(&cfg_file, 0o600).unwrap_or_else(|e| panic!("{e}"));
     let sys = Sys {
         home: home.clone(),
         cwd: home.clone(),

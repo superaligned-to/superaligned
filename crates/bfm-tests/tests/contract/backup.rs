@@ -149,8 +149,7 @@ fn config(home: &Path, name: &str, data: &Path, url: &str, backups: &Path) -> St
         name,
         &bfm_core::toml_json::to_string(&raw_config(data, url, backups)),
     );
-    use std::os::unix::fs::PermissionsExt as _;
-    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    let _ = bfm_cli::platform::set_mode(&path, 0o600);
     path.to_string_lossy().into_owned()
 }
 
@@ -293,8 +292,7 @@ async fn backups_are_off_until_configured() {
             .collect(),
         )),
     );
-    use std::os::unix::fs::PermissionsExt as _;
-    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    let _ = bfm_cli::platform::set_mode(&path, 0o600);
     let c = path.to_string_lossy().into_owned();
     let (code, _, err) = cli(home.path(), &["backup", "now", "--config", &c]).await;
     assert_eq!(code, 1);

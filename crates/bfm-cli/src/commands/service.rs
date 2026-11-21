@@ -549,15 +549,13 @@ async fn install_boot<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>
 
 pub fn write_mode(path: &str, body: &str, mode: u32) -> std::io::Result<()> {
     use std::io::Write as _;
-    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-    let mut f = std::fs::OpenOptions::new()
+    let mut f = crate::platform::opts(mode)
         .write(true)
         .create(true)
         .truncate(true)
-        .mode(mode)
         .open(path)?;
     f.write_all(body.as_bytes())?;
-    f.set_permissions(std::fs::Permissions::from_mode(mode))
+    crate::platform::set_mode(Path::new(path), mode)
 }
 
 async fn uninstall<O: Ops>(c: &SvcCtx<'_, O>) -> CommandResult {

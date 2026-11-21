@@ -85,16 +85,13 @@ pub fn activation(aclp_url: Option<&str>) -> Vec<Vec<String>> {
 }
 
 fn executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    p.metadata()
-        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    crate::platform::is_executable(p)
 }
 
 pub fn on_path(cmd: &str, path_env: Option<&str>) -> Option<PathBuf> {
-    path_env?
-        .split(':')
-        .filter(|d| !d.is_empty())
-        .map(|d| Path::new(d).join(cmd))
+    std::env::split_paths(path_env?)
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(|d| d.join(cmd))
         .find(|p| executable(p))
 }
 
@@ -153,8 +150,8 @@ pub fn activate(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn tmp_bin(script: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!(
             "bfm-openclaw-{}-{}",
             std::process::id(),
@@ -163,7 +160,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let cli = dir.join("openclaw");
         let _ = std::fs::write(&cli, script);
-        let _ = std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755));
+        let _ = crate::platform::set_mode(&cli, 0o755);
         dir
     }
 
@@ -184,6 +181,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn gateway_subprocess_uses_the_selected_install_home() {
         let probe = std::env::temp_dir().join(format!("bfm-openclaw-home-{}", std::process::id()));

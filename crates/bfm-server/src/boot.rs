@@ -113,6 +113,7 @@ impl Booted {
     }
 }
 
+#[cfg(unix)]
 async fn wait_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     let (Ok(mut term), Ok(mut int)) = (
@@ -125,6 +126,13 @@ async fn wait_signal() {
     tokio::select! {
         _ = term.recv() => {},
         _ = int.recv() => {},
+    }
+}
+
+#[cfg(not(unix))]
+async fn wait_signal() {
+    if tokio::signal::ctrl_c().await.is_err() {
+        std::future::pending::<()>().await;
     }
 }
 

@@ -3,7 +3,6 @@
 //! `export --format markdown` write this layout.
 
 use std::io::Write as _;
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use bfm_core::frontmatter::{parse_memory, serialize_memory};
@@ -119,10 +118,9 @@ pub fn append(root: &Path, key: &str, body: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let mut f = std::fs::OpenOptions::new()
+    let mut f = crate::platform::private_opts()
         .append(true)
         .create(true)
-        .mode(0o600)
         .open(&path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     f.write_all(body.as_bytes())

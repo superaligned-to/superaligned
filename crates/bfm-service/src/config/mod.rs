@@ -35,7 +35,10 @@ pub fn secret_env_value(env: &Env, key: &str) -> Option<String> {
 
 #[must_use]
 pub fn default_home() -> String {
-    std::env::var("HOME").unwrap_or_else(|_| "/".to_owned())
+    ["HOME", "USERPROFILE"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok())
+        .unwrap_or_else(|| "/".to_owned())
 }
 
 pub(crate) fn join_path(base: &str, rest: &str) -> String {
