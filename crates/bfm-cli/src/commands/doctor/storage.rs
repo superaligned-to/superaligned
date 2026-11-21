@@ -124,14 +124,14 @@ async fn embedded(home: &str, data_dir: &str, r: &mut Report) {
         );
         return;
     }
-    let Some(sock) = cluster::pid_socket(&l.data()) else {
+    let Some(addr) = l.running_addr() else {
         r.out.push("storage: cluster running".to_owned());
         return;
     };
-    match vector_mode(&cluster::dsn(&sock, &cluster::NEW)).await {
+    match vector_mode(&cluster::dsn(&addr, &cluster::NEW)).await {
         Ok(m) => r.out.push(format!(
             "storage: cluster running on {}, vectors {m}",
-            sock.display()
+            cluster::describe(&addr)
         )),
         Err(e) => r
             .err

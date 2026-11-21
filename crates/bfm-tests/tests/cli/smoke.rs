@@ -1,6 +1,5 @@
 #![recursion_limit = "256"]
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use bfm_cli::dispatch::main_fn;
@@ -8,7 +7,9 @@ use bfm_cli::result::CommandResult;
 use bfm_cli::sys::Sys;
 use bfm_core::compat::Env;
 use bfm_tests::{TempDir, temp_dir};
+#[cfg(unix)]
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+#[cfg(unix)]
 use tokio::net::TcpListener;
 
 fn args(items: &[&str]) -> Vec<String> {
@@ -29,6 +30,7 @@ async fn cli(a: &[&str], home: &Path, cwd: &Path) -> CommandResult {
     main_fn(&args(a), &sys_in(home, cwd)).await
 }
 
+#[cfg(unix)]
 fn aclp_tools() -> TempDir {
     let bin = temp_dir("cli-smoke-bin-");
     std::fs::write(bin.path().join("node"), "").unwrap_or_else(|e| panic!("{e}"));
@@ -38,11 +40,11 @@ fn aclp_tools() -> TempDir {
         "#!/bin/sh\ncase \"$*\" in *\"server list\"*) echo '[]';; *) echo ok;; esac\n",
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    std::fs::set_permissions(&aclp, std::fs::Permissions::from_mode(0o755))
-        .unwrap_or_else(|e| panic!("{e}"));
+    bfm_cli::platform::set_mode(&aclp, 0o755).unwrap_or_else(|e| panic!("{e}"));
     bin
 }
 
+#[cfg(unix)]
 async fn cli_with_tools(a: &[&str], home: &Path, cwd: &Path, bin: &Path) -> CommandResult {
     let mut sys = sys_in(home, cwd);
     sys.env
@@ -81,12 +83,13 @@ fn workspace() -> Ws {
     if let Err(e) = std::fs::write(&file, raw) {
         panic!("{e}");
     }
-    if let Err(e) = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)) {
+    if let Err(e) = bfm_cli::platform::set_mode(&file, 0o600) {
         panic!("{e}");
     }
     Ws { dir, home }
 }
 
+#[cfg(unix)]
 fn use_home_config(ws: &Ws) {
     let directory = ws.home.path().join(".bfm");
     if let Err(e) = std::fs::create_dir_all(&directory) {
@@ -97,7 +100,7 @@ fn use_home_config(ws: &Ws) {
     if let Err(e) = std::fs::write(&config, raw) {
         panic!("{e}");
     }
-    if let Err(e) = std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)) {
+    if let Err(e) = bfm_cli::platform::set_mode(&config, 0o600) {
         panic!("{e}");
     }
 }
@@ -106,6 +109,7 @@ fn joined(v: &[String]) -> String {
     v.join("\n")
 }
 
+#[cfg(unix)]
 async fn mode_server(mode: &'static str) -> String {
     let listener = match TcpListener::bind("127.0.0.1:0").await {
         Ok(l) => l,
@@ -143,6 +147,7 @@ async fn the_command_table_returns_expected_exit_codes() {
     assert!(joined(&unknown.err).contains("unknown command: frobnicate"));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
     let ws = workspace();
@@ -236,10 +241,14 @@ async fn export_writes_a_header_and_a_private_file() {
         .await;
     assert_eq!(to_file.exit_code, 0);
     assert!(to_file.out.is_empty());
-    let mode = std::fs::metadata(&file)
-        .map(|m| m.permissions().mode() & 0o777)
-        .unwrap_or(0);
-    assert_eq!(mode, 0o600);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&file)
+            .map(|m| m.permissions().mode() & 0o777)
+            .unwrap_or(0);
+        assert_eq!(mode, 0o600);
+    }
     let empty = ws.run(&["ingest-log", "--config", &cfg]).await;
     assert_eq!((empty.exit_code, empty.out.len()), (0, 0));
 }
@@ -348,7 +357,7 @@ async fn help_and_usage_leave_the_home_untouched() {
         dir.display()
     );
     let _ = std::fs::write(&cfg, raw);
-    let _ = std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o600));
+    let _ = bfm_cli::platform::set_mode(&cfg, 0o600);
     let before = snapshot(home.path());
     for a in [
         &["install", "--help"][..],
@@ -373,7 +382,7 @@ fn write_cfg(file: &Path, data: &Path) {
         bfm_store::testing::fresh_url()
     );
     let _ = std::fs::write(file, raw);
-    let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));
+    let _ = bfm_cli::platform::set_mode(file, 0o600);
 }
 
 async fn exports(home: &Path, cwd: &Path, env: &[(&str, &str)]) -> CommandResult {

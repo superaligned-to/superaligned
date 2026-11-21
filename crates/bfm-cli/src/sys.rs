@@ -10,9 +10,9 @@ pub struct Sys {
 impl Sys {
     pub fn process() -> Self {
         let env = process_env();
-        let home = std::env::var("HOME")
-            .ok()
-            .filter(|h| !h.is_empty())
+        let home = ["HOME", "USERPROFILE"]
+            .iter()
+            .find_map(|k| std::env::var(k).ok().filter(|h| !h.is_empty()))
             .unwrap_or_else(|| "/".to_owned());
         let cwd = std::env::current_dir()
             .map(|p| p.to_string_lossy().into_owned())

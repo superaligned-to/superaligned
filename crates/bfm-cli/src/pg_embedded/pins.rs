@@ -34,7 +34,7 @@ pub fn major_of(version: &str) -> Option<u32> {
     version.trim().split('.').next()?.parse().ok()
 }
 
-pub const PINS: [Pin; 6] = [
+pub const PINS: [Pin; 7] = [
     Pin {
         version: PG,
         target: "aarch64-apple-darwin",
@@ -70,6 +70,12 @@ pub const PINS: [Pin; 6] = [
         target: "aarch64-unknown-linux-musl",
         sha256: "d33d7d3249d7cf7ae72f35aaa20e46d30bdc1c17f4d102b2b3a39d618848ea8b",
         size: 101_544_928,
+    },
+    Pin {
+        version: PG,
+        target: "x86_64-pc-windows-msvc",
+        sha256: "0c0c845626ed77c605d716051c9e8df3368d07fbbd9f61ea39a4c5c0536fde7e",
+        size: 48_696_865,
     },
 ];
 
@@ -108,7 +114,16 @@ mod tests {
             "https://github.com/theseus-rs/postgresql-binaries/releases/download/18.6.1/postgresql-18.6.1-aarch64-apple-darwin.tar.gz"
         );
         assert_eq!(p.major(), 18);
-        assert_eq!(pin("x86_64-pc-windows-msvc"), None);
+        let w = pin("x86_64-pc-windows-msvc").unwrap_or_else(|| panic!("no windows pin"));
+        assert_eq!(
+            w.url(),
+            "https://github.com/theseus-rs/postgresql-binaries/releases/download/18.6.1/postgresql-18.6.1-x86_64-pc-windows-msvc.tar.gz"
+        );
+        assert_eq!(
+            w.sha256,
+            "0c0c845626ed77c605d716051c9e8df3368d07fbbd9f61ea39a4c5c0536fde7e"
+        );
+        assert_eq!(pin("aarch64-pc-windows-msvc"), None);
         assert_eq!(major_of("17\n"), Some(17));
         assert_eq!(major_of("x"), None);
     }

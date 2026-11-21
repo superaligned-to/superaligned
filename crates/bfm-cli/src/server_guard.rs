@@ -1,4 +1,4 @@
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{File, TryLockError};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -85,12 +85,10 @@ pub fn try_exclusive(path: &Path) -> std::io::Result<Option<File>> {
 }
 
 fn open_lock(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    OpenOptions::new()
+    crate::platform::private_opts()
         .create(true)
         .truncate(false)
         .write(true)
-        .mode(0o600)
         .open(path)
 }
 

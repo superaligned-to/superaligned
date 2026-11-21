@@ -29,9 +29,11 @@ use bfm_service::import_admin::{
     DocumentSource, ImportJobStart, ImportJobs, JobState, content_hash_of, documents_path_for,
     list_documents,
 };
+#[cfg(unix)]
+use bfm_service::import_sources::read_path_source;
 use bfm_service::import_sources::{
     ImportSourceCode, ImportSourceError, ImportSourceKind, UrlFetchOptions, fetch_url_source,
-    is_public_address, parse_import_source, read_path_source,
+    is_public_address, parse_import_source,
 };
 use bfm_service::llm::{
     CompleteRequest, CompletionResult, LlmClient, LlmError, LlmOptions, Schema, Tier, Transport,

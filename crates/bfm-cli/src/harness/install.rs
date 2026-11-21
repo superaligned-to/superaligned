@@ -1,6 +1,5 @@
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use serde_json::{Map, Value};
@@ -233,15 +232,14 @@ pub fn write_atomic(target: &str, contents: &str, mode: u32) -> Result<(), Insta
     fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
     let tmp = format!("{target}.memory-{}.tmp", std::process::id());
     let res = (|| {
-        let mut f = fs::OpenOptions::new()
+        let mut f = crate::platform::opts(mode)
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(mode)
             .open(&tmp)?;
         f.write_all(contents.as_bytes())?;
         drop(f);
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
+        crate::platform::set_mode(Path::new(&tmp), mode)?;
         fs::rename(&tmp, target)
     })();
     if let Err(e) = res {

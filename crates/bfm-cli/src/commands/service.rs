@@ -466,7 +466,7 @@ fn own_dir(dir: &Path, uid: Option<u32>, gid: Option<u32>) -> std::io::Result<()
         return Ok(());
     }
     std::fs::create_dir_all(dir)?;
-    std::os::unix::fs::chown(dir, uid, gid)
+    crate::platform::chown(dir, uid, gid)
 }
 
 async fn install_boot<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> CommandResult {
@@ -549,15 +549,13 @@ async fn install_boot<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>
 
 pub fn write_mode(path: &str, body: &str, mode: u32) -> std::io::Result<()> {
     use std::io::Write as _;
-    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-    let mut f = std::fs::OpenOptions::new()
+    let mut f = crate::platform::opts(mode)
         .write(true)
         .create(true)
         .truncate(true)
-        .mode(mode)
         .open(path)?;
     f.write_all(body.as_bytes())?;
-    f.set_permissions(std::fs::Permissions::from_mode(mode))
+    crate::platform::set_mode(Path::new(path), mode)
 }
 
 async fn uninstall<O: Ops>(c: &SvcCtx<'_, O>) -> CommandResult {
@@ -1113,6 +1111,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&h);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn install_boot_replaces_the_agent_with_a_system_daemon() {
         let h = temp();

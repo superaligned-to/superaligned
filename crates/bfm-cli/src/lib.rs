@@ -11,6 +11,7 @@ pub mod http;
 pub mod install_paths;
 pub mod mcp_bridge;
 pub mod pg_embedded;
+pub mod platform;
 pub mod private_file;
 pub mod prompt;
 pub mod result;

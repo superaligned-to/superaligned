@@ -634,18 +634,13 @@ impl Drop for TempDir {
 }
 
 fn real_scratch(registry: &str) -> Result<Scratch, String> {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = std::env::temp_dir().join(format!("memory-probe-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not make a scratch dir: {e}"))?;
-    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    let _ = crate::platform::set_mode(&dir, 0o700);
     let guard = TempDir(dir.to_string_lossy().into_owned());
     std::fs::write(dir.join("servers.json"), registry)
         .map_err(|e| format!("could not stage the registry: {e}"))?;
-    let _ = std::fs::set_permissions(
-        dir.join("servers.json"),
-        std::fs::Permissions::from_mode(0o600),
-    );
+    let _ = crate::platform::set_mode(&dir.join("servers.json"), 0o600);
     let health = dir.join("health.json");
     Ok(Scratch {
         dir: dir.to_string_lossy().into_owned(),

@@ -93,10 +93,10 @@ async fn status(l: &Layout) -> Vec<String> {
         Plan::Fresh | Plan::Same => {}
     }
     if dist::installed(&dist) && cluster::running(&dist, &l.data()).await {
-        let sock = cluster::pid_socket(&l.data());
         out.push(format!(
-            "running: yes, socket {}",
-            sock.map_or_else(|| "unknown".to_owned(), |s| s.display().to_string())
+            "running: yes, {}",
+            l.running_addr()
+                .map_or_else(|| "address unknown".to_owned(), |a| cluster::describe(&a))
         ));
     } else {
         out.push("running: no".to_owned());

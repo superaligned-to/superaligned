@@ -84,14 +84,14 @@ pub async fn run(l: &Layout, u: &Upgrade, stamp: &str) -> Result<Vec<String>, St
     if cluster::running(&old, &data).await {
         return Err("the embedded cluster is running; stop `bfm serve` first".to_owned());
     }
-    let sock = l.socket_dir()?;
+    let addr = l.addr()?;
     let next = l.cluster.join("data.next");
     if next.exists() {
         std::fs::remove_dir_all(&next).map_err(|e| format!("{}: {e}", next.display()))?;
     }
 
-    cluster::start(&old, &data, &l.log(), &sock).await?;
-    let before = cluster::fingerprint(&old, &sock, &cluster::NEW).await;
+    cluster::start(&old, &data, &l.log(), &addr).await?;
+    let before = cluster::fingerprint(&old, &addr, &cluster::NEW).await;
     cluster::stop(&old, &data).await?;
     let before = before?;
 
@@ -106,7 +106,7 @@ pub async fn run(l: &Layout, u: &Upgrade, stamp: &str) -> Result<Vec<String>, St
         &old,
         &new,
         &next,
-        &sock,
+        &addr,
         flag,
         &(before.clone(), cluster::NEW),
     )
@@ -156,12 +156,12 @@ async fn migrate(
     old: &Path,
     new: &Path,
     next: &Path,
-    sock: &Path,
+    addr: &cluster::Addr,
     flag: &str,
     seen: &(String, cluster::Names),
 ) -> Result<(), String> {
     let (before, names) = (seen.0.as_str(), &seen.1);
-    cluster::initdb(new, next, names.user, &[flag]).await?;
+    cluster::initdb(new, next, names.user, l.init_auth()?.as_deref(), &[flag]).await?;
     let upgrade = |check: bool| {
         let mut c = cluster::tool(new, "pg_upgrade");
         c.current_dir(&l.cluster)
@@ -173,9 +173,11 @@ async fn migrate(
             .arg(l.data())
             .arg("-D")
             .arg(next)
-            .arg("-s")
-            .arg(sock)
             .args(["-U", names.user]);
+        match addr {
+            cluster::Addr::Socket(sock) => c.arg("-s").arg(sock),
+            cluster::Addr::Tcp { password, .. } => c.env("PGPASSWORD", password),
+        };
         if check {
             c.arg("--check");
         }
@@ -187,8 +189,8 @@ async fn migrate(
     cluster::exec(&mut upgrade(false))
         .await
         .map_err(|e| format!("pg_upgrade failed: {e}"))?;
-    cluster::start(new, next, &l.log(), sock).await?;
-    let after = cluster::fingerprint(new, sock, names).await;
+    cluster::start(new, next, &l.log(), addr).await?;
+    let after = cluster::fingerprint(new, addr, names).await;
     cluster::stop(new, next).await?;
     let after = after?;
     if after != before {
@@ -232,10 +234,10 @@ mod tests {
     }
 
     fn fake_dist(l: &Layout, version: &str) {
-        let bin = l.dist(version, "t").join("bin");
-        let _ = std::fs::create_dir_all(&bin);
+        let dist = l.dist(version, "t");
+        let _ = std::fs::create_dir_all(dist.join("bin"));
         for b in ["postgres", "initdb", "pg_ctl", "psql", "pg_upgrade"] {
-            let _ = std::fs::write(bin.join(b), "");
+            let _ = std::fs::write(cluster::bin(&dist, b), "");
         }
     }
 

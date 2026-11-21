@@ -138,47 +138,34 @@ fn host_for(address: &str) -> &str {
 
 impl Ops for RealOps {
     fn identify(&self, pid: u32) -> Option<String> {
-        let out = std::process::Command::new("ps")
-            .args(["-o", "lstart=,command=", "-p", &pid.to_string()])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())?;
-        let line = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        (!line.is_empty()).then_some(line)
+        crate::platform::identify(pid)
     }
 
     fn signal(&self, pid: u32, sig: &str) {
-        let _ = std::process::Command::new("kill")
-            .args([format!("-{sig}"), pid.to_string()])
-            .stderr(std::process::Stdio::null())
-            .status();
+        crate::platform::signal(pid, sig);
     }
 
     fn launch(&self, args: &[String], log_path: &str, cwd: &str) -> Option<u32> {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        use std::os::unix::fs::PermissionsExt as _;
-        use std::os::unix::process::CommandExt as _;
         if let Some(dir) = Path::new(log_path).parent() {
             std::fs::create_dir_all(dir).ok()?;
         }
-        let log = std::fs::OpenOptions::new()
+        let log = crate::platform::private_opts()
             .create(true)
             .append(true)
-            .mode(0o600)
             .open(log_path)
             .ok()?;
-        std::fs::set_permissions(log_path, std::fs::Permissions::from_mode(0o600)).ok()?;
+        crate::platform::set_mode(Path::new(log_path), 0o600).ok()?;
         let err = log.try_clone().ok()?;
         let exe = std::env::current_exe().ok()?;
-        let child = std::process::Command::new(exe)
-            .args(args)
-            .current_dir(cwd)
-            .stdin(std::process::Stdio::null())
-            .stdout(log)
-            .stderr(err)
-            .process_group(0)
-            .spawn()
-            .ok()?;
+        let child = crate::platform::spawn_detached(
+            std::process::Command::new(exe)
+                .args(args)
+                .current_dir(cwd)
+                .stdin(std::process::Stdio::null())
+                .stdout(log)
+                .stderr(err),
+        )
+        .ok()?;
         Some(child.id())
     }
 
