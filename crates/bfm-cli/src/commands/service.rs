@@ -555,7 +555,7 @@ pub fn write_mode(path: &str, body: &str, mode: u32) -> std::io::Result<()> {
         .truncate(true)
         .open(path)?;
     f.write_all(body.as_bytes())?;
-    crate::platform::set_mode(Path::new(path), mode)
+    crate::platform::set_file_mode(&f, mode)
 }
 
 async fn uninstall<O: Ops>(c: &SvcCtx<'_, O>) -> CommandResult {

@@ -89,9 +89,10 @@ fn executable(p: &Path) -> bool {
 }
 
 pub fn on_path(cmd: &str, path_env: Option<&str>) -> Option<PathBuf> {
+    let names = crate::platform::exe_names(cmd, std::env::var("PATHEXT").ok().as_deref());
     std::env::split_paths(path_env?)
         .filter(|d| !d.as_os_str().is_empty())
-        .map(|d| d.join(cmd))
+        .flat_map(|d| names.iter().map(move |n| d.join(n)))
         .find(|p| executable(p))
 }
 

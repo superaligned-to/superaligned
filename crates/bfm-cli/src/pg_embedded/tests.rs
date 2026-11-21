@@ -98,7 +98,9 @@ fn private_dirs_are_tightened_and_symlinks_refused() {
     let d = h.join("a/b");
     let _ = std::fs::create_dir_all(&d);
     let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755));
-    let uid = private_dir(&d).unwrap_or_else(|e| panic!("{e}"));
+    let uid = private_dir(&d)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("no uid"));
     assert_eq!(mode(&d), 0o700);
     assert_eq!(owned_private_dir(&d, uid), Ok(()));
     assert!(owned_private_dir(&d, uid + 1).is_err());
@@ -111,6 +113,66 @@ fn private_dirs_are_tightened_and_symlinks_refused() {
             .contains("not a directory")
     );
     let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn a_missing_password_file_is_an_error_naming_it() {
+    let h = home();
+    let l = Layout::at(&h.to_string_lossy(), &h.join("data").to_string_lossy());
+    let e = l.password().err().unwrap_or_default();
+    assert!(e.contains(&l.password_file().display().to_string()), "{e}");
+    let _ = std::fs::create_dir_all(&l.cluster);
+    let _ = std::fs::write(l.password_file(), "pw\n");
+    assert_eq!(l.password(), Ok("pw".to_owned()));
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_clusters_use_a_socket_and_never_touch_a_password() {
+    let h = home();
+    let l = Layout::at(&h.to_string_lossy(), &h.join("data").to_string_lossy());
+    assert_eq!(l.init_auth(), Ok(None));
+    assert!(matches!(l.addr(), Ok(cluster::Addr::Socket(_))));
+    assert!(!l.password_file().exists());
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[cfg(not(unix))]
+#[test]
+fn non_unix_clusters_get_a_password_and_loopback_tcp() {
+    let h = home();
+    let l = Layout::at(&h.to_string_lossy(), &h.join("data").to_string_lossy());
+    assert_eq!(l.init_auth(), Ok(Some(l.password_file())));
+    let pw = l.password().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!pw.is_empty());
+    match l.addr() {
+        Ok(cluster::Addr::Tcp { port, password }) => {
+            assert!(port > 0);
+            assert_eq!(password, pw);
+        }
+        other => panic!("{other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn debug_output_hides_the_password_and_the_one_in_the_dsn() {
+    let addr = cluster::Addr::Tcp {
+        port: 49152,
+        password: "s3cret".to_owned(),
+    };
+    let run = Running {
+        dsn: cluster::dsn(&addr, &cluster::NEW),
+        password: addr.password().map(str::to_owned),
+        names: cluster::NEW,
+        started: true,
+        dist: PathBuf::from("/d"),
+        data: PathBuf::from("/x"),
+    };
+    let d = format!("{run:?}");
+    assert!(!d.contains("s3cret"), "{d}");
+    assert!(d.contains("127.0.0.1:49152"), "{d}");
 }
 
 #[tokio::test]
