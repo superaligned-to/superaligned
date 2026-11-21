@@ -15,7 +15,14 @@ pub fn env_of<const N: usize>(pairs: [(&str, &str); N]) -> Env {
 
 #[must_use]
 pub fn process_env() -> Env {
-    std::env::vars().collect()
+    let key = |k: String| {
+        if cfg!(windows) {
+            k.to_ascii_uppercase()
+        } else {
+            k
+        }
+    };
+    std::env::vars().map(|(k, v)| (key(k), v)).collect()
 }
 
 #[must_use]

@@ -116,13 +116,13 @@ pub(crate) fn exe_names(cmd: &str, pathext: Option<&str>) -> Vec<String> {
 
 #[cfg(any(not(unix), test))]
 fn with_exts(cmd: &str, pathext: &str) -> Vec<String> {
-    std::iter::once(cmd.to_owned())
-        .chain(
-            pathext
-                .split(';')
-                .filter(|e| !e.is_empty())
-                .map(|e| format!("{cmd}{e}")),
-        )
+    if Path::new(cmd).extension().is_some() {
+        return vec![cmd.to_owned()];
+    }
+    pathext
+        .split(';')
+        .filter(|e| !e.is_empty())
+        .map(|e| format!("{cmd}{e}"))
         .collect()
 }
 
@@ -229,12 +229,12 @@ mod tests {
     }
 
     #[test]
-    fn pathext_adds_each_extension_after_the_bare_name() {
+    fn pathext_skips_the_bare_name_unless_it_has_an_extension() {
         assert_eq!(
             with_exts("node", ".COM;.EXE;;.CMD"),
-            ["node", "node.COM", "node.EXE", "node.CMD"]
+            ["node.COM", "node.EXE", "node.CMD"]
         );
-        assert_eq!(with_exts("node", ""), ["node"]);
+        assert_eq!(with_exts("node.exe", ".COM;.EXE"), ["node.exe"]);
     }
 
     #[cfg(unix)]
