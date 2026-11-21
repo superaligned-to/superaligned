@@ -466,7 +466,7 @@ fn own_dir(dir: &Path, uid: Option<u32>, gid: Option<u32>) -> std::io::Result<()
         return Ok(());
     }
     std::fs::create_dir_all(dir)?;
-    std::os::unix::fs::chown(dir, uid, gid)
+    crate::platform::chown(dir, uid, gid)
 }
 
 async fn install_boot<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> CommandResult {
@@ -1111,6 +1111,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&h);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn install_boot_replaces_the_agent_with_a_system_daemon() {
         let h = temp();

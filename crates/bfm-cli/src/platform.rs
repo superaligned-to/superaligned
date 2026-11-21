@@ -38,6 +38,16 @@ pub fn set_mode(p: &Path, mode: u32) -> io::Result<()> {
     }
 }
 
+pub fn chown(p: &Path, uid: Option<u32>, gid: Option<u32>) -> io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::chown(p, uid, gid);
+    #[cfg(not(unix))]
+    {
+        let _ = (p, uid, gid);
+        Ok(())
+    }
+}
+
 pub fn create_private_dir(p: &Path) -> io::Result<()> {
     let mut b = DirBuilder::new();
     b.recursive(true);
