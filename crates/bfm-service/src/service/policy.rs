@@ -81,9 +81,7 @@ pub fn vocabulary_for(cfg: &Config) -> Result<Vocabulary, String> {
         return Ok(Vocabulary::default());
     }
 
-    let dir = ["HOME", "USERPROFILE"]
-        .iter()
-        .find_map(|k| std::env::var(k).ok())
+    let dir = bfm_core::compat::home_dir(&bfm_core::compat::process_env())
         .map(|h| std::path::PathBuf::from(bfm_core::compat::state_dir(&h)).join("profiles"));
 
     resolve(&cfg.profiles, &DEFAULT_RESERVED, PRESETS, dir.as_deref())

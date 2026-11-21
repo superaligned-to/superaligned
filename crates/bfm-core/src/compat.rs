@@ -29,6 +29,13 @@ pub fn env_var(name: &str) -> Option<String> {
 }
 
 #[must_use]
+pub fn home_dir(env: &Env) -> Option<String> {
+    ["HOME", "USERPROFILE"]
+        .iter()
+        .find_map(|k| env_value(env, k))
+}
+
+#[must_use]
 pub fn state_dir(home: &str) -> String {
     format!("{}/.bfm", home.trim_end_matches('/'))
 }
@@ -57,6 +64,15 @@ mod tests {
                 Some("n")
             );
         }
+    }
+
+    #[test]
+    fn home_prefers_home_then_a_nonempty_userprofile() {
+        let both = env_of([("HOME", "/h"), ("USERPROFILE", "C:\\Users\\u")]);
+        assert_eq!(home_dir(&both).as_deref(), Some("/h"));
+        let win = env_of([("HOME", ""), ("USERPROFILE", "C:\\Users\\u")]);
+        assert_eq!(home_dir(&win).as_deref(), Some("C:\\Users\\u"));
+        assert_eq!(home_dir(&env_of([("USERPROFILE", "")])), None);
     }
 
     #[test]

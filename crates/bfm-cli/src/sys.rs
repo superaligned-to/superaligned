@@ -1,4 +1,4 @@
-use bfm_core::compat::{Env, process_env};
+use bfm_core::compat::{Env, home_dir, process_env};
 
 #[derive(Clone, Debug)]
 pub struct Sys {
@@ -10,10 +10,7 @@ pub struct Sys {
 impl Sys {
     pub fn process() -> Self {
         let env = process_env();
-        let home = ["HOME", "USERPROFILE"]
-            .iter()
-            .find_map(|k| std::env::var(k).ok().filter(|h| !h.is_empty()))
-            .unwrap_or_else(|| "/".to_owned());
+        let home = home_dir(&env).unwrap_or_else(|| "/".to_owned());
         let cwd = std::env::current_dir()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| ".".to_owned());

@@ -4,7 +4,7 @@
 //! `validate` is the validator the file and the settings patch path share, and
 //! `parse` is the reader, the loader and the discovery chains.
 
-use bfm_core::compat::{Env, env_value};
+use bfm_core::compat::{Env, env_value, home_dir, process_env};
 use serde_json::{Map, Value};
 
 pub struct SecretEnv {
@@ -35,10 +35,7 @@ pub fn secret_env_value(env: &Env, key: &str) -> Option<String> {
 
 #[must_use]
 pub fn default_home() -> String {
-    ["HOME", "USERPROFILE"]
-        .iter()
-        .find_map(|k| std::env::var(k).ok())
-        .unwrap_or_else(|| "/".to_owned())
+    home_dir(&process_env()).unwrap_or_else(|| "/".to_owned())
 }
 
 pub(crate) fn join_path(base: &str, rest: &str) -> String {
