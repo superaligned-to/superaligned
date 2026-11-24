@@ -7,6 +7,7 @@ All notable changes to BFM. Generated from conventional commits with `git cliff 
 ### Features
 
 - **server:** Let a host process supply the model transport and embeddings at boot
+- **api:** Add links to a stored memory with POST /v1/memories/{id}/links
 
 ### Fixes
 

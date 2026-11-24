@@ -7,6 +7,7 @@ All notable changes to `bfm`. Generated with git-cliff from commits under `sdks/
 ### Features
 
 - **sdk-rust:** Write sources and links, patch attributes with `update`, and read graph attributes and edge labels
+- **sdk-rust:** Add links to a stored memory with `link`
 
 ## [0.2.0] - 2026-11-17
 

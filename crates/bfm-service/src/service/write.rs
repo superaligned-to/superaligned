@@ -12,7 +12,7 @@ use crate::fault::Fault;
 use crate::agent_identity::AgentIdentity;
 use crate::persist::{PersistDeps, PersistRequest, Provenance, persist_facts};
 use crate::provenance::{
-    ATTRIBUTES_MAX, AttributePatch, parse_attribute_patch, parse_links, parse_sources,
+    ATTRIBUTES_MAX, AttributePatch, LINKS_MAX, parse_attribute_patch, parse_links, parse_sources,
 };
 
 use super::{MemoryService, ServiceCode};
@@ -235,6 +235,88 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             "links[{i}].targetId names no stored memory: {}",
             link.target_id
         )))
+    }
+
+    pub async fn add_links(
+        &self,
+        context: &AccessContext<'_>,
+        raw_id: &Value,
+        raw_links: &Value,
+    ) -> Result<MemoryFile, Fault> {
+        let links = parse_links(raw_links)?;
+        let file = self.read(context, raw_id).await?;
+        let fm = &file.frontmatter;
+        let namespace = fm
+            .get("namespace")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if !context.can_write(&namespace) {
+            return Err(Fault::service(
+                ServiceCode::Forbidden,
+                "memory namespace is not writable",
+            ));
+        }
+        let id = fm.id().unwrap_or_default().to_owned();
+        for (i, link) in links.iter().enumerate() {
+            if link.target_id == id {
+                return Err(Fault::bad_request(format!(
+                    "links[{i}].targetId names the memory itself"
+                )));
+            }
+            self.link_target(i, link, context.read_namespaces).await?;
+        }
+        let lock = write_lock_path(&self.data_dir, &namespace);
+        let (file, changed) = with_state_lock(&lock, || self.append_links(&id, &links)).await?;
+        if changed {
+            self.reindex(&namespace).await;
+        }
+        Ok(file)
+    }
+
+    async fn append_links(
+        &self,
+        id: &str,
+        links: &[MemoryLink],
+    ) -> Result<(MemoryFile, bool), Fault> {
+        let missing = || Fault::not_found(format!("no such memory: {id}"));
+        let file = self
+            .storage
+            .get_memory_by_id(id, None)
+            .await?
+            .ok_or_else(missing)?;
+        let mut held = match file.frontmatter.get("links") {
+            Some(Value::Array(items)) => items.clone(),
+            _ => Vec::new(),
+        };
+        let before = held.len();
+        for link in links {
+            let kind = link.kind.as_str();
+            let dup = held.iter().any(|l| {
+                l.get("kind").and_then(Value::as_str) == Some(kind)
+                    && l.get("targetId").and_then(Value::as_str) == Some(link.target_id.as_str())
+            });
+            if !dup {
+                held.push(serde_json::to_value(link).map_err(|e| Fault::internal(e.to_string()))?);
+            }
+        }
+        if held.len() == before {
+            return Ok((file, false));
+        }
+        if held.len() > LINKS_MAX {
+            return Err(Fault::bad_request(format!(
+                "a memory holds at most {LINKS_MAX} links"
+            )));
+        }
+        let mut update = MemoryPatch::new();
+        update.set("links", Value::Array(held));
+        update.set("updated", self.now());
+        let file = self
+            .storage
+            .update_memory(id, &update, &[])
+            .await?
+            .ok_or_else(missing)?;
+        Ok((file, true))
     }
 
     pub async fn update_attributes(

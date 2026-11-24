@@ -106,6 +106,20 @@
     "responses": { "200": { "ref": "MemoryFile" } },
     "errors": [400, 403, 404, 413]
   },
+  "POST /v1/memories/{id}/links": {
+    "operationId": "memories.link",
+    "tag": "memories",
+    "coverage": "full",
+    "summary": "Add links from one memory to stored memories",
+    "description": "links takes the entries a write takes and draws the same edges, so a link back to a memory written later can close a cycle. The memory is changed in place: it keeps its id and content and no new memory is written. A link the memory already holds, by kind and target, is kept as stored and adding it again is not an error; a request that adds nothing writes nothing. An invalid link, a link to the memory itself or a link to a memory that is not stored refuses the whole request with 400. A memory holds at most 50 links. The reply is the updated memory.",
+    "body": {
+      "ref": "MemoryLinksAdd",
+      "required": true,
+      "example": { "links": [{ "kind": "supports", "targetId": "mem-c54d686ee84cb4196aa70fc8" }] }
+    },
+    "responses": { "200": { "ref": "MemoryFile" } },
+    "errors": [400, 403, 404, 413]
+  },
   "DELETE /v1/memories/{id}": {
     "operationId": "memories.forget",
     "tag": "memories",

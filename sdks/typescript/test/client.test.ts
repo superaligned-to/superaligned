@@ -91,6 +91,32 @@ describe('requests', () => {
     expect(m.calls.length).toBe(1)
   })
 
+  it('memories.link posts the links and decodes the file', async () => {
+    const m = mockFetch(() =>
+      json({
+        content: 'x',
+        frontmatter: { id: 'a/b', links: [{ kind: 'supports', targetId: 'mem-2' }] },
+      }),
+    )
+    const c = await clientOf(m.fetch)
+    const links = [
+      { kind: 'supports', targetId: 'mem-2' },
+      { kind: 'relation', targetId: 'mem-3', label: 'rests_on', weight: 0.5 },
+    ] as const
+    const file = await Effect.runPromise(c.memories.link('a/b', { links }))
+    expect(m.calls[0]?.method).toBe('POST')
+    expect(m.calls[0]?.url.pathname).toBe('/v1/memories/a%2Fb/links')
+    expect(m.calls[0]?.body).toEqual({ links })
+    expect(file.frontmatter.links?.[0]?.targetId).toBe('mem-2')
+    const refused = await Effect.runPromise(
+      Effect.flip(
+        c.memories.link('a/b', { links: [{ kind: 'supports', targetId: 'm', weight: 2 }] }),
+      ),
+    )
+    expect(refused._tag).toBe('InvalidRequest')
+    expect(m.calls.length).toBe(1)
+  })
+
   it('memories.update patches the attributes and decodes the file', async () => {
     const m = mockFetch(() =>
       json({

@@ -3,7 +3,7 @@ pub const MAX_BODY: usize = 1_000_000;
 pub const HEALTHZ_PRODUCT: &str = "bfm";
 pub const OLD_HEALTHZ_PRODUCT: &str = "memory";
 
-pub const ROUTES: [&str; 28] = [
+pub const ROUTES: [&str; 29] = [
     "GET /v1/health",
     "GET /v1/diagnostics",
     "GET /v1/settings",
@@ -12,6 +12,7 @@ pub const ROUTES: [&str; 28] = [
     "POST /v1/memories/confirm",
     "GET /v1/memories/{id}",
     "PATCH /v1/memories/{id}",
+    "POST /v1/memories/{id}/links",
     "DELETE /v1/memories/{id}",
     "GET /v1/graph",
     "POST /v1/recalls",
@@ -70,6 +71,10 @@ mod tests {
         assert_eq!(
             match_route(&ROUTES, "GET /v1/memories/m_1"),
             Some(("GET /v1/memories/{id}", Some("m_1")))
+        );
+        assert_eq!(
+            match_route(&ROUTES, "POST /v1/memories/m_1/links"),
+            Some(("POST /v1/memories/{id}/links", Some("m_1")))
         );
         assert_eq!(
             match_route(&ROUTES, "POST /v1/corrections/c_9/undo"),

@@ -120,6 +120,12 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
       client.memories.update(linked.id ?? '', { structuredAttributes: { owner: null } }),
     )
     expect(cleared.frontmatter.attributeEdits?.length).toBe(2)
+    const back = { links: [{ kind: 'elaborates', targetId: linked.id ?? '' }] } as const
+    const cycle = await run(client.memories.link(id, back))
+    expect(cycle.frontmatter.links?.map((l) => l.targetId)).toEqual([linked.id])
+    expect((await run(client.memories.link(id, back))).frontmatter.links).toEqual(
+      cycle.frontmatter.links,
+    )
 
     expect((await run(client.memories.forget(id))).forgotten).toBe(true)
     expect((await Effect.runPromise(Effect.flip(client.memories.get(id))))._tag).toBe('NotFound')

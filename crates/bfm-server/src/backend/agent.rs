@@ -282,6 +282,11 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .await
             .map(|file| Out::Json(memory_file_json(&file)))
             .map_err(|f| fail_of(&f)),
+        "POST /v1/memories/{id}/links" => svc
+            .add_links(access, &id(), body.get("links").unwrap_or(&Value::Null))
+            .await
+            .map(|file| Out::Json(memory_file_json(&file)))
+            .map_err(|f| fail_of(&f)),
         "GET /v1/health" => Ok(Out::Json(health_json(
             svc.health().await,
             &svc.settings().0,

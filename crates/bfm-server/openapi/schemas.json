@@ -184,6 +184,18 @@
       }
     }
   },
+  "MemoryLinksAdd": {
+    "type": "object",
+    "required": ["links"],
+    "properties": {
+      "links": {
+        "type": "array",
+        "maxItems": 50,
+        "items": { "$ref": "#/components/schemas/MemoryLink" },
+        "description": "Edges to add from this memory to stored memories; one per kind and target."
+      }
+    }
+  },
   "MemoryWritten": {
     "type": "object",
     "required": ["id", "duplicate"],

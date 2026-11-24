@@ -416,6 +416,67 @@ fn the_graph_returns_edge_labels_and_weights_and_attributes_on_request() {
     });
 }
 
+#[test]
+fn links_added_to_a_stored_memory_close_a_cycle_and_repeat_as_a_no_op() {
+    run(|port| async move {
+        let a = write(port, &fact("The importer ships on Friday.")).await;
+        let b = write(
+            port,
+            &with(
+                fact("QA signed off on the importer."),
+                json!({"links": [{"kind": "supports", "targetId": a}]}),
+            ),
+        )
+        .await;
+        let path = format!("/v1/memories/{a}/links");
+        let back = json!({"kind": "relation", "label": "rests_on", "targetId": b, "weight": 0.4});
+        let body = json!({"links": [back, {"kind": "elaborates", "targetId": b}]});
+        let res = post(port, &path, &body).await;
+        assert_eq!(res.status, 200, "{}", res.body);
+        let fm = get(port, &format!("/v1/memories/{a}")).await.body["frontmatter"].clone();
+        assert_eq!(fm, res.body["frontmatter"]);
+        assert_eq!(fm["id"], a.as_str());
+        assert_eq!(fm["links"], body["links"], "{fm}");
+
+        let graph = get(port, "/v1/graph").await.body;
+        assert_eq!(edge(&graph, &b, "supports")["to"], a.as_str());
+        let relation = edge(&graph, &a, "relation");
+        assert_eq!(relation["to"], b.as_str());
+        assert_eq!(relation["label"], "rests_on");
+        assert_eq!(relation["weight"], 0.4);
+        assert_eq!(edge(&graph, &a, "elaborates")["to"], b.as_str());
+
+        let again = json!({"links": [
+            {"kind": "relation", "label": "other", "targetId": b, "weight": 0.9},
+            {"kind": "elaborates", "targetId": b}
+        ]});
+        let same = post(port, &path, &again).await;
+        assert_eq!(same.status, 200, "{}", same.body);
+        assert_eq!(same.body["frontmatter"], fm, "a link already held");
+        let listed = get(port, "/v1/memories").await;
+        assert_eq!(listed.body["items"].as_array().map(Vec::len), Some(2));
+
+        for bad in [
+            json!({}),
+            json!({"links": {}}),
+            json!({"links": [{"kind": "blocks", "targetId": b}]}),
+            json!({"links": [{"kind": "relation", "targetId": b}]}),
+            json!({"links": [{"kind": "supports", "targetId": a}]}),
+            json!({"links": [{"kind": "corrects", "targetId": b}, {"kind": "supports", "targetId": "mem-00000000deadbeef"}]}),
+        ] {
+            let res = post(port, &path, &bad).await;
+            assert_eq!(res.status, 400, "{bad} {}", res.body);
+            assert_eq!(res.body["error"]["code"], "invalid_request");
+        }
+        let kept = get(port, &format!("/v1/memories/{a}")).await.body["frontmatter"].clone();
+        assert_eq!(kept, fm, "a refused request adds nothing");
+
+        let missing = post(port, "/v1/memories/mem-00000000deadbeef/links", &body).await;
+        assert_eq!(missing.status, 404, "{}", missing.body);
+        assert_eq!(missing.body["error"]["code"], "not_found");
+    });
+}
+
 async fn replaced_pair(port: u16) -> (String, String) {
     let keyed =
         json!({"entityRef": "project:importer", "structuredAttributes": {"field": "ship_day"}});

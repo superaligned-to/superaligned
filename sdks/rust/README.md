@@ -50,7 +50,8 @@ async fn main() -> Result<(), bfm::Error> {
 Writing the same content twice returns the existing id with `duplicate: true`.
 
 A write can say where the claim came from and how it relates to stored
-memories. `update` then changes a memory's attributes in place.
+memories. `update` then changes a memory's attributes in place, and `link`
+adds links to a stored memory, so a link back can close a cycle.
 
 ```rust,no_run
 use bfm::{AttributesPatch, Client, Link, LinkKind, Source, Write};
@@ -69,6 +70,8 @@ async fn cite(bfm: &Client, earlier: &str) -> Result<(), bfm::Error> {
         let patch = AttributesPatch::new().set("owner", "platform").remove("draft");
         let file = bfm.memories().update(&id, &patch).await?;
         println!("{:?}", file.frontmatter.structured_attributes);
+        let back = [Link::new(LinkKind::Elaborates, &id)];
+        bfm.memories().link(earlier, &back).await?;
     }
     Ok(())
 }

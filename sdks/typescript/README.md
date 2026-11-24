@@ -100,15 +100,15 @@ An error's message never contains the bearer token, a request body or a prompt.
 
 ## What it covers
 
-| Group      | Methods                                              |
-| ---------- | ---------------------------------------------------- |
-| `health`   | `health()`                                           |
-| `memories` | `write`, `list`, `search`, `get`, `update`, `forget` |
-| `recalls`  | `run`, `list`, `feedback`                            |
-| `turns`    | `send`                                               |
-| `ingest`   | `send`, one item or a batch                          |
+| Group      | Methods                                                      |
+| ---------- | ------------------------------------------------------------ |
+| `health`   | `health()`                                                   |
+| `memories` | `write`, `list`, `search`, `get`, `update`, `link`, `forget` |
+| `recalls`  | `run`, `list`, `feedback`                                    |
+| `turns`    | `send`                                                       |
+| `ingest`   | `send`, one item or a batch                                  |
 
-`memories.write` takes `sources`, where the claim came from, and `links`, edges to stored memories. `memories.update` merges keys into one memory's `structuredAttributes`: a string sets a key and `null` removes it. `memories.get` also returns a replaced memory, with `frontmatter.status` `superseded` and `frontmatter.supersededBy` naming its successor.
+`memories.write` takes `sources`, where the claim came from, and `links`, edges to stored memories. `memories.update` merges keys into one memory's `structuredAttributes`: a string sets a key and `null` removes it. `memories.link` adds links to a stored memory, so a link back to a memory written later can close a cycle; a link it already holds is kept. `memories.get` also returns a replaced memory, with `frontmatter.status` `superseded` and `frontmatter.supersededBy` naming its successor.
 
 `memories.search` needs an embedding provider configured on the server. The other server routes, such as the ingest log, the ingest queue, imports and the settings, are not in this client yet.
 
