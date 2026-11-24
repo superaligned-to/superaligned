@@ -232,6 +232,12 @@ async fn write_then_recall_against_a_real_server() {
     );
     assert_eq!(patched.frontmatter.links[0].target_id, id);
     assert_eq!(patched.frontmatter.attribute_edits.len(), 1);
+    let back = [Link::new(LinkKind::Elaborates, &linked)];
+    let cycle = client.memories().link(&id, &back).await.unwrap();
+    assert_eq!(cycle.frontmatter.links.len(), 1);
+    assert_eq!(cycle.frontmatter.links[0].target_id, linked);
+    let again = client.memories().link(&id, &back).await.unwrap();
+    assert_eq!(again.frontmatter.links, cycle.frontmatter.links);
 
     let graph = client.graph_with_attributes(None).await.unwrap();
     let node = graph.nodes.iter().find(|n| n.id == linked).unwrap();

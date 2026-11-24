@@ -42,6 +42,24 @@ overlong quote refuses the whole write with `400`. A write that repeats a stored
 memory or an `idempotencyKey` answers `duplicate: true` and stores nothing, so
 its sources and links are not added to the memory already held.
 
+## Add links to a stored memory
+
+`POST /v1/memories/{id}/links` adds links from a memory that is already stored.
+`links` takes the entries a write takes, so a link back to a memory written
+later can close a cycle. The memory is changed in place and the reply is the
+updated memory.
+
+```bash
+curl -fsS localhost:8787/v1/memories/mem-c54d686ee84cb4196aa70fc8/links \
+  -H 'Content-Type: application/json' \
+  -d '{"links":[{"kind":"supports","targetId":"mem-0b1f2a3c4d5e6f708192a3b4"}]}'
+```
+
+A link the memory already holds, by `kind` and `targetId`, is kept as stored,
+so sending it again changes nothing. An invalid link, a link to the memory
+itself or a target that is not stored refuses the whole request with `400`, and
+an unknown `{id}` answers `404`. A memory holds at most 50 links.
+
 ## Change a memory's attributes
 
 `PATCH /v1/memories/{id}` merges keys into `structuredAttributes`. A string

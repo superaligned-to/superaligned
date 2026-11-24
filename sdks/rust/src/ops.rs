@@ -33,6 +33,7 @@ pub(crate) const MEMORIES_LIST: Op = op("memories.list", Verb::Get, "/v1/memorie
 pub(crate) const MEMORIES_WRITE: Op = op("memories.write", Verb::Post, "/v1/memories");
 pub(crate) const MEMORIES_GET: Op = op("memories.get", Verb::Get, "/v1/memories/{id}");
 pub(crate) const MEMORIES_UPDATE: Op = op("memories.update", Verb::Patch, "/v1/memories/{id}");
+pub(crate) const MEMORIES_LINK: Op = op("memories.link", Verb::Post, "/v1/memories/{id}/links");
 pub(crate) const MEMORIES_FORGET: Op = op("memories.forget", Verb::Delete, "/v1/memories/{id}");
 pub(crate) const GRAPH: Op = op("graph", Verb::Get, "/v1/graph");
 pub(crate) const RECALLS_RUN: Op = op("recalls.run", Verb::Post, "/v1/recalls");
@@ -48,6 +49,7 @@ pub(crate) const ALL: &[Op] = &[
     MEMORIES_WRITE,
     MEMORIES_GET,
     MEMORIES_UPDATE,
+    MEMORIES_LINK,
     MEMORIES_FORGET,
     GRAPH,
     RECALLS_RUN,

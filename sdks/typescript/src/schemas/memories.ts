@@ -42,6 +42,11 @@ export const MemoryAttributesPatch = Schema.Struct({
 })
 export type MemoryAttributesPatch = typeof MemoryAttributesPatch.Type
 
+export const MemoryLinksAdd = Schema.Struct({
+  links: Schema.Array(MemoryLink).check(Schema.isMaxLength(50)),
+})
+export type MemoryLinksAdd = typeof MemoryLinksAdd.Type
+
 export const MemoryWritten = Schema.Struct({
   id: Schema.NullOr(Schema.String),
   duplicate: Schema.Boolean,

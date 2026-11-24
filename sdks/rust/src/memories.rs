@@ -310,6 +310,11 @@ impl AttributesPatch {
     }
 }
 
+#[derive(Serialize)]
+pub(crate) struct LinksAdd<'a> {
+    pub(crate) links: &'a [Link],
+}
+
 /// The result of storing a memory.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
@@ -793,6 +798,25 @@ impl Memories<'_> {
     pub async fn update(&self, id: &str, patch: &AttributesPatch) -> Result<MemoryFile, Error> {
         self.client
             .send(Call::new(ops::MEMORIES_UPDATE).param(id).json(patch)?)
+            .await
+    }
+
+    /// Add links from one stored memory to others and return the updated memory.
+    ///
+    /// A link back to a memory written later can close a cycle. A link the memory
+    /// already holds, by kind and target, is kept as stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::NotFound`](crate::ErrorKind::NotFound) when the id is unknown,
+    /// or another [`Error`] when a target is not stored or the request fails or is refused.
+    pub async fn link(&self, id: &str, links: &[Link]) -> Result<MemoryFile, Error> {
+        self.client
+            .send(
+                Call::new(ops::MEMORIES_LINK)
+                    .param(id)
+                    .json(&LinksAdd { links })?,
+            )
             .await
     }
 

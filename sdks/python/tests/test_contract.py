@@ -19,6 +19,7 @@ OPERATIONS: dict[str, str] = {
     "memories.search": "memories.list",
     "memories.get": "memories.get",
     "memories.update": "memories.update",
+    "memories.link": "memories.link",
     "memories.forget": "memories.forget",
     "recalls.run": "recalls.run",
     "recalls.list": "recalls.list",
@@ -34,6 +35,9 @@ CALLS = {
     "memories.search": lambda c: c.memories.search("x", limit=1),
     "memories.get": lambda c: c.memories.get("mem-1"),
     "memories.update": lambda c: c.memories.update("mem-1", {"owner": "platform", "draft": None}),
+    "memories.link": lambda c: c.memories.link(
+        "mem-1", [bfm.MemoryLink(kind="supports", target_id="mem-c54d686ee84cb4196aa70fc8")]
+    ),
     "memories.forget": lambda c: c.memories.forget("mem-1"),
     "recalls.run": lambda c: c.recalls.run("p", trace=True, with_memories=True),
     "recalls.list": lambda c: c.recalls.list(limit=1, summary=True),
@@ -47,6 +51,7 @@ MODELS = {
     "memories.write": bfm.MemoryWritten,
     "memories.get": bfm.MemoryFile,
     "memories.update": bfm.MemoryFile,
+    "memories.link": bfm.MemoryFile,
     "memories.forget": bfm.MemoryForgotten,
     "recalls.run": bfm.RecallResult,
     "recalls.feedback": bfm.RecallFeedbackResult,
@@ -110,6 +115,7 @@ REPLIES = {
     "memories.search": {"items": [], "total": 0, "limit": 1, "nextCursor": None},
     "memories.get": {"frontmatter": {}, "content": "x"},
     "memories.update": {"frontmatter": {}, "content": "x"},
+    "memories.link": {"frontmatter": {}, "content": "x"},
     "memories.forget": {"forgotten": True},
     "recalls.run": {
         "context": "c",

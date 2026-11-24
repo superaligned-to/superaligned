@@ -26,6 +26,7 @@ from ._models import (
 from ._requests import (
     IngestBatch,
     MemoryAttributesPatch,
+    MemoryLinksAdd,
     MemoryWrite,
     RecallFeedback,
     RecallRequest,
@@ -176,6 +177,23 @@ class Memories:
         call = build_call(
             "PATCH",
             f"/v1/memories/{quote(memory_id, safe='')}",
+            MemoryFile.model_validate_json,
+            body=payload,
+        )
+        return self._c.call(call, timeout=timeout)
+
+    def link(
+        self,
+        memory_id: str,
+        links: Sequence[MemoryLink],
+        *,
+        timeout: float | None = None,
+    ) -> MemoryFile:
+        """Add links from one stored memory to others; a link it already holds is kept."""
+        payload = body(MemoryLinksAdd, links=list(links))
+        call = build_call(
+            "POST",
+            f"/v1/memories/{quote(memory_id, safe='')}/links",
             MemoryFile.model_validate_json,
             body=payload,
         )

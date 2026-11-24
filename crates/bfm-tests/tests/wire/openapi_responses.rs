@@ -439,6 +439,24 @@ async fn real_responses_match_their_documented_schemas() {
         .await,
         &d,
     );
+    let other = call(
+        port,
+        "POST",
+        "/v1/memories",
+        Some(&json!({"content": "Backups run nightly.", "category": "decision"})),
+    )
+    .await;
+    run(
+        "POST /v1/memories/{id}/links",
+        call(
+            port,
+            "POST",
+            &format!("/v1/memories/{id}/links"),
+            Some(&json!({"links": [{"kind": "supports", "targetId": other.body["id"]}]})),
+        )
+        .await,
+        &d,
+    );
     run(
         "DELETE /v1/memories/{id}",
         call(port, "DELETE", &format!("/v1/memories/{id}"), Some(&empty)).await,

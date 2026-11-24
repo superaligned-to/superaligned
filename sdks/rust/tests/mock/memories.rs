@@ -161,6 +161,41 @@ async fn update_patches_the_attributes_and_decodes_the_file() {
 }
 
 #[tokio::test]
+async fn link_posts_the_links_and_decodes_the_file() {
+    let mock = Mock::start(vec![Reply::json(
+        200,
+        &json!({
+            "frontmatter": {"id": "mem-3", "links": [{"kind": "supports", "targetId": "mem-4"}]},
+            "content": "c"
+        }),
+    )])
+    .await;
+    let file = client(&mock)
+        .memories()
+        .link(
+            "mem/3 a",
+            &[
+                Link::new(LinkKind::Supports, "mem-4"),
+                Link::relation("rests_on", "mem-5").weight(0.5),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(file.frontmatter.links[0].target_id, "mem-4");
+    let seen = mock.only();
+    assert_eq!(seen.method, "POST");
+    assert_eq!(seen.path, "/v1/memories/mem%2F3%20a/links");
+    assert_eq!(seen.header("content-type"), Some("application/json"));
+    assert_eq!(
+        seen.json(),
+        json!({"links": [
+            {"kind": "supports", "targetId": "mem-4"},
+            {"kind": "relation", "targetId": "mem-5", "label": "rests_on", "weight": 0.5}
+        ]})
+    );
+}
+
+#[tokio::test]
 async fn a_body_over_the_limit_is_refused_before_sending() {
     let mock = Mock::start(vec![Reply::json(
         200,

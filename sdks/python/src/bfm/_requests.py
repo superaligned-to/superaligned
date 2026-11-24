@@ -29,6 +29,10 @@ class MemoryAttributesPatch(WireModel):
     structured_attributes: dict[str, str | None] = Field(min_length=1, max_length=64)
 
 
+class MemoryLinksAdd(WireModel):
+    links: list[MemoryLink] = Field(max_length=50)
+
+
 class RecallRequest(WireModel):
     prompt: str
     session_key: str | None = None

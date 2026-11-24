@@ -149,6 +149,15 @@ fn request_examples_are_what_the_builders_produce() {
         Some(request_example("memories.update"))
     );
 
+    let links = [crate::Link::new(
+        crate::LinkKind::Supports,
+        "mem-c54d686ee84cb4196aa70fc8",
+    )];
+    assert_eq!(
+        serde_json::to_value(crate::memories::LinksAdd { links: &links }).ok(),
+        Some(request_example("memories.link"))
+    );
+
     let recall = crate::Recall::new("Which datastore do we use?").with_memories(true);
     assert_eq!(
         serde_json::to_value(recall).ok(),

@@ -116,6 +116,10 @@ def test_write_then_recall_round_trip(server):
         assert patched.frontmatter.sources[0].quote == "jsonb settled it"
         assert patched.frontmatter.links[0].target_id == written.id
         assert client.memories.update(linked.id, {"owner": None}).frontmatter.attribute_edits
+        back = [bfm.MemoryLink(kind="elaborates", target_id=linked.id)]
+        cycle = client.memories.link(written.id, back)
+        assert [link.target_id for link in cycle.frontmatter.links] == [linked.id]
+        assert client.memories.link(written.id, back).frontmatter.links == cycle.frontmatter.links
 
         assert client.memories.forget(written.id).forgotten is True
         after = client.recalls.run("Which datastore do we use?", with_memories=True)

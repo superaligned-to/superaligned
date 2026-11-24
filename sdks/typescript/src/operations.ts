@@ -17,6 +17,7 @@ export const OPERATIONS = {
   memoriesWrite: op('memories.write', 'POST', '/v1/memories'),
   memoriesGet: op('memories.get', 'GET', '/v1/memories/{id}'),
   memoriesUpdate: op('memories.update', 'PATCH', '/v1/memories/{id}'),
+  memoriesLink: op('memories.link', 'POST', '/v1/memories/{id}/links'),
   memoriesForget: op('memories.forget', 'DELETE', '/v1/memories/{id}'),
   recallsRun: op('recalls.run', 'POST', '/v1/recalls'),
   recallsList: op('recalls.list', 'GET', '/v1/recalls'),

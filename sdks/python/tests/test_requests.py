@@ -115,6 +115,29 @@ def test_memory_update_patches_the_attributes_and_decodes_the_file(kind):
         run(kind, json_reply(reply), lambda c: c.memories.update("mem-1", {}))
 
 
+def test_memory_link_posts_the_links_and_decodes_the_file(kind):
+    reply = {
+        "frontmatter": {"id": "mem/1", "links": [{"kind": "supports", "targetId": "mem-2"}]},
+        "content": "x",
+    }
+    links = [
+        bfm.MemoryLink(kind="supports", target_id="mem-2"),
+        {"kind": "relation", "targetId": "mem-3", "label": "rests_on", "weight": 0.5},
+    ]
+    got, seen = run(kind, json_reply(reply), lambda c: c.memories.link("mem/1", links))
+    assert seen.last.method == "POST"
+    assert seen.last.url.raw_path.decode() == "/v1/memories/mem%2F1/links"
+    assert body_of(seen.last) == {
+        "links": [
+            {"kind": "supports", "targetId": "mem-2"},
+            {"kind": "relation", "targetId": "mem-3", "label": "rests_on", "weight": 0.5},
+        ]
+    }
+    assert got.frontmatter.links[0].target_id == "mem-2"
+    with pytest.raises(bfm.InvalidRequestError):
+        run(kind, json_reply(reply), lambda c: c.memories.link("mem-1", [{"kind": "x"}]))
+
+
 def test_memory_get_decodes_stored_sources_and_links_wider_than_a_write_accepts(kind):
     reply = {
         "frontmatter": {

@@ -6,6 +6,7 @@ import {
   MemoryAttributesPatch,
   MemoryFile,
   MemoryForgotten,
+  MemoryLinksAdd,
   MemoryList,
   MemorySearchPage,
   MemoryWrite,
@@ -92,6 +93,25 @@ export const memories = (settings: Settings) => ({
           {
             op: OPERATIONS.memoriesUpdate,
             path: pathOf(OPERATIONS.memoriesUpdate, id),
+            body,
+            response: MemoryFile,
+          },
+          opts,
+        ),
+      ),
+    ),
+  link: (
+    id: string,
+    input: MemoryLinksAdd,
+    opts?: RequestOptions,
+  ): Effect.Effect<MemoryFile, BfmError> =>
+    validated(MemoryLinksAdd, input, 'links').pipe(
+      Effect.flatMap((body) =>
+        call(
+          settings,
+          {
+            op: OPERATIONS.memoriesLink,
+            path: pathOf(OPERATIONS.memoriesLink, id),
             body,
             response: MemoryFile,
           },
