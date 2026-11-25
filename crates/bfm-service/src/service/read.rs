@@ -1,3 +1,5 @@
+//! Search, list and count requests.
+
 use std::collections::{BTreeMap, HashSet};
 
 use bfm_core::access::AccessContext;

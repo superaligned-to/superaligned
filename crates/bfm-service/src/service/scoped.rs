@@ -1,3 +1,5 @@
+//! Reads scoped to one caller: titles, counts by group and the change scope.
+
 use std::collections::BTreeMap;
 
 use bfm_core::access::AccessContext;

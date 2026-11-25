@@ -1,3 +1,5 @@
+//! Extraction profiles: presets, bounds and the public profile types.
+
 mod parse;
 mod resolve;
 mod types;

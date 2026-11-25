@@ -1,3 +1,5 @@
+//! Admin change feed: kinds, paging and cursors for the changes listing.
+
 use std::collections::BTreeSet;
 
 use bfm_core::graph::types::{EdgeKind, edge_weight};

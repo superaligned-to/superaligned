@@ -1,3 +1,5 @@
+//! The shared HTTP client and the failure sentence for a bad upstream response.
+
 use std::future::Future;
 use std::pin::Pin;
 

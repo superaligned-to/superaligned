@@ -1,3 +1,5 @@
+//! Admin reads over the ingest log and the recall log.
+
 use std::collections::BTreeMap;
 
 use bfm_core::access::AccessContext;

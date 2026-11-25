@@ -1,3 +1,5 @@
+//! Diagnosing one recall: the same pipeline with the trace returned.
+
 use bfm_core::access::AccessContext;
 use bfm_store::port::StorageLike;
 use serde_json::Value;

@@ -1,3 +1,5 @@
+//! SHA-1 hex digest.
+
 pub fn sha1_hex(data: &[u8]) -> String {
     let mut h: [u32; 5] = [
         0x6745_2301,

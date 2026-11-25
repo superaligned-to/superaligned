@@ -1,3 +1,5 @@
+//! The memory service: its dependencies, clock and the id checks, split by use case.
+
 mod admin_reads;
 mod agent;
 mod diagnose;

@@ -1,3 +1,5 @@
+//! The per-namespace turn file that memories cite as their sources.
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 

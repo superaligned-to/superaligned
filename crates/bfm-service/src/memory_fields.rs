@@ -1,3 +1,5 @@
+//! The memory fields a response exposes, as JSON.
+
 use bfm_core::types::MemoryFrontmatter;
 use serde_json::Value;
 

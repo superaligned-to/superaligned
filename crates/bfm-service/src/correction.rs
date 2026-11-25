@@ -1,3 +1,5 @@
+//! Detecting corrections in a conversation turn and the types they travel in.
+
 use std::path::Path;
 
 use bfm_core::correction::{

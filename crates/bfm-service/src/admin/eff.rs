@@ -1,3 +1,5 @@
+//! Admin response helpers for effective settings and JSON object building.
+
 use crate::config::Entries;
 use bfm_core::json::num;
 use serde_json::Value;

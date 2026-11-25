@@ -1,3 +1,5 @@
+//! The background recorder that logs served recalls off the request path.
+
 use bfm_core::log;
 use serde_json::Value;
 use std::path::PathBuf;

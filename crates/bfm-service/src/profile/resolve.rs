@@ -1,3 +1,5 @@
+//! Resolving a profile by id from presets and the user directory, with inheritance.
+
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;

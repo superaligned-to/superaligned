@@ -1,6 +1,12 @@
-//! `bfm-service` — generic engine configuration and pipelines.
+//! `bfm-service`: the engine's use cases over `bfm-store` and `bfm-core`.
 //!
-//! Config, recall and write pipelines, and the embedding client.
+//! - Write and curate: `service`, `persist`, `correction`, `purge`, `entity_alias`, `sources`.
+//! - Recall and read: `service`, `recall_log`, `recall_feedback`, `activity`, `memory_fields`.
+//! - Ingest log and stats: `ingest_log`, `ingest_log_sweep`, `ingest_stats`.
+//! - Embeddings: `embeddings`, `embeddings_rebuild`, `vector_store`.
+//! - Operate: `config`, `settings`, `profile`, `admin`, `audit`, `backup`, `doctor`.
+//! - Shared plumbing: `fault`, `http`, `tls`, `random`, `sha1`, `sanitize`, `request_filters`,
+//!   `agent_identity`.
 
 #![forbid(unsafe_code)]
 #![warn(unreachable_pub)]

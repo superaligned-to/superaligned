@@ -1,3 +1,5 @@
+//! Refusing config keys that must not be stored in the settings file.
+
 use bfm_core::toml_json;
 use serde_json::{Map, Value};
 

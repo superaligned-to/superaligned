@@ -1,3 +1,5 @@
+//! Operator actions: confirm, purge and undo requests, and the single-use feedback windows.
+
 use bfm_core::log;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;

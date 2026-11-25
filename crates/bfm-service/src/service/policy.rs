@@ -1,3 +1,5 @@
+//! The ingest policy and the vocabulary and never-store rules it reads.
+
 use std::sync::Mutex;
 
 use bfm_core::category_vocab::{CategoryDef, CategoryVocab};

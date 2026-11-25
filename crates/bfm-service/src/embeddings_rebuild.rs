@@ -1,3 +1,5 @@
+//! Rebuilding the stored embeddings after a model or dimension change.
+
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 

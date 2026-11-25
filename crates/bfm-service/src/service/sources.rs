@@ -1,3 +1,5 @@
+//! The in-memory turn store and turn index behind memory sources.
+
 use bfm_core::log;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};

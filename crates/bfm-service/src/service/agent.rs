@@ -1,3 +1,5 @@
+//! Per-agent recall settings and the observe event names.
+
 use bfm_core::graph::traverse::TraversalOptions;
 use bfm_core::json::num;
 use serde_json::Value;

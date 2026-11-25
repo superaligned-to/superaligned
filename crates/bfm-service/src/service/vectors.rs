@@ -1,3 +1,5 @@
+//! Vector search over the read set: snapshots, arming and the search backend.
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

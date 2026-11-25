@@ -1,3 +1,5 @@
+//! Service error codes and the fault type every service call returns.
+
 use bfm_core::pagination::PagingError;
 use bfm_store::port::StoreError;
 

@@ -1,3 +1,5 @@
+//! Admin reads over the ingest queue.
+
 use bfm_core::access::AccessContext;
 use bfm_core::temporal::iso_instant;
 use bfm_store::ingest_queue::{IngestQueueStore, Item, Stats, Status};

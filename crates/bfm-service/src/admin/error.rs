@@ -1,3 +1,5 @@
+//! Admin error codes and the error type admin handlers return.
+
 use bfm_store::port::StoreError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

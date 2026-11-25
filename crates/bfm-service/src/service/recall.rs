@@ -1,3 +1,5 @@
+//! Recall: retrieve, rank and budget the memories for a prompt.
+
 use std::collections::HashMap;
 
 use bfm_core::access::AccessContext;

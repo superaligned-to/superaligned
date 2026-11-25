@@ -1,3 +1,5 @@
+//! Parsing a profile TOML file into a `Profile`.
+
 use std::collections::HashSet;
 
 use bfm_core::toml_json;

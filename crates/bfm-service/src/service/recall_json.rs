@@ -1,3 +1,5 @@
+//! The JSON shape of a recall result and its trace.
+
 use bfm_core::graph::traverse::TraversalHit;
 use bfm_core::json::num;
 use bfm_core::recall::{DroppedCandidate, RecallResult, RecallTrace, Scored};

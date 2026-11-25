@@ -1,3 +1,5 @@
+//! Ingest-side config keys and their bounds.
+
 use super::Entries;
 
 /// The closed set of signal levels, strongest first.

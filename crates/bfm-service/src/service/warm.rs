@@ -1,3 +1,5 @@
+//! Warming the read projection and the vector index at boot.
+
 use bfm_core::log;
 use serde_json::Value;
 use std::sync::atomic::Ordering;

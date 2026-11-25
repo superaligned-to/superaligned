@@ -1,3 +1,5 @@
+//! Reading the engine config from environment variables.
+
 use bfm_core::compat::{Env, env_value};
 use bfm_core::json::num;
 use serde_json::{Map, Value};

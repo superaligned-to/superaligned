@@ -1,3 +1,5 @@
+//! The profile data types: entity types, edge types, categories and reserved names.
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Instructions {
     pub extract: Option<String>,

@@ -1,3 +1,5 @@
+//! Backfilling source records for memories written before sources existed.
+
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 

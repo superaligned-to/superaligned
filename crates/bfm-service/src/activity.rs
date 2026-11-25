@@ -1,3 +1,5 @@
+//! Activity feed: the time-ordered log of what changed in a namespace.
+
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;

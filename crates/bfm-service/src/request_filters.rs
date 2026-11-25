@@ -1,3 +1,5 @@
+//! Parsing the text and instant filters a request carries.
+
 use bfm_core::temporal::parse_instant;
 use serde_json::Value;
 

@@ -1,3 +1,5 @@
+//! Applying a detected correction to stored memories, with a burst limit.
+
 use std::collections::BTreeSet;
 use std::path::Path;
 
