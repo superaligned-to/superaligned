@@ -279,8 +279,23 @@ pub(crate) fn validate_fact_in(
     validate_fact_with(value, |value| match categories {
         Some(names) => value
             .as_str()
-            .filter(|name| names.contains(name))
-            .map(str::to_owned)
+            .and_then(|name| {
+                let name = name.trim().to_lowercase();
+                if names.contains(&name.as_str()) {
+                    return Some(name);
+                }
+                category_alias(&name)
+                    .filter(|alias| names.contains(alias))
+                    .or_else(|| {
+                        let defaults = default_profile().categories.iter().filter(|c| c.extract);
+                        names
+                            .iter()
+                            .copied()
+                            .eq(defaults.map(|c| c.name.as_str()))
+                            .then_some("fact")
+                    })
+                    .map(str::to_owned)
+            })
             .ok_or_else(|| issue("", enum_message(names, value))),
         None => {
             let name = validate_string(value)?;
@@ -392,14 +407,17 @@ fn legacy_category(value: &Value) -> Result<String, Issues> {
     if categories.any(|c| c.name == lowered) {
         return Ok(lowered);
     }
-    let near = match lowered.as_str() {
+    Ok(category_alias(&lowered).unwrap_or("fact").to_owned())
+}
+
+fn category_alias(name: &str) -> Option<&'static str> {
+    Some(match name {
         "goal" | "intention" | "plan" | "aim" | "promise" => "commitment",
         "belief" | "value" | "rule" => "principle",
         "habit" | "interest" | "like" | "dislike" | "opinion" => "preference",
         "event" | "activity" | "practice" | "experience" => "moment",
-        _ => "fact",
-    };
-    Ok(near.to_owned())
+        _ => return None,
+    })
 }
 
 /// zod's enum message: quoted for strings, JSON for everything else.
@@ -743,6 +761,28 @@ mod tests {
                 "decision"
             ]
         );
+    }
+
+    #[test]
+    fn category_aliases_must_resolve_in_the_active_profile() {
+        let names: Vec<_> = default_profile()
+            .categories
+            .iter()
+            .filter(|category| category.extract)
+            .map(|category| category.name.as_str())
+            .collect();
+        for (input, expected) in [
+            (" Decision ", "decision"),
+            ("goal", "commitment"),
+            ("vibe", "fact"),
+        ] {
+            let fact = serde_json::json!({"content": "a", "category": input});
+            let fact =
+                validate_fact_in(&fact, Some(&names)).unwrap_or_else(|e| panic!("{}", e.message()));
+            assert_eq!(fact.category, expected);
+        }
+        let fact = serde_json::json!({"content": "a", "category": "goal"});
+        assert!(validate_fact_in(&fact, Some(&["maintenance"])).is_err());
     }
 
     #[test]

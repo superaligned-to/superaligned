@@ -78,7 +78,7 @@ Namespaces were removed: there is one memory pool. A config that still has `name
 | `product` | goal, metric, feature, customer, competitor | `assumption`, `finding` | `measured_by`, `serves`, `requested_by` |
 | `org`     | team, role, vendor                          | `policy`                | `member_of`, `holds`, `owns`            |
 
-BFM loads the base first, then the overlays in order. Later definitions with the same name win, and instructions are joined in order. If the base also appears in `profiles`, BFM applies it only at the base position. Duplicate IDs within `profiles` are errors.
+BFM loads the base first, then the overlays in order. Later definitions with the same name win within each group: categories, entity prefixes, memory edges, and entity relations. A memory edge and an entity relation can share a name. Instructions are joined in order. If the base also appears in `profiles`, BFM applies it only at the base position. Duplicate IDs within `profiles` are errors. Some presets need types from another profile: `coding` and `org` reference `person`, which `default` defines.
 
 The bundled `default` profile defines:
 
@@ -86,7 +86,7 @@ The bundled `default` profile defines:
 - **4 entity prefixes:** `person`, `project`, `company`, `agent`.
 - **7 edge types:** `about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`. The engine manages `supersedes` separately to track replacements.
 
-Set `default_ontology` to another profile ID to replace the bundled base, or to `"none"` to skip only the base. With `"none"` and no overlays, BFM runs without a schema. When no categories are defined, writes accept any well-formed category name. When no edges are defined, writes accept well-formed link kinds; only the engine can create `supersedes`.
+Set `default_ontology` to another profile ID to replace the bundled base, or to `"none"` to skip only the base. With `"none"` and no overlays, BFM runs without a schema. When no categories are defined, writes accept any well-formed category name. Direct writes still use the documented link kinds, even with no ontology. Custom memory edge kinds can be used by extraction; only the engine can create `supersedes`.
 
 An entity relation defines `from` and `to` prefixes. A memory edge declares a `role` instead: `link` for an ordinary link, `contradiction` for a disagreement, `mention` for the edge a memory creates to its entity, or `thread` for edges between nearby memories in a thread. An overlay can change a memory edge's weight or description without restating its role.
 

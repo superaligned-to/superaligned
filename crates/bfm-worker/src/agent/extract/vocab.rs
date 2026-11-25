@@ -57,7 +57,7 @@ impl Vocab {
                 let role = e.role.unwrap_or(EdgeRole::Label);
                 match role {
                     EdgeRole::Mention | EdgeRole::Thread => return None,
-                    EdgeRole::Link | EdgeRole::Contradiction if e.name == RELATION => return None,
+                    EdgeRole::Link if e.name == RELATION => return None,
                     _ => {}
                 }
                 Some(EdgeDef {

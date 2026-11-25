@@ -117,6 +117,9 @@ impl Vocabulary {
             if def.role != EdgeRole::Label && def.name == SUPERSEDES {
                 return Err(format!("edge {SUPERSEDES} is reserved for lifecycle"));
             }
+            if def.name == RELATION && !matches!(def.role, EdgeRole::Link | EdgeRole::Label) {
+                return Err(format!("edge {RELATION} must have role link or label"));
+            }
             if !seen.insert((def.role == EdgeRole::Label, def.name.as_str())) {
                 return Err(format!("edge {} is defined twice", def.name));
             }
@@ -414,6 +417,18 @@ mod tests {
                 "relation"
             ]
         );
+    }
+
+    #[test]
+    fn relation_keeps_its_link_protocol() {
+        let edge = EdgeDef {
+            name: RELATION.to_owned(),
+            weight: 0.75,
+            timeless: true,
+            role: EdgeRole::Contradiction,
+        };
+        let err = Vocabulary::new(Vec::new(), "", Vec::new(), vec![edge]);
+        assert!(err.is_err_and(|err| err == "edge relation must have role link or label"));
     }
 
     #[test]

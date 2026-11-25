@@ -3,13 +3,14 @@
 //! later patch changes. Each parser takes the request value as sent and
 //! refuses the whole request on the first invalid entry.
 
-use bfm_core::graph::types::{RELATION, SUPERSEDES};
+use bfm_core::graph::types::RELATION;
 use bfm_core::temporal::parse_instant;
 use bfm_core::types::{MemoryLink, ProvenanceSource, SourceOrigin};
-use bfm_core::vocab::{NAME_MAX, Vocabulary};
+use bfm_core::vocab::{EdgeRole, Vocabulary};
 use serde_json::{Map, Value};
 
 use crate::fault::Fault;
+use crate::profile::default_profile;
 use crate::service::memory_id_shape;
 
 pub(crate) const SOURCES_MAX: usize = 20;
@@ -139,6 +140,15 @@ fn label_shape(label: &str) -> bool {
 }
 
 pub(crate) fn parse_links(raw: &Value, vocab: &Vocabulary) -> Result<Vec<MemoryLink>, Fault> {
+    let kinds: Vec<_> = default_profile()
+        .edge_types
+        .iter()
+        .filter(|edge| {
+            matches!(edge.role, Some(EdgeRole::Link | EdgeRole::Contradiction))
+                && vocab.is_link(&edge.name)
+        })
+        .map(|edge| edge.name.as_str())
+        .collect();
     let mut out: Vec<MemoryLink> = Vec::new();
     for (i, o) in entries(raw, "links", LINKS_MAX, &LINK_KEYS)?
         .into_iter()
@@ -146,19 +156,13 @@ pub(crate) fn parse_links(raw: &Value, vocab: &Vocabulary) -> Result<Vec<MemoryL
     {
         let at = format!("links[{i}]");
         let raw_kind = o.get("kind").and_then(Value::as_str);
-        let Some(kind) = raw_kind.filter(|k| vocab.is_link(k)) else {
-            if vocab.edges().is_empty() {
-                if raw_kind == Some(SUPERSEDES) {
-                    return bad(format!("{at}.kind {SUPERSEDES} is reserved for lifecycle"));
-                }
+        let Some(kind) = raw_kind.filter(|k| kinds.contains(k)) else {
+            if kinds.is_empty() {
                 return bad(format!(
-                    "{at}.kind must start with a lowercase letter and use only lowercase letters, digits and underscores, up to {NAME_MAX} characters"
+                    "{at}.kind: no public link kinds are enabled by this ontology"
                 ));
             }
-            return bad(format!(
-                "{at}.kind must be one of: {}",
-                vocab.link_names().join(", ")
-            ));
+            return bad(format!("{at}.kind must be one of: {}", kinds.join(", ")));
         };
         let target_id = match o.get("targetId") {
             Some(Value::String(id)) if memory_id_shape(id) => id.clone(),
@@ -345,17 +349,15 @@ mod tests {
     }
 
     #[test]
-    fn an_open_vocabulary_checks_link_names_and_reserves_supersedes() {
+    fn an_open_vocabulary_keeps_the_public_link_contract() {
         let vocab = Vocabulary::default();
         let link = |kind: &str| json!([{"kind": kind, "targetId": "mem-aaaaaaaa"}]);
-        assert!(parse_links(&link("rests_on"), &vocab).is_ok());
-        let malformed = refusal(parse_links(&link("bad-name"), &vocab));
-        assert!(malformed.starts_with("links[0].kind must start with a lowercase letter"));
-        let reserved = refusal(parse_links(&link(SUPERSEDES), &vocab));
+        assert!(parse_links(&link("supports"), &vocab).is_ok());
         assert_eq!(
-            reserved,
-            "links[0].kind supersedes is reserved for lifecycle"
+            refusal(parse_links(&link("rests_on"), &vocab)),
+            "links[0].kind must be one of: supports, contradicts, elaborates, corrects, relation"
         );
+        assert!(parse_links(&link("supersedes"), &vocab).is_err());
     }
 
     #[test]

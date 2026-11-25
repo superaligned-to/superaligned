@@ -186,7 +186,7 @@ async fn correct<S: StorageLike>(
         search: &mut search,
         now: &now,
         confidence_floor: 0.5,
-        fallback_category: "fact",
+        vocab: &categories,
         persist_successor: &successor,
     };
     let res = apply_note_correction(

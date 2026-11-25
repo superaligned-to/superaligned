@@ -303,6 +303,8 @@ async fn replay(sc: &Value) {
             .collect(),
     };
     let floor = num_of(sc, "floor");
+    let vocab = bfm_service::profile::compile(bfm_service::profile::default_profile())
+        .unwrap_or_else(|e| panic!("{e}"));
     let clock = {
         let now = now.clone();
         move || now.clone()
@@ -359,7 +361,7 @@ async fn replay(sc: &Value) {
                     search: &mut search,
                     now: &clock,
                     confidence_floor: floor,
-                    fallback_category: "fact",
+                    vocab: &vocab,
                     persist_successor: &persist,
                 };
                 let input = DetectedBatchCorrection {

@@ -599,7 +599,6 @@ impl<S: StorageLike + 'static> Worker<S> {
         let now = || self.now();
         let judge = policy.judge_enabled.then(|| LlmJudge(&self.client));
         let judge = &judge;
-        let fallback_category = policy.vocab.fallback();
         let successor = |fact: CorrectionSuccessorFact| -> TransportFuture<'_, Result<Option<MemoryFile>, StoreError>> {
             let wiring = wiring.as_ref();
             let namespace = namespace.clone();
@@ -607,11 +606,6 @@ impl<S: StorageLike + 'static> Worker<S> {
             let session_key = session_key.to_owned();
             let now = &now;
             Box::pin(async move {
-                let category = if fact.category == "correction" && !fallback_category.is_empty() {
-                    fallback_category.to_owned()
-                } else {
-                    fact.category
-                };
                 let attrs = fact.structured_attributes.as_ref().and_then(|v| {
                     v.as_object().map(|o| {
                         o.iter()
@@ -636,7 +630,7 @@ impl<S: StorageLike + 'static> Worker<S> {
                         workspace: None,
                         facts: vec![ExtractedFact {
                             content: fact.content.clone(),
-                            category,
+                            category: fact.category,
                             subject: None,
                             confidence: None,
                             entity_ref: fact.entity_ref.clone(),
@@ -672,7 +666,7 @@ impl<S: StorageLike + 'static> Worker<S> {
             search: &mut search,
             now: &now,
             confidence_floor: floor,
-            fallback_category,
+            vocab: &policy.vocab,
             persist_successor: &successor,
         };
         let mut mutated = false;
