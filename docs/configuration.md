@@ -184,6 +184,7 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 | `BFM_EMBEDDING_DIMENSIONS` | `embedding_dimensions` | none                |
 | `BFM_PG_POOL_MAX`          | `pg_pool_max`          | `10`                |
 | `BFM_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`                |
+| `BFM_DEFAULT_ONTOLOGY`     | `default_ontology`     | `default`           |
 
 Only `BFM_STORAGE_DRIVER`, `BFM_CACHE_DRIVER` and `BFM_LOG_LEVEL` override a config file; the other variables apply only when `bfm-server` builds its configuration. An empty or whitespace-only value counts as unset.
 
