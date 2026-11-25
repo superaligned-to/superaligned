@@ -124,6 +124,14 @@ BFM_SMOKE_EMBEDDING_URL=http://127.0.0.1:11434/v1 BFM_SMOKE_EMBEDDING_MODEL=nomi
   cargo test -p bfm-cli smoke_local_embedding_latency -- --ignored --nocapture
 ```
 
+## Running without a worker or a model
+
+`bfm serve --no-worker` starts the server with no ingestion worker and needs no model key. Set `embedding_driver = "none"` as well, so no embedding endpoint is called either; recall then runs on keyword search alone. The server makes no model call in this mode.
+
+Served as usual: writes (`POST /v1/memories`), reads, `GET /v1/graph`, recall and the other routes that do not extract. Four routes answer `503` with code `unavailable` and the message `worker not running`: `POST /v1/turns`, `POST /v1/ingest`, `POST /v1/imports` and `POST /v1/ingest-queue/retry`. The MCP tools `turn_observe`, `ingest` and `document_import` return the same error, and `POST /v1/ingest/stream` rejects each line with reason `unavailable`.
+
+The flag applies to `bfm serve` only. Without it, the server starts the worker as before.
+
 ## Logging
 
 `log_level` is `error`, `warn` or `info` (default `info`); `BFM_LOG_LEVEL` overrides it. Every line is a JSON object with `ts`, `level`, `component` and `msg`. Lines below the level are not written. The recent-problems list in `/v1/health` still records every warning and error.

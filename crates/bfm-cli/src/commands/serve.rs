@@ -14,6 +14,7 @@ pub struct ServeOpts {
     pub serve_lock: Option<std::path::PathBuf>,
     pub embedded_home: Option<String>,
     pub config_path: Option<String>,
+    pub no_worker: bool,
 }
 
 pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
@@ -82,6 +83,7 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
 async fn serve_booted(cfg: &Config, opts: &ServeOpts) -> CommandResult {
     let boot_opts = BootOpts {
         env: opts.env.clone(),
+        no_worker: opts.no_worker,
         ..BootOpts::default()
     };
     match boot(cfg.clone(), boot_opts).await {

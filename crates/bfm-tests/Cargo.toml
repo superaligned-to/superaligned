@@ -197,6 +197,10 @@ name = "wire_ingest_front_door"
 path = "tests/wire/ingest_front_door.rs"
 
 [[test]]
+name = "wire_no_worker"
+path = "tests/wire/no_worker.rs"
+
+[[test]]
 name = "wire_provenance"
 path = "tests/wire/provenance.rs"
 

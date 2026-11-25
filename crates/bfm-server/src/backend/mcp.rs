@@ -87,6 +87,7 @@ fn query(pairs: &[(&str, String)]) -> String {
 
 impl<S: StorageLike + 'static> Adapter<'_, S> {
     async fn call(&self, access: &AccessContext<'_>, rc: &RouteCall<'_>) -> McpResult {
+        self.b.worker_gate(rc.key).map_err(fail_err)?;
         let path = rc.key.split_once(' ').map_or(rc.key, |(_, p)| p);
         let path = match rc.id {
             Some(id) => path.replace("{id}", id),
@@ -175,6 +176,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
     }
 
     async fn observe(&self, principal: &AccessContext<'_>, req: &ObserveReq) -> McpResult {
+        self.b.worker_gate("POST /v1/turns").map_err(fail_err)?;
         let svc = &*self.b.svc;
         let r = ObserveRequest {
             workspace: req.workspace.clone(),
