@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use bfm_core::json::num;
 use serde_json::Value;
 
-use crate::llm::{LlmError, TransportFuture};
+use crate::http::TransportFuture;
 
 /// Which vector space a number array belongs to. The id is `model@dimensions`,
 /// plus a revision when one is pinned; dimensions are part of it because a
@@ -314,12 +314,7 @@ pub fn backoff_ms(attempt: u32) -> u64 {
     raw.min(4000.0) as u64
 }
 
-/// The failure detail a refused call carries, matching the inference
-/// transport's rendering.
-#[must_use]
-pub fn describe_failure(status: u16, body: &str) -> String {
-    crate::llm::openai::describe_failure(status, body)
-}
+pub use crate::http::describe_failure;
 
 /// `readVectors`: rows come back with an `index`, and a server is free to
 /// answer out of order; sorting by it keeps a vector attached to the text it
@@ -450,8 +445,7 @@ impl OpenAiEmbeddings {
         };
         let client = match config.client {
             Some(client) => client,
-            None => crate::llm::openai::http_client()
-                .map_err(|error| EmbeddingError::rejected(error.message))?,
+            None => crate::http::http_client().map_err(EmbeddingError::rejected)?,
         };
         Ok(Self {
             url,
@@ -790,8 +784,7 @@ pub fn create_embeddings(
         "openai-compatible" => {
             let client = match config.client {
                 Some(client) => client,
-                None => crate::llm::openai::http_client()
-                    .map_err(|error: LlmError| EmbeddingError::rejected(error.message))?,
+                None => crate::http::http_client().map_err(EmbeddingError::rejected)?,
             };
             let inner: Arc<dyn Embeddings> =
                 Arc::new(OpenAiEmbeddings::new(OpenAiEmbeddingConfig {

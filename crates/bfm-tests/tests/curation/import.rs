@@ -15,34 +15,34 @@ use std::time::Duration;
 use bfm_core::json::num;
 use bfm_core::json::{obj, s};
 use bfm_core::types::MemoryFile;
-use bfm_service::buffer::{Role, Turn};
-use bfm_service::chunk::Chunk;
-use bfm_service::chunk::{ChunkOptions, chunk_document};
-use bfm_service::extraction::{
-    ExtractedFact, extraction_instruction, parse_extraction_output, transcript,
-};
-use bfm_service::import::{
-    BoxFut, ChunkPersisted, ImportDeps, ImportRequest, normalise_slug, persist_via_facts,
-    retire_memory, run_import,
-};
-use bfm_service::import_admin::{
-    DocumentSource, ImportJobStart, ImportJobs, JobState, content_hash_of, documents_path_for,
-    list_documents,
-};
-#[cfg(unix)]
-use bfm_service::import_sources::read_path_source;
-use bfm_service::import_sources::{
-    ImportSourceCode, ImportSourceError, ImportSourceKind, UrlFetchOptions, fetch_url_source,
-    is_public_address, parse_import_source,
-};
-use bfm_service::llm::{
-    CompleteRequest, CompletionResult, LlmClient, LlmError, LlmOptions, Schema, Tier, Transport,
-    TransportFuture, TransportRequest, create_llm_client, system_message, user_message,
-};
 use bfm_service::persist::PersistDeps;
 use bfm_store::port::StorageLike as _;
 use bfm_store::postgres::PostgresStorage;
 use bfm_tests::temp_dir;
+use bfm_worker::buffer::{Role, Turn};
+use bfm_worker::chunk::Chunk;
+use bfm_worker::chunk::{ChunkOptions, chunk_document};
+use bfm_worker::extraction::{
+    ExtractedFact, extraction_instruction, parse_extraction_output, transcript,
+};
+use bfm_worker::import::{
+    BoxFut, ChunkPersisted, ImportDeps, ImportRequest, normalise_slug, persist_via_facts,
+    retire_memory, run_import,
+};
+use bfm_worker::import_admin::{
+    DocumentSource, ImportJobStart, ImportJobs, JobState, content_hash_of, documents_path_for,
+    list_documents,
+};
+#[cfg(unix)]
+use bfm_worker::import_sources::read_path_source;
+use bfm_worker::import_sources::{
+    ImportSourceCode, ImportSourceError, ImportSourceKind, UrlFetchOptions, fetch_url_source,
+    is_public_address, parse_import_source,
+};
+use bfm_worker::llm::{
+    CompleteRequest, CompletionResult, LlmClient, LlmError, LlmOptions, Schema, Tier, Transport,
+    TransportFuture, TransportRequest, create_llm_client, system_message, user_message,
+};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
@@ -329,7 +329,6 @@ impl ImportDeps for Deps {
         chunk: &'a Chunk,
     ) -> BoxFut<'a, Result<ChunkPersisted, String>> {
         let storage = Arc::clone(&self.storage);
-        let client = Arc::clone(&self.client);
         let (now, ns, slug) = (self.now.clone(), self.ns.clone(), self.slug.clone());
         let (facts, chunk) = (facts.to_vec(), chunk.clone());
         let handle = tokio::runtime::Handle::current();
@@ -342,13 +341,12 @@ impl ImportDeps for Deps {
                         categories: None,
                         judge_fragment: None,
                         storage: storage.as_ref(),
-                        client: client.as_ref(),
                         vectors: None,
                         embeddings: None,
                         never_store: Vec::new(),
                         semantic_dedup_threshold: 0.92,
                         importance_threshold: None,
-                        judge_enabled: Some(false),
+                        judge: None,
                         now: &now_fn,
                     };
                     persist_via_facts(&deps, &ns, &[], None, &slug, &facts, &chunk).await

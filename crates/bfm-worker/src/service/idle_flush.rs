@@ -6,9 +6,11 @@ use std::time::Duration;
 use bfm_core::access::{AccessContext, Capabilities};
 use bfm_store::port::StorageLike;
 
+use bfm_service::config::ingest::BUFFER_MAX_MINUTES;
+
 use crate::buffer::Role;
 
-use super::MemoryService;
+use super::Worker;
 use super::observe::ObserveRequest;
 use super::queue::join_all;
 
@@ -39,7 +41,7 @@ impl SavedAccess {
 
 pub(crate) type Writers = HashMap<String, (SavedAccess, ObserveRequest)>;
 
-impl<S: StorageLike + 'static> MemoryService<S> {
+impl<S: StorageLike + 'static> Worker<S> {
     pub(crate) fn remember_writer(
         &self,
         key: &str,
@@ -75,10 +77,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     /// returns how many it flushed. A batch that fails goes back to the ingest
     /// queue with a backoff and returns to the buffer when it is due.
     pub async fn flush_idle(&self, now_ms: f64) -> usize {
-        let max_ms = match self.ingest_policy() {
-            Ok(policy) => policy.buffer.buffer_max_minutes * 60_000.0,
-            Err(_) => return 0,
-        };
+        if self.ingest_policy().is_err() {
+            return 0;
+        }
+        let max_ms = BUFFER_MAX_MINUTES * 60_000.0;
         let writers: Vec<(String, (SavedAccess, ObserveRequest))> = self
             .writers
             .lock()

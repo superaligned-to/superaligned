@@ -15,7 +15,35 @@ use crate::correction_ledger::{
     CorrectionEvent, CorrectionSnapshot, correction_id, record_correction, with_corrections_lock,
     write_correction,
 };
-use crate::extraction::ExtractedCorrection;
+
+/// One correction the model proposed; the detector decides whether it applies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtractedCorrection {
+    pub target_hint: String,
+    pub corrected_assertion: String,
+    pub polarity: String,
+}
+
+impl ExtractedCorrection {
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        Value::Object(
+            vec![
+                (
+                    "targetHint".to_owned(),
+                    Value::String(self.target_hint.clone()),
+                ),
+                (
+                    "correctedAssertion".to_owned(),
+                    Value::String(self.corrected_assertion.clone()),
+                ),
+                ("polarity".to_owned(), Value::String(self.polarity.clone())),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    }
+}
 
 pub type NowFn<'a> = &'a (dyn Fn() -> String + Send + Sync);
 pub type SearchRef<'a> = &'a mut (dyn SearchBackend + Send);

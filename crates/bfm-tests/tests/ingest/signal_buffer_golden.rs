@@ -16,9 +16,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use bfm_service::buffer::{AddReason, BufferPolicy, Role, TriggerDecision, Turn, TurnBuffer};
 use bfm_service::sanitize::operator_regex;
-use bfm_service::signal::{SignalLevel, SignalWords, scan_signals, signal_pattern_source};
+use bfm_worker::buffer::{AddReason, BufferPolicy, Role, TriggerDecision, Turn, TurnBuffer};
+use bfm_worker::signal::{SignalLevel, SignalWords, scan_signals, signal_pattern_source};
 use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/ingest/signal-buffer.json");
@@ -237,7 +237,7 @@ fn the_recorded_buffer_sequences_replay_under_the_injected_clock() {
                         array(step, "turns").iter().map(turn_of).collect();
                     assert_eq!(turns, recorded_turns, "{name}: drained turns");
                     assert_eq!(
-                        bfm_service::buffer::fingerprint(key, &turns),
+                        bfm_worker::buffer::fingerprint(key, &turns),
                         text(step, "fingerprint"),
                         "{name}: fingerprint"
                     );
@@ -273,15 +273,15 @@ fn the_recorded_buffer_sequences_replay_under_the_injected_clock() {
 }
 
 struct Script {
-    events: std::collections::VecDeque<bfm_service::agent::Event>,
+    events: std::collections::VecDeque<bfm_worker::agent::Event>,
     prompts: Arc<Mutex<Vec<String>>>,
 }
 
-impl bfm_service::agent::Session for Script {
+impl bfm_worker::agent::Session for Script {
     fn send<'a>(
         &'a mut self,
         prompt: String,
-    ) -> bfm_service::llm::TransportFuture<'a, Result<(), bfm_service::llm::LlmError>> {
+    ) -> bfm_worker::llm::TransportFuture<'a, Result<(), bfm_worker::llm::LlmError>> {
         self.prompts
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -292,14 +292,14 @@ impl bfm_service::agent::Session for Script {
 
     fn next<'a>(
         &'a mut self,
-    ) -> bfm_service::llm::TransportFuture<
+    ) -> bfm_worker::llm::TransportFuture<
         'a,
-        Result<bfm_service::agent::Event, bfm_service::llm::LlmError>,
+        Result<bfm_worker::agent::Event, bfm_worker::llm::LlmError>,
     > {
         let ev = self
             .events
             .pop_front()
-            .unwrap_or(bfm_service::agent::Event::Done);
+            .unwrap_or(bfm_worker::agent::Event::Done);
 
         Box::pin(async move { Ok(ev) })
     }
@@ -307,43 +307,43 @@ impl bfm_service::agent::Session for Script {
     fn reply<'a>(
         &'a mut self,
         _id: &'a str,
-        _res: bfm_service::agent::ToolReply,
-    ) -> bfm_service::llm::TransportFuture<'a, Result<(), bfm_service::llm::LlmError>> {
+        _res: bfm_worker::agent::ToolReply,
+    ) -> bfm_worker::llm::TransportFuture<'a, Result<(), bfm_worker::llm::LlmError>> {
         Box::pin(async { Ok(()) })
     }
 
-    fn interrupt<'a>(&'a mut self) -> bfm_service::llm::TransportFuture<'a, ()> {
+    fn interrupt<'a>(&'a mut self) -> bfm_worker::llm::TransportFuture<'a, ()> {
         Box::pin(async {})
     }
 }
 
 fn open_script(
-    events: Vec<bfm_service::agent::Event>,
+    events: Vec<bfm_worker::agent::Event>,
     prompts: Arc<Mutex<Vec<String>>>,
-) -> bfm_service::llm::TransportFuture<
+) -> bfm_worker::llm::TransportFuture<
     'static,
-    Result<Box<dyn bfm_service::agent::Session>, bfm_service::llm::LlmError>,
+    Result<Box<dyn bfm_worker::agent::Session>, bfm_worker::llm::LlmError>,
 > {
     Box::pin(async move {
         Ok(Box::new(Script {
             events: events.into(),
             prompts,
-        }) as Box<dyn bfm_service::agent::Session>)
+        }) as Box<dyn bfm_worker::agent::Session>)
     })
 }
 
 struct NoFacts;
 
-impl bfm_service::llm::Transport for NoFacts {
+impl bfm_worker::llm::Transport for NoFacts {
     fn complete<'a>(
         &'a self,
-        _request: bfm_service::llm::TransportRequest,
-    ) -> bfm_service::llm::TransportFuture<
+        _request: bfm_worker::llm::TransportRequest,
+    ) -> bfm_worker::llm::TransportFuture<
         'a,
-        Result<bfm_service::llm::CompletionResult, bfm_service::llm::LlmError>,
+        Result<bfm_worker::llm::CompletionResult, bfm_worker::llm::LlmError>,
     > {
         Box::pin(async {
-            Ok(bfm_service::llm::CompletionResult {
+            Ok(bfm_worker::llm::CompletionResult {
                 content: "{\"facts\":[],\"corrections\":[]}".to_owned(),
                 usage: None,
             })
@@ -352,10 +352,10 @@ impl bfm_service::llm::Transport for NoFacts {
 
     fn session<'a>(
         &'a self,
-        _request: bfm_service::llm::SessionRequest,
-    ) -> bfm_service::llm::TransportFuture<
+        _request: bfm_worker::llm::SessionRequest,
+    ) -> bfm_worker::llm::TransportFuture<
         'a,
-        Result<Box<dyn bfm_service::agent::Session>, bfm_service::llm::LlmError>,
+        Result<Box<dyn bfm_worker::agent::Session>, bfm_worker::llm::LlmError>,
     > {
         open_script(Vec::new(), Arc::default())
     }
@@ -364,7 +364,7 @@ impl bfm_service::llm::Transport for NoFacts {
 const AT_MS: f64 = 1_772_323_200_000.0;
 const MAX_MS: f64 = 15.0 * 60_000.0;
 
-type Svc = bfm_service::service::MemoryService<bfm_store::postgres::PostgresStorage>;
+type Svc = bfm_worker::service::Worker<bfm_store::postgres::PostgresStorage>;
 
 async fn idle_service(
     dir: &std::path::Path,
@@ -374,7 +374,7 @@ async fn idle_service(
 
 async fn service_with(
     dir: &std::path::Path,
-    transport: Arc<dyn bfm_service::llm::Transport>,
+    transport: Arc<dyn bfm_worker::llm::Transport>,
 ) -> (Svc, Arc<Mutex<Vec<bfm_service::ingest_log::LogEntry>>>) {
     use bfm_store::port::StorageLike as _;
     let raw = serde_json::from_str::<Value>(&format!(
@@ -390,7 +390,7 @@ async fn service_with(
         .ensure_directories()
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let client = bfm_service::llm::create_llm_client(bfm_service::llm::LlmOptions {
+    let client = bfm_worker::llm::create_llm_client(bfm_worker::llm::LlmOptions {
         transport,
         max_in_flight: 4,
         max_queue: 16,
@@ -398,7 +398,7 @@ async fn service_with(
     });
     let queue = Arc::new(Mutex::new(Vec::new()));
     let held = queue.clone();
-    let mut deps = bfm_service::service::ServiceDeps::new(cfg, storage, Arc::new(client));
+    let mut deps = bfm_service::service::ServiceDeps::new(cfg, storage);
     deps.clock = bfm_service::service::Clock::fixed("2026-03-01T00:00:00.000Z", AT_MS);
     deps.log = Some(Arc::new(move |entry| {
         let held = held.clone();
@@ -407,12 +407,15 @@ async fn service_with(
             Ok(())
         })
     }));
-    let svc = bfm_service::service::MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+    let svc = bfm_worker::service::Worker::new(
+        Arc::new(bfm_service::service::MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))),
+        bfm_worker::service::WorkerDeps::new(Arc::new(client)),
+    );
     (svc, queue)
 }
 
-fn idle_turn(content: &str, role: Role, flush: bool) -> bfm_service::service::ObserveRequest {
-    bfm_service::service::ObserveRequest {
+fn idle_turn(content: &str, role: Role, flush: bool) -> bfm_worker::service::ObserveRequest {
+    bfm_worker::service::ObserveRequest {
         workspace: None,
         session_key: "s1".to_owned(),
         role,
@@ -499,16 +502,16 @@ struct OneDatedFact {
     prompts: Arc<Mutex<Vec<String>>>,
 }
 
-impl bfm_service::llm::Transport for OneDatedFact {
+impl bfm_worker::llm::Transport for OneDatedFact {
     fn complete<'a>(
         &'a self,
-        _request: bfm_service::llm::TransportRequest,
-    ) -> bfm_service::llm::TransportFuture<
+        _request: bfm_worker::llm::TransportRequest,
+    ) -> bfm_worker::llm::TransportFuture<
         'a,
-        Result<bfm_service::llm::CompletionResult, bfm_service::llm::LlmError>,
+        Result<bfm_worker::llm::CompletionResult, bfm_worker::llm::LlmError>,
     > {
         Box::pin(async {
-            Ok(bfm_service::llm::CompletionResult {
+            Ok(bfm_worker::llm::CompletionResult {
                 content: r#"{"facts":[],"corrections":[]}"#.to_owned(),
                 usage: None,
             })
@@ -517,21 +520,21 @@ impl bfm_service::llm::Transport for OneDatedFact {
 
     fn session<'a>(
         &'a self,
-        _request: bfm_service::llm::SessionRequest,
-    ) -> bfm_service::llm::TransportFuture<
+        _request: bfm_worker::llm::SessionRequest,
+    ) -> bfm_worker::llm::TransportFuture<
         'a,
-        Result<Box<dyn bfm_service::agent::Session>, bfm_service::llm::LlmError>,
+        Result<Box<dyn bfm_worker::agent::Session>, bfm_worker::llm::LlmError>,
     > {
         let args = r#"{"text":"Caroline went to the LGBTQ support group on 7 May 2023","kind":"moment","quote":"I went to the LGBTQ support group yesterday","valid_at":"the day before"}"#;
 
         open_script(
             vec![
-                bfm_service::agent::Event::ToolCall {
+                bfm_worker::agent::Event::ToolCall {
                     id: "c1".to_owned(),
                     name: "add_note".to_owned(),
                     args: serde_json::from_str::<Value>(args).unwrap_or(Value::Null),
                 },
-                bfm_service::agent::Event::Done,
+                bfm_worker::agent::Event::Done,
             ],
             Arc::clone(&self.prompts),
         )
@@ -547,7 +550,7 @@ fn a_backfilled_turn_keeps_the_instant_it_was_said() {
         let (svc, _) = service_with(dir.path(), llm.clone()).await;
         let who = idle_agent();
         let said = "2023-05-08T13:56:00.000Z";
-        let turn = bfm_service::service::ObserveRequest {
+        let turn = bfm_worker::service::ObserveRequest {
             observed_at: Some(said.to_owned()),
             turn_id: None,
             ..idle_turn(
@@ -593,16 +596,16 @@ fn a_backfilled_turn_keeps_the_instant_it_was_said() {
 
 struct NoteAndAlias;
 
-impl bfm_service::llm::Transport for NoteAndAlias {
+impl bfm_worker::llm::Transport for NoteAndAlias {
     fn complete<'a>(
         &'a self,
-        _request: bfm_service::llm::TransportRequest,
-    ) -> bfm_service::llm::TransportFuture<
+        _request: bfm_worker::llm::TransportRequest,
+    ) -> bfm_worker::llm::TransportFuture<
         'a,
-        Result<bfm_service::llm::CompletionResult, bfm_service::llm::LlmError>,
+        Result<bfm_worker::llm::CompletionResult, bfm_worker::llm::LlmError>,
     > {
         Box::pin(async {
-            Err(bfm_service::llm::LlmError::message(
+            Err(bfm_worker::llm::LlmError::message(
                 "completions are not used",
             ))
         })
@@ -610,12 +613,12 @@ impl bfm_service::llm::Transport for NoteAndAlias {
 
     fn session<'a>(
         &'a self,
-        _request: bfm_service::llm::SessionRequest,
-    ) -> bfm_service::llm::TransportFuture<
+        _request: bfm_worker::llm::SessionRequest,
+    ) -> bfm_worker::llm::TransportFuture<
         'a,
-        Result<Box<dyn bfm_service::agent::Session>, bfm_service::llm::LlmError>,
+        Result<Box<dyn bfm_worker::agent::Session>, bfm_worker::llm::LlmError>,
     > {
-        let call = |id: &str, name: &str, args: &str| bfm_service::agent::Event::ToolCall {
+        let call = |id: &str, name: &str, args: &str| bfm_worker::agent::Event::ToolCall {
             id: id.to_owned(),
             name: name.to_owned(),
             args: serde_json::from_str::<Value>(args).unwrap_or(Value::Null),
@@ -633,7 +636,7 @@ impl bfm_service::llm::Transport for NoteAndAlias {
                     "alias",
                     r#"{"name":"the billing app","entity":"project:billing"}"#,
                 ),
-                bfm_service::agent::Event::Done,
+                bfm_worker::agent::Event::Done,
             ],
             Arc::default(),
         )
@@ -685,7 +688,7 @@ fn a_turn_with_an_unparseable_observed_at_is_refused() {
     on_worker(async {
         let dir = bfm_tests::temp_dir("memory-observed-at-");
         let (svc, queue) = idle_service(dir.path()).await;
-        let turn = bfm_service::service::ObserveRequest {
+        let turn = bfm_worker::service::ObserveRequest {
             observed_at: Some("8 May, 2023".to_owned()),
             turn_id: None,
             ..idle_turn("hello there", Role::User, true)
@@ -705,16 +708,16 @@ struct CountingSessions {
     fail: bool,
 }
 
-impl bfm_service::llm::Transport for CountingSessions {
+impl bfm_worker::llm::Transport for CountingSessions {
     fn complete<'a>(
         &'a self,
-        _request: bfm_service::llm::TransportRequest,
-    ) -> bfm_service::llm::TransportFuture<
+        _request: bfm_worker::llm::TransportRequest,
+    ) -> bfm_worker::llm::TransportFuture<
         'a,
-        Result<bfm_service::llm::CompletionResult, bfm_service::llm::LlmError>,
+        Result<bfm_worker::llm::CompletionResult, bfm_worker::llm::LlmError>,
     > {
         Box::pin(async {
-            Err(bfm_service::llm::LlmError::message(
+            Err(bfm_worker::llm::LlmError::message(
                 "completions are not used",
             ))
         })
@@ -722,16 +725,16 @@ impl bfm_service::llm::Transport for CountingSessions {
 
     fn session<'a>(
         &'a self,
-        _request: bfm_service::llm::SessionRequest,
-    ) -> bfm_service::llm::TransportFuture<
+        _request: bfm_worker::llm::SessionRequest,
+    ) -> bfm_worker::llm::TransportFuture<
         'a,
-        Result<Box<dyn bfm_service::agent::Session>, bfm_service::llm::LlmError>,
+        Result<Box<dyn bfm_worker::agent::Session>, bfm_worker::llm::LlmError>,
     > {
         self.opened
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
         if self.fail {
-            return Box::pin(async { Err(bfm_service::llm::LlmError::message("model is down")) });
+            return Box::pin(async { Err(bfm_worker::llm::LlmError::message("model is down")) });
         }
 
         open_script(Vec::new(), Arc::default())
@@ -740,7 +743,7 @@ impl bfm_service::llm::Transport for CountingSessions {
 
 async fn service_on_disk(
     dir: &std::path::Path,
-    transport: Arc<dyn bfm_service::llm::Transport>,
+    transport: Arc<dyn bfm_worker::llm::Transport>,
 ) -> Svc {
     service_on_disk_at(
         dir,
@@ -752,7 +755,7 @@ async fn service_on_disk(
 
 async fn service_on_disk_at(
     dir: &std::path::Path,
-    transport: Arc<dyn bfm_service::llm::Transport>,
+    transport: Arc<dyn bfm_worker::llm::Transport>,
     wall: Arc<std::sync::atomic::AtomicU64>,
 ) -> Svc {
     service_with_depth(dir, transport, wall, 10_000).await
@@ -760,7 +763,7 @@ async fn service_on_disk_at(
 
 async fn service_with_depth(
     dir: &std::path::Path,
-    transport: Arc<dyn bfm_service::llm::Transport>,
+    transport: Arc<dyn bfm_worker::llm::Transport>,
     wall: Arc<std::sync::atomic::AtomicU64>,
     depth: u32,
 ) -> Svc {
@@ -778,13 +781,13 @@ async fn service_with_depth(
         .ensure_directories()
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let client = bfm_service::llm::create_llm_client(bfm_service::llm::LlmOptions {
+    let client = bfm_worker::llm::create_llm_client(bfm_worker::llm::LlmOptions {
         transport,
         max_in_flight: 4,
         max_queue: 16,
         models: Box::new(|| ("stub-fast".to_owned(), "stub-deep".to_owned())),
     });
-    let mut deps = bfm_service::service::ServiceDeps::new(cfg, storage, Arc::new(client));
+    let mut deps = bfm_service::service::ServiceDeps::new(cfg, storage);
     let (now_wall, wall_ms, mono) = (wall.clone(), wall.clone(), wall);
     deps.clock = bfm_service::service::Clock {
         now: Arc::new(move || {
@@ -794,7 +797,10 @@ async fn service_with_depth(
         wall_ms: Arc::new(move || wall_ms.load(std::sync::atomic::Ordering::SeqCst) as f64),
         mono_ms: Arc::new(move || mono.load(std::sync::atomic::Ordering::SeqCst) as f64),
     };
-    bfm_service::service::MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))
+    bfm_worker::service::Worker::new(
+        Arc::new(bfm_service::service::MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))),
+        bfm_worker::service::WorkerDeps::new(Arc::new(client)),
+    )
 }
 
 fn at(wall: &std::sync::atomic::AtomicU64, ms: f64) {
@@ -1019,7 +1025,7 @@ fn an_old_pending_file_is_imported_once_and_an_expired_one_is_parked_as_failed()
         assert!(left.is_empty(), "{left:?}");
 
         let again = svc.import_pending(AT_MS).await;
-        assert_eq!(again, bfm_service::service::PendingImport::default());
+        assert_eq!(again, bfm_worker::service::PendingImport::default());
 
         assert_eq!(tick(&svc, &wall, AT_MS + MAX_MS).await, 1);
         assert_eq!(opened(&count), 1);
@@ -1047,7 +1053,7 @@ fn say<'a>(session: &'a str, text: &'a str) -> Say<'a> {
 }
 
 async fn send(svc: &Svc, s: &Say<'_>) {
-    let turn = bfm_service::service::ObserveRequest {
+    let turn = bfm_worker::service::ObserveRequest {
         session_key: s.session.to_owned(),
         observed_at: s.at.map(str::to_owned),
         turn_id: s.id.map(str::to_owned),

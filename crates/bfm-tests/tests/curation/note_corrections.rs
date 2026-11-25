@@ -1,42 +1,27 @@
 #![recursion_limit = "256"]
-use std::sync::Arc;
 
 use bfm_core::category_vocab::{CategoryDef, CategoryVocab};
 use bfm_core::entity_alias::build_alias_table;
 use bfm_core::search::port::{SearchBackend, SearchOk, SearchOutcome, SearchQuery};
 use bfm_core::temporal::{is_current, parse_instant};
 use bfm_core::types::MemoryFile;
-use bfm_service::agent::extract::lookup::{Lookup, Snapshot};
 use bfm_service::correction_apply::{
     CorrectionApplyDeps, CorrectionApplyOutcome, CorrectionSuccessorFact, NoteCorrectionInput,
     apply_note_correction,
 };
 use bfm_service::correction_ledger::read_corrections;
-use bfm_service::extraction::ExtractedFact;
-use bfm_service::llm::{
-    CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
-    TransportRequest, create_llm_client,
-};
+use bfm_service::http::TransportFuture;
 use bfm_service::persist::{PersistDeps, PersistRequest, Provenance, persist_facts};
 use bfm_store::port::{StorageLike, StoreError};
 use bfm_tests::temp_dir;
+use bfm_worker::agent::extract::lookup::{Lookup, Snapshot};
+use bfm_worker::extraction::ExtractedFact;
 use serde_json::Value;
 
 const AT: &str = "2026-03-01T10:00:00.000Z";
 const LATER: &str = "2026-03-02T10:00:00.000Z";
 const OLD: &str = "Auth tokens last 15 minutes because refunds timed out in the billing module";
 const NEW: &str = "Auth tokens last 20 minutes because refunds still timed out in billing";
-
-struct Silent;
-
-impl Transport for Silent {
-    fn complete<'a>(
-        &'a self,
-        _request: TransportRequest,
-    ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
-        Box::pin(async { Err(LlmError::message("no model in this test")) })
-    }
-}
 
 struct NoSearch;
 
@@ -53,15 +38,6 @@ impl SearchBackend for NoSearch {
     fn reindex(&mut self, _namespace: &str) -> usize {
         0
     }
-}
-
-fn client() -> LlmClient {
-    create_llm_client(LlmOptions {
-        transport: Arc::new(Silent),
-        max_in_flight: 1,
-        max_queue: 1,
-        models: Box::new(|| ("fast".to_owned(), "deep".to_owned())),
-    })
 }
 
 fn vocab() -> CategoryVocab {
@@ -102,7 +78,6 @@ async fn store() -> (bfm_tests::TempDir, impl StorageLike) {
 }
 
 async fn put<S: StorageLike>(storage: &S, ns: &str, content: &str) -> MemoryFile {
-    let client = client();
     let categories = vocab();
     let now = || AT.to_owned();
     let outcome = persist_facts(
@@ -110,13 +85,12 @@ async fn put<S: StorageLike>(storage: &S, ns: &str, content: &str) -> MemoryFile
             categories: Some(&categories),
             judge_fragment: None,
             storage,
-            client: &client,
             vectors: None,
             embeddings: None,
             never_store: Vec::new(),
             semantic_dedup_threshold: 0.92,
             importance_threshold: None,
-            judge_enabled: Some(false),
+            judge: None,
             now: &now,
         },
         &PersistRequest {
@@ -156,12 +130,11 @@ async fn correct<S: StorageLike>(
     id: &str,
     text: Option<&str>,
 ) -> (CorrectionApplyOutcome, Option<MemoryFile>) {
-    let client = client();
     let categories = vocab();
     let now = || LATER.to_owned();
     let namespace = ns.to_owned();
     let successor = |f: CorrectionSuccessorFact| -> TransportFuture<'_, Result<Option<MemoryFile>, StoreError>> {
-        let (client, categories, now, namespace) = (&client, &categories, &now, namespace.clone());
+        let (categories, now, namespace) = (&categories, &now, namespace.clone());
 
         Box::pin(async move {
             let outcome = persist_facts(
@@ -169,13 +142,12 @@ async fn correct<S: StorageLike>(
                     categories: Some(categories),
                     judge_fragment: None,
                     storage,
-                    client,
                     vectors: None,
                     embeddings: None,
                     never_store: Vec::new(),
                     semantic_dedup_threshold: 0.92,
                     importance_threshold: None,
-                    judge_enabled: Some(false),
+                    judge: None,
                     now,
                 },
                 &PersistRequest {

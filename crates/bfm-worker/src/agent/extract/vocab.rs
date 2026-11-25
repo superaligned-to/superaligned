@@ -1,5 +1,5 @@
 use crate::extraction::{CATEGORY, ENTITY_SUBTYPES};
-use crate::profile::Vocabulary;
+use bfm_service::profile::Vocabulary;
 
 pub const CORE_LINKS: [&str; 4] = ["supports", "contradicts", "elaborates", "corrects"];
 
@@ -137,7 +137,7 @@ impl Vocab {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::{Category, EdgeType, EntityType, Instructions};
+    use bfm_service::profile::{Category, EdgeType, EntityType, Instructions};
 
     fn extra() -> Vocabulary {
         Vocabulary {

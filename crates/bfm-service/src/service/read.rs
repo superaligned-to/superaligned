@@ -14,7 +14,6 @@ use bfm_core::types::MemoryFile;
 use bfm_store::port::{MemoryPatch, StorageLike};
 
 use crate::fault::{Fault, ServiceCode};
-use crate::import_admin::{DocumentView, ImportJob, list_documents};
 use crate::vector_store::vector_store_for;
 
 use super::agent::RecallOverrides;
@@ -262,36 +261,5 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .into_iter()
             .collect(),
         )
-    }
-
-    pub fn import_status(
-        &self,
-        context: &AccessContext<'_>,
-        raw_id: &Value,
-    ) -> Result<ImportJob, Fault> {
-        let Value::String(id) = raw_id else {
-            return Err(Fault::bad_request("jobId must be a string"));
-        };
-        let missing = || Fault::not_found(format!("no such import: {id}"));
-        let job = self.imports.get(id).ok_or_else(missing)?;
-        if !context.can_read(&job.namespace) {
-            return Err(missing());
-        }
-        Ok(job)
-    }
-
-    pub async fn list_documents(
-        &self,
-        context: &AccessContext<'_>,
-    ) -> Result<Vec<DocumentView>, Fault> {
-        if !context.capabilities.admin {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "documents is not authorized",
-            ));
-        }
-        list_documents(&self.data_dir, &*self.storage, context.write_namespace)
-            .await
-            .map_err(Fault::internal)
     }
 }

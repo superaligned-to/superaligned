@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use bfm_core::compat::Env;
 use bfm_service::config::parse_config;
 use bfm_service::embeddings::{EmbeddingError, EmbeddingSpace};
-use bfm_service::llm::{
+use bfm_worker::llm::{
     CompletionResult, LlmError, LlmOptions, Transport, TransportFuture, TransportRequest,
     create_llm_client,
 };

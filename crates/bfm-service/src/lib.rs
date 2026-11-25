@@ -1,6 +1,6 @@
 //! `bfm-service` — generic engine configuration and pipelines.
 //!
-//! Config, extraction/recall/observe pipelines, LLM and embedding clients.
+//! Config, recall and write pipelines, and the embedding client.
 
 #![forbid(unsafe_code)]
 #![recursion_limit = "512"]
@@ -12,11 +12,8 @@ pub use bfm_core::temporal::parse_instant;
 
 pub mod activity;
 pub mod admin;
-pub mod agent;
 pub mod audit;
 pub mod backup;
-pub mod buffer;
-pub mod chunk;
 pub mod config;
 pub mod correction;
 pub mod correction_apply;
@@ -25,15 +22,10 @@ pub mod doctor;
 pub mod embeddings;
 pub mod embeddings_rebuild;
 pub mod entity_alias;
-pub mod extraction;
 pub mod fault;
-pub mod import;
-pub mod import_admin;
-pub mod import_sources;
+pub mod http;
 pub mod ingest_log;
 pub mod ingest_log_sweep;
-pub mod judge;
-pub mod llm;
 pub mod memory_fields;
 pub mod persist;
 
@@ -49,7 +41,6 @@ pub mod sanitize;
 pub mod service;
 pub mod settings;
 pub mod sha1;
-pub mod signal;
 pub mod sources;
 pub mod sources_backfill;
 pub mod stream_sweep;

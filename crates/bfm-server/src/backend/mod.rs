@@ -13,13 +13,14 @@ use bfm_core::compat::Env;
 use bfm_service::config::Config;
 use bfm_service::embeddings::Embeddings;
 use bfm_service::fault::Fault;
-use bfm_service::llm::LlmClient;
-use bfm_service::service::{Clock, MemoryService};
+use bfm_service::service::Clock;
 use bfm_store::port::StorageLike;
+use bfm_worker::llm::LlmClient;
+use bfm_worker::service::Worker;
 use serde_json::Value;
 
 pub struct ServiceBackend<S: StorageLike + 'static> {
-    pub svc: Arc<MemoryService<S>>,
+    pub svc: Arc<Worker<S>>,
     pub cfg: Config,
     pub client: Arc<LlmClient>,
     pub embeddings: Option<Arc<dyn Embeddings>>,

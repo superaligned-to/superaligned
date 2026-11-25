@@ -27,9 +27,7 @@ use bfm_store::port::{MemoryPatch, StorageLike};
 use serde_json::Value;
 
 use crate::embeddings::Embeddings;
-use crate::extraction::ExtractedFact;
-use crate::judge::{JudgeOptions, judge_fact_durability};
-use crate::llm::LlmClient;
+use crate::http::TransportFuture;
 use crate::sanitize::{NeverStoreRule, screen_content};
 use bfm_core::importance::score_importance_in;
 
@@ -89,6 +87,88 @@ pub trait VectorIndex: Send + Sync {
     fn upsert<'a>(&'a self, entries: &'a [(String, String, Vec<f64>)]) -> VectorFuture<'a, ()>;
 }
 
+/// One extracted fact, with zod's transforms already applied.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtractedFact {
+    pub content: String,
+    pub category: String,
+    pub subject: Option<String>,
+    pub confidence: Option<f64>,
+    pub entity_ref: Option<String>,
+    pub structured_attributes: Option<Vec<(String, String)>>,
+    pub tags: Option<Vec<String>>,
+    pub when: Option<String>,
+    pub valid_at: Option<String>,
+    pub quote: Option<String>,
+    pub relations: Vec<(String, String)>,
+    pub links: Vec<(String, String)>,
+}
+
+impl ExtractedFact {
+    /// The output shape, in zod's declaration order and with absent fields
+    /// omitted — the same JSON the Node schema would have produced.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        let mut entries = vec![
+            ("content".to_owned(), Value::String(self.content.clone())),
+            ("category".to_owned(), Value::String(self.category.clone())),
+        ];
+        if let Some(subject) = &self.subject {
+            entries.push(("subject".to_owned(), Value::String(subject.clone())));
+        }
+        if let Some(confidence) = self.confidence {
+            entries.push(("confidence".to_owned(), num(confidence)));
+        }
+        if let Some(entity_ref) = &self.entity_ref {
+            entries.push(("entityRef".to_owned(), Value::String(entity_ref.clone())));
+        }
+        if let Some(attributes) = &self.structured_attributes {
+            entries.push((
+                "structuredAttributes".to_owned(),
+                Value::Object(
+                    attributes
+                        .iter()
+                        .map(|(key, value)| (key.clone(), Value::String(value.clone())))
+                        .collect(),
+                ),
+            ));
+        }
+        if let Some(tags) = &self.tags {
+            entries.push((
+                "tags".to_owned(),
+                Value::Array(tags.iter().map(|tag| Value::String(tag.clone())).collect()),
+            ));
+        }
+        if let Some(when) = &self.when {
+            entries.push(("when".to_owned(), Value::String(when.clone())));
+        }
+        if let Some(valid_at) = &self.valid_at {
+            entries.push(("validAt".to_owned(), Value::String(valid_at.clone())));
+        }
+        if let Some(quote) = &self.quote {
+            entries.push(("quote".to_owned(), Value::String(quote.clone())));
+        }
+        Value::Object(entries.into_iter().collect())
+    }
+}
+
+/// What a judge says about one candidate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Durability {
+    pub keep: bool,
+    pub reason: String,
+}
+
+/// The seam a worker plugs a durability check into; the engine writes
+/// without one.
+pub trait Judge: Send + Sync {
+    fn judge<'a>(
+        &'a self,
+        fact: &'a ExtractedFact,
+        fragment: Option<&'a str>,
+    ) -> TransportFuture<'a, Durability>;
+}
+
 /// Where a direct write says its fact came from. Extraction leaves it empty
 /// and reads the same things off each fact and the batch's turns.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -128,13 +208,12 @@ pub struct PersistRequest {
 /// `StorageLike` trait answers `impl Future`, which is not object-safe.
 pub struct PersistDeps<'a, S: StorageLike> {
     pub storage: &'a S,
-    pub client: &'a LlmClient,
     pub vectors: Option<&'a dyn VectorIndex>,
     pub embeddings: Option<&'a dyn Embeddings>,
     pub never_store: Vec<NeverStoreRule>,
     pub semantic_dedup_threshold: f64,
     pub importance_threshold: Option<f64>,
-    pub judge_enabled: Option<bool>,
+    pub judge: Option<&'a dyn Judge>,
     pub categories: Option<&'a CategoryVocab>,
     pub judge_fragment: Option<&'a str>,
     pub now: &'a (dyn Fn() -> String + Sync),
@@ -221,16 +300,13 @@ pub async fn persist_facts<S: StorageLike>(
             continue;
         }
 
-        let verdict = judge_fact_durability(
-            deps.client,
-            fact,
-            &JudgeOptions {
-                enabled: deps.judge_enabled,
-                signal: None,
-                fragment: deps.judge_fragment.map(str::to_owned),
+        let verdict = match deps.judge {
+            Some(judge) => judge.judge(fact, deps.judge_fragment).await,
+            None => Durability {
+                keep: true,
+                reason: "judge disabled".to_owned(),
             },
-        )
-        .await;
+        };
         if !verdict.keep {
             reject(
                 deps,

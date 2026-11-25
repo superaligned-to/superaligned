@@ -100,6 +100,7 @@ impl std::fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 mod env;
+pub mod ingest;
 mod parse;
 pub(crate) mod schema;
 mod stored;
@@ -124,7 +125,7 @@ pub fn effective(cfg: &Config) -> Entries {
     };
     out.entry("signal_words").or_insert_with(|| {
         Value::Object(
-            crate::signal::default_signal_words()
+            ingest::default_signal_words()
                 .into_iter()
                 .map(|(level, words)| {
                     (
@@ -141,6 +142,6 @@ pub fn effective(cfg: &Config) -> Entries {
         )
     });
     out.entry("extraction_instruction")
-        .or_insert_with(|| Value::String(crate::extraction::extraction_instruction()));
+        .or_insert_with(|| Value::String(ingest::extraction_instruction()));
     out
 }

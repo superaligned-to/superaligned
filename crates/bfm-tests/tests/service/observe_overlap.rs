@@ -5,16 +5,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bfm_core::access::{AccessContext, Capabilities};
-use bfm_service::agent::{Event, Session, ToolReply};
-use bfm_service::buffer::Role;
 use bfm_service::fault::{Fault, ServiceCode};
-use bfm_service::llm::{
-    CompletionResult, LlmError, SessionRequest, Transport, TransportFuture, TransportRequest,
-};
-use bfm_service::service::{MemoryService, ObserveRequest};
+use bfm_service::service::MemoryService;
 use bfm_store::port::StorageLike as _;
 use bfm_store::postgres::{PostgresOptions, PostgresStorage, open_postgres_storage};
 use bfm_store::registry::{AnyStateStore, bind_state_store, read_state};
+use bfm_worker::agent::{Event, Session, ToolReply};
+use bfm_worker::buffer::Role;
+use bfm_worker::llm::{
+    CompletionResult, LlmError, SessionRequest, Transport, TransportFuture, TransportRequest,
+};
+use bfm_worker::service::{ObserveRequest, Worker, WorkerDeps};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 use tokio_postgres::NoTls;
@@ -143,7 +144,7 @@ impl Session for Held {
     }
 }
 
-type Svc = MemoryService<PostgresStorage>;
+type Svc = Worker<PostgresStorage>;
 
 struct Fx {
     svc: Arc<Svc>,
@@ -194,14 +195,17 @@ async fn fixture(hold: Hold) -> Option<Fx> {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let probe = Probe::new(hold);
-    let client = bfm_service::llm::create_llm_client(bfm_service::llm::LlmOptions {
+    let client = bfm_worker::llm::create_llm_client(bfm_worker::llm::LlmOptions {
         transport: Arc::new(Fake(Arc::clone(&probe))),
         max_in_flight: 64,
         max_queue: 64,
         models: Box::new(|| ("stub-fast".to_owned(), "stub-deep".to_owned())),
     });
-    let deps = bfm_service::service::ServiceDeps::new(cfg, storage, Arc::new(client));
-    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+    let deps = bfm_service::service::ServiceDeps::new(cfg, storage);
+    let svc = Worker::new(
+        Arc::new(MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))),
+        WorkerDeps::new(Arc::new(client)),
+    );
     Some(Fx {
         svc: Arc::new(svc),
         probe,

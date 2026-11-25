@@ -1,4 +1,4 @@
-use crate::sha1::sha1_hex;
+use bfm_service::sha1::sha1_hex;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chunk {

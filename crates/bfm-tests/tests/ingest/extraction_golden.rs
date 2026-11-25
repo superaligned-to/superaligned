@@ -9,8 +9,8 @@
 //!   and every refusal with zod's own issue paths and messages;
 //! - the verdict cases and the fail-open sentence shape.
 
-use bfm_service::extraction::{ExtractionOutput, extraction_instruction, parse_extraction_output};
-use bfm_service::judge::{JUDGE_SYSTEM, build_judge_messages, parse_verdict};
+use bfm_worker::extraction::{ExtractionOutput, extraction_instruction, parse_extraction_output};
+use bfm_worker::judge::{JUDGE_SYSTEM, build_judge_messages, parse_verdict};
 use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/ingest/extraction-cases.json");
@@ -138,7 +138,7 @@ fn the_judge_message_shape_and_fail_open_sentence_are_the_recorded_ones() {
     let rendered = template.replace("{error.message}", "the provider refused");
     assert_eq!(rendered, "judge unavailable: the provider refused");
 
-    let fact = bfm_service::extraction::ExtractedFact {
+    let fact = bfm_worker::extraction::ExtractedFact {
         content: "Rob prefers Postgres".to_owned(),
         category: "preference".to_owned(),
         subject: None,

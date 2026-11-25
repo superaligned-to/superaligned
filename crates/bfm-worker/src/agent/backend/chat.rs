@@ -320,7 +320,7 @@ mod tests {
     }
 
     async fn serve(script: Vec<Scripted>) -> (String, Arc<Mutex<Vec<String>>>) {
-        crate::tls::install_crypto_provider();
+        bfm_service::tls::install_crypto_provider();
 
         let listener = TcpListener::bind("127.0.0.1:0")
             .await

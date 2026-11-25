@@ -1,16 +1,10 @@
 mod admin_reads;
 mod agent;
-mod buffer;
 mod diagnose;
 mod graph;
-mod idle_flush;
-mod imports;
-mod ingest;
-mod observe;
 mod ops;
 mod policy;
 pub mod projection;
-mod queue;
 mod queue_admin;
 mod read;
 mod recall;
@@ -27,16 +21,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use bfm_core::log;
 use bfm_core::temporal::iso_instant;
 use bfm_store::port::StorageLike;
 use serde_json::Value;
 
 use crate::config::Config;
 use crate::embeddings::Embeddings;
-use crate::import_admin::ImportJobs;
-use crate::import_sources::UrlFetchOptions;
+use crate::http::TransportFuture;
 use crate::ingest_log::{LogEntry, append_log_entry};
-use crate::llm::{LlmClient, TransportFuture};
 use crate::sanitize::NeverStoreRule;
 
 pub use crate::fault::{Fault, ServiceCode, ServiceError};
@@ -44,15 +37,12 @@ pub use admin_reads::{IngestLogIn, LOG_SLICE_MAX, RecallLogIn};
 pub use agent::{
     OBSERVE_EVENTS, RecallOverrides, ResolvedSettings, clamp, graph_options_of, recall_settings,
 };
-pub use buffer::SharedBuffer;
-pub use idle_flush::IDLE_FLUSH_INTERVAL;
-pub use imports::StartImport;
-pub use ingest::{IngestOut, IngestResult, Reject, Verdict};
-pub use observe::ObserveRequest;
 pub use ops::{ConfirmRequest, FeedbackWindows, MIN_PURGE_WINDOW_DAYS, PurgeRequest};
-pub use policy::{IngestPolicy, PolicyReader, SEMANTIC_DEDUP_THRESHOLD, never_store_rules};
-pub use queue::{DONE_RETENTION_DAYS, PendingImport};
-pub use queue_admin::IngestQueueIn;
+pub use policy::{
+    IngestPolicy, PolicyReader, SEMANTIC_DEDUP_THRESHOLD, categories_of, never_store_rules,
+    vocabulary_for,
+};
+pub use queue_admin::{IngestQueueIn, LEASE_SECS, MAX_ATTEMPTS, WORKERS};
 pub use read::{CountRequest, ListRequest, SearchRequest};
 pub use recall::{RecallIn, RecallOut};
 pub use scoped::{COUNT_GROUPS_MAX, ChangesScope, TITLE_MAX, title_of};
@@ -60,7 +50,7 @@ pub use settings::Eff;
 pub use vectors::{
     ArmedSearch, NoSearch, ReadSetVectors, VectorHalf, arm_one, read_set_vectors, snapshot,
 };
-pub use write::{WriteRequest, Written};
+pub use write::{WriteRequest, Written, tag_of};
 
 pub type LogSink =
     Arc<dyn Fn(LogEntry) -> TransportFuture<'static, Result<(), String>> + Send + Sync>;
@@ -106,25 +96,21 @@ impl Clock {
 pub struct ServiceDeps<S: StorageLike + 'static> {
     pub cfg: Config,
     pub storage: Arc<S>,
-    pub client: Arc<LlmClient>,
     pub embeddings: Option<Arc<dyn Embeddings>>,
     pub never_store: Vec<NeverStoreRule>,
     pub log: Option<LogSink>,
-    pub import_fetch: Option<UrlFetchOptions>,
     pub clock: Clock,
 }
 
 impl<S: StorageLike + 'static> ServiceDeps<S> {
     #[must_use]
-    pub fn new(cfg: Config, storage: Arc<S>, client: Arc<LlmClient>) -> Self {
+    pub fn new(cfg: Config, storage: Arc<S>) -> Self {
         Self {
             cfg,
             storage,
-            client,
             embeddings: None,
             never_store: Vec::new(),
             log: None,
-            import_fetch: None,
             clock: Clock::system(),
         }
     }
@@ -134,19 +120,11 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) cfg: Config,
     pub(crate) data_dir: PathBuf,
     pub(crate) storage: Arc<S>,
-    pub(crate) client: Arc<LlmClient>,
     pub(crate) embeddings: Option<Arc<dyn Embeddings>>,
     pub(crate) sink: LogSink,
     pub(crate) settings: Eff,
     pub(crate) policy: PolicyReader,
     pub(crate) clock: Clock,
-    pub(crate) buffer: Arc<SharedBuffer>,
-    pub(crate) writers: std::sync::Mutex<idle_flush::Writers>,
-    pub(crate) held: std::sync::Mutex<queue::Held>,
-    pub(crate) worker: String,
-    pub(crate) wake: tokio::sync::Notify,
-    pub(crate) imports: ImportJobs,
-    pub(crate) import_fetch: Option<UrlFetchOptions>,
     pub(crate) feedback: FeedbackWindows,
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) sources: sources::SourceStore,
@@ -195,26 +173,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 })
             }
         };
-        let wall = deps.clock.wall_ms.clone();
-        let now = deps.clock.now.clone();
         let recorder = recorder::Recorder::spawn(Arc::clone(&deps.storage), data_dir.clone());
         Ok(Self {
-            imports: ImportJobs::new(&data_dir, move || now()),
-            buffer: Arc::new(SharedBuffer::new(move || wall())),
-            writers: std::sync::Mutex::default(),
-            held: std::sync::Mutex::default(),
-            worker: format!("memory-{}", uuid::Uuid::new_v4().simple()),
-            wake: tokio::sync::Notify::new(),
             data_dir,
             cfg: deps.cfg,
             storage: deps.storage,
-            client: deps.client,
             embeddings: deps.embeddings,
             sink,
             settings,
             policy: PolicyReader::new(deps.never_store),
             clock: deps.clock,
-            import_fetch: deps.import_fetch,
             feedback: FeedbackWindows::new(),
             projections: Arc::default(),
             sources: sources::SourceStore::default(),
@@ -233,16 +201,69 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self.settings
     }
 
-    pub(crate) fn now(&self) -> String {
+    #[must_use]
+    pub fn cfg(&self) -> &Config {
+        &self.cfg
+    }
+
+    #[must_use]
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
+
+    #[must_use]
+    pub fn storage(&self) -> &S {
+        &self.storage
+    }
+
+    #[must_use]
+    pub fn storage_arc(&self) -> Arc<S> {
+        Arc::clone(&self.storage)
+    }
+
+    #[must_use]
+    pub fn embeddings(&self) -> Option<&dyn Embeddings> {
+        self.embeddings.as_deref()
+    }
+
+    #[must_use]
+    pub fn embeddings_arc(&self) -> Option<Arc<dyn Embeddings>> {
+        self.embeddings.clone()
+    }
+
+    #[must_use]
+    pub fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
+    pub fn now(&self) -> String {
         (self.clock.now)()
     }
 
-    pub(crate) fn ingest_policy(&self) -> Result<IngestPolicy, Fault> {
+    pub fn now_ms(&self) -> i64 {
+        (self.clock.wall_ms)() as i64
+    }
+
+    pub fn ingest_policy(&self) -> Result<IngestPolicy, Fault> {
         let eff = &self.settings;
         self.policy.read(eff).map_err(Fault::internal)
     }
 
-    pub(crate) fn reindex(&self, namespace: &str) {
+    pub async fn log_entry(&self, entry: LogEntry) {
+        let stage = entry.stage.clone();
+        if let Err(reason) = (self.sink)(entry).await {
+            log::warn(
+                "service",
+                "ingest log entry dropped",
+                &[
+                    ("stage", Value::String(stage.to_string())),
+                    ("reason", Value::String(reason.to_string())),
+                ],
+            );
+        }
+    }
+
+    pub fn reindex(&self, namespace: &str) {
         self.projections.spawn_refresh(
             self.storage.clone(),
             self.data_dir.clone(),

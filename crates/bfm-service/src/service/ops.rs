@@ -16,7 +16,7 @@ use crate::correction_apply::{
     undo_correction,
 };
 use crate::fault::{Fault, ServiceCode};
-use crate::llm::TransportFuture;
+use crate::http::TransportFuture;
 use crate::purge::{PurgeDeps, PurgeOptions, PurgeReport, run_purge};
 use crate::recall_feedback::{
     RECALL_FEEDBACK_MAX_IDS, RECALL_FEEDBACK_VERDICTS, RECALL_FEEDBACK_WINDOW_MS,

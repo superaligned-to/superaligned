@@ -1,9 +1,9 @@
 use bfm_core::access::AccessContext;
 use bfm_service::admin::eff::Eff;
 use bfm_service::config::Entries;
-use bfm_service::llm::Job;
-use bfm_service::llm::select::model_for;
+use bfm_service::config::ingest::model_for;
 use bfm_service::settings::SettingsView;
+use bfm_worker::llm::Job;
 use serde_json::Value;
 
 use crate::seam::Fail;
@@ -113,7 +113,7 @@ fn routes(entries: &Entries) -> Value {
         .map(|j| {
             let v = obj(vec![
                 ("provider", s("openai")),
-                ("model", s(&model_for(entries, j))),
+                ("model", s(&model_for(entries, j.as_str()))),
             ]);
             (j.as_str(), v)
         })

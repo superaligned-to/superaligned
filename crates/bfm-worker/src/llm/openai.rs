@@ -19,6 +19,8 @@
 use serde_json::Map;
 use serde_json::Value;
 
+use bfm_service::http::{describe_failure, http_client};
+
 use super::{
     CompletionResult, CompletionUsage, LlmError, Transport, TransportFuture, TransportRequest,
 };
@@ -161,44 +163,9 @@ fn read_call(idx: usize, item: &Value) -> Result<RawCall, LlmError> {
     Ok(RawCall { id, name, args })
 }
 
-/// `describeFailure`: a failing status carries the provider's own message
-/// where there is one; a bare "HTTP 400" sends an operator to the wrong place.
 #[must_use]
 pub fn refused_credentials(message: &str) -> bool {
     message.contains("refused the call: HTTP 401") || message.contains("refused the call: HTTP 403")
-}
-
-pub fn describe_failure(status: u16, body: &str) -> String {
-    let text = body.trim();
-    let detail = if text.is_empty() {
-        String::new()
-    } else {
-        match serde_json::from_str::<Value>(text) {
-            Ok(Value::Object(_)) => {
-                let parsed = serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
-                match parsed.get("error") {
-                    Some(Value::String(message)) => message.clone(),
-                    Some(error) => match error.get("message") {
-                        Some(Value::String(message)) => message.clone(),
-                        _ => text.to_owned(),
-                    },
-                    None => text.to_owned(),
-                }
-            }
-            _ => text.to_owned(),
-        }
-    };
-    let trimmed = if detail.chars().count() > 400 {
-        let head: String = detail.chars().take(400).collect();
-        format!("{head}...")
-    } else {
-        detail
-    };
-    if trimmed.is_empty() {
-        format!("HTTP {status}")
-    } else {
-        format!("HTTP {status}: {trimmed}")
-    }
 }
 
 pub struct OpenAiTransportOptions {
@@ -232,7 +199,7 @@ impl OpenAiTransport {
         Self::new(OpenAiTransportOptions {
             base_url: base_url.to_owned(),
             api_key,
-            client: http_client()?,
+            client: http_client().map_err(LlmError::message)?,
         })
     }
 
@@ -432,15 +399,6 @@ pub fn redact_url(url: &str) -> String {
     }
 }
 
-/// A client builder with the workspace's pinned TLS provider installed; the
-/// caller decides timeouts per request (they are part of the recorded
-/// contract), so the builder sets none.
-pub fn http_client() -> Result<reqwest::Client, LlmError> {
-    reqwest::Client::builder()
-        .build()
-        .map_err(|error| LlmError::message(format!("could not build an HTTP client: {error}")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -638,16 +596,7 @@ mod tests {
     }
 
     #[test]
-    fn failure_descriptions_are_the_recorded_strings() {
-        assert_eq!(
-            describe_failure(400, r#"{"error":{"message":"unknown model"}}"#),
-            "HTTP 400: unknown model"
-        );
-        assert_eq!(
-            describe_failure(401, r#"{"error":"bad key"}"#),
-            "HTTP 401: bad key"
-        );
-        assert_eq!(describe_failure(500, "boom"), "HTTP 500: boom");
+    fn credential_refusals_are_the_401_and_403_descriptions() {
         let refused = |status| {
             format!(
                 "extraction failed: https://x/v1 refused the call: {}",
@@ -658,10 +607,5 @@ mod tests {
         assert!(refused_credentials(&refused(403)));
         assert!(!refused_credentials(&refused(429)));
         assert!(!refused_credentials(&refused(500)));
-        assert_eq!(describe_failure(503, ""), "HTTP 503");
-        let long = "x".repeat(500);
-        let described = describe_failure(400, &long);
-        assert_eq!(described.chars().count(), "HTTP 400: ".len() + 400 + 3);
-        assert!(described.ends_with("..."));
     }
 }

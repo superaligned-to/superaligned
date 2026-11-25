@@ -5,8 +5,8 @@
  * The counting rule is stated rather than implied, because "a dependency" can
  * be read permissively and the ceiling would stop being enforced:
  *
- *   - `MAX_RUNTIME_CRATES` counts every entry in `[dependencies]` of the five
- *     shipped workspace crates (bfm-core|store|service|server|cli),
+ *   - `MAX_RUNTIME_CRATES` counts every entry in `[dependencies]` of the six
+ *     shipped workspace crates (bfm-core|store|service|worker|server|cli),
  *     deduplicated across the workspace and restricted to external packages
  *     (workspace members never count).
  *   - `MAX_LOCK_CRATES` counts every external package reachable from a shipped
@@ -66,7 +66,7 @@ import { fileURLToPath } from "node:url";
 export const MAX_RUNTIME_CRATES = 22;
 
 // First measurement: 262 external packages in the normal-edge closure of the
-// five shipped crates. A ceiling on direct deps alone would let the
+// six shipped crates. A ceiling on direct deps alone would let the
 // transitive graph grow unseen, which is the risk this number covers.
 //
 // Raised to 263 (2026-10-16): enabling `redis`'s `aio` + `tokio-comp` +
@@ -118,7 +118,7 @@ export const MAX_BUILD_SCRIPT_CRATES = 48;
 // Lowered to 23 (2026-11-07) when `cron` and `chrono-tz` went.
 export const MAX_PROC_MACRO_CRATES = 23;
 
-export const SHIPPED_CRATES = ["bfm-core", "bfm-store", "bfm-service", "bfm-server", "bfm-cli"];
+export const SHIPPED_CRATES = ["bfm-core", "bfm-store", "bfm-service", "bfm-worker", "bfm-server", "bfm-cli"];
 
 export const TOOL_CRATES = ["bfm-tests"];
 

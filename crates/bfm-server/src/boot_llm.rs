@@ -1,10 +1,11 @@
 use std::sync::{Arc, Mutex, RwLock};
 
 use bfm_service::admin::eff::Eff;
-use bfm_service::agent::Session;
 use bfm_service::config::Config;
-use bfm_service::llm::select::{model_for, select_transport};
-use bfm_service::llm::{
+use bfm_service::config::ingest::model_for;
+use bfm_worker::agent::Session;
+use bfm_worker::llm::select::select_transport;
+use bfm_worker::llm::{
     CompletionResult, Job, LlmClient, LlmError, LlmOptions, SessionRequest, Transport,
     TransportFuture, TransportRequest, create_llm_client,
 };
@@ -23,7 +24,7 @@ impl Routed {
     fn current(&self, job: Option<Job>) -> Result<(Arc<dyn Transport>, Option<String>), LlmError> {
         let entries = bfm_service::config::effective(&self.cfg);
         let e = Eff(&entries);
-        let model = job.map(|j| model_for(&entries, j));
+        let model = job.map(|j| model_for(&entries, j.as_str()));
         if let Some(t) = &self.fixed {
             return Ok((Arc::clone(t), model));
         }
@@ -134,7 +135,7 @@ mod tests {
         };
         let r = routed
             .session(SessionRequest {
-                spec: bfm_service::agent::SessionSpec {
+                spec: bfm_worker::agent::SessionSpec {
                     system: "s".to_owned(),
                     tools: Vec::new(),
                 },
@@ -221,7 +222,7 @@ mod tests {
             let req = TransportRequest {
                 model: "ignored".to_owned(),
                 job: Some(job),
-                messages: vec![bfm_service::llm::user_message("hi")],
+                messages: vec![bfm_worker::llm::user_message("hi")],
                 timeout_ms: 5000,
                 signal: None,
             };
@@ -274,7 +275,7 @@ mod tests {
             let req = TransportRequest {
                 model: "ignored".to_owned(),
                 job: Some(job),
-                messages: vec![bfm_service::llm::user_message("hi")],
+                messages: vec![bfm_worker::llm::user_message("hi")],
                 timeout_ms: 5000,
                 signal: None,
             };

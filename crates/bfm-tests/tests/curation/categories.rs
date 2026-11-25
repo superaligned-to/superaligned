@@ -1,40 +1,14 @@
-use std::sync::Arc;
-
 use bfm_core::category_vocab::{CategoryDef, CategoryVocab};
-use bfm_service::extraction::ExtractedFact;
-use bfm_service::llm::{
-    CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
-    TransportRequest, create_llm_client,
-};
 use bfm_service::persist::{
     PersistDeps, PersistOutcome, PersistRequest, Provenance, persist_facts,
 };
 use bfm_store::port::StorageLike;
 use bfm_tests::temp_dir;
+use bfm_worker::extraction::ExtractedFact;
 use serde_json::Value;
 
 const AT: &str = "2026-03-01T10:00:00.000Z";
 const PLAIN: &str = "a plain statement about the billing module that is long enough to count";
-
-struct Silent;
-
-impl Transport for Silent {
-    fn complete<'a>(
-        &'a self,
-        _request: TransportRequest,
-    ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
-        Box::pin(async { Err(LlmError::message("no model in this test")) })
-    }
-}
-
-fn client() -> LlmClient {
-    create_llm_client(LlmOptions {
-        transport: Arc::new(Silent),
-        max_in_flight: 1,
-        max_queue: 1,
-        models: Box::new(|| ("fast".to_owned(), "deep".to_owned())),
-    })
-}
 
 fn vocab(name: &str, base_importance: f64) -> CategoryVocab {
     CategoryVocab::extended(vec![CategoryDef {
@@ -76,7 +50,6 @@ async fn persist_one<S: StorageLike>(
     content: &str,
     category: &str,
 ) -> Result<PersistOutcome, String> {
-    let client = client();
     let now = || AT.to_owned();
 
     persist_facts(
@@ -84,13 +57,12 @@ async fn persist_one<S: StorageLike>(
             categories,
             judge_fragment: None,
             storage,
-            client: &client,
             vectors: None,
             embeddings: None,
             never_store: Vec::new(),
             semantic_dedup_threshold: 0.92,
             importance_threshold: None,
-            judge_enabled: Some(false),
+            judge: None,
             now: &now,
         },
         &PersistRequest {
@@ -201,7 +173,6 @@ async fn a_builtin_category_still_writes_without_a_vocabulary() {
 #[tokio::test]
 async fn relations_and_links_of_a_fact_are_stored_with_the_note() {
     let (_dir, storage) = store().await;
-    let client = client();
     let now = || AT.to_owned();
     let mut f = fact(PLAIN, "fact");
     f.entity_ref = Some("module:billing".to_owned());
@@ -213,13 +184,12 @@ async fn relations_and_links_of_a_fact_are_stored_with_the_note() {
             categories: None,
             judge_fragment: None,
             storage: &storage,
-            client: &client,
             vectors: None,
             embeddings: None,
             never_store: Vec::new(),
             semantic_dedup_threshold: 0.92,
             importance_threshold: None,
-            judge_enabled: Some(false),
+            judge: None,
             now: &now,
         },
         &PersistRequest {

@@ -13,12 +13,12 @@ use bfm_store::queue_any::queue_store;
 use bfm_store::registry::{list_state_files, read_state, remove_state_file};
 use serde::{Deserialize, Serialize};
 
-use crate::agent_identity::AgentIdentity;
 use crate::buffer::{BufferEntry, Role, Turn};
-use crate::fault::{Fault, ServiceCode};
-use crate::ingest_log::read_log_since;
+use bfm_service::agent_identity::AgentIdentity;
+use bfm_service::fault::{Fault, ServiceCode};
+use bfm_service::ingest_log::read_log_since;
 
-use super::MemoryService;
+use super::Worker;
 use super::buffer::PendingEntry;
 use super::idle_flush::SavedAccess;
 use super::observe::ObserveRequest;
@@ -123,21 +123,21 @@ pub(crate) async fn join_all<T>(
     out.into_iter().flatten().collect()
 }
 
-impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
+impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
     pub(crate) fn queue_limits(&self) -> (u32, i64, i64) {
         (MAX_ATTEMPTS, i64::from(LEASE_SECS) * 1_000, RETRY_BASE_MS)
     }
 
     pub(crate) fn now_ms(&self) -> i64 {
-        millis((self.clock.wall_ms)())
+        millis((self.clock().wall_ms)())
     }
 
     pub async fn enqueue_items(&self, items: &[NewItem]) -> Result<Vec<Enqueued>, Fault> {
-        let store = queue_store(&self.data_dir)?;
+        let store = queue_store(self.data_dir())?;
         store
             .enqueue(
                 items,
-                Some(u64::from(self.cfg.ingest_queue_max_depth)),
+                Some(u64::from(self.cfg().ingest_queue_max_depth)),
                 self.now_ms(),
             )
             .await
@@ -189,7 +189,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
         let id = match out.first() {
             Some(Enqueued::Accepted(id)) => *id,
             Some(Enqueued::Duplicate(id)) => {
-                let store = queue_store(&self.data_dir)?;
+                let store = queue_store(self.data_dir())?;
                 if store.claim_ids(&[*id], &self.worker, lease, now).await? == 0 {
                     return Ok(None);
                 }
@@ -209,7 +209,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
     pub(crate) async fn release_turns(&self, key: &str, observation_ids: &[String]) {
         let ids = self.held_ids(key, observation_ids);
         self.drop_held(key, &ids);
-        let Ok(store) = queue_store(&self.data_dir) else {
+        let Ok(store) = queue_store(self.data_dir()) else {
             return;
         };
         if let Err(e) = store.release(&ids, self.now_ms()).await {
@@ -245,7 +245,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
     pub(crate) async fn finish_turns(&self, key: &str, observation_ids: &[String]) {
         let ids = self.held_ids(key, observation_ids);
         self.drop_held(key, &ids);
-        let Ok(store) = queue_store(&self.data_dir) else {
+        let Ok(store) = queue_store(self.data_dir()) else {
             return;
         };
         if let Err(e) = store.complete(&ids, self.now_ms()).await {
@@ -260,7 +260,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
     pub(crate) async fn fail_turns(&self, key: &str, observation_ids: &[String], error: &str) {
         let ids = self.held_ids(key, observation_ids);
         self.drop_held(key, &ids);
-        let Ok(store) = queue_store(&self.data_dir) else {
+        let Ok(store) = queue_store(self.data_dir()) else {
             return;
         };
         let (max, _, base) = self.queue_limits();
@@ -289,7 +289,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
     }
 
     pub async fn queue_tick(&self, now_ms: f64) -> usize {
-        let Ok(store) = queue_store(&self.data_dir) else {
+        let Ok(store) = queue_store(self.data_dir()) else {
             return 0;
         };
         let now = millis(now_ms);
@@ -447,7 +447,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
 
     pub async fn import_pending(&self, now_ms: f64) -> PendingImport {
         let mut out = PendingImport::default();
-        let dir = self.data_dir.join("state").join("pending");
+        let dir = self.data_dir().join("state").join("pending");
         let Ok(names) = list_state_files(&dir).await else {
             return out;
         };
@@ -545,7 +545,7 @@ impl<S: bfm_store::port::StorageLike + 'static> MemoryService<S> {
 
     async fn observed_since(&self, since_ms: f64) -> Seen {
         let mut seen = HashMap::new();
-        let Ok(rows) = read_log_since(&self.data_dir, NAMESPACE, since_ms).await else {
+        let Ok(rows) = read_log_since(self.data_dir(), NAMESPACE, since_ms).await else {
             return seen;
         };
         for row in rows.into_iter().filter(|r| r.stage == "observed") {

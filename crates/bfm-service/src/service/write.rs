@@ -6,11 +6,10 @@ use bfm_store::port::{MemoryPatch, StorageLike};
 use bfm_store::registry::with_state_lock;
 use serde_json::{Map, Value};
 
-use crate::extraction::ExtractedFact;
 use crate::fault::Fault;
 
 use crate::agent_identity::AgentIdentity;
-use crate::persist::{PersistDeps, PersistRequest, Provenance, persist_facts};
+use crate::persist::{ExtractedFact, PersistDeps, PersistRequest, Provenance, persist_facts};
 use crate::provenance::{
     ATTRIBUTES_MAX, AttributePatch, LINKS_MAX, parse_attribute_patch, parse_links, parse_sources,
 };
@@ -57,7 +56,7 @@ impl WriteRequest {
     }
 }
 
-pub(crate) fn tag_of(agent: Option<&AgentIdentity>) -> Option<String> {
+pub fn tag_of(agent: Option<&AgentIdentity>) -> Option<String> {
     agent.map(|a| {
         serde_json::Value::Object(
             vec![
@@ -122,13 +121,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 categories: Some(&policy.categories),
                 judge_fragment: policy.judge_fragment.as_deref(),
                 storage: &*self.storage,
-                client: &self.client,
                 vectors: None,
                 embeddings: None,
                 never_store: policy.never_store.clone(),
                 semantic_dedup_threshold: policy.semantic_dedup_threshold,
                 importance_threshold: None,
-                judge_enabled: Some(false),
+                judge: None,
                 now: &now,
             },
             &PersistRequest {

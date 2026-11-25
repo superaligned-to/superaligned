@@ -19,6 +19,7 @@ workspace = true
 # The reasons and the ceiling live in scripts/check-crates.mjs.
 bfm-core = { workspace = true }
 bfm-service = { workspace = true }
+bfm-worker = { workspace = true }
 bfm-store = { workspace = true }
 url = { workspace = true }
 serde = { workspace = true }

@@ -12,17 +12,17 @@ use bfm_store::queue_any::queue_store;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::admin::eff::{n, obj, s};
-use crate::agent_identity::AgentIdentity;
-use crate::fault::{Fault, ServiceCode};
-use crate::ingest_log::{ObservedInput, observed_entry};
-use crate::sanitize::screen_content;
-use crate::sources;
+use bfm_service::admin::eff::{n, obj, s};
+use bfm_service::agent_identity::AgentIdentity;
+use bfm_service::fault::{Fault, ServiceCode};
+use bfm_service::ingest_log::{ObservedInput, observed_entry};
+use bfm_service::sanitize::screen_content;
+use bfm_service::sources;
 
-use super::MemoryService;
+use super::Worker;
 use super::imports::StartImport;
 use super::queue::{Access, KIND_TURN, TurnPayload};
-use super::write::WriteRequest;
+use bfm_service::service::WriteRequest;
 
 pub(super) const KIND_DOCUMENT: &str = "document";
 pub(super) const KIND_FACT: &str = "fact";
@@ -327,7 +327,7 @@ fn prepare(
     agent: Option<&AgentIdentity>,
     raw: &Value,
     now: f64,
-    never_store: &[crate::sanitize::NeverStoreRule],
+    never_store: &[bfm_service::sanitize::NeverStoreRule],
 ) -> Result<Prepared, Reject> {
     let c = common(ctx, raw, now)?;
     let base = NewItem {
@@ -373,7 +373,7 @@ fn prepare_turn(
     agent: Option<&AgentIdentity>,
     c: Common<'_>,
     base: NewItem,
-    never_store: &[crate::sanitize::NeverStoreRule],
+    never_store: &[bfm_service::sanitize::NeverStoreRule],
 ) -> Result<Prepared, Reject> {
     let namespace = ctx.write_namespace;
     let session = c.session.ok_or(Reject::SessionMissing)?;
@@ -438,7 +438,7 @@ fn prepare_event(
     agent: Option<&AgentIdentity>,
     c: Common<'_>,
     base: NewItem,
-    never_store: &[crate::sanitize::NeverStoreRule],
+    never_store: &[bfm_service::sanitize::NeverStoreRule],
 ) -> Result<Prepared, Reject> {
     let id = c
         .external
@@ -466,7 +466,7 @@ fn prepare_event(
     })
 }
 
-impl<S: StorageLike + 'static> MemoryService<S> {
+impl<S: StorageLike + 'static> Worker<S> {
     pub async fn ingest(
         &self,
         ctx: &AccessContext<'_>,
@@ -476,7 +476,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         if items.is_empty() {
             return Err(Fault::bad_request("items must not be empty"));
         }
-        let max = self.cfg.ingest_max_batch as usize;
+        let max = self.cfg().ingest_max_batch as usize;
         if items.len() > max {
             return Err(Fault::service(
                 ServiceCode::TooLarge,
@@ -535,14 +535,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 self.wake.notify_one();
             }
         }
-        let store = queue_store(&self.data_dir)?;
+        let store = queue_store(self.data_dir())?;
         let stats = store.stats(None).await?;
         let depth = stats.queued + stats.claimed;
-        let room = u64::from(self.cfg.ingest_queue_max_depth).saturating_sub(depth);
+        let room = u64::from(self.cfg().ingest_queue_max_depth).saturating_sub(depth);
         Ok(IngestOut {
             results: results.into_iter().flatten().collect(),
             depth,
-            credit: room.min(u64::from(self.cfg.ingest_max_batch)),
+            credit: room.min(u64::from(self.cfg().ingest_max_batch)),
         })
     }
 
@@ -551,7 +551,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 
     pub async fn drain_work(&self, now_ms: f64) -> usize {
-        let Ok(store) = queue_store(&self.data_dir) else {
+        let Ok(store) = queue_store(self.data_dir()) else {
             return 0;
         };
         let (_, lease, _) = self.queue_limits();

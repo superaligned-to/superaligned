@@ -5,8 +5,8 @@ use bfm_core::json::num;
 use serde_json::Value;
 
 use super::expand_tilde;
+use super::ingest::{LEVELS, SIGNAL_WORD_LEN_MAX, SIGNAL_WORDS_MAX};
 use super::schema::{Default, Field, Transform, Validator};
-use crate::signal::{SIGNAL_WORD_LEN_MAX, SIGNAL_WORDS_MAX};
 
 pub(crate) fn path_label(path: &[String]) -> String {
     if path.is_empty() {
@@ -437,7 +437,7 @@ fn validate_signal_words(path: &mut Vec<String>, value: &Value, issues: &mut Vec
         );
         return;
     };
-    for level in crate::signal::LEVELS {
+    for level in LEVELS {
         path.push(level.to_owned());
         match entries.get_key_value(level) {
             None => issue(issues, path, "Required"),
@@ -456,7 +456,7 @@ fn validate_signal_words(path: &mut Vec<String>, value: &Value, issues: &mut Vec
     let unknown: Vec<String> = entries
         .iter()
         .map(|(key, _)| key)
-        .filter(|key| !crate::signal::LEVELS.contains(&key.as_str()))
+        .filter(|key| !LEVELS.contains(&key.as_str()))
         .map(|key| format!("'{key}'"))
         .collect();
     if !unknown.is_empty() {

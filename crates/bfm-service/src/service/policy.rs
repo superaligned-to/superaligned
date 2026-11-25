@@ -3,12 +3,10 @@ use std::sync::Mutex;
 use bfm_core::category_vocab::{CategoryDef, CategoryVocab};
 use serde_json::Value;
 
-use crate::buffer::{BUFFER_MAX_MINUTES, BUFFER_MAX_TURNS, BufferPolicy, EXTRACTION_MIN_CHARS};
 use crate::config::Config;
-use crate::extraction::{extraction_guidance, extraction_instruction};
+use crate::config::ingest::{extraction_guidance, extraction_instruction, model_for};
 use crate::profile::{DEFAULT_RESERVED, PRESETS, Vocabulary, resolve};
 use crate::sanitize::{NeverStoreRule, compile_never_store};
-use crate::signal::SignalWords;
 
 use super::settings::Eff;
 
@@ -16,7 +14,7 @@ pub const SEMANTIC_DEDUP_THRESHOLD: f64 = 0.92;
 
 #[derive(Clone, Debug)]
 pub struct IngestPolicy {
-    pub buffer: BufferPolicy,
+    pub signal_words: Option<Value>,
     pub extraction_instruction: String,
     pub guidance: Option<String>,
     pub judge_enabled: bool,
@@ -76,7 +74,7 @@ pub fn never_store_rules(
     Ok(all)
 }
 
-pub(super) fn vocabulary_for(cfg: &Config) -> Result<Vocabulary, String> {
+pub fn vocabulary_for(cfg: &Config) -> Result<Vocabulary, String> {
     if cfg.profiles.is_empty() {
         return Ok(Vocabulary::default());
     }
@@ -88,7 +86,7 @@ pub(super) fn vocabulary_for(cfg: &Config) -> Result<Vocabulary, String> {
         .map_err(|e| format!("profiles: {}", e.text()))
 }
 
-pub(super) fn categories_of(v: &Vocabulary) -> Result<CategoryVocab, String> {
+pub fn categories_of(v: &Vocabulary) -> Result<CategoryVocab, String> {
     CategoryVocab::extended(
         v.categories
             .iter()
@@ -104,12 +102,7 @@ pub(super) fn categories_of(v: &Vocabulary) -> Result<CategoryVocab, String> {
 #[must_use]
 pub(super) fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> IngestPolicy {
     IngestPolicy {
-        buffer: BufferPolicy {
-            buffer_max_turns: BUFFER_MAX_TURNS,
-            buffer_max_minutes: BUFFER_MAX_MINUTES,
-            extraction_min_chars: EXTRACTION_MIN_CHARS,
-            signal_words: eff.get("signal_words").map(SignalWords::from_json),
-        },
+        signal_words: eff.get("signal_words").cloned(),
         extraction_instruction: eff
             .str("extraction_instruction")
             .unwrap_or_default()
@@ -126,7 +119,7 @@ pub(super) fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) ->
         judge_enabled: eff.flag("judge_enabled"),
         never_store,
         semantic_dedup_threshold: SEMANTIC_DEDUP_THRESHOLD,
-        extraction_model: crate::llm::select::model_for(&eff.0, crate::llm::Job::Extraction),
+        extraction_model: model_for(&eff.0, "extraction"),
         categories: CategoryVocab::builtin(),
         judge_fragment: None,
     }

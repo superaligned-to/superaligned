@@ -12,6 +12,9 @@
 
 use serde_json::Value;
 
+use bfm_service::http::TransportFuture;
+use bfm_service::persist::{Durability, Judge};
+
 use crate::extraction::{ExtractedFact, Issue, Issues};
 use crate::llm::{
     ChatMessage, CompleteRequest, Job, LlmClient, Schema, system_message, user_message,
@@ -133,7 +136,7 @@ pub fn build_judge_messages(fact: &ExtractedFact) -> Vec<ChatMessage> {
 pub fn judge_system(fragment: Option<&str>) -> String {
     match fragment.map(str::trim).filter(|f| !f.is_empty()) {
         Some(f) => {
-            let capped: String = f.chars().take(crate::profile::JUDGE_MAX).collect();
+            let capped: String = f.chars().take(bfm_service::profile::JUDGE_MAX).collect();
             format!("{JUDGE_SYSTEM}\n\n{capped}")
         }
         None => JUDGE_SYSTEM.to_owned(),
@@ -185,6 +188,33 @@ pub async fn judge_fact_durability(
             keep: true,
             reason: format!("judge unavailable: {}", error.message),
         },
+    }
+}
+
+pub struct LlmJudge<'a>(pub &'a LlmClient);
+
+impl Judge for LlmJudge<'_> {
+    fn judge<'a>(
+        &'a self,
+        fact: &'a ExtractedFact,
+        fragment: Option<&'a str>,
+    ) -> TransportFuture<'a, Durability> {
+        Box::pin(async move {
+            let v = judge_fact_durability(
+                self.0,
+                fact,
+                &JudgeOptions {
+                    enabled: None,
+                    signal: None,
+                    fragment: fragment.map(str::to_owned),
+                },
+            )
+            .await;
+            Durability {
+                keep: v.keep,
+                reason: v.reason,
+            }
+        })
     }
 }
 
@@ -262,11 +292,11 @@ mod tests {
 
     #[test]
     fn a_fragment_longer_than_the_cap_is_cut_to_it() {
-        let long = "x".repeat(crate::profile::JUDGE_MAX + 50);
+        let long = "x".repeat(bfm_service::profile::JUDGE_MAX + 50);
         let text = judge_system(Some(&long));
         assert_eq!(
             text.chars().count(),
-            JUDGE_SYSTEM.chars().count() + 2 + crate::profile::JUDGE_MAX
+            JUDGE_SYSTEM.chars().count() + 2 + bfm_service::profile::JUDGE_MAX
         );
     }
 

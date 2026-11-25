@@ -10,6 +10,10 @@ use crate::fault::Fault;
 
 use super::MemoryService;
 
+pub const WORKERS: usize = 4;
+pub const MAX_ATTEMPTS: u32 = 8;
+pub const LEASE_SECS: u32 = 300;
+
 const PAGE_DEFAULT: usize = 100;
 const PAGE_MAX: usize = 1000;
 
@@ -108,9 +112,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 "limits",
                 obj(vec![
                     ("maxDepth", n(f64::from(self.cfg.ingest_queue_max_depth))),
-                    ("workers", n(super::idle_flush::WORKERS as f64)),
-                    ("maxAttempts", n(f64::from(super::queue::MAX_ATTEMPTS))),
-                    ("leaseSecs", n(f64::from(super::queue::LEASE_SECS))),
+                    ("workers", n(WORKERS as f64)),
+                    ("maxAttempts", n(f64::from(MAX_ATTEMPTS))),
+                    ("leaseSecs", n(f64::from(LEASE_SECS))),
                 ]),
             ),
         ]))

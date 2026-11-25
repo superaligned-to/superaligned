@@ -12,11 +12,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use bfm_service::llm::openai::{
-    OpenAiTransport, build_headers, chat_completions_url, describe_failure, read_content,
-    read_usage,
+use bfm_service::http::describe_failure;
+use bfm_worker::llm::openai::{
+    OpenAiTransport, build_headers, chat_completions_url, read_content, read_usage,
 };
-use bfm_service::llm::{
+use bfm_worker::llm::{
     ChatMessage, ChatRole, CompletionUsage, Transport, TransportRequest, extract_json,
 };
 use serde_json::Value;

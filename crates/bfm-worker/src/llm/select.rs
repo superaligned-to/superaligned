@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use crate::config::{Config, is_private_host};
+use bfm_service::config::{Config, is_private_host};
 
-use super::openai::{OpenAiTransport, OpenAiTransportOptions, http_client};
-use super::{Job, LlmError, Transport};
-use crate::config::Entries;
+use super::openai::{OpenAiTransport, OpenAiTransportOptions};
+use super::{LlmError, Transport};
+use bfm_service::http::http_client;
 
 pub fn select_transport(
     config: &Config,
@@ -15,7 +15,7 @@ pub fn select_transport(
         api_key: config.llm_api_key.clone(),
         client: match client {
             Some(client) => client,
-            None => http_client()?,
+            None => http_client().map_err(LlmError::message)?,
         },
     })?))
 }
@@ -32,7 +32,7 @@ pub fn keyless_public_endpoint(config: &Config) -> Option<String> {
     if is_private_host(&host) {
         return None;
     }
-    let key = crate::config::SECRET_ENV
+    let key = bfm_service::config::SECRET_ENV
         .iter()
         .find(|entry| entry.key == "llm_api_key")
         .map(|entry| entry.name)
@@ -50,30 +50,6 @@ fn url_host(base_url: &str) -> Option<String> {
 #[must_use]
 pub fn describe_provider(config: &Config) -> String {
     format!("openai-compatible at {}", config.llm_base_url)
-}
-
-fn entry<'a>(entries: &'a Entries, key: &str) -> Option<&'a str> {
-    entries
-        .get(key)
-        .and_then(serde_json::Value::as_str)
-        .filter(|v| !v.is_empty())
-}
-
-const JOBS: [Job; 2] = [Job::Extraction, Job::Judge];
-
-#[must_use]
-pub fn model_for(entries: &Entries, job: Job) -> String {
-    entry(entries, &format!("{}_model", job.as_str()))
-        .or_else(|| entry(entries, "model_fast"))
-        .unwrap_or_default()
-        .to_owned()
-}
-
-#[must_use]
-pub fn describe_routes(entries: &Entries) -> Vec<String> {
-    JOBS.iter()
-        .map(|&job| format!("{}: {}", job.as_str(), model_for(entries, job)))
-        .collect()
 }
 
 #[cfg(test)]
@@ -102,21 +78,6 @@ mod tests {
         assert_eq!(keyless_public_endpoint(&config), None);
     }
 
-    fn entries(pairs: &[(&str, &str)]) -> Entries {
-        pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), serde_json::Value::String((*v).to_owned())))
-            .collect()
-    }
-
-    #[test]
-    fn a_job_model_overrides_the_fast_model_for_that_job_only() {
-        let e = entries(&[("model_fast", "f"), ("judge_model", "j")]);
-        assert_eq!(model_for(&e, Job::Extraction), "f");
-        assert_eq!(model_for(&e, Job::Judge), "j");
-        assert_eq!(describe_routes(&e), ["extraction: f", "judge: j"]);
-    }
-
     fn config_with(base_url: &str) -> Config {
         // A minimal config object, built the way the parser builds one, so the
         // test keeps working if the parser grows a field.
@@ -131,7 +92,7 @@ mod tests {
                 serde_json::Value::String(base_url.to_owned()),
             );
         }
-        crate::config::parse_config(&raw, &bfm_core::compat::Env::new(), "/tmp/memory-home")
+        bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), "/tmp/memory-home")
             .unwrap_or_else(|error| panic!("{error}"))
     }
 }

@@ -5,8 +5,8 @@ use bfm_service::doctor::{
     is_throttle_message, probe_once, refusal,
 };
 use bfm_service::embeddings::{EmbeddingConfig, create_embeddings, describe_embeddings};
-use bfm_service::llm::select::{describe_provider, keyless_public_endpoint, select_transport};
-use bfm_service::llm::{
+use bfm_worker::llm::select::{describe_provider, keyless_public_endpoint, select_transport};
+use bfm_worker::llm::{
     CompleteRequest, LlmClient, LlmOptions, Tier, create_llm_client, user_message,
 };
 use serde_json::Value;
@@ -271,7 +271,7 @@ pub async fn run_doctor_with<F: ProbeFetch>(
     if let Some(k) = keyless_public_endpoint(cfg) {
         out.push(format!("warning: {k}"));
     }
-    out.extend(bfm_service::llm::select::describe_routes(
+    out.extend(bfm_service::config::ingest::describe_routes(
         &bfm_service::config::effective(cfg),
     ));
     let run = verify::Run::pending(cfg);

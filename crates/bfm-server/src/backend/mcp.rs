@@ -4,10 +4,9 @@ use bfm_core::pagination::PageRequest;
 use bfm_core::recall::Surface;
 use bfm_service::admin::changes::{ChangesInput, ChangesRequest, build_changes};
 use bfm_service::fault::{Fault, ServiceCode as FaultCode};
-use bfm_service::service::{
-    CountRequest, ListRequest, ObserveRequest, RecallIn, RecallOverrides, WriteRequest,
-};
+use bfm_service::service::{CountRequest, ListRequest, RecallIn, RecallOverrides, WriteRequest};
 use bfm_store::port::StorageLike;
+use bfm_worker::service::ObserveRequest;
 use serde_json::Value;
 
 use super::agent::{memory_file_json, projected, written_json};
@@ -181,8 +180,8 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             workspace: req.workspace.clone(),
             session_key: req.session_key.clone(),
             role: match req.role {
-                Role::User => bfm_service::buffer::Role::User,
-                Role::Assistant => bfm_service::buffer::Role::Assistant,
+                Role::User => bfm_worker::buffer::Role::User,
+                Role::Assistant => bfm_worker::buffer::Role::Assistant,
             },
             content: req.content.clone(),
             flush: req.flush == Some(true),
