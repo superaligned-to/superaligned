@@ -142,7 +142,6 @@ impl Provider {
                 timeout_ms: Some(timeout_ms),
                 max_retries: Some(2),
                 client: None,
-                data_dir: None,
             })
             .expect("configure the actual HTTP embedding driver"),
         )

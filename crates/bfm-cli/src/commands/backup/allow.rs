@@ -23,7 +23,7 @@ const STATE_FILES: [&str; 5] = [
     "recall-feedback-dropped.json",
     "idempotency.jsonl",
 ];
-const STATE_DIRS: [&str; 3] = ["pending/", "idempotency/", "costs/"];
+const STATE_DIRS: [&str; 2] = ["pending/", "idempotency/"];
 
 /// The encoded directory of every namespace a snapshot carries.
 #[must_use]
@@ -124,6 +124,7 @@ mod tests {
             "claude/.credentials.json",
             "logs/server.log",
             "state/audit.jsonl",
+            "state/costs/2026-06-01.jsonl",
             "state/token-usage.json",
             "state/text-read-audit.jsonl",
             "state/server.json",

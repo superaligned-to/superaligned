@@ -224,7 +224,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 context.read_namespaces.to_vec(),
                 prompt.clone(),
             );
-            tokio::spawn(crate::costs::carried(async move {
+            tokio::spawn(async move {
                 let at = mono();
                 if let (false, true, Some(emb)) = (warming, with_turns, emb.as_deref()) {
                     let (vectors, turns) =
@@ -247,7 +247,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     .await
                 };
                 (vectors, None, mono() - at)
-            }))
+            })
         };
         let at = (self.clock.mono_ms)();
         let proj = self

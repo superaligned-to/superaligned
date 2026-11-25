@@ -253,7 +253,6 @@ fn embeddings_of(cfg: &Config) -> Result<Option<Arc<dyn Embeddings>>, BootError>
         timeout_ms: u64::from(cfg.embedding_timeout_ms),
         max_retries: bfm_service::embeddings::MAX_RETRIES,
         client: None,
-        data_dir: Some(PathBuf::from(&cfg.data_dir)),
     })
     .map_err(fail)
 }
@@ -279,7 +278,7 @@ async fn assemble<S: StorageLike + 'static>(
     };
     let never_store = never_store_of(&cfg)?;
     let clock = opts.clock.clone().unwrap_or_else(Clock::system);
-    bfm_service::costs::set_clock(opts.clock.as_ref().map(|c| Arc::clone(&c.now)));
+    bfm_service::ingest_log::set_clock(opts.clock.as_ref().map(|c| Arc::clone(&c.now)));
     let mut deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage), Arc::clone(&client));
     deps.embeddings = embeddings.clone();
     deps.never_store = never_store;

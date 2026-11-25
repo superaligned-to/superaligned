@@ -82,25 +82,16 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceB
                 body: call.body,
                 url: call.url,
             };
-            let op = call
-                .key
-                .rsplit_once(' ')
-                .map_or(call.key, |(_, p)| p)
-                .trim_start_matches("/v1/");
-            let tok = call.access.token_id.to_owned();
-            bfm_service::costs::with_request_context(op, &tok, call.body, async {
-                if let Some(r) = agent::handle(self, call).await {
-                    return r;
-                }
-                if let Some(r) = admin::handle(self, call).await {
-                    return r;
-                }
-                if let Some(r) = ops::handle(self, call).await {
-                    return r;
-                }
-                Err(Fail::new(404, format!("no such route: {}", call.key)))
-            })
-            .await
+            if let Some(r) = agent::handle(self, call).await {
+                return r;
+            }
+            if let Some(r) = admin::handle(self, call).await {
+                return r;
+            }
+            if let Some(r) = ops::handle(self, call).await {
+                return r;
+            }
+            Err(Fail::new(404, format!("no such route: {}", call.key)))
         })
     }
 

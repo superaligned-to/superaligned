@@ -21,7 +21,6 @@ use crate::correction_apply::{
     NoteCorrectionInput, apply_detected_correction, apply_note_correction,
 };
 use crate::correction_ledger::{CorrectionEvent, record_correction};
-use crate::costs::with_cost_stage;
 use crate::entity_alias::{commit_alias_book, read_alias_log, read_alias_table_for_namespaces};
 use crate::extraction::{ExtractedCorrection, ExtractedFact};
 use crate::fault::Fault;
@@ -361,27 +360,24 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     .await;
             }
         };
-        let extracted = with_cost_stage(
-            "extraction",
-            extract_via_tools(
-                &self.client,
-                &turns,
-                ToolOptions {
-                    guidance: policy.guidance.clone(),
-                    vocab: Arc::new(Vocab::new(&vocabulary)),
-                    lookup: Arc::new(Snapshot::build(
-                        &files,
-                        table,
-                        (self.clock.wall_ms)(),
-                        &namespace,
-                    )),
-                    aliases: entries,
-                    batch: batch_id.clone(),
-                    at: at.clone(),
-                    timeout_ms: u64::from(self.cfg.llm_timeout_ms),
-                    limits: None,
-                },
-            ),
+        let extracted = extract_via_tools(
+            &self.client,
+            &turns,
+            ToolOptions {
+                guidance: policy.guidance.clone(),
+                vocab: Arc::new(Vocab::new(&vocabulary)),
+                lookup: Arc::new(Snapshot::build(
+                    &files,
+                    table,
+                    (self.clock.wall_ms)(),
+                    &namespace,
+                )),
+                aliases: entries,
+                batch: batch_id.clone(),
+                at: at.clone(),
+                timeout_ms: u64::from(self.cfg.llm_timeout_ms),
+                limits: None,
+            },
         )
         .await;
         let Extracted {

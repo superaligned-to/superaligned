@@ -374,7 +374,5 @@ pub(super) async fn dispatch<S: StorageLike + 'static>(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let params = rpc.get("params");
-    let tok = call.access.token_id.to_owned();
-    let fut = dispatch_mcp(&adapter, call.access, &id, method, params);
-    Ok(bfm_service::costs::with_request_context("mcp", &tok, &Value::Null, fut).await)
+    Ok(dispatch_mcp(&adapter, call.access, &id, method, params).await)
 }

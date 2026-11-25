@@ -175,7 +175,27 @@ impl LogEntry {
 /// The stamp: the caller's `at` or now.
 #[must_use]
 pub fn stamp(at: Option<&str>) -> String {
-    at.map(str::to_owned).unwrap_or_else(crate::costs::now_iso)
+    at.map(str::to_owned).unwrap_or_else(now_iso)
+}
+
+fn now_iso() -> String {
+    let held = CLOCK
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match held.as_ref() {
+        Some(now) => now(),
+        None => chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    }
+}
+
+type NowFn = std::sync::Arc<dyn Fn() -> String + Send + Sync>;
+
+static CLOCK: std::sync::RwLock<Option<NowFn>> = std::sync::RwLock::new(None);
+
+pub fn set_clock(now: Option<NowFn>) {
+    *CLOCK
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = now;
 }
 
 fn text_fields_for(

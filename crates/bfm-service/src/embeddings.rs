@@ -417,7 +417,6 @@ pub struct OpenAiEmbeddingConfig {
     /// `None` builds the workspace's HTTP client (the production path); the
     /// recorded fixture drives a stub one.
     pub client: Option<reqwest::Client>,
-    pub data_dir: Option<std::path::PathBuf>,
 }
 
 /// `createOpenAiEmbeddings`.
@@ -431,7 +430,6 @@ pub struct OpenAiEmbeddings {
     timeout_ms: u64,
     max_retries: u32,
     client: reqwest::Client,
-    data_dir: Option<std::path::PathBuf>,
     declared: Option<EmbeddingSpace>,
     observed: Mutex<Option<EmbeddingSpace>>,
 }
@@ -465,7 +463,6 @@ impl OpenAiEmbeddings {
             timeout_ms: config.timeout_ms.unwrap_or(30_000),
             max_retries: config.max_retries.unwrap_or(2),
             client,
-            data_dir: config.data_dir,
             observed: Mutex::new(declared.clone()),
             declared,
         })
@@ -503,14 +500,6 @@ impl OpenAiEmbeddings {
         let timeout_ms = opts
             .timeout_ms
             .map_or(self.timeout_ms, |ms| ms.min(self.timeout_ms));
-        let dir = self.data_dir.as_deref();
-        let call = crate::costs::meter::begin_opt(
-            dir,
-            &self.url,
-            crate::costs::AttemptKind::Embedding,
-            &body_text,
-        )
-        .await;
         let mut builder = self
             .client
             .post(&self.url)
@@ -525,7 +514,6 @@ impl OpenAiEmbeddings {
                 tokio::select! {
                     result = builder.send() => result,
                     _ = signal.changed() => {
-                        crate::costs::meter::fail_opt(dir, call).await;
                         return Err(EmbeddingError::new(
                             EmbeddingFailure::Cancelled,
                             format!("{}: the caller cancelled the request", self.url),
@@ -538,7 +526,6 @@ impl OpenAiEmbeddings {
         let response = match response {
             Ok(response) => response,
             Err(error) => {
-                crate::costs::meter::fail_opt(dir, call).await;
                 if opts.signal.as_ref().is_some_and(|signal| *signal.borrow()) {
                     return Err(EmbeddingError::new(
                         EmbeddingFailure::Cancelled,
@@ -557,18 +544,12 @@ impl OpenAiEmbeddings {
             }
         };
         let status = response.status().as_u16();
-        let request_id = response
-            .headers()
-            .get("x-request-id")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
         let retry_after = response
             .headers()
             .get("retry-after")
             .and_then(|v| v.to_str().ok())
             .and_then(retry_after_ms);
         let text = response.text().await.unwrap_or_default();
-        crate::costs::meter::finish_opt(dir, call, status, request_id.as_deref(), &text).await;
         if !(200..300).contains(&status) {
             let detail = describe_failure(status, &text);
             let detail = detail
@@ -696,7 +677,6 @@ pub struct EmbeddingConfig {
     pub timeout_ms: u64,
     pub max_retries: u32,
     pub client: Option<reqwest::Client>,
-    pub data_dir: Option<std::path::PathBuf>,
 }
 
 const QUERY_CACHE_CAPACITY: usize = 256;
@@ -824,7 +804,6 @@ pub fn create_embeddings(
                     timeout_ms: Some(config.timeout_ms),
                     max_retries: Some(config.max_retries),
                     client: Some(client),
-                    data_dir: config.data_dir,
                 })?);
             Ok(Some(Arc::new(CachedEmbeddings::new(inner))))
         }
@@ -980,7 +959,6 @@ mod tests {
             timeout_ms: 30_000,
             max_retries: 2,
             client: None,
-            data_dir: None,
         };
         assert_eq!(
             describe_embeddings(&none),
