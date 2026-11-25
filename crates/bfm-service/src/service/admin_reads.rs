@@ -20,7 +20,7 @@ use crate::recall_log::{
 
 use crate::fault::Fault;
 
-pub const LOG_SLICE_MAX: f64 = 1000.0;
+pub(crate) const LOG_SLICE_MAX: f64 = 1000.0;
 
 use super::MemoryService;
 use super::settings::Eff;

@@ -316,20 +316,6 @@ impl SearchBackend for ArmedSearch<'_> {
     }
 }
 
-pub struct NoSearch;
-
-impl SearchBackend for NoSearch {
-    fn search(&mut self, _query: &SearchQuery) -> SearchOutcome {
-        SearchOutcome::Err {
-            error: "search is not available here".to_owned(),
-        }
-    }
-
-    fn reindex(&mut self, _namespace: &str) -> usize {
-        0
-    }
-}
-
 pub async fn arm_one(
     data_dir: &Path,
     embeddings: Option<&dyn Embeddings>,

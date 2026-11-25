@@ -10,17 +10,17 @@ use serde_json::{Map, Value};
 use crate::fault::Fault;
 use crate::service::memory_id_shape;
 
-pub const SOURCES_MAX: usize = 20;
-pub const LINKS_MAX: usize = 50;
-pub const QUOTE_MAX: usize = 2000;
-pub const URL_MAX: usize = 2048;
-pub const FIELD_MAX: usize = 500;
-pub const LABEL_MAX: usize = 64;
-pub const ATTRIBUTES_MAX: usize = 64;
-pub const ATTRIBUTE_KEY_MAX: usize = 128;
-pub const ATTRIBUTE_VALUE_MAX: usize = 4000;
+pub(crate) const SOURCES_MAX: usize = 20;
+pub(crate) const LINKS_MAX: usize = 50;
+pub(crate) const QUOTE_MAX: usize = 2000;
+pub(crate) const URL_MAX: usize = 2048;
+pub(crate) const FIELD_MAX: usize = 500;
+pub(crate) const LABEL_MAX: usize = 64;
+pub(crate) const ATTRIBUTES_MAX: usize = 64;
+pub(crate) const ATTRIBUTE_KEY_MAX: usize = 128;
+pub(crate) const ATTRIBUTE_VALUE_MAX: usize = 4000;
 
-pub const LINK_KINDS: [&str; 5] = [
+pub(crate) const LINK_KINDS: [&str; 5] = [
     "supports",
     "contradicts",
     "elaborates",
@@ -90,7 +90,7 @@ fn text(o: &Map<String, Value>, at: &str, key: &str, max: usize) -> Result<Optio
     }
 }
 
-pub fn parse_sources(
+pub(crate) fn parse_sources(
     raw: &Value,
     session_key: &str,
     now: &str,
@@ -144,7 +144,7 @@ fn label_shape(label: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
-pub fn parse_links(raw: &Value) -> Result<Vec<MemoryLink>, Fault> {
+pub(crate) fn parse_links(raw: &Value) -> Result<Vec<MemoryLink>, Fault> {
     let mut out: Vec<MemoryLink> = Vec::new();
     for (i, o) in entries(raw, "links", LINKS_MAX, &LINK_KEYS)?
         .into_iter()
@@ -203,12 +203,12 @@ pub fn parse_links(raw: &Value) -> Result<Vec<MemoryLink>, Fault> {
 
 /// The keys an attribute patch sets and the keys it removes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AttributePatch {
+pub(crate) struct AttributePatch {
     pub set: Vec<(String, String)>,
     pub removed: Vec<String>,
 }
 
-pub fn parse_attribute_patch(raw: &Value) -> Result<AttributePatch, Fault> {
+pub(crate) fn parse_attribute_patch(raw: &Value) -> Result<AttributePatch, Fault> {
     let field = "structuredAttributes";
     let Value::Object(o) = raw else {
         return bad(format!("{field} must be an object"));

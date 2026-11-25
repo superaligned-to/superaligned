@@ -29,7 +29,7 @@ pub struct EdgeType {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Profile {
+pub(crate) struct Profile {
     pub id: String,
     pub instructions: Instructions,
     pub entity_types: Vec<EntityType>,

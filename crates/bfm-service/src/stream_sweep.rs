@@ -14,15 +14,15 @@ use bfm_store::registry::{AnyStateStore, read_state, state_resource, write_state
 const PAGE: usize = 2_000;
 const BATCH_BYTES: usize = 8 * 1024 * 1024;
 const BATCH_ROWS: usize = 20_000;
-pub const FULL_SCAN_ROWS: u64 = 50_000;
+pub(crate) const FULL_SCAN_ROWS: u64 = 50_000;
 
-pub struct Verdict {
+pub(crate) struct Verdict {
     pub body: String,
     pub stripped: i64,
     pub removed: i64,
 }
 
-pub struct Archive<'a> {
+pub(crate) struct Archive<'a> {
     pub sink: &'a dyn BackupSink,
     pub key: &'a (dyn Fn(u32) -> String + Sync),
 }
@@ -30,7 +30,7 @@ pub struct Archive<'a> {
 /// One pass: text older than `text_cutoff_ms` is stripped, lines older than
 /// `drop_cutoff_ms` go, and rows past `max_rows` go oldest first. `verdict`
 /// judges one row body and says what it stripped and removed.
-pub struct Plan<'a> {
+pub(crate) struct Plan<'a> {
     pub text_cutoff_ms: f64,
     pub drop_cutoff_ms: f64,
     pub max_rows: u64,
@@ -40,7 +40,7 @@ pub struct Plan<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Counts {
+pub(crate) struct Counts {
     pub stripped: i64,
     pub removed: i64,
 }
@@ -155,7 +155,11 @@ async fn watermark(mark: &Path) -> i64 {
 /// only reads rows that crossed the text cutoff since the last one. Rows are
 /// rewritten in place and never collapse into one body; appends are never
 /// blocked.
-pub async fn sweep(target: &Path, mark: &Path, plan: &Plan<'_>) -> Result<Counts, StoreError> {
+pub(crate) async fn sweep(
+    target: &Path,
+    mark: &Path,
+    plan: &Plan<'_>,
+) -> Result<Counts, StoreError> {
     static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _turn = GATE.lock().await;
     let (store, key) = state_resource(target)?;

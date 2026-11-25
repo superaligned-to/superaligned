@@ -10,7 +10,7 @@ use crate::sanitize::{NeverStoreRule, compile_never_store};
 
 use super::settings::Eff;
 
-pub const SEMANTIC_DEDUP_THRESHOLD: f64 = 0.92;
+pub(crate) const SEMANTIC_DEDUP_THRESHOLD: f64 = 0.92;
 
 #[derive(Clone, Debug)]
 pub struct IngestPolicy {
@@ -25,21 +25,21 @@ pub struct IngestPolicy {
     pub judge_fragment: Option<String>,
 }
 
-pub struct PolicyReader {
+pub(crate) struct PolicyReader {
     file_rules: Vec<NeverStoreRule>,
     memo: Mutex<Option<(String, Vec<NeverStoreRule>)>>,
 }
 
 impl PolicyReader {
     #[must_use]
-    pub fn new(file_rules: Vec<NeverStoreRule>) -> Self {
+    pub(crate) fn new(file_rules: Vec<NeverStoreRule>) -> Self {
         Self {
             file_rules,
             memo: Mutex::new(None),
         }
     }
 
-    pub fn read(&self, eff: &Eff) -> Result<IngestPolicy, String> {
+    pub(crate) fn read(&self, eff: &Eff) -> Result<IngestPolicy, String> {
         let patterns = eff
             .get("never_store_patterns")
             .cloned()
@@ -58,7 +58,7 @@ impl PolicyReader {
     }
 }
 
-pub fn never_store_rules(
+pub(crate) fn never_store_rules(
     file: &[NeverStoreRule],
     patterns: Option<&Value>,
 ) -> Result<Vec<NeverStoreRule>, String> {

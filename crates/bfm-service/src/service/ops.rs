@@ -24,7 +24,7 @@ use crate::recall_feedback::{
     is_recall_feedback_verdict,
 };
 
-pub const MIN_PURGE_WINDOW_DAYS: f64 = 30.0;
+pub(crate) const MIN_PURGE_WINDOW_DAYS: f64 = 30.0;
 
 #[derive(Clone, Debug)]
 pub struct ConfirmRequest {
@@ -38,13 +38,13 @@ pub struct PurgeRequest {
     pub expect: Option<f64>,
 }
 
-pub struct FeedbackWindows {
+pub(crate) struct FeedbackWindows {
     inner: Mutex<HashMap<String, Vec<f64>>>,
 }
 
 impl FeedbackWindows {
     #[must_use]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             inner: Mutex::new(HashMap::new()),
         }

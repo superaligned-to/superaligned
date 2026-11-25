@@ -10,9 +10,9 @@ use crate::fault::Fault;
 
 use super::MemoryService;
 
-pub const WORKERS: usize = 4;
-pub const MAX_ATTEMPTS: u32 = 8;
-pub const LEASE_SECS: u32 = 300;
+pub(crate) const WORKERS: usize = 4;
+pub(crate) const MAX_ATTEMPTS: u32 = 8;
+pub(crate) const LEASE_SECS: u32 = 300;
 
 const PAGE_DEFAULT: usize = 100;
 const PAGE_MAX: usize = 1000;

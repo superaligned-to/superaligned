@@ -32,24 +32,18 @@ use crate::http::TransportFuture;
 use crate::ingest_log::{LogEntry, append_log_entry};
 use crate::sanitize::NeverStoreRule;
 
-pub use crate::fault::{Fault, ServiceCode, ServiceError};
-pub use admin_reads::{IngestLogIn, LOG_SLICE_MAX, RecallLogIn};
-pub use agent::{
-    OBSERVE_EVENTS, RecallOverrides, ResolvedSettings, clamp, graph_options_of, recall_settings,
-};
-pub use ops::{ConfirmRequest, FeedbackWindows, MIN_PURGE_WINDOW_DAYS, PurgeRequest};
-pub use policy::{
-    IngestPolicy, PolicyReader, SEMANTIC_DEDUP_THRESHOLD, categories_of, never_store_rules,
-    vocabulary_for,
-};
-pub use queue_admin::{IngestQueueIn, LEASE_SECS, MAX_ATTEMPTS, WORKERS};
+pub use crate::fault::{Fault, ServiceCode};
+pub use admin_reads::{IngestLogIn, RecallLogIn};
+pub use agent::{OBSERVE_EVENTS, RecallOverrides, graph_options_of, recall_settings};
+pub(crate) use ops::FeedbackWindows;
+pub use ops::{ConfirmRequest, PurgeRequest};
+pub use policy::{IngestPolicy, categories_of, vocabulary_for};
+pub(crate) use policy::{PolicyReader, SEMANTIC_DEDUP_THRESHOLD};
+pub use queue_admin::IngestQueueIn;
 pub use read::{CountRequest, ListRequest, SearchRequest};
 pub use recall::{RecallIn, RecallOut};
-pub use scoped::{COUNT_GROUPS_MAX, ChangesScope, TITLE_MAX, title_of};
-pub use settings::Eff;
-pub use vectors::{
-    ArmedSearch, NoSearch, ReadSetVectors, VectorHalf, arm_one, read_set_vectors, snapshot,
-};
+pub(crate) use settings::Eff;
+pub use vectors::{ArmedSearch, VectorHalf, arm_one, read_set_vectors, snapshot};
 pub use write::{WriteRequest, Written, tag_of};
 
 pub type LogSink =

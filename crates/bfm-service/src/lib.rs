@@ -3,12 +3,13 @@
 //! Config, recall and write pipelines, and the embedding client.
 
 #![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
 #![recursion_limit = "512"]
 
 /// `Date.prototype.toISOString`; the formatter the rest of the port uses.
 pub use bfm_core::iso_instant;
 /// `Date.parse` for the bounded timestamps logs and ledgers write and read.
-pub use bfm_core::temporal::parse_instant;
+pub(crate) use bfm_core::temporal::parse_instant;
 
 pub mod activity;
 pub mod admin;
@@ -31,7 +32,7 @@ pub mod persist;
 
 pub mod agent_identity;
 pub mod profile;
-pub mod provenance;
+mod provenance;
 pub mod purge;
 pub mod random;
 pub mod recall_feedback;
@@ -43,10 +44,10 @@ pub mod settings;
 pub mod sha1;
 pub mod sources;
 pub mod sources_backfill;
-pub mod stream_sweep;
+mod stream_sweep;
 pub mod tls;
 pub mod vector_store;
 
 pub mod ingest_stats;
 #[cfg(test)]
-pub mod test_support;
+pub(crate) mod test_support;

@@ -14,8 +14,8 @@ use crate::request_filters::{request_instant, request_text};
 use super::MemoryService;
 use super::read::{CountRequest, ListRequest};
 
-pub const TITLE_MAX: usize = 80;
-pub const COUNT_GROUPS_MAX: usize = 100;
+pub(crate) const TITLE_MAX: usize = 80;
+pub(crate) const COUNT_GROUPS_MAX: usize = 100;
 const COUNT_GROUPINGS: [&str; 8] = [
     "category",
     "entityRef",
@@ -63,7 +63,7 @@ impl Item {
 }
 
 #[must_use]
-pub fn title_of(content: &str) -> String {
+pub(crate) fn title_of(content: &str) -> String {
     let line = content
         .split('\n')
         .find(|l| !l.trim().is_empty())
