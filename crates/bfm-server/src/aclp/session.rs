@@ -17,7 +17,7 @@ const FILLER: [&str; 36] = [
 
 /// The repository or directory a session works in.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Workspace {
+pub(super) struct Workspace {
     pub name: String,
     pub branch: Option<String>,
 }
@@ -36,7 +36,7 @@ fn field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 impl Workspace {
     /// From an `input.submitted` `structuredContent` of `{cwd, root, repo, branch, date}`.
     #[must_use]
-    pub fn from_structured(v: &Value) -> Option<Self> {
+    pub(super) fn from_structured(v: &Value) -> Option<Self> {
         let name = field(v, "repo").or_else(|| field(v, "cwd").and_then(base))?;
 
         Some(Self {
@@ -47,7 +47,7 @@ impl Workspace {
 
     /// From a `workspace.changed` reference: its name, else the last segment of its URI.
     #[must_use]
-    pub fn from_ref(uri: &str, name: Option<&str>) -> Option<Self> {
+    pub(super) fn from_ref(uri: &str, name: Option<&str>) -> Option<Self> {
         let name = name
             .map(str::trim)
             .filter(|n| !n.is_empty())
@@ -62,7 +62,7 @@ impl Workspace {
 
 /// A prompt with fewer than two words that carry meaning: "keep going", "ok, continue".
 #[must_use]
-pub fn low_info(prompt: &str) -> bool {
+pub(super) fn low_info(prompt: &str) -> bool {
     prompt
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -79,7 +79,7 @@ struct Session {
 }
 
 #[derive(Default)]
-pub struct Sessions(Mutex<HashMap<String, Session>>);
+pub(super) struct Sessions(Mutex<HashMap<String, Session>>);
 
 impl Sessions {
     fn with<T>(&self, id: &str, f: impl FnOnce(&mut Session) -> T) -> T {
@@ -94,12 +94,12 @@ impl Sessions {
     }
 
     /// Sets where `id` runs; `None` forgets it.
-    pub fn set_workspace(&self, id: &str, workspace: Option<Workspace>) {
+    pub(super) fn set_workspace(&self, id: &str, workspace: Option<Workspace>) {
         self.with(id, |s| s.workspace = workspace);
     }
 
     /// The name of the repository or directory `id` works in, if known.
-    pub fn workspace(&self, id: &str) -> Option<String> {
+    pub(super) fn workspace(&self, id: &str) -> Option<String> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -109,7 +109,7 @@ impl Sessions {
             .map(|w| w.name.clone())
     }
 
-    pub fn end(&self, id: &str) {
+    pub(super) fn end(&self, id: &str) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -118,7 +118,7 @@ impl Sessions {
 
     /// The recall query for `prompt`: the session's last meaningful prompt goes first when
     /// this one says little, and the workspace name and branch close it.
-    pub fn query(&self, id: &str, prompt: &str, workspace: Option<Workspace>) -> String {
+    pub(super) fn query(&self, id: &str, prompt: &str, workspace: Option<Workspace>) -> String {
         self.with(id, |s| {
             if workspace.is_some() {
                 s.workspace = workspace;

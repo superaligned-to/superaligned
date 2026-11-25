@@ -19,7 +19,7 @@ fn now_ms() -> f64 {
         .map_or(0.0, |d| d.as_millis() as f64)
 }
 
-pub async fn sweep_all(
+pub(crate) async fn sweep_all(
     entries: &Entries,
     namespaces: Vec<String>,
     at: f64,
@@ -72,7 +72,7 @@ pub async fn sweep_all(
 
 /// `scheduled`: a backup scheduler runs beside this server, so a missing
 /// backup is news. Without one (container mode) nobody would produce it.
-pub async fn pass(cfg: &Config, scheduled: bool) {
+pub(crate) async fn pass(cfg: &Config, scheduled: bool) {
     let at = now_ms();
     let entries = bfm_service::config::effective(cfg);
     let sink = match bfm_service::backup::open_sink(cfg) {

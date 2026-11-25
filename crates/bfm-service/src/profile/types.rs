@@ -9,7 +9,6 @@ pub struct EntityType {
     pub prefix: String,
     pub desc: String,
     pub actor: bool,
-    pub color: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

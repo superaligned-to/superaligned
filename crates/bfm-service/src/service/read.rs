@@ -129,7 +129,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 vector: vectors.get(id).cloned(),
             })
             .collect();
-        let cosine = self.ingest_policy().await?.semantic_dedup_threshold;
+        let cosine = self.ingest_policy()?.semantic_dedup_threshold;
         Ok(collapse_near_duplicates(
             &rows,
             CollapseOptions {
@@ -209,7 +209,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .unwrap_or_default();
         let turns: HashSet<String> = linked_turn_ids(&file.frontmatter).into_iter().collect();
         self.drop_orphan_turns(ns, &turns).await;
-        self.reindex(ns).await;
+        self.reindex(ns);
         Ok(())
     }
 
@@ -264,7 +264,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         )
     }
 
-    pub async fn import_status(
+    pub fn import_status(
         &self,
         context: &AccessContext<'_>,
         raw_id: &Value,

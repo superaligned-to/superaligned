@@ -240,9 +240,7 @@ async fn service<S: StorageLike + 'static>(
     });
     let mut deps = ServiceDeps::new(cfg, storage, Arc::new(client));
     deps.embeddings = Some(embeddings);
-    MemoryService::open(deps)
-        .await
-        .expect("open real memory service")
+    MemoryService::open(deps).expect("open real memory service")
 }
 
 fn request(prompt: &str, budget: Option<f64>) -> RecallIn {

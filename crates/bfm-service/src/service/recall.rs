@@ -26,7 +26,7 @@ use super::{MemoryService, MsFn, require_text};
 
 const PROMPT_MIN_SIMILARITY: f64 = 0.55;
 
-pub type Stages = Vec<(&'static str, f64)>;
+pub(super) type Stages = Vec<(&'static str, f64)>;
 
 struct Laps {
     mono: MsFn,
@@ -324,7 +324,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .and_then(Value::as_str)
             .map(str::to_owned);
         let latency = ((self.clock.mono_ms)() - started).ceil();
-        let policy = self.ingest_policy().await?;
+        let policy = self.ingest_policy()?;
         let trace = result.trace.clone();
         let input = RecallInput {
             at: self.now(),

@@ -98,7 +98,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let namespace = context.write_namespace.to_owned();
         let key = format!("{namespace}\u{0}{}", req.session_key);
         self.remember_writer(&key, context, req);
-        let policy = self.ingest_policy().await?;
+        let policy = self.ingest_policy()?;
         let at = self.now();
         let observation_id = observation_id_of(&namespace, req, &at);
         let has_text = !req.content.trim().is_empty();
@@ -335,7 +335,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let policy = IngestPolicy {
             categories: categories_of(&vocabulary).map_err(Fault::internal)?,
             judge_fragment: vocabulary.instructions.judge.clone(),
-            ..self.ingest_policy().await?
+            ..self.ingest_policy()?
         };
         let batch_id = uuid::Uuid::new_v4().to_string();
         let batch = ExtractionInput {
@@ -514,7 +514,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             false
         };
         if applied || !outcome.written.is_empty() {
-            self.reindex(&namespace).await;
+            self.reindex(&namespace);
         }
         Ok(outcome.written.len())
     }

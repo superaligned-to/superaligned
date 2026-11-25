@@ -207,7 +207,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         }
         "GET /v1/imports/{id}" => svc
             .import_status(p, &id())
-            .await
             .map(|job| Out::Json(ser(&job)))
             .map_err(|f| fail_of(&f)),
         "GET /v1/documents" => match svc.list_documents(p).await {

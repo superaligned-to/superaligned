@@ -1,6 +1,6 @@
 //! `bfm-store` — the storage seam and its backends.
 //!
-//! `StorageLike`/`StorageFactory`/`StateStore`/`Cache` ports, locators,
+//! `StorageLike`/`StateStore`/`Cache` ports, locators,
 //! rename-based atomic writes, and PostgreSQL schema v3.
 
 #![forbid(unsafe_code)]

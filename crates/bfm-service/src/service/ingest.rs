@@ -24,9 +24,9 @@ use super::imports::StartImport;
 use super::queue::{Access, KIND_TURN, TurnPayload};
 use super::write::WriteRequest;
 
-pub const KIND_DOCUMENT: &str = "document";
-pub const KIND_FACT: &str = "fact";
-pub const KIND_EVENT: &str = "event";
+pub(super) const KIND_DOCUMENT: &str = "document";
+pub(super) const KIND_FACT: &str = "fact";
+pub(super) const KIND_EVENT: &str = "event";
 
 const SOURCE_MAX: usize = 128;
 const EXTERNAL_ID_MAX: usize = 256;
@@ -486,7 +486,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 ),
             ));
         }
-        let policy = self.ingest_policy().await?;
+        let policy = self.ingest_policy()?;
         let now = self.now_ms() as f64;
         let mut results: Vec<Option<IngestResult>> = vec![None; items.len()];
         let mut prepared: Vec<(usize, Prepared)> = Vec::new();

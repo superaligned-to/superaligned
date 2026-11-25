@@ -412,14 +412,6 @@ pub trait StorageLike: Send + Sync {
     }
 }
 
-/// Carries the static half of the contract (`clearAllStaticCaches`), so the
-/// conformance lane receives a factory value and never names a concrete class.
-pub trait StorageFactory: Send + Sync {
-    type Storage: StorageLike;
-    fn create(&self, base_dir: &Path) -> Self::Storage;
-    fn clear_all_static_caches(&self);
-}
-
 /// A frontmatter patch: explicit writes in order. `clear` on `update_memory`
 /// handles removal, because an absent entry cannot express it — spreading an
 /// absent key in ECMAScript leaves the old value standing, and the port keeps

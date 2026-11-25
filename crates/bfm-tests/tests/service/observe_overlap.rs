@@ -201,9 +201,7 @@ async fn fixture(hold: Hold) -> Option<Fx> {
         models: Box::new(|| ("stub-fast".to_owned(), "stub-deep".to_owned())),
     });
     let deps = bfm_service::service::ServiceDeps::new(cfg, storage, Arc::new(client));
-    let svc = MemoryService::open(deps)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
     Some(Fx {
         svc: Arc::new(svc),
         probe,

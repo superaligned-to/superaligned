@@ -1,9 +1,5 @@
 {
   "version": 1,
-  "oracle": {
-    "commit": "55c4309",
-    "node": "v22.22.0"
-  },
   "extractJson": [
     {
       "input": "{\"a\":1}",

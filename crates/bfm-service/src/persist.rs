@@ -202,8 +202,7 @@ pub async fn persist_facts<S: StorageLike>(
                 reason,
                 screen.reason.as_deref().unwrap_or(""),
                 None,
-            )
-            .await;
+            );
             continue;
         }
 
@@ -218,8 +217,7 @@ pub async fn persist_facts<S: StorageLike>(
                 "duplicate",
                 "exact content match",
                 Some(&kept_id),
-            )
-            .await;
+            );
             bump_recurrence(deps, request, &kept_id).await;
             continue;
         }
@@ -246,8 +244,7 @@ pub async fn persist_facts<S: StorageLike>(
                 "judge",
                 &verdict.reason,
                 None,
-            )
-            .await;
+            );
             continue;
         }
 
@@ -272,8 +269,7 @@ pub async fn persist_facts<S: StorageLike>(
                 "importance",
                 &detail,
                 None,
-            )
-            .await;
+            );
             continue;
         }
 
@@ -286,8 +282,7 @@ pub async fn persist_facts<S: StorageLike>(
                 "semantic_duplicate",
                 &detail,
                 Some(&kept_id),
-            )
-            .await;
+            );
             bump_recurrence(deps, request, &kept_id).await;
             continue;
         }
@@ -502,7 +497,7 @@ fn supersession_patch(successor_id: &str, invalid_at: &str) -> MemoryPatch {
     patch
 }
 
-async fn reject<S: StorageLike>(
+fn reject<S: StorageLike>(
     deps: &PersistDeps<'_, S>,
     log: &mut (dyn FnMut(PersistLogRecord) + Send),
     outcome: &mut PersistOutcome,

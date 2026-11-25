@@ -101,9 +101,9 @@ pub(crate) struct Field {
     pub(crate) mutability: Mutability,
 }
 
-pub const EXTRACTION_INSTRUCTION_MAX: usize = 8000;
-pub const NEVER_STORE_MAX: usize = 64;
-pub const NEVER_STORE_PATTERN_MAX: usize = 256;
+pub(crate) const EXTRACTION_INSTRUCTION_MAX: usize = 8000;
+pub(crate) const NEVER_STORE_MAX: usize = 64;
+pub(crate) const NEVER_STORE_PATTERN_MAX: usize = 256;
 
 const STORAGE_DRIVERS: [&str; 2] = ["postgres", "postgres-embedded"];
 const LOG_LEVELS: [&str; 3] = ["error", "warn", "info"];

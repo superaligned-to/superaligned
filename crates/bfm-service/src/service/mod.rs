@@ -179,7 +179,7 @@ pub fn assert_safe_id(id: &Value) -> Result<String, Fault> {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    pub async fn open(deps: ServiceDeps<S>) -> Result<Self, Fault> {
+    pub fn open(deps: ServiceDeps<S>) -> Result<Self, Fault> {
         let settings = Eff(crate::config::effective(&deps.cfg));
         let data_dir = PathBuf::from(&deps.cfg.data_dir);
         let sink: LogSink = match deps.log {
@@ -237,12 +237,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         (self.clock.now)()
     }
 
-    pub(crate) async fn ingest_policy(&self) -> Result<IngestPolicy, Fault> {
+    pub(crate) fn ingest_policy(&self) -> Result<IngestPolicy, Fault> {
         let eff = &self.settings;
         self.policy.read(eff).map_err(Fault::internal)
     }
 
-    pub(crate) async fn reindex(&self, namespace: &str) {
+    pub(crate) fn reindex(&self, namespace: &str) {
         self.projections.spawn_refresh(
             self.storage.clone(),
             self.data_dir.clone(),

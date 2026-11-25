@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use bfm_core::json::s;
 
-pub struct EnvKey {
+pub(super) struct EnvKey {
     pub name: &'static str,
     pub key: &'static str,
     pub file: bool,
@@ -14,7 +14,7 @@ const fn ek(name: &'static str, key: &'static str, file: bool) -> EnvKey {
     EnvKey { name, key, file }
 }
 
-pub const ENV_KEYS: [EnvKey; 16] = [
+pub(super) const ENV_KEYS: [EnvKey; 16] = [
     ek("BFM_STORAGE_DRIVER", "storage_driver", true),
     ek("BFM_CACHE_DRIVER", "cache_driver", true),
     ek("BFM_LOG_LEVEL", "log_level", true),

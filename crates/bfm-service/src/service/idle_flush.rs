@@ -14,9 +14,9 @@ use super::queue::join_all;
 
 pub const IDLE_FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 
-pub const MAX_FLUSH_PER_TICK: usize = 8;
+pub(super) const MAX_FLUSH_PER_TICK: usize = 8;
 
-pub const WORKERS: usize = 4;
+pub(super) const WORKERS: usize = 4;
 
 #[derive(Clone)]
 pub(crate) struct SavedAccess {
@@ -75,7 +75,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     /// returns how many it flushed. A batch that fails goes back to the ingest
     /// queue with a backoff and returns to the buffer when it is due.
     pub async fn flush_idle(&self, now_ms: f64) -> usize {
-        let max_ms = match self.ingest_policy().await {
+        let max_ms = match self.ingest_policy() {
             Ok(policy) => policy.buffer.buffer_max_minutes * 60_000.0,
             Err(_) => return 0,
         };
