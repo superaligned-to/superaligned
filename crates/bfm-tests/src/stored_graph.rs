@@ -15,7 +15,7 @@ use bfm_core::search::bm25::Bm25Index;
 use bfm_core::source::MapSource;
 use bfm_core::source::MemorySource;
 use bfm_core::temporal::is_indexable;
-use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
 use bfm_service::service::projection::Projections;
 use bfm_store::port::{MemoryPatch, StorageLike};
 use serde_json::Value;
@@ -115,7 +115,7 @@ fn created(rng: &mut Rng) -> String {
 
 fn fresh(rng: &mut Rng, id: &str, ns: &str) -> MemoryFrontmatter {
     let at = created(rng);
-    let mut fm = MemoryFrontmatter::new(id, MemoryCategory::Fact, &at, &at, "test", ns);
+    let mut fm = MemoryFrontmatter::new(id, "fact", &at, &at, "test", ns);
     for (k, v) in graph_fields(rng) {
         fm.set(k, v);
     }
@@ -172,13 +172,17 @@ async fn check<S: StorageLike>(storage: &S, step: &str) {
         }
     }
     assert_eq!(
-        facts_view(&live_facts(&facts, &set), None),
-        build_view(&live_corpus(&source, &set), None),
+        facts_view(&live_facts(&facts, &set), None, &crate::vocab()),
+        build_view(&live_corpus(&source, &set), None, &crate::vocab()),
         "{step}: live view"
     );
     assert_eq!(
-        facts_view(&facts_as_of(&facts, &set, AS_OF_MS), None),
-        build_view(&corpus_as_of(&source, &set, AS_OF_MS), None),
+        facts_view(&facts_as_of(&facts, &set, AS_OF_MS), None, &crate::vocab()),
+        build_view(
+            &corpus_as_of(&source, &set, AS_OF_MS),
+            None,
+            &crate::vocab()
+        ),
         "{step}: past view"
     );
 }
@@ -188,7 +192,7 @@ async fn check<S: StorageLike>(storage: &S, step: &str) {
 /// graph.
 async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, dir: &Path, step: &str) {
     let set: Vec<String> = NAMESPACES.iter().map(|ns| (*ns).to_owned()).collect();
-    let fresh = Projections::default();
+    let fresh = Projections::new(std::sync::Arc::new(crate::vocab()));
     let (got, want) = (
         held.get(storage, dir, &set).await,
         fresh.get(storage, dir, &set).await,
@@ -241,7 +245,7 @@ async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, dir: 
 /// When a store's graph rows or a view drift from the oracle.
 pub async fn run<S: StorageLike>(storage: &S, seed: u64, steps: usize) {
     let mut rng = Rng(seed | 1);
-    let held = Projections::default();
+    let held = Projections::new(std::sync::Arc::new(crate::vocab()));
     let dir = crate::temp_dir("bfm-stored-graph-projection-");
     for step in 0..steps {
         let id = rng.id();

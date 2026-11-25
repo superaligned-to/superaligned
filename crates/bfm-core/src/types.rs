@@ -26,56 +26,6 @@ pub const REQUIRED_FIELDS: [&str; 6] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum MemoryCategory {
-    Fact,
-    Decision,
-    Preference,
-    Commitment,
-    Relationship,
-    Principle,
-    Moment,
-    Skill,
-    Procedure,
-    Correction,
-}
-
-impl MemoryCategory {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            MemoryCategory::Fact => "fact",
-            MemoryCategory::Decision => "decision",
-            MemoryCategory::Preference => "preference",
-            MemoryCategory::Commitment => "commitment",
-            MemoryCategory::Relationship => "relationship",
-            MemoryCategory::Principle => "principle",
-            MemoryCategory::Moment => "moment",
-            MemoryCategory::Skill => "skill",
-            MemoryCategory::Procedure => "procedure",
-            MemoryCategory::Correction => "correction",
-        }
-    }
-
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        Some(match value {
-            "fact" => MemoryCategory::Fact,
-            "decision" => MemoryCategory::Decision,
-            "preference" => MemoryCategory::Preference,
-            "commitment" => MemoryCategory::Commitment,
-            "relationship" => MemoryCategory::Relationship,
-            "principle" => MemoryCategory::Principle,
-            "moment" => MemoryCategory::Moment,
-            "skill" => MemoryCategory::Skill,
-            "procedure" => MemoryCategory::Procedure,
-            "correction" => MemoryCategory::Correction,
-            _ => return None,
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
 pub enum MemoryStatus {
     Active,
     Superseded,
@@ -167,42 +117,6 @@ impl ImportanceLevel {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum MemoryLinkKind {
-    Supports,
-    Contradicts,
-    Elaborates,
-    Corrects,
-    /// A caller-named relation between two memories; the link carries its label.
-    Relation,
-}
-
-impl MemoryLinkKind {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            MemoryLinkKind::Supports => "supports",
-            MemoryLinkKind::Contradicts => "contradicts",
-            MemoryLinkKind::Elaborates => "elaborates",
-            MemoryLinkKind::Corrects => "corrects",
-            MemoryLinkKind::Relation => "relation",
-        }
-    }
-
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        Some(match value {
-            "supports" => MemoryLinkKind::Supports,
-            "contradicts" => MemoryLinkKind::Contradicts,
-            "elaborates" => MemoryLinkKind::Elaborates,
-            "corrects" => MemoryLinkKind::Corrects,
-            "relation" => MemoryLinkKind::Relation,
-            _ => return None,
-        })
-    }
-}
-
 /// How a closure happened. `dependency` closures are import revisions (or a
 /// contradiction an earlier engine resolved), never retractions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -283,7 +197,7 @@ pub struct SourceOrigin {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryLink {
-    pub kind: MemoryLinkKind,
+    pub kind: String,
     pub target_id: String,
     /// The relation's name; required on a `relation` link, absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -295,9 +209,9 @@ pub struct MemoryLink {
 
 impl MemoryLink {
     #[must_use]
-    pub fn new(kind: MemoryLinkKind, target_id: impl Into<String>) -> Self {
+    pub fn new(kind: impl Into<String>, target_id: impl Into<String>) -> Self {
         Self {
-            kind,
+            kind: kind.into(),
             target_id: target_id.into(),
             label: None,
             weight: None,
@@ -315,18 +229,6 @@ pub struct MemoryFrontmatter {
 impl MemoryFrontmatter {
     #[must_use]
     pub fn new(
-        id: impl Into<String>,
-        category: MemoryCategory,
-        created: impl Into<String>,
-        updated: impl Into<String>,
-        source: impl Into<String>,
-        namespace: impl Into<String>,
-    ) -> Self {
-        Self::new_named(id, category.as_str(), created, updated, source, namespace)
-    }
-
-    #[must_use]
-    pub fn new_named(
         id: impl Into<String>,
         category: &str,
         created: impl Into<String>,
@@ -386,13 +288,6 @@ impl MemoryFrontmatter {
     #[must_use]
     pub fn id(&self) -> Option<&str> {
         self.text("id")
-    }
-
-    /// The parsed category; a file carrying an unknown category string reads
-    /// as `None` rather than failing, matching the Node parser's tolerance.
-    #[must_use]
-    pub fn category(&self) -> Option<MemoryCategory> {
-        self.text("category").and_then(MemoryCategory::parse)
     }
 
     #[must_use]
@@ -489,7 +384,7 @@ mod tests {
     fn frontmatter() -> MemoryFrontmatter {
         MemoryFrontmatter::new(
             "mem-1",
-            MemoryCategory::Fact,
+            "fact",
             "2026-03-01T00:00:00.000Z",
             "2026-03-01T00:00:00.000Z",
             "test",
@@ -511,7 +406,7 @@ mod tests {
             assert!(fm.get(key).is_some(), "{key} should be present");
         }
         assert_eq!(fm.id(), Some("mem-1"));
-        assert_eq!(fm.category(), Some(MemoryCategory::Fact));
+        assert_eq!(fm.category_name(), Some("fact"));
         assert_eq!(fm.created(), Some("2026-03-01T00:00:00.000Z"));
     }
 
@@ -555,7 +450,7 @@ mod tests {
         assert_eq!(fm.status(), None);
         assert_eq!(fm.get("status"), Some(&num(42.0)));
         fm.set("category", "widget");
-        assert_eq!(fm.category(), None);
+        assert_eq!(fm.category_name(), Some("widget"));
         assert_eq!(
             fm.get("category"),
             Some(&Value::String("widget".to_owned()))
@@ -585,23 +480,6 @@ mod tests {
 
     #[test]
     fn enum_parsing_round_trips_and_refuses_unknown_names() {
-        let categories = [
-            MemoryCategory::Fact,
-            MemoryCategory::Decision,
-            MemoryCategory::Preference,
-            MemoryCategory::Commitment,
-            MemoryCategory::Relationship,
-            MemoryCategory::Principle,
-            MemoryCategory::Moment,
-            MemoryCategory::Skill,
-            MemoryCategory::Procedure,
-            MemoryCategory::Correction,
-        ];
-        for category in categories {
-            assert_eq!(MemoryCategory::parse(category.as_str()), Some(category));
-        }
-        assert_eq!(MemoryCategory::parse("widget"), None);
-
         for status in [
             MemoryStatus::Active,
             MemoryStatus::Superseded,
@@ -627,15 +505,6 @@ mod tests {
         ] {
             assert_eq!(ImportanceLevel::parse(level.as_str()), Some(level));
         }
-        for kind in [
-            MemoryLinkKind::Supports,
-            MemoryLinkKind::Contradicts,
-            MemoryLinkKind::Elaborates,
-            MemoryLinkKind::Corrects,
-            MemoryLinkKind::Relation,
-        ] {
-            assert_eq!(MemoryLinkKind::parse(kind.as_str()), Some(kind));
-        }
         for cause in [
             SupersessionCause::Direct,
             SupersessionCause::Correction,
@@ -649,7 +518,6 @@ mod tests {
     #[test]
     fn the_wire_spellings_are_the_lowercase_names() {
         assert_eq!(to_json(&MemoryStatus::Superseded), "\"superseded\"");
-        assert_eq!(to_json(&MemoryCategory::Correction), "\"correction\"");
         assert_eq!(to_json(&SupersessionCause::Dependency), "\"dependency\"");
     }
 
@@ -679,7 +547,7 @@ mod tests {
             "{\"score\":0.5,\"level\":\"high\",\"reasons\":[\"decision\"]}"
         );
 
-        let link = MemoryLink::new(MemoryLinkKind::Corrects, "mem-2");
+        let link = MemoryLink::new("corrects", "mem-2");
         assert_eq!(
             to_json(&link),
             "{\"kind\":\"corrects\",\"targetId\":\"mem-2\"}"
@@ -713,7 +581,7 @@ mod tests {
         let link = MemoryLink {
             label: Some("rests_on".to_owned()),
             weight: Some(0.4),
-            ..MemoryLink::new(MemoryLinkKind::Relation, "mem-2")
+            ..MemoryLink::new("relation", "mem-2")
         };
         assert_eq!(
             to_json(&link),

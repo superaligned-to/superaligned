@@ -46,7 +46,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let view = match as_of_ms {
             None => proj.graph(),
             Some(ms) => {
-                past = facts_view(&facts_as_of(&proj.facts, read, ms), Some(&proj.aliases));
+                past = facts_view(
+                    &facts_as_of(&proj.facts, read, ms),
+                    Some(&proj.aliases),
+                    &self.vocab,
+                );
                 &past
             }
         };

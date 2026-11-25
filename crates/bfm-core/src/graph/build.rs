@@ -11,14 +11,13 @@
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap};
 
-use crate::entity_type::{
-    EntitySubtype, EntityVocabs, classify_entity_subtype_in, majority_subtype,
-};
+use crate::entity_type::{classify_entity_subtype_in, majority_subtype};
 use crate::graph::types::{
-    EdgeKind, GraphEdge, GraphNode, NodeKind, RelationDefs, edge_id, entity_node_id,
-    node_interval_of, resolved_entity_ref,
+    ABOUT, CO_OCCURS, CONTRADICTS, GraphEdge, GraphNode, NodeKind, SUPERSEDES, edge_id,
+    entity_node_id, node_interval_of, resolved_entity_ref,
 };
-use crate::types::{MemoryFile, MemoryLinkKind};
+use crate::types::MemoryFile;
+use crate::vocab::Vocabulary;
 
 /// How many thread neighbours each memory links to on each side. A thread is a
 /// clique if every pair is joined, which is quadratic and drowns traversal in
@@ -34,7 +33,7 @@ pub struct BuiltGraph {
 
 /// The record's `links` array as the builder reads it: the kind and the target.
 #[must_use]
-pub fn memory_links(file: &MemoryFile) -> Vec<(MemoryLinkKind, String)> {
+pub fn memory_links(file: &MemoryFile) -> Vec<(String, String)> {
     let Some(items) = file
         .frontmatter
         .get("links")
@@ -45,7 +44,7 @@ pub fn memory_links(file: &MemoryFile) -> Vec<(MemoryLinkKind, String)> {
     items
         .iter()
         .filter_map(|item| {
-            let kind = item.get("kind")?.as_str().and_then(MemoryLinkKind::parse)?;
+            let kind = item.get("kind")?.as_str()?.to_owned();
             let target_id = item.get("targetId")?.as_str()?.to_owned();
             Some((kind, target_id))
         })
@@ -106,7 +105,7 @@ pub struct GraphFacts {
     pub entity: Option<String>,
     pub thread: Option<String>,
     pub superseded_by: Option<String>,
-    pub links: Vec<(MemoryLinkKind, String)>,
+    pub links: Vec<(String, String)>,
     pub relations: Vec<(String, String)>,
 }
 
@@ -154,43 +153,13 @@ pub fn graph_facts(file: &MemoryFile) -> Option<GraphFacts> {
 pub fn build_graph<M: Borrow<MemoryFile>>(
     corpus: &[M],
     resolve: Option<&dyn Fn(&str) -> String>,
-) -> BuiltGraph {
-    build_graph_with(
-        corpus,
-        resolve,
-        &EntityVocabs::default(),
-        &RelationDefs::new(),
-    )
-}
-
-#[must_use]
-pub fn build_graph_with<M: Borrow<MemoryFile>>(
-    corpus: &[M],
-    resolve: Option<&dyn Fn(&str) -> String>,
-    vocabs: &EntityVocabs,
-    defs: &RelationDefs,
+    vocab: &Vocabulary,
 ) -> BuiltGraph {
     let facts: Vec<GraphFacts> = corpus
         .iter()
         .filter_map(|m| graph_facts(m.borrow()))
         .collect();
-    assemble_with(&facts, resolve, vocabs, defs)
-}
-
-/// The graph a set of records' facts make. An entity node takes the namespace
-/// of the first record that names it, so `facts` come grouped by namespace in
-/// the order the view lists them; order inside a namespace does not matter.
-#[must_use]
-pub fn assemble<F: Borrow<GraphFacts>>(
-    facts: &[F],
-    resolve: Option<&dyn Fn(&str) -> String>,
-) -> BuiltGraph {
-    assemble_with(
-        facts,
-        resolve,
-        &EntityVocabs::default(),
-        &RelationDefs::new(),
-    )
+    assemble(&facts, resolve, vocab)
 }
 
 pub(crate) fn entity_node(id: &str, namespace: &str) -> GraphNode {
@@ -205,18 +174,20 @@ pub(crate) fn entity_node(id: &str, namespace: &str) -> GraphNode {
     }
 }
 
+/// The graph a set of records' facts make. An entity node takes the namespace
+/// of the first record that names it, so `facts` come grouped by namespace in
+/// the order the view lists them; order inside a namespace does not matter.
 #[must_use]
-pub fn assemble_with<F: Borrow<GraphFacts>>(
+pub fn assemble<F: Borrow<GraphFacts>>(
     facts: &[F],
     resolve: Option<&dyn Fn(&str) -> String>,
-    vocabs: &EntityVocabs,
-    defs: &RelationDefs,
+    vocab: &Vocabulary,
 ) -> BuiltGraph {
     let mut nodes: BTreeMap<String, GraphNode> = BTreeMap::new();
     let mut seen: BTreeMap<String, GraphEdge> = BTreeMap::new();
     // Declared kinds per canonical entity, resolved into a majority after the
     // walk.
-    let mut declared: BTreeMap<String, Vec<EntitySubtype>> = BTreeMap::new();
+    let mut declared: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
     let mut add = |edge: GraphEdge| {
         if edge.from == edge.to {
@@ -239,7 +210,7 @@ pub fn assemble_with<F: Borrow<GraphFacts>>(
         })
         .collect();
     let known = |id: &str| namespace_of.contains_key(id);
-    let mut entities: HashMap<&str, (String, Option<EntitySubtype>)> = HashMap::new();
+    let mut entities: HashMap<&str, (String, Option<String>)> = HashMap::new();
 
     for f in facts {
         let f = f.borrow();
@@ -265,7 +236,6 @@ pub fn assemble_with<F: Borrow<GraphFacts>>(
                     // resolves the name but never rewrites it, so a declaration
                     // has to survive a bare canonical — and falls back to the
                     // resolved spelling.
-                    let vocab = vocabs.for_namespace(&f.namespace);
                     let subtype = classify_entity_subtype_in(vocab, entity_ref).or_else(|| {
                         classify_entity_subtype_in(vocab, &resolved_entity_ref(entity_ref, resolve))
                     });
@@ -286,47 +256,38 @@ pub fn assemble_with<F: Borrow<GraphFacts>>(
                 if !nodes.contains_key(&to) {
                     nodes.insert(to.clone(), entity_node(&to, &f.namespace));
                 }
-                let tvocab = vocabs.for_namespace(&f.namespace);
-                let target_subtype = classify_entity_subtype_in(tvocab, target).or_else(|| {
-                    classify_entity_subtype_in(tvocab, &resolved_entity_ref(target, resolve))
+                let target_subtype = classify_entity_subtype_in(vocab, target).or_else(|| {
+                    classify_entity_subtype_in(vocab, &resolved_entity_ref(target, resolve))
                 });
                 if let Some(subtype) = target_subtype {
                     declared.entry(to.clone()).or_default().push(subtype);
                 }
-                let mut edge = GraphEdge::relation(entity.clone(), to, label, id, defs.get(label))
+                let mut edge = GraphEdge::relation(entity.clone(), to, label, id)
+                    .stamped(vocab)
                     .confident(f.confidence);
                 if !edge.is_timeless() {
                     edge = edge.between(f.valid_at.clone(), f.invalid_at.clone());
                 }
                 add(edge);
             }
-            add(GraphEdge::new(id, entity, EdgeKind::About));
+            add(GraphEdge::new(id, entity, ABOUT).stamped(vocab));
         }
 
         for (link_kind, target_id) in &f.links {
             // A link to a record that is not in this corpus is a dangling
             // reference. Following it would either miss or, worse, cross a
             // namespace.
-            if !known(target_id) {
+            if !known(target_id) || !vocab.is_link(link_kind) {
                 continue;
             }
             // A cross-namespace link is walked only from where it was written.
             // The target cannot lead back across the namespace boundary.
             let same_namespace =
                 namespace_of.get(target_id.as_str()) == Some(&f.namespace.as_str());
-            let mut edge = GraphEdge::new(
-                id,
-                target_id.clone(),
-                match link_kind {
-                    MemoryLinkKind::Supports => EdgeKind::Supports,
-                    MemoryLinkKind::Contradicts => EdgeKind::Contradicts,
-                    MemoryLinkKind::Elaborates => EdgeKind::Elaborates,
-                    MemoryLinkKind::Corrects => EdgeKind::Corrects,
-                    MemoryLinkKind::Relation => EdgeKind::Relation,
-                },
-            )
-            .confident(f.confidence);
-            edge.bidirectional = *link_kind == MemoryLinkKind::Contradicts && same_namespace;
+            let mut edge = GraphEdge::new(id, target_id.clone(), link_kind)
+                .stamped(vocab)
+                .confident(f.confidence);
+            edge.bidirectional = link_kind == CONTRADICTS && same_namespace;
             add(edge);
         }
 
@@ -336,7 +297,7 @@ pub fn assemble_with<F: Borrow<GraphFacts>>(
             // Directed from the newer record to the one it replaced, so walking
             // it from current truth reaches history rather than the other way
             // round.
-            add(GraphEdge::new(successor, id, EdgeKind::Supersedes));
+            add(GraphEdge::new(successor, id, SUPERSEDES).stamped(vocab));
         }
     }
 
@@ -344,28 +305,28 @@ pub fn assemble_with<F: Borrow<GraphFacts>>(
     // nothing abstain. Applied after the walk so the first-writer rule for
     // namespace and importance is untouched.
     for (id, subtypes) in &declared {
-        if let Some(subtype) = majority_subtype(subtypes)
+        if let Some(subtype) = majority_subtype(vocab, subtypes)
             && let Some(node) = nodes.get_mut(id)
         {
             node.subtype = Some(subtype);
         }
     }
 
-    for edge in thread_edges(facts) {
+    for edge in thread_edges(facts, vocab) {
         add(edge);
     }
 
     // Keyed by `edge_id`, so the edges come out in id order.
     let edges: Vec<GraphEdge> = seen.into_values().collect();
     let mut mentions: BTreeMap<&str, usize> = BTreeMap::new();
-    for edge in edges.iter().filter(|edge| edge.kind == EdgeKind::About) {
+    for edge in edges.iter().filter(|edge| edge.kind == ABOUT) {
         *mentions.entry(edge.to.as_str()).or_default() += 1;
     }
     for node in nodes
         .values_mut()
         .filter(|node| node.kind == NodeKind::Entity)
     {
-        let base = if node.subtype.as_ref().is_some_and(EntitySubtype::is_actor) {
+        let base = if node.subtype.as_deref().is_some_and(|s| vocab.is_actor(s)) {
             ACTOR_IMPORTANCE
         } else {
             ENTITY_IMPORTANCE
@@ -378,7 +339,7 @@ pub fn assemble_with<F: Borrow<GraphFacts>>(
 
 /// The `co_occurs` chain a thread produces.
 #[must_use]
-pub fn thread_edges<F: Borrow<GraphFacts>>(facts: &[F]) -> Vec<GraphEdge> {
+pub fn thread_edges<F: Borrow<GraphFacts>>(facts: &[F], vocab: &Vocabulary) -> Vec<GraphEdge> {
     let mut by_thread: BTreeMap<(&str, &str), Vec<&GraphFacts>> = BTreeMap::new();
     for f in facts {
         let f = f.borrow();
@@ -408,7 +369,8 @@ pub fn thread_edges<F: Borrow<GraphFacts>>(facts: &[F]) -> Vec<GraphEdge> {
                     break;
                 };
                 out.push(
-                    GraphEdge::new(f.id.clone(), next.id.clone(), EdgeKind::CoOccurs)
+                    GraphEdge::new(f.id.clone(), next.id.clone(), CO_OCCURS)
+                        .stamped(vocab)
                         // Adjacency in a thread is weaker evidence the further
                         // apart the two turns are, so a chain link two steps
                         // out is worth less than one.
@@ -423,12 +385,14 @@ pub fn thread_edges<F: Borrow<GraphFacts>>(facts: &[F]) -> Vec<GraphEdge> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{MemoryCategory, MemoryFrontmatter};
+    use crate::graph::types::RELATION;
+    use crate::types::MemoryFrontmatter;
+    use crate::vocab::{FIXTURE, extended};
 
     fn mem(id: &str, over: &[(&str, serde_json::Value)]) -> MemoryFile {
         let mut frontmatter = MemoryFrontmatter::new(
             id,
-            MemoryCategory::Fact,
+            "fact",
             "2026-03-01T00:00:00.000Z",
             "2026-03-01T00:00:00.000Z",
             "test",
@@ -446,14 +410,14 @@ mod tests {
 
     fn chain(corpus: &[MemoryFile]) -> Vec<GraphEdge> {
         let facts: Vec<GraphFacts> = corpus.iter().filter_map(graph_facts).collect();
-        thread_edges(&facts)
+        thread_edges(&facts, &FIXTURE)
     }
 
-    fn kinds_between(edges: &[GraphEdge], a: &str, b: &str) -> Vec<EdgeKind> {
+    fn kinds_between(edges: &[GraphEdge], a: &str, b: &str) -> Vec<String> {
         edges
             .iter()
             .filter(|edge| (edge.from == a && edge.to == b) || (edge.from == b && edge.to == a))
-            .map(|edge| edge.kind)
+            .map(|edge| edge.kind.clone())
             .collect()
     }
 
@@ -465,14 +429,15 @@ mod tests {
                 mem("m2", &[("entityRef", "acme".into())]),
             ],
             None,
+            &FIXTURE,
         );
         let entity = entity_node_id("Acme", None);
         assert_eq!(
             g.nodes.get(&entity).map(|node| node.kind),
             Some(NodeKind::Entity)
         );
-        assert_eq!(kinds_between(&g.edges, "m1", &entity), [EdgeKind::About]);
-        assert_eq!(kinds_between(&g.edges, "m2", &entity), [EdgeKind::About]);
+        assert_eq!(kinds_between(&g.edges, "m1", &entity), ["about"]);
+        assert_eq!(kinds_between(&g.edges, "m2", &entity), ["about"]);
         assert_eq!(
             entity_node_id("Acme", None),
             entity_node_id("  ACME  ", None),
@@ -486,12 +451,13 @@ mod tests {
         let g = build_graph(
             &[mem("m1", &[("entityRef", "project:x".into())])],
             Some(&resolve),
+            &FIXTURE,
         );
         let node = g.nodes.get(&entity_node_id("project:x", Some(&resolve)));
         assert_eq!(node.map(|n| n.id.as_str()), Some("entity:x"));
         assert_eq!(
             node.and_then(|n| n.subtype.clone()),
-            Some(EntitySubtype::Project)
+            Some("project".to_owned())
         );
         assert!(!g.nodes.contains_key("entity:project:x"));
     }
@@ -507,6 +473,7 @@ mod tests {
                 ],
             )],
             None,
+            &FIXTURE,
         );
         let entity = match g.nodes.get(&entity_node_id("Acme", None)) {
             Some(entity) => entity,
@@ -522,8 +489,12 @@ mod tests {
             "[{\"kind\":\"contradicts\",\"targetId\":\"m2\"}]",
         )
         .unwrap_or(serde_json::Value::Null);
-        let g = build_graph(&[mem("m1", &[("links", links)]), mem("m2", &[])], None);
-        assert_eq!(kinds_between(&g.edges, "m1", "m2"), [EdgeKind::Contradicts]);
+        let g = build_graph(
+            &[mem("m1", &[("links", links)]), mem("m2", &[])],
+            None,
+            &FIXTURE,
+        );
+        assert_eq!(kinds_between(&g.edges, "m1", "m2"), ["contradicts"]);
     }
 
     #[test]
@@ -532,7 +503,7 @@ mod tests {
             "[{\"kind\":\"supports\",\"targetId\":\"not-here\"}]",
         )
         .unwrap_or(serde_json::Value::Null);
-        let g = build_graph(&[mem("m1", &[("links", links)])], None);
+        let g = build_graph(&[mem("m1", &[("links", links)])], None, &FIXTURE);
         assert!(g.edges.is_empty());
         assert!(!g.nodes.contains_key("not-here"));
     }
@@ -547,8 +518,12 @@ mod tests {
             "[{\"kind\":\"supports\",\"targetId\":\"m2\"},{\"kind\":\"related_to\",\"targetId\":\"m2\"},{\"kind\":\"supports\"},42,{\"kind\":3,\"targetId\":\"m2\"}]",
         )
         .unwrap_or(serde_json::Value::Null);
-        let g = build_graph(&[mem("m1", &[("links", links)]), mem("m2", &[])], None);
-        assert_eq!(kinds_between(&g.edges, "m1", "m2"), [EdgeKind::Supports]);
+        let g = build_graph(
+            &[mem("m1", &[("links", links)]), mem("m2", &[])],
+            None,
+            &FIXTURE,
+        );
+        assert_eq!(kinds_between(&g.edges, "m1", "m2"), ["supports"]);
         assert_eq!(g.edges.len(), 1);
     }
 
@@ -566,6 +541,7 @@ mod tests {
                 mem("new", &[]),
             ],
             None,
+            &FIXTURE,
         );
         let between: Vec<&GraphEdge> = g
             .edges
@@ -575,7 +551,7 @@ mod tests {
             })
             .collect();
         assert_eq!(between.len(), 1, "one edge, not one per direction");
-        assert_eq!(between[0].kind, EdgeKind::Supersedes);
+        assert_eq!(between[0].kind, "supersedes");
         assert_eq!(
             between[0].from, "new",
             "directed from current truth toward history"
@@ -606,7 +582,7 @@ mod tests {
             edges.len()
         );
         assert!(edges.len() <= many.len() * THREAD_NEIGHBOUR_SPAN);
-        assert!(edges.iter().all(|edge| edge.kind == EdgeKind::CoOccurs));
+        assert!(edges.iter().all(|edge| edge.kind == CO_OCCURS));
         assert!(
             edges
                 .iter()
@@ -687,10 +663,10 @@ mod tests {
             ),
             mem("m3", &[("threadId", "s".into())]),
         ];
-        let forward = build_graph(&corpus, None);
+        let forward = build_graph(&corpus, None, &FIXTURE);
         let mut reversed = corpus.clone();
         reversed.reverse();
-        let backward = build_graph(&reversed, None);
+        let backward = build_graph(&reversed, None, &FIXTURE);
         assert_eq!(
             forward.edges, backward.edges,
             "edge order must not depend on corpus order"
@@ -703,7 +679,7 @@ mod tests {
             "[{\"kind\":\"supports\",\"targetId\":\"m1\"}]",
         )
         .unwrap_or(serde_json::Value::Null);
-        let g = build_graph(&[mem("m1", &[("links", links)])], None);
+        let g = build_graph(&[mem("m1", &[("links", links)])], None, &FIXTURE);
         assert!(g.edges.is_empty());
     }
 
@@ -729,11 +705,14 @@ mod tests {
                 ),
             ],
             None,
+            &FIXTURE,
         );
         assert!(!g.edges.is_empty());
         for edge in &g.edges {
             assert!(
-                crate::graph::types::EDGE_KINDS.contains(&edge.kind),
+                FIXTURE
+                    .edge(&edge.kind)
+                    .is_some_and(|def| def.name != "relation"),
                 "stray kind {:?}",
                 edge.kind
             );
@@ -749,6 +728,7 @@ mod tests {
         let g = build_graph(
             &[mem("m1", &[("importance", importance)]), mem("m2", &[])],
             None,
+            &FIXTURE,
         );
         assert_eq!(g.nodes.get("m1").map(|node| node.importance), Some(0.9));
         assert_eq!(g.nodes.get("m2").map(|node| node.importance), Some(0.4));
@@ -769,12 +749,16 @@ mod tests {
                 mem("s", &[]),
             ],
             None,
+            &FIXTURE,
         );
         let edge = g
             .edges
             .iter()
             .find(|edge| edge.from == "p" && edge.to == "s");
-        assert_eq!(edge.map(|edge| edge.kind), Some(EdgeKind::Contradicts));
+        assert_eq!(
+            edge.map(|edge| edge.kind.clone()),
+            Some("contradicts".to_owned())
+        );
         assert_eq!(
             edge.map(|edge| edge.bidirectional),
             Some(false),
@@ -785,7 +769,11 @@ mod tests {
             "[{\"kind\":\"contradicts\",\"targetId\":\"b\"}]",
         )
         .unwrap_or(serde_json::Value::Null);
-        let same = build_graph(&[mem("a", &[("links", same_links)]), mem("b", &[])], None);
+        let same = build_graph(
+            &[mem("a", &[("links", same_links)]), mem("b", &[])],
+            None,
+            &FIXTURE,
+        );
         assert_eq!(
             same.edges.first().map(|edge| edge.bidirectional),
             Some(true),
@@ -804,10 +792,11 @@ mod tests {
                 mem("s", &[("entityRef", "acme".into())]),
             ],
             None,
+            &FIXTURE,
         );
         let entity = entity_node_id("Acme", None);
-        assert_eq!(kinds_between(&g.edges, "p", &entity), [EdgeKind::About]);
-        assert_eq!(kinds_between(&g.edges, "s", &entity), [EdgeKind::About]);
+        assert_eq!(kinds_between(&g.edges, "p", &entity), ["about"]);
+        assert_eq!(kinds_between(&g.edges, "s", &entity), ["about"]);
         assert_eq!(
             g.nodes
                 .values()
@@ -841,57 +830,39 @@ mod tests {
 
     #[test]
     fn a_declared_kind_becomes_the_entity_nodes_subtype() {
-        let g = build_graph(&[mem("m1", &[("entityRef", "project-atlas".into())])], None);
+        let g = build_graph(
+            &[mem("m1", &[("entityRef", "project-atlas".into())])],
+            None,
+            &FIXTURE,
+        );
         assert_eq!(
             g.nodes
                 .get(&entity_node_id("project-atlas", None))
                 .and_then(|node| node.subtype.clone()),
-            Some(EntitySubtype::Project)
+            Some("project".to_owned())
         );
-    }
-
-    fn vocabs_for(namespace: &str, defs: &[(&str, bool)]) -> EntityVocabs {
-        let extra = defs
-            .iter()
-            .map(|(prefix, actor)| crate::entity_type::EntityTypeDef {
-                prefix: (*prefix).to_owned(),
-                desc: String::new(),
-                actor: *actor,
-            })
-            .collect();
-        match crate::entity_type::EntityVocab::new(extra) {
-            Ok(vocab) => EntityVocabs::new(BTreeMap::from([(namespace.to_owned(), vocab)])),
-            Err(e) => panic!("{e}"),
-        }
-    }
-
-    fn team_vocabs(defs: &[(&str, bool)]) -> EntityVocabs {
-        vocabs_for("team", defs)
     }
 
     #[test]
     fn a_custom_prefix_types_the_entity_node_and_serialises_as_its_id() {
-        let g = build_graph_with(
+        let g = build_graph(
             &[mem("m1", &[("entityRef", "module:auth".into())])],
             None,
-            &team_vocabs(&[("module", false)]),
-            &RelationDefs::new(),
+            &extended(&[], &[("module", false)], &[]),
         );
         let node = &g.nodes[&entity_node_id("module:auth", None)];
-        assert_eq!(
-            node.subtype,
-            Some(EntitySubtype::Custom {
-                id: "module".into(),
-                actor: false
-            })
-        );
+        assert_eq!(node.subtype, Some("module".to_owned()));
         let json = serde_json::to_value(node).unwrap_or_default();
         assert_eq!(json["subtype"], "module");
     }
 
     #[test]
     fn a_prefix_outside_the_vocabulary_leaves_the_node_untyped_with_its_slug() {
-        let g = build_graph(&[mem("m1", &[("entityRef", "module:auth".into())])], None);
+        let g = build_graph(
+            &[mem("m1", &[("entityRef", "module:auth".into())])],
+            None,
+            &FIXTURE,
+        );
         let node = &g.nodes[&entity_node_id("module:auth", None)];
         assert_eq!(node.id, "entity:module:auth");
         assert_eq!(node.subtype, None);
@@ -899,36 +870,23 @@ mod tests {
 
     #[test]
     fn the_dash_heuristics_do_not_type_a_node_for_a_custom_type() {
-        let g = build_graph_with(
+        let g = build_graph(
             &[mem("m1", &[("entityRef", "api-service".into())])],
             None,
-            &team_vocabs(&[("service", false)]),
-            &RelationDefs::new(),
+            &extended(&[], &[("service", false)], &[]),
         );
         assert_eq!(g.nodes[&entity_node_id("api-service", None)].subtype, None);
     }
 
     #[test]
     fn a_custom_actor_type_gets_the_actor_importance() {
-        let g = build_graph_with(
+        let g = build_graph(
             &[mem("m1", &[("entityRef", "bot:triage".into())])],
             None,
-            &team_vocabs(&[("bot", true)]),
-            &RelationDefs::new(),
+            &extended(&[], &[("bot", true)], &[]),
         );
         let importance = g.nodes[&entity_node_id("bot:triage", None)].importance;
         assert!((importance - ACTOR_IMPORTANCE).abs() < 1e-9);
-    }
-
-    #[test]
-    fn a_vocabulary_applies_only_to_its_own_namespace() {
-        let g = build_graph_with(
-            &[mem("m1", &[("entityRef", "module:auth".into())])],
-            None,
-            &vocabs_for("other", &[("module", false)]),
-            &RelationDefs::new(),
-        );
-        assert_eq!(g.nodes[&entity_node_id("module:auth", None)].subtype, None);
     }
 
     #[test]
@@ -941,6 +899,7 @@ mod tests {
                 mem("m4", &[("entityRef", "project-atlas".into())]),
             ],
             None,
+            &FIXTURE,
         );
         let importance = |name: &str| g.nodes[&entity_node_id(name, None)].importance;
         assert!((importance("person:ana") - 0.82).abs() < 1e-9);
@@ -963,12 +922,13 @@ mod tests {
                 mem("m2", &[("entityRef", "atlas".into())]),
             ],
             Some(&resolve),
+            &FIXTURE,
         );
         assert_eq!(
             g.nodes
                 .get(&entity_node_id("atlas", Some(&resolve)))
                 .and_then(|node| node.subtype.clone()),
-            Some(EntitySubtype::Project)
+            Some("project".to_owned())
         );
     }
 
@@ -984,12 +944,13 @@ mod tests {
         let g = build_graph(
             &[mem("m1", &[("entityRef", "atlas".into())])],
             Some(&resolve),
+            &FIXTURE,
         );
         assert_eq!(
             g.nodes
                 .get(&entity_node_id("project-atlas", Some(&resolve)))
                 .and_then(|node| node.subtype.clone()),
-            Some(EntitySubtype::Project)
+            Some("project".to_owned())
         );
     }
 
@@ -1004,12 +965,13 @@ mod tests {
                 mem("m4", &[("entityRef", "acme".into())]),
             ],
             Some(&resolve),
+            &FIXTURE,
         );
         assert_eq!(
             g.nodes
                 .get(&entity_node_id("acme", Some(&resolve)))
                 .and_then(|node| node.subtype.clone()),
-            Some(EntitySubtype::Company),
+            Some("company".to_owned()),
             "one declaration types the node"
         );
     }
@@ -1028,13 +990,14 @@ mod tests {
                 mem("m3", &[("entityRef", "project:x".into())]),
             ],
             Some(&resolve),
+            &FIXTURE,
         );
         assert_eq!(
             majority
                 .nodes
                 .get(&entity_node_id("x", Some(&resolve)))
                 .and_then(|node| node.subtype.clone()),
-            Some(EntitySubtype::Company)
+            Some("company".to_owned())
         );
 
         let tie = build_graph(
@@ -1043,19 +1006,24 @@ mod tests {
                 mem("m2", &[("entityRef", "project:y".into())]),
             ],
             Some(&resolve),
+            &FIXTURE,
         );
         assert_eq!(
             tie.nodes
                 .get(&entity_node_id("y", Some(&resolve)))
                 .and_then(|node| node.subtype.clone()),
-            Some(EntitySubtype::Project),
+            Some("project".to_owned()),
             "vocabulary order breaks the tie"
         );
     }
 
     #[test]
     fn an_untyped_entity_carries_no_subtype_at_all() {
-        let g = build_graph(&[mem("m1", &[("entityRef", "orbit".into())])], None);
+        let g = build_graph(
+            &[mem("m1", &[("entityRef", "orbit".into())])],
+            None,
+            &FIXTURE,
+        );
         let node = match g.nodes.get(&entity_node_id("orbit", None)) {
             Some(node) => node,
             None => panic!("the entity node is missing"),
@@ -1076,8 +1044,8 @@ mod tests {
             mem("m2", &[("entityRef", "b-company".into())]),
         ];
         assert_eq!(
-            build_graph(&corpus, None).nodes,
-            build_graph(&corpus, None).nodes
+            build_graph(&corpus, None, &FIXTURE).nodes,
+            build_graph(&corpus, None, &FIXTURE).nodes
         );
     }
 
@@ -1102,15 +1070,12 @@ mod tests {
     fn relation_edges(g: &BuiltGraph) -> Vec<&GraphEdge> {
         g.edges
             .iter()
-            .filter(|edge| edge.kind == EdgeKind::Relation)
+            .filter(|edge| edge.kind == RELATION)
             .collect()
     }
 
-    fn defs_of(weight: f64, timeless: bool) -> RelationDefs {
-        RelationDefs::from([(
-            "depends_on".to_owned(),
-            crate::graph::types::RelationDef { weight, timeless },
-        )])
+    fn defs_of(weight: f64, timeless: bool) -> Vocabulary {
+        extended(&[], &[], &[("depends_on", weight, timeless)])
     }
 
     #[test]
@@ -1124,6 +1089,7 @@ mod tests {
                 ],
             )],
             None,
+            &FIXTURE,
         );
         let edges = relation_edges(&g);
         assert_eq!(edges.len(), 1);
@@ -1131,8 +1097,8 @@ mod tests {
         assert_eq!(edges[0].to, "entity:module:auth");
         assert_eq!(edges[0].label.as_deref(), Some("depends_on"));
         assert_eq!(edges[0].origin.as_deref(), Some("m1"));
-        assert_eq!(edges[0].weight, None);
-        assert_eq!(edges[0].timeless, None);
+        assert_eq!(edges[0].weight, Some(0.5));
+        assert_eq!(edges[0].timeless, Some(false));
         let target = g.nodes.get("entity:module:auth");
         assert_eq!(target.map(|n| n.kind), Some(NodeKind::Entity));
         assert_eq!(target.map(|n| n.namespace.as_str()), Some("team"));
@@ -1146,6 +1112,7 @@ mod tests {
                 &[("relations", rels(&[("depends_on", "module:auth")]))],
             )],
             None,
+            &FIXTURE,
         );
         assert!(relation_edges(&g).is_empty());
         assert!(!g.nodes.contains_key("entity:module:auth"));
@@ -1162,12 +1129,7 @@ mod tests {
                 ("invalid_at", "2026-02-01T00:00:00.000Z".into()),
             ],
         )];
-        let g = build_graph_with(
-            &corpus,
-            None,
-            &EntityVocabs::default(),
-            &defs_of(0.9, false),
-        );
+        let g = build_graph(&corpus, None, &defs_of(0.9, false));
         let edges = relation_edges(&g);
         assert_eq!(edges[0].weight, Some(0.9));
         assert_eq!(edges[0].timeless, Some(false));
@@ -1205,7 +1167,7 @@ mod tests {
                 ("invalid_at", "2026-02-01T00:00:00.000Z".into()),
             ],
         )];
-        let g = build_graph_with(&corpus, None, &EntityVocabs::default(), &defs_of(0.6, true));
+        let g = build_graph(&corpus, None, &defs_of(0.6, true));
         let edges = relation_edges(&g);
         assert_eq!(edges[0].valid_at, None);
         assert_eq!(edges[0].invalid_at, None);
@@ -1232,6 +1194,7 @@ mod tests {
                 ),
             ],
             None,
+            &FIXTURE,
         );
         let origins: Vec<&str> = relation_edges(&g)
             .iter()
@@ -1253,20 +1216,14 @@ mod tests {
             mem("m2", &[("entityRef", "module:auth".into())]),
         ];
         let defs = defs_of(0.7, false);
-        let once = build_graph_with(&corpus, None, &EntityVocabs::default(), &defs);
-        assert_eq!(
-            once,
-            build_graph_with(&corpus, None, &EntityVocabs::default(), &defs)
-        );
+        let once = build_graph(&corpus, None, &defs);
+        assert_eq!(once, build_graph(&corpus, None, &defs));
         let facts: Vec<GraphFacts> = corpus.iter().filter_map(graph_facts).collect();
         assert_eq!(
             facts[0].relations,
             [("depends_on".to_owned(), "module:auth".to_owned())]
         );
-        assert_eq!(
-            once,
-            assemble_with(&facts, None, &EntityVocabs::default(), &defs)
-        );
+        assert_eq!(once, assemble(&facts, None, &defs));
     }
 
     #[test]
@@ -1288,13 +1245,16 @@ mod tests {
         );
         let facts: Vec<GraphFacts> = [live_one, gone].iter().filter_map(graph_facts).collect();
         let key = vec!["team".to_owned()];
-        let view =
-            crate::graph::store::facts_view(&crate::graph::store::live_facts(&facts, &key), None);
+        let view = crate::graph::store::facts_view(
+            &crate::graph::store::live_facts(&facts, &key),
+            None,
+            &FIXTURE,
+        );
         let origins: Vec<String> = view
             .adjacency
             .values()
             .flatten()
-            .filter(|edge| edge.kind == EdgeKind::Relation)
+            .filter(|edge| edge.kind == RELATION)
             .filter_map(|edge| edge.origin.clone())
             .collect();
         assert!(origins.iter().all(|origin| origin == "m1"));

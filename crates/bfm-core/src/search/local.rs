@@ -128,14 +128,14 @@ impl SearchBackend for LocalSearchBackend<'_> {
 mod tests {
     use super::*;
     use crate::source::MapSource;
-    use crate::types::{MemoryCategory, MemoryFile, MemoryFrontmatter};
+    use crate::types::{MemoryFile, MemoryFrontmatter};
 
     fn file(id: &str, content: &str, namespace: &str) -> MemoryFile {
         MemoryFile {
             locator: format!("{namespace}/{id}.md"),
             frontmatter: MemoryFrontmatter::new(
                 id,
-                MemoryCategory::Fact,
+                "fact",
                 "2026-03-01T00:00:00.000Z",
                 "2026-03-01T00:00:00.000Z",
                 "test",

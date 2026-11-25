@@ -1,6 +1,6 @@
 use super::*;
-use crate::graph::store::{facts_view_with, live_facts};
-use crate::graph::types::RelationDef;
+use crate::graph::store::{facts_view, live_facts};
+use crate::vocab::{defaults, extended};
 
 struct Rng(u64);
 
@@ -14,12 +14,7 @@ impl Rng {
     }
 }
 
-const KINDS: [MemoryLinkKind; 4] = [
-    MemoryLinkKind::Supports,
-    MemoryLinkKind::Contradicts,
-    MemoryLinkKind::Elaborates,
-    MemoryLinkKind::Corrects,
-];
+const KINDS: [&str; 4] = ["supports", "contradicts", "elaborates", "corrects"];
 const ENTITIES: [&str; 6] = [
     "person:ann",
     "agent:bot",
@@ -46,7 +41,7 @@ fn fact(r: &mut Rng, id: &str) -> GraphFacts {
         thread: (r.next(2) == 0).then(|| format!("t{}", r.next(3))),
         superseded_by: (r.next(5) == 0).then(|| pick(r, 40)),
         links: (0..r.next(3))
-            .map(|_| (KINDS[r.next(4)], pick(r, 40)))
+            .map(|_| (KINDS[r.next(4)].to_owned(), pick(r, 40)))
             .collect(),
         relations: Vec::new(),
     }
@@ -64,33 +59,17 @@ fn with_relations(r: &mut Rng, mut f: GraphFacts) -> GraphFacts {
     f
 }
 
-fn defs() -> RelationDefs {
-    RelationDefs::from([
-        (
-            "depends_on".to_owned(),
-            RelationDef {
-                weight: 0.6,
-                timeless: false,
-            },
-        ),
-        (
-            "owned_by".to_owned(),
-            RelationDef {
-                weight: 0.5,
-                timeless: true,
-            },
-        ),
-    ])
+fn defs() -> Vocabulary {
+    extended(
+        &[],
+        &[],
+        &[("depends_on", 0.6, false), ("owned_by", 0.5, true)],
+    )
 }
 
-fn full(all: &BTreeMap<String, GraphFacts>, key: &[String], defs: &RelationDefs) -> GraphView {
+fn full(all: &BTreeMap<String, GraphFacts>, key: &[String], vocab: &Vocabulary) -> GraphView {
     let facts: Vec<GraphFacts> = all.values().cloned().collect();
-    facts_view_with(
-        &live_facts(&facts, key),
-        None,
-        &EntityVocabs::default(),
-        defs,
-    )
+    facts_view(&live_facts(&facts, key), None, vocab)
 }
 
 fn live(all: &BTreeMap<String, GraphFacts>, key: &[String]) -> Vec<GraphFacts> {
@@ -103,7 +82,7 @@ fn make(r: &mut Rng, id: &str, rel: bool) -> GraphFacts {
     if rel { with_relations(r, f) } else { f }
 }
 
-fn check(rel: bool, defs: &RelationDefs) {
+fn check(rel: bool, defs: &Vocabulary) {
     for seed in [1u64, 7, 42, 1234] {
         let mut r = Rng(seed);
         let key = vec!["scratch:me".to_owned(), "team".to_owned()];
@@ -112,13 +91,7 @@ fn check(rel: bool, defs: &RelationDefs) {
             let id = format!("mem-{i:03}");
             all.insert(id.clone(), make(&mut r, &id, rel));
         }
-        let mut g = LiveGraph::build_with(
-            live(&all, &key).iter(),
-            &key,
-            None,
-            &EntityVocabs::default(),
-            defs,
-        );
+        let mut g = LiveGraph::build(live(&all, &key).iter(), &key, None, defs);
         assert_eq!(*g.view(), full(&all, &key, defs), "seed {seed} build");
         for step in 0..150 {
             let mut changed = Vec::new();
@@ -141,7 +114,7 @@ fn check(rel: bool, defs: &RelationDefs) {
                 .cloned()
                 .collect();
             if !g.patch(&changed, fresh) {
-                g = LiveGraph::build_with(lives.iter(), &key, None, &EntityVocabs::default(), defs);
+                g = LiveGraph::build(lives.iter(), &key, None, defs);
             }
             assert_eq!(*g.view(), full(&all, &key, defs), "seed {seed} step {step}");
         }
@@ -150,7 +123,7 @@ fn check(rel: bool, defs: &RelationDefs) {
 
 #[test]
 fn patched_views_equal_a_full_build_after_every_change() {
-    check(false, &RelationDefs::new());
+    check(false, &defaults());
 }
 
 #[test]
@@ -160,7 +133,7 @@ fn patched_views_with_relations_equal_a_full_build_after_every_change() {
 
 #[test]
 fn patched_views_with_unmapped_relations_equal_a_full_build() {
-    check(true, &RelationDefs::new());
+    check(true, &defaults());
 }
 
 #[test]
@@ -180,33 +153,16 @@ fn a_custom_vocabulary_types_entity_nodes_in_the_live_view_as_in_a_full_build() 
         links: Vec::new(),
         relations: Vec::new(),
     };
-    let vocab =
-        match crate::entity_type::EntityVocab::new(vec![crate::entity_type::EntityTypeDef {
-            prefix: "module".to_owned(),
-            desc: String::new(),
-            actor: false,
-        }]) {
-            Ok(vocab) => vocab,
-            Err(e) => panic!("{e}"),
-        };
-    let vocabs = EntityVocabs::new(BTreeMap::from([("team".to_owned(), vocab)]));
+    let vocab = extended(&[], &[("module", false)], &[]);
     let id = entity_node_id("module:auth", None);
     let key = vec!["team".to_owned()];
-    let live = LiveGraph::build_with([&f], &key, None, &vocabs, &RelationDefs::new());
-    let built = crate::graph::build::assemble_with(
-        std::slice::from_ref(&f),
-        None,
-        &vocabs,
-        &RelationDefs::new(),
-    );
-    let want = Some(EntitySubtype::Custom {
-        id: "module".into(),
-        actor: false,
-    });
+    let live = LiveGraph::build([&f], &key, None, &vocab);
+    let built = crate::graph::build::assemble(std::slice::from_ref(&f), None, &vocab);
+    let want = Some("module".to_owned());
     assert_eq!(live.view().nodes[&id].subtype, want);
     assert_eq!(built.nodes[&id].subtype, want);
     assert_eq!(
-        LiveGraph::build([&f], &key, None).view().nodes[&id].subtype,
+        LiveGraph::build([&f], &key, None, &defaults()).view().nodes[&id].subtype,
         None
     );
 }

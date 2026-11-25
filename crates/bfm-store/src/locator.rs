@@ -165,7 +165,7 @@ pub fn sha256_hex(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bfm_core::types::{MemoryCategory, MemoryFrontmatter};
+    use bfm_core::types::MemoryFrontmatter;
 
     fn ok<T>(result: Result<T, StoreError>, what: &str) -> T {
         match result {
@@ -184,7 +184,7 @@ mod tests {
     fn frontmatter(id: &str, namespace: &str) -> MemoryFrontmatter {
         MemoryFrontmatter::new(
             id,
-            MemoryCategory::Fact,
+            "fact",
             "2026-03-01T00:00:00.000Z",
             "2026-03-01T00:00:00.000Z",
             "test",

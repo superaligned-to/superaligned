@@ -202,7 +202,7 @@ pub async fn backfill<S: StorageLike>(
 
 #[cfg(test)]
 mod tests {
-    use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+    use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
 
     use super::*;
     use crate::ingest_log::{
@@ -231,14 +231,7 @@ mod tests {
     async fn turns_come_back_dated_and_ordered_and_each_fact_links_to_its_own_turn() {
         let dir = temp_dir("memory-backfill-");
         let st = dir.storage();
-        let mut fm = MemoryFrontmatter::new(
-            "mem-0000000a",
-            MemoryCategory::Fact,
-            SAID,
-            SAID,
-            "observe",
-            NS,
-        );
+        let mut fm = MemoryFrontmatter::new("mem-0000000a", "fact", SAID, SAID, "observe", NS);
         fm.set("observedAt", SAID);
         st.write_memory(MemoryWrite {
             frontmatter: fm,

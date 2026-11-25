@@ -15,6 +15,7 @@ use bfm_core::namespaces::{namespace_set, namespace_set_key};
 use bfm_core::search::bm25::Bm25Index;
 use bfm_core::source::{MapSource, MemorySource};
 use bfm_core::types::MemoryFile;
+use bfm_core::vocab::Vocabulary;
 use bfm_store::port::StorageLike;
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -63,13 +64,22 @@ struct Held {
     sets: HashMap<String, (u64, Arc<Projection>)>,
 }
 
-#[derive(Default)]
 pub struct Projections {
     held: Mutex<Held>,
     busy: AtomicBool,
+    vocab: Arc<Vocabulary>,
 }
 
 impl Projections {
+    #[must_use]
+    pub fn new(vocab: Arc<Vocabulary>) -> Self {
+        Self {
+            held: Mutex::default(),
+            busy: AtomicBool::new(false),
+            vocab,
+        }
+    }
+
     pub async fn get<S: StorageLike>(
         &self,
         storage: &S,
@@ -106,14 +116,15 @@ impl Projections {
         };
         let p = match (prev, changes) {
             (Some(prev), Some(ids)) => {
-                let mut p = patched(storage, read, prev, &ids).await?;
+                let mut p = patched(storage, read, prev, &ids, self.vocab.clone()).await?;
                 p.rev = rev;
                 Arc::new(p)
             }
             (prev, _) => {
                 let (snap, versions, facts) = refreshed(storage, read, prev).await?;
+                let vocab = self.vocab.clone();
                 let (snap, aliases, bm25, facts, live) =
-                    tokio::task::spawn_blocking(move || build(snap, aliases, facts, &set))
+                    tokio::task::spawn_blocking(move || build(snap, aliases, facts, &set, &vocab))
                         .await
                         .map_err(|e| Fault::internal(e.to_string()))?;
                 Arc::new(Projection {
@@ -282,6 +293,7 @@ async fn patched<S: StorageLike>(
     read: &[String],
     prev: Arc<Projection>,
     ids: &[String],
+    vocab: Arc<Vocabulary>,
 ) -> Result<Projection, Fault> {
     let mut p = Arc::try_unwrap(prev).unwrap_or_else(|shared| Projection {
         rev: shared.rev.clone(),
@@ -344,7 +356,7 @@ async fn patched<S: StorageLike>(
             .cloned()
             .collect();
         if !p.live.patch(&ids, now) {
-            p.live = LiveGraph::build(live_facts(&p.facts, &set), &set, Some(&p.aliases));
+            p.live = LiveGraph::build(live_facts(&p.facts, &set), &set, Some(&p.aliases), &vocab);
         }
         p
     })
@@ -354,10 +366,16 @@ async fn patched<S: StorageLike>(
 
 type Built = (MapSource, AliasTable, Bm25Index, Vec<GraphFacts>, LiveGraph);
 
-fn build(snap: MapSource, aliases: AliasTable, facts: Vec<GraphFacts>, set: &[String]) -> Built {
+fn build(
+    snap: MapSource,
+    aliases: AliasTable,
+    facts: Vec<GraphFacts>,
+    set: &[String],
+    vocab: &Vocabulary,
+) -> Built {
     let (bm25, live) = std::thread::scope(|s| {
         let h = s.spawn(|| bm25_of(&snap, set));
-        let live = LiveGraph::build(live_facts(&facts, set), set, Some(&aliases));
+        let live = LiveGraph::build(live_facts(&facts, set), set, Some(&aliases), vocab);
         (
             h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
             live,
@@ -371,7 +389,7 @@ mod tests {
     use std::path::Path;
 
     use bfm_core::entity_alias::{AliasEntry, Verdict};
-    use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+    use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
     use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
     use bfm_store::postgres::PostgresStorage;
 
@@ -381,8 +399,15 @@ mod tests {
 
     const AT: &str = "2026-06-01T00:00:00.000Z";
 
+    fn vocab() -> Arc<Vocabulary> {
+        Arc::new(
+            crate::profile::compile(&crate::profile::Vocabulary::default())
+                .unwrap_or_else(|e| panic!("{e}")),
+        )
+    }
+
     fn mem(id: &str, ns: &str, content: &str, entity: &str) -> MemoryWrite {
-        let mut fm = MemoryFrontmatter::new(id, MemoryCategory::Fact, AT, AT, "test", ns);
+        let mut fm = MemoryFrontmatter::new(id, "fact", AT, AT, "test", ns);
         fm.set("status", "active");
         fm.set("entityRef", entity);
         MemoryWrite {
@@ -415,7 +440,7 @@ mod tests {
         ok(st
             .write_memory(mem("mem-0000000b", "team", "beta", "svc"))
             .await);
-        let p = Projections::default();
+        let p = Projections::new(vocab());
         let first = proj(&p, &st, dir.path()).await;
         assert!(Arc::ptr_eq(&first, &proj(&p, &st, dir.path()).await));
 
@@ -459,7 +484,7 @@ mod tests {
                 .await
                 .unwrap_or_else(|e| panic!("{e}"));
         }
-        let p = Projections::default();
+        let p = Projections::new(vocab());
         let before = proj(&p, &st, dir.path()).await;
         let merge = AliasEntry {
             from: "svc-a".to_owned(),
@@ -481,7 +506,7 @@ mod tests {
     async fn a_refresh_rebuilds_the_sets_holding_the_namespace() {
         let dir = temp_dir("memory-projection-");
         let st = dir.storage();
-        let p = Projections::default();
+        let p = Projections::new(vocab());
         let empty = proj(&p, &st, dir.path()).await;
         st.write_memory(mem("mem-0000002a", "team", "delta", "svc"))
             .await
@@ -508,7 +533,8 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         let set = namespace_set(read);
         let derived =
-            bfm_core::graph::store::GraphStore::new(&full, Some(aliases.clone())).view(&set);
+            bfm_core::graph::store::GraphStore::new(&full, Some(aliases.clone()), &vocab())
+                .view(&set);
         let stored = st
             .graph_facts(read)
             .await
@@ -519,7 +545,7 @@ mod tests {
             v
         };
         assert_eq!(by_id(p.facts.clone()), by_id(stored));
-        let (_, _, bm25, _, _) = build(full, aliases, Vec::new(), &set);
+        let (_, _, bm25, _, _) = build(full, aliases, Vec::new(), &set, &vocab());
         assert_eq!(p.bm25.size(), bm25.size());
         for q in ["note svc", "rewritten", "brand new", "svc-3"] {
             assert_eq!(p.bm25.search(q, 100), bm25.search(q, 100), "{q}");
@@ -557,7 +583,7 @@ mod tests {
                 .await);
         }
         let read = vec!["scratch:me".to_owned(), "team".to_owned()];
-        let p = Projections::default();
+        let p = Projections::new(vocab());
         let first = p
             .get(&st, dir.path(), &read)
             .await

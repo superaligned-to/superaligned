@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use bfm_core::access::AccessContext;
-use bfm_core::category_vocab::CategoryVocab;
 use bfm_core::entity_alias::AliasBook;
 use bfm_core::types::MemoryFile;
+use bfm_core::vocab::Vocabulary;
 use bfm_store::port::StorageLike;
 use serde_json::Value;
 
@@ -35,7 +35,8 @@ use bfm_service::persist::{Judge, PersistDeps, VectorIndex};
 use crate::judge::LlmJudge;
 use bfm_service::sanitize::{NeverStoreRule, screen_content};
 
-use bfm_service::service::{IngestPolicy, categories_of, vocabulary_for};
+use bfm_service::profile::compile;
+use bfm_service::service::{IngestPolicy, vocabulary_for};
 
 use super::Worker;
 use bfm_service::service::Clock;
@@ -63,7 +64,8 @@ struct JobDeps<S: StorageLike + 'static> {
     judge: bool,
     vocab: Arc<Vocab>,
     guidance: Option<String>,
-    categories: CategoryVocab,
+    engine: Arc<Vocabulary>,
+    default_vocab: Arc<Vocabulary>,
     judge_fragment: Option<String>,
     timeout_ms: u64,
     lookup: tokio::sync::OnceCell<Arc<Snapshot>>,
@@ -94,6 +96,7 @@ impl<S: StorageLike + 'static> JobDeps<S> {
                     table,
                     (self.clock.wall_ms)(),
                     &self.namespace,
+                    &self.default_vocab,
                 )))
             })
             .await?;
@@ -168,7 +171,7 @@ impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
             let judge = self.judge.then(|| LlmJudge(&self.client));
             let result = persist_via_facts(
                 &PersistDeps {
-                    categories: Some(&self.categories),
+                    vocab: &self.engine,
                     judge_fragment: self.judge_fragment.as_deref(),
                     storage: &*self.storage,
                     vectors: wiring.as_ref().map(|v| v as &dyn VectorIndex),
@@ -320,7 +323,8 @@ impl<S: StorageLike + 'static> Worker<S> {
             judge: policy.judge_enabled,
             vocab: Arc::new(Vocab::new(&vocabulary)),
             guidance: policy.guidance.clone(),
-            categories: categories_of(&vocabulary).map_err(Fault::internal)?,
+            engine: Arc::new(compile(&vocabulary).map_err(Fault::internal)?),
+            default_vocab: Arc::new(self.vocab().clone()),
             judge_fragment: vocabulary.instructions.judge.clone(),
             timeout_ms: u64::from(self.cfg().llm_timeout_ms),
             lookup: tokio::sync::OnceCell::new(),

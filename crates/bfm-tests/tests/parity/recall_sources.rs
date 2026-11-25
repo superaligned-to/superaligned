@@ -3,7 +3,7 @@ use bfm_core::search::local::LocalSearchBackend;
 use bfm_core::search::port::SearchHit;
 use bfm_core::source::MapSource;
 use bfm_core::source_turn::{SourceTurn, SourceTurns};
-use bfm_core::types::{MemoryCategory, MemoryFile, MemoryFrontmatter};
+use bfm_core::types::{MemoryFile, MemoryFrontmatter};
 use serde_json::Value;
 
 const CASE: &str = include_str!("../../../../fixtures/recall/source-turns.json");
@@ -16,7 +16,7 @@ fn text<'a>(v: &'a Value, k: &str) -> &'a str {
 
 fn fact(v: &Value, ns: &str) -> MemoryFile {
     let at = text(v, "observedAt");
-    let mut fm = MemoryFrontmatter::new(text(v, "id"), MemoryCategory::Fact, at, at, "test", ns);
+    let mut fm = MemoryFrontmatter::new(text(v, "id"), "fact", at, at, "test", ns);
     fm.set("observedAt", at);
     if let Some(ids) = v["sourceTurnIds"].as_array() {
         let ids = ids
@@ -73,6 +73,7 @@ fn source_turns_pack_beside_the_memories_that_cite_them() {
         profile: None,
         aliases: None,
         entities: None,
+        vocab: &bfm_tests::vocab(),
     };
     let seeded = seed_stage(&mut deps, &request).unwrap_or_else(|e| panic!("{e}"));
     let seeds = TurnSeeds {

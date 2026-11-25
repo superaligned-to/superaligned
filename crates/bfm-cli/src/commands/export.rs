@@ -282,7 +282,7 @@ pub async fn run_export(cfg: &Config, argv: &[String], backend: Option<&Backend>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+    use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
 
     #[tokio::test]
     async fn export_markdown_writes_one_file_per_memory() {
@@ -296,7 +296,7 @@ mod tests {
             ("b1", "ops", "03"),
         ] {
             let at = format!("2026-03-{day}T00:00:00.000Z");
-            let fm = MemoryFrontmatter::new(id, MemoryCategory::Fact, &at, &at, "test", ns);
+            let fm = MemoryFrontmatter::new(id, "fact", &at, &at, "test", ns);
             let w = MemoryWrite {
                 frontmatter: fm,
                 content: format!("body of {id}"),

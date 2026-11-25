@@ -10,7 +10,6 @@
 
 pub mod access;
 pub mod base64url;
-pub mod category_vocab;
 pub mod compat;
 pub mod content_hash;
 pub mod correction;
@@ -37,6 +36,7 @@ pub mod supersession;
 pub mod temporal;
 pub mod toml_json;
 pub mod types;
+pub mod vocab;
 pub mod write_envelope;
 
 pub use base64url::{base64_url_decode, base64_url_encode};

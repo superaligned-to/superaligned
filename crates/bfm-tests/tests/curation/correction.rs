@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use bfm_core::correction::{CorrectionOutcome, DetectedCorrection, Polarity};
 use bfm_core::json::num;
 use bfm_core::search::port::{SearchBackend, SearchHit, SearchOk, SearchOutcome, SearchQuery};
-use bfm_core::types::{MemoryCategory, MemoryFile, MemoryFrontmatter, MemoryWrite};
+use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use bfm_service::correction::apply::{
     CorrectionApplyDeps, CorrectionSuccessorFact, CorrectionUndoDeps, CorrectionUndoOutcome,
     CorrectionUndoRequest, DetectedBatchCorrection, UndoAudit, UndoError,
@@ -207,14 +207,8 @@ fn persist_fn<'a, S: StorageLike>(
                 if mode == "none" {
                     return Ok(None);
                 }
-                let mut fm = MemoryFrontmatter::new(
-                    successor_id.clone(),
-                    MemoryCategory::Fact,
-                    T0,
-                    T0,
-                    "fixture",
-                    "main",
-                );
+                let mut fm =
+                    MemoryFrontmatter::new(successor_id.clone(), "fact", T0, T0, "fixture", "main");
                 fm.set("category", fact.category.clone());
                 if let Some(entity) = fact.entity_ref {
                     fm.set("entityRef", entity);

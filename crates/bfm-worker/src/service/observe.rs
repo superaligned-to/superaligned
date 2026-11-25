@@ -39,7 +39,8 @@ use bfm_service::sanitize::screen_content;
 use bfm_service::sources;
 
 use super::Worker;
-use bfm_service::service::{IngestPolicy, categories_of, vocabulary_for};
+use bfm_service::profile::compile;
+use bfm_service::service::{IngestPolicy, vocabulary_for};
 
 use bfm_service::service::tag_of;
 use bfm_service::service::{ArmedSearch, VectorHalf, arm_one, read_set_vectors, snapshot};
@@ -308,7 +309,7 @@ impl<S: StorageLike + 'static> Worker<S> {
         let agent = tag_of(req.agent.as_ref());
         let vocabulary = vocabulary_for(self.cfg()).map_err(Fault::internal)?;
         let policy = IngestPolicy {
-            categories: categories_of(&vocabulary).map_err(Fault::internal)?,
+            vocab: Arc::new(compile(&vocabulary).map_err(Fault::internal)?),
             judge_fragment: vocabulary.instructions.judge.clone(),
             ..self.ingest_policy()?
         };
@@ -347,6 +348,7 @@ impl<S: StorageLike + 'static> Worker<S> {
                     table,
                     (self.clock().wall_ms)(),
                     &namespace,
+                    self.vocab(),
                 )),
                 aliases: entries,
                 batch: batch_id.clone(),
@@ -396,7 +398,7 @@ impl<S: StorageLike + 'static> Worker<S> {
             let mut sink = |record: PersistLogRecord| records.push(record);
             persist_facts(
                 &PersistDeps {
-                    categories: Some(&policy.categories),
+                    vocab: &policy.vocab,
                     judge_fragment: policy.judge_fragment.as_deref(),
                     storage: self.storage(),
                     vectors: wiring
@@ -624,7 +626,7 @@ impl<S: StorageLike + 'static> Worker<S> {
                 });
                 let outcome = persist_facts(
                     &PersistDeps {
-                        categories: Some(&policy.categories),
+                        vocab: &policy.vocab,
                         judge_fragment: policy.judge_fragment.as_deref(),
                         storage: self.storage(),
                         vectors: wiring.map(|v| v as &dyn bfm_service::persist::VectorIndex),

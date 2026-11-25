@@ -90,7 +90,7 @@ impl Recorder {
 mod tests {
     use std::path::Path;
 
-    use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+    use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
     use bfm_store::postgres::PostgresStorage;
     use serde_json::Value;
 
@@ -131,7 +131,7 @@ mod tests {
     async fn seeded(dir: &TempDir, ids: &[&str]) -> Arc<PostgresStorage> {
         let st = Arc::new(dir.storage());
         for id in ids {
-            let fm = MemoryFrontmatter::new(*id, MemoryCategory::Fact, AT, AT, "test", "team");
+            let fm = MemoryFrontmatter::new(*id, "fact", AT, AT, "test", "team");
             st.write_memory(MemoryWrite {
                 frontmatter: fm,
                 content: format!("memory {id}"),

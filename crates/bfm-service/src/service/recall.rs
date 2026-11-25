@@ -293,6 +293,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 profile: None,
                 aliases: Some(&proj.aliases),
                 entities: Some(proj.entity_index()),
+                vocab: &self.vocab,
             };
             let seeded = seed_stage(&mut deps, &rreq).map_err(|e| Fault::internal(e.message))?;
             laps.lap("seed");

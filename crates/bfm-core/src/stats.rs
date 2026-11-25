@@ -296,14 +296,14 @@ impl MemoryStats {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{MemoryCategory, MemoryFrontmatter};
+    use crate::types::MemoryFrontmatter;
 
     fn file(id: &str) -> MemoryFile {
         MemoryFile {
             locator: id.to_owned(),
             frontmatter: MemoryFrontmatter::new(
                 id,
-                MemoryCategory::Fact,
+                "fact",
                 "2026-01-01T00:00:00.000Z",
                 "2026-01-01T00:00:00.000Z",
                 "test",

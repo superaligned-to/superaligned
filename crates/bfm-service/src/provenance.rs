@@ -3,8 +3,10 @@
 //! later patch changes. Each parser takes the request value as sent and
 //! refuses the whole request on the first invalid entry.
 
+use bfm_core::graph::types::RELATION;
 use bfm_core::temporal::parse_instant;
-use bfm_core::types::{MemoryLink, MemoryLinkKind, ProvenanceSource, SourceOrigin};
+use bfm_core::types::{MemoryLink, ProvenanceSource, SourceOrigin};
+use bfm_core::vocab::Vocabulary;
 use serde_json::{Map, Value};
 
 use crate::fault::Fault;
@@ -19,14 +21,6 @@ pub(crate) const LABEL_MAX: usize = 64;
 pub(crate) const ATTRIBUTES_MAX: usize = 64;
 pub(crate) const ATTRIBUTE_KEY_MAX: usize = 128;
 pub(crate) const ATTRIBUTE_VALUE_MAX: usize = 4000;
-
-pub(crate) const LINK_KINDS: [&str; 5] = [
-    "supports",
-    "contradicts",
-    "elaborates",
-    "corrects",
-    "relation",
-];
 
 const SOURCE_KEYS: [&str; 9] = [
     "kind",
@@ -144,7 +138,7 @@ fn label_shape(label: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
-pub(crate) fn parse_links(raw: &Value) -> Result<Vec<MemoryLink>, Fault> {
+pub(crate) fn parse_links(raw: &Value, vocab: &Vocabulary) -> Result<Vec<MemoryLink>, Fault> {
     let mut out: Vec<MemoryLink> = Vec::new();
     for (i, o) in entries(raw, "links", LINKS_MAX, &LINK_KEYS)?
         .into_iter()
@@ -154,11 +148,11 @@ pub(crate) fn parse_links(raw: &Value) -> Result<Vec<MemoryLink>, Fault> {
         let Some(kind) = o
             .get("kind")
             .and_then(Value::as_str)
-            .and_then(MemoryLinkKind::parse)
+            .filter(|k| vocab.is_link(k))
         else {
             return bad(format!(
                 "{at}.kind must be one of: {}",
-                LINK_KINDS.join(", ")
+                vocab.link_names().join(", ")
             ));
         };
         let target_id = match o.get("targetId") {
@@ -173,7 +167,7 @@ pub(crate) fn parse_links(raw: &Value) -> Result<Vec<MemoryLink>, Fault> {
                 "{at}.label takes letters, digits, underscores, hyphens and dots"
             ));
         }
-        if (kind == MemoryLinkKind::Relation) != label.is_some() {
+        if (kind == RELATION) != label.is_some() {
             return bad(format!(
                 "{at}.label is required on a relation link and refused on any other"
             ));
@@ -192,7 +186,7 @@ pub(crate) fn parse_links(raw: &Value) -> Result<Vec<MemoryLink>, Fault> {
             return bad(format!("{at} repeats an earlier link"));
         }
         out.push(MemoryLink {
-            kind,
+            kind: kind.to_owned(),
             target_id,
             label,
             weight,
@@ -245,6 +239,11 @@ mod tests {
     use serde_json::json;
 
     const NOW: &str = "2026-03-01T00:00:00.000Z";
+
+    fn vocab() -> Vocabulary {
+        crate::profile::compile(&crate::profile::Vocabulary::default())
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
 
     fn refusal<T: std::fmt::Debug>(res: Result<T, Fault>) -> String {
         match res {
@@ -303,18 +302,15 @@ mod tests {
             {"kind": "supports", "targetId": "mem-aaaaaaaa"},
             {"kind": "relation", "targetId": "mem-aaaaaaaa", "label": "rests_on", "weight": 0.4}
         ]);
-        let got = parse_links(&raw).unwrap_or_else(|e| panic!("{e:?}"));
-        assert_eq!(
-            got[0],
-            MemoryLink::new(MemoryLinkKind::Supports, "mem-aaaaaaaa")
-        );
+        let got = parse_links(&raw, &vocab()).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(got[0], MemoryLink::new("supports", "mem-aaaaaaaa"));
         assert_eq!(got[1].label.as_deref(), Some("rests_on"));
         assert_eq!(got[1].weight, Some(0.4));
     }
 
     #[test]
     fn a_link_is_refused_on_an_unknown_kind_a_bad_target_or_a_misplaced_label() {
-        let no = |raw: Value| refusal(parse_links(&raw));
+        let no = |raw: Value| refusal(parse_links(&raw, &vocab()));
         assert_eq!(
             no(json!([{"kind": "related_to", "targetId": "mem-aaaaaaaa"}])),
             "links[0].kind must be one of: supports, contradicts, elaborates, corrects, relation"

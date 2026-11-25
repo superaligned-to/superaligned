@@ -3,7 +3,7 @@ use std::path::Path;
 
 use bfm_core::entity_alias::{AliasEntry, Verdict};
 use bfm_core::recall::RecallResult;
-use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
 use bfm_service::entity_alias::append_alias_entries;
 use bfm_service::service::{Clock, RecallOverrides, WriteRequest};
 use bfm_store::port::{MemoryPatch, StorageLike};
@@ -39,14 +39,7 @@ const WORDS: [&str; 16] = [
 const ENTITIES: [&str; 5] = ["svc-api", "svc-db", "team-ops", "proj-x", "vendor-y"];
 
 fn mem(i: usize, content: &str, entity: &str) -> MemoryWrite {
-    let mut fm = MemoryFrontmatter::new(
-        format!("mem-{i:08x}"),
-        MemoryCategory::Fact,
-        AT,
-        AT,
-        "test",
-        NS,
-    );
+    let mut fm = MemoryFrontmatter::new(format!("mem-{i:08x}"), "fact", AT, AT, "test", NS);
     fm.set("status", "active");
     fm.set("entityRef", entity);
     fm.set("threadId", format!("thread-{}", i % 4));
@@ -283,8 +276,7 @@ async fn another_namespace_stays_outside_the_access_context_read_set() {
     assert_eq!(access.write_namespace, NS);
     seed(&bench).await;
     ids(&bench, "staging cluster").await;
-    let mut fm =
-        MemoryFrontmatter::new("mem-0000ffff", MemoryCategory::Fact, AT, AT, "test", "ops");
+    let mut fm = MemoryFrontmatter::new("mem-0000ffff", "fact", AT, AT, "test", "ops");
     fm.set("status", "active");
     bench
         .storage

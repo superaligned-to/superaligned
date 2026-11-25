@@ -12,7 +12,7 @@ use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::compat::Env;
 use bfm_core::json::num;
 use bfm_core::recall::Surface;
-use bfm_core::types::{MemoryCategory, MemoryFile, MemoryFrontmatter, MemoryWrite};
+use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use bfm_service::config::parse_config;
 use bfm_service::embeddings::vector_store::vector_store_for;
 use bfm_service::embeddings::{
@@ -152,7 +152,7 @@ fn access() -> AccessContext<'static> {
 }
 
 fn memory(id: &str, ns: &str, text: &str, entity: &str) -> MemoryWrite {
-    let mut frontmatter = MemoryFrontmatter::new(id, MemoryCategory::Fact, AT, AT, "test", ns);
+    let mut frontmatter = MemoryFrontmatter::new(id, "fact", AT, AT, "test", ns);
     frontmatter.set("status", "active");
     frontmatter.set("entityRef", entity);
     MemoryWrite {

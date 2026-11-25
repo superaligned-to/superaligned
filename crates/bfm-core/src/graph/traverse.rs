@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::graph::types::{EdgeKind, GraphEdge, GraphNode, NodeInterval, is_entity_node};
+use crate::graph::types::{GraphEdge, GraphNode, NodeInterval, is_entity_node};
 use crate::graph::validity::is_edge_valid_as_of;
 
 pub type Seed = bfm_beam::Seed<String>;
@@ -35,7 +35,7 @@ pub struct TraversalHit {
     pub score: f64,
     pub hops: i64,
     /// The edge kind that reached this node on its best path.
-    pub via: Option<EdgeKind>,
+    pub via: Option<String>,
     /// The node it was reached from, so a path can be replayed.
     pub from: Option<String>,
 }
@@ -75,9 +75,9 @@ struct AsOf<'a> {
 
 impl bfm_beam::Graph for AsOf<'_> {
     type Id = String;
-    type Label = EdgeKind;
+    type Label = String;
 
-    fn edges(&self, from: &String, out: &mut Vec<bfm_beam::Edge<String, EdgeKind>>) {
+    fn edges(&self, from: &String, out: &mut Vec<bfm_beam::Edge<String, String>>) {
         for edge in self.view.adjacency.get(from).map_or(&[][..], Vec::as_slice) {
             if !is_edge_valid_as_of(
                 edge,
@@ -95,7 +95,7 @@ impl bfm_beam::Graph for AsOf<'_> {
             out.push(bfm_beam::Edge {
                 to: to.clone(),
                 weight: edge.weight_of() * edge.confidence,
-                label: edge.kind,
+                label: edge.kind.clone(),
             });
         }
     }
@@ -143,7 +143,8 @@ pub fn traverse(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::types::{GraphNode, NodeKind, edge_weight, entity_node_id};
+    use crate::graph::types::{GraphNode, NodeKind, entity_node_id};
+    use crate::vocab::{defaults, extended};
 
     const NOW: f64 = 1_780_272_000_000.0; // 2026-06-01T00:00:00Z
 
@@ -177,8 +178,12 @@ mod tests {
         }
     }
 
+    fn stamped_edge(from: impl Into<String>, to: impl Into<String>, kind: &str) -> GraphEdge {
+        GraphEdge::new(from, to, kind).stamped(&defaults())
+    }
+
     fn edge(from: &str, to: &str) -> GraphEdge {
-        GraphEdge::new(from, to, EdgeKind::Supports)
+        stamped_edge(from, to, "supports")
     }
 
     fn view(nodes: &[GraphNode], edges: &[GraphEdge]) -> GraphView {
@@ -220,7 +225,7 @@ mod tests {
             None => panic!("the neighbour was never reached"),
         };
         assert_eq!(b.hops, 1);
-        assert_eq!(b.via, Some(EdgeKind::Supports));
+        assert_eq!(b.via, Some("supports".to_owned()));
     }
 
     #[test]
@@ -245,8 +250,8 @@ mod tests {
         let v = view(
             &[node("seed"), node("strong"), node("weak")],
             &[
-                GraphEdge::new("seed", "strong", EdgeKind::Corrects),
-                GraphEdge::new("seed", "weak", EdgeKind::CoOccurs),
+                stamped_edge("seed", "strong", "corrects"),
+                stamped_edge("seed", "weak", "co_occurs"),
             ],
         );
         let hits = traverse(&v, &[seed("seed", 1.0)], &opts(), None);
@@ -421,7 +426,7 @@ mod tests {
     fn an_edge_invalid_at_the_queried_instant_is_not_walked() {
         let v = view(
             &[node("a"), node("b")],
-            &[GraphEdge::new("a", "b", EdgeKind::About).between(
+            &[stamped_edge("a", "b", "about").between(
                 Some("2020-01-01T00:00:00.000Z".to_owned()),
                 Some("2023-01-01T00:00:00.000Z".to_owned()),
             )],
@@ -450,8 +455,8 @@ mod tests {
         let v = view(
             &[node("m1"), node("m2"), entity(&acme)],
             &[
-                GraphEdge::new("m1", &acme, EdgeKind::About),
-                GraphEdge::new("m2", &acme, EdgeKind::About),
+                stamped_edge("m1", &acme, "about"),
+                stamped_edge("m2", &acme, "about"),
             ],
         );
         let hits = traverse(&v, &[seed("m1", 1.0)], &opts(), None);
@@ -508,7 +513,7 @@ mod tests {
         let edges = vec![
             edge("a", "b"),
             edge("b", "c"),
-            GraphEdge::new("a", "c", EdgeKind::CoOccurs),
+            stamped_edge("a", "c", "co_occurs"),
         ];
         let forward = traverse(&view(&nodes, &edges), &[seed("a", 1.0)], &opts(), None);
         let mut reversed = edges.clone();
@@ -573,13 +578,9 @@ mod tests {
         let mut edges: Vec<GraphEdge> = Vec::new();
         for index in 0..6 {
             nodes.push(node(&format!("strong-{index}")));
-            edges.push(
-                GraphEdge::new("seed", format!("strong-{index}"), EdgeKind::Corrects).one_way(),
-            );
+            edges.push(stamped_edge("seed", format!("strong-{index}"), "corrects").one_way());
             nodes.push(node(&format!("weak-{index}")));
-            edges.push(
-                GraphEdge::new("seed", format!("weak-{index}"), EdgeKind::CoOccurs).one_way(),
-            );
+            edges.push(stamped_edge("seed", format!("weak-{index}"), "co_occurs").one_way());
         }
         let v = view(&nodes, &edges);
 
@@ -616,9 +617,7 @@ mod tests {
         let mut nodes: Vec<GraphNode> = (0..8).map(|index| node(&format!("s{index}"))).collect();
         nodes.push(node("target"));
         let edges: Vec<GraphEdge> = (0..8)
-            .map(|index| {
-                GraphEdge::new(format!("s{index}"), "target", EdgeKind::Corrects).one_way()
-            })
+            .map(|index| stamped_edge(format!("s{index}"), "target", "corrects").one_way())
             .collect();
         let v = view(&nodes, &edges);
 
@@ -682,16 +681,16 @@ mod tests {
     }
 
     fn through_a_relation(weight: Option<f64>) -> f64 {
-        let def = weight.map(|weight| crate::graph::types::RelationDef {
-            weight,
-            timeless: true,
-        });
+        let vocab = match weight {
+            Some(weight) => extended(&[], &[], &[("depends_on", weight, true)]),
+            None => defaults(),
+        };
         let v = view(
             &[node("m1"), entity("e1"), entity("e2"), node("m2")],
             &[
-                GraphEdge::new("m1", "e1", EdgeKind::About),
-                GraphEdge::relation("e1", "e2", "depends_on", "m1", def.as_ref()),
-                GraphEdge::new("m2", "e2", EdgeKind::About),
+                stamped_edge("m1", "e1", "about"),
+                GraphEdge::relation("e1", "e2", "depends_on", "m1").stamped(&vocab),
+                stamped_edge("m2", "e2", "about"),
             ],
         );
         let hits = traverse(&v, &[seed("m1", 1.0)], &opts(), None);
@@ -708,9 +707,7 @@ mod tests {
         let expected = |weight: f64| 1.0 * about * hop(weight) * about;
         assert!((through_a_relation(Some(0.9)) - expected(0.9)).abs() < 1e-12);
         assert!((through_a_relation(Some(0.2)) - expected(0.2)).abs() < 1e-12);
-        assert!(
-            (through_a_relation(None) - expected(edge_weight(EdgeKind::Relation))).abs() < 1e-12
-        );
+        assert!((through_a_relation(None) - expected(0.5)).abs() < 1e-12);
         assert!(through_a_relation(Some(0.9)) > through_a_relation(None));
     }
 }

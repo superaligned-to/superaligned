@@ -302,7 +302,6 @@ fn first_text(values: [Option<&str>; 3]) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::json::num;
-    use crate::types::MemoryCategory;
 
     const MAR: &str = "2026-03-01T00:00:00.000Z";
     const JUN: &str = "2026-06-01T00:00:00.000Z";
@@ -323,7 +322,7 @@ mod tests {
     }
 
     fn frontmatter() -> MemoryFrontmatter {
-        MemoryFrontmatter::new("mem-1", MemoryCategory::Fact, MAR, MAR, "test", "default")
+        MemoryFrontmatter::new("mem-1", "fact", MAR, MAR, "test", "default")
     }
 
     #[test]

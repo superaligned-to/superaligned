@@ -31,6 +31,12 @@ pub fn repo_root() -> PathBuf {
 pub use bfm_store::testing::{TempDir, bound_dir, temp_dir};
 
 #[must_use]
+pub fn vocab() -> bfm_core::vocab::Vocabulary {
+    bfm_service::profile::compile(&bfm_service::profile::Vocabulary::default())
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[must_use]
 pub fn json_str<'a>(value: &'a Value, key: &str) -> &'a str {
     value
         .get(key)

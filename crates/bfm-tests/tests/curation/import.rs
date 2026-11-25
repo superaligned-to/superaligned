@@ -338,7 +338,7 @@ impl ImportDeps for Deps {
                     let at = now.clone();
                     let now_fn = move || at.clone();
                     let deps = PersistDeps {
-                        categories: None,
+                        vocab: &bfm_tests::vocab(),
                         judge_fragment: None,
                         storage: storage.as_ref(),
                         vectors: None,

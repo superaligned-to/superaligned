@@ -1,10 +1,10 @@
 #![recursion_limit = "256"]
 
-use bfm_core::category_vocab::{CategoryDef, CategoryVocab};
 use bfm_core::entity_alias::build_alias_table;
 use bfm_core::search::port::{SearchBackend, SearchOk, SearchOutcome, SearchQuery};
 use bfm_core::temporal::{is_current, parse_instant};
 use bfm_core::types::MemoryFile;
+use bfm_core::vocab::Vocabulary as Compiled;
 use bfm_service::correction::apply::{
     CorrectionApplyDeps, CorrectionApplyOutcome, CorrectionSuccessorFact, NoteCorrectionInput,
     apply_note_correction,
@@ -12,6 +12,7 @@ use bfm_service::correction::apply::{
 use bfm_service::correction::ledger::read_corrections;
 use bfm_service::http::TransportFuture;
 use bfm_service::persist::{PersistDeps, PersistRequest, Provenance, persist_facts};
+use bfm_service::profile::{Category, Vocabulary, compile};
 use bfm_store::port::{StorageLike, StoreError};
 use bfm_tests::temp_dir;
 use bfm_worker::agent::extract::lookup::{Lookup, Snapshot};
@@ -40,13 +41,16 @@ impl SearchBackend for NoSearch {
     }
 }
 
-fn vocab() -> CategoryVocab {
-    CategoryVocab::extended(vec![CategoryDef {
-        name: "fix_pattern".to_owned(),
-        desc: String::new(),
-        base_importance: 0.7,
-    }])
-    .unwrap_or_default()
+fn vocab() -> Compiled {
+    compile(&Vocabulary {
+        categories: vec![Category {
+            name: "fix_pattern".to_owned(),
+            desc: String::new(),
+            base_importance: 0.7,
+        }],
+        ..Vocabulary::default()
+    })
+    .unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn fact(content: &str) -> ExtractedFact {
@@ -82,7 +86,7 @@ async fn put<S: StorageLike>(storage: &S, ns: &str, content: &str) -> MemoryFile
     let now = || AT.to_owned();
     let outcome = persist_facts(
         &PersistDeps {
-            categories: Some(&categories),
+            vocab: &categories,
             judge_fragment: None,
             storage,
             vectors: None,
@@ -139,7 +143,7 @@ async fn correct<S: StorageLike>(
         Box::pin(async move {
             let outcome = persist_facts(
                 &PersistDeps {
-                    categories: Some(categories),
+                    vocab: categories,
                     judge_fragment: None,
                     storage,
                     vectors: None,
@@ -357,6 +361,7 @@ async fn the_corrected_target_reads_as_replaced_and_the_successor_as_current() {
         build_alias_table(&[]),
         parse_instant(LATER).unwrap_or(f64::NAN),
         "main",
+        &bfm_tests::vocab(),
     );
     let mut left = 0usize;
     let view = snap

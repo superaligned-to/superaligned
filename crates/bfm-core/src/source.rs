@@ -149,14 +149,14 @@ impl MemorySource for MapSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{MemoryCategory, MemoryFrontmatter};
+    use crate::types::MemoryFrontmatter;
 
     fn file(id: &str, namespace: &str, content: &str) -> MemoryFile {
         MemoryFile {
             locator: format!("{namespace}/{id}.md"),
             frontmatter: MemoryFrontmatter::new(
                 id,
-                MemoryCategory::Fact,
+                "fact",
                 "2026-03-01T00:00:00.000Z",
                 "2026-03-01T00:00:00.000Z",
                 "test",

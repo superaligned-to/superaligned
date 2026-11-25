@@ -404,7 +404,7 @@ mod tests {
     }
 
     fn stored(id: &str, ns: &str, content: &str, replaced: bool) -> bfm_core::types::MemoryFile {
-        let mut fm = bfm_core::types::MemoryFrontmatter::new_named(
+        let mut fm = bfm_core::types::MemoryFrontmatter::new(
             id,
             "fix_pattern",
             "2026-10-02T10:00:00.000Z",
@@ -437,7 +437,12 @@ mod tests {
         let mut o = opts(profile(), None);
 
         o.lookup = Arc::new(crate::agent::extract::lookup::Snapshot::build(
-            &files, table, 1.8e12, "work",
+            &files,
+            table,
+            1.8e12,
+            "work",
+            &bfm_service::profile::compile(&bfm_service::profile::Vocabulary::default())
+                .unwrap_or_else(|e| panic!("{e}")),
         ));
 
         o

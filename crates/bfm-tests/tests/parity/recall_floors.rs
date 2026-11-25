@@ -25,7 +25,7 @@ use bfm_core::graph::traverse::TraversalOptions;
 use bfm_core::recall::{RecallDeps, RecallRequest, recall};
 use bfm_core::search::local::LocalSearchBackend;
 use bfm_core::source::MapSource;
-use bfm_core::types::{MemoryCategory, MemoryFile, MemoryFrontmatter};
+use bfm_core::types::{MemoryFile, MemoryFrontmatter};
 use serde_json::Value;
 
 const QUERIES: &str = include_str!("../../../../fixtures/parity/queries.json");
@@ -100,11 +100,7 @@ fn labelled_set(raw: &str, what: &str) -> LabelledSet {
             let at = format!("corpus[{index}]");
             let mut frontmatter = MemoryFrontmatter::new(
                 text_of(field(entry, "id", &at), &format!("{at}.id")),
-                MemoryCategory::parse(&text_of(
-                    field(entry, "category", &at),
-                    &format!("{at}.category"),
-                ))
-                .unwrap_or(MemoryCategory::Fact),
+                &text_of(field(entry, "category", &at), &format!("{at}.category")),
                 AS_OF,
                 AS_OF,
                 "parity",
@@ -184,6 +180,7 @@ fn run_query(
         profile: None,
         aliases: None,
         entities: None,
+        vocab: &bfm_tests::vocab(),
     };
     let request = RecallRequest {
         as_of_ms: Some(deps.now_ms),
@@ -367,6 +364,7 @@ fn every_recorded_node_ranking_replays_id_for_id() {
                 Some(build_view(
                     &live_corpus(&source, &[NAMESPACE.to_owned()]),
                     None,
+                    &bfm_tests::vocab(),
                 ))
             };
             let recorded_queries = array(

@@ -200,8 +200,9 @@ impl Bench {
             None,
         )
         .await;
+        let vocab = crate::vocab();
         let mut search = ArmedSearch::new(&snap, vectors);
-        let mut store = GraphStore::new(&snap, Some(aliases.clone()));
+        let mut store = GraphStore::new(&snap, Some(aliases.clone()), &vocab);
         let view = store.view(&self.read_namespaces);
         let deps = RecallDeps {
             source: &snap,
@@ -213,6 +214,7 @@ impl Bench {
             profile: None,
             aliases: Some(&aliases),
             entities: None,
+            vocab: &vocab,
         };
         recall(deps, &rreq).map_err(|e| e.message)
     }

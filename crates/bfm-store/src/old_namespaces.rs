@@ -85,7 +85,7 @@ pub fn only_default(found: &[String], schema: &str) -> Result<(), StoreError> {
 
 #[cfg(test)]
 mod tests {
-    use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+    use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
 
     use super::*;
     use crate::ingest_queue::{IngestQueueStore, NewItem, Stats};
@@ -100,7 +100,7 @@ mod tests {
         + (select count(*) from stream_entries where key like '%team/%' or key like '%ops/%')";
 
     async fn seed<S: StorageLike, T: StateStore + IngestQueueStore>(storage: &S, state: &T) {
-        let fm = MemoryFrontmatter::new("mem-1", MemoryCategory::Fact, AT, AT, "test", "team");
+        let fm = MemoryFrontmatter::new("mem-1", "fact", AT, AT, "test", "team");
         storage
             .write_memory(MemoryWrite {
                 frontmatter: fm,

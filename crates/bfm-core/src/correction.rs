@@ -403,12 +403,12 @@ pub enum CorrectionOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{MemoryCategory, MemoryStatus};
+    use crate::types::MemoryStatus;
 
     fn memory(id: &str, over: &[(&str, Value)]) -> MemoryFile {
         let mut frontmatter = MemoryFrontmatter::new(
             id,
-            MemoryCategory::Fact,
+            "fact",
             "2026-03-01T00:00:00.000Z",
             "2026-03-01T00:00:00.000Z",
             "test",

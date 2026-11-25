@@ -93,7 +93,7 @@ pub fn is_edge_valid_as_of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::types::{EDGE_KINDS, EdgeKind, edge_timeless};
+    use crate::vocab::{defaults, extended};
 
     fn at(iso: &str) -> f64 {
         match crate::temporal::parse_instant(iso) {
@@ -109,13 +109,17 @@ mod tests {
         }
     }
 
-    fn edge(kind: EdgeKind) -> GraphEdge {
-        GraphEdge::new("a", "b", kind)
+    fn stamped_edge(from: &str, to: &str, kind: &str) -> GraphEdge {
+        GraphEdge::new(from, to, kind).stamped(&defaults())
+    }
+
+    fn edge(kind: &str) -> GraphEdge {
+        stamped_edge("a", "b", kind)
     }
 
     #[test]
     fn an_explicit_edge_interval_outranks_both_endpoints() {
-        let edge = GraphEdge::new("a", "b", EdgeKind::About).between(
+        let edge = stamped_edge("a", "b", "about").between(
             Some("2020-03-01T00:00:00.000Z".to_owned()),
             Some("2023-11-01T00:00:00.000Z".to_owned()),
         );
@@ -142,7 +146,7 @@ mod tests {
 
     #[test]
     fn a_relationship_ends_while_both_of_its_ends_carry_on() {
-        let employment = GraphEdge::new("alice", "acme", EdgeKind::About).between(
+        let employment = stamped_edge("alice", "acme", "about").between(
             Some("2020-03-01T00:00:00.000Z".to_owned()),
             Some("2023-11-01T00:00:00.000Z".to_owned()),
         );
@@ -163,7 +167,7 @@ mod tests {
 
     #[test]
     fn the_upper_bound_is_exclusive_at_the_exact_instant() {
-        let edge = GraphEdge::new("a", "b", EdgeKind::About)
+        let edge = stamped_edge("a", "b", "about")
             .between(None, Some("2026-03-01T00:00:00.000Z".to_owned()));
         let open = NodeInterval::default();
         assert!(is_edge_valid_as_of(
@@ -196,7 +200,7 @@ mod tests {
             Some("2026-03-01T00:00:00.000Z")
         );
 
-        let edge = edge(EdgeKind::Supersedes);
+        let edge = edge("supersedes");
         assert!(is_edge_valid_as_of(
             &edge,
             &successor,
@@ -215,7 +219,7 @@ mod tests {
     fn a_kind_marked_timeless_keeps_its_window_open() {
         let from = interval(Some("2026-01-01T00:00:00.000Z"), None);
         let to = interval(None, Some("2026-06-01T00:00:00.000Z"));
-        let derived = edge_interval(&edge(EdgeKind::About), &from, &to);
+        let derived = edge_interval(&edge("about"), &from, &to);
         assert_eq!(derived, NodeInterval::default(), "about stays open");
         assert_eq!(
             intersect(&from, &to),
@@ -262,15 +266,14 @@ mod tests {
     fn a_corrupt_lower_bound_rejects_and_a_corrupt_upper_bound_stays_open() {
         let open = NodeInterval::default();
         let bad_start =
-            GraphEdge::new("a", "b", EdgeKind::About).between(Some("not a date".to_owned()), None);
+            stamped_edge("a", "b", "about").between(Some("not a date".to_owned()), None);
         assert!(!is_edge_valid_as_of(
             &bad_start,
             &open,
             &open,
             at("2026-03-01T00:00:00.000Z")
         ));
-        let bad_end =
-            GraphEdge::new("a", "b", EdgeKind::About).between(None, Some("not a date".to_owned()));
+        let bad_end = stamped_edge("a", "b", "about").between(None, Some("not a date".to_owned()));
         assert!(is_edge_valid_as_of(
             &bad_end,
             &open,
@@ -281,7 +284,7 @@ mod tests {
 
     #[test]
     fn a_non_finite_instant_does_not_hide_an_edge() {
-        let edge = GraphEdge::new("a", "b", EdgeKind::About)
+        let edge = stamped_edge("a", "b", "about")
             .between(Some("2026-01-01T00:00:00.000Z".to_owned()), None);
         let open = NodeInterval::default();
         assert!(is_edge_valid_as_of(&edge, &open, &open, f64::NAN));
@@ -314,31 +317,22 @@ mod tests {
 
     #[test]
     fn the_interval_defaults_hold_for_every_declared_kind() {
-        for kind in EDGE_KINDS {
-            assert_eq!(
-                edge_timeless()
-                    .iter()
-                    .find(|(k, _)| *k == kind)
-                    .map(|(_, t)| *t),
-                Some(true)
-            );
+        for edge in defaults().edges().iter().filter(|e| e.name != "relation") {
+            assert!(edge.timeless, "{}", edge.name);
         }
     }
 
     #[test]
     fn a_stamped_timeless_relation_has_no_window_and_an_unstamped_one_follows_its_ends() {
-        let def = crate::graph::types::RelationDef {
-            weight: 0.6,
-            timeless: true,
-        };
+        let vocab = extended(&[], &[], &[("depends_on", 0.6, true)]);
         let from = NodeInterval {
             valid_at: Some("2026-01-01T00:00:00.000Z".to_owned()),
             invalid_at: None,
         };
         let to = NodeInterval::default();
-        let stamped = GraphEdge::relation("a", "b", "depends_on", "m1", Some(&def));
+        let stamped = GraphEdge::relation("a", "b", "depends_on", "m1").stamped(&vocab);
         assert_eq!(edge_interval(&stamped, &from, &to), NodeInterval::default());
-        let unstamped = GraphEdge::relation("a", "b", "depends_on", "m1", None);
+        let unstamped = GraphEdge::relation("a", "b", "depends_on", "m1").stamped(&defaults());
         assert_eq!(edge_interval(&unstamped, &from, &to), from);
     }
 }

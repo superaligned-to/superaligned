@@ -157,12 +157,11 @@ pub fn parse_memory(raw: &str) -> Result<ParsedMemory, FrontmatterParseError> {
 mod tests {
     use super::*;
     use crate::json::num;
-    use crate::types::MemoryCategory;
 
     fn base() -> MemoryFrontmatter {
         MemoryFrontmatter::new(
             "mem-1",
-            MemoryCategory::Fact,
+            "fact",
             "2026-03-01T00:00:00.000Z",
             "2026-03-01T00:00:00.000Z",
             "test",

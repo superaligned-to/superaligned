@@ -30,7 +30,7 @@ pub use deps::{LogSink, MemoryService, ServiceDeps};
 pub use ids::{assert_safe_id, memory_id_shape, require_text};
 pub(crate) use ops::FeedbackWindows;
 pub use ops::{ConfirmRequest, PurgeRequest};
-pub use policy::{IngestPolicy, categories_of, vocabulary_for};
+pub use policy::{IngestPolicy, vocabulary_for};
 pub(crate) use policy::{PolicyReader, SEMANTIC_DEDUP_THRESHOLD};
 pub use queue_admin::IngestQueueIn;
 pub use read::{CountRequest, ListRequest, SearchRequest};

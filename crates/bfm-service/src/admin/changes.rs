@@ -2,11 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use bfm_core::graph::types::{EdgeKind, edge_weight};
+use bfm_core::graph::types::CONTRADICTS;
 use bfm_core::json::{num, to_num};
 use bfm_core::pagination::scope_fingerprint;
 use bfm_core::temporal::{LifecycleKind, lifecycle_of, parse_instant};
 use bfm_core::types::MemoryFile;
+use bfm_core::vocab::Vocabulary;
 use serde_json::{Map, Value};
 
 use super::eff::{arr_s, n, obj, s};
@@ -54,6 +55,7 @@ pub struct ChangesInput<'a> {
     pub token_id: &'a str,
     pub admin: bool,
     pub now: &'a str,
+    pub vocab: &'a Vocabulary,
 }
 
 struct Cursor {
@@ -198,7 +200,7 @@ fn collect(input: &ChangesInput<'_>, from: f64, to: f64) -> Vec<Value> {
             continue;
         };
         for link in links {
-            if link.get("kind").and_then(Value::as_str) != Some("contradicts") {
+            if link.get("kind").and_then(Value::as_str) != Some(CONTRADICTS) {
                 continue;
             }
             let Some(target_id) = link.get("targetId").and_then(Value::as_str) else {
@@ -231,13 +233,13 @@ fn collect(input: &ChangesInput<'_>, from: f64, to: f64) -> Vec<Value> {
             let weight = link
                 .get("weight")
                 .and_then(Value::as_f64)
-                .unwrap_or_else(|| edge_weight(EdgeKind::Contradicts));
+                .unwrap_or_else(|| input.vocab.weight(CONTRADICTS));
             fields.insert(
                 "edge".to_owned(),
                 obj(vec![
                     ("from", s(fm_text(file, "id"))),
                     ("to", s(fm_text(target, "id"))),
-                    ("kind", s(EdgeKind::Contradicts.as_str())),
+                    ("kind", s(CONTRADICTS)),
                     ("weight", n(weight)),
                 ]),
             );

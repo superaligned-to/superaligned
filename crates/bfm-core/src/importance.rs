@@ -8,22 +8,8 @@ use std::sync::LazyLock;
 
 use regex::{Regex, RegexBuilder};
 
-use crate::category_vocab::CategoryVocab;
-use crate::types::{ImportanceLevel, ImportanceScore, MemoryCategory};
-
-/// The category weights.
-pub const CATEGORY_WEIGHTS: [(MemoryCategory, f64); 10] = [
-    (MemoryCategory::Decision, 0.75),
-    (MemoryCategory::Principle, 0.75),
-    (MemoryCategory::Commitment, 0.7),
-    (MemoryCategory::Preference, 0.6),
-    (MemoryCategory::Procedure, 0.6),
-    (MemoryCategory::Correction, 0.6),
-    (MemoryCategory::Relationship, 0.5),
-    (MemoryCategory::Skill, 0.45),
-    (MemoryCategory::Fact, 0.4),
-    (MemoryCategory::Moment, 0.35),
-];
+use crate::types::{ImportanceLevel, ImportanceScore};
+use crate::vocab::Vocabulary;
 
 /// The boosts, in order: pattern, delta, reason.
 pub const BOOSTS: [(&str, f64, &str); 5] = [
@@ -103,13 +89,13 @@ fn level_for(score: f64) -> ImportanceLevel {
 pub fn score_importance_in(
     content: &str,
     category: &str,
-    vocab: &CategoryVocab,
+    vocab: &Vocabulary,
     tags: &[String],
 ) -> ImportanceScore {
     let name = if vocab.knows(category) {
         category
     } else {
-        "fact"
+        vocab.fallback()
     };
     let mut reasons = vec![format!("category {name}")];
     let mut score = vocab.base_importance(name);
@@ -154,23 +140,14 @@ fn round_to_4(value: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::category_vocab::CategoryDef;
+    use crate::vocab::{defaults, extended};
 
-    fn score_importance(
-        content: &str,
-        category: MemoryCategory,
-        tags: &[String],
-    ) -> ImportanceScore {
-        score_importance_in(content, category.as_str(), &CategoryVocab::builtin(), tags)
+    fn score_importance(content: &str, category: &str, tags: &[String]) -> ImportanceScore {
+        score_importance_in(content, category, &defaults(), tags)
     }
 
-    fn vocab_with(name: &str, base_importance: f64) -> CategoryVocab {
-        CategoryVocab::extended(vec![CategoryDef {
-            name: name.to_owned(),
-            desc: String::new(),
-            base_importance,
-        }])
-        .unwrap_or_default()
+    fn vocab_with(name: &str, base_importance: f64) -> Vocabulary {
+        extended(&[(name, base_importance)], &[], &[])
     }
 
     const LONG: &str = "a plain statement about the system that is long enough to count";
@@ -219,28 +196,28 @@ mod tests {
 
     #[test]
     fn a_category_in_no_vocabulary_scores_as_fact() {
-        let unknown = score_importance_in(LONG, "widget", &CategoryVocab::builtin(), &[]);
-        let fact = score_importance(LONG, MemoryCategory::Fact, &[]);
+        let unknown = score_importance_in(LONG, "widget", &defaults(), &[]);
+        let fact = score_importance(LONG, "fact", &[]);
         assert_eq!(unknown, fact);
         assert!(unknown.reasons.contains(&"category fact".to_owned()));
     }
 
     #[test]
     fn a_custom_category_is_unknown_to_the_builtin_vocabulary() {
-        let score = score_importance_in(LONG, "fix_pattern", &CategoryVocab::builtin(), &[]);
+        let score = score_importance_in(LONG, "fix_pattern", &defaults(), &[]);
         assert_eq!(score.score, 0.4);
     }
 
     #[test]
     fn the_category_weights_grade_like_the_table() {
-        let decision = score_importance("we decided to ship", MemoryCategory::Decision, &[]);
+        let decision = score_importance("we decided to ship", "decision", &[]);
         assert_eq!(decision.score, 0.65, "0.75 - 0.1 (very short)");
         assert_eq!(decision.level, ImportanceLevel::High);
         assert!(decision.reasons.contains(&"category decision".to_owned()));
         assert!(decision.reasons.contains(&"very short".to_owned()));
         let fact = score_importance(
             "a plain fact about the system that is long enough",
-            MemoryCategory::Fact,
+            "fact",
             &[],
         );
         assert_eq!(fact.score, 0.4);
@@ -251,7 +228,7 @@ mod tests {
     fn boosts_and_damps_accumulate_with_their_reasons() {
         let scored = score_importance(
             "never deploy to production without a security review, by friday",
-            MemoryCategory::Decision,
+            "decision",
             &[],
         );
         assert!(scored.reasons.contains(&"security-relevant".to_owned()));
@@ -262,7 +239,7 @@ mod tests {
 
         let damped = score_importance(
             "maybe we might migrate for now, possibly",
-            MemoryCategory::Preference,
+            "preference",
             &[],
         );
         assert!(damped.reasons.contains(&"speculative".to_owned()));
@@ -278,7 +255,7 @@ mod tests {
     fn tags_and_the_short_penalty_apply() {
         let tagged = score_importance(
             "a fact with three tags and enough length to clear the rule",
-            MemoryCategory::Fact,
+            "fact",
             &["a".to_owned(), "b".to_owned(), "c".to_owned()],
         );
         assert_eq!(tagged.score, 0.45);

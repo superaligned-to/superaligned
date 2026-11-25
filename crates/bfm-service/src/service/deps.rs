@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use bfm_core::log;
+use bfm_core::vocab::Vocabulary;
 use bfm_store::port::StorageLike;
 use serde_json::Value;
 
@@ -52,6 +53,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) policy: PolicyReader,
     pub(crate) clock: Clock,
     pub(crate) feedback: FeedbackWindows,
+    pub(crate) vocab: Arc<Vocabulary>,
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) sources: sources::SourceStore,
     pub(crate) recorder: recorder::Recorder,
@@ -75,6 +77,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 })
             }
         };
+        let vocab = Arc::new(
+            crate::profile::compile(&crate::profile::Vocabulary::default())
+                .map_err(Fault::internal)?,
+        );
         let recorder = recorder::Recorder::spawn(Arc::clone(&deps.storage), data_dir.clone());
         Ok(Self {
             data_dir,
@@ -83,10 +89,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             embeddings: deps.embeddings,
             sink,
             settings,
-            policy: PolicyReader::new(deps.never_store),
+            policy: PolicyReader::new(deps.never_store, Arc::clone(&vocab)),
             clock: deps.clock,
             feedback: FeedbackWindows::new(),
-            projections: Arc::default(),
+            projections: Arc::new(projection::Projections::new(Arc::clone(&vocab))),
+            vocab,
             sources: sources::SourceStore::default(),
             recorder,
             warming: std::sync::atomic::AtomicBool::new(false),
@@ -101,6 +108,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     #[must_use]
     pub fn settings(&self) -> &Eff {
         &self.settings
+    }
+
+    #[must_use]
+    pub fn vocab(&self) -> &Vocabulary {
+        &self.vocab
     }
 
     #[must_use]
