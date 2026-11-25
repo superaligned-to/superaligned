@@ -684,7 +684,7 @@ mod tests {
     }
 
     #[test]
-    fn every_edge_kind_produced_is_in_the_declared_vocabulary() {
+    fn graph_emits_declared_edges_and_lifecycle_edges() {
         let links = serde_json::from_str::<serde_json::Value>(
             "[{\"kind\":\"elaborates\",\"targetId\":\"m2\"}]",
         )
@@ -707,15 +707,20 @@ mod tests {
             None,
             &FIXTURE,
         );
-        assert!(!g.edges.is_empty());
+        assert!(g.edges.iter().any(|edge| edge.kind == SUPERSEDES));
         for edge in &g.edges {
-            assert!(
-                FIXTURE
-                    .edge(&edge.kind)
-                    .is_some_and(|def| def.name != "relation"),
-                "stray kind {:?}",
-                edge.kind
-            );
+            if edge.kind == SUPERSEDES {
+                assert_eq!(edge.weight_of(), 0.6);
+                assert!(edge.is_timeless());
+            } else {
+                assert!(
+                    FIXTURE
+                        .edge(&edge.kind)
+                        .is_some_and(|def| def.name != "relation"),
+                    "stray kind {:?}",
+                    edge.kind
+                );
+            }
         }
     }
 
