@@ -10,9 +10,9 @@ use bfm_tests::memory_ops as common;
 
 use std::path::Path;
 
+use bfm_service::embeddings::vector_store::vector_store_for;
 use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space};
 use bfm_service::purge::{PurgeDeps, PurgeOptions, purge_candidates, run_purge};
-use bfm_service::vector_store::vector_store_for;
 use bfm_worker::llm::TransportFuture;
 use common::{
     FaultyRemove, array, assert_bytes, canonical, field, file_bytes, fixture, flag, num_of,

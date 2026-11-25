@@ -1,3 +1,5 @@
+//! Purging memories by age and filter.
+
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -6,10 +8,10 @@ use bfm_core::types::{MemoryFile, MemoryFrontmatter};
 use bfm_store::port::{StorageLike, StoreError};
 use serde::Serialize;
 
-use crate::correction_ledger::erase_corrections_for;
+use crate::correction::ledger::erase_corrections_for;
 use crate::embeddings::Embeddings;
-use crate::recall_feedback::erase_recall_feedback_for;
-use crate::vector_store::vector_store_for;
+use crate::embeddings::vector_store::vector_store_for;
+use crate::recall::feedback::erase_recall_feedback_for;
 
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 

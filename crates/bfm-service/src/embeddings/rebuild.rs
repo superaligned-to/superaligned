@@ -1,3 +1,5 @@
+//! Rebuilding the stored embeddings after a model or dimension change.
+
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -5,8 +7,8 @@ use bfm_core::temporal::is_indexable;
 use bfm_store::port::StorageLike;
 use bfm_store::registry::vector_store_at;
 
+use crate::embeddings::vector_store::vector_store_for;
 use crate::embeddings::{EmbedOpts, EmbeddingFailure, EmbeddingSpace, Embeddings, is_retryable};
-use crate::vector_store::vector_store_for;
 
 const ROUNDS: u32 = 5;
 const WAIT_CAP_MS: u64 = 30_000;
@@ -98,7 +100,7 @@ async fn resolve_space(emb: &dyn Embeddings, dry_run: bool) -> Result<EmbeddingS
 }
 
 async fn missing_ids(
-    store: &crate::vector_store::VectorStore,
+    store: &crate::embeddings::vector_store::VectorStore,
     items: &[(String, String)],
 ) -> Vec<(String, String)> {
     let mut out = Vec::new();

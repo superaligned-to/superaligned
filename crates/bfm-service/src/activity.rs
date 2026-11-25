@@ -1,3 +1,5 @@
+//! Activity feed: the time-ordered log of what changed in a namespace.
+
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -11,7 +13,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::ingest_log::{LogEntry, read_log_since};
-use crate::recall_log::{RecallLogEntry, read_recall_log_since};
+use crate::recall::log::{RecallLogEntry, read_recall_log_since};
 use crate::{iso_instant, parse_instant};
 
 const DAY: f64 = 86_400_000.0;

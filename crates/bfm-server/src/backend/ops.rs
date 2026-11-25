@@ -54,7 +54,7 @@ fn slim_recalls(v: Value) -> Value {
     )
 }
 
-fn undo_json(o: &bfm_service::correction_apply::CorrectionUndoOutcome) -> Value {
+fn undo_json(o: &bfm_service::correction::apply::CorrectionUndoOutcome) -> Value {
     let mut out = vec![
         ("undone", Value::Bool(o.undone)),
         ("noop", Value::Bool(o.noop)),

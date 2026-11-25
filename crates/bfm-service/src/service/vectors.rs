@@ -1,3 +1,5 @@
+//! Vector search over the read set: snapshots, arming and the search backend.
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,10 +11,10 @@ use bfm_core::source::{MapSource, MemorySource};
 use bfm_core::temporal::is_indexable;
 use bfm_store::port::{StorageLike, StoreError};
 
+use crate::embeddings::vector_store::{VectorStore, search_sidecars, vector_store_for};
 use crate::embeddings::{EmbedOpts, EmbeddingSpace, Embeddings};
 use crate::persist::{VectorFuture, VectorIndex};
 use crate::sources;
-use crate::vector_store::{VectorStore, search_sidecars, vector_store_for};
 
 pub struct ReadSetVectors {
     data_dir: PathBuf,
@@ -313,20 +315,6 @@ impl SearchBackend for ArmedSearch<'_> {
             }
         }
         self.rebuild(&[namespace.to_owned()])
-    }
-}
-
-pub struct NoSearch;
-
-impl SearchBackend for NoSearch {
-    fn search(&mut self, _query: &SearchQuery) -> SearchOutcome {
-        SearchOutcome::Err {
-            error: "search is not available here".to_owned(),
-        }
-    }
-
-    fn reindex(&mut self, _namespace: &str) -> usize {
-        0
     }
 }
 

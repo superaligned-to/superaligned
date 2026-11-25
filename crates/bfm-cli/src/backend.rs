@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use bfm_service::config::{CacheDriver, Config, StorageDriver};
-use bfm_service::vector_store::import_pg_sidecars;
+use bfm_service::embeddings::vector_store::import_pg_sidecars;
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use bfm_store::postgres::{PostgresOptions, PostgresStorage, PostgresStore, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;

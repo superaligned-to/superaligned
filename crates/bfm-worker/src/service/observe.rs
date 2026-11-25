@@ -19,11 +19,11 @@ use crate::llm::TransportFuture;
 use crate::llm::openai::refused_credentials;
 use bfm_core::source_turn::SourceTurn;
 use bfm_service::agent_identity::AgentIdentity;
-use bfm_service::correction_apply::{
+use bfm_service::correction::apply::{
     CorrectionApplyDeps, CorrectionApplyOutcome, CorrectionSuccessorFact, DetectedBatchCorrection,
     NoteCorrectionInput, apply_detected_correction, apply_note_correction,
 };
-use bfm_service::correction_ledger::{CorrectionEvent, record_correction};
+use bfm_service::correction::ledger::{CorrectionEvent, record_correction};
 use bfm_service::entity_alias::{
     commit_alias_book, read_alias_log, read_alias_table_for_namespaces,
 };

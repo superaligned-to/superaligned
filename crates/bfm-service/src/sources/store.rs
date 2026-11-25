@@ -1,3 +1,5 @@
+//! The per-namespace turn file that memories cite as their sources.
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -8,9 +10,9 @@ use bfm_store::ledger::{append_line, read_jsonl};
 use bfm_store::port::StoreError;
 use bfm_store::registry::{with_state_lock_result, write_state_file};
 
+use crate::embeddings::vector_store::vector_store_for;
 use crate::embeddings::{EmbedOpts, Embeddings};
 use crate::sanitize::{NeverStoreRule, screen_content};
-use crate::vector_store::vector_store_for;
 use bfm_core::scrub::scrub_text;
 
 pub const FILE: &str = "source-turns.jsonl";

@@ -4,10 +4,10 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bfm_service::embeddings::{EmbeddingSpace, make_space};
-use bfm_service::vector_store::{
+use bfm_service::embeddings::vector_store::{
     ScoredId, VectorStore, import_pg_sidecars, search_sidecars, vector_store_for,
 };
+use bfm_service::embeddings::{EmbeddingSpace, make_space};
 use bfm_store::port::StateStore as _;
 use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;

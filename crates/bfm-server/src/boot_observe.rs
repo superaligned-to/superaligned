@@ -4,10 +4,10 @@ use bfm_service::admin::eff::Eff;
 use bfm_service::audit::AUDIT_RETENTION_DAYS;
 use bfm_service::config::Config;
 use bfm_service::config::Entries;
-use bfm_service::correction_ledger::{CorrectionRetention, sweep_corrections};
-use bfm_service::ingest_log_sweep::sweep_logs;
-use bfm_service::recall_feedback::{RecallFeedbackRetention, sweep_recall_feedback};
-use bfm_service::recall_log::{RecallSweepPolicy, sweep_recall_logs};
+use bfm_service::correction::ledger::{CorrectionRetention, sweep_corrections};
+use bfm_service::ingest_log::sweep::sweep_logs;
+use bfm_service::recall::feedback::{RecallFeedbackRetention, sweep_recall_feedback};
+use bfm_service::recall::log::{RecallSweepPolicy, sweep_recall_logs};
 use bfm_store::backup::{BackupSink, SharedSink};
 use serde_json::Value;
 
@@ -29,7 +29,7 @@ pub(crate) async fn sweep_all(
     let dir = Path::new(e.str("data_dir").unwrap_or_default());
     let retention = e.num("ingest_log_retention_days");
     let max_age = e.num("ingest_log_max_age_days");
-    let recall = Some(bfm_service::recall_log::RECALL_LOG_RETENTION_DAYS);
+    let recall = Some(bfm_service::recall::log::RECALL_LOG_RETENTION_DAYS);
     let audit = Some(AUDIT_RETENTION_DAYS);
     let _ = sweep_logs(
         dir,

@@ -1,3 +1,5 @@
+//! Per-agent recall settings and the observe event names.
+
 use bfm_core::graph::traverse::TraversalOptions;
 use bfm_core::json::num;
 use serde_json::Value;
@@ -79,7 +81,7 @@ pub struct RecallOverrides {
 }
 
 #[must_use]
-pub fn clamp(val: Option<f64>, lo: f64, hi: f64, fallback: f64) -> f64 {
+pub(crate) fn clamp(val: Option<f64>, lo: f64, hi: f64, fallback: f64) -> f64 {
     match val {
         Some(v) if v.is_finite() => v.max(lo).min(hi),
         _ => fallback,

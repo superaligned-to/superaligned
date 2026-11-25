@@ -1,3 +1,5 @@
+//! Admin reads over the ingest log and the recall log.
+
 use std::collections::BTreeMap;
 
 use bfm_core::access::AccessContext;
@@ -13,14 +15,14 @@ use crate::ingest_log::{
     BUFFER_VERDICTS, LOG_STAGES, LOG_VERDICTS, LogEntry, LogMatch, REJECT_REASONS, log_matches,
     read_dropped_appends, read_log_since, read_log_tail,
 };
-use crate::recall_log::{
+use crate::recall::log::{
     RecallLogEntry, RecallMatch, decode_cursor, matches_recall_entry, page_recall_log,
     read_recall_log_tail,
 };
 
 use crate::fault::Fault;
 
-pub const LOG_SLICE_MAX: f64 = 1000.0;
+pub(crate) const LOG_SLICE_MAX: f64 = 1000.0;
 
 use super::MemoryService;
 use super::settings::Eff;
@@ -301,9 +303,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let from = now_ms - hours * HOUR_MS;
         let base_from = from - BASELINE_DAYS * DAY_MS;
         let entries = read_log_since(&self.data_dir, &ns, from).await?;
-        let rollup = crate::ingest_stats::ingest(&self.data_dir, &ns).await?;
+        let rollup = crate::ingest_log::stats::ingest(&self.data_dir, &ns).await?;
         let base_arrived =
-            crate::ingest_stats::ingest_window(&self.data_dir, &ns, &rollup, base_from, from)
+            crate::ingest_log::stats::ingest_window(&self.data_dir, &ns, &rollup, base_from, from)
                 .await?
                 .arrived as f64;
         let dropped = read_dropped_appends(&self.data_dir, &ns).await?;

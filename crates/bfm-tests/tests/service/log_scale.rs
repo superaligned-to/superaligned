@@ -124,7 +124,7 @@ fn queue_reads_on_a_large_store() {
             if phase == "sweep" {
                 for pass in 1..=2 {
                     let t = Instant::now();
-                    let out = bfm_service::ingest_log_sweep::sweep_logs(
+                    let out = bfm_service::ingest_log::sweep::sweep_logs(
                         &dir,
                         &[NS.to_owned()],
                         7,
@@ -183,7 +183,7 @@ fn queue_reads_on_a_large_store() {
                 return;
             }
             let t = Instant::now();
-            bfm_service::ingest_stats::rebuild_ingest(&dir, NS)
+            bfm_service::ingest_log::stats::rebuild_ingest(&dir, NS)
                 .await
                 .unwrap_or_else(|e| panic!("{e}"));
             println!("rollup rebuilt in {:.1}s", t.elapsed().as_secs_f64());

@@ -1,13 +1,13 @@
+//! Extraction profiles: presets, bounds and the public profile types.
+
 mod parse;
 mod resolve;
 mod types;
 
-pub use parse::parse_profile;
+pub(crate) use parse::parse_profile;
 pub use resolve::resolve;
-pub use types::{
-    Category, DEFAULT_RESERVED, EdgeType, EntityType, Instructions, Preset, Profile, Reserved,
-    Vocabulary,
-};
+pub use types::{Category, DEFAULT_RESERVED, EdgeType, EntityType, Instructions, Vocabulary};
+pub(crate) use types::{Preset, Profile, Reserved};
 
 pub const PRESETS: &[Preset] = &[
     Preset {

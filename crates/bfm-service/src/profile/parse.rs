@@ -1,3 +1,5 @@
+//! Parsing a profile TOML file into a `Profile`.
+
 use std::collections::HashSet;
 
 use bfm_core::toml_json;
@@ -11,7 +13,7 @@ use super::{
 type Entries = Map<String, Value>;
 type ItemParser<T> = fn(&Entries, &str) -> Result<(String, T), ProfileError>;
 
-pub fn parse_profile(text: &str, expect_id: Option<&str>) -> Result<Profile, ProfileError> {
+pub(crate) fn parse_profile(text: &str, expect_id: Option<&str>) -> Result<Profile, ProfileError> {
     let root = toml_json::parse(text)
         .map_err(|err| ProfileError::message(format!("not valid TOML: {err}")))?;
     let top = table(&root, "<root>")?;

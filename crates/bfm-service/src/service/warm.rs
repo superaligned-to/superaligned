@@ -1,3 +1,5 @@
+//! Warming the read projection and the vector index at boot.
+
 use bfm_core::log;
 use serde_json::Value;
 use std::sync::atomic::Ordering;
@@ -5,7 +7,7 @@ use std::sync::atomic::Ordering;
 use bfm_core::namespaces::namespace_set;
 use bfm_store::port::StorageLike;
 
-use crate::vector_store::search_sidecars;
+use crate::embeddings::vector_store::search_sidecars;
 
 use super::MemoryService;
 

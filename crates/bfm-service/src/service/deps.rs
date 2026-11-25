@@ -1,0 +1,175 @@
+//! The service's dependencies and the `MemoryService` they open.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use bfm_core::log;
+use bfm_store::port::StorageLike;
+use serde_json::Value;
+
+use super::clock::Clock;
+use super::{Eff, FeedbackWindows, IngestPolicy, PolicyReader, projection, recorder, sources};
+use crate::config::Config;
+use crate::embeddings::Embeddings;
+use crate::fault::Fault;
+use crate::http::TransportFuture;
+use crate::ingest_log::{LogEntry, append_log_entry};
+use crate::sanitize::NeverStoreRule;
+
+pub type LogSink =
+    Arc<dyn Fn(LogEntry) -> TransportFuture<'static, Result<(), String>> + Send + Sync>;
+
+pub struct ServiceDeps<S: StorageLike + 'static> {
+    pub cfg: Config,
+    pub storage: Arc<S>,
+    pub embeddings: Option<Arc<dyn Embeddings>>,
+    pub never_store: Vec<NeverStoreRule>,
+    pub log: Option<LogSink>,
+    pub clock: Clock,
+}
+
+impl<S: StorageLike + 'static> ServiceDeps<S> {
+    #[must_use]
+    pub fn new(cfg: Config, storage: Arc<S>) -> Self {
+        Self {
+            cfg,
+            storage,
+            embeddings: None,
+            never_store: Vec::new(),
+            log: None,
+            clock: Clock::system(),
+        }
+    }
+}
+
+pub struct MemoryService<S: StorageLike + 'static> {
+    pub(crate) cfg: Config,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) storage: Arc<S>,
+    pub(crate) embeddings: Option<Arc<dyn Embeddings>>,
+    pub(crate) sink: LogSink,
+    pub(crate) settings: Eff,
+    pub(crate) policy: PolicyReader,
+    pub(crate) clock: Clock,
+    pub(crate) feedback: FeedbackWindows,
+    pub(crate) projections: Arc<projection::Projections>,
+    pub(crate) sources: sources::SourceStore,
+    pub(crate) recorder: recorder::Recorder,
+    pub(crate) warming: std::sync::atomic::AtomicBool,
+}
+
+impl<S: StorageLike + 'static> MemoryService<S> {
+    pub fn open(deps: ServiceDeps<S>) -> Result<Self, Fault> {
+        let settings = Eff(crate::config::effective(&deps.cfg));
+        let data_dir = PathBuf::from(&deps.cfg.data_dir);
+        let sink: LogSink = match deps.log {
+            Some(sink) => sink,
+            None => {
+                let dir = data_dir.clone();
+                Arc::new(move |entry: LogEntry| {
+                    let dir = dir.clone();
+                    Box::pin(async move {
+                        append_log_entry(&dir, &entry).await;
+                        Ok(())
+                    })
+                })
+            }
+        };
+        let recorder = recorder::Recorder::spawn(Arc::clone(&deps.storage), data_dir.clone());
+        Ok(Self {
+            data_dir,
+            cfg: deps.cfg,
+            storage: deps.storage,
+            embeddings: deps.embeddings,
+            sink,
+            settings,
+            policy: PolicyReader::new(deps.never_store),
+            clock: deps.clock,
+            feedback: FeedbackWindows::new(),
+            projections: Arc::default(),
+            sources: sources::SourceStore::default(),
+            recorder,
+            warming: std::sync::atomic::AtomicBool::new(false),
+        })
+    }
+
+    /// Waits for recall records queued so far to land, up to `deadline`.
+    pub async fn drain_records(&self, deadline: std::time::Duration) -> bool {
+        self.recorder.drain(deadline).await
+    }
+
+    #[must_use]
+    pub fn settings(&self) -> &Eff {
+        &self.settings
+    }
+
+    #[must_use]
+    pub fn cfg(&self) -> &Config {
+        &self.cfg
+    }
+
+    #[must_use]
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
+
+    #[must_use]
+    pub fn storage(&self) -> &S {
+        &self.storage
+    }
+
+    #[must_use]
+    pub fn storage_arc(&self) -> Arc<S> {
+        Arc::clone(&self.storage)
+    }
+
+    #[must_use]
+    pub fn embeddings(&self) -> Option<&dyn Embeddings> {
+        self.embeddings.as_deref()
+    }
+
+    #[must_use]
+    pub fn embeddings_arc(&self) -> Option<Arc<dyn Embeddings>> {
+        self.embeddings.clone()
+    }
+
+    #[must_use]
+    pub fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
+    pub fn now(&self) -> String {
+        (self.clock.now)()
+    }
+
+    pub fn now_ms(&self) -> i64 {
+        (self.clock.wall_ms)() as i64
+    }
+
+    pub fn ingest_policy(&self) -> Result<IngestPolicy, Fault> {
+        let eff = &self.settings;
+        self.policy.read(eff).map_err(Fault::internal)
+    }
+
+    pub async fn log_entry(&self, entry: LogEntry) {
+        let stage = entry.stage.clone();
+        if let Err(reason) = (self.sink)(entry).await {
+            log::warn(
+                "service",
+                "ingest log entry dropped",
+                &[
+                    ("stage", Value::String(stage.to_string())),
+                    ("reason", Value::String(reason.to_string())),
+                ],
+            );
+        }
+    }
+
+    pub fn reindex(&self, namespace: &str) {
+        self.projections.spawn_refresh(
+            self.storage.clone(),
+            self.data_dir.clone(),
+            namespace.to_owned(),
+        );
+    }
+}

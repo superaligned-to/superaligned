@@ -1,5 +1,5 @@
 use bfm_core::namespaces::encode_namespace;
-use bfm_service::vector_store::SIDECAR;
+use bfm_service::embeddings::vector_store::SIDECAR;
 
 use super::side::{Side, render_sidecar};
 

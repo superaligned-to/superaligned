@@ -8,7 +8,7 @@
 //!   the bytes after the re-embed rewrite.
 
 use bfm_service::embeddings::make_space;
-use bfm_service::vector_store::VectorStore;
+use bfm_service::embeddings::vector_store::VectorStore;
 use bfm_tests::temp_dir;
 use serde_json::Value;
 

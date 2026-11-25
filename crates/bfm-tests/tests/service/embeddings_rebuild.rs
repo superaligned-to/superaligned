@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bfm_core::types::{MemoryFile, MemoryWrite};
+use bfm_service::embeddings::rebuild::{Outcome, RebuildDeps, RebuildOpts, rebuild};
+use bfm_service::embeddings::vector_store::vector_store_for;
 use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space};
-use bfm_service::embeddings_rebuild::{Outcome, RebuildDeps, RebuildOpts, rebuild};
-use bfm_service::vector_store::vector_store_for;
 use bfm_store::port::StorageLike;
 use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;

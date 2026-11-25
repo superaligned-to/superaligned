@@ -1,3 +1,5 @@
+//! Graph reads: facts and edges as of a point in time.
+
 use std::collections::BTreeMap;
 
 use bfm_core::access::AccessContext;

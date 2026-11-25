@@ -1,3 +1,5 @@
+//! Reads scoped to one caller: titles, counts by group and the change scope.
+
 use std::collections::BTreeMap;
 
 use bfm_core::access::AccessContext;
@@ -14,8 +16,8 @@ use crate::request_filters::{request_instant, request_text};
 use super::MemoryService;
 use super::read::{CountRequest, ListRequest};
 
-pub const TITLE_MAX: usize = 80;
-pub const COUNT_GROUPS_MAX: usize = 100;
+pub(crate) const TITLE_MAX: usize = 80;
+pub(crate) const COUNT_GROUPS_MAX: usize = 100;
 const COUNT_GROUPINGS: [&str; 8] = [
     "category",
     "entityRef",
@@ -63,7 +65,7 @@ impl Item {
 }
 
 #[must_use]
-pub fn title_of(content: &str) -> String {
+pub(crate) fn title_of(content: &str) -> String {
     let line = content
         .split('\n')
         .find(|l| !l.trim().is_empty())
@@ -353,7 +355,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 pub struct ChangesScope {
     pub read: Vec<String>,
     pub memories: Vec<bfm_core::types::MemoryFile>,
-    pub corrections: Vec<crate::correction_ledger::CorrectionRecord>,
+    pub corrections: Vec<crate::correction::ledger::CorrectionRecord>,
     pub now: String,
 }
 
@@ -364,7 +366,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         for ns in read {
             memories.extend(self.storage.read_all_memories(Some(ns)).await?);
         }
-        let corrections = crate::correction_ledger::read_corrections(&self.data_dir).await?;
+        let corrections = crate::correction::ledger::read_corrections(&self.data_dir).await?;
         Ok(ChangesScope {
             read: read.to_vec(),
             memories,

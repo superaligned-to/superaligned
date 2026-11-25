@@ -1,3 +1,5 @@
+//! Ingest counts and the rolling stats read back for diagnostics.
+
 use std::path::{Path, PathBuf};
 
 use bfm_store::port::StoreError;

@@ -1,3 +1,5 @@
+//! The source of randomness, injectable for tests.
+
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};

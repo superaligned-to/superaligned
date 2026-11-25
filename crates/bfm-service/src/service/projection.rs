@@ -1,3 +1,5 @@
+//! The read projection kept warm per namespace: entity index, aliases and graph facts.
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

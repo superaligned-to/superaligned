@@ -4,7 +4,7 @@ use bfm_core::namespaces::NAMESPACE;
 use bfm_service::config::{Config, EmbeddingDriver};
 use bfm_service::embeddings::create_embeddings;
 use bfm_service::sanitize::{NeverStoreRule, parse_never_store};
-use bfm_service::sources_backfill::backfill;
+use bfm_service::sources::backfill::backfill;
 use bfm_store::port::StorageLike;
 
 use super::doctor::embedding_config;

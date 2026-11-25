@@ -1,3 +1,5 @@
+//! Writing a memory: the request, the stored result and the agent tag.
+
 use bfm_core::access::AccessContext;
 use bfm_core::temporal::is_indexable;
 use bfm_core::types::{MemoryFile, MemoryLink};
