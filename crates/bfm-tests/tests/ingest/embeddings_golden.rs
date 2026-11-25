@@ -337,7 +337,6 @@ fn config_for(name: &str) -> (OpenAiEmbeddingConfig, Vec<String>) {
             timeout_ms: Some(30_000),
             max_retries,
             client: None,
-            data_dir: None,
         },
         texts.into_iter().map(str::to_owned).collect(),
     )

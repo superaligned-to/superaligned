@@ -16,7 +16,6 @@ content, prompts, credentials or tokens.
 | `curation/curation-cases.json` | `bfm-tests/tests/curation/{vectors,ledgers}.rs` |
 | `curation/import-cases.json` | `bfm-tests/tests/curation/import.rs` |
 | `curation/memory-ops-cases.json` | `bfm-tests/tests/curation/{correction,purge}.rs` |
-| `ingest/costs-cases.json` | `bfm-tests/tests/ingest/costs_golden.rs` |
 | `ingest/embeddings-cases.json` | `bfm-tests/tests/ingest/embeddings_golden.rs` |
 | `ingest/extraction-cases.json` | `bfm-tests/tests/ingest/extraction_golden.rs` |
 | `ingest/llm-cases.json` | `bfm-tests/tests/ingest/llm_golden.rs` |

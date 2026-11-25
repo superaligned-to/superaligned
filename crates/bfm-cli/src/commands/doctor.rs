@@ -309,7 +309,6 @@ pub fn embedding_config(cfg: &Config) -> EmbeddingConfig {
         timeout_ms: u64::from(cfg.embedding_timeout_ms),
         max_retries: bfm_service::embeddings::MAX_RETRIES,
         client: None,
-        data_dir: Some(std::path::PathBuf::from(&cfg.data_dir)),
     }
 }
 

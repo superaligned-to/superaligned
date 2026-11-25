@@ -26,7 +26,6 @@ use bfm_core::write_envelope::{
 use bfm_store::port::{MemoryPatch, StorageLike};
 use serde_json::Value;
 
-use crate::costs::with_cost_stage;
 use crate::embeddings::Embeddings;
 use crate::extraction::ExtractedFact;
 use crate::judge::{JudgeOptions, judge_fact_durability};
@@ -222,17 +221,14 @@ pub async fn persist_facts<S: StorageLike>(
             continue;
         }
 
-        let verdict = with_cost_stage(
-            "judge",
-            judge_fact_durability(
-                deps.client,
-                fact,
-                &JudgeOptions {
-                    enabled: deps.judge_enabled,
-                    signal: None,
-                    fragment: deps.judge_fragment.map(str::to_owned),
-                },
-            ),
+        let verdict = judge_fact_durability(
+            deps.client,
+            fact,
+            &JudgeOptions {
+                enabled: deps.judge_enabled,
+                signal: None,
+                fragment: deps.judge_fragment.map(str::to_owned),
+            },
         )
         .await;
         if !verdict.keep {
@@ -554,15 +550,13 @@ async fn semantic_duplicate<S: StorageLike>(
     content: &str,
 ) -> Option<(String, String)> {
     let (vectors, embeddings) = (deps.vectors?, deps.embeddings?);
-    let query = with_cost_stage(
-        "embed: write",
-        embeddings.embed(
+    let query = embeddings
+        .embed(
             std::slice::from_ref(&content.to_owned()),
             crate::embeddings::EmbedOpts::default(),
-        ),
-    )
-    .await
-    .ok()?;
+        )
+        .await
+        .ok()?;
     let query = query.first()?;
     let hits = vectors.search(query, 1).await.ok()?;
     let (id, score) = hits.first()?;
@@ -579,14 +573,12 @@ async fn index_vector<S: StorageLike>(deps: &PersistDeps<'_, S>, file: &MemoryFi
     let (Some(vectors), Some(embeddings)) = (deps.vectors, deps.embeddings) else {
         return;
     };
-    let Ok(result) = with_cost_stage(
-        "embed: write",
-        embeddings.embed(
+    let Ok(result) = embeddings
+        .embed(
             std::slice::from_ref(&file.content),
             crate::embeddings::EmbedOpts::default(),
-        ),
-    )
-    .await
+        )
+        .await
     else {
         return;
     };

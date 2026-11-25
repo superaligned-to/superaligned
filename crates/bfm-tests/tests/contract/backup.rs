@@ -383,7 +383,6 @@ async fn only_allow_listed_files_are_bundled() {
     let allowed = [
         "state/pending/abc.json",
         "state/idempotency/abc",
-        "state/costs/2026-06-01.jsonl",
         "state/corrections.jsonl",
         "state/corrections-dropped.json",
         "state/recall-feedback.jsonl",
@@ -408,6 +407,7 @@ async fn only_allow_listed_files_are_bundled() {
         "opencode/auth.json",
         "logs/server.log",
         "state/audit.jsonl",
+        "state/costs/2026-06-01.jsonl",
         "state/events.jsonl",
         "state/server.json",
         "state/tokens.json",

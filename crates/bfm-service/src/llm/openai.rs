@@ -207,7 +207,6 @@ pub struct OpenAiTransportOptions {
     /// The HTTP client; tests substitute a stub (the fixture records the
     /// request it receives).
     pub client: reqwest::Client,
-    pub data_dir: Option<std::path::PathBuf>,
 }
 
 /// `createOpenAiTransport`.
@@ -216,7 +215,6 @@ pub struct OpenAiTransport {
     url: String,
     headers: Vec<(String, String)>,
     client: reqwest::Client,
-    data_dir: Option<std::path::PathBuf>,
 }
 
 impl OpenAiTransport {
@@ -225,7 +223,6 @@ impl OpenAiTransport {
             url: chat_completions_url(&options.base_url)?,
             headers: build_headers(options.api_key.as_deref()),
             client: options.client,
-            data_dir: options.data_dir,
         })
     }
 
@@ -236,7 +233,6 @@ impl OpenAiTransport {
             base_url: base_url.to_owned(),
             api_key,
             client: http_client()?,
-            data_dir: None,
         })
     }
 
@@ -334,14 +330,6 @@ impl OpenAiTransport {
         signal: Option<&tokio::sync::watch::Receiver<bool>>,
     ) -> Result<Value, LlmError> {
         let body_text = body.to_string();
-        let dir = self.data_dir.as_deref();
-        let call = crate::costs::meter::begin_opt(
-            dir,
-            &self.url,
-            crate::costs::AttemptKind::Inference,
-            &body_text,
-        )
-        .await;
         let mut builder = self
             .client
             .post(&self.url)
@@ -356,7 +344,6 @@ impl OpenAiTransport {
                 tokio::select! {
                     result = builder.send() => result,
                     _ = signal.changed() => {
-                        crate::costs::meter::fail_opt(dir, call).await;
                         return Err(LlmError::message(format!("{} is unreachable (aborted)", redact_url(&self.url))));
                     }
                 }
@@ -366,7 +353,6 @@ impl OpenAiTransport {
         let response = match response {
             Ok(response) => response,
             Err(error) => {
-                crate::costs::meter::fail_opt(dir, call).await;
                 let reason = if error.is_timeout() {
                     "timed out".to_owned()
                 } else if error.is_connect() {
@@ -381,20 +367,7 @@ impl OpenAiTransport {
             }
         };
         let status = response.status().as_u16();
-        let request_id = response
-            .headers()
-            .get("x-request-id")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
         let text = read_capped(response).await;
-        crate::costs::meter::finish_opt(
-            dir,
-            call,
-            status,
-            request_id.as_deref(),
-            text.as_deref().unwrap_or_default(),
-        )
-        .await;
         if !(200..300).contains(&status) {
             let body = text.unwrap_or_default();
             return Err(LlmError::message(format!(

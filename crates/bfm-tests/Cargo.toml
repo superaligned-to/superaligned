@@ -116,10 +116,6 @@ name = "ingest_embeddings_golden"
 path = "tests/ingest/embeddings_golden.rs"
 
 [[test]]
-name = "ingest_costs_golden"
-path = "tests/ingest/costs_golden.rs"
-
-[[test]]
 name = "wire_observe_golden"
 path = "tests/wire/observe_golden.rs"
 

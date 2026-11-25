@@ -9,7 +9,6 @@ use bfm_core::source::{MapSource, MemorySource};
 use bfm_core::temporal::is_indexable;
 use bfm_store::port::{StorageLike, StoreError};
 
-use crate::costs::with_cost_stage;
 use crate::embeddings::{EmbedOpts, EmbeddingSpace, Embeddings};
 use crate::persist::{VectorFuture, VectorIndex};
 use crate::sources;
@@ -109,7 +108,8 @@ async fn embed_query(
             None => EmbedOpts::default(),
         };
         let texts = [text.to_owned()];
-        with_cost_stage("embed: search", embeddings.embed(&texts, opts))
+        embeddings
+            .embed(&texts, opts)
             .await
             .map_err(|e| e.to_string())
     };

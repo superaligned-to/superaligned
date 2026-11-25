@@ -17,7 +17,6 @@ pub fn select_transport(
             Some(client) => client,
             None => http_client()?,
         },
-        data_dir: Some(std::path::PathBuf::from(&config.data_dir)),
     })?))
 }
 

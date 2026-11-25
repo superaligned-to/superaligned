@@ -8,7 +8,6 @@ use bfm_store::ledger::{append_line, read_jsonl};
 use bfm_store::port::StoreError;
 use bfm_store::registry::{with_state_lock_result, write_state_file};
 
-use crate::costs::with_cost_stage;
 use crate::embeddings::{EmbedOpts, Embeddings};
 use crate::sanitize::{NeverStoreRule, screen_content};
 use crate::vector_store::vector_store_for;
@@ -106,12 +105,10 @@ pub async fn embed(
         return Ok(());
     }
     let texts: Vec<String> = items.iter().map(|(_, t)| t.clone()).collect();
-    let vectors = with_cost_stage(
-        "embed: source",
-        embeddings.embed(&texts, EmbedOpts::default()),
-    )
-    .await
-    .map_err(|e| e.to_string())?;
+    let vectors = embeddings
+        .embed(&texts, EmbedOpts::default())
+        .await
+        .map_err(|e| e.to_string())?;
     if vectors.len() != items.len() {
         return Err(format!(
             "asked for {} vectors, got {}",
