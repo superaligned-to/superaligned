@@ -283,6 +283,9 @@ async fn assemble<S: StorageLike + 'static>(
     let clock = opts.clock.clone().unwrap_or_else(Clock::system);
     bfm_service::ingest_log::set_clock(opts.clock.as_ref().map(|c| Arc::clone(&c.now)));
     let mut deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage));
+    deps.profile_dir = bfm_core::compat::home_dir(&env)
+        .as_deref()
+        .map(bfm_service::profile::directory);
     deps.embeddings = embeddings.clone();
     deps.never_store = never_store;
     deps.clock = clock.clone();

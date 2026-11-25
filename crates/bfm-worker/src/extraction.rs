@@ -16,11 +16,11 @@
 
 use bfm_core::json::num;
 use bfm_core::temporal::{iso_instant, parse_instant};
-pub use bfm_service::config::ingest::{
-    CATEGORY, ENTITY_SUBTYPES, extraction_guidance, extraction_instruction,
-};
+use bfm_core::vocab::{NAME_MAX, valid_name};
+pub use bfm_service::config::ingest::{extraction_guidance, extraction_instruction};
 pub use bfm_service::correction::ExtractedCorrection;
 pub use bfm_service::persist::ExtractedFact;
+use bfm_service::profile::default_profile;
 use serde_json::Value;
 
 /// Who asserted the fact.
@@ -269,12 +269,38 @@ impl ExtractionOutput {
 }
 
 fn validate_fact(value: &Value) -> Result<ExtractedFact, Issues> {
-    validate_fact_in(value, &CATEGORY)
+    validate_fact_with(value, legacy_category)
 }
 
 pub(crate) fn validate_fact_in(
     value: &Value,
-    categories: &[&str],
+    categories: Option<&[&str]>,
+) -> Result<ExtractedFact, Issues> {
+    validate_fact_with(value, |value| match categories {
+        Some(names) => value
+            .as_str()
+            .filter(|name| names.contains(name))
+            .map(str::to_owned)
+            .ok_or_else(|| issue("", enum_message(names, value))),
+        None => {
+            let name = validate_string(value)?;
+            if valid_name(&name, NAME_MAX) {
+                Ok(name)
+            } else {
+                Err(issue(
+                    "",
+                    format!(
+                        "Use a lowercase name starting with a letter, with at most {NAME_MAX} letters, digits, or underscores"
+                    ),
+                ))
+            }
+        }
+    })
+}
+
+fn validate_fact_with(
+    value: &Value,
+    category: impl FnOnce(&Value) -> Result<String, Issues>,
 ) -> Result<ExtractedFact, Issues> {
     let Value::Object(_) = value else {
         return Err(expected("object", value));
@@ -287,9 +313,7 @@ pub(crate) fn validate_fact_in(
         None => return Err(issue("content", "Required")),
     };
     let category = match field("category") {
-        Some(value) => {
-            validate_category(value, categories).map_err(|issues| at("category", issues))?
-        }
+        Some(value) => category(value).map_err(|issues| at("category", issues))?,
         None => return Err(issue("category", "Required")),
     };
     let subject = match field("subject").and_then(absent) {
@@ -358,12 +382,14 @@ pub(crate) fn validate_fact_in(
     })
 }
 
-fn validate_category(value: &Value, names: &[&str]) -> Result<String, Issues> {
+fn legacy_category(value: &Value) -> Result<String, Issues> {
+    let mut categories = default_profile().categories.iter().filter(|c| c.extract);
     let Value::String(text) = value else {
-        return Err(issue("", enum_message(names, value)));
+        let names: Vec<_> = categories.map(|c| c.name.as_str()).collect();
+        return Err(issue("", enum_message(&names, value)));
     };
     let lowered = text.trim().to_lowercase();
-    if names.contains(&lowered.as_str()) {
+    if categories.any(|c| c.name == lowered) {
         return Ok(lowered);
     }
     let near = match lowered.as_str() {
@@ -593,8 +619,12 @@ mod tests {
     #[test]
     fn the_instruction_names_every_category_and_subtype() {
         let instruction = extraction_instruction();
-        for category in CATEGORY {
-            assert!(instruction.contains(category), "{category} is missing");
+        for category in default_profile().categories.iter().filter(|c| c.extract) {
+            assert!(
+                instruction.contains(&category.name),
+                "{} is missing",
+                category.name
+            );
         }
         assert!(instruction.contains("person:, project:, company:"));
         assert!(!instruction.contains("{{"));

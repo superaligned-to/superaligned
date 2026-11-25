@@ -48,6 +48,7 @@ pub struct CorrectionApplyDeps<'a, 'f, S: StorageLike> {
     pub search: SearchRef<'a>,
     pub now: NowFn<'a>,
     pub confidence_floor: f64,
+    pub fallback_category: &'a str,
     pub persist_successor: PersistSuccessor<'a, 'f>,
 }
 
@@ -400,7 +401,7 @@ pub async fn apply_detected_correction<S: StorageLike>(
     }
 
     let fm = &target.frontmatter;
-    let category = successor_category(fm);
+    let category = successor_category(fm, deps.fallback_category);
     let successor = (deps.persist_successor)(CorrectionSuccessorFact {
         content: proposal.to_owned(),
         category,
@@ -573,7 +574,7 @@ pub async fn apply_note_correction<S: StorageLike>(
     if let Some(t) = text {
         let written = (deps.persist_successor)(CorrectionSuccessorFact {
             content: t.to_owned(),
-            category: successor_category(fm),
+            category: successor_category(fm, deps.fallback_category),
             entity_ref: fm
                 .get("entityRef")
                 .and_then(Value::as_str)
@@ -873,8 +874,8 @@ pub async fn undo_correction<S: StorageLike>(
     .await
 }
 
-fn successor_category(fm: &MemoryFrontmatter) -> String {
-    fm.category_name().unwrap_or("fact").to_owned()
+fn successor_category(fm: &MemoryFrontmatter, fallback: &str) -> String {
+    fm.category_name().unwrap_or(fallback).to_owned()
 }
 
 #[cfg(test)]
@@ -889,7 +890,7 @@ mod category_tests {
     #[test]
     fn the_successor_keeps_a_custom_predecessor_category() {
         assert_eq!(
-            successor_category(&frontmatter("fix_pattern")),
+            successor_category(&frontmatter("fix_pattern"), "other"),
             "fix_pattern"
         );
     }
@@ -898,7 +899,7 @@ mod category_tests {
     fn the_successor_keeps_a_builtin_predecessor_category() {
         let fm = MemoryFrontmatter::new("mem-a", "decision", "t", "t", "write", "main");
 
-        assert_eq!(successor_category(&fm), "decision");
+        assert_eq!(successor_category(&fm, "other"), "decision");
     }
 
     #[test]
@@ -906,6 +907,6 @@ mod category_tests {
         let mut fm = frontmatter("fix_pattern");
         fm.set("category", Value::Null);
 
-        assert_eq!(successor_category(&fm), "fact");
+        assert_eq!(successor_category(&fm, "other"), "other");
     }
 }

@@ -84,6 +84,7 @@ fn a_rust_written_config_reads_back_identically() {
     let empty = Env::new();
     let raw = serde_json::from_str::<Value>(
         r#"{
+            "default_ontology": "org",
             "profiles": ["coding", "product"],
             "listen_port": "9090",
             "backup_pg_dump": "off",
@@ -116,8 +117,7 @@ fn a_rust_written_config_reads_back_identically() {
     let reread = load_config_file(&file.to_string_lossy(), &empty, FIXTURE_HOME, true)
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
-        reread.to_json_value(),
-        config.to_json_value(),
+        reread, config,
         "the file written by the Rust reader does not round-trip"
     );
 }

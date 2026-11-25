@@ -359,6 +359,7 @@ async fn replay(sc: &Value) {
                     search: &mut search,
                     now: &clock,
                     confidence_floor: floor,
+                    fallback_category: "fact",
                     persist_successor: &persist,
                 };
                 let input = DetectedBatchCorrection {

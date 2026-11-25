@@ -2,8 +2,7 @@ use std::collections::HashSet;
 
 use crate::graph::types::{RELATION, SUPERSEDES};
 
-const CATEGORY_NAME_MAX: usize = 40;
-pub const EDGE_NAME_MAX: usize = 64;
+pub const NAME_MAX: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CategoryDef {
@@ -18,11 +17,19 @@ pub struct EntityDef {
     pub dashed: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EdgeRole {
-    Derived,
+    Mention,
+    Thread,
+    Contradiction,
     Link,
     Label,
+}
+
+impl EdgeRole {
+    fn is_raw_link(self) -> bool {
+        matches!(self, Self::Link | Self::Contradiction)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,9 +78,9 @@ impl Vocabulary {
     ) -> Result<Self, String> {
         let mut seen: HashSet<&str> = HashSet::new();
         for def in &categories {
-            if !valid_name(&def.name, CATEGORY_NAME_MAX) {
+            if !valid_name(&def.name, NAME_MAX) {
                 return Err(format!(
-                    "category name {:?} must be lowercase letters, digits and underscores, start with a letter and be at most {CATEGORY_NAME_MAX} characters",
+                    "category name {:?} must be lowercase letters, digits and underscores, start with a letter and be at most {NAME_MAX} characters",
                     def.name
                 ));
             }
@@ -87,7 +94,7 @@ impl Vocabulary {
                 ));
             }
         }
-        if !seen.contains(fallback) {
+        if !(seen.contains(fallback) || (categories.is_empty() && fallback.is_empty())) {
             return Err(format!("fallback category {fallback} is not defined"));
         }
 
@@ -102,12 +109,23 @@ impl Vocabulary {
         }
 
         let mut seen = HashSet::new();
+        let mut singleton_roles = HashSet::new();
         for def in &edges {
-            if !valid_name(&def.name, EDGE_NAME_MAX) {
+            if !valid_name(&def.name, NAME_MAX) {
                 return Err(format!("invalid edge name {:?}", def.name));
+            }
+            if def.role != EdgeRole::Label && def.name == SUPERSEDES {
+                return Err(format!("edge {SUPERSEDES} is reserved for lifecycle"));
             }
             if !seen.insert((def.role == EdgeRole::Label, def.name.as_str())) {
                 return Err(format!("edge {} is defined twice", def.name));
+            }
+            if matches!(
+                def.role,
+                EdgeRole::Mention | EdgeRole::Thread | EdgeRole::Contradiction
+            ) && !singleton_roles.insert(def.role)
+            {
+                return Err(format!("edge role {:?} is defined twice", def.role));
             }
             if !in_unit(def.weight) {
                 return Err(format!("edge {} weight must be between 0 and 1", def.name));
@@ -137,6 +155,16 @@ impl Vocabulary {
         self.categories.iter().any(|def| def.name == name)
     }
 
+    /// An empty category list accepts any well-formed name; a nonempty list is closed.
+    #[must_use]
+    pub fn accepts_category(&self, name: &str) -> bool {
+        if self.categories.is_empty() {
+            valid_name(name, NAME_MAX)
+        } else {
+            self.knows(name)
+        }
+    }
+
     #[must_use]
     pub fn names(&self) -> Vec<String> {
         self.categories.iter().map(|def| def.name.clone()).collect()
@@ -147,7 +175,7 @@ impl Vocabulary {
         let known = |n: &str| self.categories.iter().find(|def| def.name == n);
         known(name)
             .or_else(|| known(&self.fallback))
-            .map_or(0.0, |def| def.base_importance)
+            .map_or(0.4, |def| def.base_importance)
     }
 
     #[must_use]
@@ -178,18 +206,26 @@ impl Vocabulary {
     }
 
     #[must_use]
+    pub fn edge_for(&self, role: EdgeRole) -> Option<&EdgeDef> {
+        self.edges.iter().find(|def| def.role == role)
+    }
+
+    #[must_use]
     pub fn link_names(&self) -> Vec<&str> {
         self.edges
             .iter()
-            .filter(|def| def.role == EdgeRole::Link)
+            .filter(|def| def.role.is_raw_link())
             .map(|def| def.name.as_str())
             .collect()
     }
 
     #[must_use]
     pub fn is_link(&self, name: &str) -> bool {
-        self.edge(name)
-            .is_some_and(|def| def.role == EdgeRole::Link)
+        if self.edges.is_empty() {
+            name != SUPERSEDES && valid_name(name, NAME_MAX)
+        } else {
+            self.edge(name).is_some_and(|def| def.role.is_raw_link())
+        }
     }
 
     #[must_use]
@@ -230,15 +266,11 @@ pub(crate) fn defaults() -> Vocabulary {
         actor,
         dashed: true,
     };
-    let edge = |name: &str, weight: f64, timeless: bool, link: bool| EdgeDef {
+    let edge = |name: &str, weight: f64, timeless: bool, role: EdgeRole| EdgeDef {
         name: name.to_owned(),
         weight,
         timeless,
-        role: if link {
-            EdgeRole::Link
-        } else {
-            EdgeRole::Derived
-        },
+        role,
     };
     Vocabulary::new(
         vec![
@@ -261,13 +293,13 @@ pub(crate) fn defaults() -> Vocabulary {
             ent("company", false),
         ],
         vec![
-            edge("about", 0.7, true, false),
-            edge("supports", 0.8, true, true),
-            edge("contradicts", 0.85, true, true),
-            edge("elaborates", 0.75, true, true),
-            edge("corrects", 0.9, true, true),
-            edge("co_occurs", 0.35, true, false),
-            edge("relation", 0.5, false, true),
+            edge("about", 0.7, true, EdgeRole::Mention),
+            edge("supports", 0.8, true, EdgeRole::Link),
+            edge("contradicts", 0.85, true, EdgeRole::Contradiction),
+            edge("elaborates", 0.75, true, EdgeRole::Link),
+            edge("corrects", 0.9, true, EdgeRole::Link),
+            edge("co_occurs", 0.35, true, EdgeRole::Thread),
+            edge("relation", 0.5, false, EdgeRole::Link),
         ],
     )
     .unwrap_or_else(|err| panic!("{err}"))
@@ -329,6 +361,62 @@ mod tests {
     }
 
     #[test]
+    fn empty_categories_and_empty_edges_open_independently() {
+        let open = Vocabulary::new(Vec::new(), "", Vec::new(), Vec::new())
+            .unwrap_or_else(|err| panic!("{err}"));
+        let longest = "a".repeat(NAME_MAX);
+        assert!(open.accepts_category(&longest));
+        assert!(open.is_link(&longest));
+        assert!(!open.knows(&longest));
+        assert_eq!(open.base_importance(&longest), 0.4);
+        assert!(open.link_names().is_empty());
+        assert!(!open.is_link(SUPERSEDES));
+        for bad in ["", "Bad", "bad-name", &"a".repeat(NAME_MAX + 1)] {
+            assert!(!open.accepts_category(bad));
+            assert!(!open.is_link(bad));
+        }
+
+        let label_only = Vocabulary::new(
+            Vec::new(),
+            "",
+            Vec::new(),
+            vec![EdgeDef {
+                name: "depends_on".to_owned(),
+                weight: 0.5,
+                timeless: false,
+                role: EdgeRole::Label,
+            }],
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert!(label_only.accepts_category(&longest));
+        assert!(!label_only.is_link("depends_on"));
+        assert!(!label_only.is_link("unknown"));
+    }
+
+    #[test]
+    fn only_the_dispatch_roles_are_singletons() {
+        for role in [EdgeRole::Mention, EdgeRole::Thread, EdgeRole::Contradiction] {
+            let edges = ["one", "two"].map(|name| EdgeDef {
+                name: name.to_owned(),
+                weight: 0.5,
+                timeless: false,
+                role,
+            });
+            assert!(Vocabulary::new(Vec::new(), "", Vec::new(), edges.to_vec()).is_err());
+        }
+        assert_eq!(
+            defaults().link_names(),
+            [
+                "supports",
+                "contradicts",
+                "elaborates",
+                "corrects",
+                "relation"
+            ]
+        );
+    }
+
+    #[test]
     fn the_fixture_knows_exactly_its_categories() {
         let v = defaults();
 
@@ -383,7 +471,7 @@ mod tests {
             "1gotcha",
             "fix pattern",
             "fix-pattern",
-            &"a".repeat(41),
+            &"a".repeat(NAME_MAX + 1),
         ] {
             assert!(
                 build(vec![cat("fact", 0.4), cat(bad, 0.5)], Vec::new()).is_err(),

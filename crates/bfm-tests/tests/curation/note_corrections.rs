@@ -12,7 +12,7 @@ use bfm_service::correction::apply::{
 use bfm_service::correction::ledger::read_corrections;
 use bfm_service::http::TransportFuture;
 use bfm_service::persist::{PersistDeps, PersistRequest, Provenance, persist_facts};
-use bfm_service::profile::{Category, Vocabulary, compile};
+use bfm_service::profile::{Category, compile, default_profile};
 use bfm_store::port::{StorageLike, StoreError};
 use bfm_tests::temp_dir;
 use bfm_worker::agent::extract::lookup::{Lookup, Snapshot};
@@ -42,15 +42,14 @@ impl SearchBackend for NoSearch {
 }
 
 fn vocab() -> Compiled {
-    compile(&Vocabulary {
-        categories: vec![Category {
-            name: "fix_pattern".to_owned(),
-            desc: String::new(),
-            base_importance: 0.7,
-        }],
-        ..Vocabulary::default()
-    })
-    .unwrap_or_else(|e| panic!("{e}"))
+    let mut profile = default_profile().clone();
+    profile.categories.push(Category {
+        name: "fix_pattern".to_owned(),
+        desc: String::new(),
+        extract: true,
+        base_importance: 0.7,
+    });
+    compile(&profile).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn fact(content: &str) -> ExtractedFact {
@@ -187,6 +186,7 @@ async fn correct<S: StorageLike>(
         search: &mut search,
         now: &now,
         confidence_floor: 0.5,
+        fallback_category: "fact",
         persist_successor: &successor,
     };
     let res = apply_note_correction(

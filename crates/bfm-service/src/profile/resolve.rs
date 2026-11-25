@@ -4,14 +4,15 @@ use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
 
+use bfm_core::vocab::EdgeRole;
+
 use super::{
-    Category, EdgeType, EntityType, FILE_MAX_BYTES, Instructions, Preset, Profile, ProfileError,
-    Reserved, Vocabulary, parse_profile, valid_id,
+    Category, EntityType, FILE_MAX_BYTES, Instructions, Preset, Profile, ProfileError, Vocabulary,
+    parse_profile, valid_id,
 };
 
-pub fn resolve(
+pub(super) fn resolve(
     ids: &[String],
-    reserved: &Reserved<'_>,
     presets: &[Preset],
     user_dir: Option<&Path>,
 ) -> Result<Vocabulary, ProfileError> {
@@ -28,7 +29,7 @@ pub fn resolve(
         profiles.push(load(id, presets, user_dir)?);
     }
 
-    merge(&profiles, reserved)
+    merge(&profiles)
 }
 
 fn load(id: &str, presets: &[Preset], user_dir: Option<&Path>) -> Result<Profile, ProfileError> {
@@ -99,36 +100,52 @@ fn within(at: &str, err: &ProfileError) -> ProfileError {
     ProfileError::message(format!("{at}: {err}"))
 }
 
-fn merge(profiles: &[Profile], reserved: &Reserved<'_>) -> Result<Vocabulary, ProfileError> {
+fn merge(profiles: &[Profile]) -> Result<Vocabulary, ProfileError> {
     let mut vocab = Vocabulary::default();
     let mut extract: Vec<&str> = Vec::new();
     let mut judge: Vec<&str> = Vec::new();
 
     for p in profiles {
-        let at = format!("profile '{}'", p.id);
-
         for t in &p.entity_types {
-            clash(&at, "entity prefix", &t.prefix, reserved.prefixes)?;
             upsert(&mut vocab.entity_types, t.clone(), |x: &EntityType| {
                 &x.prefix
             });
         }
 
         for c in &p.categories {
-            clash(&at, "category", &c.name, reserved.categories)?;
             upsert(&mut vocab.categories, c.clone(), |x: &Category| &x.name);
         }
 
         for e in &p.edge_types {
-            clash(&at, "edge type", &e.name, reserved.edges)?;
-            upsert(&mut vocab.edge_types, e.clone(), |x: &EdgeType| &x.name);
+            let mut def = e.clone();
+            if def.role.is_none() {
+                def.role = vocab
+                    .edge_types
+                    .iter()
+                    .find(|x| x.name == def.name && x.role != Some(EdgeRole::Label))
+                    .and_then(|x| x.role);
+                if def.role.is_none() {
+                    return Err(ProfileError::message(format!(
+                        "profile '{}': edge type '{}' needs a role or entity endpoints",
+                        p.id, def.name
+                    )));
+                }
+            }
+            if let Some(index) = vocab.edge_types.iter().position(|x| {
+                x.name == def.name
+                    && (x.role == Some(EdgeRole::Label)) == (def.role == Some(EdgeRole::Label))
+            }) {
+                vocab.edge_types[index] = def;
+            } else {
+                vocab.edge_types.push(def);
+            }
         }
 
         extract.extend(p.instructions.extract.as_deref());
         judge.extend(p.instructions.judge.as_deref());
     }
 
-    check_endpoints(profiles, &vocab, reserved)?;
+    check_endpoints(profiles, &vocab)?;
 
     vocab.instructions = Instructions {
         extract: joined(&extract),
@@ -138,16 +155,6 @@ fn merge(profiles: &[Profile], reserved: &Reserved<'_>) -> Result<Vocabulary, Pr
     Ok(vocab)
 }
 
-fn clash(at: &str, kind: &str, name: &str, reserved: &[&str]) -> Result<(), ProfileError> {
-    if reserved.contains(&name) {
-        return Err(ProfileError::message(format!(
-            "{at}: {kind} '{name}' is built in and cannot be redefined"
-        )));
-    }
-
-    Ok(())
-}
-
 fn upsert<T>(into: &mut Vec<T>, val: T, key: impl Fn(&T) -> &String) {
     match into.iter().position(|x| key(x) == key(&val)) {
         Some(i) => into[i] = val,
@@ -155,26 +162,27 @@ fn upsert<T>(into: &mut Vec<T>, val: T, key: impl Fn(&T) -> &String) {
     }
 }
 
-fn check_endpoints(
-    profiles: &[Profile],
-    vocab: &Vocabulary,
-    reserved: &Reserved<'_>,
-) -> Result<(), ProfileError> {
-    let known = |p: &str| {
-        reserved.prefixes.contains(&p) || vocab.entity_types.iter().any(|t| t.prefix == p)
-    };
+fn check_endpoints(profiles: &[Profile], vocab: &Vocabulary) -> Result<(), ProfileError> {
+    let known = |p: &str| vocab.entity_types.iter().any(|t| t.prefix == p);
 
     for e in &vocab.edge_types {
+        if e.role != Some(EdgeRole::Label) {
+            continue;
+        }
         let origin = profiles
             .iter()
             .rev()
-            .find(|p| p.edge_types.iter().any(|x| x.name == e.name))
+            .find(|p| {
+                p.edge_types
+                    .iter()
+                    .any(|x| x.name == e.name && x.role == e.role)
+            })
             .map_or("", |p| p.id.as_str());
 
         for side in [("from", &e.from), ("to", &e.to)] {
             if let Some(p) = side.1.iter().find(|p| !known(p)) {
                 return Err(ProfileError::message(format!(
-                    "profile '{origin}': edge type '{}' {} '{p}', which no listed profile or built-in defines",
+                    "profile '{origin}': edge type '{}' {} '{p}', which no listed profile defines",
                     e.name, side.0
                 )));
             }
@@ -195,7 +203,6 @@ fn joined(parts: &[&str]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::DEFAULT_RESERVED;
     use crate::test_support::temp_dir;
 
     const CODING: &str = r#"
@@ -217,7 +224,7 @@ base_importance = 0.7
 name = "depends_on"
 desc = "Needs"
 from = ["module"]
-to = ["module", "person"]
+to = ["module"]
 weight = 0.6
 "#;
 
@@ -257,7 +264,7 @@ weight = 0.5
     }
 
     fn run(list: &[&str]) -> Result<Vocabulary, ProfileError> {
-        resolve(&ids(list), &DEFAULT_RESERVED, &presets(), None)
+        resolve(&ids(list), &presets(), None)
     }
 
     fn err(res: Result<Vocabulary, ProfileError>) -> String {
@@ -330,69 +337,60 @@ weight = 0.5
     }
 
     #[test]
-    fn a_name_that_clashes_with_a_built_in_is_an_error() {
-        let with = |body: &str| {
-            let text: &'static str = Box::leak(format!("id = \"x\"\n{body}").into_boxed_str());
+    fn defaults_can_be_redefined() {
+        let overlay = r#"id = "custom"
+[[entity_types]]
+prefix = "person"
+desc = "A contact"
+[[categories]]
+name = "fact"
+desc = "A verified claim"
+base_importance = 0.8
+[[edge_types]]
+name = "about"
+desc = "Connects to a topic"
+weight = 0.25
+"#;
+        let mut presets = crate::profile::PRESETS.to_vec();
+        presets.push(Preset {
+            id: "custom",
+            text: overlay,
+        });
+        let vocab =
+            resolve(&ids(&["default", "custom"]), &presets, None).unwrap_or_else(|e| panic!("{e}"));
+        let compiled = crate::profile::compile(&vocab).unwrap_or_else(|e| panic!("{e}"));
 
-            resolve(
-                &ids(&["x"]),
-                &DEFAULT_RESERVED,
-                &[Preset { id: "x", text }],
-                None,
-            )
-        };
-
+        assert_eq!(compiled.base_importance("fact"), 0.8);
+        assert!(!compiled.is_actor("person"));
+        assert_eq!(compiled.weight("about"), 0.25);
         assert_eq!(
-            err(with("[[entity_types]]\nprefix = \"person\"\ndesc = \"d\"")),
-            "profile 'x': entity prefix 'person' is built in and cannot be redefined"
-        );
-        assert_eq!(
-            err(with(
-                "[[categories]]\nname = \"fact\"\ndesc = \"d\"\nbase_importance = 0.5"
-            )),
-            "profile 'x': category 'fact' is built in and cannot be redefined"
-        );
-        assert_eq!(
-            err(with(
-                "[[edge_types]]\nname = \"supersedes\"\ndesc = \"d\"\nfrom = [\"person\"]\nto = [\"person\"]\nweight = 0.5"
-            )),
-            "profile 'x': edge type 'supersedes' is built in and cannot be redefined"
+            compiled
+                .edge_for(EdgeRole::Mention)
+                .map(|def| def.name.as_str()),
+            Some("about")
         );
     }
 
     #[test]
     fn an_edge_endpoint_that_nothing_defines_is_an_error() {
-        let text = "id = \"x\"\n[[edge_types]]\nname = \"e\"\ndesc = \"d\"\nfrom = [\"person\"]\nto = [\"ghost\"]\nweight = 0.5";
-        let res = resolve(
-            &ids(&["x"]),
-            &DEFAULT_RESERVED,
-            &[Preset { id: "x", text }],
-            None,
-        );
+        let text = "id = \"x\"\n[[edge_types]]\nname = \"e\"\ndesc = \"d\"\nfrom = [\"ghost\"]\nto = [\"ghost\"]\nweight = 0.5";
+        let res = resolve(&ids(&["x"]), &[Preset { id: "x", text }], None);
 
         assert_eq!(
             err(res),
-            "profile 'x': edge type 'e' to 'ghost', which no listed profile or built-in defines"
+            "profile 'x': edge type 'e' from 'ghost', which no listed profile defines"
         );
     }
 
     #[test]
-    fn an_endpoint_may_come_from_a_built_in_or_another_listed_profile() {
+    fn an_endpoint_may_come_from_another_profile() {
         let text = "id = \"x\"\n[[edge_types]]\nname = \"e\"\ndesc = \"d\"\nfrom = [\"goal\"]\nto = [\"person\"]\nweight = 0.5";
         let mut ps = presets();
-
+        ps.push(crate::profile::PRESETS[0]);
         ps.push(Preset { id: "x", text });
 
-        assert!(
-            err(resolve(
-                &ids(&["product", "x"]),
-                &DEFAULT_RESERVED,
-                &ps,
-                None
-            ))
-            .is_empty()
-        );
-        assert!(err(resolve(&ids(&["x"]), &DEFAULT_RESERVED, &ps, None)).contains("'goal'"));
+        assert!(err(resolve(&ids(&["default", "product", "x"]), &ps, None)).is_empty());
+        assert!(err(resolve(&ids(&["x"]), &ps, None)).contains("'goal'"));
     }
 
     #[test]
@@ -419,13 +417,8 @@ weight = 0.5
         )
         .unwrap_or_else(|e| panic!("{e}"));
 
-        let v = resolve(
-            &ids(&["coding", "acme"]),
-            &DEFAULT_RESERVED,
-            &presets(),
-            Some(dir.path()),
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
+        let v = resolve(&ids(&["coding", "acme"]), &presets(), Some(dir.path()))
+            .unwrap_or_else(|e| panic!("{e}"));
 
         assert!(v.entity_types.iter().any(|t| t.prefix == "queue"));
         assert!(v.entity_types.iter().any(|t| t.prefix == "module"));
@@ -438,12 +431,7 @@ weight = 0.5
         std::fs::write(dir.path().join("coding.toml"), "id = \"coding\"")
             .unwrap_or_else(|e| panic!("{e}"));
 
-        let res = resolve(
-            &ids(&["coding"]),
-            &DEFAULT_RESERVED,
-            &presets(),
-            Some(dir.path()),
-        );
+        let res = resolve(&ids(&["coding"]), &presets(), Some(dir.path()));
 
         assert!(err(res).contains("reuses the id of a preset"));
     }
@@ -455,7 +443,7 @@ weight = 0.5
         std::fs::write(dir.path().join("acme.toml"), "id = \"other\"")
             .unwrap_or_else(|e| panic!("{e}"));
 
-        let res = resolve(&ids(&["acme"]), &DEFAULT_RESERVED, &[], Some(dir.path()));
+        let res = resolve(&ids(&["acme"]), &[], Some(dir.path()));
         let msg = err(res);
 
         assert!(msg.contains("acme.toml"));
@@ -469,7 +457,7 @@ weight = 0.5
 
         std::fs::write(dir.path().join("big.toml"), body).unwrap_or_else(|e| panic!("{e}"));
 
-        let res = resolve(&ids(&["big"]), &DEFAULT_RESERVED, &[], Some(dir.path()));
+        let res = resolve(&ids(&["big"]), &[], Some(dir.path()));
 
         assert!(err(res).contains("the limit is 65536"));
     }
@@ -484,7 +472,7 @@ weight = 0.5
         std::os::unix::fs::symlink(&real, dir.path().join("linked.toml"))
             .unwrap_or_else(|e| panic!("{e}"));
 
-        let res = resolve(&ids(&["linked"]), &DEFAULT_RESERVED, &[], Some(dir.path()));
+        let res = resolve(&ids(&["linked"]), &[], Some(dir.path()));
 
         assert!(err(res).contains("must be a regular file"));
     }
@@ -496,7 +484,7 @@ weight = 0.5
         std::fs::write(dir.path().join("acme.toml"), "id = \"acme\"\nnope = 1")
             .unwrap_or_else(|e| panic!("{e}"));
 
-        let res = resolve(&ids(&["acme"]), &DEFAULT_RESERVED, &[], Some(dir.path()));
+        let res = resolve(&ids(&["acme"]), &[], Some(dir.path()));
         let msg = err(res);
 
         assert!(msg.contains("acme.toml"));
@@ -508,15 +496,7 @@ weight = 0.5
         let dir = temp_dir("memory-profile-empty-");
         let missing = dir.path().join("none");
 
-        assert!(err(resolve(&[], &DEFAULT_RESERVED, &[], Some(&missing))).is_empty());
-        assert!(
-            err(resolve(
-                &ids(&["x"]),
-                &DEFAULT_RESERVED,
-                &[],
-                Some(&missing)
-            ))
-            .contains("unknown profile 'x'")
-        );
+        assert!(err(resolve(&[], &[], Some(&missing))).is_empty());
+        assert!(err(resolve(&ids(&["x"]), &[], Some(&missing))).contains("unknown profile 'x'"));
     }
 }

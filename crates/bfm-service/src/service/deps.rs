@@ -15,6 +15,7 @@ use crate::embeddings::Embeddings;
 use crate::fault::Fault;
 use crate::http::TransportFuture;
 use crate::ingest_log::{LogEntry, append_log_entry};
+use crate::profile::{self, Vocabulary as ProfileVocabulary};
 use crate::sanitize::NeverStoreRule;
 
 pub type LogSink =
@@ -22,6 +23,7 @@ pub type LogSink =
 
 pub struct ServiceDeps<S: StorageLike + 'static> {
     pub cfg: Config,
+    pub profile_dir: Option<PathBuf>,
     pub storage: Arc<S>,
     pub embeddings: Option<Arc<dyn Embeddings>>,
     pub never_store: Vec<NeverStoreRule>,
@@ -34,6 +36,7 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
     pub fn new(cfg: Config, storage: Arc<S>) -> Self {
         Self {
             cfg,
+            profile_dir: None,
             storage,
             embeddings: None,
             never_store: Vec::new(),
@@ -54,6 +57,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) clock: Clock,
     pub(crate) feedback: FeedbackWindows,
     pub(crate) vocab: Arc<Vocabulary>,
+    profile: ProfileVocabulary,
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) sources: sources::SourceStore,
     pub(crate) recorder: recorder::Recorder,
@@ -77,10 +81,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 })
             }
         };
-        let vocab = Arc::new(
-            crate::profile::compile(&crate::profile::Vocabulary::default())
-                .map_err(Fault::internal)?,
-        );
+        let (profile, vocab) = profile::load_configured(&deps.cfg, deps.profile_dir.as_deref())
+            .map_err(Fault::internal)?;
+        let vocab = Arc::new(vocab);
         let recorder = recorder::Recorder::spawn(Arc::clone(&deps.storage), data_dir.clone());
         Ok(Self {
             data_dir,
@@ -89,11 +92,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             embeddings: deps.embeddings,
             sink,
             settings,
-            policy: PolicyReader::new(deps.never_store, Arc::clone(&vocab)),
+            policy: PolicyReader::new(
+                deps.never_store,
+                Arc::clone(&vocab),
+                profile.instructions.judge.clone(),
+            ),
             clock: deps.clock,
             feedback: FeedbackWindows::new(),
             projections: Arc::new(projection::Projections::new(Arc::clone(&vocab))),
             vocab,
+            profile,
             sources: sources::SourceStore::default(),
             recorder,
             warming: std::sync::atomic::AtomicBool::new(false),
@@ -113,6 +121,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     #[must_use]
     pub fn vocab(&self) -> &Vocabulary {
         &self.vocab
+    }
+
+    #[must_use]
+    pub fn profile(&self) -> &ProfileVocabulary {
+        &self.profile
     }
 
     #[must_use]

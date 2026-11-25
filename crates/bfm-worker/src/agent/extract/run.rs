@@ -145,7 +145,10 @@ mod tests {
         CompletionResult, LlmOptions, SessionRequest, Transport, TransportFuture, TransportRequest,
         create_llm_client,
     };
-    use bfm_service::profile::{Category, EdgeType, EntityType, Instructions, Vocabulary};
+    use bfm_core::vocab::EdgeRole;
+    use bfm_service::profile::{
+        Category, EdgeType, EntityType, Instructions, Vocabulary, compile, default_profile,
+    };
 
     type Replies = Arc<Mutex<Vec<ToolReply>>>;
 
@@ -249,27 +252,31 @@ mod tests {
                 prefix: "module".to_owned(),
                 desc: "A component".to_owned(),
                 actor: false,
+                dashed: false,
+                extract: true,
             }],
             categories: vec![Category {
                 name: "fix_pattern".to_owned(),
                 desc: "A fix".to_owned(),
                 base_importance: 0.7,
+                extract: true,
             }],
             edge_types: vec![EdgeType {
-                name: "depends_on".to_owned(),
+                name: "relation".to_owned(),
                 desc: "Needs".to_owned(),
                 from: vec!["module".to_owned()],
                 to: vec!["module".to_owned()],
                 weight: 0.6,
                 timeless: false,
+                role: Some(EdgeRole::Label),
             }],
         }
     }
 
-    fn opts(vocab: Vocabulary, limits: Option<Limits>) -> ToolOptions {
+    fn opts(vocab: &Vocabulary, limits: Option<Limits>) -> ToolOptions {
         ToolOptions {
             guidance: None,
-            vocab: Arc::new(Vocab::new(&vocab)),
+            vocab: Arc::new(Vocab::new(vocab)),
             lookup: Arc::new(NoLookup),
             aliases: Vec::new(),
             batch: "b1".to_owned(),
@@ -284,16 +291,16 @@ mod tests {
         let (c, _) = client(vec![
             call(
                 "add_note",
-                r#"{"text":"Billing depends on auth","kind":"fact","about":"module:billing"}"#,
+                r#"{"text":"Billing depends on auth","kind":"fix_pattern","about":"module:billing"}"#,
             ),
             call(
                 "link",
-                r#"{"from":"module:billing","to":"module:auth","type":"depends_on","note":"n1"}"#,
+                r#"{"from":"module:billing","to":"module:auth","type":"relation","note":"n1"}"#,
             ),
             Event::Done,
         ]);
 
-        let got = extract_via_tools(&c, &turns(), opts(profile(), None)).await;
+        let got = extract_via_tools(&c, &turns(), opts(&profile(), None)).await;
         let Ok(got) = got else {
             panic!("extraction failed");
         };
@@ -305,9 +312,49 @@ mod tests {
         );
         assert_eq!(
             got.output.facts[0].relations,
-            vec![("depends_on".to_owned(), "module:auth".to_owned())]
+            vec![("relation".to_owned(), "module:auth".to_owned())]
         );
         assert_eq!(got.steps.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn explicit_none_advertises_an_open_category_and_no_link_tool() {
+        let cfg = bfm_service::config::parse_config(
+            &serde_json::json!({"default_ontology": "none"}),
+            &bfm_core::compat::Env::new(),
+            "/fixture-home",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let (profile, _) =
+            bfm_service::profile::load_configured(&cfg, None).unwrap_or_else(|e| panic!("{e}"));
+        let options = opts(&profile, None);
+        let tools = tool_set(Arc::clone(&options.vocab));
+        let Some(note) = tools.find("add_note") else {
+            panic!("schemaless extraction needs add_note");
+        };
+        assert_eq!(
+            note.spec.schema["properties"]["kind"],
+            serde_json::json!({"type": "string"})
+        );
+        assert!(tools.find("link").is_none());
+
+        let (c, replies) = client(vec![
+            call(
+                "add_note",
+                r#"{"text":"Billing needs a retry","kind":"bad-name"}"#,
+            ),
+            call(
+                "add_note",
+                r#"{"text":"Billing needs a retry","kind":"retry_case"}"#,
+            ),
+            Event::Done,
+        ]);
+        let got = extract_via_tools(&c, &turns(), options).await;
+        let held = replies.lock().map(|g| g.clone()).unwrap_or_default();
+
+        assert!(!held[0].ok);
+        assert!(held[1].ok);
+        assert!(got.is_ok_and(|g| g.output.facts[0].category == "retry_case"));
     }
 
     #[tokio::test]
@@ -324,7 +371,7 @@ mod tests {
             Event::Done,
         ]);
 
-        let got = extract_via_tools(&c, &turns(), opts(Vocabulary::default(), None)).await;
+        let got = extract_via_tools(&c, &turns(), opts(default_profile(), None)).await;
         let Ok(got) = got else {
             panic!("extraction failed");
         };
@@ -352,7 +399,7 @@ mod tests {
             Event::Done,
         ]);
 
-        let got = extract_via_tools(&c, &turns(), opts(Vocabulary::default(), None)).await;
+        let got = extract_via_tools(&c, &turns(), opts(default_profile(), None)).await;
         let held = replies.lock().map(|g| g.clone()).unwrap_or_default();
 
         assert!(got.is_ok_and(|g| g.output.facts.is_empty()));
@@ -364,17 +411,17 @@ mod tests {
         let (c, _) = client(vec![
             call(
                 "add_note",
-                r#"{"text":"Auth is slow","kind":"fact","about":"module:auth"}"#,
+                r#"{"text":"Auth is slow","kind":"fix_pattern","about":"module:auth"}"#,
             ),
             call("alias", r#"{"name":"auth service","entity":"module:auth"}"#),
             call(
                 "add_note",
-                r#"{"text":"Auth service needs a retry","kind":"fact","about":"auth service"}"#,
+                r#"{"text":"Auth service needs a retry","kind":"fix_pattern","about":"auth service"}"#,
             ),
             Event::Done,
         ]);
 
-        let got = extract_via_tools(&c, &turns(), opts(profile(), None)).await;
+        let got = extract_via_tools(&c, &turns(), opts(&profile(), None)).await;
         let Ok(got) = got else {
             panic!("extraction failed");
         };
@@ -396,7 +443,7 @@ mod tests {
             Event::Done,
         ]);
 
-        let got = extract_via_tools(&c, &turns(), opts(profile(), None)).await;
+        let got = extract_via_tools(&c, &turns(), opts(&profile(), None)).await;
         let held = replies.lock().map(|g| g.clone()).unwrap_or_default();
 
         assert!(got.is_ok_and(|g| g.corrections.is_empty()));
@@ -427,22 +474,18 @@ mod tests {
         }
     }
 
-    fn stored_opts() -> ToolOptions {
+    fn stored_opts(profile: &Vocabulary) -> ToolOptions {
         let files = vec![
             stored("mem-aaaaaaaa", "work", "Auth tokens last 15 minutes", false),
             stored("mem-bbbbbbbb", "other", "Auth keys rotate monthly", false),
             stored("mem-cccccccc", "work", "Auth tokens last 5 minutes", true),
         ];
         let table = bfm_core::entity_alias::build_alias_table(&[]);
-        let mut o = opts(profile(), None);
+        let compiled = compile(profile).unwrap_or_else(|e| panic!("{e}"));
+        let mut o = opts(profile, None);
 
         o.lookup = Arc::new(crate::agent::extract::lookup::Snapshot::build(
-            &files,
-            table,
-            1.8e12,
-            "work",
-            &bfm_service::profile::compile(&bfm_service::profile::Vocabulary::default())
-                .unwrap_or_else(|e| panic!("{e}")),
+            &files, table, 1.8e12, "work", &compiled,
         ));
 
         o
@@ -450,12 +493,46 @@ mod tests {
 
     async fn run_calls(calls: Vec<Event>) -> (Extracted, Vec<ToolReply>) {
         let (c, replies) = client(calls);
-        let Ok(got) = extract_via_tools(&c, &turns(), stored_opts()).await else {
+        let Ok(got) = extract_via_tools(&c, &turns(), stored_opts(&profile())).await else {
             panic!("extraction failed");
         };
         let held = replies.lock().map(|g| g.clone()).unwrap_or_default();
 
         (got, held)
+    }
+
+    #[tokio::test]
+    async fn a_custom_raw_link_targets_a_stored_note() {
+        let mut profile = profile();
+        profile.edge_types.push(EdgeType {
+            name: "backs".to_owned(),
+            desc: "Backs a stored note".to_owned(),
+            from: Vec::new(),
+            to: Vec::new(),
+            weight: 0.8,
+            timeless: true,
+            role: Some(EdgeRole::Link),
+        });
+        let options = stored_opts(&profile);
+        let (c, _) = client(vec![
+            call(
+                "add_note",
+                r#"{"text":"Billing depends on auth","kind":"fix_pattern"}"#,
+            ),
+            call(
+                "link",
+                r#"{"from":"n1","to":"mem-aaaaaaaa","type":"backs"}"#,
+            ),
+            Event::Done,
+        ]);
+
+        let Ok(got) = extract_via_tools(&c, &turns(), options).await else {
+            panic!("extraction failed");
+        };
+        assert_eq!(
+            got.output.facts[0].links,
+            [("backs".to_owned(), "mem-aaaaaaaa".to_owned())]
+        );
     }
 
     #[tokio::test]
@@ -519,7 +596,7 @@ mod tests {
         let (got, held) = run_calls(vec![
             call(
                 "add_note",
-                r#"{"text":"Billing depends on auth","kind":"fact","about":"module:billing"}"#,
+                r#"{"text":"Billing depends on auth","kind":"fix_pattern","about":"module:billing"}"#,
             ),
             call("correct", r#"{"target":"n1","text":"Billing needs auth"}"#),
             Event::Done,
@@ -624,7 +701,7 @@ mod tests {
             max_consecutive_errors: 4,
         };
 
-        let got = extract_via_tools(&c, &turns(), opts(profile(), Some(lim))).await;
+        let got = extract_via_tools(&c, &turns(), opts(&profile(), Some(lim))).await;
 
         assert!(got.is_err_and(|e| e.message.contains("every tool step")));
     }
@@ -633,7 +710,7 @@ mod tests {
     async fn an_empty_batch_opens_no_session() {
         let (c, _) = client(Vec::new());
 
-        let got = extract_via_tools(&c, &[], opts(profile(), None)).await;
+        let got = extract_via_tools(&c, &[], opts(&profile(), None)).await;
 
         assert!(got.is_ok_and(|g| g.output.facts.is_empty() && g.steps.is_empty()));
     }

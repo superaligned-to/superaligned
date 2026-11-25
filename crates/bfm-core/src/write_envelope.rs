@@ -16,7 +16,7 @@ use crate::json::num;
 use crate::types::{
     ImportanceScore, MemoryFrontmatter, MemoryLink, MemorySubject, MemoryWrite, ProvenanceSource,
 };
-use crate::vocab::Vocabulary;
+use crate::vocab::{NAME_MAX, Vocabulary};
 use serde_json::Value;
 
 /// The write input, one field per Node property.
@@ -136,7 +136,12 @@ pub fn compose_memory_envelope_in(
     let content = content.to_owned();
 
     let category = input.category.trim();
-    if !vocab.knows(category) {
+    if !vocab.accepts_category(category) {
+        if vocab.categories().is_empty() {
+            return Err(fatal(format!(
+                "category must start with a lowercase letter and use only lowercase letters, digits and underscores, up to {NAME_MAX} characters"
+            )));
+        }
         return Err(fatal(format!(
             "category must be one of: {}",
             vocab.names().join(", ")
@@ -457,6 +462,37 @@ mod tests {
             message.starts_with("category must be one of: fact, decision"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn an_open_vocabulary_seals_undeclared_categories_and_links() {
+        let vocab = Vocabulary::default();
+        let mut write = input("a plain statement with no scoring signals");
+        write.category = "local_note".to_owned();
+        write.links = Some(vec![MemoryLink::new("rests_on", "m2")]);
+        let sealed =
+            compose_memory_envelope_in(&write, &context(), ComposeOptions::default(), &vocab)
+                .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(sealed.frontmatter.category_name(), Some("local_note"));
+        assert_eq!(
+            sealed.frontmatter.get("links"),
+            Some(&serde_json::json!([
+                {"kind": "rests_on", "targetId": "m2"}
+            ]))
+        );
+        let score = score_importance_in(&write.content, &write.category, &vocab, &[]);
+        assert_eq!(score.score, 0.4);
+        assert_eq!(score.reasons, ["category local_note"]);
+
+        write.category = "not-a-category".to_owned();
+        assert!(
+            score_importance_in(&write.content, &write.category, &vocab, &[])
+                .reasons
+                .is_empty()
+        );
+        let invalid =
+            compose_memory_envelope_in(&write, &context(), ComposeOptions::default(), &vocab);
+        assert!(invalid.is_err_and(|err| err.message.starts_with("category must start")));
     }
 
     #[test]

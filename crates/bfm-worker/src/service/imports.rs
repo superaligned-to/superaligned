@@ -35,8 +35,7 @@ use bfm_service::persist::{Judge, PersistDeps, VectorIndex};
 use crate::judge::LlmJudge;
 use bfm_service::sanitize::{NeverStoreRule, screen_content};
 
-use bfm_service::profile::compile;
-use bfm_service::service::{IngestPolicy, vocabulary_for};
+use bfm_service::service::IngestPolicy;
 
 use super::Worker;
 use bfm_service::service::Clock;
@@ -64,8 +63,7 @@ struct JobDeps<S: StorageLike + 'static> {
     judge: bool,
     vocab: Arc<Vocab>,
     guidance: Option<String>,
-    engine: Arc<Vocabulary>,
-    default_vocab: Arc<Vocabulary>,
+    compiled_vocab: Arc<Vocabulary>,
     judge_fragment: Option<String>,
     timeout_ms: u64,
     lookup: tokio::sync::OnceCell<Arc<Snapshot>>,
@@ -96,7 +94,7 @@ impl<S: StorageLike + 'static> JobDeps<S> {
                     table,
                     (self.clock.wall_ms)(),
                     &self.namespace,
-                    &self.default_vocab,
+                    &self.compiled_vocab,
                 )))
             })
             .await?;
@@ -171,7 +169,7 @@ impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
             let judge = self.judge.then(|| LlmJudge(&self.client));
             let result = persist_via_facts(
                 &PersistDeps {
-                    vocab: &self.engine,
+                    vocab: &self.compiled_vocab,
                     judge_fragment: self.judge_fragment.as_deref(),
                     storage: &*self.storage,
                     vectors: wiring.as_ref().map(|v| v as &dyn VectorIndex),
@@ -285,7 +283,7 @@ impl<S: StorageLike + 'static> Worker<S> {
                 _ => Some(source.val.clone()),
             },
         };
-        let deps = self.job_deps(context, &slug, &policy, req)?;
+        let deps = self.job_deps(context, &slug, &policy, req);
         let id = self.imports.start(ImportJobStart {
             namespace: context.write_namespace.to_owned(),
             slug,
@@ -305,10 +303,8 @@ impl<S: StorageLike + 'static> Worker<S> {
         slug: &str,
         policy: &IngestPolicy,
         req: &StartImport,
-    ) -> Result<JobDeps<S>, Fault> {
-        let vocabulary = vocabulary_for(self.cfg()).map_err(Fault::internal)?;
-
-        Ok(JobDeps {
+    ) -> JobDeps<S> {
+        JobDeps {
             storage: self.storage_arc(),
             client: self.client.clone(),
             embeddings: self.embeddings_arc(),
@@ -321,15 +317,14 @@ impl<S: StorageLike + 'static> Worker<S> {
             never_store: policy.never_store.clone(),
             threshold: policy.semantic_dedup_threshold,
             judge: policy.judge_enabled,
-            vocab: Arc::new(Vocab::new(&vocabulary)),
+            vocab: Arc::new(Vocab::new(self.profile())),
             guidance: policy.guidance.clone(),
-            engine: Arc::new(compile(&vocabulary).map_err(Fault::internal)?),
-            default_vocab: Arc::new(self.vocab().clone()),
-            judge_fragment: vocabulary.instructions.judge.clone(),
+            compiled_vocab: Arc::clone(&policy.vocab),
+            judge_fragment: policy.judge_fragment.clone(),
             timeout_ms: u64::from(self.cfg().llm_timeout_ms),
             lookup: tokio::sync::OnceCell::new(),
             book: std::sync::Mutex::new(None),
-        })
+        }
     }
 
     async fn load_import_source(

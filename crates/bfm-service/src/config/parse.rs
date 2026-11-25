@@ -55,6 +55,7 @@ enum_field!(BackupDriver, None => "none", Filesystem => "filesystem");
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub data_dir: String,
+    pub default_ontology: String,
     pub profiles: Vec<String>,
     pub listen_address: String,
     pub public_url: Option<String>,
@@ -163,6 +164,7 @@ impl Config {
         };
         Self {
             data_dir: string_of(object, "data_dir"),
+            default_ontology: string_of(object, "default_ontology"),
             profiles: strings_of(object, "profiles"),
             listen_address: string_of(object, "listen_address"),
             public_url: optional_string_of(object, "public_url"),
@@ -350,7 +352,25 @@ impl Config {
     }
 
     #[must_use]
+    pub fn profile_ids(&self) -> Vec<String> {
+        if self.default_ontology == "none" {
+            return self.profiles.clone();
+        }
+        std::iter::once(&self.default_ontology)
+            .chain(
+                self.profiles
+                    .iter()
+                    .filter(|&id| id != &self.default_ontology),
+            )
+            .cloned()
+            .collect()
+    }
+
+    #[must_use]
     pub fn invariant(&self) -> Option<String> {
+        if !crate::profile::valid_id(&self.default_ontology) {
+            return Some("default_ontology must be a profile id, not a path".to_owned());
+        }
         config_invariant(
             self.ingest_log_max_age_days,
             self.ingest_log_retention_days,
@@ -561,6 +581,10 @@ impl Config {
         let mut object: Vec<(String, Value)> = Vec::with_capacity(FIELDS.len());
         let mut put = |key: &str, value: Value| object.push((key.to_owned(), value));
         put("data_dir", Value::String(self.data_dir.clone()));
+        put(
+            "default_ontology",
+            Value::String(self.default_ontology.clone()),
+        );
         put("profiles", string_array(&self.profiles));
         put("listen_address", Value::String(self.listen_address.clone()));
         put_optional(&mut put, "public_url", self.public_url.as_deref());
@@ -870,6 +894,10 @@ mod tests {
                 "ingest_log_max_age_days (2) must exceed ingest_log_retention_days (14)",
             ),
             (
+                r#"{"default_ontology":"../support.toml"}"#,
+                "default_ontology must be a profile id, not a path",
+            ),
+            (
                 r#"{"profiles":"coding"}"#,
                 "invalid config - profiles: Expected array, received string",
             ),
@@ -886,6 +914,10 @@ mod tests {
                 "profiles lists coding twice",
             ),
             (
+                r#"{"profiles":["default","coding","default"]}"#,
+                "profiles lists default twice",
+            ),
+            (
                 r#"{"storage_driver":"postgres"}"#,
                 "database_url is required for postgres storage",
             ),
@@ -895,6 +927,30 @@ mod tests {
             ),
         ] {
             assert_eq!(error_of(raw), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn profile_ids_list_the_base_once_before_the_overlays() {
+        let cases: &[(&str, &[&str])] = &[
+            ("{}", &["default"]),
+            (
+                r#"{"profiles":["coding","default","org"]}"#,
+                &["default", "coding", "org"],
+            ),
+            (r#"{"default_ontology":"none"}"#, &[]),
+            (
+                r#"{"default_ontology":"none","profiles":["coding","default"]}"#,
+                &["coding", "default"],
+            ),
+            (
+                r#"{"default_ontology":"org","profiles":["coding","org","product"]}"#,
+                &["org", "coding", "product"],
+            ),
+        ];
+        for &(raw, expected) in cases {
+            let config = parse(raw).unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(config.profile_ids().as_slice(), expected, "{raw}");
         }
     }
 

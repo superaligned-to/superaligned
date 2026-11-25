@@ -3,10 +3,10 @@
 //! later patch changes. Each parser takes the request value as sent and
 //! refuses the whole request on the first invalid entry.
 
-use bfm_core::graph::types::RELATION;
+use bfm_core::graph::types::{RELATION, SUPERSEDES};
 use bfm_core::temporal::parse_instant;
 use bfm_core::types::{MemoryLink, ProvenanceSource, SourceOrigin};
-use bfm_core::vocab::Vocabulary;
+use bfm_core::vocab::{NAME_MAX, Vocabulary};
 use serde_json::{Map, Value};
 
 use crate::fault::Fault;
@@ -145,11 +145,16 @@ pub(crate) fn parse_links(raw: &Value, vocab: &Vocabulary) -> Result<Vec<MemoryL
         .enumerate()
     {
         let at = format!("links[{i}]");
-        let Some(kind) = o
-            .get("kind")
-            .and_then(Value::as_str)
-            .filter(|k| vocab.is_link(k))
-        else {
+        let raw_kind = o.get("kind").and_then(Value::as_str);
+        let Some(kind) = raw_kind.filter(|k| vocab.is_link(k)) else {
+            if vocab.edges().is_empty() {
+                if raw_kind == Some(SUPERSEDES) {
+                    return bad(format!("{at}.kind {SUPERSEDES} is reserved for lifecycle"));
+                }
+                return bad(format!(
+                    "{at}.kind must start with a lowercase letter and use only lowercase letters, digits and underscores, up to {NAME_MAX} characters"
+                ));
+            }
             return bad(format!(
                 "{at}.kind must be one of: {}",
                 vocab.link_names().join(", ")
@@ -241,8 +246,7 @@ mod tests {
     const NOW: &str = "2026-03-01T00:00:00.000Z";
 
     fn vocab() -> Vocabulary {
-        crate::profile::compile(&crate::profile::Vocabulary::default())
-            .unwrap_or_else(|e| panic!("{e}"))
+        crate::profile::compile(crate::profile::default_profile()).unwrap_or_else(|e| panic!("{e}"))
     }
 
     fn refusal<T: std::fmt::Debug>(res: Result<T, Fault>) -> String {
@@ -337,6 +341,20 @@ mod tests {
                 {"kind": "supports", "targetId": "mem-aaaaaaaa"}
             ])),
             "links[1] repeats an earlier link"
+        );
+    }
+
+    #[test]
+    fn an_open_vocabulary_checks_link_names_and_reserves_supersedes() {
+        let vocab = Vocabulary::default();
+        let link = |kind: &str| json!([{"kind": kind, "targetId": "mem-aaaaaaaa"}]);
+        assert!(parse_links(&link("rests_on"), &vocab).is_ok());
+        let malformed = refusal(parse_links(&link("bad-name"), &vocab));
+        assert!(malformed.starts_with("links[0].kind must start with a lowercase letter"));
+        let reserved = refusal(parse_links(&link(SUPERSEDES), &vocab));
+        assert_eq!(
+            reserved,
+            "links[0].kind supersedes is reserved for lifecycle"
         );
     }
 

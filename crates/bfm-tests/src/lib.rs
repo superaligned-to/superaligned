@@ -32,7 +32,7 @@ pub use bfm_store::testing::{TempDir, bound_dir, temp_dir};
 
 #[must_use]
 pub fn vocab() -> bfm_core::vocab::Vocabulary {
-    bfm_service::profile::compile(&bfm_service::profile::Vocabulary::default())
+    bfm_service::profile::compile(bfm_service::profile::default_profile())
         .unwrap_or_else(|e| panic!("{e}"))
 }
 

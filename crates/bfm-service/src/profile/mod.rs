@@ -1,5 +1,10 @@
 //! Extraction profiles: presets, bounds and the public profile types.
 
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use crate::config::Config;
+
 mod compile;
 mod parse;
 mod resolve;
@@ -7,11 +12,15 @@ mod types;
 
 pub use compile::compile;
 pub(crate) use parse::parse_profile;
-pub use resolve::resolve;
-pub use types::{Category, DEFAULT_RESERVED, EdgeType, EntityType, Instructions, Vocabulary};
-pub(crate) use types::{Preset, Profile, Reserved};
+use resolve::resolve;
+pub use types::{Category, EdgeType, EntityType, Instructions, Vocabulary};
+pub(crate) use types::{Preset, Profile};
 
-pub const PRESETS: &[Preset] = &[
+pub(crate) const PRESETS: &[Preset] = &[
+    Preset {
+        id: "default",
+        text: include_str!("../../profiles/default.toml"),
+    },
     Preset {
         id: "coding",
         text: include_str!("../../profiles/coding.toml"),
@@ -25,6 +34,29 @@ pub const PRESETS: &[Preset] = &[
         text: include_str!("../../profiles/org.toml"),
     },
 ];
+
+#[must_use]
+pub fn directory(home: &str) -> PathBuf {
+    PathBuf::from(bfm_core::compat::state_dir(home)).join("profiles")
+}
+
+pub fn load_configured(
+    cfg: &Config,
+    dir: Option<&Path>,
+) -> Result<(Vocabulary, bfm_core::vocab::Vocabulary), String> {
+    let profile =
+        resolve(&cfg.profile_ids(), PRESETS, dir).map_err(|err| format!("profiles: {err}"))?;
+    let vocab = compile(&profile).map_err(|err| format!("profiles: {err}"))?;
+    Ok((profile, vocab))
+}
+
+#[must_use]
+pub fn default_profile() -> &'static Vocabulary {
+    static DEFAULT: LazyLock<Vocabulary> = LazyLock::new(|| {
+        resolve(&["default".to_owned()], PRESETS, None).unwrap_or_else(|err| panic!("{err}"))
+    });
+    &DEFAULT
+}
 
 pub const EXTRACT_MAX: usize = 2000;
 pub const JUDGE_MAX: usize = 600;
@@ -79,7 +111,7 @@ mod preset_tests {
     }
 
     fn vocab(list: &[&str]) -> Vocabulary {
-        match resolve(&ids(list), &DEFAULT_RESERVED, PRESETS, None) {
+        match resolve(&ids(list), PRESETS, None) {
             Ok(v) => v,
             Err(e) => panic!("{e}"),
         }
@@ -96,51 +128,34 @@ mod preset_tests {
     }
 
     #[test]
-    fn each_preset_resolves_alone_with_its_documented_counts() {
-        let coding = vocab(&["coding"]);
+    fn default_profile_has_its_documented_types() {
+        let v = vocab(&["default"]);
         assert_eq!(
-            (
-                coding.entity_types.len(),
-                coding.categories.len(),
-                coding.edge_types.len()
-            ),
-            (5, 2, 3)
-        );
-
-        let product = vocab(&["product"]);
-        assert_eq!(
-            (
-                product.entity_types.len(),
-                product.categories.len(),
-                product.edge_types.len()
-            ),
-            (5, 2, 3)
-        );
-
-        let org = vocab(&["org"]);
-        assert_eq!(
-            (
-                org.entity_types.len(),
-                org.categories.len(),
-                org.edge_types.len()
-            ),
-            (3, 1, 3)
+            (v.categories.len(), v.entity_types.len(), v.edge_types.len()),
+            (10, 4, 7)
         );
     }
 
     #[test]
-    fn the_three_presets_resolve_together_without_a_clash() {
-        let all = vocab(&["coding", "product", "org"]);
-
-        assert_eq!(all.entity_types.len(), 13);
-        assert_eq!(all.categories.len(), 5);
-        assert_eq!(all.edge_types.len(), 9);
+    fn presets_resolve_on_top_of_the_default() {
+        let all = vocab(&["default", "coding", "product", "org"]);
+        assert_eq!(
+            (
+                all.entity_types.len(),
+                all.categories.len(),
+                all.edge_types.len()
+            ),
+            (17, 15, 16)
+        );
+        assert!(resolve(&ids(&["coding"]), PRESETS, None).is_err());
+        assert!(resolve(&ids(&["org"]), PRESETS, None).is_err());
+        assert_eq!(vocab(&["product"]).categories.len(), 2);
     }
 
     #[test]
     fn preset_order_does_not_change_the_union() {
-        let a = vocab(&["coding", "product", "org"]);
-        let b = vocab(&["org", "product", "coding"]);
+        let a = vocab(&["default", "coding", "product", "org"]);
+        let b = vocab(&["default", "org", "product", "coding"]);
 
         let key = |v: &Vocabulary| {
             let mut e: Vec<String> = v.entity_types.iter().map(|t| t.prefix.clone()).collect();
@@ -158,7 +173,7 @@ mod preset_tests {
     #[test]
     fn every_preset_carries_all_three_step_fragments_within_the_caps() {
         for id in ["coding", "product"] {
-            let v = vocab(&[id]);
+            let v = vocab(&["default", id]);
             let i = &v.instructions;
 
             assert!(
@@ -173,7 +188,7 @@ mod preset_tests {
             );
         }
 
-        let org = vocab(&["org"]);
+        let org = vocab(&["default", "org"]);
         assert!(org.instructions.extract.is_some());
         assert!(org.instructions.judge.is_none());
     }

@@ -2,12 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use bfm_core::graph::types::CONTRADICTS;
 use bfm_core::json::{num, to_num};
 use bfm_core::pagination::scope_fingerprint;
 use bfm_core::temporal::{LifecycleKind, lifecycle_of, parse_instant};
 use bfm_core::types::MemoryFile;
-use bfm_core::vocab::Vocabulary;
+use bfm_core::vocab::{EdgeRole, Vocabulary};
 use serde_json::{Map, Value};
 
 use super::eff::{arr_s, n, obj, s};
@@ -189,63 +188,7 @@ fn collect(input: &ChangesInput<'_>, from: f64, to: f64) -> Vec<Value> {
         }
         events.push(Value::Object(fields));
     }
-    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
-    for file in input.memories {
-        let Some(ms) =
-            parse_instant(fm_text(file, "created")).filter(|m| m.is_finite() && in_window(*m))
-        else {
-            continue;
-        };
-        let Some(Value::Array(links)) = file.frontmatter.get("links") else {
-            continue;
-        };
-        for link in links {
-            if link.get("kind").and_then(Value::as_str) != Some(CONTRADICTS) {
-                continue;
-            }
-            let Some(target_id) = link.get("targetId").and_then(Value::as_str) else {
-                continue;
-            };
-            let Some(target) = input
-                .memories
-                .iter()
-                .find(|m| fm_text(m, "id") == target_id)
-            else {
-                continue;
-            };
-            let key = (
-                fm_text(file, "id").to_owned(),
-                fm_text(target, "id").to_owned(),
-            );
-            if !seen.insert(key) {
-                continue;
-            }
-            let mut fields = base(
-                "contradicted",
-                fm_text(target, "id"),
-                &iso(ms),
-                fm_text(target, "namespace"),
-            );
-            fields.insert(
-                "contradictedBy".to_owned(),
-                arr_s(&[fm_text(file, "id").to_owned()]),
-            );
-            let weight = link
-                .get("weight")
-                .and_then(Value::as_f64)
-                .unwrap_or_else(|| input.vocab.weight(CONTRADICTS));
-            fields.insert(
-                "edge".to_owned(),
-                obj(vec![
-                    ("from", s(fm_text(file, "id"))),
-                    ("to", s(fm_text(target, "id"))),
-                    ("kind", s(CONTRADICTS)),
-                    ("weight", n(weight)),
-                ]),
-            );
-            events.push(Value::Object(fields));
-        }
-    }
+    add_contradictions(input, in_window, &mut events);
     let wanted: Vec<&str> = match input.namespace {
         Some(ns) => vec![ns],
         None => input.namespaces.iter().map(String::as_str).collect(),
@@ -279,6 +222,73 @@ fn collect(input: &ChangesInput<'_>, from: f64, to: f64) -> Vec<Value> {
         events.push(Value::Object(fields));
     }
     events
+}
+
+fn add_contradictions(
+    input: &ChangesInput<'_>,
+    in_window: impl Fn(f64) -> bool,
+    events: &mut Vec<Value>,
+) {
+    let Some(def) = input.vocab.edge_for(EdgeRole::Contradiction) else {
+        return;
+    };
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    for file in input.memories {
+        let Some(ms) =
+            parse_instant(fm_text(file, "created")).filter(|m| m.is_finite() && in_window(*m))
+        else {
+            continue;
+        };
+        let Some(Value::Array(links)) = file.frontmatter.get("links") else {
+            continue;
+        };
+        for link in links {
+            if link.get("kind").and_then(Value::as_str) != Some(def.name.as_str()) {
+                continue;
+            }
+            let Some(target_id) = link.get("targetId").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(target) = input
+                .memories
+                .iter()
+                .find(|m| fm_text(m, "id") == target_id)
+            else {
+                continue;
+            };
+            let key = (
+                fm_text(file, "id").to_owned(),
+                fm_text(target, "id").to_owned(),
+            );
+            if !seen.insert(key) {
+                continue;
+            }
+            let mut fields = base(
+                "contradicted",
+                fm_text(target, "id"),
+                &iso(ms),
+                fm_text(target, "namespace"),
+            );
+            fields.insert(
+                "contradictedBy".to_owned(),
+                arr_s(&[fm_text(file, "id").to_owned()]),
+            );
+            let weight = link
+                .get("weight")
+                .and_then(Value::as_f64)
+                .unwrap_or(def.weight);
+            fields.insert(
+                "edge".to_owned(),
+                obj(vec![
+                    ("from", s(fm_text(file, "id"))),
+                    ("to", s(fm_text(target, "id"))),
+                    ("kind", s(def.name.as_str())),
+                    ("weight", n(weight)),
+                ]),
+            );
+            events.push(Value::Object(fields));
+        }
+    }
 }
 
 pub fn build_changes(input: &ChangesInput<'_>, req: &ChangesRequest) -> Result<Value, AdminError> {

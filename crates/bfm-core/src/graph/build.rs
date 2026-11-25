@@ -13,11 +13,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::entity_type::{classify_entity_subtype_in, majority_subtype};
 use crate::graph::types::{
-    ABOUT, CO_OCCURS, CONTRADICTS, GraphEdge, GraphNode, NodeKind, SUPERSEDES, edge_id,
-    entity_node_id, node_interval_of, resolved_entity_ref,
+    GraphEdge, GraphNode, NodeKind, SUPERSEDES, edge_id, entity_node_id, node_interval_of,
+    resolved_entity_ref,
 };
 use crate::types::MemoryFile;
-use crate::vocab::Vocabulary;
+use crate::vocab::{EdgeRole, Vocabulary};
 
 /// How many thread neighbours each memory links to on each side. A thread is a
 /// clique if every pair is joined, which is quadratic and drowns traversal in
@@ -174,6 +174,27 @@ pub(crate) fn entity_node(id: &str, namespace: &str) -> GraphNode {
     }
 }
 
+pub(crate) fn raw_link(
+    from: &GraphFacts,
+    kind: &str,
+    target: &str,
+    same_namespace: bool,
+    vocab: &Vocabulary,
+) -> Option<GraphEdge> {
+    if !vocab.is_link(kind) {
+        return None;
+    }
+    let mut edge = GraphEdge::new(from.id.as_str(), target, kind)
+        .stamped(vocab)
+        .confident(from.confidence);
+    // Only contradictions within a namespace may be walked backwards.
+    edge.bidirectional = same_namespace
+        && vocab
+            .edge_for(EdgeRole::Contradiction)
+            .is_some_and(|def| def.name == kind);
+    Some(edge)
+}
+
 /// The graph a set of records' facts make. An entity node takes the namespace
 /// of the first record that names it, so `facts` come grouped by namespace in
 /// the order the view lists them; order inside a namespace does not matter.
@@ -210,6 +231,9 @@ pub fn assemble<F: Borrow<GraphFacts>>(
         })
         .collect();
     let known = |id: &str| namespace_of.contains_key(id);
+    let mention_kind = vocab
+        .edge_for(EdgeRole::Mention)
+        .map(|def| def.name.as_str());
     let mut entities: HashMap<&str, (String, Option<String>)> = HashMap::new();
 
     for f in facts {
@@ -270,25 +294,21 @@ pub fn assemble<F: Borrow<GraphFacts>>(
                 }
                 add(edge);
             }
-            add(GraphEdge::new(id, entity, ABOUT).stamped(vocab));
+            if let Some(kind) = mention_kind {
+                add(GraphEdge::new(id, entity, kind).stamped(vocab));
+            }
         }
 
         for (link_kind, target_id) in &f.links {
             // A link to a record that is not in this corpus is a dangling
             // reference. Following it would either miss or, worse, cross a
             // namespace.
-            if !known(target_id) || !vocab.is_link(link_kind) {
-                continue;
+            if let Some(&namespace) = namespace_of.get(target_id.as_str())
+                && let Some(edge) =
+                    raw_link(f, link_kind, target_id, namespace == f.namespace, vocab)
+            {
+                add(edge);
             }
-            // A cross-namespace link is walked only from where it was written.
-            // The target cannot lead back across the namespace boundary.
-            let same_namespace =
-                namespace_of.get(target_id.as_str()) == Some(&f.namespace.as_str());
-            let mut edge = GraphEdge::new(id, target_id.clone(), link_kind)
-                .stamped(vocab)
-                .confident(f.confidence);
-            edge.bidirectional = link_kind == CONTRADICTS && same_namespace;
-            add(edge);
         }
 
         if let Some(successor) = f.superseded_by.as_deref()
@@ -319,7 +339,10 @@ pub fn assemble<F: Borrow<GraphFacts>>(
     // Keyed by `edge_id`, so the edges come out in id order.
     let edges: Vec<GraphEdge> = seen.into_values().collect();
     let mut mentions: BTreeMap<&str, usize> = BTreeMap::new();
-    for edge in edges.iter().filter(|edge| edge.kind == ABOUT) {
+    for edge in edges
+        .iter()
+        .filter(|edge| edge.label.is_none() && Some(edge.kind.as_str()) == mention_kind)
+    {
         *mentions.entry(edge.to.as_str()).or_default() += 1;
     }
     for node in nodes
@@ -337,9 +360,12 @@ pub fn assemble<F: Borrow<GraphFacts>>(
     BuiltGraph { nodes, edges }
 }
 
-/// The `co_occurs` chain a thread produces.
+/// The chains produced by the configured thread edge, grouped by namespace.
 #[must_use]
 pub fn thread_edges<F: Borrow<GraphFacts>>(facts: &[F], vocab: &Vocabulary) -> Vec<GraphEdge> {
+    let Some(thread) = vocab.edge_for(EdgeRole::Thread) else {
+        return Vec::new();
+    };
     let mut by_thread: BTreeMap<(&str, &str), Vec<&GraphFacts>> = BTreeMap::new();
     for f in facts {
         let f = f.borrow();
@@ -352,34 +378,39 @@ pub fn thread_edges<F: Borrow<GraphFacts>>(facts: &[F], vocab: &Vocabulary) -> V
         }
     }
 
-    let mut out: Vec<GraphEdge> = Vec::new();
+    let mut out = Vec::new();
     for bucket in by_thread.values_mut() {
-        bucket.sort_by(|a, b| {
-            let (at, bt) = (a.created_ms.unwrap_or(0.0), b.created_ms.unwrap_or(0.0));
-            if at != bt {
-                return at.partial_cmp(&bt).unwrap_or(std::cmp::Ordering::Equal);
-            }
-            // Equal timestamps are common inside one turn; id keeps the order
-            // stable so a rebuild produces the same graph.
-            a.id.cmp(&b.id)
-        });
-        for (index, f) in bucket.iter().enumerate() {
-            for step in 1..=THREAD_NEIGHBOUR_SPAN {
-                let Some(next) = bucket.get(index + step) else {
-                    break;
-                };
-                out.push(
-                    GraphEdge::new(f.id.clone(), next.id.clone(), CO_OCCURS)
-                        .stamped(vocab)
-                        // Adjacency in a thread is weaker evidence the further
-                        // apart the two turns are, so a chain link two steps
-                        // out is worth less than one.
-                        .confident(1.0 / (step as f64 + 1.0)),
-                );
-            }
-        }
+        chain_thread(bucket, &thread.name, vocab, |edge| out.push(edge));
     }
     out
+}
+
+pub(crate) fn chain_thread(
+    bucket: &mut [&GraphFacts],
+    kind: &str,
+    vocab: &Vocabulary,
+    mut add: impl FnMut(GraphEdge),
+) {
+    bucket.sort_by(|a, b| {
+        let (at, bt) = (a.created_ms.unwrap_or(0.0), b.created_ms.unwrap_or(0.0));
+        if at != bt {
+            return at.partial_cmp(&bt).unwrap_or(std::cmp::Ordering::Equal);
+        }
+        // Equal timestamps are common inside one turn; id keeps the order
+        // stable so a rebuild produces the same graph.
+        a.id.cmp(&b.id)
+    });
+    for (index, f) in bucket.iter().enumerate() {
+        for step in 1..=THREAD_NEIGHBOUR_SPAN {
+            let Some(next) = bucket.get(index + step) else {
+                break;
+            };
+            add(GraphEdge::new(f.id.clone(), next.id.clone(), kind)
+                .stamped(vocab)
+                // Adjacency further apart in a thread is weaker evidence.
+                .confident(1.0 / (step as f64 + 1.0)));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -582,7 +613,7 @@ mod tests {
             edges.len()
         );
         assert!(edges.len() <= many.len() * THREAD_NEIGHBOUR_SPAN);
-        assert!(edges.iter().all(|edge| edge.kind == CO_OCCURS));
+        assert!(edges.iter().all(|edge| edge.kind == "co_occurs"));
         assert!(
             edges
                 .iter()

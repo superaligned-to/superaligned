@@ -8,16 +8,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::entity_alias::AliasTable;
 use crate::entity_type::{classify_entity_subtype_in, majority_subtype};
 use crate::graph::build::{
-    ACTOR_IMPORTANCE, ENTITY_IMPORTANCE, GraphFacts, MENTION_STEP, THREAD_NEIGHBOUR_SPAN,
-    entity_node,
+    ACTOR_IMPORTANCE, ENTITY_IMPORTANCE, GraphFacts, MENTION_STEP, chain_thread, entity_node,
+    raw_link,
 };
 use crate::graph::traverse::GraphView;
 use crate::graph::types::{
-    ABOUT, CO_OCCURS, CONTRADICTS, GraphEdge, GraphNode, NodeKind, SUPERSEDES, edge_id,
-    entity_node_id, resolved_entity_ref,
+    GraphEdge, GraphNode, NodeKind, SUPERSEDES, edge_id, entity_node_id, resolved_entity_ref,
 };
 use crate::namespaces::namespace_set;
-use crate::vocab::Vocabulary;
+use crate::vocab::{EdgeRole, Vocabulary};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Owner {
@@ -39,10 +38,6 @@ pub struct LiveGraph {
     by_target: HashMap<String, BTreeSet<String>>,
     by_thread: HashMap<(String, String), BTreeSet<String>>,
     view: GraphView,
-}
-
-fn thread_of(f: &GraphFacts) -> Option<(String, String)> {
-    f.thread.as_ref().map(|t| (f.namespace.clone(), t.clone()))
 }
 
 fn targets(f: &GraphFacts) -> impl Iterator<Item = &String> {
@@ -74,6 +69,10 @@ impl LiveGraph {
             set: namespace_set(key),
             aliases: aliases.cloned(),
             vocab: vocab.clone(),
+            view: GraphView {
+                thread_kind: vocab.edge_for(EdgeRole::Thread).map(|def| def.name.clone()),
+                ..GraphView::default()
+            },
             ..Self::default()
         };
         for f in facts {
@@ -123,7 +122,7 @@ impl LiveGraph {
         let mut entities: HashSet<String> = HashSet::new();
         for id in changed {
             if let Some(old) = self.unindex(id) {
-                if let Some(t) = thread_of(&old) {
+                if let Some(t) = self.thread_of(&old) {
                     owners.insert(Owner::Thread(t.0, t.1));
                 }
                 if let Some((e, _)) = self.entity_of(&old) {
@@ -134,7 +133,7 @@ impl LiveGraph {
             self.view.nodes.remove(id);
         }
         for f in fresh {
-            if let Some(t) = thread_of(&f) {
+            if let Some(t) = self.thread_of(&f) {
                 owners.insert(Owner::Thread(t.0, t.1));
             }
             if let Some((e, _)) = self.entity_of(&f) {
@@ -170,6 +169,11 @@ impl LiveGraph {
         true
     }
 
+    fn thread_of(&self, f: &GraphFacts) -> Option<(String, String)> {
+        self.view.thread_kind.as_ref()?;
+        f.thread.as_ref().map(|t| (f.namespace.clone(), t.clone()))
+    }
+
     fn index(&mut self, f: GraphFacts) {
         if let Some((e, _)) = self.entity_of(&f) {
             self.by_entity.entry(e).or_default().insert(f.id.clone());
@@ -183,7 +187,7 @@ impl LiveGraph {
                 .or_default()
                 .insert(f.id.clone());
         }
-        if let Some(t) = thread_of(&f) {
+        if let Some(t) = self.thread_of(&f) {
             self.by_thread.entry(t).or_default().insert(f.id.clone());
         }
         self.facts.insert(f.id.clone(), f);
@@ -200,7 +204,7 @@ impl LiveGraph {
         for t in targets(&f) {
             drop_member(&mut self.by_target, t, id);
         }
-        if let Some(t) = thread_of(&f) {
+        if let Some(t) = self.thread_of(&f) {
             drop_member(&mut self.by_thread, &t, id);
         }
         Some(f)
@@ -262,20 +266,19 @@ impl LiveGraph {
                         }
                         add(edge);
                     }
-                    add(GraphEdge::new(id.clone(), e, ABOUT).stamped(&self.vocab));
+                    if let Some(mention) = self.vocab.edge_for(EdgeRole::Mention) {
+                        add(GraphEdge::new(id.clone(), e, &mention.name).stamped(&self.vocab));
+                    }
                 }
                 for (kind, target) in &f.links {
                     let Some(t) = self.facts.get(target) else {
                         continue;
                     };
-                    if !self.vocab.is_link(kind) {
-                        continue;
+                    if let Some(edge) =
+                        raw_link(f, kind, target, t.namespace == f.namespace, &self.vocab)
+                    {
+                        add(edge);
                     }
-                    let mut edge = GraphEdge::new(id.clone(), target.clone(), kind)
-                        .stamped(&self.vocab)
-                        .confident(f.confidence);
-                    edge.bidirectional = kind == CONTRADICTS && t.namespace == f.namespace;
-                    add(edge);
                 }
                 if let Some(s) = f.superseded_by.as_deref()
                     && self.facts.contains_key(s)
@@ -284,6 +287,9 @@ impl LiveGraph {
                 }
             }
             Owner::Thread(ns, thread) => {
+                let Some(kind) = self.view.thread_kind.as_deref() else {
+                    return Vec::new();
+                };
                 let mut bucket: Vec<&GraphFacts> = self
                     .by_thread
                     .get(&(ns.clone(), thread.clone()))
@@ -291,23 +297,7 @@ impl LiveGraph {
                     .flatten()
                     .filter_map(|id| self.facts.get(id))
                     .collect();
-                bucket.sort_by(|a, b| {
-                    let (at, bt) = (a.created_ms.unwrap_or(0.0), b.created_ms.unwrap_or(0.0));
-                    if at != bt {
-                        return at.partial_cmp(&bt).unwrap_or(std::cmp::Ordering::Equal);
-                    }
-                    a.id.cmp(&b.id)
-                });
-                for (i, f) in bucket.iter().enumerate() {
-                    for step in 1..=THREAD_NEIGHBOUR_SPAN {
-                        let Some(next) = bucket.get(i + step) else {
-                            break;
-                        };
-                        add(GraphEdge::new(f.id.clone(), next.id.clone(), CO_OCCURS)
-                            .stamped(&self.vocab)
-                            .confident(1.0 / (step as f64 + 1.0)));
-                    }
-                }
+                chain_thread(&mut bucket, kind, &self.vocab, add);
             }
         }
         out.into_values().collect()
@@ -392,7 +382,11 @@ impl LiveGraph {
             ENTITY_IMPORTANCE
         };
         let mut node = entity_node(e, namespace.unwrap_or_default());
-        node.importance = (base + MENTION_STEP * named.len().saturating_sub(1) as f64).min(1.0);
+        let mentions = self
+            .vocab
+            .edge_for(EdgeRole::Mention)
+            .map_or(0, |_| named.len());
+        node.importance = (base + MENTION_STEP * mentions.saturating_sub(1) as f64).min(1.0);
         node.subtype = subtype;
         self.view.nodes.insert(e.to_owned(), node);
     }
