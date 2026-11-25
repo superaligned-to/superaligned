@@ -18,7 +18,7 @@ pub fn usage() -> Vec<String> {
         "",
         "  --version                 print the bfm version",
         "  init                      interactive setup, writes bfm.toml",
-        "  serve                     start the local HTTP and MCP server in the foreground",
+        "  serve [--no-worker]       start the local HTTP and MCP server in the foreground; --no-worker serves writes, reads and recall with no model and answers ingestion with 503",
         "  start|stop|restart        run that server as a background daemon",
         "  status                    is the background server up, and is it answering",
         "  service install|uninstall|restart|status",
@@ -205,6 +205,16 @@ async fn stop_unless_served(pg: Option<&pg_embedded::Running>, home: &str) {
     }
 }
 
+fn serve_opts(rest: &[String], config_path: &str, sys: &Sys) -> serve::ServeOpts {
+    serve::ServeOpts {
+        serve_lock: Some(serve_lock_path(&sys.home)),
+        embedded_home: Some(sys.home.clone()),
+        config_path: Some(config_path.to_owned()),
+        no_worker: crate::args::has(rest, "--no-worker"),
+        ..serve::ServeOpts::default()
+    }
+}
+
 async fn run_bound(
     command: &str,
     rest: &[String],
@@ -215,15 +225,7 @@ async fn run_bound(
 ) -> CommandResult {
     match command {
         "install" => install::run_install(Some(cfg), rest, sys),
-        "serve" => {
-            let opts = serve::ServeOpts {
-                serve_lock: Some(serve_lock_path(&sys.home)),
-                embedded_home: Some(sys.home.clone()),
-                config_path: Some(config_path.to_owned()),
-                ..serve::ServeOpts::default()
-            };
-            serve::run_serve(cfg, &opts).await
-        }
+        "serve" => serve::run_serve(cfg, &serve_opts(rest, config_path, sys)).await,
         "start" | "stop" | "restart" | "status" => {
             crate::daemon::run_daemon_command(cfg, command, config_path).await
         }
@@ -258,6 +260,15 @@ mod tests {
         let res = main_fn(&["--version".to_owned()], &Sys::process()).await;
         assert_eq!(res.exit_code, 0);
         assert_eq!(res.out, vec![format!("bfm {}", env!("CARGO_PKG_VERSION"))]);
+    }
+
+    #[test]
+    fn serve_parses_no_worker() {
+        let sys = Sys::process();
+        let on = serve_opts(&["--no-worker".to_owned()], "bfm.toml", &sys);
+        assert!(on.no_worker);
+        assert!(!serve_opts(&[], "bfm.toml", &sys).no_worker);
+        assert!(usage().iter().any(|l| l.contains("--no-worker")));
     }
 
     #[test]

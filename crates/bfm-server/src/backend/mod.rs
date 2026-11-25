@@ -27,6 +27,7 @@ pub struct ServiceBackend<S: StorageLike + 'static> {
     pub clock: Clock,
     pub env: Env,
     pub models: crate::boot_llm::ModelCell,
+    pub worker: bool,
 }
 
 impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
@@ -39,7 +40,27 @@ impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
             clock: self.clock.clone(),
             env: self.env.clone(),
             models: self.models.clone(),
+            worker: self.worker,
         }
+    }
+}
+
+impl<S: StorageLike + 'static> ServiceBackend<S> {
+    fn worker_gate(&self, key: &str) -> Result<(), Fail> {
+        let gated = matches!(
+            key,
+            "POST /v1/turns"
+                | "POST /v1/ingest"
+                | "POST /v1/imports"
+                | "POST /v1/ingest-queue/retry"
+        );
+        if self.worker || !gated {
+            return Ok(());
+        }
+        Err(Fail::new(
+            503,
+            "worker not running: this server was started with --no-worker, so ingestion is off",
+        ))
     }
 }
 
@@ -74,6 +95,7 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceB
 
     fn call<'a>(&'a self, call: &'a Call<'a, P>) -> Fut<'a, Result<Out, Fail>> {
         Box::pin(async move {
+            self.worker_gate(call.key)?;
             let call = &Call {
                 key: call.key,
                 id: call.id,

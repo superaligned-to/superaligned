@@ -66,6 +66,7 @@ pub struct BootOpts {
     pub transport: Option<Arc<dyn Transport>>,
     /// Host-supplied embeddings used instead of the configured embedding driver.
     pub embeddings: Option<Arc<dyn Embeddings>>,
+    pub no_worker: bool,
 }
 
 #[derive(Debug)]
@@ -267,6 +268,7 @@ async fn assemble<S: StorageLike + 'static>(
     let env = opts.env.clone().unwrap_or_else(process_env);
     let mut at = std::time::Instant::now();
     if opts.transport.is_none()
+        && !opts.no_worker
         && let Some(note) = keyless_public_endpoint(&cfg)
     {
         log::warn("server", &note, &[]);
@@ -335,6 +337,7 @@ async fn assemble<S: StorageLike + 'static>(
         clock,
         env,
         models: cell.clone(),
+        worker: !opts.no_worker,
     };
     let aclp_backend: Arc<dyn Backend> = Arc::new(backend.clone());
     let auth = LocalAuth::new();
@@ -401,10 +404,12 @@ async fn assemble<S: StorageLike + 'static>(
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |d| d.as_millis() as f64);
-        svc.import_pending(now_ms).await;
-        svc.queue_tick(now_ms).await;
-        tasks.push(spawn_ingest_work(Arc::clone(&svc), rx.clone()));
-        tasks.push(spawn_idle_flush(Arc::clone(&svc), rx));
+        if !opts.no_worker {
+            svc.import_pending(now_ms).await;
+            svc.queue_tick(now_ms).await;
+            tasks.push(spawn_ingest_work(Arc::clone(&svc), rx.clone()));
+            tasks.push(spawn_idle_flush(Arc::clone(&svc), rx));
+        }
     }
     {
         let svc = Arc::clone(&svc);
