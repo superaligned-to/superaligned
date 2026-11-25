@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use super::eff::{arr_s, n, obj, s};
 use super::error::AdminError;
-use crate::correction_ledger::CorrectionRecord;
+use crate::correction::ledger::CorrectionRecord;
 
 pub const CHANGE_KINDS: [&str; 7] = [
     "new",

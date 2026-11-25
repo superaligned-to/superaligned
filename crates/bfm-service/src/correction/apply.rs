@@ -12,13 +12,13 @@ use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
 use serde_json::Value;
 
 use crate::correction::ExtractedCorrection;
+use crate::correction::ledger::{
+    CorrectionEvent, CorrectionRecord, CorrectionSnapshot, correction_id, read_corrections,
+    with_corrections_lock, write_correction,
+};
 use crate::correction::{
     ApplyRequest, CorrectionDeps, CorrectionMatch, NowFn, SearchRef, apply_correction,
     correction_snapshot, match_correction_candidates, patch_of, refuse_correction,
-};
-use crate::correction_ledger::{
-    CorrectionEvent, CorrectionRecord, CorrectionSnapshot, correction_id, read_corrections,
-    with_corrections_lock, write_correction,
 };
 use crate::http::TransportFuture;
 
@@ -866,7 +866,7 @@ pub async fn undo_correction<S: StorageLike>(
             successor_id: Some(successor_id.clone()),
             restored: Some(restored),
             ledger_dropped: written.reason
-                == crate::correction_ledger::CorrectionWriteReason::Failed,
+                == crate::correction::ledger::CorrectionWriteReason::Failed,
             reason: None,
         })
     })

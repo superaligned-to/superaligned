@@ -417,7 +417,7 @@ pub fn sweep_body(raw: &str, text_cutoff_ms: f64, drop_cutoff_ms: f64) -> (Strin
     }
     let mut over = kept
         .len()
-        .saturating_sub(crate::ingest_log_sweep::LOG_MAX_ROWS);
+        .saturating_sub(crate::ingest_log::sweep::LOG_MAX_ROWS);
     kept.retain(|(_, old)| {
         if over == 0 || !*old {
             return true;
@@ -456,7 +456,7 @@ async fn rewrite_namespace(
     let plan = Plan {
         text_cutoff_ms,
         drop_cutoff_ms,
-        max_rows: crate::ingest_log_sweep::LOG_MAX_ROWS as u64,
+        max_rows: crate::ingest_log::sweep::LOG_MAX_ROWS as u64,
         full_scan_rows: crate::stream_sweep::FULL_SCAN_ROWS,
         verdict: &verdict,
         archive: None,

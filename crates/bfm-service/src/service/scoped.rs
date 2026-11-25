@@ -355,7 +355,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 pub struct ChangesScope {
     pub read: Vec<String>,
     pub memories: Vec<bfm_core::types::MemoryFile>,
-    pub corrections: Vec<crate::correction_ledger::CorrectionRecord>,
+    pub corrections: Vec<crate::correction::ledger::CorrectionRecord>,
     pub now: String,
 }
 
@@ -366,7 +366,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         for ns in read {
             memories.extend(self.storage.read_all_memories(Some(ns)).await?);
         }
-        let corrections = crate::correction_ledger::read_corrections(&self.data_dir).await?;
+        let corrections = crate::correction::ledger::read_corrections(&self.data_dir).await?;
         Ok(ChangesScope {
             read: read.to_vec(),
             memories,

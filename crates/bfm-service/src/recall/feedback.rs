@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ingest_log::record_dropped;
-use crate::ingest_log_sweep::appended_tail;
+use crate::ingest_log::sweep::appended_tail;
 
 pub const RECALL_FEEDBACK_VERDICTS: [&str; 3] = ["used", "irrelevant", "wrong"];
 /// One recall's worth of verdicts; more ids than this is a client mistake.

@@ -17,7 +17,7 @@ use serde_json::Value;
 use bfm_store::port::StorageLike;
 
 use crate::fault::Fault;
-use crate::recall_log::{RecallInput, RecallParams, RecordedWalk};
+use crate::recall::log::{RecallInput, RecallParams, RecordedWalk};
 
 use super::agent::{RecallOverrides, ResolvedSettings, graph_options_of, recall_settings};
 use super::recall_json::recall_json;

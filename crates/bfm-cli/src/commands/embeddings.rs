@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use bfm_service::config::{Config, EmbeddingDriver};
 use bfm_service::embeddings::create_embeddings;
-use bfm_service::embeddings_rebuild::{Outcome, RebuildDeps, RebuildOpts, rebuild};
+use bfm_service::embeddings::rebuild::{Outcome, RebuildDeps, RebuildOpts, rebuild};
 use bfm_store::port::StorageLike;
 
 use super::doctor::embedding_config;
@@ -91,7 +91,7 @@ async fn run_with<S: StorageLike>(
         embeddings: emb.as_ref(),
     };
     let mut last = Instant::now();
-    let mut progress = |p: &bfm_service::embeddings_rebuild::Progress<'_>| {
+    let mut progress = |p: &bfm_service::embeddings::rebuild::Progress<'_>| {
         if last.elapsed() >= PRINT_EVERY || p.done == p.total {
             last = Instant::now();
             eprintln!(

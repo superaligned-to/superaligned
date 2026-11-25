@@ -14,15 +14,15 @@
 
 #![recursion_limit = "256"]
 
-use bfm_service::correction_ledger::{
+use bfm_service::correction::ledger::{
     CorrectionEvent, CorrectionRetention, correction_id, corrections_path, erase_corrections_for,
     read_corrections, read_dropped_correction_appends, sweep_corrections, write_correction,
 };
-use bfm_service::recall_feedback::{
+use bfm_service::recall::feedback::{
     RecallFeedbackEntry, RecallFeedbackRetention, append_recall_feedback,
     erase_recall_feedback_for, read_recall_feedback, recall_feedback_path, sweep_recall_feedback,
 };
-use bfm_service::recall_log::{
+use bfm_service::recall::log::{
     RecallInput, RecallLogEntry, RecallParams, RecallSweepPolicy, append_recall_entry,
     decode_cursor, page_recall_log, read_recall_log, recall_log_path_for, sweep_recall_logs,
     without_prompt,
@@ -211,7 +211,7 @@ async fn the_recorded_recall_log_replays() {
     let case = field(field(&fixture, "ledgers"), "recallLog");
     // The screening: a credential-shaped prompt keeps its hash and loses its
     // text; the context survives.
-    let screened = bfm_service::recall_log::recall_entry(&RecallInput {
+    let screened = bfm_service::recall::log::recall_entry(&RecallInput {
         at: "2026-06-15T00:00:00.000Z".to_owned(),
         token_id: "google:abc".to_owned(),
         namespace: "main".to_owned(),

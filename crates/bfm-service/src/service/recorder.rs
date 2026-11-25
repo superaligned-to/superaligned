@@ -9,7 +9,7 @@ use std::time::Duration;
 use bfm_store::port::StorageLike;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::recall_log::{RecallInput, append_recall_entry, recall_dropped_path_for, recall_entry};
+use crate::recall::log::{RecallInput, append_recall_entry, recall_dropped_path_for, recall_entry};
 
 const QUEUE: usize = 1024;
 
@@ -95,7 +95,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::recall_log::{RecallParams, read_recall_log};
+    use crate::recall::log::{RecallParams, read_recall_log};
     use crate::test_support::{TempDir, temp_dir};
 
     const AT: &str = "2026-06-01T00:00:00.000Z";

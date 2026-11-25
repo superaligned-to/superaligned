@@ -15,8 +15,8 @@ use serde_json::Value;
 use bfm_core::types::MemoryFile;
 use bfm_store::port::{MemoryPatch, StorageLike};
 
+use crate::embeddings::vector_store::vector_store_for;
 use crate::fault::{Fault, ServiceCode};
-use crate::vector_store::vector_store_for;
 
 use super::agent::RecallOverrides;
 use super::recall::RecallIn;

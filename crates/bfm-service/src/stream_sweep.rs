@@ -225,7 +225,7 @@ mod tests {
     }
 
     fn strip(raw: &str, text_cutoff: f64, drop_cutoff: f64) -> Verdict {
-        let swept = crate::ingest_log_sweep::sweep_body_archived(raw, text_cutoff, drop_cutoff);
+        let swept = crate::ingest_log::sweep::sweep_body_archived(raw, text_cutoff, drop_cutoff);
         Verdict {
             body: swept.body,
             stripped: swept.stripped,

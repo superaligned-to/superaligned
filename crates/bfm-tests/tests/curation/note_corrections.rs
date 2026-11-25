@@ -5,11 +5,11 @@ use bfm_core::entity_alias::build_alias_table;
 use bfm_core::search::port::{SearchBackend, SearchOk, SearchOutcome, SearchQuery};
 use bfm_core::temporal::{is_current, parse_instant};
 use bfm_core::types::MemoryFile;
-use bfm_service::correction_apply::{
+use bfm_service::correction::apply::{
     CorrectionApplyDeps, CorrectionApplyOutcome, CorrectionSuccessorFact, NoteCorrectionInput,
     apply_note_correction,
 };
-use bfm_service::correction_ledger::read_corrections;
+use bfm_service::correction::ledger::read_corrections;
 use bfm_service::http::TransportFuture;
 use bfm_service::persist::{PersistDeps, PersistRequest, Provenance, persist_facts};
 use bfm_store::port::{StorageLike, StoreError};

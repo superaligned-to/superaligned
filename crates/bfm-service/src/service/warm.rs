@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use bfm_core::namespaces::namespace_set;
 use bfm_store::port::StorageLike;
 
-use crate::vector_store::search_sidecars;
+use crate::embeddings::vector_store::search_sidecars;
 
 use super::MemoryService;
 

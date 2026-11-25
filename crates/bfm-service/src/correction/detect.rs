@@ -13,7 +13,7 @@ use bfm_core::types::{MemoryFile, MemoryFrontmatter, SupersessionCause};
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
 use serde_json::Value;
 
-use crate::correction_ledger::{
+use crate::correction::ledger::{
     CorrectionEvent, CorrectionSnapshot, correction_id, record_correction, with_corrections_lock,
     write_correction,
 };

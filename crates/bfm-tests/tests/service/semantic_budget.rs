@@ -14,6 +14,7 @@ use bfm_core::json::num;
 use bfm_core::recall::Surface;
 use bfm_core::types::{MemoryCategory, MemoryFile, MemoryFrontmatter, MemoryWrite};
 use bfm_service::config::parse_config;
+use bfm_service::embeddings::vector_store::vector_store_for;
 use bfm_service::embeddings::{
     EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, OpenAiEmbeddingConfig, OpenAiEmbeddings,
     make_space,
@@ -21,7 +22,6 @@ use bfm_service::embeddings::{
 use bfm_service::fault::Fault;
 use bfm_service::http::TransportFuture;
 use bfm_service::service::{MemoryService, RecallIn, RecallOut, ServiceDeps};
-use bfm_service::vector_store::vector_store_for;
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
 use bfm_store::postgres::PostgresStorage;
 use bfm_tests::temp_dir;

@@ -13,14 +13,14 @@ use serde_json::Value;
 use super::agent::clamp;
 use super::{MemoryService, assert_safe_id, memory_id_shape, require_text};
 use crate::audit::{AuditEntry, append_audit_strict};
-use crate::correction_apply::{
+use crate::correction::apply::{
     CorrectionUndoDeps, CorrectionUndoOutcome, CorrectionUndoRequest, UndoAudit, UndoError,
     undo_correction,
 };
 use crate::fault::{Fault, ServiceCode};
 use crate::http::TransportFuture;
 use crate::purge::{PurgeDeps, PurgeOptions, PurgeReport, run_purge};
-use crate::recall_feedback::{
+use crate::recall::feedback::{
     RECALL_FEEDBACK_MAX_IDS, RECALL_FEEDBACK_VERDICTS, RECALL_FEEDBACK_WINDOW_MS,
     RECALL_FEEDBACK_WRITE_CAP, RecallFeedbackEntry, append_recall_feedback,
     is_recall_feedback_verdict,
@@ -254,7 +254,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         require_text("id", id)?;
         let id = id.as_str().unwrap_or_default().to_owned();
-        let corrections = crate::correction_ledger::read_corrections(&self.data_dir).await?;
+        let corrections = crate::correction::ledger::read_corrections(&self.data_dir).await?;
         let correction = corrections
             .iter()
             .find(|correction| correction.id == id)

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use bfm_core::namespaces::{decode_namespace, encode_namespace};
 use bfm_core::types::{MemoryFile, MemoryWrite};
-use bfm_service::vector_store::{
+use bfm_service::embeddings::vector_store::{
     SIDECAR, SIDECAR_VERSION, SidecarHeader, SidecarRow, SpaceHeader as WireSpace, parse_sidecar,
 };
 use bfm_store::port::{StorageLike as _, StoreError};

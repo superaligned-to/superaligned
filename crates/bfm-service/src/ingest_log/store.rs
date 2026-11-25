@@ -450,7 +450,7 @@ pub async fn append_log_entry(data_dir: &Path, entry: &LogEntry) {
         if append_line(&target, &format!("{line}\n")).await.is_err() {
             let dropped = dropped_append_path_for(data_dir, &entry.namespace);
             let _ = record_dropped(&dropped).await;
-        } else if crate::ingest_stats::log_appended(data_dir, entry)
+        } else if crate::ingest_log::stats::log_appended(data_dir, entry)
             .await
             .is_err()
         {

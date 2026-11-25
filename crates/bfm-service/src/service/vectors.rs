@@ -11,10 +11,10 @@ use bfm_core::source::{MapSource, MemorySource};
 use bfm_core::temporal::is_indexable;
 use bfm_store::port::{StorageLike, StoreError};
 
+use crate::embeddings::vector_store::{VectorStore, search_sidecars, vector_store_for};
 use crate::embeddings::{EmbedOpts, EmbeddingSpace, Embeddings};
 use crate::persist::{VectorFuture, VectorIndex};
 use crate::sources;
-use crate::vector_store::{VectorStore, search_sidecars, vector_store_for};
 
 pub struct ReadSetVectors {
     data_dir: PathBuf,

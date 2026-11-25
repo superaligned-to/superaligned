@@ -18,13 +18,13 @@ use bfm_core::correction::{CorrectionOutcome, DetectedCorrection, Polarity};
 use bfm_core::json::num;
 use bfm_core::search::port::{SearchBackend, SearchHit, SearchOk, SearchOutcome, SearchQuery};
 use bfm_core::types::{MemoryCategory, MemoryFile, MemoryFrontmatter, MemoryWrite};
-use bfm_service::correction::{ApplyRequest, CorrectionDeps, apply_correction};
-use bfm_service::correction_apply::{
+use bfm_service::correction::apply::{
     CorrectionApplyDeps, CorrectionSuccessorFact, CorrectionUndoDeps, CorrectionUndoOutcome,
     CorrectionUndoRequest, DetectedBatchCorrection, UndoAudit, UndoError,
     apply_detected_correction, undo_correction,
 };
-use bfm_service::correction_ledger::{CorrectionSnapshot, read_corrections};
+use bfm_service::correction::ledger::{CorrectionSnapshot, read_corrections};
+use bfm_service::correction::{ApplyRequest, CorrectionDeps, apply_correction};
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
 use bfm_worker::extraction::ExtractedCorrection;
 use bfm_worker::llm::TransportFuture;
