@@ -5,15 +5,13 @@
 //! picodollars and floating point rounds the wrong way; cached input and
 //! reasoning tokens are subsets of the provider's counts, never additions.
 //!
-//! `fixtures/ingest/costs-cases.json` records Node's pricing verdicts, summary
-//! totals and the ledger's on-disk JSONL lines; the lane replays them.
+//! `fixtures/ingest/costs-cases.json` records Node's pricing verdicts and the
+//! ledger's on-disk JSONL lines; the lane replays them.
 
 pub mod catalog;
-pub mod expenses;
 pub mod ledger;
 pub mod meter;
 pub mod pricing;
-pub mod summary;
 
 use serde::{Deserialize, Serialize};
 

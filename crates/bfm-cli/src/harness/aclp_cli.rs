@@ -182,18 +182,6 @@ pub fn remove_argv(base: &[String]) -> Vec<String> {
     cmd(base, &["server", "remove", OLD_SERVER])
 }
 
-pub fn rename_argv(base: &[String], row: &Row) -> Vec<String> {
-    let mut a = cmd(base, &["server", "add", SERVER, "--url", &row.endpoint]);
-    match &row.harnesses {
-        Scope::All => a.push("--all".to_owned()),
-        Scope::Some(v) => a.extend(["--harness".to_owned(), v.join(",")]),
-    }
-    if !row.events.is_empty() {
-        a.extend(["--events".to_owned(), row.events.join(",")]);
-    }
-    a
-}
-
 pub fn add_argv(
     base: &[String],
     cur: Option<&Row>,

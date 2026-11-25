@@ -452,13 +452,6 @@ impl LlmClient {
     pub fn queued(&self) -> usize {
         lock(&self.semaphore.state).waiting
     }
-
-    /// `unknown tier: {json}` — the port keeps the shape even though the tier
-    /// enum makes it unreachable from Rust call sites.
-    #[must_use]
-    pub fn unknown_tier_error(tier: &str) -> LlmError {
-        LlmError::message(format!("unknown tier: {}", Value::String(tier.to_owned())))
-    }
 }
 
 /// `createLlmClient`.
@@ -637,13 +630,5 @@ mod tests {
         let _ = first.await;
         assert_eq!(client.in_flight(), 0);
         assert_eq!(client.queued(), 0);
-    }
-
-    #[test]
-    fn the_unknown_tier_message_keeps_the_json_shape() {
-        assert_eq!(
-            LlmClient::unknown_tier_error("warp").message,
-            "unknown tier: \"warp\""
-        );
     }
 }

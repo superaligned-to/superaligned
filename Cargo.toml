@@ -2,8 +2,8 @@
 #
 # One workspace at the repository root, beside `apps/` (pnpm's workspace glob
 # `apps/*` never sees `crates/`). Five shipped crates in dependency order —
-# `core` <- `store` <- `service` <- `server` <- `cli` — plus two unpublished
-# tool crates, and the independently versioned publishable crates in `libs/`.
+# `core` <- `store` <- `service` <- `server` <- `cli` — plus one unpublished
+# tool crate, and the independently versioned publishable crates in `libs/`.
 # One lockfile, one `target/`, one toolchain pin.
 #
 # The dependency table below is the single place versions live. Each entry

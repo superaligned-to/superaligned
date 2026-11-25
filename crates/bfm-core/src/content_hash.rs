@@ -6,8 +6,6 @@
 //! text and collapses runs of three or more newlines to two, because dedup and
 //! the cache keys depend on the digest this produces.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use sha2::{Digest, Sha256};
 
 #[must_use]
@@ -46,68 +44,6 @@ fn collapse_newline_runs(text: &str) -> String {
         }
     }
     out
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct ContentHashIndex {
-    by_hash: BTreeMap<String, BTreeSet<String>>,
-    by_id: BTreeMap<String, String>,
-}
-
-impl ContentHashIndex {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn add(&mut self, id: &str, content: &str) -> String {
-        let hash = compute_hash(content);
-        self.remove(id);
-        self.by_id.insert(id.to_owned(), hash.clone());
-        self.by_hash
-            .entry(hash.clone())
-            .or_default()
-            .insert(id.to_owned());
-        hash
-    }
-
-    /// Takes an id, never a hash — hashing an already-hashed value never
-    /// matches.
-    pub fn remove(&mut self, id: &str) {
-        let Some(hash) = self.by_id.remove(id) else {
-            return;
-        };
-        if let Some(ids) = self.by_hash.get_mut(&hash) {
-            ids.remove(id);
-            if ids.is_empty() {
-                self.by_hash.remove(&hash);
-            }
-        }
-    }
-
-    /// The ids holding this content, sorted.
-    #[must_use]
-    pub fn ids_for(&self, content: &str) -> Vec<&str> {
-        self.by_hash
-            .get(&compute_hash(content))
-            .map(|ids| ids.iter().map(String::as_str).collect())
-            .unwrap_or_default()
-    }
-
-    #[must_use]
-    pub fn hash_of(&self, id: &str) -> Option<&str> {
-        self.by_id.get(id).map(String::as_str)
-    }
-
-    #[must_use]
-    pub fn size(&self) -> usize {
-        self.by_id.len()
-    }
-
-    pub fn clear(&mut self) {
-        self.by_hash.clear();
-        self.by_id.clear();
-    }
 }
 
 #[cfg(test)]
@@ -154,46 +90,5 @@ mod tests {
     #[test]
     fn content_differing_only_in_trailing_whitespace_hashes_the_same() {
         assert_eq!(compute_hash("port 3000"), compute_hash("port 3000   \n"));
-    }
-
-    #[test]
-    fn remove_takes_an_id_so_a_re_added_id_leaves_no_phantom_entry() {
-        let mut index = ContentHashIndex::new();
-        index.add("mem-1", "alpha");
-        index.add("mem-1", "beta");
-        assert_eq!(index.size(), 1);
-        assert!(index.ids_for("alpha").is_empty());
-        assert_eq!(index.ids_for("beta"), ["mem-1"]);
-    }
-
-    #[test]
-    fn two_ids_with_identical_content_are_both_found_sorted() {
-        let mut index = ContentHashIndex::new();
-        index.add("mem-2", "same");
-        index.add("mem-1", "same");
-        assert_eq!(index.ids_for("same"), ["mem-1", "mem-2"]);
-        assert_eq!(index.hash_of("mem-1"), index.hash_of("mem-2"));
-        assert!(index.hash_of("mem-1").is_some());
-    }
-
-    #[test]
-    fn removing_one_of_two_colliding_ids_leaves_the_other() {
-        let mut index = ContentHashIndex::new();
-        index.add("mem-1", "same");
-        index.add("mem-2", "same");
-        index.remove("mem-1");
-        assert_eq!(index.ids_for("same"), ["mem-2"]);
-    }
-
-    #[test]
-    fn removing_an_unknown_id_is_a_no_op_and_clear_empties_the_index() {
-        let mut index = ContentHashIndex::new();
-        index.add("mem-1", "x");
-        index.remove("nope");
-        assert_eq!(index.size(), 1);
-        index.clear();
-        assert_eq!(index.size(), 0);
-        assert!(index.ids_for("x").is_empty());
-        assert_eq!(index.hash_of("mem-1"), None);
     }
 }

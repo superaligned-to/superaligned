@@ -50,16 +50,6 @@ impl SpaceHeader {
             revision: space.revision.clone(),
         }
     }
-
-    #[must_use]
-    pub fn to_space(&self) -> EmbeddingSpace {
-        EmbeddingSpace {
-            id: self.id.clone(),
-            model: self.model.clone(),
-            dimensions: self.dimensions,
-            revision: self.revision.clone(),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

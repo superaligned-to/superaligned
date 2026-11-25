@@ -52,11 +52,6 @@ pub fn home_config(home: &str) -> String {
     format!("{}/bfm.toml", state_dir(home))
 }
 
-#[must_use]
-pub fn header_name(suffix: &str) -> String {
-    format!("x-bfm-{suffix}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

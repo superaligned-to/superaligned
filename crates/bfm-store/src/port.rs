@@ -81,12 +81,6 @@ impl StoreError {
         ))
     }
 
-    /// `locator escapes the storage root: ${locator}` — `#absoluteFor`.
-    #[must_use]
-    pub fn locator_escapes(locator: &str) -> Self {
-        StoreError::message(format!("locator escapes the storage root: {locator}"))
-    }
-
     /// `State resource does not exist` — `readStateFile` with `code: ENOENT`.
     #[must_use]
     pub fn state_missing() -> Self {
@@ -219,20 +213,6 @@ pub trait StorageLike: Send + Sync {
         namespace: Option<&str>,
     ) -> impl Future<Output = Result<Option<MemoryFile>, StoreError>> + Send {
         self.get_memory_by_id(id, namespace)
-    }
-
-    fn with_memory_locks<T, F, Fut>(
-        &self,
-        ids: &[String],
-        work: F,
-    ) -> impl Future<Output = T> + Send
-    where
-        T: Send,
-        F: FnOnce() -> Fut + Send,
-        Fut: Future<Output = T> + Send,
-    {
-        let _ = ids;
-        async move { work().await }
     }
 
     /// Reads by a locator this backend itself issued, bypassing the cache.
@@ -696,10 +676,6 @@ mod tests {
         assert_eq!(
             StoreError::not_iso_timestamp("yesterday").to_string(),
             "memory \"created\" is not an ISO timestamp: yesterday"
-        );
-        assert_eq!(
-            StoreError::locator_escapes("../../etc/passwd").to_string(),
-            "locator escapes the storage root: ../../etc/passwd"
         );
         assert_eq!(
             StoreError::state_missing().to_string(),

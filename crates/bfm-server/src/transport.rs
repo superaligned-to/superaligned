@@ -229,17 +229,6 @@ fn is_port_digits(port: &str) -> bool {
     (1..=5).contains(&port.len()) && port.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-#[must_use]
-pub fn is_loopback_bind(address: &str) -> bool {
-    let address = address.trim().trim_start_matches('[').trim_end_matches(']');
-    if address.eq_ignore_ascii_case("localhost") {
-        return true;
-    }
-    address
-        .parse::<std::net::IpAddr>()
-        .is_ok_and(|ip| ip.is_loopback())
-}
-
 #[cfg(test)]
 mod tests {
     use super::{

@@ -30,30 +30,12 @@ pub fn repo_root() -> PathBuf {
 
 pub use bfm_store::testing::{TempDir, bound_dir, temp_dir};
 
-/// Reads a JSON manifest through the core JSON value (the same parser both
-/// engines' writers feed).
-#[must_use]
-pub fn read_manifest(path: &Path) -> Value {
-    let raw = std::fs::read_to_string(path)
-        .unwrap_or_else(|error| panic!("could not read {}: {error}", path.display()));
-    serde_json::from_str::<Value>(&raw)
-        .unwrap_or_else(|error| panic!("{} is not JSON: {error}", path.display()))
-}
-
 #[must_use]
 pub fn json_str<'a>(value: &'a Value, key: &str) -> &'a str {
     value
         .get(key)
         .and_then(Value::as_str)
         .unwrap_or_else(|| panic!("{key} is missing or not a string in {value}"))
-}
-
-#[must_use]
-pub fn json_array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
-    value
-        .get(key)
-        .and_then(Value::as_array)
-        .unwrap_or_else(|| panic!("{key} is missing or not an array"))
 }
 
 #[must_use]

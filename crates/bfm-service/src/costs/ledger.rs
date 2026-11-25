@@ -9,9 +9,7 @@ use std::path::{Path, PathBuf};
 
 use bfm_store::ledger::append_line;
 use bfm_store::port::StoreError;
-use bfm_store::registry::{
-    detached, list_state_files, read_state, with_state_lock, write_state_file,
-};
+use bfm_store::registry::{detached, read_state, with_state_lock, write_state_file};
 use serde_json::Map;
 use serde_json::Value;
 
@@ -170,95 +168,6 @@ pub async fn finish_attempt(
     Ok(finished)
 }
 
-/// A ledger read failure: the recorded message shape.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CostError {
-    pub message: String,
-}
-
-impl std::fmt::Display for CostError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for CostError {}
-
-/// `readAttempts`: files for the day range, newest finished line per id wins.
-pub async fn read_attempts(
-    data_dir: &Path,
-    since: &str,
-    until: &str,
-) -> Result<Vec<UsageAttempt>, CostError> {
-    let root = costs_root(data_dir);
-    let names = list_state_files(&root).await.map_err(|error| CostError {
-        message: error.to_string(),
-    })?;
-    let since_day = since.get(0..10).unwrap_or("");
-    let until_day = until.get(0..10).unwrap_or("");
-    let mut files: Vec<String> = names
-        .into_iter()
-        .filter(|name| {
-            is_day_file(name)
-                && name.as_str().get(0..10).unwrap_or("") >= since_day
-                && name.as_str().get(0..10).unwrap_or("") <= until_day
-        })
-        .collect();
-    files.sort();
-    let mut attempts: Vec<(String, UsageAttempt)> = Vec::new();
-    for name in files {
-        let body = read_state(&root.join(&name))
-            .await
-            .map_err(|error| CostError {
-                message: error.to_string(),
-            })?
-            .unwrap_or_default();
-        for line in body.split('\n') {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let attempt = parse_attempt(line)?;
-            if attempt.at.as_str() >= since && attempt.at.as_str() <= until {
-                match attempts.iter_mut().find(|(id, _)| *id == attempt.id) {
-                    Some(slot) => slot.1 = with_api_equivalent(&attempt),
-                    None => attempts.push((attempt.id.clone(), with_api_equivalent(&attempt))),
-                }
-            }
-        }
-    }
-    let mut out: Vec<UsageAttempt> = attempts.into_iter().map(|(_, attempt)| attempt).collect();
-    out.sort_by(|left, right| right.at.cmp(&left.at).then_with(|| left.id.cmp(&right.id)));
-    Ok(out)
-}
-
-fn is_day_file(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    if bytes.len() != 16 {
-        return false;
-    }
-    let digits = [&bytes[0..4], &bytes[5..7], &bytes[8..10]];
-    for slice in digits {
-        if !slice.iter().all(u8::is_ascii_digit) {
-            return false;
-        }
-    }
-    bytes[4] == b'-' && bytes[7] == b'-' && name.ends_with(".jsonl")
-}
-
-fn parse_attempt(line: &str) -> Result<UsageAttempt, CostError> {
-    let invalid = || CostError {
-        message: "Invalid cost ledger record".to_owned(),
-    };
-    let value = serde_json::from_str::<Value>(line).map_err(|_| invalid())?;
-    if value.get("id").and_then(Value::as_str).is_none()
-        || value.get("at").and_then(Value::as_str).is_none()
-        || value.get("tokens").is_none()
-    {
-        return Err(invalid());
-    }
-    serde_json::from_str(line).map_err(|_| invalid())
-}
-
 /// The `finishAttempt` payload `meteredFetch` builds from a response: usage,
 /// model, tier, request id, and the truncations the Node code applies (200
 /// characters for the model and the request id, 80 for the tier).
@@ -376,11 +285,6 @@ mod tests {
         assert_eq!(finished.operation.as_deref(), Some("observe"));
         assert_eq!(finished.stage.as_deref(), Some("extraction"));
 
-        let read = read_attempts(&dir, "2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z")
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(read.len(), 1, "one id, the finished line wins");
-        assert_eq!(read[0].status, AttemptStatus::Success);
         // The written line's shape: keys in the ledger's order, the pending
         // line first.
         let body = bfm_store::registry::read_state(&costs_root(&dir).join("2026-03-01.jsonl"))
@@ -396,21 +300,5 @@ mod tests {
             lines[0]
         );
         assert!(lines[1].contains("\"costPicoUsd\":\"19550000000\""));
-    }
-
-    #[tokio::test]
-    async fn an_invalid_record_is_named() {
-        let dir = temp_dir("memory-costs-bad-");
-        bfm_store::registry::write_state_file(
-            &costs_root(&dir).join("2026-03-01.jsonl"),
-            "{\"id\":\"a\"}\n",
-        )
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-        let error = read_attempts(&dir, "2026-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z")
-            .await
-            .err()
-            .unwrap_or_else(|| panic!("refused"));
-        assert_eq!(error.message, "Invalid cost ledger record");
     }
 }

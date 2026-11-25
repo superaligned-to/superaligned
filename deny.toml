@@ -1,6 +1,5 @@
 # cargo-deny — advisories, licences, duplicate-version bans, source pinning.
-# Run by the rust checks (scripts/check-rust.mjs) and by CI
-# (.github/workflows/rust.yml). Every `ignore`/`skip`/`allow` entry below is a
+# Run by scripts/check-all.mjs. Every `ignore`/`skip`/`allow` entry below is a
 # decision with its reason recorded next to it; an empty list is a statement,
 # not an oversight.
 

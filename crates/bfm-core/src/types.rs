@@ -305,17 +305,6 @@ impl MemoryLink {
     }
 }
 
-/// How often a later observed fact restated a claim the store already held.
-/// `count` is monotonic, `firstSeen` is set on the first bump and never moves,
-/// and `lastSeen` is the most recent bump.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MemoryRecurrence {
-    pub count: u64,
-    pub first_seen: String,
-    pub last_seen: String,
-}
-
 /// A memory record's frontmatter: the six required strings plus any key the
 /// writer or a foreign file carried, in key order.
 #[derive(Clone, Debug, PartialEq)]
@@ -480,14 +469,6 @@ pub struct MemoryWrite {
     pub frontmatter: MemoryFrontmatter,
     pub content: String,
 }
-
-pub const PROTECTED_CATEGORIES: [MemoryCategory; 5] = [
-    MemoryCategory::Decision,
-    MemoryCategory::Principle,
-    MemoryCategory::Commitment,
-    MemoryCategory::Preference,
-    MemoryCategory::Procedure,
-];
 
 #[cfg(test)]
 mod tests {
@@ -698,16 +679,6 @@ mod tests {
             "{\"score\":0.5,\"level\":\"high\",\"reasons\":[\"decision\"]}"
         );
 
-        let recurrence = MemoryRecurrence {
-            count: 2,
-            first_seen: "2026-03-01T00:00:00.000Z".to_owned(),
-            last_seen: "2026-04-01T00:00:00.000Z".to_owned(),
-        };
-        assert_eq!(
-            to_json(&recurrence),
-            "{\"count\":2,\"firstSeen\":\"2026-03-01T00:00:00.000Z\",\"lastSeen\":\"2026-04-01T00:00:00.000Z\"}"
-        );
-
         let link = MemoryLink::new(MemoryLinkKind::Corrects, "mem-2");
         assert_eq!(
             to_json(&link),
@@ -747,20 +718,6 @@ mod tests {
         assert_eq!(
             to_json(&link),
             "{\"kind\":\"relation\",\"targetId\":\"mem-2\",\"label\":\"rests_on\",\"weight\":0.4}"
-        );
-    }
-
-    #[test]
-    fn protected_categories_are_the_five_the_store_guards() {
-        assert_eq!(
-            PROTECTED_CATEGORIES,
-            [
-                MemoryCategory::Decision,
-                MemoryCategory::Principle,
-                MemoryCategory::Commitment,
-                MemoryCategory::Preference,
-                MemoryCategory::Procedure,
-            ]
         );
     }
 }

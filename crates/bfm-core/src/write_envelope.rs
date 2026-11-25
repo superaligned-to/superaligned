@@ -428,7 +428,7 @@ pub fn sealed_to_memory_write(envelope: &SealedMemoryEnvelope) -> MemoryWrite {
 mod tests {
     use super::*;
     use crate::category_vocab::CategoryDef;
-    use crate::importance::score_importance;
+    use crate::importance::score_importance_in;
     use crate::types::MemoryCategory;
 
     fn vocab_with(name: &str, base_importance: f64) -> CategoryVocab {
@@ -617,9 +617,10 @@ mod tests {
         let mut input = input("a durable fact about the system");
         input.valid_at = Some("2026-01-01T00:00:00.000Z".to_owned());
         input.invalid_at = Some("2026-02-01T00:00:00.000Z".to_owned());
-        input.importance = Some(score_importance(
+        input.importance = Some(score_importance_in(
             "a durable fact about the system",
-            MemoryCategory::Fact,
+            MemoryCategory::Fact.as_str(),
+            &CategoryVocab::builtin(),
             &[],
         ));
         input.structured_attributes = Some(vec![("team".to_owned(), "core".to_owned())]);

@@ -7,5 +7,4 @@
 pub mod bm25;
 pub mod collapse;
 pub mod local;
-pub mod pagination;
 pub mod port;

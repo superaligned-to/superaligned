@@ -62,12 +62,6 @@ pub use vectors::{
 };
 pub use write::{WriteRequest, Written};
 
-pub const AGENT_OPERATIONS: [&str; 7] = [
-    "observe", "write", "recall", "search", "get", "forget", "health",
-];
-
-pub const ADMIN_OPERATIONS: [&str; 4] = ["confirm", "purge", "diagnostics", "alerts"];
-
 pub type LogSink =
     Arc<dyn Fn(LogEntry) -> TransportFuture<'static, Result<(), String>> + Send + Sync>;
 
@@ -276,12 +270,5 @@ mod tests {
         assert!(require_text("x", &Value::String(" a ".to_owned())).is_ok());
         assert!(require_text("x", &Value::String("  ".to_owned())).is_err());
         assert!(require_text("x", &num(1.0)).is_err());
-    }
-
-    #[test]
-    fn the_operation_split_is_seven_agent_and_eight_administrative() {
-        assert_eq!(AGENT_OPERATIONS.len() + ADMIN_OPERATIONS.len(), 11);
-        assert!(ADMIN_OPERATIONS.contains(&"purge"));
-        assert!(!AGENT_OPERATIONS.contains(&"purge"));
     }
 }

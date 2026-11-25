@@ -99,17 +99,6 @@ fn level_for(score: f64) -> ImportanceLevel {
     }
 }
 
-/// `scoreImportance`: the category weight, the boosts and damps, the tag bonus
-/// and the very-short penalty, clamped to [0, 1] and rounded to four decimals.
-#[must_use]
-pub fn score_importance(
-    content: &str,
-    category: MemoryCategory,
-    tags: &[String],
-) -> ImportanceScore {
-    score_importance_in(content, category.as_str(), &CategoryVocab::builtin(), tags)
-}
-
 #[must_use]
 pub fn score_importance_in(
     content: &str,
@@ -162,20 +151,18 @@ fn round_to_4(value: f64) -> f64 {
     (value * 10_000.0).round() / 10_000.0
 }
 
-/// `isAboveImportanceThreshold`: a threshold of zero admits everything rather
-/// than being coerced upward.
-#[must_use]
-pub fn is_above_importance_threshold(score: &ImportanceScore, threshold: f64) -> bool {
-    if !threshold.is_finite() {
-        return true;
-    }
-    score.score >= threshold
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::category_vocab::CategoryDef;
+
+    fn score_importance(
+        content: &str,
+        category: MemoryCategory,
+        tags: &[String],
+    ) -> ImportanceScore {
+        score_importance_in(content, category.as_str(), &CategoryVocab::builtin(), tags)
+    }
 
     fn vocab_with(name: &str, base_importance: f64) -> CategoryVocab {
         CategoryVocab::extended(vec![CategoryDef {
@@ -296,13 +283,5 @@ mod tests {
         );
         assert_eq!(tagged.score, 0.45);
         assert!(tagged.reasons.contains(&"richly tagged".to_owned()));
-    }
-
-    #[test]
-    fn thresholds_admit_everything_at_zero() {
-        let score = score_importance("short", MemoryCategory::Moment, &[]);
-        assert!(is_above_importance_threshold(&score, 0.0));
-        assert!(!is_above_importance_threshold(&score, 0.9));
-        assert!(is_above_importance_threshold(&score, f64::NAN));
     }
 }

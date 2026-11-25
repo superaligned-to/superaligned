@@ -129,5 +129,3 @@ impl From<StoreError> for AdminError {
         AdminError::Store(e.to_string())
     }
 }
-
-pub type AdminResult<T> = Result<T, AdminError>;

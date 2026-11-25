@@ -200,15 +200,6 @@ impl<'a> GraphStore<'a> {
         view
     }
 
-    /// Never cached: a past view is asked for by hand, and caching one position
-    /// per request would grow without bound.
-    #[must_use]
-    pub fn view_as_of(&self, key: &[String], learned_by_ms: f64) -> GraphView {
-        let set = namespace_set(key);
-        let corpus = corpus_as_of(self.source, &set, learned_by_ms);
-        build_view(&corpus, self.aliases.as_ref())
-    }
-
     /// Drops the namespace's own view and every cached view that contains it.
     pub fn invalidate(&mut self, namespace: &str) {
         let keys: Vec<String> = self.cache.keys().cloned().collect();
@@ -307,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn an_archived_record_leaves_the_live_view_but_stays_in_the_view_of_the_past() {
+    fn an_archived_record_leaves_the_live_view() {
         let mut source = MapSource::new();
         source.push(mem("keep", "team", &[("entityRef", "svc".into())]));
         source.push(mem(
@@ -325,36 +316,6 @@ mod tests {
             !live.nodes.contains_key("doomed"),
             "administrative removals leave the live view"
         );
-
-        let past = store.view_as_of(
-            &["team".to_owned()],
-            1_780_272_000_000.0, // 2026-06-01, the archive instant
-        );
-        assert!(
-            past.nodes.contains_key("doomed"),
-            "the graph of the past keeps it"
-        );
-    }
-
-    #[test]
-    fn a_view_as_of_filters_on_created_not_on_validity() {
-        let mut source = MapSource::new();
-        source.push(mem("old", "team", &[]));
-        source.push(mem(
-            "new",
-            "team",
-            &[("created", "2026-05-01T00:00:00.000Z".into())],
-        ));
-        let store = GraphStore::new(&source, None);
-        let early = store.view_as_of(&["team".to_owned()], 1_775_001_600_000.0); // 2026-04-01
-        assert!(early.nodes.contains_key("old"));
-        assert!(
-            !early.nodes.contains_key("new"),
-            "not yet written at that instant"
-        );
-
-        let late = store.view_as_of(&["team".to_owned()], 1_780_272_000_000.0); // 2026-06-01
-        assert!(late.nodes.contains_key("new"));
     }
 
     #[test]

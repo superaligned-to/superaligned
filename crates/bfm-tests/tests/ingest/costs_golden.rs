@@ -5,25 +5,17 @@
 //!
 //! - the rate-card table and every `normalizeUsage`/`priceAttempt`/
 //!   `withApiEquivalent` verdict;
-//! - the `usd`/`picoOfUsd` round trips;
-//! - `totals`/`kindTotals`/`groupTotals` over the recorded attempt set;
+//! - the `usd` round trips;
 //! - the ledger: a Rust begin/finish pair writes the same two lines the Node
-//!   recorder wrote (id and timestamps normalized), and the Rust reader reads
-//!   the settled attempt back out of the directory;
-//! - the expense accept/refuse/idempotency/void cases.
+//!   recorder wrote (id and timestamps normalized).
 
 #![recursion_limit = "256"]
 
 use bfm_service::costs::catalog::rate_cards;
-use bfm_service::costs::expenses::{add_expense, read_expenses, void_expense};
 use bfm_service::costs::ledger::{
-    AttemptFields, AttemptResult, begin_attempt_with_context, finish_attempt, read_attempts,
-    tracking_started,
+    AttemptFields, AttemptResult, begin_attempt_with_context, finish_attempt, tracking_started,
 };
-use bfm_service::costs::pricing::{
-    normalize_usage, pico_of_usd, price_attempt, usd, with_api_equivalent,
-};
-use bfm_service::costs::summary::{group_totals, kind_totals, totals};
+use bfm_service::costs::pricing::{normalize_usage, price_attempt, usd, with_api_equivalent};
 use bfm_service::costs::{
     AttemptKind, AttemptProvider, AttemptStatus, CostContext, TokenCounts, UsageAttempt, Wire,
 };
@@ -202,79 +194,10 @@ fn the_recorded_usd_round_trips_replay() {
             text(case, "pico")
         );
     }
-    for case in array(&fixture, "picoOfUsd") {
-        let value = text(case, "value");
-        assert_eq!(
-            pico_of_usd(value).ok().map(|pico| pico.to_string()),
-            Some(text(case, "pico").to_owned()),
-            "{value}"
-        );
-    }
-}
-
-#[test]
-fn the_recorded_totals_replay() {
-    let fixture = fixture();
-    let summary = field(&fixture, "summary");
-    let attempts: Vec<UsageAttempt> = array(summary, "attempts").iter().map(attempt_of).collect();
-    assert_eq!(
-        canonical(&to_json(&totals(&attempts))),
-        canonical(field(summary, "totals"))
-    );
-    assert_eq!(
-        canonical(&to_json(&kind_totals(&attempts))),
-        canonical(field(summary, "kinds"))
-    );
-    let by_operation: Value = Value::Array(
-        group_totals(&attempts, |attempt| {
-            attempt
-                .operation
-                .clone()
-                .unwrap_or_else(|| "background / CLI".to_owned())
-        })
-        .iter()
-        .map(|group| {
-            Value::Object(
-                vec![
-                    ("key".to_owned(), Value::String(group.key.clone())),
-                    ("totals".to_owned(), to_json(&group.totals)),
-                    ("kinds".to_owned(), to_json(&group.kinds)),
-                ]
-                .into_iter()
-                .collect(),
-            )
-        })
-        .collect(),
-    );
-    assert_eq!(
-        canonical(&by_operation),
-        canonical(field(summary, "byOperation")),
-        "groupTotals by operation"
-    );
-    let by_kind: Value = Value::Array(
-        group_totals(&attempts, |attempt| match attempt.kind {
-            AttemptKind::Inference => "inference".to_owned(),
-            AttemptKind::Embedding => "embedding".to_owned(),
-        })
-        .iter()
-        .map(|group| {
-            Value::Object(
-                vec![
-                    ("key".to_owned(), Value::String(group.key.clone())),
-                    ("totals".to_owned(), to_json(&group.totals)),
-                    ("kinds".to_owned(), to_json(&group.kinds)),
-                ]
-                .into_iter()
-                .collect(),
-            )
-        })
-        .collect(),
-    );
-    assert_eq!(canonical(&by_kind), canonical(field(summary, "byKind")));
 }
 
 #[tokio::test]
-async fn the_ledger_writes_the_recorded_line_shape_and_node_reads_it_back() {
+async fn the_ledger_writes_the_recorded_line_shape() {
     let fixture = fixture();
     let dir = temp_dir("memory-costs-lane-");
     let path = dir.path().to_path_buf();
@@ -317,17 +240,6 @@ async fn the_ledger_writes_the_recorded_line_shape_and_node_reads_it_back() {
     .await
     .unwrap_or_else(|error| panic!("{error}"));
 
-    // The Rust reader: the finished line wins over the pending one.
-    let read = read_attempts(
-        &path,
-        "2026-01-01T00:00:00.000Z",
-        "2027-01-01T00:00:00.000Z",
-    )
-    .await
-    .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(read.len(), 1);
-    assert_eq!(read[0].status, AttemptStatus::Success);
-
     // The recorded shape: the Node line and the Rust line agree once the
     // id/timestamps are normalized. (Key order is the ledger's own and not
     // asserted; the Node reader parses by key.)
@@ -351,49 +263,4 @@ async fn the_ledger_writes_the_recorded_line_shape_and_node_reads_it_back() {
     // missing", exactly what the Node line records.
     assert_eq!(finished.cost_pico_usd, None);
     assert_eq!(finished.unpriced_reason, "Cached-input usage is missing");
-}
-
-#[tokio::test]
-async fn the_recorded_expense_cases_replay() {
-    let fixture = fixture();
-    let dir = temp_dir("memory-expenses-lane-");
-    let path = dir.path().to_path_buf();
-    let expenses = field(&fixture, "expenses");
-    let mut accepted_id = None;
-    for case in array(expenses, "cases") {
-        let name = text(case, "name");
-        let body = field(case, "body");
-        let result = add_expense(&path, body).await;
-        let recorded_ok = field(case, "ok").as_bool().unwrap_or(false);
-        assert_eq!(result.is_ok(), recorded_ok, "{name}");
-        match result {
-            Ok(expense) => {
-                accepted_id = Some(expense.id.clone());
-                assert_eq!(
-                    canonical(&normalize_identity(&to_json(&expense))),
-                    canonical(&normalize_identity(field(case, "expense"))),
-                    "{name}: expense shape"
-                );
-            }
-            Err(error) => assert_eq!(error.message, text(case, "message"), "{name}"),
-        }
-    }
-    let id = accepted_id.unwrap_or_else(|| panic!("one case accepted"));
-    void_expense(&path, &Value::String(id.clone()))
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-    // Voiding again is a no-op; the stamp stands.
-    void_expense(&path, &Value::String(id))
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-    let entries = read_expenses(&path)
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(entries.len(), 1);
-    assert!(entries[0].voided_at.is_some());
-    assert_eq!(
-        canonical(&normalize_identity(&to_json(&entries))),
-        canonical(&normalize_identity(field(expenses, "afterVoid"))),
-        "the file after the void"
-    );
 }

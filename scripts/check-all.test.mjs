@@ -43,14 +43,12 @@ test("the check run orders format and lint, types, builds, guards and all test l
   assert.ok(names.indexOf("typescript") < names.indexOf("javascript-build"));
   assert.ok(names.indexOf("javascript-build") < names.indexOf("structural-guards"));
   assert.ok(names.indexOf("structural-guards") < names.indexOf("guard-tests"));
-  for (const lane of ["integrations", "rust-default", "rust-minimal", "rust-all-features", "postgres-portable"]) {
+  for (const lane of ["integrations", "rust-default", "postgres-portable"]) {
     assert.ok(names.includes(lane), `${lane} must remain in the full check run`);
   }
-  for (const lane of ["rust-default", "rust-minimal", "rust-all-features"]) {
-    const step = steps.find((candidate) => candidate.name === lane);
-    assert.equal(step.env.BFM_TEST_EMBEDDED_PG, "1");
-    assert.equal(step.env.BFM_TEST_PG_VECTOR_MODE, "native");
-  }
+  const native = steps.find((step) => step.name === "rust-default");
+  assert.equal(native.env.BFM_TEST_EMBEDDED_PG, "1");
+  assert.equal(native.env.BFM_TEST_PG_VECTOR_MODE, "native");
   const portable = steps.find((step) => step.name === "postgres-portable");
   assert.equal(portable.env.BFM_TEST_DATABASE_URL, environment.BFM_TEST_PORTABLE_DATABASE_URL);
   assert.equal(portable.env.BFM_TEST_PG_VECTOR_MODE, "portable");

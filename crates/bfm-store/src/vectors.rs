@@ -137,20 +137,6 @@ pub fn encode_f32le(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
 
-pub fn decode_f32le(buf: &[u8]) -> Result<Vec<f32>, StoreError> {
-    if !buf.len().is_multiple_of(4) {
-        return Err(StoreError::message(
-            "stored vector is not a whole number of f32 values",
-        ));
-    }
-    Ok(buf
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|c| f32::from_le_bytes(*c))
-        .collect())
-}
-
 /// Accumulated in f64 so the ranking matches the sidecar's exact cosine for
 /// f32-origin vectors.
 #[must_use]
@@ -373,8 +359,6 @@ mod tests {
         let buf = encode_f32le(&v);
         assert_eq!(buf.len(), 16);
         assert_eq!(&buf[4..8], &(-1.5_f32).to_le_bytes());
-        assert_eq!(decode_f32le(&buf).ok(), Some(v.to_vec()));
-        assert!(decode_f32le(&buf[..3]).is_err());
     }
 
     #[test]

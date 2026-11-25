@@ -125,21 +125,6 @@ fn normalize_lexically(path: &Path) -> PathBuf {
     out
 }
 
-/// The absolute path behind a locator, refused when it leaves the root. The
-/// locator may be relative to the root or an absolute path inside it.
-pub fn locator_to_absolute(base: &Path, locator: &Path) -> Result<PathBuf, StoreError> {
-    let joined = if locator.is_absolute() {
-        locator.to_path_buf()
-    } else {
-        base.join(locator)
-    };
-    let resolved = normalize_lexically(&joined);
-    if !resolved.starts_with(base) {
-        return Err(StoreError::locator_escapes(&locator.to_string_lossy()));
-    }
-    Ok(resolved)
-}
-
 /// The relative, forward-slashed handle for an absolute path under the root.
 #[must_use]
 pub fn path_to_locator(base: &Path, absolute: &Path) -> String {
@@ -290,44 +275,6 @@ mod tests {
     }
 
     #[test]
-    fn locators_resolve_relative_to_the_root_and_escapes_are_refused() {
-        let base = resolve_path(Path::new("/tmp/memory-locator-tests"));
-        assert_eq!(
-            ok(
-                locator_to_absolute(&base, Path::new("default/memories/2026-03-01/mem-1.md")),
-                "relative locator"
-            ),
-            base.join("default")
-                .join("memories")
-                .join("2026-03-01")
-                .join("mem-1.md")
-        );
-        assert_eq!(
-            ok(
-                locator_to_absolute(&base, &base.join("x").join("y.md")),
-                "absolute locator"
-            ),
-            base.join("x").join("y.md")
-        );
-        // The root itself resolves; everything above it does not.
-        assert!(locator_to_absolute(&base, Path::new(".")).is_ok());
-        for escape in [
-            "../outside.md",
-            "../../etc/passwd",
-            "default/../../../etc/passwd",
-        ] {
-            let error = refused(
-                locator_to_absolute(&base, Path::new(escape)),
-                "escaping locator",
-            );
-            assert_eq!(
-                error.to_string(),
-                format!("locator escapes the storage root: {escape}")
-            );
-        }
-    }
-
-    #[test]
     fn a_locator_round_trips_back_to_the_same_relative_handle() {
         let base = resolve_path(Path::new("/tmp/memory-locator-round-trip"));
         let absolute = base
@@ -337,13 +284,6 @@ mod tests {
             .join("mem-1.md");
         let locator = path_to_locator(&base, &absolute);
         assert_eq!(locator, "default/memories/2026-03-01/mem-1.md");
-        assert_eq!(
-            ok(
-                locator_to_absolute(&base, Path::new(&locator)),
-                "round trip"
-            ),
-            absolute
-        );
     }
 
     #[test]

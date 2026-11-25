@@ -263,20 +263,6 @@ pub async fn erase_recall_feedback_for(data_dir: &Path, ids: &[String]) -> u64 {
     .await
 }
 
-/// One token's write timestamps inside the sliding window, for the caller's
-/// rate check (the pure budget lives with the read models).
-#[must_use]
-pub fn recent_writes(entries: &[RecallFeedbackEntry], token_id: &str, now_ms: f64) -> u64 {
-    let since = now_ms - RECALL_FEEDBACK_WINDOW_MS;
-    entries
-        .iter()
-        .filter(|entry| {
-            entry.token_id == token_id
-                && crate::parse_instant(&entry.at).is_some_and(|at| at >= since && at <= now_ms)
-        })
-        .count() as u64
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,17 +288,6 @@ mod tests {
         // An unknown verdict is not a verdict.
         let bad = good.replace("used", "maybe");
         assert!(parse_recall_feedback_line(&bad).is_none());
-    }
-
-    #[test]
-    fn the_window_counts_only_the_token_s_own_recent_writes() {
-        let now = crate::parse_instant("2026-06-15T00:00:00.000Z").unwrap_or_default();
-        let entries = vec![
-            entry("2026-06-14T23:59:30.000Z", &["mem-1"], "used"),
-            entry("2026-06-14T23:58:00.000Z", &["mem-2"], "wrong"),
-        ];
-        assert_eq!(recent_writes(&entries, "google:abc", now), 1);
-        assert_eq!(recent_writes(&entries, "google:other", now), 0);
     }
 
     #[tokio::test]

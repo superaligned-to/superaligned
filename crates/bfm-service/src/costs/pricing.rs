@@ -181,33 +181,6 @@ pub fn usd(pico: &str) -> String {
     format!("{}.{}", &padded[..cut], &padded[cut..])
 }
 
-/// `picoOfUsd`: the inverse of [`usd`], for comparing and summing decimal
-/// strings. Malformed input is an error (Node's `BigInt` throws).
-pub fn pico_of_usd(value: &str) -> Result<i128, String> {
-    let mut parts = value.splitn(2, '.');
-    let whole = parts.next().unwrap_or("0");
-    let fraction = parts.next().unwrap_or("");
-    if whole.is_empty() {
-        return Err(format!("cannot parse {value} as USD"));
-    }
-    let whole: i128 = whole
-        .parse()
-        .map_err(|_| format!("cannot parse {value} as USD"))?;
-    let mut padded = fraction.to_owned();
-    padded.truncate(12);
-    while padded.len() < 12 {
-        padded.push('0');
-    }
-    let fraction: i128 = if padded.is_empty() {
-        0
-    } else {
-        padded
-            .parse()
-            .map_err(|_| format!("cannot parse {value} as USD"))?
-    };
-    Ok(whole * 1_000_000_000_000 + fraction)
-}
-
 /// `withApiEquivalent`: a comparison at standard API rates, never a claim
 /// about Codex subscription charges.
 #[must_use]
@@ -354,13 +327,9 @@ mod tests {
     }
 
     #[test]
-    fn usd_and_pico_round_trip() {
+    fn usd_formats_picodollars() {
         assert_eq!(usd("0"), "0.000000000000");
         assert_eq!(usd("1000000"), "0.000001000000");
-        assert_eq!(pico_of_usd("0.019550000000").ok(), Some(19_550_000_000));
-        assert_eq!(pico_of_usd("0.019550000000").ok(), Some(19_550_000_000));
-        assert_eq!(pico_of_usd("0.1").ok(), Some(100_000_000_000));
-        assert!(pico_of_usd(".5").is_err());
     }
 
     #[test]

@@ -20,11 +20,6 @@ pub struct SourceTurn {
 }
 
 #[must_use]
-pub fn is_turn_id(id: &str) -> bool {
-    id.starts_with(TURN_PREFIX)
-}
-
-#[must_use]
 pub fn linked_turn_ids(fm: &MemoryFrontmatter) -> Vec<String> {
     match fm.get("sourceTurnIds") {
         Some(Value::Array(items)) => items
@@ -135,11 +130,5 @@ mod tests {
         assert_eq!(ids("turn-d", 1), ["turn-d"]);
         assert_eq!(ids("turn-x", 3), ["turn-x"]);
         assert!(ids("turn-none", 1).is_empty());
-    }
-
-    #[test]
-    fn turn_ids_are_told_apart_from_memory_ids() {
-        assert!(is_turn_id("turn-0a"));
-        assert!(!is_turn_id("mem-0a"));
     }
 }

@@ -4,8 +4,6 @@ use serde_json::Value;
 
 use super::openclaw;
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
 pub const HARNESS_IDS: [&str; 12] = [
     "claude-code",
     "codex",

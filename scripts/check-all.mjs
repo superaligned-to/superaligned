@@ -35,27 +35,9 @@ export function checkSteps(environment) {
     { name: "rust-format", command: ["cargo", "fmt", "--all", "--check"] },
     {
       name: "clippy",
-      command: [
-        "cargo",
-        "clippy",
-        "--workspace",
-        "--all-targets",
-        "--all-features",
-        "--locked",
-        "--",
-        "-D",
-        "warnings",
-      ],
+      command: ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"],
     },
     { name: "typescript", command: ["pnpm", "check:types"] },
-    {
-      name: "rust-minimal-check",
-      command: ["cargo", "check", "--workspace", "--all-targets", "--no-default-features", "--locked"],
-    },
-    {
-      name: "rust-all-features-check",
-      command: ["cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"],
-    },
     // The package build rewrites a committed CLI asset. Compare the existing
     // asset against non-writing Rolldown output first, or stale bundles pass.
     {
@@ -74,12 +56,6 @@ export function checkSteps(environment) {
     { name: "guard-tests", command: ["pnpm", "test:guards"] },
     { name: "integrations", command: ["pnpm", "check:integrations"] },
     { name: "rust-default", command: ["cargo", "test", "--workspace", "--locked"], env: native },
-    {
-      name: "rust-minimal",
-      command: ["cargo", "test", "--workspace", "--no-default-features", "--locked"],
-      env: native,
-    },
-    { name: "rust-all-features", command: ["cargo", "test", "--workspace", "--all-features", "--locked"], env: native },
     {
       name: "postgres-portable",
       command: [

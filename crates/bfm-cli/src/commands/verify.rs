@@ -133,10 +133,6 @@ fn calls(i: &Item) -> usize {
     }
 }
 
-pub fn total_calls(items: &[Item]) -> usize {
-    items.iter().map(calls).sum()
-}
-
 fn host_of(raw: &str) -> Option<String> {
     let u = Url::parse(raw.trim()).ok()?;
     Some(u.host_str()?.trim_matches(['[', ']']).to_lowercase())

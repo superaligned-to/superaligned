@@ -14,7 +14,6 @@ pub mod category_vocab;
 pub mod compat;
 pub mod content_hash;
 pub mod correction;
-pub mod digest;
 pub mod entity_alias;
 pub mod entity_recall;
 pub mod entity_type;

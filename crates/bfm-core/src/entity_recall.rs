@@ -28,34 +28,6 @@ pub fn default_resolve(entity_ref: &str) -> String {
     entity_ref.trim().to_lowercase()
 }
 
-/// Collects the cards a set of seeds implies.
-///
-/// Cards are keyed on resolved identity, so two spellings of one entity produce
-/// one card rather than two half-populated ones. The card carries the resolved
-/// name too: labelling it with whichever spelling came first put
-/// `project:orbit` in the assembled context long after the merge.
-///
-/// `corpus` is the read set's memories, in read order — the caller reads them
-/// exactly as `buildEntitySection` did in Node, and passing them in keeps this
-/// function pure.
-#[must_use]
-pub fn collect_entity_cards(
-    corpus: &[&MemoryFile],
-    seeds: &[MemoryFile],
-    as_of_ms: f64,
-    resolve: Option<&dyn Fn(&str) -> String>,
-    excluded: &BTreeSet<String>,
-) -> Vec<EntityCard> {
-    collect_entity_cards_in(
-        &EntityVocab::default(),
-        corpus,
-        seeds,
-        as_of_ms,
-        resolve,
-        excluded,
-    )
-}
-
 #[must_use]
 pub fn collect_entity_cards_in(
     vocab: &EntityVocab,
@@ -358,7 +330,8 @@ mod tests {
             ),
         ];
         let seeds = vec![corpus[0].clone()];
-        let cards = collect_entity_cards(
+        let cards = collect_entity_cards_in(
+            &EntityVocab::default(),
             &corpus.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -389,7 +362,8 @@ mod tests {
             ));
         }
         let seeds = vec![corpus[0].clone()];
-        let cards = collect_entity_cards(
+        let cards = collect_entity_cards_in(
+            &EntityVocab::default(),
             &corpus.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -411,7 +385,8 @@ mod tests {
                 &[("entityRef", &format!("ent-{index}"))],
             ));
         }
-        let cards = collect_entity_cards(
+        let cards = collect_entity_cards_in(
+            &EntityVocab::default(),
             &seeds.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -449,7 +424,8 @@ mod tests {
         ];
         let seeds = vec![corpus[0].clone()];
         let excluded: BTreeSet<String> = ["obs1".to_owned()].into_iter().collect();
-        let cards = collect_entity_cards(
+        let cards = collect_entity_cards_in(
+            &EntityVocab::default(),
             &corpus.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -480,7 +456,8 @@ mod tests {
             superseded,
         ];
         let seeds = vec![corpus[0].clone()];
-        let cards = collect_entity_cards(
+        let cards = collect_entity_cards_in(
+            &EntityVocab::default(),
             &corpus.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -524,7 +501,8 @@ mod tests {
         }]);
         let resolve = |reference: &str| table.resolve(reference);
         let seeds = vec![corpus[1].clone()];
-        let cards = collect_entity_cards(
+        let cards = collect_entity_cards_in(
+            &EntityVocab::default(),
             &corpus.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -594,7 +572,8 @@ mod tests {
         let corpus = [mem("seed", "no entity here", "team", &[])];
         let seeds = vec![corpus[0].clone()];
         assert!(
-            collect_entity_cards(
+            collect_entity_cards_in(
+                &EntityVocab::default(),
                 &corpus.iter().collect::<Vec<_>>(),
                 &seeds,
                 JUL,
@@ -619,7 +598,8 @@ mod tests {
     fn an_entity_with_no_supporting_text_produces_no_card_section() {
         let corpus = [mem("seed", "the seed", "team", &[("entityRef", "lonely")])];
         let seeds = vec![corpus[0].clone()];
-        let cards = collect_entity_cards(
+        let cards = collect_entity_cards_in(
+            &EntityVocab::default(),
             &corpus.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -657,7 +637,14 @@ mod tests {
             .map(|(i, name)| mem(&format!("m{i}"), "fact", "team", &[("entityRef", *name)]))
             .collect();
         let refs: Vec<&MemoryFile> = corpus.iter().collect();
-        let cards = collect_entity_cards(&refs, &corpus, JUL, None, &BTreeSet::new());
+        let cards = collect_entity_cards_in(
+            &EntityVocab::default(),
+            &refs,
+            &corpus,
+            JUL,
+            None,
+            &BTreeSet::new(),
+        );
         let order: Vec<&str> = cards.iter().map(|card| card.entity_ref.as_str()).collect();
         assert_eq!(order.len(), MAX_ENTITIES);
         assert_eq!(order[..2], ["person:ana", "agent:codex"]);

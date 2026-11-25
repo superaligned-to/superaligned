@@ -136,14 +136,6 @@ impl EntityVocab {
                 })
         })
     }
-
-    #[must_use]
-    pub fn color_of(&self, prefix: &str) -> Option<&str> {
-        self.extra
-            .iter()
-            .find(|def| def.prefix == prefix)
-            .and_then(|def| def.color.as_deref())
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -180,11 +172,6 @@ impl EntityVocabs {
     }
 }
 
-#[must_use]
-pub fn is_entity_subtype(value: &str) -> bool {
-    EntitySubtype::parse(value).is_some()
-}
-
 /// The kind a single `entityRef` spelling declares, if any.
 ///
 /// Three conventions, most explicit first: a colon qualifier
@@ -219,11 +206,6 @@ pub fn classify_entity_subtype_in(vocab: &EntityVocab, entity_ref: &str) -> Opti
 }
 
 #[must_use]
-pub fn classify_entity_subtype(entity_ref: &str) -> Option<EntitySubtype> {
-    classify_entity_subtype_in(&EntityVocab::default(), entity_ref)
-}
-
-#[must_use]
 pub fn bare_entity_name_in<'a>(vocab: &EntityVocab, name: &'a str) -> &'a str {
     let name = name.trim();
     match name.split_once(':') {
@@ -234,11 +216,6 @@ pub fn bare_entity_name_in<'a>(vocab: &EntityVocab, name: &'a str) -> &'a str {
         }
         _ => name,
     }
-}
-
-#[must_use]
-pub fn bare_entity_name(name: &str) -> &str {
-    bare_entity_name_in(&EntityVocab::default(), name)
 }
 
 /// The subtype a node's contributing refs agree on: the most frequent
@@ -315,18 +292,34 @@ mod tests {
             assert_eq!(EntitySubtype::parse(subtype.as_str()), Some(subtype));
         }
         assert_eq!(EntitySubtype::parse("team"), None);
-        assert!(!is_entity_subtype("team"));
-        assert!(is_entity_subtype("company"));
     }
 
     #[test]
     fn bare_entity_name_strips_only_vocabulary_qualifiers() {
-        assert_eq!(bare_entity_name("project:orbit"), "orbit");
-        assert_eq!(bare_entity_name("PROJECT:Orbit"), "Orbit");
-        assert_eq!(bare_entity_name(" person: ada "), "ada");
-        assert_eq!(bare_entity_name("system:codex"), "system:codex");
-        assert_eq!(bare_entity_name("project:"), "project:");
-        assert_eq!(bare_entity_name("  orbit "), "orbit");
+        assert_eq!(
+            bare_entity_name_in(&EntityVocab::default(), "project:orbit"),
+            "orbit"
+        );
+        assert_eq!(
+            bare_entity_name_in(&EntityVocab::default(), "PROJECT:Orbit"),
+            "Orbit"
+        );
+        assert_eq!(
+            bare_entity_name_in(&EntityVocab::default(), " person: ada "),
+            "ada"
+        );
+        assert_eq!(
+            bare_entity_name_in(&EntityVocab::default(), "system:codex"),
+            "system:codex"
+        );
+        assert_eq!(
+            bare_entity_name_in(&EntityVocab::default(), "project:"),
+            "project:"
+        );
+        assert_eq!(
+            bare_entity_name_in(&EntityVocab::default(), "  orbit "),
+            "orbit"
+        );
     }
 
     #[test]
@@ -336,11 +329,11 @@ mod tests {
         assert!(!EntitySubtype::Project.is_actor());
         assert!(!EntitySubtype::Company.is_actor());
         assert_eq!(
-            classify_entity_subtype("agent:codex"),
+            classify_entity_subtype_in(&EntityVocab::default(), "agent:codex"),
             Some(EntitySubtype::Agent)
         );
         assert_eq!(
-            classify_entity_subtype("review-agent"),
+            classify_entity_subtype_in(&EntityVocab::default(), "review-agent"),
             Some(EntitySubtype::Agent)
         );
     }
@@ -348,33 +341,36 @@ mod tests {
     #[test]
     fn a_colon_qualifier_is_most_explicit() {
         assert_eq!(
-            classify_entity_subtype("project:orbit"),
+            classify_entity_subtype_in(&EntityVocab::default(), "project:orbit"),
             Some(EntitySubtype::Project)
         );
         assert_eq!(
-            classify_entity_subtype("Person:Ana"),
+            classify_entity_subtype_in(&EntityVocab::default(), "Person:Ana"),
             Some(EntitySubtype::Person)
         );
         assert_eq!(
-            classify_entity_subtype("ACME-company"),
+            classify_entity_subtype_in(&EntityVocab::default(), "ACME-company"),
             Some(EntitySubtype::Company)
         );
     }
 
     #[test]
     fn a_qualifier_outside_the_vocabulary_does_not_block_the_other_forms() {
-        assert_eq!(classify_entity_subtype("system:codex"), None);
         assert_eq!(
-            classify_entity_subtype("repo:acme-company"),
+            classify_entity_subtype_in(&EntityVocab::default(), "system:codex"),
+            None
+        );
+        assert_eq!(
+            classify_entity_subtype_in(&EntityVocab::default(), "repo:acme-company"),
             Some(EntitySubtype::Company)
         );
         assert_eq!(
-            classify_entity_subtype("repo:project-acme"),
+            classify_entity_subtype_in(&EntityVocab::default(), "repo:project-acme"),
             None,
             "a prefix after a colon is not a prefix, and nothing else declares a kind"
         );
         assert_eq!(
-            classify_entity_subtype("project-acme"),
+            classify_entity_subtype_in(&EntityVocab::default(), "project-acme"),
             Some(EntitySubtype::Project)
         );
     }
@@ -382,32 +378,44 @@ mod tests {
     #[test]
     fn a_dash_prefix_beats_a_dash_suffix() {
         assert_eq!(
-            classify_entity_subtype("project-atlas"),
+            classify_entity_subtype_in(&EntityVocab::default(), "project-atlas"),
             Some(EntitySubtype::Project)
         );
         assert_eq!(
-            classify_entity_subtype("project-atlas-company"),
+            classify_entity_subtype_in(&EntityVocab::default(), "project-atlas-company"),
             Some(EntitySubtype::Project),
             "the prefix loop runs first"
         );
         assert_eq!(
-            classify_entity_subtype("superaligned-company"),
+            classify_entity_subtype_in(&EntityVocab::default(), "superaligned-company"),
             Some(EntitySubtype::Company)
         );
         assert_eq!(
-            classify_entity_subtype("person-a"),
+            classify_entity_subtype_in(&EntityVocab::default(), "person-a"),
             Some(EntitySubtype::Person)
         );
     }
 
     #[test]
     fn everything_else_is_untyped_including_a_leading_colon() {
-        assert_eq!(classify_entity_subtype("orbit"), None);
-        assert_eq!(classify_entity_subtype(""), None);
-        assert_eq!(classify_entity_subtype("   "), None);
-        assert_eq!(classify_entity_subtype(":project"), None);
         assert_eq!(
-            classify_entity_subtype("company"),
+            classify_entity_subtype_in(&EntityVocab::default(), "orbit"),
+            None
+        );
+        assert_eq!(
+            classify_entity_subtype_in(&EntityVocab::default(), ""),
+            None
+        );
+        assert_eq!(
+            classify_entity_subtype_in(&EntityVocab::default(), "   "),
+            None
+        );
+        assert_eq!(
+            classify_entity_subtype_in(&EntityVocab::default(), ":project"),
+            None
+        );
+        assert_eq!(
+            classify_entity_subtype_in(&EntityVocab::default(), "company"),
             None,
             "the bare word declares nothing"
         );
@@ -451,7 +459,10 @@ mod tests {
             classify_entity_subtype_in(&v, "Module:Auth"),
             Some(custom("module", false))
         );
-        assert_eq!(classify_entity_subtype("module:auth"), None);
+        assert_eq!(
+            classify_entity_subtype_in(&EntityVocab::default(), "module:auth"),
+            None
+        );
     }
 
     #[test]
@@ -472,7 +483,10 @@ mod tests {
         assert_eq!(classify_entity_subtype_in(&v, "ticket:482"), None);
         assert_eq!(bare_entity_name_in(&v, "ticket:482"), "ticket:482");
         assert_eq!(bare_entity_name_in(&v, "module:auth"), "auth");
-        assert_eq!(bare_entity_name("module:auth"), "module:auth");
+        assert_eq!(
+            bare_entity_name_in(&EntityVocab::default(), "module:auth"),
+            "module:auth"
+        );
     }
 
     #[test]
@@ -551,15 +565,5 @@ mod tests {
         assert_eq!(back, Some(custom("module", false)));
         let built_in: Option<EntitySubtype> = serde_json::from_str("\"agent\"").ok();
         assert_eq!(built_in, Some(EntitySubtype::Agent));
-    }
-
-    #[test]
-    fn a_vocabulary_hands_back_a_types_colour() {
-        let mut d = def("module", false);
-        d.color = Some("#3366ff".to_owned());
-        let v = vocab_of(vec![d, def("file", false)]);
-        assert_eq!(v.color_of("module"), Some("#3366ff"));
-        assert_eq!(v.color_of("file"), None);
-        assert_eq!(v.color_of("person"), None);
     }
 }
