@@ -11,7 +11,7 @@ use crate::graph::traverse::GraphView;
 use crate::namespaces::namespace_set;
 use crate::search::local::LocalSearchBackend;
 use crate::source::MapSource;
-use crate::types::{MemoryCategory, MemoryFrontmatter};
+use crate::types::MemoryFrontmatter;
 
 pub(super) const MAR: &str = "2026-03-01T00:00:00.000Z";
 pub(super) const JUN: &str = "2026-06-01T00:00:00.000Z";
@@ -19,8 +19,7 @@ pub(super) const JUL_MS: f64 = 1_783_814_400_000.0; // 2026-07-09
 pub(super) const APR_MS: f64 = 1_775_001_600_000.0; // 2026-04-01
 
 pub(super) fn mem(id: &str, content: &str, namespace: &str, over: &[(&str, Value)]) -> MemoryFile {
-    let mut frontmatter =
-        MemoryFrontmatter::new(id, MemoryCategory::Fact, MAR, MAR, "test", namespace);
+    let mut frontmatter = MemoryFrontmatter::new(id, "fact", MAR, MAR, "test", namespace);
     for (key, value) in over {
         frontmatter.set(*key, value.clone());
     }
@@ -71,6 +70,7 @@ pub(super) fn run_full<'a>(
         profile,
         aliases,
         entities: None,
+        vocab: &crate::vocab::FIXTURE,
     };
     recall(deps, request)
 }
@@ -88,7 +88,11 @@ pub(super) fn ok(result: &RecallResult) -> bool {
 }
 
 pub(super) fn graph_view_for(source: &MapSource, namespaces: &[String]) -> GraphView {
-    build_view(&live_corpus(source, &namespace_set(namespaces)), None)
+    build_view(
+        &live_corpus(source, &namespace_set(namespaces)),
+        None,
+        &crate::vocab::FIXTURE,
+    )
 }
 
 pub(super) fn graph_options() -> GraphRecallOptions {

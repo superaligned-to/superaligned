@@ -139,6 +139,7 @@ mod tests {
             profile: None,
             aliases: None,
             entities: None,
+            vocab: &crate::vocab::FIXTURE,
         };
         let req = request("team").with_budget(budget * 4, budget);
         let seeded = seed_stage(&mut deps, &req).unwrap_or_else(|e| panic!("{e}"));

@@ -29,7 +29,7 @@ use crate::entity_recall::{EntityIndex, build_entity_section, build_entity_secti
 use crate::graph::traverse::{
     GraphView, TraversalHit, TraversalOptions, TraversalTelemetry, empty_telemetry, traverse,
 };
-use crate::graph::types::{ENTITY_PREFIX, EdgeKind, NodeKind, is_entity_node};
+use crate::graph::types::{CO_OCCURS, ENTITY_PREFIX, NodeKind, is_entity_node};
 use crate::recall_bind::{BindInput, BindVerdict, analyse_bind};
 use crate::recall_budget::{
     AssembleResult, Budget, SectionBucket, SectionChunk, assemble_sections,
@@ -40,6 +40,7 @@ use crate::search::port::{SearchBackend, SearchHit, SearchOutcome, SearchQuery};
 use crate::source::MemorySource;
 use crate::temporal::{is_current, is_derived, iso_instant, parse_instant};
 use crate::types::MemoryFile;
+use crate::vocab::Vocabulary;
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -258,6 +259,7 @@ pub struct RecallDeps<'a> {
     /// Where the alias table lives. Absent means every name resolves to itself.
     pub aliases: Option<&'a AliasTable>,
     pub entities: Option<&'a EntityIndex>,
+    pub vocab: &'a Vocabulary,
 }
 
 /// What one search produced, plus the instant the run is pinned to.
@@ -511,7 +513,7 @@ fn with_neighbours(
         let id = winner.file.frontmatter.id().unwrap_or_default();
         let mut group = vec![winner.clone()];
         for edge in graph.adjacency.get(id).map_or(&[][..], Vec::as_slice) {
-            if edge.kind != EdgeKind::CoOccurs || edge.confidence < ADJACENT_TURN {
+            if edge.kind != CO_OCCURS || edge.confidence < ADJACENT_TURN {
                 continue;
             }
             let other = if edge.from == id {
@@ -884,6 +886,7 @@ pub fn assembly_sourced(
     let seed_files: Vec<MemoryFile> = selected.iter().map(|entry| entry.file.clone()).collect();
     let entities = if let Some(index) = deps.entities {
         build_entity_section_indexed(
+            deps.vocab,
             index,
             deps.source,
             &seed_files,
@@ -897,7 +900,14 @@ pub fn assembly_sourced(
             .map(|namespace| deps.source.memories(namespace))
             .collect();
         let corpus: Vec<&MemoryFile> = parts.iter().flat_map(|part| part.iter()).collect();
-        build_entity_section(&corpus, &seed_files, as_of_ms, resolve, &displaced)
+        build_entity_section(
+            deps.vocab,
+            &corpus,
+            &seed_files,
+            as_of_ms,
+            resolve,
+            &displaced,
+        )
     };
     if !entities.is_empty() {
         buckets.push(SectionBucket::new(

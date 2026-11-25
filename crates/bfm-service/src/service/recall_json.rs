@@ -38,8 +38,8 @@ fn walk(list: &[TraversalHit]) -> Value {
                     ("score", n(h.score)),
                     ("hops", n(h.hops as f64)),
                 ];
-                if let Some(via) = h.via {
-                    e.push(("via", s(via.as_str())));
+                if let Some(via) = &h.via {
+                    e.push(("via", s(via)));
                 }
                 if let Some(from) = &h.from {
                     e.push(("from", s(from)));

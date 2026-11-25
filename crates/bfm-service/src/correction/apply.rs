@@ -879,12 +879,11 @@ fn successor_category(fm: &MemoryFrontmatter) -> String {
 
 #[cfg(test)]
 mod category_tests {
-    use bfm_core::types::MemoryCategory;
 
     use super::*;
 
     fn frontmatter(category: &str) -> MemoryFrontmatter {
-        MemoryFrontmatter::new_named("mem-a", category, "t", "t", "write", "main")
+        MemoryFrontmatter::new("mem-a", category, "t", "t", "write", "main")
     }
 
     #[test]
@@ -897,8 +896,7 @@ mod category_tests {
 
     #[test]
     fn the_successor_keeps_a_builtin_predecessor_category() {
-        let fm =
-            MemoryFrontmatter::new("mem-a", MemoryCategory::Decision, "t", "t", "write", "main");
+        let fm = MemoryFrontmatter::new("mem-a", "decision", "t", "t", "write", "main");
 
         assert_eq!(successor_category(&fm), "decision");
     }

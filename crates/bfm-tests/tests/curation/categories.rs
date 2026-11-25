@@ -1,7 +1,8 @@
-use bfm_core::category_vocab::{CategoryDef, CategoryVocab};
+use bfm_core::vocab::Vocabulary as Compiled;
 use bfm_service::persist::{
     PersistDeps, PersistOutcome, PersistRequest, Provenance, persist_facts,
 };
+use bfm_service::profile::{Category, Vocabulary, compile};
 use bfm_store::port::StorageLike;
 use bfm_tests::temp_dir;
 use bfm_worker::extraction::ExtractedFact;
@@ -10,13 +11,16 @@ use serde_json::Value;
 const AT: &str = "2026-03-01T10:00:00.000Z";
 const PLAIN: &str = "a plain statement about the billing module that is long enough to count";
 
-fn vocab(name: &str, base_importance: f64) -> CategoryVocab {
-    CategoryVocab::extended(vec![CategoryDef {
-        name: name.to_owned(),
-        desc: String::new(),
-        base_importance,
-    }])
-    .unwrap_or_default()
+fn vocab(name: &str, base_importance: f64) -> Compiled {
+    compile(&Vocabulary {
+        categories: vec![Category {
+            name: name.to_owned(),
+            desc: String::new(),
+            base_importance,
+        }],
+        ..Vocabulary::default()
+    })
+    .unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn fact(content: &str, category: &str) -> ExtractedFact {
@@ -46,7 +50,7 @@ fn score_of(file: &bfm_core::types::MemoryFile) -> f64 {
 
 async fn persist_one<S: StorageLike>(
     storage: &S,
-    categories: Option<&CategoryVocab>,
+    vocab: &Compiled,
     content: &str,
     category: &str,
 ) -> Result<PersistOutcome, String> {
@@ -54,7 +58,7 @@ async fn persist_one<S: StorageLike>(
 
     persist_facts(
         &PersistDeps {
-            categories,
+            vocab,
             judge_fragment: None,
             storage,
             vectors: None,
@@ -100,7 +104,7 @@ async fn a_custom_category_is_written_scored_and_read_back() {
     let (_dir, storage) = store().await;
     let fix = vocab("fix_pattern", 0.7);
 
-    let outcome = persist_one(&storage, Some(&fix), PLAIN, "fix_pattern")
+    let outcome = persist_one(&storage, &fix, PLAIN, "fix_pattern")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
 
@@ -127,7 +131,7 @@ async fn a_boost_on_a_high_custom_base_importance_clamps_to_one() {
 
     let outcome = persist_one(
         &storage,
-        Some(&gotcha),
+        &gotcha,
         "never expose the credential during the production migration, it is required",
         "gotcha",
     )
@@ -145,7 +149,7 @@ async fn a_boost_on_a_high_custom_base_importance_clamps_to_one() {
 async fn an_unknown_category_is_a_clear_error_under_the_builtin_vocabulary() {
     let (_dir, storage) = store().await;
 
-    let outcome = persist_one(&storage, None, PLAIN, "fix_pattern").await;
+    let outcome = persist_one(&storage, &bfm_tests::vocab(), PLAIN, "fix_pattern").await;
 
     let message = outcome.map_or_else(|error| error, |_| String::new());
     assert!(
@@ -158,7 +162,7 @@ async fn an_unknown_category_is_a_clear_error_under_the_builtin_vocabulary() {
 async fn a_builtin_category_still_writes_without_a_vocabulary() {
     let (_dir, storage) = store().await;
 
-    let outcome = persist_one(&storage, None, PLAIN, "decision")
+    let outcome = persist_one(&storage, &bfm_tests::vocab(), PLAIN, "decision")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
 
@@ -181,7 +185,7 @@ async fn relations_and_links_of_a_fact_are_stored_with_the_note() {
 
     let outcome = persist_facts(
         &PersistDeps {
-            categories: None,
+            vocab: &bfm_tests::vocab(),
             judge_fragment: None,
             storage: &storage,
             vectors: None,

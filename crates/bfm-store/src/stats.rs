@@ -27,7 +27,7 @@ pub fn now_ms() -> f64 {
 mod tests {
     use super::*;
     use crate::port::{StateStore, StorageLike};
-    use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+    use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
 
     async fn check<S: StorageLike>(store: S) {
         for id in ["a", "b"] {
@@ -35,7 +35,7 @@ mod tests {
                 .write_memory(MemoryWrite {
                     frontmatter: MemoryFrontmatter::new(
                         id,
-                        MemoryCategory::Fact,
+                        "fact",
                         "2026-01-01T00:00:00.000Z",
                         "2026-01-01T00:00:00.000Z",
                         "test",
@@ -185,7 +185,7 @@ mod tests {
             .write_memory(MemoryWrite {
                 frontmatter: MemoryFrontmatter::new(
                     "late-insert",
-                    MemoryCategory::Fact,
+                    "fact",
                     "2026-01-01T00:00:00.000Z",
                     "2026-01-01T00:00:00.000Z",
                     "test",
@@ -306,7 +306,7 @@ mod tests {
                 .write_memory(MemoryWrite {
                     frontmatter: MemoryFrontmatter::new(
                         id,
-                        MemoryCategory::Fact,
+                        "fact",
                         "2026-01-01T00:00:00.000Z",
                         "2026-01-01T00:00:00.000Z",
                         "test",

@@ -349,6 +349,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             token_id: principal.token_id,
             admin: principal.capabilities.admin,
             now: &cs.now,
+            vocab: svc.vocab(),
         };
         let r = ChangesRequest {
             since: req.since.clone(),

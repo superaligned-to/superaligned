@@ -17,14 +17,13 @@ use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
 use crate::entity_alias::AliasTable;
-use crate::entity_type::EntityVocabs;
-use crate::graph::build::{GraphFacts, assemble_with, graph_facts};
+use crate::graph::build::{GraphFacts, assemble, graph_facts};
 use crate::graph::traverse::{GraphView, build_adjacency};
-use crate::graph::types::RelationDefs;
 use crate::namespaces::{namespace_set, namespace_set_key};
 use crate::source::MemorySource;
 use crate::temporal::{is_indexable, parse_instant};
 use crate::types::MemoryFile;
+use crate::vocab::Vocabulary;
 
 /// The live corpus of one namespace set: everything indexable, in read order.
 ///
@@ -83,37 +82,30 @@ type Resolver = Box<dyn Fn(&str) -> String>;
 /// The view a corpus builds: nodes plus adjacency, with the caller's alias
 /// table folded in when it has one.
 #[must_use]
-pub fn build_view<M: Borrow<MemoryFile>>(corpus: &[M], aliases: Option<&AliasTable>) -> GraphView {
+pub fn build_view<M: Borrow<MemoryFile>>(
+    corpus: &[M],
+    aliases: Option<&AliasTable>,
+    vocab: &Vocabulary,
+) -> GraphView {
     let facts: Vec<GraphFacts> = corpus
         .iter()
         .filter_map(|m| graph_facts(m.borrow()))
         .collect();
-    facts_view(&facts, aliases)
+    facts_view(&facts, aliases, vocab)
 }
 
 /// The view stored facts build, as [`build_view`] builds it from the records.
 #[must_use]
-pub fn facts_view<F: Borrow<GraphFacts>>(facts: &[F], aliases: Option<&AliasTable>) -> GraphView {
-    facts_view_with(
-        facts,
-        aliases,
-        &EntityVocabs::default(),
-        &RelationDefs::new(),
-    )
-}
-
-#[must_use]
-pub fn facts_view_with<F: Borrow<GraphFacts>>(
+pub fn facts_view<F: Borrow<GraphFacts>>(
     facts: &[F],
     aliases: Option<&AliasTable>,
-    vocabs: &EntityVocabs,
-    defs: &RelationDefs,
+    vocab: &Vocabulary,
 ) -> GraphView {
     let resolve: Option<Resolver> = aliases.map(|table| {
         let table = table.clone();
         Box::new(move |reference: &str| table.resolve(reference)) as Resolver
     });
-    let built = assemble_with(facts, resolve.as_deref(), vocabs, defs);
+    let built = assemble(facts, resolve.as_deref(), vocab);
     GraphView {
         nodes: built.nodes,
         adjacency: build_adjacency(&built.edges),
@@ -169,15 +161,21 @@ fn select<'a>(
 pub struct GraphStore<'a> {
     source: &'a dyn MemorySource,
     aliases: Option<AliasTable>,
+    vocab: &'a Vocabulary,
     cache: BTreeMap<String, GraphView>,
 }
 
 impl<'a> GraphStore<'a> {
     #[must_use]
-    pub fn new(source: &'a dyn MemorySource, aliases: Option<AliasTable>) -> Self {
+    pub fn new(
+        source: &'a dyn MemorySource,
+        aliases: Option<AliasTable>,
+        vocab: &'a Vocabulary,
+    ) -> Self {
         Self {
             source,
             aliases,
+            vocab,
             cache: BTreeMap::new(),
         }
     }
@@ -195,7 +193,7 @@ impl<'a> GraphStore<'a> {
             .flat_map(|part| part.iter())
             .filter(|memory| is_indexable(&memory.frontmatter))
             .collect();
-        let view = build_view(&corpus, self.aliases.as_ref());
+        let view = build_view(&corpus, self.aliases.as_ref(), self.vocab);
         self.cache.insert(cache_key, view.clone());
         view
     }
@@ -219,14 +217,15 @@ impl<'a> GraphStore<'a> {
 mod tests {
     use super::*;
     use crate::graph::traverse::{Seed, TraversalOptions, empty_telemetry, traverse};
-    use crate::graph::types::{EdgeKind, NodeKind, entity_node_id};
+    use crate::graph::types::{NodeKind, entity_node_id};
     use crate::source::MapSource;
-    use crate::types::{MemoryCategory, MemoryFrontmatter};
+    use crate::types::MemoryFrontmatter;
+    use crate::vocab::FIXTURE;
 
     fn mem(id: &str, namespace: &str, over: &[(&str, serde_json::Value)]) -> MemoryFile {
         let mut frontmatter = MemoryFrontmatter::new(
             id,
-            MemoryCategory::Fact,
+            "fact",
             "2026-03-01T00:00:00.000Z",
             "2026-03-01T00:00:00.000Z",
             "test",
@@ -262,7 +261,7 @@ mod tests {
         let mut source = MapSource::new();
         source.push(mem("mine", "alpha", &[("entityRef", "quokka".into())]));
         source.push(mem("project", "beta", &[("entityRef", "quokka".into())]));
-        let mut store = GraphStore::new(&source, None);
+        let mut store = GraphStore::new(&source, None, &FIXTURE);
 
         let view = store.view(&["alpha".to_owned(), "beta".to_owned()]);
         let hits = traverse(
@@ -310,7 +309,7 @@ mod tests {
                 ("archivedAt", "2026-06-01T00:00:00.000Z".into()),
             ],
         ));
-        let mut store = GraphStore::new(&source, None);
+        let mut store = GraphStore::new(&source, None, &FIXTURE);
         let live = store.view(&["team".to_owned()]);
         assert!(
             !live.nodes.contains_key("doomed"),
@@ -322,7 +321,7 @@ mod tests {
     fn the_cache_answers_a_hot_view_and_invalidations_drop_it() {
         let mut source = MapSource::new();
         source.push(mem("m1", "team", &[("entityRef", "svc".into())]));
-        let mut store = GraphStore::new(&source, None);
+        let mut store = GraphStore::new(&source, None, &FIXTURE);
         let first = store.view(&["team".to_owned()]);
         assert_eq!(store.cache.len(), 1);
         let second = store.view(&["team".to_owned()]);
@@ -353,7 +352,7 @@ mod tests {
         }]);
         let resolve = |reference: &str| table.resolve(reference);
 
-        let mut store = GraphStore::new(&source, None);
+        let mut store = GraphStore::new(&source, None, &FIXTURE);
         let before = store.view(&["team".to_owned()]);
         assert_eq!(
             before
@@ -365,7 +364,7 @@ mod tests {
             "two spellings are two nodes before the merge"
         );
 
-        let mut merged = GraphStore::new(&source, Some(table.clone()));
+        let mut merged = GraphStore::new(&source, Some(table.clone()), &FIXTURE);
         let after = merged.view(&["team".to_owned()]);
         assert_eq!(
             after
@@ -388,7 +387,7 @@ mod tests {
         let mut source = MapSource::new();
         source.push(mem("a", "team", &[("entityRef", "svc".into())]));
         source.push(mem("b", "team", &[("entityRef", "svc".into())]));
-        let mut store = GraphStore::new(&source, None);
+        let mut store = GraphStore::new(&source, None, &FIXTURE);
         let view = store.view(&["team".to_owned()]);
         let mut telemetry = empty_telemetry();
         let with = traverse(
@@ -431,13 +430,13 @@ mod tests {
             &[("links", links), ("namespace", "alpha".into())],
         ));
         source.push(mem("s", "team", &[]));
-        let mut store = GraphStore::new(&source, None);
+        let mut store = GraphStore::new(&source, None, &FIXTURE);
         let view = store.view(&["alpha".to_owned(), "team".to_owned()]);
         let edge = match view.adjacency.get("p").and_then(|edges| edges.first()) {
             Some(edge) => edge,
             None => panic!("the cross-namespace edge is missing"),
         };
-        assert_eq!(edge.kind, EdgeKind::Contradicts);
+        assert_eq!(edge.kind, "contradicts");
         assert!(!edge.bidirectional);
         assert!(
             view.adjacency.get("s").is_none_or(|edges| edges.is_empty()),

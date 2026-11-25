@@ -1,5 +1,5 @@
 use bfm_core::graph::build::{GraphFacts, graph_facts};
-use bfm_core::types::{MemoryFile, MemoryLinkKind};
+use bfm_core::types::MemoryFile;
 use tokio_postgres::Client;
 use tokio_postgres::row::Row;
 
@@ -30,7 +30,7 @@ const UNGRAPHED: &str = "select m.id, m.namespace, m.frontmatter::text, '' from 
 struct Edges<'a> {
     from: Vec<&'a str>,
     ord: Vec<i32>,
-    kind: Vec<&'static str>,
+    kind: Vec<&'a str>,
     target: Vec<&'a str>,
 }
 
@@ -39,7 +39,7 @@ impl<'a> Edges<'a> {
         for (i, (kind, target)) in f.links.iter().enumerate() {
             self.from.push(&f.id);
             self.ord.push(i32::try_from(i).unwrap_or(i32::MAX));
-            self.kind.push(kind.as_str());
+            self.kind.push(kind);
             self.target.push(target);
         }
     }
@@ -155,9 +155,8 @@ fn facts_of(row: &Row) -> GraphFacts {
         superseded_by: row.get(10),
         links: kinds
             .unwrap_or_default()
-            .iter()
+            .into_iter()
             .zip(targets.unwrap_or_default())
-            .filter_map(|(k, t)| Some((MemoryLinkKind::parse(k)?, t)))
             .collect(),
         relations: rtypes
             .unwrap_or_default()

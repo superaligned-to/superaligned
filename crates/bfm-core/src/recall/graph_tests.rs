@@ -584,7 +584,7 @@ fn the_graph_store_builds_the_view_a_recall_walks() {
         "team",
         &[("entityRef", "svc".into())],
     ));
-    let mut store = GraphStore::new(&source, None);
+    let mut store = GraphStore::new(&source, None, &crate::vocab::FIXTURE);
     let view = store.view(&["team".to_owned()]);
     assert!(view.nodes.contains_key("m1"));
     assert!(view.nodes.contains_key("entity:svc"));

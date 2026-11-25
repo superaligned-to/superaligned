@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bfm_core::graph::build::{GraphFacts, graph_facts};
-use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions};
 use bfm_store::port::{MemoryPatch, StateStore, StorageLike, StoreError};
 use bfm_store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
@@ -82,7 +82,7 @@ fn ok<T>(result: Result<T, StoreError>, what: &str) -> T {
 fn memory(id: &str, namespace: &str) -> MemoryFrontmatter {
     MemoryFrontmatter::new(
         id,
-        MemoryCategory::Fact,
+        "fact",
         "2026-09-20T00:00:00Z",
         "2026-09-20T00:00:00Z",
         "test",

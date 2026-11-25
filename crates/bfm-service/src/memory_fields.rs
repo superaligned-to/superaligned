@@ -71,13 +71,12 @@ fn provenance_fields(src: &Value, include_quote: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bfm_core::types::MemoryCategory;
 
     #[test]
     fn quotes_travel_only_when_permitted() {
         let mut fm = MemoryFrontmatter::new(
             "mem-1",
-            MemoryCategory::Fact,
+            "fact",
             "2026-01-01T00:00:00.000Z",
             "2026-01-01T00:00:00.000Z",
             "t",

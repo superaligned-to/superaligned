@@ -120,7 +120,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let now = || self.now();
         let outcome = persist_facts(
             &PersistDeps {
-                categories: Some(&policy.categories),
+                vocab: &policy.vocab,
                 judge_fragment: policy.judge_fragment.as_deref(),
                 storage: &*self.storage,
                 vectors: None,
@@ -195,7 +195,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             None => Vec::new(),
         };
         let links = match &req.links {
-            Some(raw) => parse_links(raw)?,
+            Some(raw) => parse_links(raw, &self.vocab)?,
             None => Vec::new(),
         };
         for (i, link) in links.iter().enumerate() {
@@ -243,7 +243,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         raw_id: &Value,
         raw_links: &Value,
     ) -> Result<MemoryFile, Fault> {
-        let links = parse_links(raw_links)?;
+        let links = parse_links(raw_links, &self.vocab)?;
         let file = self.read(context, raw_id).await?;
         let fm = &file.frontmatter;
         let namespace = fm

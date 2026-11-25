@@ -5,12 +5,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use crate::entity_type::{
-    EntitySubtype, EntityVocab, bare_entity_name_in, classify_entity_subtype_in,
-};
+use crate::entity_type::{bare_entity_name_in, classify_entity_subtype_in};
 use crate::source::MemorySource;
 use crate::temporal::{is_current, is_derived};
 use crate::types::MemoryFile;
+use crate::vocab::Vocabulary;
 
 const MAX_ENTITIES: usize = 5;
 const MAX_SUPPORTING: usize = 3;
@@ -30,7 +29,7 @@ pub fn default_resolve(entity_ref: &str) -> String {
 
 #[must_use]
 pub fn collect_entity_cards_in(
-    vocab: &EntityVocab,
+    vocab: &Vocabulary,
     corpus: &[&MemoryFile],
     seeds: &[MemoryFile],
     as_of_ms: f64,
@@ -111,25 +110,7 @@ pub fn collect_entity_cards_in(
 /// bullets, cards separated by a blank line. Empty when no card has text.
 #[must_use]
 pub fn build_entity_section(
-    corpus: &[&MemoryFile],
-    seeds: &[MemoryFile],
-    as_of_ms: f64,
-    resolve: Option<&dyn Fn(&str) -> String>,
-    excluded: &BTreeSet<String>,
-) -> String {
-    build_entity_section_in(
-        &EntityVocab::default(),
-        corpus,
-        seeds,
-        as_of_ms,
-        resolve,
-        excluded,
-    )
-}
-
-#[must_use]
-pub fn build_entity_section_in(
-    vocab: &EntityVocab,
+    vocab: &Vocabulary,
     corpus: &[&MemoryFile],
     seeds: &[MemoryFile],
     as_of_ms: f64,
@@ -143,7 +124,7 @@ pub fn build_entity_section_in(
 }
 
 fn seed_identities(
-    vocab: &EntityVocab,
+    vocab: &Vocabulary,
     seeds: &[MemoryFile],
     resolve_ref: &dyn Fn(&str) -> String,
 ) -> Vec<String> {
@@ -164,8 +145,8 @@ fn seed_identities(
         }
         let actor = classify_entity_subtype_in(vocab, reference)
             .or_else(|| classify_entity_subtype_in(vocab, &identity))
-            .as_ref()
-            .is_some_and(EntitySubtype::is_actor);
+            .as_deref()
+            .is_some_and(|s| vocab.is_actor(s));
         found.push((identity, actor));
     }
     found.sort_by_key(|(_, actor)| !*actor);
@@ -219,6 +200,7 @@ impl EntityIndex {
 
 #[must_use]
 pub fn build_entity_section_indexed(
+    vocab: &Vocabulary,
     index: &EntityIndex,
     source: &dyn MemorySource,
     seeds: &[MemoryFile],
@@ -226,12 +208,11 @@ pub fn build_entity_section_indexed(
     resolve: Option<&dyn Fn(&str) -> String>,
     excluded: &BTreeSet<String>,
 ) -> String {
-    let vocab = EntityVocab::default();
     let resolve_ref = |entity_ref: &str| match resolve {
         Some(resolve) => resolve(entity_ref),
         None => default_resolve(entity_ref),
     };
-    let refs = seed_identities(&vocab, seeds, &resolve_ref);
+    let refs = seed_identities(vocab, seeds, &resolve_ref);
     let seed_ids: BTreeSet<&str> = seeds
         .iter()
         .filter_map(|seed| seed.frontmatter.id())
@@ -256,10 +237,10 @@ pub fn build_entity_section_indexed(
             }
         })
         .collect();
-    render_cards(&vocab, cards)
+    render_cards(vocab, cards)
 }
 
-fn render_cards(vocab: &EntityVocab, cards: Vec<EntityCard>) -> String {
+fn render_cards(vocab: &Vocabulary, cards: Vec<EntityCard>) -> String {
     let with_content: Vec<EntityCard> = cards
         .into_iter()
         .filter(|card| !card.supporting.is_empty())
@@ -284,12 +265,13 @@ fn render_cards(vocab: &EntityVocab, cards: Vec<EntityCard>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{MemoryCategory, MemoryFrontmatter};
+    use crate::types::MemoryFrontmatter;
+    use crate::vocab::FIXTURE;
 
     fn mem(id: &str, content: &str, namespace: &str, over: &[(&str, &str)]) -> MemoryFile {
         let mut frontmatter = MemoryFrontmatter::new(
             id,
-            MemoryCategory::Fact,
+            "fact",
             "2026-03-01T00:00:00.000Z",
             "2026-03-01T00:00:00.000Z",
             "test",
@@ -331,7 +313,7 @@ mod tests {
         ];
         let seeds = vec![corpus[0].clone()];
         let cards = collect_entity_cards_in(
-            &EntityVocab::default(),
+            &FIXTURE,
             &corpus.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -363,7 +345,7 @@ mod tests {
         }
         let seeds = vec![corpus[0].clone()];
         let cards = collect_entity_cards_in(
-            &EntityVocab::default(),
+            &FIXTURE,
             &corpus.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -386,7 +368,7 @@ mod tests {
             ));
         }
         let cards = collect_entity_cards_in(
-            &EntityVocab::default(),
+            &FIXTURE,
             &seeds.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -425,7 +407,7 @@ mod tests {
         let seeds = vec![corpus[0].clone()];
         let excluded: BTreeSet<String> = ["obs1".to_owned()].into_iter().collect();
         let cards = collect_entity_cards_in(
-            &EntityVocab::default(),
+            &FIXTURE,
             &corpus.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -457,7 +439,7 @@ mod tests {
         ];
         let seeds = vec![corpus[0].clone()];
         let cards = collect_entity_cards_in(
-            &EntityVocab::default(),
+            &FIXTURE,
             &corpus.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -502,7 +484,7 @@ mod tests {
         let resolve = |reference: &str| table.resolve(reference);
         let seeds = vec![corpus[1].clone()];
         let cards = collect_entity_cards_in(
-            &EntityVocab::default(),
+            &FIXTURE,
             &corpus.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -528,6 +510,7 @@ mod tests {
         let seeds = vec![corpus[0].clone()];
         assert_eq!(
             build_entity_section(
+                &FIXTURE,
                 &corpus.iter().collect::<Vec<_>>(),
                 &seeds,
                 JUL,
@@ -557,6 +540,7 @@ mod tests {
         let seeds = vec![corpus[0].clone()];
         assert_eq!(
             build_entity_section(
+                &FIXTURE,
                 &corpus.iter().collect::<Vec<_>>(),
                 &seeds,
                 JUL,
@@ -573,7 +557,7 @@ mod tests {
         let seeds = vec![corpus[0].clone()];
         assert!(
             collect_entity_cards_in(
-                &EntityVocab::default(),
+                &FIXTURE,
                 &corpus.iter().collect::<Vec<_>>(),
                 &seeds,
                 JUL,
@@ -584,6 +568,7 @@ mod tests {
         );
         assert_eq!(
             build_entity_section(
+                &FIXTURE,
                 &corpus.iter().collect::<Vec<_>>(),
                 &seeds,
                 JUL,
@@ -599,7 +584,7 @@ mod tests {
         let corpus = [mem("seed", "the seed", "team", &[("entityRef", "lonely")])];
         let seeds = vec![corpus[0].clone()];
         let cards = collect_entity_cards_in(
-            &EntityVocab::default(),
+            &FIXTURE,
             &corpus.iter().collect::<Vec<_>>(),
             &seeds,
             JUL,
@@ -610,6 +595,7 @@ mod tests {
         assert!(cards[0].supporting.is_empty());
         assert_eq!(
             build_entity_section(
+                &FIXTURE,
                 &corpus.iter().collect::<Vec<_>>(),
                 &seeds,
                 JUL,
@@ -637,14 +623,7 @@ mod tests {
             .map(|(i, name)| mem(&format!("m{i}"), "fact", "team", &[("entityRef", *name)]))
             .collect();
         let refs: Vec<&MemoryFile> = corpus.iter().collect();
-        let cards = collect_entity_cards_in(
-            &EntityVocab::default(),
-            &refs,
-            &corpus,
-            JUL,
-            None,
-            &BTreeSet::new(),
-        );
+        let cards = collect_entity_cards_in(&FIXTURE, &refs, &corpus, JUL, None, &BTreeSet::new());
         let order: Vec<&str> = cards.iter().map(|card| card.entity_ref.as_str()).collect();
         assert_eq!(order.len(), MAX_ENTITIES);
         assert_eq!(order[..2], ["person:ana", "agent:codex"]);
@@ -699,8 +678,10 @@ mod tests {
         }
         let index = EntityIndex::build(corpus.iter(), &default_resolve);
         for excluded in [BTreeSet::new(), ["p2".to_owned()].into_iter().collect()] {
-            let want = build_entity_section(&refs, &seeds, JUL, None, &excluded);
-            let got = build_entity_section_indexed(&index, &source, &seeds, JUL, None, &excluded);
+            let want = build_entity_section(&FIXTURE, &refs, &seeds, JUL, None, &excluded);
+            let got = build_entity_section_indexed(
+                &FIXTURE, &index, &source, &seeds, JUL, None, &excluded,
+            );
             assert_eq!(got, want);
             assert!(got.contains("### acme"), "{got}");
         }

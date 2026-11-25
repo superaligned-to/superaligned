@@ -3,7 +3,7 @@
 //! backend's lane runs them all. Layout-specific checks stay in that
 //! backend's own lane.
 
-use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
 use bfm_store::port::{StateStore, StoreError};
 use bfm_store::vectors::{AnyVectorStore, SpaceHeader, VectorRow};
 
@@ -18,7 +18,7 @@ pub fn ok<T>(res: Result<T, StoreError>, what: &str) -> T {
 pub fn memory(id: &str, ns: &str) -> MemoryFrontmatter {
     MemoryFrontmatter::new(
         id,
-        MemoryCategory::Fact,
+        "fact",
         "2026-03-01T00:00:00.000Z",
         "2026-03-01T00:00:00.000Z",
         "test",

@@ -13,12 +13,13 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 
-use bfm_core::category_vocab::CategoryVocab;
 use bfm_core::content_hash::compute_hash;
+use bfm_core::graph::types::CONTRADICTS;
 use bfm_core::json::num;
 use bfm_core::supersession::{plan_contradictions, plan_supersession};
 use bfm_core::temporal::is_current;
-use bfm_core::types::{MemoryFile, MemoryLink, MemoryLinkKind, ProvenanceSource, SourceOrigin};
+use bfm_core::types::{MemoryFile, MemoryLink, ProvenanceSource, SourceOrigin};
+use bfm_core::vocab::Vocabulary;
 use bfm_core::write_envelope::{
     ComposeOptions, EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in,
     sealed_to_memory_write,
@@ -214,7 +215,7 @@ pub struct PersistDeps<'a, S: StorageLike> {
     pub semantic_dedup_threshold: f64,
     pub importance_threshold: Option<f64>,
     pub judge: Option<&'a dyn Judge>,
-    pub categories: Option<&'a CategoryVocab>,
+    pub vocab: &'a Vocabulary,
     pub judge_fragment: Option<&'a str>,
     pub now: &'a (dyn Fn() -> String + Sync),
 }
@@ -226,7 +227,7 @@ pub async fn persist_facts<S: StorageLike>(
     request: &PersistRequest,
     log: &mut (dyn FnMut(PersistLogRecord) + Send),
 ) -> Result<PersistOutcome, String> {
-    let vocab = deps.categories.cloned().unwrap_or_default();
+    let vocab = deps.vocab;
     let mut outcome = PersistOutcome::default();
     let mut corpus: Vec<MemoryFile> = Vec::new();
     for namespace in if request.namespaces.is_empty() {
@@ -323,7 +324,7 @@ pub async fn persist_facts<S: StorageLike>(
         let importance = score_importance_in(
             &fact.content,
             &fact.category,
-            &vocab,
+            vocab,
             fact.tags.as_deref().unwrap_or(&[]),
         );
         let floor = deps.importance_threshold.unwrap_or(0.0);
@@ -360,7 +361,7 @@ pub async fn persist_facts<S: StorageLike>(
         }
 
         let at = (deps.now)();
-        let mut candidate_frontmatter = frontmatter_for(fact, request, &vocab, &at);
+        let mut candidate_frontmatter = frontmatter_for(fact, request, vocab, &at);
         let _ = &mut candidate_frontmatter;
         let mut links: Vec<MemoryLink> = plan_contradictions(
             &candidate_frontmatter,
@@ -375,17 +376,20 @@ pub async fn persist_facts<S: StorageLike>(
             plan.predecessor
                 .frontmatter
                 .id()
-                .map(|id| MemoryLink::new(MemoryLinkKind::Contradicts, id))
+                .map(|id| MemoryLink::new(CONTRADICTS, id))
         })
         .collect();
 
-        links.extend(fact.links.iter().filter_map(|(kind, target)| {
-            MemoryLinkKind::parse(kind).map(|kind| MemoryLink::new(kind, target.clone()))
-        }));
+        links.extend(
+            fact.links
+                .iter()
+                .filter(|(kind, _)| vocab.is_link(kind))
+                .map(|(kind, target)| MemoryLink::new(kind.clone(), target.clone())),
+        );
         // A link the caller wrote says more than one the plan derived, so it
         // replaces the derived link to the same record.
         for link in &request.provenance.links {
-            links.retain(|l| (l.kind, &l.target_id) != (link.kind, &link.target_id));
+            links.retain(|l| (&l.kind, &l.target_id) != (&link.kind, &link.target_id));
             links.push(link.clone());
         }
         let mut turn_ids =
@@ -438,7 +442,7 @@ pub async fn persist_facts<S: StorageLike>(
                 session_key: request.session_key.clone(),
             },
             ComposeOptions { salvage: true },
-            &vocab,
+            vocab,
         )
         .map_err(|error| error.message)?;
 
@@ -517,15 +521,15 @@ pub async fn persist_facts<S: StorageLike>(
 fn frontmatter_for(
     fact: &ExtractedFact,
     request: &PersistRequest,
-    vocab: &CategoryVocab,
+    vocab: &Vocabulary,
     at: &str,
 ) -> bfm_core::types::MemoryFrontmatter {
     let category = if vocab.knows(&fact.category) {
         fact.category.as_str()
     } else {
-        "fact"
+        vocab.fallback()
     };
-    let mut frontmatter = bfm_core::types::MemoryFrontmatter::new_named(
+    let mut frontmatter = bfm_core::types::MemoryFrontmatter::new(
         "mem-candidate",
         category,
         at,

@@ -190,7 +190,6 @@ impl SupersessionPatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::MemoryCategory;
 
     fn attrs(text: &str) -> Value {
         serde_json::from_str::<Value>(text).unwrap_or(Value::Null)
@@ -199,7 +198,7 @@ mod tests {
     fn frontmatter(id: &str, over: &[(&str, Value)]) -> MemoryFrontmatter {
         let mut fm = MemoryFrontmatter::new(
             id,
-            MemoryCategory::Fact,
+            "fact",
             "2026-03-01T00:00:00.000Z",
             "2026-03-01T00:00:00.000Z",
             "t",

@@ -1,8 +1,8 @@
 //! The ingest policy and the vocabulary and never-store rules it reads.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use bfm_core::category_vocab::{CategoryDef, CategoryVocab};
+use bfm_core::vocab::Vocabulary as Compiled;
 use serde_json::Value;
 
 use crate::config::Config;
@@ -23,20 +23,22 @@ pub struct IngestPolicy {
     pub never_store: Vec<NeverStoreRule>,
     pub semantic_dedup_threshold: f64,
     pub extraction_model: String,
-    pub categories: CategoryVocab,
+    pub vocab: Arc<Compiled>,
     pub judge_fragment: Option<String>,
 }
 
 pub(crate) struct PolicyReader {
     file_rules: Vec<NeverStoreRule>,
+    vocab: Arc<Compiled>,
     memo: Mutex<Option<(String, Vec<NeverStoreRule>)>>,
 }
 
 impl PolicyReader {
     #[must_use]
-    pub(crate) fn new(file_rules: Vec<NeverStoreRule>) -> Self {
+    pub(crate) fn new(file_rules: Vec<NeverStoreRule>, vocab: Arc<Compiled>) -> Self {
         Self {
             file_rules,
+            vocab,
             memo: Mutex::new(None),
         }
     }
@@ -56,7 +58,7 @@ impl PolicyReader {
                 all
             }
         };
-        Ok(ingest_policy_from(eff, rules))
+        Ok(ingest_policy_from(eff, rules, Arc::clone(&self.vocab)))
     }
 }
 
@@ -88,21 +90,12 @@ pub fn vocabulary_for(cfg: &Config) -> Result<Vocabulary, String> {
         .map_err(|e| format!("profiles: {}", e.text()))
 }
 
-pub fn categories_of(v: &Vocabulary) -> Result<CategoryVocab, String> {
-    CategoryVocab::extended(
-        v.categories
-            .iter()
-            .map(|c| CategoryDef {
-                name: c.name.clone(),
-                desc: c.desc.clone(),
-                base_importance: c.base_importance,
-            })
-            .collect(),
-    )
-}
-
 #[must_use]
-pub(super) fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> IngestPolicy {
+pub(super) fn ingest_policy_from(
+    eff: &Eff,
+    never_store: Vec<NeverStoreRule>,
+    vocab: Arc<Compiled>,
+) -> IngestPolicy {
     IngestPolicy {
         signal_words: eff.get("signal_words").cloned(),
         extraction_instruction: eff
@@ -122,7 +115,7 @@ pub(super) fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) ->
         never_store,
         semantic_dedup_threshold: SEMANTIC_DEDUP_THRESHOLD,
         extraction_model: model_for(&eff.0, "extraction"),
-        categories: CategoryVocab::builtin(),
+        vocab,
         judge_fragment: None,
     }
 }

@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bfm_core::write_envelope::{
-    ComposeOptions, EnvelopeContext, MemoryWriteInput, compose_memory_envelope,
+    ComposeOptions, EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in,
     sealed_to_memory_write,
 };
 use bfm_service::persist::{
@@ -196,7 +196,7 @@ async fn seed_storage<S: StorageLike>(storage: &S, seeds: &[Value]) {
         if let Some(at) = seed.get("at") {
             let _ = at;
         }
-        let envelope = compose_memory_envelope(
+        let envelope = compose_memory_envelope_in(
             &MemoryWriteInput {
                 content: text(seed, "content").to_owned(),
                 category: text(seed, "category").to_owned(),
@@ -226,6 +226,7 @@ async fn seed_storage<S: StorageLike>(storage: &S, seeds: &[Value]) {
                 session_key: "seed-session".to_owned(),
             },
             ComposeOptions { salvage: true },
+            &bfm_tests::vocab(),
         )
         .unwrap_or_else(|error| panic!("{error}"));
         storage
@@ -277,7 +278,7 @@ async fn the_recorded_persist_cases_replay() {
         let mut records: Vec<PersistLogRecord> = Vec::new();
         let outcome = persist_facts(
             &PersistDeps {
-                categories: None,
+                vocab: &bfm_tests::vocab(),
                 judge_fragment: None,
                 storage: &storage,
                 vectors: None,

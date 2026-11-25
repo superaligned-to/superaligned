@@ -1,9 +1,11 @@
 //! Extraction profiles: presets, bounds and the public profile types.
 
+mod compile;
 mod parse;
 mod resolve;
 mod types;
 
+pub use compile::compile;
 pub(crate) use parse::parse_profile;
 pub use resolve::resolve;
 pub use types::{Category, DEFAULT_RESERVED, EdgeType, EntityType, Instructions, Vocabulary};
@@ -66,17 +68,6 @@ pub fn valid_id(id: &str) -> bool {
     (first.is_ascii_lowercase() || first.is_ascii_digit())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
         && !id.contains("..")
-}
-
-#[must_use]
-pub fn valid_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-
-    first.is_ascii_lowercase()
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 #[cfg(test)]

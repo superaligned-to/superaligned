@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bfm_core::types::{MemoryCategory, MemoryFrontmatter, MemoryWrite};
+use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
 use bfm_store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
 use serde_json::Value;
@@ -61,7 +61,7 @@ fn write(id: &str, namespace: &str, content: &str) -> MemoryWrite {
     MemoryWrite {
         frontmatter: MemoryFrontmatter::new(
             id,
-            MemoryCategory::Fact,
+            "fact",
             "2026-09-20T00:00:00Z",
             "2026-09-20T00:00:00Z",
             "test",
