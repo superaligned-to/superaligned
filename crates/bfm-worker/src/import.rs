@@ -15,7 +15,7 @@ use crate::buffer::{Role, Turn};
 use crate::chunk::{Chunk, ChunkOptions, chunk_document};
 use crate::extraction::{ExtractedFact, extraction_guidance};
 use crate::llm::LlmClient;
-use crate::persist::{PersistDeps, PersistRequest, Provenance, persist_facts};
+use bfm_service::persist::{PersistDeps, PersistRequest, Provenance, persist_facts};
 
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 

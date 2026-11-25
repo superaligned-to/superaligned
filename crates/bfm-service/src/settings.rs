@@ -5,11 +5,12 @@ use bfm_store::port::StoreError;
 use serde_json::{Map, Value};
 
 use crate::audit::{AUDIT_TAIL, read_audit_tail};
-use crate::buffer::{BUFFER_MAX_MINUTES, BUFFER_MAX_TURNS, EXTRACTION_MIN_CHARS};
+use crate::config::ingest::{
+    BUFFER_MAX_MINUTES, BUFFER_MAX_TURNS, EXTRACTION_MIN_CHARS, default_signal_words,
+    describe_routes, extraction_guidance, extraction_instruction,
+};
 use crate::config::{Config, Entries, effective};
-use crate::extraction::{extraction_guidance, extraction_instruction};
 use crate::service::SEMANTIC_DEDUP_THRESHOLD;
-use crate::signal::default_signal_words;
 
 pub use crate::config::schema::{READ_ONLY_KEYS, SECRET_KEYS, WRITABLE_SECRET_KEYS, editable_keys};
 
@@ -136,7 +137,7 @@ pub fn narrative(effective: &Entries) -> Vec<String> {
     } else {
         "a custom instruction"
     };
-    let routes = crate::llm::select::describe_routes(effective);
+    let routes = describe_routes(effective);
     let (extraction_route, judge_route) = (&routes[0], &routes[1]);
     let extraction = format!(
         "Extraction runs on {} with {instruction}.",

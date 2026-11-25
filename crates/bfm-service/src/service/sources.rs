@@ -13,7 +13,6 @@ use bfm_store::port::StoreError;
 use bfm_store::port::StorageLike;
 
 use super::MemoryService;
-use crate::buffer::Turn;
 use crate::sanitize::NeverStoreRule;
 use crate::sources;
 
@@ -134,7 +133,7 @@ impl SourceStore {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    pub(crate) async fn record_turn(
+    pub async fn record_turn(
         &self,
         turn: SourceTurn,
         never_store: &[NeverStoreRule],
@@ -179,11 +178,26 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Some(turn)
     }
 
-    pub(crate) fn batch_turns(
+    pub async fn has_turn(&self, namespace: &str, observation_id: &str) -> bool {
+        if let Err(e) = self.sources.load(&self.data_dir, namespace).await {
+            log::warn(
+                "service",
+                "source turns not loaded",
+                &[
+                    ("namespace", Value::String(namespace.to_owned())),
+                    ("reason", Value::String(e.to_string())),
+                ],
+            );
+        }
+        self.sources
+            .has(namespace, &sources::turn_id(observation_id))
+    }
+
+    pub fn batch_turns(
         &self,
         namespace: &str,
         observation_ids: &[String],
-        turns: &[Turn],
+        turns: &[&str],
         never_store: &[NeverStoreRule],
     ) -> Vec<(String, String)> {
         if observation_ids.len() != turns.len() {
@@ -194,7 +208,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .zip(turns)
             .filter_map(|(oid, t)| {
                 let id = sources::turn_id(oid);
-                let text = sources::clean(&t.content, never_store)?;
+                let text = sources::clean(t, never_store)?;
                 self.sources.has(namespace, &id).then_some((id, text))
             })
             .collect()

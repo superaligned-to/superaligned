@@ -145,7 +145,7 @@ mod tests {
         CompletionResult, LlmOptions, SessionRequest, Transport, TransportFuture, TransportRequest,
         create_llm_client,
     };
-    use crate::profile::{Category, EdgeType, EntityType, Instructions, Vocabulary};
+    use bfm_service::profile::{Category, EdgeType, EntityType, Instructions, Vocabulary};
 
     type Replies = Arc<Mutex<Vec<ToolReply>>>;
 

@@ -4,14 +4,15 @@ use bfm_core::access::AccessContext;
 use bfm_core::pagination::PageRequest;
 use bfm_core::recall::Surface;
 use bfm_core::temporal::lifecycle_of;
-use bfm_service::buffer::Role;
 use bfm_service::config::Entries;
 use bfm_service::fault::{Fault, ServiceCode};
 use bfm_service::memory_fields::memory_fields;
 use bfm_service::service::{
-    ListRequest, MemoryService, ObserveRequest, RecallIn, RecallOverrides, WriteRequest, Written,
+    ListRequest, MemoryService, RecallIn, RecallOverrides, WriteRequest, Written,
 };
 use bfm_store::port::StorageLike;
+use bfm_worker::buffer::Role;
+use bfm_worker::service::ObserveRequest;
 use serde_json::Value;
 
 use super::admin_views::alerts;

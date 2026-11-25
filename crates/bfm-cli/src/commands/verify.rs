@@ -1,13 +1,13 @@
 use std::net::IpAddr;
 
 use bfm_core::scrub::scrub_text;
-use bfm_service::agent::backend::chat::probe as probe_chat_tools;
 use bfm_service::config::Config;
+use bfm_service::config::ingest::model_for;
 use bfm_service::doctor::{is_throttle_message, sustained_rate_line};
 use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingFailure, Embeddings};
-use bfm_service::llm::openai::OpenAiTransport;
-use bfm_service::llm::select::model_for;
-use bfm_service::llm::{CompleteRequest, Job, LlmClient, Tier, extract_json, user_message};
+use bfm_worker::agent::backend::chat::probe as probe_chat_tools;
+use bfm_worker::llm::openai::OpenAiTransport;
+use bfm_worker::llm::{CompleteRequest, Job, LlmClient, Tier, extract_json, user_message};
 use serde_json::Value;
 use url::Url;
 
@@ -93,7 +93,7 @@ pub fn items(cfg: &Config) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new();
     for job in [Job::Extraction, Job::Judge] {
         let target = Target::Text {
-            model: model_for(&base, job),
+            model: model_for(&base, job.as_str()),
         };
         match out.iter_mut().find(|i| i.target == target) {
             Some(i) => i.jobs.push(job.as_str()),

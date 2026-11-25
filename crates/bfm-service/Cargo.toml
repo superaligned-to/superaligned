@@ -1,6 +1,6 @@
 [package]
 name = "bfm-service"
-description = "Generic engine configuration, pipelines, and LLM/embedding clients."
+description = "Generic engine configuration, pipelines, and embedding clients."
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -15,7 +15,6 @@ workspace = true
 # The reasons and the ceiling live in scripts/check-crates.mjs.
 bfm-core = { workspace = true }
 bfm-ctxpack = { workspace = true }
-bfm-reldate = { workspace = true }
 bfm-store = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

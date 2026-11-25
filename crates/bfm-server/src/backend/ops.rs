@@ -1,8 +1,7 @@
 use bfm_service::activity::{ActivityRequest, UnlinkedInput};
-use bfm_service::service::{
-    ConfirmRequest, IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn, StartImport, Verdict,
-};
+use bfm_service::service::{ConfirmRequest, IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn};
 use bfm_store::port::StorageLike;
+use bfm_worker::service::{StartImport, Verdict};
 use serde_json::Value;
 
 use super::agent::recall_in;

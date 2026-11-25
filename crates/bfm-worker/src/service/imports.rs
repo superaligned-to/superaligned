@@ -12,33 +12,40 @@ use crate::agent::extract::lookup::{Lookup, Snapshot};
 use crate::agent::extract::run::ToolOptions;
 use crate::agent::extract::vocab::Vocab;
 use crate::chunk::Chunk;
-use crate::embeddings::Embeddings;
-use crate::entity_alias::{commit_alias_book, read_alias_log, read_alias_table_for_namespaces};
 use crate::extraction::ExtractedFact;
-use crate::fault::{Fault, ServiceCode};
 use crate::import::{
     BoxFut, ChunkPersisted, ImportDeps, extract_chunk, normalise_slug, persist_via_facts,
     retire_memory,
 };
-use crate::import_admin::{DocumentSource, ImportJobStart};
+use crate::import_admin::{
+    DocumentSource, DocumentView, ImportJob, ImportJobStart, list_documents,
+};
 use crate::import_sources::{
     ImportSource, ImportSourceCode, ImportSourceError, ImportSourceKind, fetch_url_source,
     parse_import_source, read_path_source,
 };
 use crate::llm::LlmClient;
-use crate::persist::{PersistDeps, VectorIndex};
-use crate::sanitize::{NeverStoreRule, screen_content};
+use bfm_service::embeddings::Embeddings;
+use bfm_service::entity_alias::{
+    commit_alias_book, read_alias_log, read_alias_table_for_namespaces,
+};
+use bfm_service::fault::{Fault, ServiceCode};
+use bfm_service::persist::{Judge, PersistDeps, VectorIndex};
 
-use super::policy::{IngestPolicy, categories_of, vocabulary_for};
+use crate::judge::LlmJudge;
+use bfm_service::sanitize::{NeverStoreRule, screen_content};
 
-use super::vectors::read_set_vectors;
-use super::write::tag_of;
-use super::{Clock, MemoryService};
+use bfm_service::service::{IngestPolicy, categories_of, vocabulary_for};
+
+use super::Worker;
+use bfm_service::service::Clock;
+use bfm_service::service::read_set_vectors;
+use bfm_service::service::tag_of;
 
 #[derive(Clone, Debug)]
 pub struct StartImport {
     pub body: Value,
-    pub agent: Option<crate::agent_identity::AgentIdentity>,
+    pub agent: Option<bfm_service::agent_identity::AgentIdentity>,
 }
 
 struct JobDeps<S: StorageLike + 'static> {
@@ -158,18 +165,18 @@ impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
                 )?),
             };
             let now = || (self.clock.now)();
+            let judge = self.judge.then(|| LlmJudge(&self.client));
             let result = persist_via_facts(
                 &PersistDeps {
                     categories: Some(&self.categories),
                     judge_fragment: self.judge_fragment.as_deref(),
                     storage: &*self.storage,
-                    client: &self.client,
                     vectors: wiring.as_ref().map(|v| v as &dyn VectorIndex),
                     embeddings: self.embeddings.as_deref(),
                     never_store: self.never_store.clone(),
                     semantic_dedup_threshold: self.threshold,
                     importance_threshold: None,
-                    judge_enabled: Some(self.judge),
+                    judge: judge.as_ref().map(|j| j as &dyn Judge),
                     now: &now,
                 },
                 &self.namespace,
@@ -205,7 +212,38 @@ fn source_fault(err: ImportSourceError) -> Fault {
     Fault::service(code, err.msg)
 }
 
-impl<S: StorageLike + 'static> MemoryService<S> {
+impl<S: StorageLike + 'static> Worker<S> {
+    pub fn import_status(
+        &self,
+        context: &AccessContext<'_>,
+        raw_id: &Value,
+    ) -> Result<ImportJob, Fault> {
+        let Value::String(id) = raw_id else {
+            return Err(Fault::bad_request("jobId must be a string"));
+        };
+        let missing = || Fault::not_found(format!("no such import: {id}"));
+        let job = self.imports.get(id).ok_or_else(missing)?;
+        if !context.can_read(&job.namespace) {
+            return Err(missing());
+        }
+        Ok(job)
+    }
+
+    pub async fn list_documents(
+        &self,
+        context: &AccessContext<'_>,
+    ) -> Result<Vec<DocumentView>, Fault> {
+        if !context.capabilities.admin {
+            return Err(Fault::service(
+                ServiceCode::Forbidden,
+                "documents is not authorized",
+            ));
+        }
+        list_documents(self.data_dir(), self.storage(), context.write_namespace)
+            .await
+            .map_err(Fault::internal)
+    }
+
     pub async fn start_import(
         &self,
         context: &AccessContext<'_>,
@@ -265,14 +303,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         policy: &IngestPolicy,
         req: &StartImport,
     ) -> Result<JobDeps<S>, Fault> {
-        let vocabulary = vocabulary_for(&self.cfg).map_err(Fault::internal)?;
+        let vocabulary = vocabulary_for(self.cfg()).map_err(Fault::internal)?;
 
         Ok(JobDeps {
-            storage: self.storage.clone(),
+            storage: self.storage_arc(),
             client: self.client.clone(),
-            embeddings: self.embeddings.clone(),
-            data_dir: self.data_dir.clone(),
-            clock: self.clock.clone(),
+            embeddings: self.embeddings_arc(),
+            data_dir: self.data_dir().to_path_buf(),
+            clock: self.clock().clone(),
             namespace: context.write_namespace.to_owned(),
             namespaces: context.read_namespaces.to_vec(),
             agent: tag_of(req.agent.as_ref()),
@@ -284,7 +322,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             guidance: policy.guidance.clone(),
             categories: categories_of(&vocabulary).map_err(Fault::internal)?,
             judge_fragment: vocabulary.instructions.judge.clone(),
-            timeout_ms: u64::from(self.cfg.llm_timeout_ms),
+            timeout_ms: u64::from(self.cfg().llm_timeout_ms),
             lookup: tokio::sync::OnceCell::new(),
             book: std::sync::Mutex::new(None),
         })
@@ -299,7 +337,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             return Ok(source.val.clone());
         }
         let text = match source.kind {
-            ImportSourceKind::Path => read_path_source(&source.val, &self.data_dir)
+            ImportSourceKind::Path => read_path_source(&source.val, self.data_dir())
                 .await
                 .map_err(source_fault)?,
             _ => {

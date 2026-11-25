@@ -21,11 +21,6 @@ use bfm_core::write_envelope::{
     ComposeOptions, EnvelopeContext, MemoryWriteInput, compose_memory_envelope,
     sealed_to_memory_write,
 };
-use bfm_service::extraction::ExtractedFact;
-use bfm_service::llm::{
-    CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
-    TransportRequest, create_llm_client,
-};
 use bfm_service::persist::{
     PersistDeps, PersistLogRecord, PersistRequest, Provenance, persist_facts,
 };
@@ -33,6 +28,11 @@ use bfm_service::sanitize::parse_never_store;
 use bfm_store::port::StorageLike;
 use bfm_store::postgres::PostgresStorage;
 use bfm_tests::temp_dir;
+use bfm_worker::extraction::ExtractedFact;
+use bfm_worker::llm::{
+    CompletionResult, LlmClient, LlmError, LlmOptions, Transport, TransportFuture,
+    TransportRequest, create_llm_client,
+};
 use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/ingest/persist-cases.json");
@@ -280,13 +280,12 @@ async fn the_recorded_persist_cases_replay() {
                 categories: None,
                 judge_fragment: None,
                 storage: &storage,
-                client: &client,
                 vectors: None,
                 embeddings: None,
                 never_store,
                 semantic_dedup_threshold: 0.92,
                 importance_threshold: case.get("importanceThreshold").and_then(Value::as_f64),
-                judge_enabled: Some(true),
+                judge: Some(&bfm_worker::judge::LlmJudge(&client)),
                 now: &now,
             },
             &PersistRequest {

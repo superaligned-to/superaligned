@@ -9,6 +9,7 @@ use bfm_core::types::{MemoryFile, MemoryFrontmatter, SupersessionCause};
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
 use serde_json::Value;
 
+use crate::correction::ExtractedCorrection;
 use crate::correction::{
     ApplyRequest, CorrectionDeps, CorrectionMatch, NowFn, SearchRef, apply_correction,
     correction_snapshot, match_correction_candidates, patch_of, refuse_correction,
@@ -17,8 +18,7 @@ use crate::correction_ledger::{
     CorrectionEvent, CorrectionRecord, CorrectionSnapshot, correction_id, read_corrections,
     with_corrections_lock, write_correction,
 };
-use crate::extraction::ExtractedCorrection;
-use crate::llm::TransportFuture;
+use crate::http::TransportFuture;
 
 pub const CORRECTION_BURST_LIMIT: usize = 10;
 pub const CORRECTION_BURST_WINDOW_MS: f64 = 3_600_000.0;

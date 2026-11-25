@@ -15,83 +15,8 @@ use serde_json::Value;
 
 use regex::Regex;
 
-use crate::sanitize::operator_regex;
-
-/// The closed set of signal levels, strongest first.
-pub const LEVELS: [&str; 3] = ["high", "medium", "low"];
-
-pub const SIGNAL_WORDS_MAX: usize = 64;
-pub const SIGNAL_WORD_LEN_MAX: usize = 128;
-
-/// The built-in lists.
-#[must_use]
-pub fn default_signal_words() -> [(&'static str, Vec<&'static str>); 3] {
-    [
-        (
-            "high",
-            vec![
-                "decid\\w*",
-                "decision\\w*",
-                "settled on",
-                "chose",
-                "choosing",
-                "picked",
-                "going with",
-                "i will",
-                "we will",
-                "i'll",
-                "we'll",
-                "promis\\w*",
-                "by (monday|tuesday|wednesday|thursday|friday|next week|tomorrow)",
-                "actually",
-                "that's wrong",
-                "thats wrong",
-                "no longer",
-                "not anymore",
-                "i was wrong",
-                "correction",
-                "always",
-                "never",
-                "rule of thumb",
-                "as a rule",
-            ],
-        ),
-        (
-            "medium",
-            vec![
-                "prefer\\w*",
-                "rather",
-                "favourite",
-                "favorite",
-                "hate",
-                "dislik\\w*",
-                "my name is",
-                "i work (at|on)",
-                "i'm the",
-                "i am the",
-                "our team",
-                "works? with",
-                "reports? to",
-                "manages?",
-                "collaborat\\w*",
-                "i know",
-                "familiar with",
-                "experienced (in|with)",
-                "learning",
-            ],
-        ),
-        (
-            "low",
-            vec![
-                "remember",
-                "note that",
-                "keep in mind",
-                "for the record",
-                "(is|are|was|were) (a|an|the|our|my)",
-            ],
-        ),
-    ]
-}
+use bfm_service::config::ingest::default_signal_words;
+use bfm_service::sanitize::operator_regex;
 
 /// The word lists as a value; `DEFAULT` is [`default_signal_words`] flattened.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -337,6 +262,7 @@ pub fn scan_signals(text: &str, words: &SignalWords) -> SignalScan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bfm_service::config::ingest::{SIGNAL_WORD_LEN_MAX, SIGNAL_WORDS_MAX};
 
     #[test]
     fn the_lists_are_within_the_bounds_they_are_held_to() {

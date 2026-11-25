@@ -8,10 +8,6 @@ use bfm_core::recall::{RecallDeps, RecallRequest, RecallResult, cap_of, recall, 
 use bfm_service::config::parse_config;
 use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space};
 use bfm_service::entity_alias::read_alias_table_for_namespaces;
-use bfm_service::llm::{
-    CompletionResult, LlmError, LlmOptions, Transport, TransportFuture, TransportRequest,
-    create_llm_client,
-};
 use bfm_service::service::{
     ArmedSearch, Clock, MemoryService, RecallIn, RecallOverrides, ServiceDeps, arm_one,
     graph_options_of, recall_settings, snapshot,
@@ -19,6 +15,11 @@ use bfm_service::service::{
 use bfm_store::port::StorageLike;
 use bfm_store::postgres::PostgresStorage;
 use bfm_store::testing::store_at;
+use bfm_worker::llm::{
+    CompletionResult, LlmError, LlmOptions, Transport, TransportFuture, TransportRequest,
+    create_llm_client,
+};
+use bfm_worker::service::{Worker, WorkerDeps};
 use serde_json::Value;
 
 pub struct HashEmbeddings {
@@ -83,7 +84,7 @@ pub struct Prompt {
 }
 
 pub struct Bench {
-    pub svc: MemoryService<PostgresStorage>,
+    pub svc: Worker<PostgresStorage>,
     pub storage: Arc<PostgresStorage>,
     pub embeddings: Arc<HashEmbeddings>,
     pub token_id: String,
@@ -120,7 +121,7 @@ pub async fn open_service<S: StorageLike + 'static>(
     storage: Arc<S>,
     embeddings: Arc<dyn Embeddings>,
     clock: Clock,
-) -> Result<MemoryService<S>, String> {
+) -> Result<Worker<S>, String> {
     let s = |v: &str| Value::String(v.to_owned());
     let raw = Value::Object(
         vec![("data_dir".to_owned(), s(&work.to_string_lossy()))]
@@ -138,10 +139,14 @@ pub async fn open_service<S: StorageLike + 'static>(
         max_queue: 1,
         models: Box::new(|| ("none".to_owned(), "none".to_owned())),
     });
-    let mut deps = ServiceDeps::new(cfg, storage, Arc::new(client));
+    let mut deps = ServiceDeps::new(cfg, storage);
     deps.embeddings = Some(embeddings);
     deps.clock = clock;
-    MemoryService::open(deps).map_err(|e| e.to_string())
+    let engine = MemoryService::open(deps).map_err(|e| e.to_string())?;
+    Ok(Worker::new(
+        Arc::new(engine),
+        WorkerDeps::new(Arc::new(client)),
+    ))
 }
 
 impl Bench {

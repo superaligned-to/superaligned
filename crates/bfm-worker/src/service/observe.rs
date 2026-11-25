@@ -1,5 +1,3 @@
-use bfm_core::log;
-use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -14,32 +12,37 @@ use crate::agent::extract::draft::NoteCorrection;
 use crate::agent::extract::lookup::Snapshot;
 use crate::agent::extract::run::{Extracted, ToolOptions, extract_via_tools};
 use crate::agent::extract::vocab::Vocab;
-use crate::agent_identity::AgentIdentity;
-use crate::buffer::{AddReason, Role, TriggerDecision, Turn};
-use crate::correction_apply::{
+use crate::buffer::{AddReason, BufferPolicy, Role, TriggerDecision, Turn};
+use crate::extraction::{ExtractedCorrection, ExtractedFact};
+use crate::judge::LlmJudge;
+use crate::llm::TransportFuture;
+use crate::llm::openai::refused_credentials;
+use bfm_core::source_turn::SourceTurn;
+use bfm_service::agent_identity::AgentIdentity;
+use bfm_service::correction_apply::{
     CorrectionApplyDeps, CorrectionApplyOutcome, CorrectionSuccessorFact, DetectedBatchCorrection,
     NoteCorrectionInput, apply_detected_correction, apply_note_correction,
 };
-use crate::correction_ledger::{CorrectionEvent, record_correction};
-use crate::entity_alias::{commit_alias_book, read_alias_log, read_alias_table_for_namespaces};
-use crate::extraction::{ExtractedCorrection, ExtractedFact};
-use crate::fault::Fault;
-use crate::ingest_log::{
-    BufferInput, ExtractionInput, LogEntry, ObservedInput, PersistInput, buffer_entry,
-    extraction_entry, observed_entry, persist_entry, stage_error_entry,
+use bfm_service::correction_ledger::{CorrectionEvent, record_correction};
+use bfm_service::entity_alias::{
+    commit_alias_book, read_alias_log, read_alias_table_for_namespaces,
 };
-use crate::llm::TransportFuture;
-use crate::llm::openai::refused_credentials;
-use crate::persist::{PersistDeps, PersistLogRecord, PersistRequest, Provenance, persist_facts};
-use crate::sanitize::screen_content;
-use crate::sources;
-use bfm_core::source_turn::SourceTurn;
+use bfm_service::fault::Fault;
+use bfm_service::ingest_log::{
+    BufferInput, ExtractionInput, ObservedInput, PersistInput, buffer_entry, extraction_entry,
+    observed_entry, persist_entry, stage_error_entry,
+};
+use bfm_service::persist::{
+    Judge, PersistDeps, PersistLogRecord, PersistRequest, Provenance, persist_facts,
+};
+use bfm_service::sanitize::screen_content;
+use bfm_service::sources;
 
-use super::MemoryService;
-use super::policy::{IngestPolicy, categories_of, vocabulary_for};
+use super::Worker;
+use bfm_service::service::{IngestPolicy, categories_of, vocabulary_for};
 
-use super::vectors::{ArmedSearch, VectorHalf, arm_one, read_set_vectors, snapshot};
-use super::write::tag_of;
+use bfm_service::service::tag_of;
+use bfm_service::service::{ArmedSearch, VectorHalf, arm_one, read_set_vectors, snapshot};
 
 const CORRECTION_CONFIDENCE_FLOOR: f64 = 0.75;
 
@@ -68,7 +71,7 @@ fn observation_id_of(namespace: &str, req: &ObserveRequest, now: &str) -> String
             req.content
         ),
     };
-    let hex = crate::random::sha256_hex(&id);
+    let hex = bfm_service::random::sha256_hex(&id);
     uuid::Uuid::parse_str(&hex[..32])
         .map(|u| u.to_string())
         .unwrap_or(hex)
@@ -81,7 +84,7 @@ struct Pending {
     emitted: Option<ExtractedCorrection>,
 }
 
-impl<S: StorageLike + 'static> MemoryService<S> {
+impl<S: StorageLike + 'static> Worker<S> {
     pub async fn observe(
         &self,
         context: &AccessContext<'_>,
@@ -101,20 +104,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let at = self.now();
         let observation_id = observation_id_of(&namespace, req, &at);
         let has_text = !req.content.trim().is_empty();
-        let dup = has_text && {
-            if let Err(e) = self.sources.load(&self.data_dir, &namespace).await {
-                log::warn(
-                    "service",
-                    "source turns not loaded",
-                    &[
-                        ("namespace", Value::String(namespace.to_string())),
-                        ("reason", Value::String(e.to_string())),
-                    ],
-                );
-            }
-            self.sources
-                .has(&namespace, &sources::turn_id(&observation_id))
-        };
+        let dup = has_text && self.has_turn(&namespace, &observation_id).await;
         if dup && !req.flush {
             return Ok(0);
         }
@@ -233,7 +223,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         at: req.observed_at.clone().unwrap_or_else(|| self.now()),
                         token_id: Some(context.token_id.to_owned()),
                     },
-                    &policy.buffer,
+                    &BufferPolicy::from_ingest(policy),
                     Some(observation_id),
                 )
                 .map_err(|e| Fault::internal(e.message().to_owned()))?;
@@ -287,31 +277,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(Some((turns, observation_ids)))
     }
 
-    pub(crate) async fn log_entry(&self, entry: LogEntry) {
-        let stage = entry.stage.clone();
-        if let Err(reason) = (self.sink)(entry).await {
-            log::warn(
-                "service",
-                "ingest log entry dropped",
-                &[
-                    ("stage", Value::String(stage.to_string())),
-                    ("reason", Value::String(reason.to_string())),
-                ],
-            );
-        }
-    }
-
     async fn extraction_inputs(
         &self,
         namespace: &str,
         namespaces: &[String],
     ) -> Result<(AliasTable, Vec<AliasEntry>, Vec<MemoryFile>), Fault> {
-        let table = read_alias_table_for_namespaces(&self.data_dir, namespaces).await?;
-        let entries = read_alias_log(&self.data_dir, namespace).await?;
+        let table = read_alias_table_for_namespaces(self.data_dir(), namespaces).await?;
+        let entries = read_alias_log(self.data_dir(), namespace).await?;
         let mut files: Vec<MemoryFile> = Vec::new();
 
         for ns in namespaces {
-            files.extend(self.storage.read_all_memories(Some(ns)).await?);
+            files.extend(self.storage().read_all_memories(Some(ns)).await?);
         }
 
         Ok((table, entries, files))
@@ -330,7 +306,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let namespace = context.write_namespace.to_owned();
         let namespaces = context.read_namespaces.to_vec();
         let agent = tag_of(req.agent.as_ref());
-        let vocabulary = vocabulary_for(&self.cfg).map_err(Fault::internal)?;
+        let vocabulary = vocabulary_for(self.cfg()).map_err(Fault::internal)?;
         let policy = IngestPolicy {
             categories: categories_of(&vocabulary).map_err(Fault::internal)?,
             judge_fragment: vocabulary.instructions.judge.clone(),
@@ -349,8 +325,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             model: policy.extraction_model.clone(),
             latency_ms: 0,
         };
-        let started = (self.clock.wall_ms)();
-        let elapsed = |from: f64| ((self.clock.wall_ms)() - from) as i64;
+        let started = (self.clock().wall_ms)();
+        let elapsed = |from: f64| ((self.clock().wall_ms)() - from) as i64;
 
         let (table, entries, files) = match self.extraction_inputs(&namespace, &namespaces).await {
             Ok(inputs) => inputs,
@@ -369,13 +345,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 lookup: Arc::new(Snapshot::build(
                     &files,
                     table,
-                    (self.clock.wall_ms)(),
+                    (self.clock().wall_ms)(),
                     &namespace,
                 )),
                 aliases: entries,
                 batch: batch_id.clone(),
                 at: at.clone(),
-                timeout_ms: u64::from(self.cfg.llm_timeout_ms),
+                timeout_ms: u64::from(self.cfg().llm_timeout_ms),
                 limits: None,
             },
         )
@@ -406,14 +382,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }))
         .await;
 
-        let persist_started = (self.clock.wall_ms)();
-        let wiring = match self.embeddings.as_deref() {
+        let persist_started = (self.clock().wall_ms)();
+        let wiring = match self.embeddings() {
             None => None,
             Some(emb) => Some(
-                read_set_vectors(&self.data_dir, &namespace, &namespaces, emb)
+                read_set_vectors(self.data_dir(), &namespace, &namespaces, emb)
                     .map_err(Fault::internal)?,
             ),
         };
+        let judge = policy.judge_enabled.then(|| LlmJudge(&self.client));
         let mut records: Vec<PersistLogRecord> = Vec::new();
         let persisted = {
             let mut sink = |record: PersistLogRecord| records.push(record);
@@ -421,16 +398,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 &PersistDeps {
                     categories: Some(&policy.categories),
                     judge_fragment: policy.judge_fragment.as_deref(),
-                    storage: &*self.storage,
-                    client: &self.client,
+                    storage: self.storage(),
                     vectors: wiring
                         .as_ref()
-                        .map(|v| v as &dyn crate::persist::VectorIndex),
-                    embeddings: self.embeddings.as_deref(),
+                        .map(|v| v as &dyn bfm_service::persist::VectorIndex),
+                    embeddings: self.embeddings(),
                     never_store: policy.never_store.clone(),
                     semantic_dedup_threshold: policy.semantic_dedup_threshold,
                     importance_threshold: None,
-                    judge_enabled: Some(policy.judge_enabled),
+                    judge: judge.as_ref().map(|j| j as &dyn Judge),
                     now: &now,
                 },
                 &PersistRequest {
@@ -448,7 +424,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     turns: self.batch_turns(
                         &namespace,
                         &observation_ids,
-                        &turns,
+                        &turns.iter().map(|t| t.content.as_str()).collect::<Vec<_>>(),
                         &policy.never_store,
                     ),
                 },
@@ -487,12 +463,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         };
 
-        commit_alias_book(&self.data_dir, &namespace, &book).await?;
+        commit_alias_book(self.data_dir(), &namespace, &book).await?;
 
         let pending = self
             .record_corrections(&namespace, &req.session_key, &turns, &output.corrections)
             .await?;
-        let eff = &self.settings;
+        let eff = self.settings();
         let applied = if (!pending.is_empty() || !id_corrections.is_empty())
             && eff.flag("corrections_enabled")
         {
@@ -571,7 +547,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 ..CorrectionEvent::default()
             };
             event.superseded_id = None;
-            record_correction(&self.data_dir, &event).await;
+            record_correction(self.data_dir(), &event).await;
         }
         Ok(detections
             .into_iter()
@@ -594,7 +570,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         floor: f64,
     ) -> Result<bool, Fault> {
         let namespace = context.write_namespace.to_owned();
-        let snap = snapshot(&*self.storage, std::slice::from_ref(&namespace)).await?;
+        let snap = snapshot(self.storage(), std::slice::from_ref(&namespace)).await?;
         let mut vectors: HashMap<String, VectorHalf> = HashMap::new();
         for item in pending {
             let hint = item
@@ -605,8 +581,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 });
             vectors.extend(
                 arm_one(
-                    &self.data_dir,
-                    self.embeddings.as_deref(),
+                    self.data_dir(),
+                    self.embeddings(),
                     &namespace,
                     None,
                     hint,
@@ -617,14 +593,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             );
         }
         let mut search = ArmedSearch::new(&snap, vectors);
-        let wiring = match self.embeddings.as_deref() {
+        let wiring = match self.embeddings() {
             None => None,
             Some(emb) => Some(
-                read_set_vectors(&self.data_dir, &namespace, context.read_namespaces, emb)
+                read_set_vectors(self.data_dir(), &namespace, context.read_namespaces, emb)
                     .map_err(Fault::internal)?,
             ),
         };
         let now = || self.now();
+        let judge = policy.judge_enabled.then(|| LlmJudge(&self.client));
+        let judge = &judge;
         let successor = |fact: CorrectionSuccessorFact| -> TransportFuture<'_, Result<Option<MemoryFile>, StoreError>> {
             let wiring = wiring.as_ref();
             let namespace = namespace.clone();
@@ -648,14 +626,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     &PersistDeps {
                         categories: Some(&policy.categories),
                         judge_fragment: policy.judge_fragment.as_deref(),
-                        storage: &*self.storage,
-                        client: &self.client,
-                        vectors: wiring.map(|v| v as &dyn crate::persist::VectorIndex),
-                        embeddings: self.embeddings.as_deref(),
+                        storage: self.storage(),
+                        vectors: wiring.map(|v| v as &dyn bfm_service::persist::VectorIndex),
+                        embeddings: self.embeddings(),
                         never_store: policy.never_store.clone(),
                         semantic_dedup_threshold: policy.semantic_dedup_threshold,
                         importance_threshold: None,
-                        judge_enabled: Some(policy.judge_enabled),
+                        judge: judge.as_ref().map(|j| j as &dyn Judge),
                         now,
                     },
                     &PersistRequest {
@@ -693,8 +670,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             })
         };
         let mut deps = CorrectionApplyDeps {
-            data_dir: &self.data_dir,
-            storage: &*self.storage,
+            data_dir: self.data_dir(),
+            storage: self.storage(),
             search: &mut search,
             now: &now,
             confidence_floor: floor,

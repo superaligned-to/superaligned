@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::import::{BoxFut, ImportDeps, ImportOutcome, ImportProgress, ImportRequest, run_import};
 use crate::import_sources::ImportSourceKind;
-use crate::sha1::sha1_hex;
+use bfm_service::sha1::sha1_hex;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentSource {

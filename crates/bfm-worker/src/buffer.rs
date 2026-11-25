@@ -15,6 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest, Sha256};
 
+use bfm_service::config::ingest::{BUFFER_MAX_MINUTES, BUFFER_MAX_TURNS, EXTRACTION_MIN_CHARS};
+use bfm_service::service::IngestPolicy;
+
 use crate::signal::{SignalLevel, SignalWords, scan_signals};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,10 +93,6 @@ pub enum AddReason {
     Triggered,
 }
 
-pub const BUFFER_MAX_TURNS: u32 = 8;
-pub const BUFFER_MAX_MINUTES: f64 = 15.0;
-pub const EXTRACTION_MIN_CHARS: f64 = 80.0;
-
 /// Handed to every `add` rather than to the constructor: the policy is
 /// runtime-editable and the buffer outlives any one edit.
 #[derive(Clone, Debug)]
@@ -103,6 +102,18 @@ pub struct BufferPolicy {
     pub extraction_min_chars: f64,
     /// `undefined` in Node means the built-in lists.
     pub signal_words: Option<SignalWords>,
+}
+
+impl BufferPolicy {
+    #[must_use]
+    pub fn from_ingest(policy: &IngestPolicy) -> Self {
+        Self {
+            buffer_max_turns: BUFFER_MAX_TURNS,
+            buffer_max_minutes: BUFFER_MAX_MINUTES,
+            extraction_min_chars: EXTRACTION_MIN_CHARS,
+            signal_words: policy.signal_words.as_ref().map(SignalWords::from_json),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

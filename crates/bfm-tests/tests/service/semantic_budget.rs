@@ -19,10 +19,7 @@ use bfm_service::embeddings::{
     make_space,
 };
 use bfm_service::fault::Fault;
-use bfm_service::llm::{
-    CompletionResult, LlmError, LlmOptions, Transport, TransportFuture, TransportRequest,
-    create_llm_client,
-};
+use bfm_service::http::TransportFuture;
 use bfm_service::service::{MemoryService, RecallIn, RecallOut, ServiceDeps};
 use bfm_service::vector_store::vector_store_for;
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
@@ -43,17 +40,6 @@ const NEIGHBOUR: &str = "mem-00000002";
 const SEMANTIC: &str = "mem-00000003";
 const FOREIGN: &str = "mem-00000004";
 const FRESH: &str = "mem-00000005";
-
-struct Silent;
-
-impl Transport for Silent {
-    fn complete<'a>(
-        &'a self,
-        _req: TransportRequest,
-    ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
-        Box::pin(async { Err(LlmError::message("recall must not require an LLM")) })
-    }
-}
 
 struct Provider {
     base_url: String,
@@ -231,13 +217,7 @@ async fn service<S: StorageLike + 'static>(
         "data_dir": dir.to_string_lossy(), "storage_driver": "postgres", "database_url": "postgres://u@127.0.0.1:1/x", "listen_address": "127.0.0.1"
     }).to_string()).expect("service config JSON");
     let cfg = parse_config(&raw, &Env::new(), "/nonexistent-home").expect("service config");
-    let client = create_llm_client(LlmOptions {
-        transport: Arc::new(Silent),
-        max_in_flight: 1,
-        max_queue: 1,
-        models: Box::new(|| ("none".to_owned(), "none".to_owned())),
-    });
-    let mut deps = ServiceDeps::new(cfg, storage, Arc::new(client));
+    let mut deps = ServiceDeps::new(cfg, storage);
     deps.embeddings = Some(embeddings);
     MemoryService::open(deps).expect("open real memory service")
 }

@@ -7,10 +7,8 @@ use bfm_core::compat::{Env, env_value, process_env};
 use bfm_core::json::num;
 use bfm_service::config::{CacheDriver, Config, StorageDriver};
 use bfm_service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
-use bfm_service::llm::Transport;
-use bfm_service::llm::select::keyless_public_endpoint;
 use bfm_service::sanitize::{NeverStoreRule, parse_never_store};
-use bfm_service::service::{Clock, IDLE_FLUSH_INTERVAL, MemoryService, ServiceDeps};
+use bfm_service::service::{Clock, MemoryService, ServiceDeps};
 use bfm_service::vector_store::import_pg_sidecars;
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use bfm_store::port::StorageLike;
@@ -18,6 +16,9 @@ use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, bind_state_store};
 use bfm_store::vectors::AnyVectorStore;
+use bfm_worker::llm::Transport;
+use bfm_worker::llm::select::keyless_public_endpoint;
+use bfm_worker::service::{IDLE_FLUSH_INTERVAL, Worker, WorkerDeps};
 use serde_json::Value;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -279,11 +280,12 @@ async fn assemble<S: StorageLike + 'static>(
     let never_store = never_store_of(&cfg)?;
     let clock = opts.clock.clone().unwrap_or_else(Clock::system);
     bfm_service::ingest_log::set_clock(opts.clock.as_ref().map(|c| Arc::clone(&c.now)));
-    let mut deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage), Arc::clone(&client));
+    let mut deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage));
     deps.embeddings = embeddings.clone();
     deps.never_store = never_store;
     deps.clock = clock.clone();
-    let svc = Arc::new(MemoryService::open(deps).map_err(fail)?);
+    let engine = Arc::new(MemoryService::open(deps).map_err(fail)?);
+    let svc = Arc::new(Worker::new(engine, WorkerDeps::new(Arc::clone(&client))));
     svc.begin_warm();
     phase("service", &mut at);
 
@@ -471,7 +473,7 @@ fn spawn_observability(
 }
 
 fn spawn_ingest_work<S: StorageLike + 'static>(
-    svc: Arc<MemoryService<S>>,
+    svc: Arc<Worker<S>>,
     mut rx: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -490,7 +492,7 @@ fn spawn_ingest_work<S: StorageLike + 'static>(
 }
 
 fn spawn_idle_flush<S: StorageLike + 'static>(
-    svc: Arc<MemoryService<S>>,
+    svc: Arc<Worker<S>>,
     mut rx: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {

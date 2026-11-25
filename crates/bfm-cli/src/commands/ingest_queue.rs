@@ -109,7 +109,7 @@ pub async fn run_ingest_queue(cfg: &Config, argv: &[String]) -> CommandResult {
         "purge" => {
             let days = match last_of(&parsed, "--older-than").map(|raw| whole(raw, "--older-than"))
             {
-                None => i64::from(bfm_service::service::DONE_RETENTION_DAYS),
+                None => i64::from(bfm_worker::service::DONE_RETENTION_DAYS),
                 Some(Ok(n)) => i64::try_from(n).unwrap_or(i64::MAX),
                 Some(Err(e)) => return bad(e),
             };

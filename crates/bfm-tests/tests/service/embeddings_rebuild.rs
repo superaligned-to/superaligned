@@ -10,7 +10,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bfm_core::types::{MemoryFile, MemoryWrite};
 use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space};
 use bfm_service::embeddings_rebuild::{Outcome, RebuildDeps, RebuildOpts, rebuild};
-use bfm_service::llm::TransportFuture;
 use bfm_service::vector_store::vector_store_for;
 use bfm_store::port::StorageLike;
 use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
@@ -19,6 +18,7 @@ use bfm_store::registry::{AnyStateStore, bind_state_store, vector_store_at};
 use bfm_store::vectors::AnyVectorStore;
 use bfm_tests::conformance::{memory, ok};
 use bfm_tests::temp_dir;
+use bfm_worker::llm::TransportFuture;
 use tokio_postgres::NoTls;
 
 fn space(model: &str) -> EmbeddingSpace {
