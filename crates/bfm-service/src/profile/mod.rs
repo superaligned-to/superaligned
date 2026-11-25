@@ -70,17 +70,6 @@ pub fn valid_id(id: &str) -> bool {
         && !id.contains("..")
 }
 
-#[must_use]
-pub fn valid_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-
-    first.is_ascii_lowercase()
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-}
-
 #[cfg(test)]
 mod preset_tests {
     use super::*;

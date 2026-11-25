@@ -3,11 +3,12 @@
 use std::collections::HashSet;
 
 use bfm_core::toml_json;
+use bfm_core::vocab::{EDGE_NAME_MAX, valid_name};
 use serde_json::{Map, Value};
 
 use super::{
     Category, DESC_MAX, EXTRACT_MAX, EdgeType, EntityType, Instructions, JUDGE_MAX, Profile,
-    ProfileError, valid_id, valid_name,
+    ProfileError, valid_id,
 };
 
 type Entries = Map<String, Value>;
@@ -162,7 +163,7 @@ fn prefixes(ent: &Entries, key: &str, path: &str) -> Result<Vec<String>, Profile
 
     for (i, it) in items.iter().enumerate() {
         match it.as_str() {
-            Some(p) if valid_name(p) => out.push(p.to_owned()),
+            Some(p) if valid_name(p, EDGE_NAME_MAX) => out.push(p.to_owned()),
             _ => {
                 return fail(
                     &format!("{here}.{i}"),
@@ -176,9 +177,9 @@ fn prefixes(ent: &Entries, key: &str, path: &str) -> Result<Vec<String>, Profile
 }
 
 fn name_of(ent: &Entries, key: &str, path: &str) -> Result<String, ProfileError> {
-    let val = req_text(ent, key, path, 64)?;
+    let val = req_text(ent, key, path, EDGE_NAME_MAX)?;
 
-    if valid_name(&val) {
+    if valid_name(&val, EDGE_NAME_MAX) {
         return Ok(val);
     }
 

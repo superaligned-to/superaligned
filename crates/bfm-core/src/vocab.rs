@@ -1,8 +1,9 @@
 use std::collections::HashSet;
 
-use crate::graph::types::{ABOUT, CO_OCCURS, CONTRADICTS, RELATION, SUPERSEDES};
+use crate::graph::types::{RELATION, SUPERSEDES};
 
-const NAME_MAX: usize = 40;
+const CATEGORY_NAME_MAX: usize = 40;
+pub const EDGE_NAME_MAX: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CategoryDef {
@@ -17,12 +18,19 @@ pub struct EntityDef {
     pub dashed: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EdgeRole {
+    Derived,
+    Link,
+    Label,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct EdgeDef {
     pub name: String,
     pub weight: f64,
     pub timeless: bool,
-    pub link: bool,
+    pub role: EdgeRole,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,12 +41,13 @@ pub struct Vocabulary {
     edges: Vec<EdgeDef>,
 }
 
-fn valid_name(name: &str) -> bool {
+#[must_use]
+pub fn valid_name(name: &str, max: usize) -> bool {
     let mut chars = name.chars();
     let head_ok = chars.next().is_some_and(|c| c.is_ascii_lowercase());
     head_ok
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-        && name.len() <= NAME_MAX
+        && name.len() <= max
 }
 
 fn valid_prefix(prefix: &str) -> bool {
@@ -62,9 +71,9 @@ impl Vocabulary {
     ) -> Result<Self, String> {
         let mut seen: HashSet<&str> = HashSet::new();
         for def in &categories {
-            if !valid_name(&def.name) {
+            if !valid_name(&def.name, CATEGORY_NAME_MAX) {
                 return Err(format!(
-                    "category name {:?} must be lowercase letters, digits and underscores, start with a letter and be at most {NAME_MAX} characters",
+                    "category name {:?} must be lowercase letters, digits and underscores, start with a letter and be at most {CATEGORY_NAME_MAX} characters",
                     def.name
                 ));
             }
@@ -92,12 +101,12 @@ impl Vocabulary {
             }
         }
 
-        let mut seen: HashSet<&str> = HashSet::new();
+        let mut seen = HashSet::new();
         for def in &edges {
-            if !valid_name(&def.name) {
+            if !valid_name(&def.name, EDGE_NAME_MAX) {
                 return Err(format!("invalid edge name {:?}", def.name));
             }
-            if !seen.insert(def.name.as_str()) {
+            if !seen.insert((def.role == EdgeRole::Label, def.name.as_str())) {
                 return Err(format!("edge {} is defined twice", def.name));
             }
             if !in_unit(def.weight) {
@@ -163,34 +172,38 @@ impl Vocabulary {
 
     #[must_use]
     pub fn edge(&self, name: &str) -> Option<&EdgeDef> {
-        self.edges.iter().find(|def| def.name == name)
+        self.edges
+            .iter()
+            .find(|def| def.role != EdgeRole::Label && def.name == name)
     }
 
     #[must_use]
     pub fn link_names(&self) -> Vec<&str> {
         self.edges
             .iter()
-            .filter(|def| def.link)
+            .filter(|def| def.role == EdgeRole::Link)
             .map(|def| def.name.as_str())
             .collect()
     }
 
     #[must_use]
     pub fn is_link(&self, name: &str) -> bool {
-        self.edge(name).is_some_and(|def| def.link)
+        self.edge(name)
+            .is_some_and(|def| def.role == EdgeRole::Link)
     }
 
-    /// The definition behind a relation label: engine kinds and link kinds never
-    /// act as labels.
     #[must_use]
     pub fn labelled(&self, label: &str) -> Option<&EdgeDef> {
-        let engine = [ABOUT, CO_OCCURS, SUPERSEDES, CONTRADICTS, RELATION];
-        self.edge(label)
-            .filter(|def| !def.link && !engine.contains(&label))
+        self.edges
+            .iter()
+            .find(|def| def.role == EdgeRole::Label && def.name == label)
     }
 
     #[must_use]
     pub fn weight(&self, name: &str) -> f64 {
+        if name == SUPERSEDES {
+            return 0.6;
+        }
         self.edge(name)
             .or_else(|| self.edge(RELATION))
             .map_or(0.5, |def| def.weight)
@@ -198,9 +211,11 @@ impl Vocabulary {
 
     #[must_use]
     pub fn timeless(&self, name: &str) -> bool {
-        self.edge(name)
-            .or_else(|| self.edge(RELATION))
-            .is_some_and(|def| def.timeless)
+        name == SUPERSEDES
+            || self
+                .edge(name)
+                .or_else(|| self.edge(RELATION))
+                .is_some_and(|def| def.timeless)
     }
 }
 
@@ -219,7 +234,11 @@ pub(crate) fn defaults() -> Vocabulary {
         name: name.to_owned(),
         weight,
         timeless,
-        link,
+        role: if link {
+            EdgeRole::Link
+        } else {
+            EdgeRole::Derived
+        },
     };
     Vocabulary::new(
         vec![
@@ -248,7 +267,6 @@ pub(crate) fn defaults() -> Vocabulary {
             edge("elaborates", 0.75, true, true),
             edge("corrects", 0.9, true, true),
             edge("co_occurs", 0.35, true, false),
-            edge("supersedes", 0.6, true, false),
             edge("relation", 0.5, false, true),
         ],
     )
@@ -281,7 +299,7 @@ pub(crate) fn extended(
         name: (*name).to_owned(),
         weight: *weight,
         timeless: *timeless,
-        link: false,
+        role: EdgeRole::Label,
     }));
     Vocabulary::new(categories, base.fallback(), entities, all)
         .unwrap_or_else(|err| panic!("{err}"))
@@ -397,7 +415,7 @@ mod tests {
             name: name.to_owned(),
             weight,
             timeless: false,
-            link: false,
+            role: EdgeRole::Label,
         };
         let with = |edges: Vec<EdgeDef>| {
             Vocabulary::new(vec![cat("fact", 0.4)], "fact", Vec::new(), edges)
@@ -419,7 +437,8 @@ mod tests {
         assert_eq!(v.weight("elaborates"), 0.75);
         assert_eq!(v.weight("corrects"), 0.9);
         assert_eq!(v.weight("co_occurs"), 0.35);
-        assert_eq!(v.weight("supersedes"), 0.6);
+        assert_eq!(Vocabulary::default().weight(SUPERSEDES), 0.6);
+        assert!(Vocabulary::default().timeless(SUPERSEDES));
         for edge in v.edges().iter().filter(|e| e.name != "relation") {
             assert!(edge.timeless, "{}", edge.name);
         }

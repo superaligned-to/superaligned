@@ -112,7 +112,7 @@ pub(crate) struct SeedEdge {
     pub link: bool,
 }
 
-pub(crate) const DEFAULT_EDGES: [SeedEdge; 8] = [
+pub(crate) const DEFAULT_EDGES: [SeedEdge; 7] = [
     SeedEdge {
         name: "about",
         weight: 0.7,
@@ -146,12 +146,6 @@ pub(crate) const DEFAULT_EDGES: [SeedEdge; 8] = [
     SeedEdge {
         name: "co_occurs",
         weight: 0.35,
-        timeless: true,
-        link: false,
-    },
-    SeedEdge {
-        name: "supersedes",
-        weight: 0.6,
         timeless: true,
         link: false,
     },

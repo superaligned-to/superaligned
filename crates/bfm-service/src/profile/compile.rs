@@ -1,4 +1,4 @@
-use bfm_core::vocab::{CategoryDef, EdgeDef, EntityDef, Vocabulary as Compiled};
+use bfm_core::vocab::{CategoryDef, EdgeDef, EdgeRole, EntityDef, Vocabulary as Compiled};
 
 use super::types::{
     DEFAULT_CATEGORIES, DEFAULT_EDGES, DEFAULT_ENTITIES, FALLBACK_CATEGORY, Vocabulary,
@@ -35,13 +35,17 @@ pub fn compile(v: &Vocabulary) -> Result<Compiled, String> {
             name: edge.name.to_owned(),
             weight: edge.weight,
             timeless: edge.timeless,
-            link: edge.link,
+            role: if edge.link {
+                EdgeRole::Link
+            } else {
+                EdgeRole::Derived
+            },
         })
         .chain(v.edge_types.iter().map(|t| EdgeDef {
             name: t.name.clone(),
             weight: t.weight,
             timeless: t.timeless,
-            link: false,
+            role: EdgeRole::Label,
         }))
         .collect();
     Compiled::new(categories, FALLBACK_CATEGORY, entities, edges)
@@ -96,6 +100,39 @@ mod tests {
         assert!(v.entity("module").is_some_and(|d| !d.dashed));
         assert_eq!(v.labelled("depends_on").map(|d| d.weight), Some(0.6));
         assert!(!v.is_link("depends_on"));
+    }
+
+    #[test]
+    fn relation_labels_keep_their_names_and_weights() {
+        let long_name = "r".repeat(bfm_core::vocab::EDGE_NAME_MAX);
+        let text = format!(
+            r#"id = "relations"
+[[edge_types]]
+name = "relation"
+desc = "Custom relation"
+from = ["person"]
+to = ["person"]
+weight = 0.9
+[[edge_types]]
+name = "{long_name}"
+desc = "Long relation name"
+from = ["person"]
+to = ["person"]
+weight = 0.7
+"#
+        );
+        let profile = super::super::parse::parse_profile(&text, Some("relations"))
+            .unwrap_or_else(|e| panic!("{}", e.text()));
+        let merged = Vocabulary {
+            edge_types: profile.edge_types,
+            ..Vocabulary::default()
+        };
+        let vocab = compile(&merged).unwrap_or_else(|e| panic!("{e}"));
+
+        assert!(vocab.is_link("relation"));
+        assert_eq!(vocab.weight("relation"), 0.5);
+        assert_eq!(vocab.labelled("relation").map(|def| def.weight), Some(0.9));
+        assert_eq!(vocab.labelled(&long_name).map(|def| def.weight), Some(0.7));
     }
 
     #[test]

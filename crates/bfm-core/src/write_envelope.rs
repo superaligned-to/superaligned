@@ -388,12 +388,24 @@ pub fn compose_memory_envelope_in(
         );
     }
     if let Some(links) = &input.links {
-        frontmatter.set(
-            "links",
-            serde_json::to_string(links).map_or(Value::Null, |raw| {
-                serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null)
-            }),
-        );
+        let kept: Vec<_> = links
+            .iter()
+            .filter(|link| vocab.is_link(&link.kind))
+            .collect();
+        if kept.len() != links.len() {
+            if !salvage {
+                return Err(fatal("links is invalid: contained an unknown link kind"));
+            }
+            drop_note(&mut notes, "links", "contained an unknown link kind");
+        }
+        if !kept.is_empty() || links.is_empty() {
+            frontmatter.set(
+                "links",
+                serde_json::to_string(&kept).map_or(Value::Null, |raw| {
+                    serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null)
+                }),
+            );
+        }
     }
     if let Some(supersedes) = &input.supersedes {
         frontmatter.set("supersedes", supersedes.clone());
@@ -555,6 +567,42 @@ mod tests {
             error.message.starts_with("category must be one of:"),
             "{}",
             error.message
+        );
+    }
+
+    #[test]
+    fn unknown_links_are_refused_or_dropped() {
+        let mut input = input("a durable fact");
+        input.links = Some(vec![
+            MemoryLink {
+                kind: "about".to_owned(),
+                target_id: "m1".to_owned(),
+                label: None,
+                weight: None,
+            },
+            MemoryLink {
+                kind: "supports".to_owned(),
+                target_id: "m2".to_owned(),
+                label: None,
+                weight: None,
+            },
+        ]);
+        let strict =
+            compose_memory_envelope_in(&input, &context(), ComposeOptions::default(), &FIXTURE);
+        assert!(strict.is_err_and(|error| error.message.contains("unknown link kind")));
+        let kept = compose_memory_envelope_in(
+            &input,
+            &context(),
+            ComposeOptions { salvage: true },
+            &FIXTURE,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(kept.salvage_notes.len(), 1);
+        assert_eq!(
+            kept.frontmatter.get("links"),
+            Some(&serde_json::json!([
+                {"kind": "supports", "targetId": "m2"}
+            ]))
         );
     }
 
