@@ -97,25 +97,14 @@ fn list<T>(top: &Entries, key: &str, item: ItemParser<T>) -> Result<Vec<T>, Prof
 }
 
 fn entity_type(ent: &Entries, path: &str) -> Result<(String, EntityType), ProfileError> {
-    only_keys(ent, &["prefix", "desc", "actor", "color"], path)?;
+    only_keys(ent, &["prefix", "desc", "actor"], path)?;
 
     let prefix = name_of(ent, "prefix", path)?;
-    let color = opt_text(ent, "color", &format!("{path}.color"), 7)?;
-
-    if let Some(c) = &color
-        && !valid_color(c)
-    {
-        return fail(
-            &format!("{path}.color"),
-            format!("'{c}' must look like #rrggbb"),
-        );
-    }
 
     let val = EntityType {
         prefix: prefix.clone(),
         desc: req_text(ent, "desc", path, DESC_MAX)?,
         actor: opt_bool(ent, "actor", path)?,
-        color,
     };
 
     Ok((prefix, val))
@@ -259,10 +248,6 @@ fn opt_text(
     Ok(Some(s.to_owned()))
 }
 
-fn valid_color(c: &str) -> bool {
-    c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|x| x.is_ascii_hexdigit())
-}
-
 fn table<'a>(val: &'a Value, path: &str) -> Result<&'a Entries, ProfileError> {
     match val.as_object() {
         Some(ent) => Ok(ent),
@@ -303,7 +288,6 @@ judge = "Keep decisions."
 prefix = "module"
 desc = "A crate"
 actor = false
-color = "#aabbcc"
 
 [[categories]]
 name = "fix_pattern"
@@ -337,7 +321,6 @@ timeless = true
         );
         assert_eq!(p.instructions.judge.as_deref(), Some("Keep decisions."));
         assert_eq!(p.entity_types.len(), 1);
-        assert_eq!(p.entity_types[0].color.as_deref(), Some("#aabbcc"));
         assert!(!p.entity_types[0].actor);
         assert_eq!(p.categories[0].base_importance, 0.7);
         assert_eq!(p.edge_types[0].from, ["module"]);
@@ -438,7 +421,10 @@ timeless = true
         assert!(
             one("prefix = \"Mod\"\ndesc = \"d\"").contains("must start with a lowercase letter")
         );
-        assert!(one("prefix = \"m\"\ndesc = \"d\"\ncolor = \"red\"").contains("#rrggbb"));
+        assert_eq!(
+            one("prefix = \"m\"\ndesc = \"d\"\ncolor = \"#aabbcc\""),
+            "entity_types.0: unknown key 'color'"
+        );
         assert_eq!(
             one("prefix = \"m\"\ndesc = \"d\"\nactor = \"yes\""),
             "entity_types.0.actor: must be true or false"

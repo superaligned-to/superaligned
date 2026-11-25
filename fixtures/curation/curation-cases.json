@@ -1,9 +1,5 @@
 {
   "version": 1,
-  "oracle": {
-    "commit": "72839fd",
-    "node": "v22.22.0"
-  },
   "vectors": {
     "space": {
       "id": "fixture-model@3",

@@ -6,8 +6,8 @@ use crate::search::port::SearchHit;
 use crate::source_turn::{SourceTurn, SourceTurns, linked_turn_ids};
 use bfm_ctxpack::estimate_tokens;
 
-pub const SOURCE_RADIUS: u32 = 1;
-pub const SOURCE_SHARE: f64 = 0.5;
+pub(super) const SOURCE_RADIUS: u32 = 1;
+pub(super) const SOURCE_SHARE: f64 = 0.5;
 
 pub struct TurnSeeds<'a> {
     pub turns: &'a SourceTurns,

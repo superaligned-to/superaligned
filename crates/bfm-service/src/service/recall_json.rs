@@ -75,7 +75,11 @@ fn from_serde<T: serde::Serialize>(val: &T) -> Value {
         .unwrap_or(Value::Null)
 }
 
-pub fn recall_json(result: &RecallResult, settings: &ResolvedSettings, with_trace: bool) -> Value {
+pub(super) fn recall_json(
+    result: &RecallResult,
+    settings: &ResolvedSettings,
+    with_trace: bool,
+) -> Value {
     let mut out: Vec<(&str, Value)> = vec![
         ("context", s(&result.context)),
         ("truncated", Value::Bool(result.truncated)),

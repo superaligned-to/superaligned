@@ -11,7 +11,7 @@ use crate::recall_log::{RecallInput, append_recall_entry, recall_dropped_path_fo
 
 const QUEUE: usize = 1024;
 
-pub struct Served {
+pub(crate) struct Served {
     pub ids: Vec<String>,
     pub at: String,
     pub input: RecallInput,
@@ -25,13 +25,13 @@ enum Job {
 /// Records what a recall served after the caller has its answer: access
 /// counts first, then the queue line, one job at a time in arrival order.
 /// A failure or a full queue costs the record, never the answer.
-pub struct Recorder {
+pub(crate) struct Recorder {
     tx: mpsc::Sender<Job>,
     data_dir: PathBuf,
 }
 
 impl Recorder {
-    pub fn spawn<S: StorageLike + 'static>(storage: Arc<S>, data_dir: PathBuf) -> Self {
+    pub(crate) fn spawn<S: StorageLike + 'static>(storage: Arc<S>, data_dir: PathBuf) -> Self {
         let (tx, mut rx) = mpsc::channel::<Job>(QUEUE);
         let dir = data_dir.clone();
         tokio::spawn(async move {
@@ -56,7 +56,7 @@ impl Recorder {
         Self { tx, data_dir }
     }
 
-    pub fn record(&self, served: Served) {
+    pub(crate) fn record(&self, served: Served) {
         let Err(err) = self.tx.try_send(Job::Served(Box::new(served))) else {
             return;
         };
@@ -71,7 +71,7 @@ impl Recorder {
 
     /// Waits until everything queued before the call is recorded, or the
     /// deadline passes. True when the queue drained in time.
-    pub async fn drain(&self, deadline: Duration) -> bool {
+    pub(crate) async fn drain(&self, deadline: Duration) -> bool {
         let (done, wait) = oneshot::channel();
         tokio::time::timeout(deadline, async {
             if self.tx.send(Job::Flush(done)).await.is_err() {

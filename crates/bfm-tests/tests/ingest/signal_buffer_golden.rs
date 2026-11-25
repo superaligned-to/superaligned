@@ -407,9 +407,7 @@ async fn service_with(
             Ok(())
         })
     }));
-    let svc = bfm_service::service::MemoryService::open(deps)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    let svc = bfm_service::service::MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
     (svc, queue)
 }
 
@@ -796,9 +794,7 @@ async fn service_with_depth(
         wall_ms: Arc::new(move || wall_ms.load(std::sync::atomic::Ordering::SeqCst) as f64),
         mono_ms: Arc::new(move || mono.load(std::sync::atomic::Ordering::SeqCst) as f64),
     };
-    bfm_service::service::MemoryService::open(deps)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
+    bfm_service::service::MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn at(wall: &std::sync::atomic::AtomicU64, ms: f64) {

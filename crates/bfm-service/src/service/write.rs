@@ -17,7 +17,7 @@ use crate::provenance::{
 
 use super::{MemoryService, ServiceCode};
 
-pub const ATTRIBUTE_EDITS_MAX: usize = 50;
+pub(super) const ATTRIBUTE_EDITS_MAX: usize = 50;
 
 #[derive(Clone, Debug)]
 pub struct WriteRequest {
@@ -91,7 +91,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let (id, duplicate) =
             with_state_lock(&lock, || self.write_inner(req, namespace, &namespaces)).await?;
         if !duplicate {
-            self.reindex(namespace).await;
+            self.reindex(namespace);
         }
         Ok(Written { id, duplicate })
     }
@@ -115,7 +115,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let provenance = self
             .provenance_of(req, session_key, namespace, namespaces)
             .await?;
-        let policy = self.ingest_policy().await?;
+        let policy = self.ingest_policy()?;
         let now = || self.now();
         let outcome = persist_facts(
             &PersistDeps {
@@ -269,7 +269,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let lock = write_lock_path(&self.data_dir, &namespace);
         let (file, changed) = with_state_lock(&lock, || self.append_links(&id, &links)).await?;
         if changed {
-            self.reindex(&namespace).await;
+            self.reindex(&namespace);
         }
         Ok(file)
     }
@@ -346,7 +346,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let (file, changed) =
             with_state_lock(&lock, || self.patch_attributes(&id, &patch, tag)).await?;
         if changed {
-            self.reindex(&namespace).await;
+            self.reindex(&namespace);
         }
         Ok(file)
     }

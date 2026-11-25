@@ -12,7 +12,6 @@ content, prompts, credentials or tokens.
 | --- | --- |
 | `aclp/context-result.schema.json`: the `input.submitted` result schema, hand-copied from `CONTEXT_SCHEMA` | `bfm-server/src/aclp/tests.rs`, ACLP clients in hooks and plugins |
 | `config/config-cases.json`: `~` expansion and host classification | `bfm-tests/tests/config/round_trip.rs` |
-| `config/settings-cases.json`: pattern compilation, refusals | `bfm-tests/tests/config/settings_round_trip.rs` |
 | `config/doctor-cases.json` | `bfm-tests/tests/config/doctor_golden.rs` |
 | `curation/curation-cases.json` | `bfm-tests/tests/curation/{vectors,ledgers}.rs` |
 | `curation/import-cases.json` | `bfm-tests/tests/curation/import.rs` |

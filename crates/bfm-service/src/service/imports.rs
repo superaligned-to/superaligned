@@ -226,7 +226,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 ));
             }
         }
-        let policy = self.ingest_policy().await?;
+        let policy = self.ingest_policy()?;
         let text = self.load_import_source(&source, &policy).await?;
         let title = match req.body.get("title") {
             Some(Value::String(t)) if !t.trim().is_empty() => t.clone(),

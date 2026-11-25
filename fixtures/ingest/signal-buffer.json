@@ -1,9 +1,5 @@
 {
   "version": 1,
-  "oracle": {
-    "commit": "6238dd0",
-    "node": "v22.22.0"
-  },
   "defaultWords": {
     "high": [
       "decid\\w*",

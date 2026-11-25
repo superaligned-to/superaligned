@@ -27,7 +27,7 @@ pub fn install_usage() -> Vec<String> {
     ]
 }
 
-pub async fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandResult {
+pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandResult {
     let path = sys.env.get("PATH").cloned().unwrap_or_default();
     let run = |a: &[String]| run_command(a, &sys.home, &path);
     run_install_with(cfg, argv, sys, &run)

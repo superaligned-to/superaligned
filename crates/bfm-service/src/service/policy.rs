@@ -76,7 +76,7 @@ pub fn never_store_rules(
     Ok(all)
 }
 
-pub fn vocabulary_for(cfg: &Config) -> Result<Vocabulary, String> {
+pub(super) fn vocabulary_for(cfg: &Config) -> Result<Vocabulary, String> {
     if cfg.profiles.is_empty() {
         return Ok(Vocabulary::default());
     }
@@ -88,7 +88,7 @@ pub fn vocabulary_for(cfg: &Config) -> Result<Vocabulary, String> {
         .map_err(|e| format!("profiles: {}", e.text()))
 }
 
-pub fn categories_of(v: &Vocabulary) -> Result<CategoryVocab, String> {
+pub(super) fn categories_of(v: &Vocabulary) -> Result<CategoryVocab, String> {
     CategoryVocab::extended(
         v.categories
             .iter()
@@ -102,7 +102,7 @@ pub fn categories_of(v: &Vocabulary) -> Result<CategoryVocab, String> {
 }
 
 #[must_use]
-pub fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> IngestPolicy {
+pub(super) fn ingest_policy_from(eff: &Eff, never_store: Vec<NeverStoreRule>) -> IngestPolicy {
     IngestPolicy {
         buffer: BufferPolicy {
             buffer_max_turns: BUFFER_MAX_TURNS,

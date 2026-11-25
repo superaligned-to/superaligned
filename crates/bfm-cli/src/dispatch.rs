@@ -125,7 +125,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     };
     if !explicit && !resolved(&sys.cwd, &config_path).exists() {
         if command == "install" {
-            return install::run_install(None, &rest, sys).await;
+            return install::run_install(None, &rest, sys);
         }
         if command == "doctor" {
             return doctor::run_harness_doctor(sys).await;
@@ -214,7 +214,7 @@ async fn run_bound(
     sys: &Sys,
 ) -> CommandResult {
     match command {
-        "install" => install::run_install(Some(cfg), rest, sys).await,
+        "install" => install::run_install(Some(cfg), rest, sys),
         "serve" => {
             let opts = serve::ServeOpts {
                 serve_lock: Some(serve_lock_path(&sys.home)),

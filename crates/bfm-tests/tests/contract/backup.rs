@@ -66,7 +66,7 @@ fn settings_with_secrets() -> String {
     Value::Object(top.into_iter().collect()).to_string()
 }
 
-async fn fixture(data: &Path, secrets: bool) {
+fn fixture(data: &Path, secrets: bool) {
     for (id, ns) in [("a1", "default"), ("a2", "default"), ("b1", "default")] {
         tree::write_memory(data, &write_in(id, ns)).unwrap_or_else(|e| panic!("{e}"));
     }
@@ -200,7 +200,7 @@ fn every_file(root: &Path) -> Vec<PathBuf> {
 async fn a_backup_restores_into_postgres_with_the_digest_it_was_taken_with() {
     let home = temp_dir("memory-backup-home-");
     let (data, backups) = (home.path().join("data"), home.path().join("backups"));
-    fixture(&data, true).await;
+    fixture(&data, true);
     let (from, to) = (fresh_url(), fresh_url());
     into_db(&from, &data, &[]).await;
     let c = config(home.path(), "bfm.toml", &data, &from, &backups);
@@ -274,7 +274,7 @@ async fn a_backup_restores_into_postgres_with_the_digest_it_was_taken_with() {
 async fn backups_are_off_until_configured() {
     let home = temp_dir("memory-backup-off-");
     let data = home.path().join("data");
-    fixture(&data, false).await;
+    fixture(&data, false);
     let path = home.path().join("bfm.toml");
     put(
         home.path(),
@@ -304,7 +304,7 @@ async fn backups_are_off_until_configured() {
 async fn no_secret_reaches_a_backup_or_the_queue_archive() {
     let home = temp_dir("memory-backup-secrets-");
     let (data, backups) = (home.path().join("data"), home.path().join("backups"));
-    fixture(&data, true).await;
+    fixture(&data, true);
     let old = bfm_core::iso_instant(T0 - 400.0 * 86_400_000.0).unwrap_or_default();
     let swept: String = (0..3)
         .map(|i| format!("{{\"at\":\"{old}\",\"stage\":\"observed\",\"observationId\":\"s{i}\",\"text\":\"old {i}\"}}\n"))
@@ -379,7 +379,7 @@ async fn no_secret_reaches_a_backup_or_the_queue_archive() {
 async fn only_allow_listed_files_are_bundled() {
     let root = temp_dir("memory-backup-allow-");
     let (data, backups) = (root.path().join("data"), root.path().join("backups"));
-    fixture(&data, true).await;
+    fixture(&data, true);
     let allowed = [
         "state/pending/abc.json",
         "state/idempotency/abc",
@@ -479,7 +479,7 @@ async fn a_tree_backup_restores_into_postgres_and_back() {
     let root = temp_dir("memory-backup-pg-");
     let (data, back) = (root.path().join("data"), root.path().join("back"));
     let backups = root.path().join("backups");
-    fixture(&data, false).await;
+    fixture(&data, false);
     let sink: SharedSink = Arc::new(FsSink::new(&backups));
     let cfg = parsed(root.path(), &data, &backups);
     let src = Side::tree(&data);
@@ -518,7 +518,7 @@ async fn a_tree_backup_restores_into_postgres_and_back() {
 async fn a_tampered_manifest_cannot_write_outside_the_restore() {
     let root = temp_dir("memory-backup-tamper-");
     let (data, backups) = (root.path().join("data"), root.path().join("backups"));
-    fixture(&data, false).await;
+    fixture(&data, false);
     let sink: SharedSink = Arc::new(FsSink::new(&backups));
     let cfg = parsed(root.path(), &data, &backups);
     let mut m = create_from(&cfg, &Side::tree(&data), None, &sink, T0)

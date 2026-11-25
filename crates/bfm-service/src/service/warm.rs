@@ -9,7 +9,7 @@ use crate::vector_store::search_sidecars;
 
 use super::MemoryService;
 
-pub const WARMING: &str =
+pub(super) const WARMING: &str =
     "semantic search is warming up after start; lexical and graph recall only";
 
 impl<S: StorageLike + 'static> MemoryService<S> {

@@ -1,9 +1,5 @@
 {
   "version": 1,
-  "oracle": {
-    "commit": "114a368",
-    "node": "v22.22.0"
-  },
   "slugs": [
     {
       "input": "  Super Alignment!! ",

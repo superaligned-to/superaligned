@@ -185,7 +185,6 @@ fn a_custom_vocabulary_types_entity_nodes_in_the_live_view_as_in_a_full_build() 
             prefix: "module".to_owned(),
             desc: String::new(),
             actor: false,
-            color: None,
         }]) {
             Ok(vocab) => vocab,
             Err(e) => panic!("{e}"),

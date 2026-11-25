@@ -24,11 +24,11 @@ use super::idle_flush::SavedAccess;
 use super::observe::ObserveRequest;
 
 const SOURCE_OBSERVE: &str = "observe";
-pub const KIND_TURN: &str = "turn";
+pub(super) const KIND_TURN: &str = "turn";
 const PENDING_MAX_AGE_MS: f64 = 7.0 * 86_400_000.0;
 const RETRY_BASE_MS: i64 = 60_000;
-pub const MAX_ATTEMPTS: u32 = 8;
-pub const LEASE_SECS: u32 = 300;
+pub(super) const MAX_ATTEMPTS: u32 = 8;
+pub(super) const LEASE_SECS: u32 = 300;
 pub const DONE_RETENTION_DAYS: u32 = 7;
 const GROUPS_PER_TICK: usize = 64;
 const CLAIM_PER_SESSION: usize = 1_000;
@@ -36,7 +36,7 @@ const UNKNOWN_NAMESPACE: &str = "unknown";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Access {
+pub(super) struct Access {
     pub token_id: String,
     pub read_namespaces: Vec<String>,
     pub write_namespace: String,
@@ -45,7 +45,7 @@ pub struct Access {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TurnPayload {
+pub(super) struct TurnPayload {
     pub session_key: String,
     pub observation_id: String,
     pub role: String,

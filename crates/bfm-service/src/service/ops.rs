@@ -224,7 +224,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 .cloned()
                 .collect();
             self.drop_orphan_turns(&namespace, &turns).await;
-            self.reindex(&namespace).await;
+            self.reindex(&namespace);
         }
         if !report.failed.is_empty() {
             log::warn(
@@ -307,7 +307,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         if outcome.undone
             && let Some(namespace) = &outcome.namespace
         {
-            self.reindex(namespace).await;
+            self.reindex(namespace);
         }
         Ok(outcome)
     }

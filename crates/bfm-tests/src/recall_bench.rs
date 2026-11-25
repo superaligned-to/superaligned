@@ -141,7 +141,7 @@ pub async fn open_service<S: StorageLike + 'static>(
     let mut deps = ServiceDeps::new(cfg, storage, Arc::new(client));
     deps.embeddings = Some(embeddings);
     deps.clock = clock;
-    MemoryService::open(deps).await.map_err(|e| e.to_string())
+    MemoryService::open(deps).map_err(|e| e.to_string())
 }
 
 impl Bench {

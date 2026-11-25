@@ -249,7 +249,6 @@ mod tests {
                 prefix: "module".to_owned(),
                 desc: "A component".to_owned(),
                 actor: false,
-                color: None,
             }],
             categories: vec![Category {
                 name: "fix_pattern".to_owned(),

@@ -9,7 +9,7 @@ use bfm_service::llm::{
     TransportFuture, TransportRequest, create_llm_client,
 };
 
-pub type ModelCell = Arc<RwLock<(String, String)>>;
+pub(crate) type ModelCell = Arc<RwLock<(String, String)>>;
 
 type Key = (String, Option<String>);
 
@@ -74,7 +74,7 @@ impl Transport for Routed {
 }
 
 #[must_use]
-pub fn models_cell(cfg: &Config) -> ModelCell {
+pub(crate) fn models_cell(cfg: &Config) -> ModelCell {
     Arc::new(RwLock::new((
         cfg.model_fast.clone(),
         cfg.model_deep.clone(),
@@ -82,7 +82,7 @@ pub fn models_cell(cfg: &Config) -> ModelCell {
 }
 
 #[must_use]
-pub fn build_client(
+pub(crate) fn build_client(
     cfg: &Config,
     cell: &ModelCell,
     fixed: Option<Arc<dyn Transport>>,

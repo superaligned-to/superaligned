@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-pub fn check(schema: &Value, val: &Value) -> Result<(), String> {
+pub(super) fn check(schema: &Value, val: &Value) -> Result<(), String> {
     walk(schema, val, "$")
 }
 

@@ -857,7 +857,6 @@ mod tests {
                 prefix: (*prefix).to_owned(),
                 desc: String::new(),
                 actor: *actor,
-                color: None,
             })
             .collect();
         match crate::entity_type::EntityVocab::new(extra) {

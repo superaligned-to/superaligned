@@ -8,7 +8,7 @@ use crate::buffer::TurnBuffer;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PendingTurn {
+pub(super) struct PendingTurn {
     pub role: String,
     pub content: String,
     pub at: String,
@@ -18,7 +18,7 @@ pub struct PendingTurn {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PendingEntry {
+pub(super) struct PendingEntry {
     pub turns: Vec<PendingTurn>,
     pub observation_ids: Vec<String>,
     pub opened_at_ms: Value,

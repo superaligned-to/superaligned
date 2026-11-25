@@ -17,7 +17,7 @@ use crate::buffer::Turn;
 use crate::sanitize::NeverStoreRule;
 use crate::sources;
 
-pub struct TurnIndex {
+pub(crate) struct TurnIndex {
     pub turns: SourceTurns,
     pub bm25: Bm25Index,
 }
@@ -37,7 +37,7 @@ struct Inner {
 }
 
 #[derive(Default)]
-pub struct SourceStore {
+pub(crate) struct SourceStore {
     inner: Mutex<Inner>,
 }
 
@@ -46,7 +46,7 @@ impl SourceStore {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    pub async fn load(&self, data_dir: &Path, namespace: &str) -> Result<(), StoreError> {
+    pub(crate) async fn load(&self, data_dir: &Path, namespace: &str) -> Result<(), StoreError> {
         if self.lock().loaded.contains_key(namespace) {
             return Ok(());
         }
@@ -69,14 +69,14 @@ impl SourceStore {
         Ok(())
     }
 
-    pub fn has(&self, namespace: &str, id: &str) -> bool {
+    pub(crate) fn has(&self, namespace: &str, id: &str) -> bool {
         self.lock()
             .loaded
             .get(namespace)
             .is_some_and(|l| l.ids.contains(id))
     }
 
-    pub fn add(&self, turn: SourceTurn) -> SourceTurn {
+    pub(crate) fn add(&self, turn: SourceTurn) -> SourceTurn {
         let mut inner = self.lock();
         let l = inner.loaded.entry(turn.namespace.clone()).or_default();
         let n = l.next.entry(turn.session_key.clone()).or_default();
@@ -88,7 +88,7 @@ impl SourceStore {
         turn
     }
 
-    pub fn remove(&self, namespace: &str, ids: &HashSet<String>) {
+    pub(crate) fn remove(&self, namespace: &str, ids: &HashSet<String>) {
         let mut inner = self.lock();
         if let Some(l) = inner.loaded.get_mut(namespace) {
             l.turns.retain(|t| !ids.contains(&t.id));
@@ -97,7 +97,7 @@ impl SourceStore {
         }
     }
 
-    pub fn index(&self, set: &[String]) -> Option<Arc<TurnIndex>> {
+    pub(crate) fn index(&self, set: &[String]) -> Option<Arc<TurnIndex>> {
         let set = namespace_set(set);
         let key = namespace_set_key(&set);
         let mut inner = self.lock();

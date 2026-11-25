@@ -6,13 +6,13 @@ use bfm_core::compat::{Env, env_value};
 
 const TIMEOUT: Duration = Duration::from_secs(3);
 
-pub fn port_of(env: &Env) -> u16 {
+pub(crate) fn port_of(env: &Env) -> u16 {
     env_value(env, "BFM_LISTEN_PORT")
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(8787)
 }
 
-pub fn ready(port: u16) -> bool {
+pub(crate) fn ready(port: u16) -> bool {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let Ok(mut conn) = TcpStream::connect_timeout(&addr, TIMEOUT) else {
         return false;

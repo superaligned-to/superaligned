@@ -284,7 +284,7 @@ async fn assemble<S: StorageLike + 'static>(
     deps.embeddings = embeddings.clone();
     deps.never_store = never_store;
     deps.clock = clock.clone();
-    let svc = Arc::new(MemoryService::open(deps).await.map_err(fail)?);
+    let svc = Arc::new(MemoryService::open(deps).map_err(fail)?);
     svc.begin_warm();
     phase("service", &mut at);
 

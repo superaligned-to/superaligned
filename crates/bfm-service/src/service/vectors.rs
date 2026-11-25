@@ -86,7 +86,7 @@ pub async fn snapshot<S: StorageLike>(
 
 pub type VectorHalf = Result<Vec<SearchHit>, String>;
 
-pub const EXCEEDED: &str = "query embedding exceeded semantic budget";
+pub(super) const EXCEEDED: &str = "query embedding exceeded semantic budget";
 
 async fn embed_query(
     embeddings: &dyn Embeddings,
@@ -145,7 +145,7 @@ async fn search_half(
         .collect())
 }
 
-pub async fn vector_half(
+pub(super) async fn vector_half(
     data_dir: &Path,
     embeddings: &dyn Embeddings,
     set: &[String],
@@ -157,7 +157,7 @@ pub async fn vector_half(
     search_half(data_dir, embeddings, set, &query, limit).await
 }
 
-pub async fn vector_halves(
+pub(super) async fn vector_halves(
     data_dir: &Path,
     embeddings: &dyn Embeddings,
     set: &[String],
@@ -176,7 +176,7 @@ pub async fn vector_halves(
 }
 
 #[must_use]
-pub fn bm25_of(source: &MapSource, set: &[String]) -> Bm25Index {
+pub(super) fn bm25_of(source: &MapSource, set: &[String]) -> Bm25Index {
     let parts: Vec<_> = set.iter().map(|ns| source.memories(ns)).collect();
     let docs: Vec<(&str, &str)> = parts
         .iter()
@@ -357,7 +357,7 @@ pub async fn arm_one(
     out
 }
 
-pub async fn arm_with_turns(
+pub(super) async fn arm_with_turns(
     data_dir: &Path,
     embeddings: &dyn Embeddings,
     namespace: &str,

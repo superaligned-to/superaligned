@@ -93,13 +93,13 @@ fn range_of(key: &str) -> (f64, f64) {
         .map_or((f64::MIN, f64::MAX), |(_, lo, hi)| (*lo, *hi))
 }
 
-pub const RECALL_TOKEN_BUDGET: f64 = 4000.0;
-pub const RECALL_MAX_RESULTS: f64 = 0.0;
-pub const GRAPH_MAX_HOPS: f64 = 3.0;
-pub const GRAPH_BEAM_WIDTH: f64 = 16.0;
-pub const GRAPH_MIN_SCORE: f64 = 0.08;
-pub const GRAPH_HOP_DECAY: f64 = 0.75;
-pub const MMR_LAMBDA: f64 = 0.7;
+pub(super) const RECALL_TOKEN_BUDGET: f64 = 4000.0;
+pub(super) const RECALL_MAX_RESULTS: f64 = 0.0;
+pub(super) const GRAPH_MAX_HOPS: f64 = 3.0;
+pub(super) const GRAPH_BEAM_WIDTH: f64 = 16.0;
+pub(super) const GRAPH_MIN_SCORE: f64 = 0.08;
+pub(super) const GRAPH_HOP_DECAY: f64 = 0.75;
+pub(super) const MMR_LAMBDA: f64 = 0.7;
 
 fn global_settings() -> ResolvedSettings {
     ResolvedSettings {
