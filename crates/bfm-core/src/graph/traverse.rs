@@ -44,6 +44,8 @@ pub struct TraversalHit {
 pub struct GraphView {
     pub nodes: BTreeMap<String, GraphNode>,
     pub adjacency: BTreeMap<String, Vec<GraphEdge>>,
+    /// The configured edge kind used to group adjacent turns in recall.
+    pub thread_kind: Option<String>,
 }
 
 #[must_use]
@@ -193,6 +195,7 @@ mod tests {
                 .map(|node| (node.id.clone(), node.clone()))
                 .collect(),
             adjacency: build_adjacency(edges),
+            thread_kind: None,
         }
     }
 

@@ -23,7 +23,7 @@ use crate::namespaces::{namespace_set, namespace_set_key};
 use crate::source::MemorySource;
 use crate::temporal::{is_indexable, parse_instant};
 use crate::types::MemoryFile;
-use crate::vocab::Vocabulary;
+use crate::vocab::{EdgeRole, Vocabulary};
 
 /// The live corpus of one namespace set: everything indexable, in read order.
 ///
@@ -109,6 +109,7 @@ pub fn facts_view<F: Borrow<GraphFacts>>(
     GraphView {
         nodes: built.nodes,
         adjacency: build_adjacency(&built.edges),
+        thread_kind: vocab.edge_for(EdgeRole::Thread).map(|def| def.name.clone()),
     }
 }
 

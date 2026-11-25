@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use bfm_core::toml_json;
-use bfm_core::vocab::{EDGE_NAME_MAX, valid_name};
+use bfm_core::vocab::{EdgeRole, NAME_MAX, valid_name};
 use serde_json::{Map, Value};
 
 use super::{
@@ -100,21 +100,23 @@ fn list<T>(top: &Entries, key: &str, item: ItemParser<T>) -> Result<Vec<T>, Prof
 }
 
 fn entity_type(ent: &Entries, path: &str) -> Result<(String, EntityType), ProfileError> {
-    only_keys(ent, &["prefix", "desc", "actor"], path)?;
+    only_keys(ent, &["prefix", "desc", "actor", "dashed", "extract"], path)?;
 
     let prefix = name_of(ent, "prefix", path)?;
 
     let val = EntityType {
         prefix: prefix.clone(),
         desc: req_text(ent, "desc", path, DESC_MAX)?,
-        actor: opt_bool(ent, "actor", path)?,
+        actor: boolean(ent, "actor", path, false)?,
+        dashed: boolean(ent, "dashed", path, false)?,
+        extract: boolean(ent, "extract", path, true)?,
     };
 
     Ok((prefix, val))
 }
 
 fn category(ent: &Entries, path: &str) -> Result<(String, Category), ProfileError> {
-    only_keys(ent, &["name", "desc", "base_importance"], path)?;
+    only_keys(ent, &["name", "desc", "base_importance", "extract"], path)?;
 
     let name = name_of(ent, "name", path)?;
 
@@ -122,6 +124,7 @@ fn category(ent: &Entries, path: &str) -> Result<(String, Category), ProfileErro
         name: name.clone(),
         desc: req_text(ent, "desc", path, DESC_MAX)?,
         base_importance: unit(ent, "base_importance", path)?,
+        extract: boolean(ent, "extract", path, true)?,
     };
 
     Ok((name, val))
@@ -130,19 +133,49 @@ fn category(ent: &Entries, path: &str) -> Result<(String, Category), ProfileErro
 fn edge_type(ent: &Entries, path: &str) -> Result<(String, EdgeType), ProfileError> {
     only_keys(
         ent,
-        &["name", "desc", "from", "to", "weight", "timeless"],
+        &["name", "desc", "from", "to", "weight", "timeless", "role"],
         path,
     )?;
 
     let name = name_of(ent, "name", path)?;
 
+    let role = match get(ent, "role") {
+        None => None,
+        Some(value) => Some(match value.as_str() {
+            Some("mention") => EdgeRole::Mention,
+            Some("thread") => EdgeRole::Thread,
+            Some("contradiction") => EdgeRole::Contradiction,
+            Some("link") => EdgeRole::Link,
+            Some("label") => EdgeRole::Label,
+            _ => {
+                return fail(
+                    &format!("{path}.role"),
+                    "must be mention, thread, contradiction, link or label",
+                );
+            }
+        }),
+    };
+    let endpoints = get(ent, "from").is_some() || get(ent, "to").is_some();
+    let (from, to, role) = if role == Some(EdgeRole::Label) || (role.is_none() && endpoints) {
+        (
+            prefixes(ent, "from", path)?,
+            prefixes(ent, "to", path)?,
+            Some(EdgeRole::Label),
+        )
+    } else if endpoints {
+        return fail(path, "only a labelled edge takes entity endpoints");
+    } else {
+        (Vec::new(), Vec::new(), role)
+    };
+
     let val = EdgeType {
         name: name.clone(),
         desc: req_text(ent, "desc", path, DESC_MAX)?,
-        from: prefixes(ent, "from", path)?,
-        to: prefixes(ent, "to", path)?,
+        from,
+        to,
         weight: unit(ent, "weight", path)?,
-        timeless: opt_bool(ent, "timeless", path)?,
+        timeless: boolean(ent, "timeless", path, false)?,
+        role,
     };
 
     Ok((name, val))
@@ -163,7 +196,7 @@ fn prefixes(ent: &Entries, key: &str, path: &str) -> Result<Vec<String>, Profile
 
     for (i, it) in items.iter().enumerate() {
         match it.as_str() {
-            Some(p) if valid_name(p, EDGE_NAME_MAX) => out.push(p.to_owned()),
+            Some(p) if valid_name(p, NAME_MAX) => out.push(p.to_owned()),
             _ => {
                 return fail(
                     &format!("{here}.{i}"),
@@ -177,9 +210,9 @@ fn prefixes(ent: &Entries, key: &str, path: &str) -> Result<Vec<String>, Profile
 }
 
 fn name_of(ent: &Entries, key: &str, path: &str) -> Result<String, ProfileError> {
-    let val = req_text(ent, key, path, EDGE_NAME_MAX)?;
+    let val = req_text(ent, key, path, NAME_MAX)?;
 
-    if valid_name(&val, EDGE_NAME_MAX) {
+    if valid_name(&val, NAME_MAX) {
         return Ok(val);
     }
 
@@ -201,9 +234,9 @@ fn unit(ent: &Entries, key: &str, path: &str) -> Result<f64, ProfileError> {
     }
 }
 
-fn opt_bool(ent: &Entries, key: &str, path: &str) -> Result<bool, ProfileError> {
+fn boolean(ent: &Entries, key: &str, path: &str, default: bool) -> Result<bool, ProfileError> {
     match get(ent, key) {
-        None => Ok(false),
+        None => Ok(default),
         Some(Value::Bool(b)) => Ok(*b),
         Some(_) => fail(&format!("{path}.{key}"), "must be true or false"),
     }
@@ -329,6 +362,7 @@ timeless = true
         assert_eq!(p.edge_types[0].from, ["module"]);
         assert_eq!(p.edge_types[0].to, ["module", "library"]);
         assert!(p.edge_types[0].timeless);
+        assert_eq!(p.edge_types[0].role, Some(EdgeRole::Label));
     }
 
     #[test]

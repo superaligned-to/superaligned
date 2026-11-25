@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
 use bfm_core::entity_alias::Stamp;
-use bfm_core::json::num;
+use bfm_core::json::{num, obj, s};
+use bfm_core::vocab::EdgeRole;
 use serde_json::{Map, Value};
 
 use super::draft::{Draft, MAX_ALIASES, MAX_CORRECTIONS, NoteCorrection, prefix_of};
-use super::vocab::{CORE_LINKS, Vocab};
+use super::vocab::Vocab;
 use crate::agent::{Tool, ToolSet, ToolSpec};
 use crate::extraction::{SUBJECTS, validate_fact_in};
-use bfm_core::json::{obj, s};
 
 fn prop(kind: &str) -> Value {
     obj(vec![("type", s(kind))])
@@ -90,8 +90,10 @@ fn add_note(d: &mut Draft, v: &Vocab, args: &Value) -> Result<String, String> {
         .filter_map(|(from, to)| args.get(from).map(|val| ((*to).to_owned(), val.clone())))
         .collect();
 
-    let mut fact = validate_fact_in(&Value::Object(fields), &v.category_names())
-        .map_err(|issues| issues.message())?;
+    let kinds = v.category_names();
+    let categories = (!v.schemaless).then_some(kinds.as_slice());
+    let mut fact =
+        validate_fact_in(&Value::Object(fields), categories).map_err(|issues| issues.message())?;
 
     if let Some(e) = fact.entity_ref.take() {
         fact.entity_ref = Some(d.entity(&e, v)?);
@@ -107,7 +109,15 @@ fn link(d: &mut Draft, v: &Vocab, args: &Value) -> Result<String, String> {
     let to = req(args, "to")?;
     let ty = req(args, "type")?;
 
-    if CORE_LINKS.contains(&ty) {
+    let note = opt(args, "note");
+    let def = v.edge(ty, note.is_some()).ok_or_else(|| {
+        format!(
+            "unknown link type '{ty}'; allowed: {}",
+            v.link_names().join(", ")
+        )
+    })?;
+
+    if def.role != EdgeRole::Label {
         let i = d.handle(from)?;
 
         if d.handle(to).is_ok() {
@@ -131,13 +141,7 @@ fn link(d: &mut Draft, v: &Vocab, args: &Value) -> Result<String, String> {
         return Ok(format!("{from} {ty} {to}"));
     }
 
-    let def = v.edge(ty).ok_or_else(|| {
-        format!(
-            "unknown link type '{ty}'; allowed: {}",
-            v.link_names().join(", ")
-        )
-    })?;
-    let i = d.handle(opt(args, "note").ok_or(
+    let i = d.handle(note.ok_or(
         "note is required for a relation between entities: name the note that states it",
     )?)?;
     let src = d.entity(from, v)?;
@@ -279,11 +283,18 @@ pub fn tool_set(vocab: Arc<Vocab>) -> ToolSet<Draft> {
 
     let note_spec = spec(
         "add_note",
-        "Record one note. Returns its handle (n1, n2, ...) for link.",
+        "Record one note. Returns its handle (n1, n2, ...).",
         schema(
             vec![
                 ("text", text_prop()),
-                ("kind", choice(&kinds)),
+                (
+                    "kind",
+                    if vocab.schemaless {
+                        prop("string")
+                    } else {
+                        choice(&kinds)
+                    },
+                ),
                 ("about", text_prop()),
                 ("said_by", choice(&SUBJECTS)),
                 (
@@ -309,7 +320,7 @@ pub fn tool_set(vocab: Arc<Vocab>) -> ToolSet<Draft> {
 
     let link_spec = spec(
         "link",
-        "Draw an edge. A supports, contradicts, elaborates or corrects link joins a note of this batch (from) to a stored note id (to). A relation between entities joins two entity slugs and needs note, the note of this batch that states it, which must be about the from entity.",
+        "Draw an edge of a declared type. A note-to-note edge joins a note of this batch (from) to a stored note id (to). An entity-to-entity edge joins two entity slugs and requires note, the handle of the note that states it and is about the from entity.",
         schema(
             vec![
                 ("from", text_prop()),
@@ -339,23 +350,18 @@ pub fn tool_set(vocab: Arc<Vocab>) -> ToolSet<Draft> {
         ),
     );
 
-    let vn = Arc::clone(&vocab);
-    let vl = Arc::clone(&vocab);
-    let va = Arc::clone(&vocab);
-
-    ToolSet::new(vec![
-        Tool::new(recall_spec, false, |d: &mut Draft, a: &Value| recall(d, a)),
-        Tool::new(note_spec, true, move |d: &mut Draft, a: &Value| {
-            add_note(d, &vn, a)
-        }),
-        Tool::new(link_spec, false, move |d: &mut Draft, a: &Value| {
-            link(d, &vl, a)
-        }),
-        Tool::new(correct_spec, false, |d: &mut Draft, a: &Value| {
-            correct(d, a)
-        }),
-        Tool::new(alias_spec, false, move |d: &mut Draft, a: &Value| {
-            alias(d, &va, a)
-        }),
-    ])
+    let mut tools = vec![Tool::new(recall_spec, false, recall)];
+    if vocab.schemaless || !kinds.is_empty() {
+        let vn = Arc::clone(&vocab);
+        tools.push(Tool::new(note_spec, true, move |d, a| add_note(d, &vn, a)));
+        if !links.is_empty() {
+            let vl = Arc::clone(&vocab);
+            tools.push(Tool::new(link_spec, false, move |d, a| link(d, &vl, a)));
+        }
+    }
+    tools.push(Tool::new(correct_spec, false, correct));
+    tools.push(Tool::new(alias_spec, false, move |d, a| {
+        alias(d, &vocab, a)
+    }));
+    ToolSet::new(tools)
 }

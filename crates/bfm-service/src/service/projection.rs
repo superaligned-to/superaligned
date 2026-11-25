@@ -401,7 +401,7 @@ mod tests {
 
     fn vocab() -> Arc<Vocabulary> {
         Arc::new(
-            crate::profile::compile(&crate::profile::Vocabulary::default())
+            crate::profile::compile(crate::profile::default_profile())
                 .unwrap_or_else(|e| panic!("{e}")),
         )
     }

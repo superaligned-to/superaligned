@@ -1,11 +1,17 @@
 #![recursion_limit = "256"]
 use std::path::Path;
+use std::sync::Arc;
 
+use bfm_core::access::{AccessContext, Capabilities};
+use bfm_core::compat::Env;
 use bfm_core::entity_alias::{AliasEntry, Verdict};
 use bfm_core::recall::RecallResult;
 use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
+use bfm_service::config::parse_config;
 use bfm_service::entity_alias::append_alias_entries;
-use bfm_service::service::{Clock, RecallOverrides, WriteRequest};
+use bfm_service::service::{
+    Clock, MemoryService, RecallIn, RecallOverrides, ServiceDeps, WriteRequest,
+};
 use bfm_store::port::{MemoryPatch, StorageLike};
 use bfm_tests::recall_bench::{Bench, Prompt, open_bench};
 use bfm_tests::temp_dir;
@@ -119,6 +125,93 @@ async fn the_cached_recall_matches_a_rebuild_per_call() {
         hits += ids(&bench, &text).await.len();
     }
     assert!(hits > 0, "the fixture must select something");
+}
+
+#[tokio::test]
+async fn a_configured_profile_is_shared_by_writes_and_graph_reads() {
+    let dir = temp_dir("memory-profile-recall-");
+    let profile_path = dir.path().join("catalog.toml");
+    let profile = |weight| {
+        let text = format!(
+            r#"id = "catalog"
+[[categories]]
+name = "maintenance"
+desc = "Maintenance record"
+base_importance = 0.7
+[[entity_types]]
+prefix = "facility"
+desc = "A facility"
+[[edge_types]]
+name = "concerns"
+desc = "A note about a facility"
+role = "mention"
+weight = {weight}
+timeless = true
+"#
+        );
+        std::fs::write(&profile_path, text).unwrap_or_else(|e| panic!("{e}"));
+    };
+    profile(0.2);
+    let raw = serde_json::json!({"data_dir": dir.path(), "default_ontology": "catalog"});
+    let cfg =
+        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let storage = Arc::new(bfm_store::testing::store_at(dir.path()));
+    storage
+        .ensure_directories()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let open = || {
+        let mut deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage));
+        deps.profile_dir = Some(dir.path().to_owned());
+        deps.clock = Clock::fixed(AT, NOW_MS);
+        MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let namespaces = [NS.to_owned()];
+    let access = AccessContext {
+        token_id: "test-profile",
+        read_namespaces: &namespaces,
+        write_namespace: NS,
+        capabilities: Capabilities::default(),
+    };
+    let service = open();
+    let mut write = WriteRequest::new(
+        "The marmot boiler needs a service every April",
+        "maintenance",
+    );
+    write.entity_ref = Some("facility:marmot".to_owned());
+    let saved = service
+        .write(&access, &write)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let recalled = service
+        .recall(&access, &RecallIn::new(&write.content))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        recalled
+            .result
+            .included_memories
+            .iter()
+            .any(|m| m.id == saved.id)
+    );
+
+    let view = service
+        .graph_view(&access, None, false)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(view["edges"][0]["kind"], "concerns");
+    assert_eq!(view["edges"][0]["weight"], 0.2);
+    profile(0.9);
+    let still_open = service
+        .graph_view(&access, None, false)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(still_open["edges"][0]["weight"], 0.2);
+    let reopened = open()
+        .graph_view(&access, None, false)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(reopened["edges"][0]["weight"], 0.9);
 }
 
 #[tokio::test]

@@ -29,7 +29,7 @@ use crate::entity_recall::{EntityIndex, build_entity_section, build_entity_secti
 use crate::graph::traverse::{
     GraphView, TraversalHit, TraversalOptions, TraversalTelemetry, empty_telemetry, traverse,
 };
-use crate::graph::types::{CO_OCCURS, ENTITY_PREFIX, NodeKind, is_entity_node};
+use crate::graph::types::{ENTITY_PREFIX, NodeKind, is_entity_node};
 use crate::recall_bind::{BindInput, BindVerdict, analyse_bind};
 use crate::recall_budget::{
     AssembleResult, Budget, SectionBucket, SectionChunk, assemble_sections,
@@ -504,6 +504,9 @@ fn with_neighbours(
     let Some(graph) = graph else {
         return picked.to_vec();
     };
+    let Some(thread_kind) = graph.thread_kind.as_deref() else {
+        return picked.to_vec();
+    };
     let mut seen: HashSet<String> = picked
         .iter()
         .filter_map(|r| r.file.frontmatter.id().map(str::to_owned))
@@ -513,7 +516,7 @@ fn with_neighbours(
         let id = winner.file.frontmatter.id().unwrap_or_default();
         let mut group = vec![winner.clone()];
         for edge in graph.adjacency.get(id).map_or(&[][..], Vec::as_slice) {
-            if edge.kind != CO_OCCURS || edge.confidence < ADJACENT_TURN {
+            if edge.kind != thread_kind || edge.label.is_some() || edge.confidence < ADJACENT_TURN {
                 continue;
             }
             let other = if edge.from == id {
@@ -539,7 +542,7 @@ fn with_neighbours(
     out
 }
 
-/// `co_occurs` confidence of turns one step apart in a thread.
+/// Confidence of turns one step apart in a thread.
 const ADJACENT_TURN: f64 = 0.5;
 
 fn day(at: Option<&str>) -> Option<String> {
@@ -1086,3 +1089,43 @@ mod fixtures;
 mod graph_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn neighbours_use_the_graphs_thread_role() {
+    use crate::graph::store::build_view;
+    use crate::vocab::{EdgeDef, EdgeRole};
+    use fixtures::{mem, source_of};
+
+    let files = [
+        mem("a", "first", "team", &[("threadId", "s".into())]),
+        mem("b", "second", "team", &[("threadId", "s".into())]),
+    ];
+    let source = source_of(&files);
+    let picked = [Ranked {
+        file: files[0].clone(),
+        score: 0.9,
+    }];
+    let vocab = Vocabulary::new(
+        Vec::new(),
+        "",
+        Vec::new(),
+        vec![EdgeDef {
+            name: "nearby".to_owned(),
+            weight: 0.25,
+            timeless: true,
+            role: EdgeRole::Thread,
+        }],
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    let view = build_view(&files, None, &vocab);
+    let grouped = with_neighbours(&picked, Some(&view), &source, &|_| true);
+    assert_eq!(grouped.len(), 2);
+    assert_eq!(grouped[1].file.frontmatter.id(), Some("b"));
+
+    let open = build_view(&files, None, &Vocabulary::default());
+    assert_eq!(
+        with_neighbours(&picked, Some(&open), &source, &|_| true),
+        picked
+    );
+}

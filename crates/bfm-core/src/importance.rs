@@ -92,12 +92,15 @@ pub fn score_importance_in(
     vocab: &Vocabulary,
     tags: &[String],
 ) -> ImportanceScore {
-    let name = if vocab.knows(category) {
+    let name = if vocab.accepts_category(category) {
         category
     } else {
         vocab.fallback()
     };
-    let mut reasons = vec![format!("category {name}")];
+    let mut reasons = Vec::new();
+    if !name.is_empty() {
+        reasons.push(format!("category {name}"));
+    }
     let mut score = vocab.base_importance(name);
 
     for (re, delta, why) in BOOST_RES.iter() {

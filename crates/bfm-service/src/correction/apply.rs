@@ -8,6 +8,7 @@ use bfm_core::supersession::supersession_key;
 use bfm_core::supersession::supersession_patch;
 use bfm_core::temporal::{is_current, parse_instant};
 use bfm_core::types::{MemoryFile, MemoryFrontmatter, SupersessionCause};
+use bfm_core::vocab::Vocabulary;
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
 use serde_json::Value;
 
@@ -48,6 +49,7 @@ pub struct CorrectionApplyDeps<'a, 'f, S: StorageLike> {
     pub search: SearchRef<'a>,
     pub now: NowFn<'a>,
     pub confidence_floor: f64,
+    pub vocab: &'a Vocabulary,
     pub persist_successor: PersistSuccessor<'a, 'f>,
 }
 
@@ -400,7 +402,7 @@ pub async fn apply_detected_correction<S: StorageLike>(
     }
 
     let fm = &target.frontmatter;
-    let category = successor_category(fm);
+    let category = successor_category(fm, deps.vocab);
     let successor = (deps.persist_successor)(CorrectionSuccessorFact {
         content: proposal.to_owned(),
         category,
@@ -573,7 +575,7 @@ pub async fn apply_note_correction<S: StorageLike>(
     if let Some(t) = text {
         let written = (deps.persist_successor)(CorrectionSuccessorFact {
             content: t.to_owned(),
-            category: successor_category(fm),
+            category: successor_category(fm, deps.vocab),
             entity_ref: fm
                 .get("entityRef")
                 .and_then(Value::as_str)
@@ -873,8 +875,17 @@ pub async fn undo_correction<S: StorageLike>(
     .await
 }
 
-fn successor_category(fm: &MemoryFrontmatter) -> String {
-    fm.category_name().unwrap_or("fact").to_owned()
+fn successor_category(fm: &MemoryFrontmatter, vocab: &Vocabulary) -> String {
+    let fallback = vocab.fallback();
+    let fallback = if fallback.is_empty() {
+        "note"
+    } else {
+        fallback
+    };
+    fm.category_name()
+        .filter(|name| vocab.accepts_category(name))
+        .unwrap_or(fallback)
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -887,25 +898,32 @@ mod category_tests {
     }
 
     #[test]
-    fn the_successor_keeps_a_custom_predecessor_category() {
+    fn a_successor_uses_the_active_categories() {
+        let vocab = Vocabulary::new(
+            ["other", "fix_pattern"]
+                .into_iter()
+                .map(|name| bfm_core::vocab::CategoryDef {
+                    name: name.to_owned(),
+                    base_importance: 0.4,
+                })
+                .collect(),
+            "other",
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
-            successor_category(&frontmatter("fix_pattern")),
+            successor_category(&frontmatter("fix_pattern"), &vocab),
             "fix_pattern"
         );
-    }
+        assert_eq!(successor_category(&frontmatter("retired"), &vocab), "other");
 
-    #[test]
-    fn the_successor_keeps_a_builtin_predecessor_category() {
-        let fm = MemoryFrontmatter::new("mem-a", "decision", "t", "t", "write", "main");
-
-        assert_eq!(successor_category(&fm), "decision");
-    }
-
-    #[test]
-    fn a_predecessor_with_no_category_yields_a_fact() {
-        let mut fm = frontmatter("fix_pattern");
-        fm.set("category", Value::Null);
-
-        assert_eq!(successor_category(&fm), "fact");
+        let mut uncategorized = frontmatter("retired");
+        uncategorized.set("category", Value::Null);
+        assert_eq!(successor_category(&uncategorized, &vocab), "other");
+        assert_eq!(
+            successor_category(&uncategorized, &Vocabulary::default()),
+            "note"
+        );
     }
 }

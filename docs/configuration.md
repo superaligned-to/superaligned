@@ -61,11 +61,14 @@ Extraction runs tool calls, so its model must support them. Embeddings are confi
 
 ## Profiles
 
-A profile specializes what BFM extracts for a domain. It adds to the default vocabulary: entity types, memory categories, edge types between entities, and short instructions for the extraction and judge models. List the profiles to use in `bfm.toml`:
+Profiles define the vocabulary BFM uses for extraction, memory writes, and links: entity prefixes, memory categories, and edge types. They can also give the extraction and judge models short instructions. Set the base profile and any overlays in `bfm.toml`:
 
 ```toml
+default_ontology = "default"
 profiles = ["coding", "org"]
 ```
+
+If you omit `default_ontology`, BFM uses `"default"`. If you omit `profiles`, BFM loads no overlays.
 
 Namespaces were removed: there is one memory pool. A config that still has `namespaces` or `default_namespace` fails to load. Delete both keys and move the profile ids to `profiles`. A store that holds data under another namespace is refused at start, with the statements that rename it.
 
@@ -75,13 +78,19 @@ Namespaces were removed: there is one memory pool. A config that still has `name
 | `product` | goal, metric, feature, customer, competitor | `assumption`, `finding` | `measured_by`, `serves`, `requested_by` |
 | `org`     | team, role, vendor                          | `policy`                | `member_of`, `holds`, `owns`            |
 
-Profiles are additive. A later profile in the list replaces an earlier entry with the same name, and the instructions are joined in order. The default types cannot be redefined:
+BFM loads the base first, then the overlays in order. Later definitions with the same name win within each group: categories, entity prefixes, memory edges, and entity relations. A memory edge and an entity relation can share a name. Instructions are joined in order. If the base also appears in `profiles`, BFM applies it only at the base position. Duplicate IDs within `profiles` are errors. Some presets need types from another profile: `coding` and `org` reference `person`, which `default` defines.
 
-- **Categories:** `fact`, `decision`, `preference`, `commitment`, `relationship`, `principle`, `moment`, `skill`, `procedure`, `correction`.
-- **Entity prefixes:** `person`, `project`, `company`, `agent`.
-- **Edges:** `supersedes`, `corrects`, `contradicts`, `about`, `co_occurs`, `supports`, `elaborates`.
+The bundled `default` profile defines:
 
-Write your own as a TOML file in `~/.bfm/profiles/<id>.toml` (at most 64 KB) and list its id:
+- **10 categories:** `fact`, `decision`, `preference`, `commitment`, `relationship`, `principle`, `moment`, `skill`, `procedure`, `correction`.
+- **4 entity prefixes:** `person`, `project`, `company`, `agent`.
+- **7 edge types:** `about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`. The engine manages `supersedes` separately to track replacements.
+
+Set `default_ontology` to another profile ID to replace the bundled base, or to `"none"` to skip only the base. With `"none"` and no overlays, BFM runs without a schema. When no categories are defined, writes accept any well-formed category name. Direct writes still use the documented link kinds, even with no ontology. Custom memory edge kinds can be used by extraction; only the engine can create `supersedes`.
+
+An entity relation defines `from` and `to` prefixes. A memory edge declares a `role` instead: `link` for an ordinary link, `contradiction` for a disagreement, `mention` for the edge a memory creates to its entity, or `thread` for edges between nearby memories in a thread. An overlay can change a memory edge's weight or description without restating its role.
+
+Use profile IDs, not paths, in both settings. For a custom ID, put a TOML file at `~/.bfm/profiles/<id>.toml` (at most 64 KB). For example, use `profiles = ["support"]` with the bundled base and save this as `~/.bfm/profiles/support.toml`:
 
 ```toml
 id = "support"
@@ -101,11 +110,15 @@ base_importance = 0.7
 
 [[edge_types]]
 name = "affects"
-desc = "The issue affects this product"
-from = ["customer"]
+desc = "An issue in this project affects the customer"
+from = ["project"]
+to = ["customer"]
+weight = 0.7
 ```
 
-Descriptions stop at 300 characters, the extraction instruction at 2,000 and the judge instruction at 600. `bfm doctor` checks every profile and warns when the profiles add more than 10 types of one kind, because extraction gets less reliable above that.
+Descriptions are limited to 300 characters, extraction instructions to 2,000, and judge instructions to 600.
+
+Changes to either setting or to profile files take effect after restarting BFM. `bfm doctor` uses the same profile loading and validation as startup and warns when profiles add more than 10 types of one kind, because extraction gets less reliable above that.
 
 Profiles can lower recall quality or change recall latency: they change what is extracted, how memories are linked and how they are weighted. The recall numbers on this project's benchmark pages are measured on the default profile only. Measure a profile with your own questions before relying on it.
 
@@ -171,6 +184,7 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 | `BFM_EMBEDDING_DIMENSIONS` | `embedding_dimensions` | none                |
 | `BFM_PG_POOL_MAX`          | `pg_pool_max`          | `10`                |
 | `BFM_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`                |
+| `BFM_DEFAULT_ONTOLOGY`     | `default_ontology`     | `default`           |
 
 Only `BFM_STORAGE_DRIVER`, `BFM_CACHE_DRIVER` and `BFM_LOG_LEVEL` override a config file; the other variables apply only when `bfm-server` builds its configuration. An empty or whitespace-only value counts as unset.
 

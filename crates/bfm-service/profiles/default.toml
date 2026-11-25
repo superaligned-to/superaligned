@@ -1,0 +1,123 @@
+id = "default"
+
+[[categories]]
+name = "fact"
+desc = "A durable assertion"
+base_importance = 0.4
+
+[[categories]]
+name = "decision"
+desc = "A choice that has been made"
+base_importance = 0.75
+
+[[categories]]
+name = "preference"
+desc = "A stable like, dislike or preferred way of working"
+base_importance = 0.6
+
+[[categories]]
+name = "commitment"
+desc = "A promise or agreed future action"
+base_importance = 0.7
+
+[[categories]]
+name = "relationship"
+desc = "A relationship between people, projects or organizations"
+base_importance = 0.5
+
+[[categories]]
+name = "principle"
+desc = "A rule that guides future decisions"
+base_importance = 0.75
+
+[[categories]]
+name = "moment"
+desc = "A noteworthy event or experience"
+base_importance = 0.35
+
+[[categories]]
+name = "skill"
+desc = "An ability or area of expertise"
+base_importance = 0.45
+
+[[categories]]
+name = "procedure"
+desc = "Steps for getting a result"
+base_importance = 0.6
+
+[[categories]]
+name = "correction"
+desc = "A stored correction record"
+base_importance = 0.6
+extract = false
+
+[[entity_types]]
+prefix = "person"
+desc = "An individual"
+actor = true
+dashed = true
+
+[[entity_types]]
+prefix = "agent"
+desc = "An agent"
+actor = true
+dashed = true
+extract = false
+
+[[entity_types]]
+prefix = "project"
+desc = "A named body of work"
+dashed = true
+
+[[entity_types]]
+prefix = "company"
+desc = "A company"
+dashed = true
+
+[[edge_types]]
+name = "about"
+desc = "Connects a memory to its entity"
+role = "mention"
+weight = 0.7
+timeless = true
+
+[[edge_types]]
+name = "supports"
+desc = "Adds evidence for a memory"
+role = "link"
+weight = 0.8
+timeless = true
+
+[[edge_types]]
+name = "contradicts"
+desc = "Records that two memories disagree"
+role = "contradiction"
+weight = 0.85
+timeless = true
+
+[[edge_types]]
+name = "elaborates"
+desc = "Adds detail to a memory"
+role = "link"
+weight = 0.75
+timeless = true
+
+[[edge_types]]
+name = "corrects"
+desc = "Corrects an earlier memory"
+role = "link"
+weight = 0.9
+timeless = true
+
+[[edge_types]]
+name = "co_occurs"
+desc = "Connects nearby memories in one thread"
+role = "thread"
+weight = 0.35
+timeless = true
+
+[[edge_types]]
+name = "relation"
+desc = "A labelled relationship"
+role = "link"
+weight = 0.5

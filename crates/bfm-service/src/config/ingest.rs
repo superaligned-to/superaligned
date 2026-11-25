@@ -82,23 +82,6 @@ pub const BUFFER_MAX_TURNS: u32 = 8;
 pub const BUFFER_MAX_MINUTES: f64 = 15.0;
 pub const EXTRACTION_MIN_CHARS: f64 = 80.0;
 
-/// The nine categories an extracted fact can carry, in the order the
-/// instruction names them.
-pub const CATEGORY: [&str; 9] = [
-    "fact",
-    "decision",
-    "preference",
-    "commitment",
-    "relationship",
-    "principle",
-    "moment",
-    "skill",
-    "procedure",
-];
-
-/// The kinds an entity node can be, in tie-break order.
-pub const ENTITY_SUBTYPES: [&str; 3] = ["person", "project", "company"];
-
 #[must_use]
 pub fn extraction_guidance() -> String {
     [
@@ -108,7 +91,7 @@ pub fn extraction_guidance() -> String {
         "Tools:",
         "recall looks up what is already stored. It returns structure first: ask for note text only when you need to read a note.",
         "add_note records one note and returns its handle (n1, n2, ...).",
-        "link draws an edge: a supports, contradicts, elaborates or corrects link between a new note and a stored note, or a relation between two entities.",
+        "When available, link connects notes or entities using the declared edge types.",
         "correct fixes a stored note the user says is wrong.",
         "alias records that a name is another name for an entity that already exists.",
         "",
@@ -117,16 +100,7 @@ pub fn extraction_guidance() -> String {
         "kind is the category of the note.",
         "said_by is who asserted it: \"user\" for a USER: turn, \"agent\" for an ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world. Omit it when the turn does not make the asserter clear.",
         "confidence is a number between 0 and 1.",
-        "about is a stable slug for the person, project, company or system the note is about.",
-        &format!(
-            "  When the kind is one of {}, prefix the slug with it ({}); otherwise use the plain name.",
-            ENTITY_SUBTYPES.join(", "),
-            ENTITY_SUBTYPES
-                .iter()
-                .map(|kind| format!("{kind}:"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+        "about is a stable entity slug. Use a prefix from the extraction vocabulary when one applies.",
         "attributes are the key/value pairs that identify what the note is about, so a later note about the same thing can supersede this one.",
         "quote is the verbatim span from the turn that the note came from.",
         "when is the time phrase exactly as the turn says it, for an event or moment the turn dates: \"yesterday\", \"last Sunday\", \"two weeks ago\", \"last summer\", \"next month\", \"on 8 May\", \"in 2022\".",
@@ -150,6 +124,19 @@ pub fn extraction_guidance() -> String {
 /// One line per element, joined with `\n`.
 #[must_use]
 pub fn extraction_instruction() -> String {
+    let profile = crate::profile::default_profile();
+    let categories: Vec<_> = profile
+        .categories
+        .iter()
+        .filter(|c| c.extract)
+        .map(|c| c.name.as_str())
+        .collect();
+    let prefixes: Vec<_> = profile
+        .entity_types
+        .iter()
+        .filter(|t| t.extract)
+        .map(|t| t.prefix.as_str())
+        .collect();
     [
         "You extract durable memories from a conversation between a user and an agent.".to_owned(),
         String::new(),
@@ -157,7 +144,7 @@ pub fn extraction_instruction() -> String {
         "{\"facts\":[{\"content\",\"category\",\"subject\",\"confidence\",\"entityRef\",\"structuredAttributes\",\"tags\",\"when\",\"validAt\",\"quote\"}],".to_owned(),
         " \"corrections\":[{\"targetHint\",\"correctedAssertion\",\"polarity\"}]}".to_owned(),
         String::new(),
-        format!("category is one of: {}.", CATEGORY.join(", ")),
+        format!("category is one of: {}.", categories.join(", ")),
         "subject is who asserted the fact: \"user\" for a USER: turn, \"agent\" for an".to_owned(),
         "  ASSISTANT: turn, and \"world\" for a fact about a system, tool or the world.".to_owned(),
         "  Omit it when the turn does not make the asserter clear.".to_owned(),
@@ -165,11 +152,11 @@ pub fn extraction_instruction() -> String {
         "entityRef is a stable slug for the person, project, company or system the fact is about.".to_owned(),
         format!(
             "  When the kind is one of {}, prefix the slug with it",
-            ENTITY_SUBTYPES.join(", ")
+            prefixes.join(", ")
         ),
         format!(
             "  ({}); otherwise use the plain name.",
-            ENTITY_SUBTYPES
+            prefixes
                 .iter()
                 .map(|kind| format!("{kind}:"))
                 .collect::<Vec<_>>()

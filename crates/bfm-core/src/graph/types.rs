@@ -4,17 +4,14 @@
 //! what makes per-kind weights mean anything; a catch-all "related to" would
 //! connect everything to everything and turn the weights back into noise. The
 //! kinds, their weights and timelessness come from the vocabulary; the engine
-//! names only the five it derives or acts on itself.
+//! names only its lifecycle and generic relation edges.
 
 use serde::{Deserialize, Serialize};
 
 use crate::types::MemoryFrontmatter;
 use crate::vocab::Vocabulary;
 
-pub const ABOUT: &str = "about";
-pub const CO_OCCURS: &str = "co_occurs";
 pub const SUPERSEDES: &str = "supersedes";
-pub const CONTRADICTS: &str = "contradicts";
 pub const RELATION: &str = "relation";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -281,7 +278,7 @@ mod tests {
 
     #[test]
     fn an_edge_without_a_relation_serialises_as_it_always_did() {
-        let plain = serde_json::to_string(&GraphEdge::new("a", "b", ABOUT))
+        let plain = serde_json::to_string(&GraphEdge::new("a", "b", "about"))
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             plain,
@@ -293,6 +290,6 @@ mod tests {
         assert!(relation.contains("\"origin\":\"m1\""));
         let back: GraphEdge =
             serde_json::from_str(&plain).unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(back, GraphEdge::new("a", "b", ABOUT));
+        assert_eq!(back, GraphEdge::new("a", "b", "about"));
     }
 }

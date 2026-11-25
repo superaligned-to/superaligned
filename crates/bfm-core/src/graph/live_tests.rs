@@ -1,6 +1,98 @@
 use super::*;
 use crate::graph::store::{facts_view, live_facts};
-use crate::vocab::{defaults, extended};
+use crate::vocab::{EdgeDef, defaults, extended};
+
+#[test]
+fn configured_roles_and_open_links_match_a_full_rebuild() {
+    let vocab = |edges: &[(&str, EdgeRole)]| {
+        let edges = edges
+            .iter()
+            .map(|(name, role)| EdgeDef {
+                name: (*name).to_owned(),
+                weight: 0.25,
+                timeless: true,
+                role: *role,
+            })
+            .collect();
+        Vocabulary::new(Vec::new(), "", Vec::new(), edges).unwrap_or_else(|err| panic!("{err}"))
+    };
+    let make = |id: &str, namespace: &str| GraphFacts {
+        id: id.to_owned(),
+        namespace: namespace.to_owned(),
+        created_ms: Some(1.0),
+        indexable: true,
+        valid_at: None,
+        invalid_at: None,
+        importance: 0.4,
+        confidence: 0.9,
+        entity: Some("Acme".to_owned()),
+        thread: Some("s".to_owned()),
+        superseded_by: None,
+        links: Vec::new(),
+        relations: Vec::new(),
+    };
+    let mut a = make("a", "team");
+    a.links = ["b", "c"]
+        .map(|target| ("disputes".to_owned(), target.to_owned()))
+        .to_vec();
+    a.links.push((SUPERSEDES.to_owned(), "c".to_owned()));
+    a.links.push(("bad-kind".to_owned(), "b".to_owned()));
+    let mut b = make("b", "team");
+    b.superseded_by = Some("a".to_owned());
+    let c = make("c", "other");
+    let key = ["team".to_owned(), "other".to_owned()];
+    let all = &[a, b, c];
+    for roles in [
+        &[
+            ("names", EdgeRole::Mention),
+            ("nearby", EdgeRole::Thread),
+            ("disputes", EdgeRole::Contradiction),
+        ][..],
+        &[],
+    ] {
+        let vocab = vocab(roles);
+        let mut live = LiveGraph::build(all.iter().take(2), &key, None, &vocab);
+        assert!(live.patch(&["c".to_owned()], vec![all[2].clone()]));
+        let facts = live_facts(all, &key);
+        assert_eq!(*live.view(), facts_view(&facts, None, &vocab));
+
+        let view = live.view();
+        let edges = &view.adjacency["a"];
+        let pairs: Vec<_> = edges
+            .iter()
+            .map(|e| (e.kind.as_str(), e.to.as_str()))
+            .collect();
+        assert!(view.nodes.contains_key("entity:acme"));
+        assert!(pairs.contains(&(SUPERSEDES, "b")));
+        assert_eq!(
+            pairs.iter().filter(|(kind, _)| *kind == SUPERSEDES).count(),
+            1
+        );
+        assert!(edges.iter().all(|edge| edge.kind != "bad-kind"));
+        assert!(
+            !view.adjacency.contains_key("c")
+                || view.adjacency["c"].iter().all(|e| e.kind != "disputes")
+        );
+        let disputes = edges.iter().filter(|e| e.kind == "disputes");
+        if roles.is_empty() {
+            assert_eq!(view.thread_kind, None);
+            assert_eq!(edges.len(), 3);
+            assert!(
+                disputes
+                    .clone()
+                    .all(|e| !e.bidirectional && !e.is_timeless() && e.weight_of() == 0.5)
+            );
+        } else {
+            assert_eq!(view.thread_kind.as_deref(), Some("nearby"));
+            assert!(pairs.contains(&("names", "entity:acme")));
+            assert!(pairs.contains(&("nearby", "b")));
+            assert!(disputes.clone().all(|e| e.bidirectional == (e.to == "b")
+                && e.is_timeless()
+                && e.weight_of() == 0.25));
+        }
+        assert_eq!(disputes.count(), 2);
+    }
+}
 
 struct Rng(u64);
 

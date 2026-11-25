@@ -5,9 +5,7 @@ use std::sync::{Arc, Mutex};
 use bfm_core::vocab::Vocabulary as Compiled;
 use serde_json::Value;
 
-use crate::config::Config;
 use crate::config::ingest::{extraction_guidance, extraction_instruction, model_for};
-use crate::profile::{DEFAULT_RESERVED, PRESETS, Vocabulary, resolve};
 use crate::sanitize::{NeverStoreRule, compile_never_store};
 
 use super::settings::Eff;
@@ -30,15 +28,21 @@ pub struct IngestPolicy {
 pub(crate) struct PolicyReader {
     file_rules: Vec<NeverStoreRule>,
     vocab: Arc<Compiled>,
+    judge_fragment: Option<String>,
     memo: Mutex<Option<(String, Vec<NeverStoreRule>)>>,
 }
 
 impl PolicyReader {
     #[must_use]
-    pub(crate) fn new(file_rules: Vec<NeverStoreRule>, vocab: Arc<Compiled>) -> Self {
+    pub(crate) fn new(
+        file_rules: Vec<NeverStoreRule>,
+        vocab: Arc<Compiled>,
+        judge_fragment: Option<String>,
+    ) -> Self {
         Self {
             file_rules,
             vocab,
+            judge_fragment,
             memo: Mutex::new(None),
         }
     }
@@ -58,7 +62,12 @@ impl PolicyReader {
                 all
             }
         };
-        Ok(ingest_policy_from(eff, rules, Arc::clone(&self.vocab)))
+        Ok(ingest_policy_from(
+            eff,
+            rules,
+            Arc::clone(&self.vocab),
+            self.judge_fragment.clone(),
+        ))
     }
 }
 
@@ -78,23 +87,12 @@ pub(crate) fn never_store_rules(
     Ok(all)
 }
 
-pub fn vocabulary_for(cfg: &Config) -> Result<Vocabulary, String> {
-    if cfg.profiles.is_empty() {
-        return Ok(Vocabulary::default());
-    }
-
-    let dir = bfm_core::compat::home_dir(&bfm_core::compat::process_env())
-        .map(|h| std::path::PathBuf::from(bfm_core::compat::state_dir(&h)).join("profiles"));
-
-    resolve(&cfg.profiles, &DEFAULT_RESERVED, PRESETS, dir.as_deref())
-        .map_err(|e| format!("profiles: {}", e.text()))
-}
-
 #[must_use]
-pub(super) fn ingest_policy_from(
+fn ingest_policy_from(
     eff: &Eff,
     never_store: Vec<NeverStoreRule>,
     vocab: Arc<Compiled>,
+    judge_fragment: Option<String>,
 ) -> IngestPolicy {
     IngestPolicy {
         signal_words: eff.get("signal_words").cloned(),
@@ -116,7 +114,7 @@ pub(super) fn ingest_policy_from(
         semantic_dedup_threshold: SEMANTIC_DEDUP_THRESHOLD,
         extraction_model: model_for(&eff.0, "extraction"),
         vocab,
-        judge_fragment: None,
+        judge_fragment,
     }
 }
 

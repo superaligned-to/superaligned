@@ -39,8 +39,7 @@ use bfm_service::sanitize::screen_content;
 use bfm_service::sources;
 
 use super::Worker;
-use bfm_service::profile::compile;
-use bfm_service::service::{IngestPolicy, vocabulary_for};
+use bfm_service::service::IngestPolicy;
 
 use bfm_service::service::tag_of;
 use bfm_service::service::{ArmedSearch, VectorHalf, arm_one, read_set_vectors, snapshot};
@@ -307,12 +306,7 @@ impl<S: StorageLike + 'static> Worker<S> {
         let namespace = context.write_namespace.to_owned();
         let namespaces = context.read_namespaces.to_vec();
         let agent = tag_of(req.agent.as_ref());
-        let vocabulary = vocabulary_for(self.cfg()).map_err(Fault::internal)?;
-        let policy = IngestPolicy {
-            vocab: Arc::new(compile(&vocabulary).map_err(Fault::internal)?),
-            judge_fragment: vocabulary.instructions.judge.clone(),
-            ..self.ingest_policy()?
-        };
+        let policy = self.ingest_policy()?;
         let batch_id = uuid::Uuid::new_v4().to_string();
         let batch = ExtractionInput {
             at: Some(at.clone()),
@@ -342,13 +336,13 @@ impl<S: StorageLike + 'static> Worker<S> {
             &turns,
             ToolOptions {
                 guidance: policy.guidance.clone(),
-                vocab: Arc::new(Vocab::new(&vocabulary)),
+                vocab: Arc::new(Vocab::new(self.profile())),
                 lookup: Arc::new(Snapshot::build(
                     &files,
                     table,
                     (self.clock().wall_ms)(),
                     &namespace,
-                    self.vocab(),
+                    &policy.vocab,
                 )),
                 aliases: entries,
                 batch: batch_id.clone(),
@@ -612,11 +606,6 @@ impl<S: StorageLike + 'static> Worker<S> {
             let session_key = session_key.to_owned();
             let now = &now;
             Box::pin(async move {
-                let category = if fact.category == "correction" {
-                    "fact".to_owned()
-                } else {
-                    fact.category.clone()
-                };
                 let attrs = fact.structured_attributes.as_ref().and_then(|v| {
                     v.as_object().map(|o| {
                         o.iter()
@@ -641,7 +630,7 @@ impl<S: StorageLike + 'static> Worker<S> {
                         workspace: None,
                         facts: vec![ExtractedFact {
                             content: fact.content.clone(),
-                            category,
+                            category: fact.category,
                             subject: None,
                             confidence: None,
                             entity_ref: fact.entity_ref.clone(),
@@ -677,6 +666,7 @@ impl<S: StorageLike + 'static> Worker<S> {
             search: &mut search,
             now: &now,
             confidence_floor: floor,
+            vocab: &policy.vocab,
             persist_successor: &successor,
         };
         let mut mutated = false;

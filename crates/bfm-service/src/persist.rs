@@ -14,12 +14,11 @@ use std::future::Future;
 use std::pin::Pin;
 
 use bfm_core::content_hash::compute_hash;
-use bfm_core::graph::types::CONTRADICTS;
 use bfm_core::json::num;
 use bfm_core::supersession::{plan_contradictions, plan_supersession};
 use bfm_core::temporal::is_current;
 use bfm_core::types::{MemoryFile, MemoryLink, ProvenanceSource, SourceOrigin};
-use bfm_core::vocab::Vocabulary;
+use bfm_core::vocab::{EdgeRole, Vocabulary};
 use bfm_core::write_envelope::{
     ComposeOptions, EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in,
     sealed_to_memory_write,
@@ -361,24 +360,25 @@ pub async fn persist_facts<S: StorageLike>(
         }
 
         let at = (deps.now)();
-        let mut candidate_frontmatter = frontmatter_for(fact, request, vocab, &at);
-        let _ = &mut candidate_frontmatter;
-        let mut links: Vec<MemoryLink> = plan_contradictions(
-            &candidate_frontmatter,
-            &corpus
+        let mut links = Vec::new();
+        if let Some(def) = vocab.edge_for(EdgeRole::Contradiction) {
+            let candidate = frontmatter_for(fact, request, vocab, &at);
+            let other_corpus: Vec<_> = corpus
                 .iter()
                 .filter(|memory| !own(memory))
                 .cloned()
-                .collect::<Vec<_>>(),
-        )
-        .iter()
-        .filter_map(|plan| {
-            plan.predecessor
-                .frontmatter
-                .id()
-                .map(|id| MemoryLink::new(CONTRADICTS, id))
-        })
-        .collect();
+                .collect();
+            links.extend(
+                plan_contradictions(&candidate, &other_corpus)
+                    .iter()
+                    .filter_map(|plan| {
+                        plan.predecessor
+                            .frontmatter
+                            .id()
+                            .map(|id| MemoryLink::new(&def.name, id))
+                    }),
+            );
+        }
 
         links.extend(
             fact.links
@@ -524,7 +524,7 @@ fn frontmatter_for(
     vocab: &Vocabulary,
     at: &str,
 ) -> bfm_core::types::MemoryFrontmatter {
-    let category = if vocab.knows(&fact.category) {
+    let category = if vocab.accepts_category(&fact.category) {
         fact.category.as_str()
     } else {
         vocab.fallback()

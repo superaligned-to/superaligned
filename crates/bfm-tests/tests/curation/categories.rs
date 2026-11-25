@@ -2,7 +2,7 @@ use bfm_core::vocab::Vocabulary as Compiled;
 use bfm_service::persist::{
     PersistDeps, PersistOutcome, PersistRequest, Provenance, persist_facts,
 };
-use bfm_service::profile::{Category, Vocabulary, compile};
+use bfm_service::profile::{Category, compile, default_profile};
 use bfm_store::port::StorageLike;
 use bfm_tests::temp_dir;
 use bfm_worker::extraction::ExtractedFact;
@@ -12,15 +12,14 @@ const AT: &str = "2026-03-01T10:00:00.000Z";
 const PLAIN: &str = "a plain statement about the billing module that is long enough to count";
 
 fn vocab(name: &str, base_importance: f64) -> Compiled {
-    compile(&Vocabulary {
-        categories: vec![Category {
-            name: name.to_owned(),
-            desc: String::new(),
-            base_importance,
-        }],
-        ..Vocabulary::default()
-    })
-    .unwrap_or_else(|e| panic!("{e}"))
+    let mut profile = default_profile().clone();
+    profile.categories.push(Category {
+        name: name.to_owned(),
+        desc: String::new(),
+        extract: true,
+        base_importance,
+    });
+    compile(&profile).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn fact(content: &str, category: &str) -> ExtractedFact {

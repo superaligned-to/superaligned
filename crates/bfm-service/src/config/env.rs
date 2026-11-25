@@ -16,7 +16,7 @@ const fn ek(name: &'static str, key: &'static str, file: bool) -> EnvKey {
     EnvKey { name, key, file }
 }
 
-pub(super) const ENV_KEYS: [EnvKey; 16] = [
+pub(super) const ENV_KEYS: [EnvKey; 17] = [
     ek("BFM_STORAGE_DRIVER", "storage_driver", true),
     ek("BFM_CACHE_DRIVER", "cache_driver", true),
     ek("BFM_LOG_LEVEL", "log_level", true),
@@ -33,6 +33,7 @@ pub(super) const ENV_KEYS: [EnvKey; 16] = [
     ek("BFM_EMBEDDING_DIMENSIONS", "embedding_dimensions", false),
     ek("BFM_PG_POOL_MAX", "pg_pool_max", false),
     ek("BFM_HTTP_MAX_CONNECTIONS", "http_max_connections", false),
+    ek("BFM_DEFAULT_ONTOLOGY", "default_ontology", false),
 ];
 
 pub(super) fn trimmed(env: &Env, name: &str) -> Option<String> {
@@ -117,6 +118,7 @@ mod tests {
             ("BFM_EMBEDDING_DIMENSIONS", "768"),
             ("BFM_PG_POOL_MAX", "20"),
             ("BFM_HTTP_MAX_CONNECTIONS", "128"),
+            ("BFM_DEFAULT_ONTOLOGY", "none"),
         ])
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.listen_address, "127.0.0.1");
@@ -126,6 +128,7 @@ mod tests {
         assert_eq!(cfg.embedding_dimensions, Some(768));
         assert_eq!(cfg.pg_pool_max, 20);
         assert_eq!(cfg.http_max_connections, 128);
+        assert_eq!(cfg.default_ontology, "none");
     }
 
     #[test]

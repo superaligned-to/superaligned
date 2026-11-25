@@ -73,13 +73,14 @@ This server has no login: it admits every caller that reaches it, with full acce
 | `BFM_PUBLIC_URL`           | none                | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy) |
 | `BFM_PG_POOL_MAX`          | `10`                | Largest connection pool, 4 to 1000                                                        |
 | `BFM_HTTP_MAX_CONNECTIONS` | `64`                | Open HTTP connections, 1 to 65535                                                         |
+| `BFM_DEFAULT_ONTOLOGY`     | `default`           | A bundled or custom profile ID, or `none` to skip the base                                |
 | `BFM_DATA_DIR`             | `/data`             | Scratch state directory; the image declares it a volume                                   |
 | `BFM_STORAGE_DRIVER`       | `postgres`          | Only `postgres` is accepted; leave it unset                                               |
 | `BFM_CACHE_DRIVER`         | `none`              | `none` or `memory`                                                                        |
 | `BFM_LOG_LEVEL`            | `info`              | `error`, `warn` or `info`; see [Metrics and logs](#metrics-and-logs)                      |
 | `BFM_METRICS_LISTEN`       | none                | `host:port` for the metrics listener; unset starts none                                   |
 
-The server exits at boot with a message naming the variable when a value is invalid.
+The server exits at boot if a value is invalid. For a custom ontology, set `HOME` and mount the [profile file](configuration.md#profiles) at `$HOME/.bfm/profiles/<id>.toml`. Restart the server after editing the file.
 
 ## Postgres
 

@@ -111,7 +111,7 @@ const NONE_MEMORY: [&str; 2] = ["none", "memory"];
 const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const BACKUP_DRIVERS: [&str; 2] = ["none", "filesystem"];
 
-pub(crate) const FIELDS: [Field; 47] = [
+pub(crate) const FIELDS: [Field; 48] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -119,6 +119,15 @@ pub(crate) const FIELDS: [Field; 47] = [
         validator: Validator::Str {
             min1: true,
             transform: Transform::ExpandTilde,
+        },
+    },
+    Field {
+        key: "default_ontology",
+        mutability: Mutability::ReadOnly { registry: 31 },
+        default: Default::Str("default"),
+        validator: Validator::Str {
+            min1: true,
+            transform: Transform::Keep,
         },
     },
     Field {
