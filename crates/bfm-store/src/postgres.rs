@@ -6,10 +6,16 @@
 //! `pg_advisory_xact_lock` on `<identity>:state:<key>`, the shared
 //! `schema_version` row takes its revision bump *late* in the transaction
 //! (after all workflow locks, so no lock cycle can form), `write_memory`
-//! upserts with the namespace-conflict refusal, patches serialize `for update`,
+//! refuses a namespace conflict, patches serialize `for update`,
 //! `record_access`/`record_recurrence` bump in SQL so concurrent writers cannot
 //! lose an increment, and the row cache key is
 //! `memory:<identity>:<graph>:<version>:<url-encoded id>`.
+//!
+//! A memory is a node and each write of it a version: the write closes the
+//! version it replaces at the revision its transaction commits as and opens
+//! the next from that revision. The revision is only known at commit, so the
+//! transaction writes its versions as pending and stamps them there. The use
+//! counters sit beside the node and move without a version or a revision.
 //!
 //! A store handle is bound to one graph: its pool connects with the graph's
 //! schema as `search_path`, so every statement, the revision row and the
@@ -32,6 +38,7 @@
 mod chunk;
 #[cfg(test)]
 mod chunk_tests;
+mod edges;
 mod encoding;
 mod graph;
 mod graphs;
@@ -39,10 +46,15 @@ mod graphs;
 mod graphs_tests;
 mod listing;
 mod locking;
+mod memory;
 mod memory_stats;
+#[cfg(test)]
+mod memory_tests;
+mod nodes;
 mod queue;
 #[cfg(test)]
 mod queue_tests;
+mod record;
 mod state;
 pub use encoding::{decode_uri_component, encode_uri_component};
 pub use graphs::{Graph, Graphs};
@@ -61,7 +73,6 @@ use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_postgres::config::SslMode;
-use tokio_postgres::row::Row;
 use tokio_postgres::{Client, Config, NoTls};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
@@ -94,23 +105,17 @@ const LOCKED_RESERVE: usize = 3;
 const BEGIN: &str = "begin";
 const COMMIT: &str = "commit";
 const ROLLBACK: &str = "rollback";
-const UPDATE_REVISION: &str = "update schema_version set revision = revision + 1 where singleton";
-const UPDATE_REVISION_AND_PROJECTION: &str = "update schema_version set revision = revision + 1, projection_revision = projection_revision + 1 where singleton returning projection_revision::bigint";
+const UPDATE_REVISION: &str =
+    "update schema_version set revision = revision + 1 where singleton returning revision";
+const UPDATE_REVISION_AND_PROJECTION: &str = "update schema_version set revision = revision + 1, projection_revision = projection_revision + 1 where singleton returning revision, projection_revision::bigint";
+const STAMP_VERSIONS: &str = "with stamped as (update nodes set revision_from = case when revision_from < 0 then $1 else revision_from end, revision_to = case when revision_to < 0 then $1 else revision_to end where revision_from < 0 or revision_to < 0) \
+update edges set revision_from = case when revision_from < 0 then $1 else revision_from end, revision_to = case when revision_to < 0 then $1 else revision_to end where revision_from < 0 or revision_to < 0";
 
 const SELECT_SCHEMA_REVISION: &str =
     "select revision::text as revision from schema_version where singleton";
 const SELECT_PROJECTION_REVISION: &str =
     "select projection_revision::text as revision from schema_version where singleton";
 const INSERT_DOCUMENT: &str = "insert into documents(key, body) values ($1, $2) on conflict(key) do update set body = excluded.body";
-const SELECT_MEMORY_COLUMNS: &str = "select id, frontmatter::text, content from ";
-const SELECT_MEMORY_VERSION: &str = "select version::text as version from memories where id = $1";
-const SELECT_ROW_FOR_UPDATE: &str =
-    "select id, frontmatter::text, content from memories where id = $1 for update";
-const INSERT_MEMORY: &str = "insert into memories(id, frontmatter, content) values ($1, $2::text::jsonb, $3) on conflict(id) do update set frontmatter = excluded.frontmatter, content = excluded.content, version = gen_random_uuid() where memories.frontmatter->>'namespace' = excluded.frontmatter->>'namespace' returning id";
-const UPDATE_MEMORY_FRONTMATTER: &str =
-    "update memories set frontmatter = $2::text::jsonb, version = gen_random_uuid() where id = $1";
-const MOVE_MEMORY: &str = "update memories set frontmatter = $2::text::jsonb, content = $3, version = gen_random_uuid() where id = $1";
-const DELETE_MEMORY: &str = "delete from memories where id = $1";
 
 /// A database-class failure the way `PersistenceError` reads: the registry
 /// wraps store-level errors for postgres kinds, and this is the store's own
@@ -491,6 +496,7 @@ struct ActiveTx {
     client: Arc<Client>,
     dirty: bool,
     projection: bool,
+    versions: bool,
     rollback: bool,
     vector_ops: Vec<crate::vectors::VectorOp>,
     vector_commit: Option<VectorCommit>,
@@ -754,6 +760,14 @@ impl Backend {
         });
     }
 
+    pub(crate) fn mark_versions(&self) {
+        let _ = ACTIVE_TX.try_with(|slot| {
+            if let Some(tx) = slot.borrow_mut().as_mut() {
+                tx.versions = true;
+            }
+        });
+    }
+
     fn request_rollback(&self) {
         let _ = ACTIVE_TX.try_with(|slot| {
             if let Some(tx) = slot.borrow_mut().as_mut() {
@@ -806,21 +820,23 @@ impl Backend {
             client: client.clone(),
             dirty: false,
             projection: false,
+            versions: false,
             rollback: false,
             vector_ops: Vec::new(),
             vector_commit: None,
             changed: Vec::new(),
         }));
-        let (value, (dirty, projection, rollback, changed, vector_commit)) = ACTIVE_TX
+        let (value, (dirty, projection, versions, rollback, changed, vector_commit)) = ACTIVE_TX
             .scope(slot, async {
                 let value = work().await;
                 let flags = ACTIVE_TX.with(|slot| {
                     slot.borrow_mut().as_mut().map_or(
-                        (false, false, false, Vec::new(), None),
+                        (false, false, false, false, Vec::new(), None),
                         |tx| {
                             (
                                 tx.dirty,
                                 tx.projection,
+                                tx.versions,
                                 tx.rollback,
                                 std::mem::take(&mut tx.changed),
                                 tx.vector_commit
@@ -837,17 +853,25 @@ impl Backend {
             client.execute(ROLLBACK, &[]).await.map_err(store_error)?;
         } else {
             let mut moved = None;
-            if dirty && projection {
+            if dirty {
+                let statement = if projection {
+                    UPDATE_REVISION_AND_PROJECTION
+                } else {
+                    UPDATE_REVISION
+                };
                 let row = client
-                    .query_one(UPDATE_REVISION_AND_PROJECTION, &[])
+                    .query_one(statement, &[])
                     .await
                     .map_err(store_error)?;
-                moved = Some(row.get::<_, i64>(0));
-            } else if dirty {
-                client
-                    .execute(UPDATE_REVISION, &[])
-                    .await
-                    .map_err(store_error)?;
+                if projection {
+                    moved = Some(row.get::<_, i64>(1));
+                }
+                if versions {
+                    client
+                        .execute(STAMP_VERSIONS, &[&row.get::<_, i64>(0)])
+                        .await
+                        .map_err(store_error)?;
+                }
             }
             let vectors = match vector_commit {
                 Some((f, ops)) => {
@@ -910,235 +934,6 @@ impl Backend {
         Ok(format!("{}:{}", self.identity, row.get::<_, String>(0)))
     }
 
-    pub(crate) fn file_from_row(&self, row: &Row) -> Result<MemoryFile, StoreError> {
-        let id: String = row.get(0);
-        let frontmatter_text: String = row.get(1);
-        Ok(MemoryFile {
-            locator: self.locator_for(&id),
-            frontmatter: frontmatter_from_json(&frontmatter_text)?,
-            content: row.get(2),
-        })
-    }
-
-    async fn read_id(&self, id: &str) -> Result<Option<MemoryFile>, StoreError> {
-        let rows = self
-            .work_client()
-            .await?
-            .client()
-            .query(
-                &format!("{SELECT_MEMORY_COLUMNS}memories where id = $1"),
-                &[&id],
-            )
-            .await
-            .map_err(store_error)?;
-        match rows.first() {
-            Some(row) => Ok(Some(self.file_from_row(row)?)),
-            None => Ok(None),
-        }
-    }
-
-    /// `cachedMemory`: the row's uuid is the coherence key, the cache holds the
-    /// serialized record, and a cache problem never replaces the read.
-    async fn cached_memory(&self, id: &str) -> Result<Option<MemoryFile>, StoreError> {
-        let Some(cache) = &self.cache else {
-            return self.read_id(id).await;
-        };
-        if self.in_transaction() {
-            return self.read_id(id).await;
-        }
-        let rows = self
-            .work_client()
-            .await?
-            .client()
-            .query(SELECT_MEMORY_VERSION, &[&id])
-            .await
-            .map_err(store_error)?;
-        let Some(row) = rows.first() else {
-            return Ok(None);
-        };
-        let version: String = row.get(0);
-        let key = format!(
-            "memory:{}:{}:{}:{}",
-            self.identity,
-            self.graph,
-            version,
-            encode_uri_component(id)
-        );
-        if let Some(value) = cache.get(&key).await
-            && let Some(parsed) = parse_cached_file(&value, &self.locator_for(id), id)
-        {
-            return Ok(Some(parsed));
-        }
-        let result = self.read_id(id).await?;
-        if let Some(file) = &result {
-            cache.set(&key, &file_json(file)).await;
-        }
-        Ok(result)
-    }
-
-    async fn write_memory(&self, write: &MemoryWrite) -> Result<PathBuf, StoreError> {
-        let id = write
-            .frontmatter
-            .id()
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| StoreError::message("Memory id and namespace are required"))?;
-        if namespace_of(&write.frontmatter).is_empty() {
-            return Err(StoreError::message("Memory id and namespace are required"));
-        }
-        let frontmatter = frontmatter_json(&write.frontmatter).to_string();
-        let content = write.content.trim();
-        self.transaction_result(|| async {
-            let client = self.active_client()?;
-            self.lock(&format!("memory:{id}")).await?;
-            let locked = client
-                .query(SELECT_ROW_FOR_UPDATE, &[&id])
-                .await
-                .map_err(store_error)?;
-            let before = locked
-                .first()
-                .map(|row| self.file_from_row(row))
-                .transpose()?;
-            let rows = client
-                .query(INSERT_MEMORY, &[&id, &frontmatter, &content])
-                .await
-                .map_err(store_error)?;
-            if rows.is_empty() {
-                return Err(StoreError::message(
-                    "Memory id already belongs to another namespace",
-                ));
-            }
-            let after = self.read_id(id).await?;
-            self.stats_delta(before.as_ref(), after.as_ref()).await?;
-            if let Some(after) = &after {
-                self.graph_put(after).await?;
-            }
-            self.mark_changed(id);
-            self.mark_dirty(true);
-            Ok(())
-        })
-        .await?;
-        Ok(PathBuf::from(self.locator_for(id)))
-    }
-
-    async fn update_memory(
-        &self,
-        id: &str,
-        patch: &MemoryPatch,
-        clear: &[&str],
-    ) -> Result<Option<MemoryFile>, StoreError> {
-        self.transaction_result(|| async {
-            let client = self.active_client()?;
-            let rows = client
-                .query(SELECT_ROW_FOR_UPDATE, &[&id])
-                .await
-                .map_err(store_error)?;
-            let Some(row) = rows.first() else {
-                return Ok(None);
-            };
-            let before = self.file_from_row(row)?;
-            let namespace = namespace_of(&before.frontmatter).to_owned();
-            if let Some(patched) = patch.get("namespace")
-                && patched.as_str() != Some(namespace.as_str())
-            {
-                return Err(StoreError::message("Cannot change a memory namespace"));
-            }
-            let mut merged = before.frontmatter.clone();
-            let content = before.content.clone();
-            for (key, value) in patch.entries() {
-                merged.set(key, value.clone());
-            }
-            merged.set("id", id.to_owned());
-            merged.set("namespace", namespace);
-            let updated = patch
-                .get("updated")
-                .cloned()
-                .unwrap_or_else(|| Value::from(EPOCH_ISO));
-            merged.set("updated", updated);
-            for field in clear {
-                if *field == "id" || *field == "namespace" {
-                    return Err(StoreError::message("Cannot clear memory identity"));
-                }
-                merged.remove(field);
-            }
-            let frontmatter = frontmatter_json(&merged).to_string();
-            client
-                .execute(UPDATE_MEMORY_FRONTMATTER, &[&id, &frontmatter])
-                .await
-                .map_err(store_error)?;
-            let after = MemoryFile {
-                locator: self.locator_for(id),
-                frontmatter: merged,
-                content,
-            };
-            self.stats_delta(Some(&before), Some(&after)).await?;
-            self.graph_put(&after).await?;
-            self.mark_changed(id);
-            self.mark_dirty(true);
-            Ok(Some(after))
-        })
-        .await
-    }
-
-    async fn move_memory(
-        &self,
-        src: &MemoryFile,
-        write: &MemoryWrite,
-    ) -> Result<MemoryFile, StoreError> {
-        let id = self.id_for(&src.locator)?;
-        let namespace = namespace_of(&write.frontmatter);
-        if namespace.is_empty() {
-            return Err(StoreError::message("Invalid memory move identity"));
-        }
-        if src.frontmatter.id() != Some(id.as_str()) || write.frontmatter.id() != Some(id.as_str())
-        {
-            return Err(StoreError::message("Invalid memory move identity"));
-        }
-        let src_namespace = namespace_of(&src.frontmatter);
-        self.transaction_result(|| async {
-            let client = self.active_client()?;
-            let rows = client
-                .query(SELECT_ROW_FOR_UPDATE, &[&id])
-                .await
-                .map_err(store_error)?;
-            let Some(row) = rows.first() else {
-                return Err(StoreError::message("Memory no longer exists"));
-            };
-            let current = self.file_from_row(row)?;
-            let current_namespace = namespace_of(&current.frontmatter);
-            if current_namespace == namespace {
-                return Ok(current);
-            }
-            if current_namespace != src_namespace
-                || current.content != src.content
-                || !current.frontmatter.same_ignoring_use(&src.frontmatter)
-            {
-                return Err(StoreError::message(
-                    "Memory changed before promotion; retry the request",
-                ));
-            }
-            let content = write.content.trim();
-            let frontmatter = frontmatter_json(&write.frontmatter).to_string();
-            client
-                .execute(MOVE_MEMORY, &[&id, &frontmatter, &content])
-                .await
-                .map_err(store_error)?;
-            let after = MemoryFile {
-                locator: self.locator_for(&id),
-                frontmatter: write.frontmatter.clone(),
-                content: content.to_owned(),
-            };
-            self.lock_stats_namespaces(current_namespace, namespace)
-                .await?;
-            self.stats_delta(Some(&current), None).await?;
-            self.stats_delta(None, Some(&after)).await?;
-            self.graph_put(&after).await?;
-            self.mark_changed(&id);
-            self.mark_dirty(true);
-            Ok(after)
-        })
-        .await
-    }
-
     async fn close(&self) -> Result<(), StoreError> {
         self.pool.close().await;
         Ok(())
@@ -1199,17 +994,6 @@ fn frontmatter_json(frontmatter: &MemoryFrontmatter) -> Value {
             .map(|(key, value)| (key.to_owned(), value.clone()))
             .collect(),
     )
-}
-
-fn frontmatter_from_json(text: &str) -> Result<MemoryFrontmatter, StoreError> {
-    let value = serde_json::from_str::<Value>(text)
-        .map_err(|error| StoreError::message(error.to_string()))?;
-    match value {
-        Value::Object(entries) => Ok(MemoryFrontmatter::from_entries(entries)),
-        _ => Err(StoreError::message(
-            "PostgreSQL storage row frontmatter is not an object",
-        )),
-    }
 }
 
 /// Options for [`open_postgres_storage`]: the DSN, the schema (the stored
@@ -1355,34 +1139,21 @@ impl StorageLike for PostgresStorage {
         namespace: Option<&str>,
     ) -> Result<Vec<MemoryFile>, StoreError> {
         self.backend.ensure_list_indexes();
-        let statement = match namespace {
-            None => format!("{SELECT_MEMORY_COLUMNS}memories order by id collate \"C\""),
-            Some(_) => format!(
-                "{SELECT_MEMORY_COLUMNS}memories where frontmatter->>'namespace' = $1 order by id collate \"C\""
-            ),
-        };
-        let rows = match namespace {
+        match namespace {
             None => {
                 self.backend
-                    .work_client()
-                    .await?
-                    .client()
-                    .query(&statement, &[])
+                    .records(" order by id collate \"C\"", &[])
                     .await
             }
             Some(namespace) => {
                 self.backend
-                    .work_client()
-                    .await?
-                    .client()
-                    .query(&statement, &[&namespace])
+                    .records(
+                        " and properties->>'namespace' = $1 order by id collate \"C\"",
+                        &[&namespace],
+                    )
                     .await
             }
         }
-        .map_err(store_error)?;
-        rows.iter()
-            .map(|row| self.backend.file_from_row(row))
-            .collect()
     }
 
     async fn memory_versions(
@@ -1395,7 +1166,7 @@ impl StorageLike for PostgresStorage {
             .await?
             .client()
             .query(
-                "select id, version::text from memories where frontmatter->>'namespace' = any($1)",
+                "select id, revision_from::text from nodes where revision_to is null and content is not null and properties->>'namespace' = any($1)",
                 &[&namespaces],
             )
             .await
@@ -1407,18 +1178,7 @@ impl StorageLike for PostgresStorage {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let rows = self
-            .backend
-            .work_client()
-            .await?
-            .client()
-            .query(
-                &format!("{SELECT_MEMORY_COLUMNS}memories where id = any($1)"),
-                &[&ids],
-            )
-            .await
-            .map_err(store_error)?;
-        rows.iter().map(|r| self.backend.file_from_row(r)).collect()
+        self.backend.records(" and id = any($1)", &[&ids]).await
     }
 
     async fn list_page(&self, query: ListQuery<'_>) -> Result<Option<ListPage>, StoreError> {
@@ -1429,7 +1189,7 @@ impl StorageLike for PostgresStorage {
         &self,
         namespaces: &[String],
     ) -> Result<Option<Vec<GraphFacts>>, StoreError> {
-        self.stored_graph("m.frontmatter->>'namespace'", namespaces)
+        self.stored_graph("m.properties->>'namespace'", namespaces)
             .await
             .map(Some)
     }
@@ -1469,37 +1229,13 @@ impl StorageLike for PostgresStorage {
     }
 
     async fn record_recurrence(&self, id: &str, at_iso: &str) -> Result<(), StoreError> {
-        self.backend
-            .bump_counter(memory_stats::RECORD_RECURRENCE_SQL, id, at_iso, false)
-            .await
+        self.backend.record_recurrence(id, at_iso).await
     }
 
     async fn remove_memory_file(&self, locator: &Path) -> Result<(), StoreError> {
         let locator = locator.to_string_lossy();
         let id = self.backend.id_for(&locator)?;
-        self.backend
-            .transaction_result(|| async {
-                let client = self.backend.active_client()?;
-                let locked = client
-                    .query(SELECT_ROW_FOR_UPDATE, &[&id])
-                    .await
-                    .map_err(store_error)?;
-                let before = locked
-                    .first()
-                    .map(|row| self.backend.file_from_row(row))
-                    .transpose()?;
-                let deleted = client
-                    .execute(DELETE_MEMORY, &[&id])
-                    .await
-                    .map_err(store_error)?;
-                if deleted > 0 {
-                    self.backend.stats_delta(before.as_ref(), None).await?;
-                    self.backend.mark_changed(&id);
-                    self.backend.mark_dirty(true);
-                }
-                Ok(())
-            })
-            .await
+        self.backend.remove_memory(&id).await
     }
 
     async fn invalidate_memory(&self, _id: &str) -> Result<(), StoreError> {

@@ -299,7 +299,8 @@ pub trait StorageLike: Send + Sync {
         patch: &MemoryPatch,
         clear: &[&str],
     ) -> impl Future<Output = Result<Option<MemoryFile>, StoreError>> + Send;
-    /// Bumps the use counters and nothing else.
+    /// Bumps the use counters and nothing else: no version of the record is
+    /// written and no revision moves.
     fn record_access(
         &self,
         id: &str,
@@ -329,7 +330,8 @@ pub trait StorageLike: Send + Sync {
         id: &str,
         at_iso: &str,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
-    /// Deletes the file behind a locator this backend issued; absent is not an error.
+    /// Deletes the record behind a locator this backend issued, every version
+    /// of it; absent is not an error.
     fn remove_memory_file(
         &self,
         locator: &Path,

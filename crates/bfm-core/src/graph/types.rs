@@ -7,6 +7,7 @@
 //! names only its lifecycle and generic relation edges.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::types::MemoryFrontmatter;
 use crate::vocab::Vocabulary;
@@ -134,6 +135,33 @@ pub struct GraphNode {
     /// absent when untyped.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtype: Option<String>,
+}
+
+/// A node as a graph stores it. `kind` is its type in the graph's ontology;
+/// the id is minted and says nothing about the kind.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Node {
+    pub id: String,
+    pub kind: String,
+    pub properties: Map<String, Value>,
+    /// The text of a record; entity nodes carry none.
+    pub content: Option<String>,
+    pub valid_at: Option<String>,
+    pub invalid_at: Option<String>,
+    pub provenance: Map<String, Value>,
+}
+
+/// An edge as a graph stores it, between two nodes of the same graph.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Edge {
+    pub id: String,
+    pub kind: String,
+    pub from: String,
+    pub to: String,
+    pub properties: Map<String, Value>,
+    pub valid_at: Option<String>,
+    pub invalid_at: Option<String>,
+    pub provenance: Map<String, Value>,
 }
 
 pub const ENTITY_PREFIX: &str = "entity:";

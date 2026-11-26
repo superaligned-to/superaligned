@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 
+use super::record::{COUNTER_COLUMNS, NODE_COLUMNS, RECORDS};
 use super::{PostgresStorage, store_error};
 use crate::port::{ListPage, ListQuery, StoreError};
 use bfm_core::temporal::{is_current, iso_instant};
@@ -8,30 +9,37 @@ use bfm_core::types::MemoryFile;
 use serde_json::Value;
 use tokio_postgres::types::ToSql;
 
-const PLAIN: &str = r#"coalesce((coalesce(frontmatter->'status','null'::jsonb) in ('null'::jsonb,'"active"'::jsonb) and coalesce(btrim(case when jsonb_typeof(frontmatter->'valid_at')='string' then frontmatter->>'valid_at' end),'')='' and coalesce(btrim(case when jsonb_typeof(frontmatter->'invalid_at')='string' then frontmatter->>'invalid_at' end),'')='' and jsonb_typeof(frontmatter->'created')='string' and (frontmatter->>'created') ~ '^[0-9]{4}-(((0[1-9]|1[0-2])-(0[1-9]|1[0-9]|2[0-8]))|((0[13-9]|1[0-2])-(29|30))|((0[13578]|1[02])-31))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$'), false)"#;
+const PLAIN: &str = r#"coalesce((coalesce(properties->'status','null'::jsonb) in ('null'::jsonb,'"active"'::jsonb) and coalesce(btrim(valid_at),'')='' and coalesce(btrim(invalid_at),'')='' and jsonb_typeof(properties->'created')='string' and (properties->>'created') ~ '^[0-9]{4}-(((0[1-9]|1[0-2])-(0[1-9]|1[0-9]|2[0-8]))|((0[13-9]|1[0-2])-(29|30))|((0[13578]|1[02])-31))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$'), false)"#;
 
-const KEY: &str = r#"((coalesce(case when jsonb_typeof(frontmatter->'created')='string' then frontmatter->>'created' end,'')||':'||coalesce(case when jsonb_typeof(frontmatter->'id')='string' then frontmatter->>'id' end,'')) collate "C")"#;
+const KEY: &str = r#"((coalesce(case when jsonb_typeof(properties->'created')='string' then properties->>'created' end,'')||':'||id) collate "C")"#;
 
-const NS: &str = "frontmatter->>'namespace'";
+const NS: &str = "properties->>'namespace'";
 
 const ENTITY: &str =
-    "case when jsonb_typeof(frontmatter->'entityRef')='string' then frontmatter->>'entityRef' end";
+    "case when jsonb_typeof(properties->'entityRef')='string' then properties->>'entityRef' end";
+
+const OPEN: &str = "revision_to is null";
+
+const STORED: &str = "nodes where revision_to is null and content is not null";
 
 pub(super) fn indexes() -> [(&'static str, String); 4] {
     let make = |name: &'static str, body: String| {
         (
             name,
-            format!("create index concurrently if not exists {name} on memories {body}"),
+            format!("create index concurrently if not exists {name} on nodes {body}"),
         )
     };
     [
-        make("memories_id_c", r#"(id collate "C")"#.to_owned()),
-        make("memories_list_key", format!("({KEY})")),
+        make("nodes_id_c", format!(r#"(id collate "C") where {OPEN}"#)),
+        make("nodes_list_key", format!("({KEY}) where {OPEN}")),
         make(
-            "memories_list_plain",
-            format!("((frontmatter->>'created')) where {PLAIN}"),
+            "nodes_list_plain",
+            format!("((properties->>'created')) where {OPEN} and {PLAIN}"),
         ),
-        make("memories_list_irregular", format!("(id) where not {PLAIN}")),
+        make(
+            "nodes_list_irregular",
+            format!("(id) where {OPEN} and not {PLAIN}"),
+        ),
     ]
 }
 
@@ -151,7 +159,7 @@ impl PostgresStorage {
         loop {
             let rows = {
                 let mut sql = format!(
-                    "select id, frontmatter::text, content, {KEY} from memories where {NS} = $1"
+                    "select {NODE_COLUMNS}, {COUNTER_COLUMNS}, {KEY} from {RECORDS} and {NS} = $1"
                 );
                 let mut params: Vec<&(dyn ToSql + Sync)> = vec![&ns];
                 if let Some(c) = &cursor {
@@ -172,7 +180,7 @@ impl PostgresStorage {
             };
             let full = i64::try_from(rows.len()).unwrap_or(i64::MAX) == batch;
             for row in &rows {
-                let key: String = row.get(3);
+                let key: String = row.get(12);
                 let file = self.backend.file_from_row(row)?;
                 cursor = Some(key.clone());
                 if is_current(&file.frontmatter, now_ms) {
@@ -216,7 +224,7 @@ impl PostgresStorage {
         let n = params.len() + 1;
         if by_entity {
             let sql = format!(
-                "select {NS}, {group}, count(*) from memories where {NS} = any($1) and {PLAIN} and (frontmatter->>'created') <= ${n}{filter} group by 1, 2"
+                "select {NS}, {group}, count(*) from {STORED} and {NS} = any($1) and {PLAIN} and (properties->>'created') <= ${n}{filter} group by 1, 2"
             );
             let mut p = params.clone();
             p.push(&now);
@@ -225,13 +233,13 @@ impl PostgresStorage {
             }
         } else {
             let all = format!(
-                "select {NS}, count(*) from memories where {NS} = any($1) and {PLAIN}{filter} group by 1"
+                "select {NS}, count(*) from {STORED} and {NS} = any($1) and {PLAIN}{filter} group by 1"
             );
             for r in c.query(&all, &params).await.map_err(store_error)? {
                 add(r.get(0), None, r.get(1));
             }
             let future = format!(
-                "select {NS}, count(*) from memories where {NS} = any($1) and {PLAIN} and (frontmatter->>'created') > ${n}{filter} group by 1"
+                "select {NS}, count(*) from {STORED} and {NS} = any($1) and {PLAIN} and (properties->>'created') > ${n}{filter} group by 1"
             );
             let mut p = params.clone();
             p.push(&now);
@@ -241,7 +249,7 @@ impl PostgresStorage {
         }
 
         let irregular = format!(
-            "select id, frontmatter::text, '', {NS} from memories where {NS} = any($1) and not {PLAIN}{filter}"
+            "select {NODE_COLUMNS}, {COUNTER_COLUMNS}, {NS} from {RECORDS} and {NS} = any($1) and not {PLAIN}{filter}"
         );
         for r in c.query(&irregular, &params).await.map_err(store_error)? {
             let file = self.backend.file_from_row(&r)?;
@@ -256,7 +264,7 @@ impl PostgresStorage {
             } else {
                 None
             };
-            add(r.get(3), e, 1);
+            add(r.get(12), e, 1);
         }
         Ok(t)
     }
