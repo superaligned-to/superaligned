@@ -4,7 +4,7 @@ use std::sync::Arc;
 use bfm_service::config::{CacheDriver, Config, StorageDriver};
 use bfm_service::embeddings::vector_store::import_pg_sidecars;
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
-use bfm_store::postgres::{PostgresOptions, PostgresStorage, PostgresStore, open_postgres_storage};
+use bfm_store::postgres::{PostgresOptions, PostgresStorage, PostgresStore};
 use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, StateBinding, bind_state_store};
 use bfm_store::vectors::AnyVectorStore;
@@ -43,12 +43,15 @@ pub async fn open_backend(cfg: &Config) -> Result<Backend, String> {
                 }
                 CacheDriver::None => AnyCache::Noop(NoopCache),
             });
-            let store = open_postgres_storage(PostgresOptions {
-                url,
-                schema: None,
-                cache: Some(Arc::clone(&cache)),
-                pool_max: None,
-            })
+            let store = bfm_service::backup::open_postgres_for(
+                cfg,
+                PostgresOptions {
+                    url,
+                    schema: None,
+                    cache: Some(Arc::clone(&cache)),
+                    pool_max: None,
+                },
+            )
             .await
             .map_err(|e| e.to_string())?;
             let vectors = ensure_vector_schema(&store)

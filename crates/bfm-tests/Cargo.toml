@@ -81,6 +81,10 @@ name = "contract_stored_graph"
 path = "tests/contract/stored_graph.rs"
 
 [[test]]
+name = "contract_migrate_v6"
+path = "tests/contract/migrate_v6.rs"
+
+[[test]]
 name = "contract_backup"
 path = "tests/contract/backup.rs"
 

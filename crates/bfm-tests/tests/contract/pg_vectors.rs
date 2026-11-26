@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bfm_store::port::{StateStore, StorageLike, StoreError};
-use bfm_store::postgres::{Graphs, PostgresOptions, PostgresStore, open_postgres_storage};
+use bfm_store::postgres::{
+    Graphs, PostgresOptions, PostgresStore, open_postgres_storage, open_postgres_storage_backed,
+};
 use bfm_store::postgres_vectors::{VectorMode, ensure_vector_schema};
 use bfm_store::schema::{
     CREATE_SCHEMA_VERSION_TABLE, CURRENT_VERSION, INSERT_SCHEMA_VERSION, VERSION_1_STATEMENTS,
@@ -579,7 +581,29 @@ async fn a_version_six_store_keeps_its_vectors_and_its_neighbours() {
     }
     drop(client);
 
-    let store = open(&url, &s).await;
+    struct NoopBackup;
+    impl bfm_store::upgrade::Backup for NoopBackup {
+        fn take<'a>(
+            &'a self,
+            _old: &'a bfm_store::upgrade::Old,
+        ) -> bfm_store::backup::BoxFut<'a, Result<String, StoreError>> {
+            Box::pin(async { Ok("test-noop".to_owned()) })
+        }
+    }
+
+    let store = ok(
+        open_postgres_storage_backed(
+            PostgresOptions {
+                url: url.clone(),
+                schema: Some(s.clone()),
+                cache: None,
+                pool_max: None,
+            },
+            &NoopBackup,
+        )
+        .await,
+        "open",
+    );
     let vecs = ok(ensure_vector_schema(&store).await, "ensure");
     assert_eq!(vecs.mode(), mode, "the store keeps the mode it had");
     let vecs = AnyVectorStore::Postgres(vecs);

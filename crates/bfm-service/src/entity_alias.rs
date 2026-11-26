@@ -1,32 +1,21 @@
-//! The entity alias file's read and append paths (the pure half is
+//! The entity alias log's read and append paths (the pure half is
 //! `bfm_core::entity_alias`).
 //!
-//! One `aliases.jsonl` per namespace: a merge decided for one tenant cannot
-//! reach another because it is not physically in their file. A hand-edited file
-//! is the point, so one bad line loses one decision rather than every decision.
+//! Alias decisions live as versioned `alias` nodes in the graph store, scoped
+//! by namespace.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use bfm_core::entity_alias::{
-    AliasBook, AliasEntry, AliasTable, alias_line, alias_path_for, build_alias_table,
-    namespace_order, parse_alias_entries,
+    AliasBook, AliasEntry, AliasTable, build_alias_table, namespace_order,
 };
 use bfm_store::port::StoreError;
-use bfm_store::registry::{append_state_file, read_state};
+use bfm_store::registry::{AnyStateStore, state_store_at};
 
-/// The sidecar path for a namespace.
-#[must_use]
-pub fn alias_file_for(data_dir: &Path, namespace: &str) -> PathBuf {
-    PathBuf::from(alias_path_for(&data_dir.to_string_lossy(), namespace))
-}
-
-/// `readAliasTable`: a missing or unreadable file is the empty table.
+/// `readAliasTable`: an empty alias log is the empty table.
 pub async fn read_alias_table(data_dir: &Path, namespace: &str) -> Result<AliasTable, StoreError> {
-    let raw = read_state(&alias_file_for(data_dir, namespace)).await?;
-    let Some(raw) = raw else {
-        return Ok(build_alias_table(&[]));
-    };
-    Ok(build_alias_table(&parse_alias_entries(&raw)))
+    let entries = read_alias_log(data_dir, namespace).await?;
+    Ok(build_alias_table(&entries))
 }
 
 /// `readAliasTableForNamespaces`: merge tables for the authorized namespace set.
@@ -49,7 +38,7 @@ pub async fn read_alias_table_for_namespaces(
     Ok(build_alias_table(&entries))
 }
 
-/// `appendAliasEntries`: one compact line per decision, appended.
+/// `appendAliasEntries`: records alias decisions in the graph store.
 pub async fn append_alias_entries(
     data_dir: &Path,
     namespace: &str,
@@ -58,17 +47,16 @@ pub async fn append_alias_entries(
     if entries.is_empty() {
         return Ok(());
     }
-    let body: String = entries.iter().map(alias_line).collect();
-    append_state_file(&alias_file_for(data_dir, namespace), &body).await
+    let AnyStateStore::Postgres(store) = &*state_store_at(data_dir)?;
+    store.add_aliases(namespace, entries).await
 }
 
 pub async fn read_alias_log(
     data_dir: &Path,
     namespace: &str,
 ) -> Result<Vec<AliasEntry>, StoreError> {
-    let raw = read_state(&alias_file_for(data_dir, namespace)).await?;
-
-    Ok(raw.map(|raw| parse_alias_entries(&raw)).unwrap_or_default())
+    let AnyStateStore::Postgres(store) = &*state_store_at(data_dir)?;
+    store.aliases(namespace).await
 }
 
 pub async fn commit_alias_book(

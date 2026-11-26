@@ -156,8 +156,9 @@ mod tests {
             got.frontmatter.get("namespace").and_then(Value::as_str),
             Some(NAMESPACE)
         );
+        assert_eq!(state.read("default/aliases.jsonl").await.ok().flatten(), None);
         for (key, body) in [
-            ("default/aliases.jsonl", "{\"alias\":\"a\"}\n"),
+            ("default/aliases.jsonl.imported", "{\"alias\":\"a\"}\n"),
             ("default/source-turns.jsonl", "{\"turn\":1}\n"),
             ("stats/default/ingest.json", "{}"),
             ("state/janitor-entities/default/catalog.json", "{}"),
@@ -216,12 +217,15 @@ mod tests {
         };
         let schema = format!("test_old_ns_{}", uuid::Uuid::new_v4().simple());
         let open = || {
-            crate::postgres::open_postgres_storage(crate::postgres::PostgresOptions {
-                url: url.clone(),
-                schema: Some(schema.clone()),
-                cache: None,
-                pool_max: None,
-            })
+            crate::postgres::open_postgres_storage_backed(
+                crate::postgres::PostgresOptions {
+                    url: url.clone(),
+                    schema: Some(schema.clone()),
+                    cache: None,
+                    pool_max: None,
+                },
+                &crate::tests_support::Taken,
+            )
         };
         let (client, driver) = crate::tests_support::v6(&url, &schema).await;
         seed(&client).await;

@@ -1,10 +1,12 @@
 use std::path::PathBuf;
 
+use bfm_core::graph::build::graph_facts;
 use bfm_core::types::{MemoryFile, MemoryStatus, MemoryWrite};
 use serde_json::Value;
 use tokio_postgres::row::Row;
 use tokio_postgres::types::ToSql;
 
+use super::derive::Scope;
 use super::record::{COUNTER_COLUMNS, Counters, NODE_COLUMNS, RECORDS, file_of, node_of, split};
 use super::{
     Backend, EPOCH_ISO, encode_uri_component, file_json, namespace_of, parse_cached_file,
@@ -145,12 +147,18 @@ impl Backend {
                 .map_err(store_error)?;
         }
         self.sync_links(before, after).await?;
-        if after.frontmatter.status() == Some(MemoryStatus::Forgotten) {
-            self.erase_history(&node.id).await?;
-        }
         self.graph_put(after).await?;
         self.mark_changed(&node.id);
         self.mark_dirty(true);
+        self.derive(Scope::Around {
+            id: &node.id,
+            before: before.and_then(graph_facts).as_ref(),
+            after: graph_facts(after).as_ref(),
+        })
+        .await?;
+        if after.frontmatter.status() == Some(MemoryStatus::Forgotten) {
+            self.erase_history(&node.id).await?;
+        }
         Ok(())
     }
 
@@ -283,11 +291,17 @@ impl Backend {
             let Some(before) = self.record_for_update(id).await? else {
                 return Ok(());
             };
+            self.derive_lock().await?;
             self.erase_node(id).await?;
-            self.stats_delta(Some(&before), None).await?;
             self.mark_changed(id);
             self.mark_dirty(true);
-            Ok(())
+            self.derive(Scope::Around {
+                id,
+                before: graph_facts(&before).as_ref(),
+                after: None,
+            })
+            .await?;
+            self.stats_delta(Some(&before), None).await
         })
         .await
     }

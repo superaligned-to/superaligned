@@ -13,9 +13,7 @@ use bfm_service::sanitize::{NeverStoreRule, parse_never_store};
 use bfm_service::service::{Clock, GraphServices, ServiceDeps};
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use bfm_store::port::StorageLike;
-use bfm_store::postgres::{
-    Accounts, Graphs, PostgresOptions, PostgresStorage, open_postgres_storage,
-};
+use bfm_store::postgres::{Accounts, Graphs, PostgresOptions, PostgresStorage};
 use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, bind_state_store};
 use bfm_store::schema::DEFAULT_GRAPH;
@@ -187,12 +185,15 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
                 CacheDriver::None => AnyCache::Noop(NoopCache),
             };
             let cache = Arc::new(cache);
-            let store = open_postgres_storage(PostgresOptions {
-                url,
-                schema: None,
-                cache: Some(Arc::clone(&cache)),
-                pool_max: Some(cfg.pg_pool_max as usize),
-            })
+            let store = bfm_service::backup::open_postgres_for(
+                &cfg,
+                PostgresOptions {
+                    url,
+                    schema: None,
+                    cache: Some(Arc::clone(&cache)),
+                    pool_max: Some(cfg.pg_pool_max as usize),
+                },
+            )
             .await
             .map_err(fail)?;
             if let Some((key, body)) = store.stored_settings().await.map_err(fail)? {
