@@ -24,7 +24,7 @@ and provenance = $1::text::jsonb order by (properties->>'seq')::bigint";
 const LAST_SEQ: &str = "select coalesce(max((properties->>'seq')::bigint), 0) from nodes where type = 'alias' and content is null \
 and revision_to is null and provenance = $1::text::jsonb";
 
-const RENAME: &str = "with moved as (update documents set key = $2 where key = $1) update stream_entries set key = $2 where key = $1";
+const RENAME: &str = "with gone_d as (delete from documents where key = $2), gone_s as (delete from stream_entries where key = $2), moved as (update documents set key = $2 where key = $1) update stream_entries set key = $2 where key = $1";
 
 fn entry_of(mut props: Map<String, Value>) -> Result<(String, AliasEntry), StoreError> {
     let ns = match props.remove("namespace") {

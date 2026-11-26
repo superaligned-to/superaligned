@@ -47,6 +47,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     /// revision; not found when no node has `id`.
     pub async fn put_vector(
         &self,
+        _p: bfm_core::access::Permit<'_, bfm_core::access::Write>,
         id: &str,
         space: &EmbeddingSpace,
         vector: &[f64],
@@ -85,6 +86,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     /// the space cannot rank.
     pub async fn nearest(
         &self,
+        _p: bfm_core::access::Permit<'_, bfm_core::access::Read>,
         space_id: &str,
         query: &[f64],
         limit: usize,

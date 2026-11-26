@@ -218,6 +218,12 @@ impl Side {
     }
 
     pub async fn vector_rows(&self, ns: &str, space: &str) -> Result<Vec<VectorRow>, String> {
+        if let Kind::Old(old) = &self.kind {
+            let rows = old.vector_rows(ns, space).await.map_err(err)?;
+            if !rows.is_empty() {
+                return Ok(rows);
+            }
+        }
         let Some(owner) = sidecar_owner(ns) else {
             return Ok(Vec::new());
         };
@@ -236,12 +242,6 @@ impl Side {
                 if n < PAGE {
                     return Ok(out);
                 }
-            }
-        }
-        if let Kind::Old(old) = &self.kind {
-            let rows = old.vector_rows(ns, space).await.map_err(err)?;
-            if !rows.is_empty() {
-                return Ok(rows);
             }
         }
         Ok(match self.sidecar(ns).await? {

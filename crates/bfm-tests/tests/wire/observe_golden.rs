@@ -310,6 +310,7 @@ async fn the_recorded_persist_cases_replay() {
                 chunk_hash: None,
                 observed_at: None,
                 provenance: Provenance::default(),
+                actor: None,
                 turns: Vec::new(),
             },
             &mut |record| records.push(record),

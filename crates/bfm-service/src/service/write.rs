@@ -83,10 +83,11 @@ pub fn tag_of(agent: Option<&AgentIdentity>) -> Option<String> {
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn write(&self, p: Permit<'_, Write>, req: &WriteRequest) -> Result<Written, Fault> {
         let namespace = p.graph().as_str();
+        let actor = p.actor();
         let namespaces = [namespace.to_owned()];
         let lock = write_lock_path(&self.data_dir, namespace);
         let (id, duplicate) =
-            with_state_lock(&lock, || self.write_inner(req, namespace, &namespaces)).await?;
+            with_state_lock(&lock, || self.write_inner(req, namespace, &namespaces, actor)).await?;
         if !duplicate {
             self.reindex(namespace);
         }
@@ -98,6 +99,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         req: &WriteRequest,
         namespace: &str,
         namespaces: &[String],
+        actor: &bfm_core::access::Actor,
     ) -> Result<(String, bool), Fault> {
         let fingerprint = req
             .idempotency_key
@@ -152,6 +154,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 chunk_hash: None,
                 observed_at: None,
                 provenance,
+                actor: Some(actor.clone()),
                 turns: Vec::new(),
             },
             &mut |_| {},

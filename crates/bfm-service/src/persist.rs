@@ -202,6 +202,8 @@ pub struct PersistRequest {
     pub turns: Vec<(String, String)>,
     /// Caller-supplied sources and links, set on every memory the batch writes.
     pub provenance: Provenance,
+    /// Authenticated provenance actor, stamped onto every memory the batch writes.
+    pub actor: Option<bfm_core::access::Actor>,
 }
 
 /// The dependencies the write path runs with. `S` is the concrete store: the
@@ -435,6 +437,7 @@ pub async fn persist_facts<S: StorageLike>(
                 observed_at: request.observed_at.clone(),
                 source_turn_ids: Some(turn_ids),
                 sources: (!sources.is_empty()).then_some(sources),
+                actor: request.actor.clone(),
                 ..MemoryWriteInput::default()
             },
             &EnvelopeContext {

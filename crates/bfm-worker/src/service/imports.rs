@@ -57,6 +57,7 @@ struct JobDeps<S: StorageLike + 'static> {
     namespace: String,
     namespaces: Vec<String>,
     agent: Option<String>,
+    actor: bfm_core::access::Actor,
     slug: String,
     never_store: Vec<NeverStoreRule>,
     threshold: f64,
@@ -178,6 +179,7 @@ impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
                 &self.namespace,
                 &self.namespaces,
                 self.agent.as_deref(),
+                Some(self.actor.clone()),
                 &self.slug,
                 facts,
                 chunk,
@@ -269,7 +271,7 @@ impl<S: StorageLike + 'static> Worker<S> {
             },
         };
         let namespace = p.graph().as_str();
-        let deps = self.job_deps(namespace, &slug, &policy, req);
+        let deps = self.job_deps(namespace, p.actor().clone(), &slug, &policy, req);
         let id = self.imports.start(ImportJobStart {
             namespace: namespace.to_owned(),
             slug,
@@ -286,6 +288,7 @@ impl<S: StorageLike + 'static> Worker<S> {
     fn job_deps(
         &self,
         namespace: &str,
+        actor: bfm_core::access::Actor,
         slug: &str,
         policy: &IngestPolicy,
         req: &StartImport,
@@ -299,6 +302,7 @@ impl<S: StorageLike + 'static> Worker<S> {
             namespace: namespace.to_owned(),
             namespaces: vec![namespace.to_owned()],
             agent: tag_of(req.agent.as_ref()),
+            actor,
             slug: slug.to_owned(),
             never_store: policy.never_store.clone(),
             threshold: policy.semantic_dedup_threshold,

@@ -219,27 +219,30 @@ async fn a_vector_the_caller_computed_is_stored_and_found_with_no_embedding_prov
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .id;
+    let access = bfm_core::access::Access::full("test");
+    let wp = || access.permit::<bfm_core::access::Write>(bfm_core::access::GraphName::default()).unwrap_or_else(|e| panic!("{e}"));
+    let rp = || access.permit::<bfm_core::access::Read>(bfm_core::access::GraphName::default()).unwrap_or_else(|e| panic!("{e}"));
     let space = supplied("app-space", "app-model", 3);
-    svc.put_vector("record", &space, &[1.0, 0.0, 0.0])
+    svc.put_vector(wp(), "record", &space, &[1.0, 0.0, 0.0])
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    svc.put_vector(&entity, &space, &[0.6, 0.8, 0.0])
+    svc.put_vector(wp(), &entity, &space, &[0.6, 0.8, 0.0])
         .await
         .unwrap_or_else(|e| panic!("{e}"));
 
     let found = svc
-        .nearest("app-space", &[1.0, 0.0, 0.0], 5)
+        .nearest(rp(), "app-space", &[1.0, 0.0, 0.0], 5)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         hits(Ok(found)),
         format!("record=1.000000,{entity}=0.600000")
     );
-    svc.put_vector("record", &space, &[0.0, 1.0, 0.0])
+    svc.put_vector(wp(), "record", &space, &[0.0, 1.0, 0.0])
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let found = svc
-        .nearest("app-space", &[1.0, 0.0, 0.0], 5)
+        .nearest(rp(), "app-space", &[1.0, 0.0, 0.0], 5)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
@@ -256,19 +259,19 @@ async fn a_vector_the_caller_computed_is_stored_and_found_with_no_embedding_prov
         vec![1.0, 0.0],
     ] {
         assert_eq!(
-            code(svc.put_vector("record", &space, &bad).await),
+            code(svc.put_vector(wp(), "record", &space, &bad).await),
             Some(ServiceCode::BadRequest),
             "{bad:?}"
         );
     }
     let wide = supplied("wide-space", "app-model", 5);
     assert_eq!(
-        code(svc.put_vector("record", &wide, &[1.0; 5]).await),
+        code(svc.put_vector(wp(), "record", &wide, &[1.0; 5]).await),
         Some(ServiceCode::BadRequest),
         "a space over vector_max_dimensions"
     );
     assert_eq!(
-        code(svc.put_vector("absent", &space, &[1.0, 0.0, 0.0]).await),
+        code(svc.put_vector(wp(), "absent", &space, &[1.0, 0.0, 0.0]).await),
         Some(ServiceCode::NotFound)
     );
     for other in [
@@ -277,18 +280,18 @@ async fn a_vector_the_caller_computed_is_stored_and_found_with_no_embedding_prov
     ] {
         let v = vec![1.0; other.dimensions as usize];
         assert_eq!(
-            code(svc.put_vector("record", &other, &v).await),
+            code(svc.put_vector(wp(), "record", &other, &v).await),
             Some(ServiceCode::Conflict),
             "{other:?}"
         );
     }
 
-    let unknown = svc.nearest("wide-space", &[1.0; 5], 5).await;
+    let unknown = svc.nearest(rp(), "wide-space", &[1.0; 5], 5).await;
     assert_eq!(
         unknown.err(),
         Some(Fault::not_found("no such vector space: wide-space"))
     );
-    let short = svc.nearest("app-space", &[1.0, 0.0], 5).await;
+    let short = svc.nearest(rp(), "app-space", &[1.0, 0.0], 5).await;
     assert_eq!(
         short.err(),
         Some(Fault::bad_request(
@@ -296,7 +299,7 @@ async fn a_vector_the_caller_computed_is_stored_and_found_with_no_embedding_prov
         ))
     );
     let found = svc
-        .nearest("app-space", &[1.0, 0.0, 0.0], 5)
+        .nearest(rp(), "app-space", &[1.0, 0.0, 0.0], 5)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(

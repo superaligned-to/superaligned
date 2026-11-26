@@ -120,11 +120,13 @@ pub async fn extract_chunk(
     Ok(done)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn persist_via_facts<S: StorageLike>(
     deps: &PersistDeps<'_, S>,
     namespace: &str,
     namespaces: &[String],
     agent: Option<&str>,
+    actor: Option<bfm_core::access::Actor>,
     slug: &str,
     facts: &[ExtractedFact],
     chunk: &Chunk,
@@ -141,6 +143,7 @@ pub async fn persist_via_facts<S: StorageLike>(
         chunk_hash: Some(chunk.hash.clone()),
         observed_at: None,
         provenance: Provenance::default(),
+        actor,
         turns: Vec::new(),
     };
     let out = persist_facts(deps, &req, &mut |_| {}).await?;

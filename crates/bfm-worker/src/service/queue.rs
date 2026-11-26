@@ -405,7 +405,8 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
                 return 0;
             }
         };
-        let mut by_token: Vec<(String, Vec<(&Item, TurnPayload, Turn)>)> = Vec::new();
+        type TokenBatch<'a> = (String, Vec<(&'a Item, TurnPayload, Turn)>);
+        let mut by_token: Vec<TokenBatch<'_>> = Vec::new();
         let mut bad = Vec::new();
         for item in &items {
             let Some((payload, turn)) = item_turn(item) else {

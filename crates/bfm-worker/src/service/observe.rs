@@ -439,6 +439,7 @@ impl<S: StorageLike + 'static> Worker<S> {
                     chunk_hash: None,
                     observed_at: turns.last().map(|t| t.at.clone()),
                     provenance: Provenance::default(),
+                    actor: Some(p.actor().clone()),
                     turns: self.batch_turns(
                         &namespace,
                         &observation_ids,
@@ -611,11 +612,13 @@ impl<S: StorageLike + 'static> Worker<S> {
         let now = || self.now();
         let judge = policy.judge_enabled.then(|| LlmJudge(&self.client));
         let judge = &judge;
+        let actor = p.actor().clone();
         let successor = |fact: CorrectionSuccessorFact| -> TransportFuture<'_, Result<Option<MemoryFile>, StoreError>> {
             let wiring = wiring.as_deref();
             let namespace = namespace.clone();
             let namespaces = read.to_vec();
             let session_key = session_key.to_owned();
+            let actor = actor.clone();
             let now = &now;
             Box::pin(async move {
                 let attrs = fact.structured_attributes.as_ref().and_then(|v| {
@@ -663,6 +666,7 @@ impl<S: StorageLike + 'static> Worker<S> {
                         chunk_hash: None,
                         observed_at: None,
                         provenance: Provenance::default(),
+                        actor: Some(actor),
                         turns: Vec::new(),
                     },
                     &mut |_| {},

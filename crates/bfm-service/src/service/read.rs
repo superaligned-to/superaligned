@@ -50,7 +50,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     /// Groups `items`, each an id and its content, by near-duplicate.
     pub async fn duplicate_groups(
         &self,
-        p: Permit<'_, Read>,
+        _p: Permit<'_, Read>,
         items: &[(String, String)],
     ) -> Result<BTreeMap<String, Vec<String>>, Fault> {
         if items.is_empty() {

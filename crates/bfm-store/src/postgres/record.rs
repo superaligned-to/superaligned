@@ -13,7 +13,7 @@ pub(super) const COUNTER_COLUMNS: &str =
 
 pub(super) const RECORDS: &str = "nodes left join node_counters on node_id = id where revision_to is null and content is not null";
 
-const PROVENANCE: [&str; 2] = ["source", "sources"];
+const PROVENANCE: [&str; 3] = ["source", "sources", "actor"];
 
 const MAX_SAFE: f64 = 9_007_199_254_740_992.0;
 

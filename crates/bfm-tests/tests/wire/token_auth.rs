@@ -759,6 +759,28 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
     assert_eq!(write_res.status, 200, "{}", write_res.body);
     let written: Value = serde_json::from_str(&write_res.body).unwrap_or(Value::Null);
     let id = written["id"].as_str().unwrap_or_else(|| panic!("{written}"));
+    let read_back = send(
+        port,
+        &Req {
+            label: "GET /v1/memories/{id}".to_owned(),
+            method: "GET",
+            target: format!("/v1/memories/{id}"),
+            kind: "application/json",
+            body: String::new(),
+        },
+        &bearer(full_default_secret),
+    )
+    .await;
+    assert_eq!(read_back.status, 200, "{}", read_back.body);
+    let got: Value = serde_json::from_str(&read_back.body).unwrap_or(Value::Null);
+    assert_eq!(
+        got["frontmatter"]["actor"]["principal"], "bob",
+        "provenance actor principal must come from token, not body: {got}"
+    );
+    assert_eq!(
+        got["frontmatter"]["actor"]["token"], "bob-full-default",
+        "provenance actor token must come from token, not body: {got}"
+    );
 
     // 4. Lifecycle (`forget`, `confirm`) and `purge` write audit entries with `actor` and `graph`.
     let forget_res = send(

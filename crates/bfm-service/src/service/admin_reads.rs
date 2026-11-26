@@ -504,6 +504,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             return Err(Fault::bad_request("until is before since"));
         }
         if let Some(v) = &req.token_id {
+            if admin.is_none() {
+                return Err(Fault::service(
+                    crate::fault::ServiceCode::Forbidden,
+                    "tokenId filter is not authorized: catalog scope admin is required",
+                ));
+            }
             identity_filter("tokenId", v)?;
         }
         let cursor = match &req.cursor {
