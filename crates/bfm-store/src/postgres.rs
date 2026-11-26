@@ -94,14 +94,14 @@ const SELECT_SCHEMA_REVISION: &str =
 const SELECT_PROJECTION_REVISION: &str =
     "select projection_revision::text as revision from schema_version where singleton";
 const INSERT_DOCUMENT: &str = "insert into documents(key, body) values ($1, $2) on conflict(key) do update set body = excluded.body";
-const SELECT_MEMORY_COLUMNS: &str = "select id, namespace, frontmatter::text, content from ";
+const SELECT_MEMORY_COLUMNS: &str = "select id, frontmatter::text, content from ";
 const SELECT_MEMORY_VERSION: &str = "select version::text as version from memories where id = $1";
 const SELECT_ROW_FOR_UPDATE: &str =
-    "select id, namespace, frontmatter::text, content from memories where id = $1 for update";
-const INSERT_MEMORY: &str = "insert into memories(id, namespace, frontmatter, content) values ($1, $2, $3::text::jsonb, $4) on conflict(id) do update set frontmatter = excluded.frontmatter, content = excluded.content, version = gen_random_uuid() where memories.namespace = excluded.namespace returning id";
+    "select id, frontmatter::text, content from memories where id = $1 for update";
+const INSERT_MEMORY: &str = "insert into memories(id, frontmatter, content) values ($1, $2::text::jsonb, $3) on conflict(id) do update set frontmatter = excluded.frontmatter, content = excluded.content, version = gen_random_uuid() where memories.frontmatter->>'namespace' = excluded.frontmatter->>'namespace' returning id";
 const UPDATE_MEMORY_FRONTMATTER: &str =
     "update memories set frontmatter = $2::text::jsonb, version = gen_random_uuid() where id = $1";
-const MOVE_MEMORY: &str = "update memories set namespace = $2, frontmatter = $3::text::jsonb, content = $4, version = gen_random_uuid() where id = $1";
+const MOVE_MEMORY: &str = "update memories set frontmatter = $2::text::jsonb, content = $3, version = gen_random_uuid() where id = $1";
 const DELETE_MEMORY: &str = "delete from memories where id = $1";
 
 /// A database-class failure the way `PersistenceError` reads: the registry
@@ -901,11 +901,11 @@ impl Backend {
 
     pub(crate) fn file_from_row(&self, row: &Row) -> Result<MemoryFile, StoreError> {
         let id: String = row.get(0);
-        let frontmatter_text: String = row.get(2);
+        let frontmatter_text: String = row.get(1);
         Ok(MemoryFile {
             locator: self.locator_for(&id),
             frontmatter: frontmatter_from_json(&frontmatter_text)?,
-            content: row.get(3),
+            content: row.get(2),
         })
     }
 
@@ -970,12 +970,9 @@ impl Backend {
             .id()
             .filter(|id| !id.is_empty())
             .ok_or_else(|| StoreError::message("Memory id and namespace are required"))?;
-        let namespace = write
-            .frontmatter
-            .get("namespace")
-            .and_then(Value::as_str)
-            .filter(|namespace| !namespace.is_empty())
-            .ok_or_else(|| StoreError::message("Memory id and namespace are required"))?;
+        if namespace_of(&write.frontmatter).is_empty() {
+            return Err(StoreError::message("Memory id and namespace are required"));
+        }
         let frontmatter = frontmatter_json(&write.frontmatter).to_string();
         let content = write.content.trim();
         self.transaction_result(|| async {
@@ -990,7 +987,7 @@ impl Backend {
                 .map(|row| self.file_from_row(row))
                 .transpose()?;
             let rows = client
-                .query(INSERT_MEMORY, &[&id, &namespace, &frontmatter, &content])
+                .query(INSERT_MEMORY, &[&id, &frontmatter, &content])
                 .await
                 .map_err(store_error)?;
             if rows.is_empty() {
@@ -1027,14 +1024,14 @@ impl Backend {
                 return Ok(None);
             };
             let before = self.file_from_row(row)?;
-            let namespace: String = row.get(1);
+            let namespace = namespace_of(&before.frontmatter).to_owned();
             if let Some(patched) = patch.get("namespace")
                 && patched.as_str() != Some(namespace.as_str())
             {
                 return Err(StoreError::message("Cannot change a memory namespace"));
             }
-            let mut merged = frontmatter_from_json(&row.get::<_, String>(2))?;
-            let content: String = row.get(3);
+            let mut merged = before.frontmatter.clone();
+            let content = before.content.clone();
             for (key, value) in patch.entries() {
                 merged.set(key, value.clone());
             }
@@ -1076,19 +1073,15 @@ impl Backend {
         write: &MemoryWrite,
     ) -> Result<MemoryFile, StoreError> {
         let id = self.id_for(&src.locator)?;
-        let namespace = write
-            .frontmatter
-            .get("namespace")
-            .and_then(Value::as_str)
-            .filter(|namespace| !namespace.is_empty());
-        let Some(namespace) = namespace else {
+        let namespace = namespace_of(&write.frontmatter);
+        if namespace.is_empty() {
             return Err(StoreError::message("Invalid memory move identity"));
-        };
+        }
         if src.frontmatter.id() != Some(id.as_str()) || write.frontmatter.id() != Some(id.as_str())
         {
             return Err(StoreError::message("Invalid memory move identity"));
         }
-        let src_namespace = src.frontmatter.get("namespace").and_then(Value::as_str);
+        let src_namespace = namespace_of(&src.frontmatter);
         self.transaction_result(|| async {
             let client = self.active_client()?;
             let rows = client
@@ -1098,12 +1091,12 @@ impl Backend {
             let Some(row) = rows.first() else {
                 return Err(StoreError::message("Memory no longer exists"));
             };
-            let current_namespace: String = row.get(1);
-            if current_namespace == namespace {
-                return self.file_from_row(row);
-            }
             let current = self.file_from_row(row)?;
-            if Some(current_namespace.as_str()) != src_namespace
+            let current_namespace = namespace_of(&current.frontmatter);
+            if current_namespace == namespace {
+                return Ok(current);
+            }
+            if current_namespace != src_namespace
                 || current.content != src.content
                 || !current.frontmatter.same_ignoring_use(&src.frontmatter)
             {
@@ -1114,7 +1107,7 @@ impl Backend {
             let content = write.content.trim();
             let frontmatter = frontmatter_json(&write.frontmatter).to_string();
             client
-                .execute(MOVE_MEMORY, &[&id, &namespace, &frontmatter, &content])
+                .execute(MOVE_MEMORY, &[&id, &frontmatter, &content])
                 .await
                 .map_err(store_error)?;
             let after = MemoryFile {
@@ -1122,7 +1115,7 @@ impl Backend {
                 frontmatter: write.frontmatter.clone(),
                 content: content.to_owned(),
             };
-            self.lock_stats_namespaces(&current_namespace, namespace)
+            self.lock_stats_namespaces(current_namespace, namespace)
                 .await?;
             self.stats_delta(Some(&current), None).await?;
             self.stats_delta(None, Some(&after)).await?;
@@ -1180,6 +1173,13 @@ fn parse_cached_file(value: &str, locator: &str, id: &str) -> Option<MemoryFile>
     })
 }
 
+fn namespace_of(frontmatter: &MemoryFrontmatter) -> &str {
+    frontmatter
+        .get("namespace")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
 fn frontmatter_json(frontmatter: &MemoryFrontmatter) -> Value {
     Value::Object(
         frontmatter
@@ -1230,18 +1230,6 @@ impl PostgresStore {
 
     pub(crate) fn backend(&self) -> Arc<Backend> {
         Arc::clone(&self.storage.backend)
-    }
-
-    pub async fn only_default(&self) -> Result<(), StoreError> {
-        let backend = &self.storage.backend;
-        let conn = backend.pool.acquire().await?;
-        let rows = conn
-            .client()
-            .query(crate::old_namespaces::FOUND, &[])
-            .await
-            .map_err(store_error)?;
-        let found: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
-        crate::old_namespaces::only_default(&found, backend.schema())
     }
 
     pub async fn stored_settings(&self) -> Result<Option<(&'static str, String)>, StoreError> {
@@ -1360,12 +1348,9 @@ impl StorageLike for PostgresStorage {
         namespace: Option<&str>,
     ) -> Result<Option<MemoryFile>, StoreError> {
         let memory = self.backend.cached_memory(id).await?;
-        Ok(match namespace {
-            None => memory,
-            Some(namespace) => memory.filter(|file| {
-                file.frontmatter.get("namespace").and_then(Value::as_str) == Some(namespace)
-            }),
-        })
+        Ok(memory.filter(|file| {
+            namespace.is_none_or(|namespace| namespace_of(&file.frontmatter) == namespace)
+        }))
     }
 
     async fn get_memory_for_update(
@@ -1393,7 +1378,7 @@ impl StorageLike for PostgresStorage {
         let statement = match namespace {
             None => format!("{SELECT_MEMORY_COLUMNS}memories order by id collate \"C\""),
             Some(_) => format!(
-                "{SELECT_MEMORY_COLUMNS}memories where namespace = $1 order by id collate \"C\""
+                "{SELECT_MEMORY_COLUMNS}memories where frontmatter->>'namespace' = $1 order by id collate \"C\""
             ),
         };
         let rows = match namespace {
@@ -1430,7 +1415,7 @@ impl StorageLike for PostgresStorage {
             .await?
             .client()
             .query(
-                "select id, version::text from memories where namespace = any($1)",
+                "select id, version::text from memories where frontmatter->>'namespace' = any($1)",
                 &[&namespaces],
             )
             .await
@@ -1464,14 +1449,16 @@ impl StorageLike for PostgresStorage {
         &self,
         namespaces: &[String],
     ) -> Result<Option<Vec<GraphFacts>>, StoreError> {
-        self.stored_graph("namespace", namespaces).await.map(Some)
+        self.stored_graph("m.frontmatter->>'namespace'", namespaces)
+            .await
+            .map(Some)
     }
 
     async fn graph_facts_by_ids(
         &self,
         ids: &[String],
     ) -> Result<Option<Vec<GraphFacts>>, StoreError> {
-        self.stored_graph("id", ids).await.map(Some)
+        self.stored_graph("n.id", ids).await.map(Some)
     }
 
     async fn current_entity_counts(

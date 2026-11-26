@@ -9,7 +9,7 @@ update memories as m set frontmatter = m.frontmatter || jsonb_build_object(
     'lastAccessed', greatest(coalesce(m.frontmatter->>'lastAccessed', ''), $3::text)),
   version = gen_random_uuid()
 from bumps, locked where m.id = bumps.id and locked.id = m.id
-returning m.namespace, locked.frontmatter::text, m.frontmatter::text";
+returning locked.frontmatter::text, m.frontmatter::text";
 
 pub(super) const RECORD_RECURRENCE_SQL: &str =
     "update memories set frontmatter = frontmatter || jsonb_build_object(
@@ -44,11 +44,10 @@ impl Backend {
                 Vec<(MemoryFrontmatter, MemoryFrontmatter)>,
             >::new();
             for row in &rows {
-                let namespace: String = row.get(0);
-                let before = frontmatter_from_json(&row.get::<_, String>(1))?;
-                let after = frontmatter_from_json(&row.get::<_, String>(2))?;
+                let before = frontmatter_from_json(&row.get::<_, String>(0))?;
+                let after = frontmatter_from_json(&row.get::<_, String>(1))?;
                 namespaces
-                    .entry(crate::stats::key(&namespace))
+                    .entry(crate::stats::key(namespace_of(&after)))
                     .or_default()
                     .push((before, after));
             }
@@ -135,9 +134,7 @@ impl Backend {
     ) -> Result<(), StoreError> {
         let ns = after
             .or(before)
-            .and_then(|file| file.frontmatter.get("namespace"))
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+            .map_or("", |file| namespace_of(&file.frontmatter));
         let key = crate::stats::key(ns);
         self.lock(&format!("state:{key}")).await?;
         let client = self.active_client()?;
@@ -178,7 +175,7 @@ impl PostgresStorage {
             .await?
             .client()
             .query(
-                "select id,frontmatter::text from memories where namespace=$1 and id=any($2)",
+                "select id,frontmatter::text from memories where frontmatter->>'namespace'=$1 and id=any($2)",
                 &[&namespace, &ids],
             )
             .await

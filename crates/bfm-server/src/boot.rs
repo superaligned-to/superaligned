@@ -185,7 +185,6 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
             })
             .await
             .map_err(fail)?;
-            store.only_default().await.map_err(fail)?;
             if let Some((key, body)) = store.stored_settings().await.map_err(fail)? {
                 return Err(BootError(bfm_service::config::stored_settings_refusal(
                     key,

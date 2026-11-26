@@ -12,6 +12,8 @@ const PLAIN: &str = r#"coalesce((coalesce(frontmatter->'status','null'::jsonb) i
 
 const KEY: &str = r#"((coalesce(case when jsonb_typeof(frontmatter->'created')='string' then frontmatter->>'created' end,'')||':'||coalesce(case when jsonb_typeof(frontmatter->'id')='string' then frontmatter->>'id' end,'')) collate "C")"#;
 
+const NS: &str = "frontmatter->>'namespace'";
+
 const ENTITY: &str =
     "case when jsonb_typeof(frontmatter->'entityRef')='string' then frontmatter->>'entityRef' end";
 
@@ -23,19 +25,13 @@ pub(super) fn indexes() -> [(&'static str, String); 4] {
         )
     };
     [
-        make(
-            "memories_namespace_id_c",
-            r#"(namespace, id collate "C")"#.to_owned(),
-        ),
-        make("memories_list_key", format!("(namespace, {KEY})")),
+        make("memories_id_c", r#"(id collate "C")"#.to_owned()),
+        make("memories_list_key", format!("({KEY})")),
         make(
             "memories_list_plain",
-            format!("(namespace, (frontmatter->>'created')) where {PLAIN}"),
+            format!("((frontmatter->>'created')) where {PLAIN}"),
         ),
-        make(
-            "memories_list_irregular",
-            format!("(namespace) where not {PLAIN}"),
-        ),
+        make("memories_list_irregular", format!("(id) where not {PLAIN}")),
     ]
 }
 
@@ -155,7 +151,7 @@ impl PostgresStorage {
         loop {
             let rows = {
                 let mut sql = format!(
-                    "select id, namespace, frontmatter::text, content, {KEY} from memories where namespace = $1"
+                    "select id, frontmatter::text, content, {KEY} from memories where {NS} = $1"
                 );
                 let mut params: Vec<&(dyn ToSql + Sync)> = vec![&ns];
                 if let Some(c) = &cursor {
@@ -176,11 +172,11 @@ impl PostgresStorage {
             };
             let full = i64::try_from(rows.len()).unwrap_or(i64::MAX) == batch;
             for row in &rows {
-                let key: String = row.get(4);
+                let key: String = row.get(3);
                 let file = self.backend.file_from_row(row)?;
                 cursor = Some(key.clone());
                 if is_current(&file.frontmatter, now_ms) {
-                    out.push((key, row.get(1), file));
+                    out.push((key, ns.to_owned(), file));
                     if out.len() >= need {
                         return Ok(out);
                     }
@@ -220,7 +216,7 @@ impl PostgresStorage {
         let n = params.len() + 1;
         if by_entity {
             let sql = format!(
-                "select namespace, {group}, count(*) from memories where namespace = any($1) and {PLAIN} and (frontmatter->>'created') <= ${n}{filter} group by 1, 2"
+                "select {NS}, {group}, count(*) from memories where {NS} = any($1) and {PLAIN} and (frontmatter->>'created') <= ${n}{filter} group by 1, 2"
             );
             let mut p = params.clone();
             p.push(&now);
@@ -229,13 +225,13 @@ impl PostgresStorage {
             }
         } else {
             let all = format!(
-                "select namespace, count(*) from memories where namespace = any($1) and {PLAIN}{filter} group by 1"
+                "select {NS}, count(*) from memories where {NS} = any($1) and {PLAIN}{filter} group by 1"
             );
             for r in c.query(&all, &params).await.map_err(store_error)? {
                 add(r.get(0), None, r.get(1));
             }
             let future = format!(
-                "select namespace, count(*) from memories where namespace = any($1) and {PLAIN} and (frontmatter->>'created') > ${n}{filter} group by 1"
+                "select {NS}, count(*) from memories where {NS} = any($1) and {PLAIN} and (frontmatter->>'created') > ${n}{filter} group by 1"
             );
             let mut p = params.clone();
             p.push(&now);
@@ -245,7 +241,7 @@ impl PostgresStorage {
         }
 
         let irregular = format!(
-            "select id, namespace, frontmatter::text, '' from memories where namespace = any($1) and not {PLAIN}{filter}"
+            "select id, frontmatter::text, '', {NS} from memories where {NS} = any($1) and not {PLAIN}{filter}"
         );
         for r in c.query(&irregular, &params).await.map_err(store_error)? {
             let file = self.backend.file_from_row(&r)?;
@@ -260,7 +256,7 @@ impl PostgresStorage {
             } else {
                 None
             };
-            add(r.get(1), e, 1);
+            add(r.get(3), e, 1);
         }
         Ok(t)
     }

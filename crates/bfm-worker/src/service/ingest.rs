@@ -1,6 +1,7 @@
 use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::json::num;
 use bfm_core::log;
+use bfm_core::namespaces::NAMESPACE;
 use bfm_core::source_turn::SourceTurn;
 use bfm_core::temporal::{iso_instant, parse_instant};
 use bfm_store::ingest_queue::{
@@ -334,7 +335,7 @@ fn prepare(
         external_id: c.external.clone(),
         session: c.session.clone(),
         actor: Some(c.actor.clone()),
-        ..NewItem::queued(ctx.write_namespace, c.source, c.kind, &c.at, String::new())
+        ..NewItem::queued(c.source, c.kind, &c.at, String::new())
     };
     match c.kind {
         KIND_TURN => prepare_turn(ctx, agent, c, base, never_store),
@@ -536,7 +537,7 @@ impl<S: StorageLike + 'static> Worker<S> {
             }
         }
         let store = queue_store(self.data_dir())?;
-        let stats = store.stats(None).await?;
+        let stats = store.stats().await?;
         let depth = stats.queued + stats.claimed;
         let room = u64::from(self.cfg().ingest_queue_max_depth).saturating_sub(depth);
         Ok(IngestOut {
@@ -617,11 +618,11 @@ impl<S: StorageLike + 'static> Worker<S> {
 
     async fn run_work(&self, item: &Item) -> Result<(), String> {
         let work: Work = serde_json::from_str(&item.payload).map_err(|e| e.to_string())?;
-        let read = [bfm_core::namespaces::NAMESPACE.to_owned()];
+        let read = [NAMESPACE.to_owned()];
         let ctx = AccessContext {
             token_id: &work.access.token_id,
             read_namespaces: &read,
-            write_namespace: bfm_core::namespaces::NAMESPACE,
+            write_namespace: NAMESPACE,
             capabilities: Capabilities {
                 admin: work.access.admin,
             },
@@ -645,8 +646,7 @@ impl<S: StorageLike + 'static> Worker<S> {
                 let slug = text_of(&work.body, "slug").map_or_else(
                     || {
                         let seed = item.external_id.clone().unwrap_or_else(|| text.to_owned());
-                        let hex =
-                            sha256_hex(&format!("{}\0{}\0{seed}", item.namespace, item.source));
+                        let hex = sha256_hex(&format!("{NAMESPACE}\0{}\0{seed}", item.source));
                         format!("ingest-{}", &hex[..12])
                     },
                     str::to_owned,

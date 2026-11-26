@@ -329,7 +329,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             "backup".to_owned(),
             crate::backup::health(sink, now_ms).await,
         ));
-        out.push(("queue".to_owned(), self.queue_health(&ns).await));
+        out.push(("queue".to_owned(), self.queue_health().await));
         Ok(Value::Object(out.into_iter().collect()))
     }
 

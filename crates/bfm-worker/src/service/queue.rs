@@ -32,7 +32,6 @@ pub(super) const LEASE_SECS: u32 = 300;
 pub const DONE_RETENTION_DAYS: u32 = 7;
 const GROUPS_PER_TICK: usize = 64;
 const CLAIM_PER_SESSION: usize = 1_000;
-const UNKNOWN_NAMESPACE: &str = "unknown";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -178,7 +177,6 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
             claimed_by: Some(self.worker.clone()),
             lease_until_ms: Some(now + lease),
             ..NewItem::queued(
-                namespace,
                 SOURCE_OBSERVE,
                 KIND_TURN,
                 at,
@@ -320,14 +318,11 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
             Ok(groups) => {
                 for g in groups {
                     let Some(session) = g.session else { continue };
-                    let key = key_of(&g.namespace, &session);
+                    let key = key_of(NAMESPACE, &session);
                     if self.buffer.lock().snapshot(&key).is_some() {
                         continue;
                     }
-                    if self
-                        .rehydrate(&store, &key, &g.namespace, &session, now)
-                        .await
-                    {
+                    if self.rehydrate(&store, &key, &session, now).await {
                         loaded += 1;
                     }
                 }
@@ -353,14 +348,12 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
         &self,
         store: &bfm_store::registry::AnyStateStore,
         key: &str,
-        namespace: &str,
         session: &str,
         now: i64,
     ) -> bool {
         let (_, lease, _) = self.queue_limits();
         let claim = Claim {
             kind: Some(KIND_TURN),
-            namespace: Some(namespace),
             session: Some(session),
         };
         let items = match store
@@ -509,7 +502,6 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
                         status: Status::Failed,
                         last_error: Some(reason.to_owned()),
                         ..NewItem::queued(
-                            UNKNOWN_NAMESPACE,
                             "pending-import",
                             KIND_TURN,
                             &iso_instant(opened).unwrap_or_default(),
@@ -596,7 +588,6 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
                     session: Some(session.to_owned()),
                     actor: tok,
                     ..NewItem::queued(
-                        namespace,
                         "pending-import",
                         KIND_TURN,
                         &t.at,

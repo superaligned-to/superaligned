@@ -51,7 +51,6 @@ pub async fn open_backend(cfg: &Config) -> Result<Backend, String> {
             })
             .await
             .map_err(|e| e.to_string())?;
-            store.only_default().await.map_err(|e| e.to_string())?;
             let vectors = ensure_vector_schema(&store)
                 .await
                 .map_err(|e| e.to_string())?;

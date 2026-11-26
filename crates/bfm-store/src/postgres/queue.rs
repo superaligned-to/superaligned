@@ -8,28 +8,27 @@ use crate::ingest_queue::{
 };
 use crate::port::StoreError;
 
-const COLUMNS: &str = "id, namespace, source, kind, external_id, at, session, actor, payload, status, attempts, claimed_by, lease_until_ms, not_before_ms, last_error, created_ms, updated_ms";
+const COLUMNS: &str = "id, source, kind, external_id, at, session, actor, payload, status, attempts, claimed_by, lease_until_ms, not_before_ms, last_error, created_ms, updated_ms";
 
 fn item_of(row: &Row) -> Item {
-    let status: String = row.get(9);
+    let status: String = row.get(8);
     Item {
         id: row.get(0),
-        namespace: row.get(1),
-        source: row.get(2),
-        kind: row.get(3),
-        external_id: row.get(4),
-        at: row.get(5),
-        session: row.get(6),
-        actor: row.get(7),
-        payload: row.get(8),
+        source: row.get(1),
+        kind: row.get(2),
+        external_id: row.get(3),
+        at: row.get(4),
+        session: row.get(5),
+        actor: row.get(6),
+        payload: row.get(7),
         status: Status::parse(&status).unwrap_or(Status::Failed),
-        attempts: row.get(10),
-        claimed_by: row.get(11),
-        lease_until_ms: row.get(12),
-        not_before_ms: row.get(13),
-        last_error: row.get(14),
-        created_ms: row.get(15),
-        updated_ms: row.get(16),
+        attempts: row.get(9),
+        claimed_by: row.get(10),
+        lease_until_ms: row.get(11),
+        not_before_ms: row.get(12),
+        last_error: row.get(13),
+        created_ms: row.get(14),
+        updated_ms: row.get(15),
     }
 }
 
@@ -64,11 +63,10 @@ impl IngestQueueStore for PostgresStateStore {
             let status = item.status.as_str();
             let inserted = client
                 .query_opt(
-                    "insert into ingest_queue(namespace, source, kind, external_id, at, session, actor, payload, status, last_error, claimed_by, lease_until_ms, created_ms, updated_ms) \
-                     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13) \
+                    "insert into ingest_queue(source, kind, external_id, at, session, actor, payload, status, last_error, claimed_by, lease_until_ms, created_ms, updated_ms) \
+                     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12) \
                      on conflict do nothing returning id",
                     &[
-                        &item.namespace,
                         &item.source,
                         &item.kind,
                         &item.external_id,
@@ -90,8 +88,8 @@ impl IngestQueueStore for PostgresStateStore {
                 None => {
                     let row = client
                         .query_one(
-                            "select id from ingest_queue where namespace = $1 and source = $2 and external_id = $3",
-                            &[&item.namespace, &item.source, &item.external_id],
+                            "select id from ingest_queue where source = $1 and external_id = $2",
+                            &[&item.source, &item.external_id],
                         )
                         .await
                         .map_err(store_error)?;
@@ -120,9 +118,8 @@ impl IngestQueueStore for PostgresStateStore {
                     "with picked as (select id from ingest_queue \
                      where status = 'queued' and not_before_ms <= $1 \
                      and ($4::text is null or kind = $4) \
-                     and ($5::text is null or namespace = $5) \
-                     and ($6::text is null or session = $6) \
-                     order by id limit $7 for update skip locked) \
+                     and ($5::text is null or session = $5) \
+                     order by id limit $6 for update skip locked) \
                      update ingest_queue q set status = 'claimed', claimed_by = $2, lease_until_ms = $3, updated_ms = $1 \
                      from picked where q.id = picked.id returning {}",
                     COLUMNS
@@ -136,7 +133,6 @@ impl IngestQueueStore for PostgresStateStore {
                     &worker,
                     &until,
                     &filter.kind,
-                    &filter.namespace,
                     &filter.session,
                     &limit,
                 ],
@@ -180,9 +176,9 @@ impl IngestQueueStore for PostgresStateStore {
         let rows = work
             .client()
             .query(
-                "select namespace, session, count(*), min(created_ms), max(created_ms) from ingest_queue \
+                "select session, count(*), min(created_ms), max(created_ms) from ingest_queue \
                  where status = 'queued' and kind = $1 and not_before_ms <= $2 \
-                 group by namespace, session order by min(created_ms) limit $3",
+                 group by session order by min(created_ms) limit $3",
                 &[&kind, &now_ms, &limit],
             )
             .await
@@ -190,11 +186,10 @@ impl IngestQueueStore for PostgresStateStore {
         Ok(rows
             .iter()
             .map(|r| Group {
-                namespace: r.get(0),
-                session: r.get(1),
-                queued: unsigned(r.get(2)),
-                oldest_ms: r.get(3),
-                newest_ms: r.get(4),
+                session: r.get(0),
+                queued: unsigned(r.get(1)),
+                oldest_ms: r.get(2),
+                newest_ms: r.get(3),
             })
             .collect())
     }
@@ -302,14 +297,13 @@ impl IngestQueueStore for PostgresStateStore {
         Ok(n)
     }
 
-    async fn stats(&self, namespace: Option<&str>) -> Result<Stats, StoreError> {
+    async fn stats(&self) -> Result<Stats, StoreError> {
         let work = self.backend().work_client().await?;
         let rows = work
             .client()
             .query(
-                "select status, count(*), min(case when status = 'queued' then created_ms end) from ingest_queue \
-                 where ($1::text is null or namespace = $1) group by status",
-                &[&namespace],
+                "select status, count(*), min(case when status = 'queued' then created_ms end) from ingest_queue group by status",
+                &[],
             )
             .await
             .map_err(store_error)?;
@@ -334,7 +328,6 @@ impl IngestQueueStore for PostgresStateStore {
     async fn list(
         &self,
         status: Option<Status>,
-        namespace: Option<&str>,
         after: i64,
         limit: usize,
     ) -> Result<Vec<Item>, StoreError> {
@@ -345,23 +338,23 @@ impl IngestQueueStore for PostgresStateStore {
             .client()
             .query(
                 &format!(
-                    "select {COLUMNS} from ingest_queue where id > $1 and ($2::text is null or status = $2) and ($3::text is null or namespace = $3) order by id limit $4"
+                    "select {COLUMNS} from ingest_queue where id > $1 and ($2::text is null or status = $2) order by id limit $3"
                 ),
-                &[&after, &status, &namespace, &limit],
+                &[&after, &status, &limit],
             )
             .await
             .map_err(store_error)?;
         Ok(rows.iter().map(item_of).collect())
     }
 
-    async fn retry_failed(&self, namespace: Option<&str>, now_ms: i64) -> Result<u64, StoreError> {
+    async fn retry_failed(&self, now_ms: i64) -> Result<u64, StoreError> {
         let work = self.backend().work_client().await?;
         let n = work
             .client()
             .execute(
                 "update ingest_queue set status = 'queued', attempts = 0, not_before_ms = 0, last_error = null, updated_ms = $1 \
-                 where status = 'failed' and ($2::text is null or namespace = $2)",
-                &[&now_ms, &namespace],
+                 where status = 'failed'",
+                &[&now_ms],
             )
             .await
             .map_err(store_error)?;

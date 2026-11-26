@@ -583,6 +583,9 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
         format!("drop table {schema}.graph_nodes"),
         format!("alter table {schema}.schema_version drop column projection_revision"),
         format!("alter table {schema}.memories drop column version"),
+        format!(
+            "alter table {schema}.memories add column namespace text not null default 'default'"
+        ),
         format!("update {schema}.schema_version set version = 1"),
     ] {
         admin
@@ -680,10 +683,13 @@ async fn opening_a_version_three_store_backfills_its_graph_and_resumes() {
         format!("drop table {schema}.ingest_queue"),
         format!("drop table {schema}.graph_edges"),
         format!("drop table {schema}.graph_nodes"),
+        format!(
+            "alter table {schema}.memories add column namespace text not null default 'default'"
+        ),
         format!("update {schema}.schema_version set version = 3"),
         format!(
-            "insert into {schema}.memories(id, namespace, frontmatter, content) \
-             select 'g' || lpad(i::text, 4, '0'), 'team', jsonb_build_object( \
+            "insert into {schema}.memories(id, frontmatter, content) \
+             select 'g' || lpad(i::text, 4, '0'), jsonb_build_object( \
                'id', 'g' || lpad(i::text, 4, '0'), 'namespace', 'team', 'category', 'fact', \
                'created', '2026-03-01T00:00:00.000Z', 'updated', '2026-03-01T00:00:00.000Z', \
                'source', 'test', 'entityRef', 'svc-' || (i / 20), 'threadId', 't' || (i / 4), \

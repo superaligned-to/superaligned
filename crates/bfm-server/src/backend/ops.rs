@@ -142,18 +142,18 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 after: qstr(url, "cursor"),
                 limit: q_num(c, "limit"),
             };
-            svc.ingest_queue_items(p, &req)
+            svc.ingest_queue_items(&req)
                 .await
                 .map(Out::Json)
                 .map_err(|f| fail_of(&f))
         }
         "GET /v1/ingest-queue/stats" => svc
-            .ingest_queue_stats(p)
+            .ingest_queue_stats()
             .await
             .map(Out::Json)
             .map_err(|f| fail_of(&f)),
         "POST /v1/ingest-queue/retry" => svc
-            .ingest_queue_retry(p)
+            .ingest_queue_retry()
             .await
             .map(Out::Json)
             .map_err(|f| fail_of(&f)),
