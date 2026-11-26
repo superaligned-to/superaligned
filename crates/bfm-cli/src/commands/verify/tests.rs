@@ -309,6 +309,27 @@ fn the_disclosure_names_destination_billing_and_makes_no_call() {
     assert!(rig.calls().is_empty());
 }
 
+#[tokio::test]
+async fn a_harness_provider_is_verified_with_one_call_and_no_tools_probe() {
+    let rig = Rig::new(Ok(FACTS));
+    let raw = "data_dir = \"/tmp/nm-verify-none\"\nembedding_driver = \"none\"\nllm_provider = \"claude-code\"\n";
+    let v = bfm_core::toml_json::parse(raw).unwrap_or(Value::Null);
+    let c = parse_config(&v, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
+    let lines = disclose(&c, &items(&c), false, &DoctorOpts::default());
+    assert_eq!(
+        lines.first().map(String::as_str),
+        Some(
+            "extraction + judge claude-code/default: 1 call to the default model, the claude-code CLI, billing: your claude-code login"
+        )
+    );
+    let r = go(&c, &rig, None).await;
+    assert_eq!(
+        r.res,
+        [Outcome::Verified("answered the structured task".to_owned())]
+    );
+    assert_eq!(rig.calls(), ["text:"]);
+}
+
 #[test]
 fn pending_routes_read_configured_not_verified() {
     let c = cfg("");
