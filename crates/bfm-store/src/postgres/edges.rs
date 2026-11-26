@@ -13,8 +13,7 @@ use crate::port::StoreError;
 const EDGE_COLUMNS: &str =
     "id, type, src, dst, properties::text, valid_at, invalid_at, provenance::text";
 
-const LOCK_ENDPOINTS: &str =
-    "select id from nodes where id = any($1) and revision_to is null for share";
+const LOCK_ENDPOINTS: &str = "select id from nodes where id = any($1) and revision_to is null order by id collate \"C\" for share";
 
 const INSERT_EDGE: &str = "insert into edges(id, revision_from, type, src, dst, properties, valid_at, invalid_at, provenance) \
 values ($1, -1, $2, $3, $4, $5::text::jsonb, $6, $7, $8::text::jsonb)";
@@ -34,7 +33,8 @@ const DROP_UNSEEN_EDGE: &str = "delete from edges where id = $1 and revision_fro
 
 const LINKS: &str = r#"{"field":"links"}"#;
 
-const LIVE_TARGETS: &str = "live as (select id from nodes where id = any($3::text[]) and revision_to is null for key share)";
+const LIVE_TARGETS: &str = "live as (select i.id from node_ids i join nodes n on n.id = i.id and n.revision_to is null \
+where i.id = any($3::text[]) for key share of i)";
 
 const INSERT_LINKS: &str = "insert into edges(id, revision_from, type, src, dst, properties, provenance) \
 select gen_random_uuid()::text, -1, w.kind, $1::text, w.dst, w.props::jsonb, $5::text::jsonb \
@@ -44,7 +44,7 @@ const CLOSE_LINKS: &str = "gone as (delete from edges where src = $1 and provena
 closed as (update edges set revision_to = -1 where src = $1 and provenance = $5::text::jsonb and revision_to is null and revision_from >= 0)";
 
 const INSERT_INCOMING: &str = "sources as (select n.id, n.properties from graph_edges g join nodes n on n.id = g.memory_id and n.revision_to is null \
-where g.target = $1 and g.memory_id <> $1 for key share of n), \
+join node_ids i on i.id = n.id where g.target = $1 and g.memory_id <> $1 for key share of i), \
 incoming as (insert into edges(id, revision_from, type, src, dst, properties, provenance) \
 select gen_random_uuid()::text, -1, l.kind, l.src, $1::text, l.props, $5::text::jsonb from (\
 select distinct s.id as src, item->>'kind' as kind, item - 'kind' - 'targetId' as props from sources s \
@@ -113,25 +113,29 @@ impl Backend {
         Ok(())
     }
 
-    async fn write_edge(&self, statement: &str, edge: &Edge) -> Result<(), StoreError> {
-        let client = self.active_client()?;
+    async fn lock_endpoints(&self, edge: &Edge) -> Result<(), StoreError> {
         let mut ends = vec![edge.from.as_str(), edge.to.as_str()];
         ends.dedup();
-        let live = client
+        let live = self
+            .active_client()?
             .query(LOCK_ENDPOINTS, &[&ends])
             .await
             .map_err(store_error)?;
-        if let Some(missing) = ends
+        match ends
             .iter()
             .find(|id| !live.iter().any(|row| row.get::<_, &str>(0) == **id))
         {
-            return Err(StoreError::message(format!(
+            Some(missing) => Err(StoreError::message(format!(
                 "edge endpoint {missing} is not a node of this graph"
-            )));
+            ))),
+            None => Ok(()),
         }
+    }
+
+    async fn write_edge(&self, statement: &str, edge: &Edge) -> Result<(), StoreError> {
         let properties = json(&edge.properties)?;
         let provenance = json(&edge.provenance)?;
-        client
+        self.active_client()?
             .execute(
                 statement,
                 &[
@@ -176,7 +180,10 @@ impl PostgresStorage {
         edge.id = uuid::Uuid::new_v4().to_string();
         let backend = &self.backend;
         backend
-            .transaction_result(|| backend.write_edge(INSERT_EDGE, &edge))
+            .transaction_result(|| async {
+                backend.lock_endpoints(&edge).await?;
+                backend.write_edge(INSERT_EDGE, &edge).await
+            })
             .await?;
         Ok(edge)
     }
@@ -191,6 +198,7 @@ impl PostgresStorage {
         let backend = &self.backend;
         backend
             .transaction_result(|| async {
+                backend.lock_endpoints(edge).await?;
                 let open = backend
                     .active_client()?
                     .query_opt(LOCK_EDGE, &[&edge.id])

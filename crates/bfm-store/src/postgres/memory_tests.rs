@@ -511,6 +511,42 @@ async fn a_declared_link_is_an_edge_while_both_records_are_stored() {
 }
 
 #[tokio::test]
+async fn records_that_link_to_each_other_are_rewritten_at_once() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+    for id in ["mem-1", "mem-2"] {
+        ok(storage.write_memory(memory(id, json!({}), id)).await);
+    }
+    for round in 0..8 {
+        let mut tasks = Vec::new();
+        for (id, other) in [("mem-1", "mem-2"), ("mem-2", "mem-1")] {
+            let storage = storage.clone();
+            tasks.push(tokio::spawn(async move {
+                let mut patch = MemoryPatch::new();
+                patch.set(
+                    "links",
+                    json!([{ "kind": "supports", "targetId": other, "weight": round }]),
+                );
+                storage.update_memory(id, &patch, &[]).await
+            }));
+        }
+        for task in tasks {
+            ok(task.await.unwrap_or_else(|e| panic!("{e}")));
+        }
+    }
+    for (id, other) in [("mem-1", "mem-2"), ("mem-2", "mem-1")] {
+        let links = edges_of(&storage, id, None).await;
+        assert_eq!(links.len(), 1, "{links:?}");
+        assert_eq!(links[0].to, other);
+        assert_eq!(links[0].properties, fields(json!({ "weight": 7 })));
+    }
+    finish(&url, &schema, store).await;
+}
+
+#[tokio::test]
 async fn forget_and_purge_leave_no_row_in_any_version() {
     let Some((url, schema)) = target() else {
         return;
