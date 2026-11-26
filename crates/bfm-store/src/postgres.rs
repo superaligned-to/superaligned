@@ -29,6 +29,9 @@
 //! Memory operations and shared transaction management live here; the private
 //! state adapter is exposed only as [`PostgresStateStore`].
 
+mod accounts;
+#[cfg(test)]
+mod accounts_tests;
 mod chunk;
 #[cfg(test)]
 mod chunk_tests;
@@ -44,6 +47,7 @@ mod queue;
 #[cfg(test)]
 mod queue_tests;
 mod state;
+pub use accounts::Accounts;
 pub use encoding::{decode_uri_component, encode_uri_component};
 pub use graphs::{Graph, Graphs};
 pub use state::PostgresStateStore;

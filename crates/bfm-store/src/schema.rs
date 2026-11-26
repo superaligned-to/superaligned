@@ -104,11 +104,15 @@ pub const SELECT_SCHEMA_VERSION: &str = "select version, identity::text from sch
 pub const INSERT_SCHEMA_VERSION: &str =
     "insert into schema_version(singleton, version, identity) values (true, 1, $1::text::uuid)";
 
-/// The catalog of a deployment's graphs, kept in the default graph's schema.
-/// `ontology` is what the graph resolved when it was created.
-pub const CATALOG_STATEMENTS: [&str; 2] = [
+/// The catalog of a deployment, kept in the default graph's schema: its
+/// graphs, and the accounts and bearer tokens of token authentication.
+/// `ontology` is what the graph resolved when it was created; `hash` is the
+/// SHA-256 of a token's secret and `catalog` its bit set of catalog scopes.
+pub const CATALOG_STATEMENTS: [&str; 4] = [
     "create table if not exists graphs (name text primary key, ontology text[])",
     "insert into graphs(name) values ('default') on conflict do nothing",
+    "create table if not exists users (id text primary key, kind text not null check (kind in ('user', 'service')), name text not null, email text, disabled_at timestamptz)",
+    "create table if not exists tokens (id text primary key, hash text not null unique, user_id text not null references users(id) on delete cascade, catalog smallint not null default 0, created_at timestamptz not null default now(), revoked_at timestamptz)",
 ];
 
 pub const ADVISORY_XACT_LOCK: &str = "select pg_advisory_xact_lock(hashtextextended($1, 0))";
