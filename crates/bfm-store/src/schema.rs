@@ -215,7 +215,10 @@ where l.dst <> n.id and exists (select 1 from node_ids t where t.id = l.dst)";
 /// `revision_to` is null, `node_ids` holds each node's identity for edges to
 /// reference, and `node_counters` the use counters that are not versioned.
 /// Every memory becomes a node whose history starts at the revision the
-/// store had when it migrated, and `memories` goes.
+/// store had when it migrated, and `memories` goes. The vector tables join
+/// the ladder in the same step, after these statements: their column type
+/// depends on whether pgvector is installed, so
+/// `postgres_vectors::install` writes them.
 pub const VERSION_7_STATEMENTS: [&str; 25] = [
     "alter table memories drop column namespace",
     "alter table graph_nodes drop column namespace",
@@ -348,6 +351,7 @@ pub async fn migrate(client: &Client, schema: &str) -> Result<String, StoreError
                 .await
                 .map_err(|error| StoreError::message(error.to_string()))?;
         }
+        crate::postgres_vectors::install(client).await?;
     }
     Ok(identity)
 }

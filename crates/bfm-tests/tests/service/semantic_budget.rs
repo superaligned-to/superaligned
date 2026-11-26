@@ -16,6 +16,7 @@ use bfm_memory::recall::Surface;
 use bfm_memory::service::{RecallIn, RecallOut, recall};
 use bfm_service::config::parse_config;
 use bfm_service::embeddings::vector_store::vector_store_for;
+use bfm_store::vectors::Owner;
 use bfm_service::embeddings::{
     EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, OpenAiEmbeddingConfig, OpenAiEmbeddings,
     make_space,
@@ -195,7 +196,7 @@ async fn seed(storage: &impl StorageLike, dir: &Path) {
             .expect("seed real scoped memories");
     }
     let space = make_space("budget-fixture", 2.0, None).expect("fixture vector space");
-    vector_store_for(dir, "team", &space)
+    vector_store_for(dir, Owner::Node, &space)
         .upsert(&[(
             SEMANTIC.to_owned(),
             "release coordination belongs to Sahana".to_owned(),
@@ -619,7 +620,7 @@ async fn a_cold_service_answers_lexical_graph_until_warmed_then_semantic() {
 
 async fn restore_semantic_vector(dir: &Path, vector: Vec<f64>) {
     let space = make_space("budget-fixture", 2.0, None).expect("fixture vector space");
-    vector_store_for(dir, "team", &space)
+    vector_store_for(dir, Owner::Node, &space)
         .upsert(&[(
             SEMANTIC.to_owned(),
             "release coordination belongs to Sahana".to_owned(),

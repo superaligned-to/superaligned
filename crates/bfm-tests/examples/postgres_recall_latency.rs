@@ -7,7 +7,7 @@ use bfm_service::service::Clock;
 use bfm_store::port::StorageLike;
 use bfm_store::registry::vector_store_at;
 use bfm_store::testing::temp_dir;
-use bfm_store::vectors::{SpaceHeader, VectorRow};
+use bfm_store::vectors::{Owner, SpaceHeader, VectorRow};
 use bfm_tests::recall_bench::{hash_vector, open_bench};
 
 const NS: &str = "latency";
@@ -76,9 +76,9 @@ async fn main() -> Result<(), Error> {
                         })
                         .await?;
                     rows.push(VectorRow {
-                        namespace: NS.to_owned(),
+                        owner: Owner::Node,
                         space_id: space.id.clone(),
-                        hash,
+                        hash: Some(hash),
                         memory_id: id,
                         v,
                     });

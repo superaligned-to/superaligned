@@ -193,7 +193,7 @@ pub async fn backfill<S: StorageLike>(
     if let Some(emb) = embeddings {
         let items: Vec<(String, String)> = fresh.into_iter().map(|t| (t.id, t.text)).collect();
         for chunk in items.chunks(batch.max(1)) {
-            sources::embed(data_dir, emb, namespace, chunk).await?;
+            sources::embed(data_dir, emb, chunk).await?;
             report.embedded += chunk.len();
         }
     }

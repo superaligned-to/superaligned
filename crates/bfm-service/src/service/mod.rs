@@ -37,5 +37,5 @@ pub use rank::{Laps, RankIn, RankOut, Stages, TurnHits};
 pub use read::{CountRequest, ListRequest};
 pub(crate) use settings::Eff;
 pub use sources::TurnIndex;
-pub use vectors::{ArmedSearch, VectorHalf, arm_one, read_set_vectors, snapshot};
+pub use vectors::{ArmedSearch, VectorHalf, arm_one, node_vectors, snapshot};
 pub use write::{WriteRequest, Written, tag_of};

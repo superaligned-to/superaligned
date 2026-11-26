@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
+use bfm_core::namespaces::NAMESPACE;
+use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
+
+use crate::port::StorageLike as _;
 use crate::postgres::{PostgresOptions, PostgresStorage, PostgresStore, open_postgres_storage};
 use crate::postgres_vectors::ensure_vector_schema;
 use crate::registry::{AnyStateStore, StateBinding, bind_state_store};
@@ -263,6 +267,24 @@ pub fn store_at(dir: &Path) -> PostgresStorage {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .push(bound);
     storage
+}
+
+/// Writes one record per id, for a test that hangs vectors on existing nodes.
+///
+/// # Panics
+///
+/// When a write is refused.
+pub async fn seed_nodes(storage: &PostgresStorage, ids: &[&str]) {
+    let at = "2026-03-01T00:00:00.000Z";
+    for id in ids {
+        storage
+            .write_memory(MemoryWrite {
+                frontmatter: MemoryFrontmatter::new(*id, "fact", at, at, "test", NAMESPACE),
+                content: format!("node {id}"),
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{id}: {e}"));
+    }
 }
 
 /// A fresh directory with no store bound at it.

@@ -90,10 +90,10 @@ pub async fn digest(side: &Side) -> Result<Digest, String> {
     }
     for (ns, space) in side.vector_layout().await? {
         let mut rows = side.vector_rows(&ns, &space.id).await?;
-        rows.sort_by(|a, b| a.hash.cmp(&b.hash));
+        rows.sort_by(|a, b| (&a.hash, &a.memory_id).cmp(&(&b.hash, &b.memory_id)));
         let mut h = Sha256::new();
         for r in &rows {
-            field(&mut h, r.hash.as_bytes());
+            field(&mut h, r.hash.as_deref().unwrap_or_default().as_bytes());
             field(&mut h, r.memory_id.as_bytes());
             field(&mut h, &encode_f32le(&r.v));
         }

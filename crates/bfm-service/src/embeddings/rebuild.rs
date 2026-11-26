@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use bfm_core::temporal::is_indexable;
 use bfm_store::port::StorageLike;
 use bfm_store::registry::vector_store_at;
+use bfm_store::vectors::Owner;
 
 use crate::embeddings::vector_store::vector_store_for;
 use crate::embeddings::{EmbedOpts, EmbeddingFailure, EmbeddingSpace, Embeddings, is_retryable};
@@ -112,21 +113,24 @@ async fn missing_ids(
     out
 }
 
-async fn prune_old(data_dir: &Path, ns: &str, keep: &str, dry_run: bool) -> Result<u64, String> {
+async fn prune_old(data_dir: &Path, keep: &str, dry_run: bool) -> Result<u64, String> {
     let Some(db) = vector_store_at(data_dir) else {
         return Ok(0);
     };
     let layout = db.layout().await.map_err(|e| e.to_string())?;
     let mut n = 0;
-    for (space_ns, header) in layout {
-        if space_ns != ns || header.id == keep {
+    for (owner, header) in layout {
+        if owner != Owner::Node || header.id == keep {
             continue;
         }
         if dry_run {
-            n += db.count(ns, &header.id).await.map_err(|e| e.to_string())?;
+            n += db
+                .count(owner, &header.id)
+                .await
+                .map_err(|e| e.to_string())?;
         } else {
             n += db
-                .drop_space(ns, &header.id)
+                .drop_space(owner, &header.id)
                 .await
                 .map_err(|e| e.to_string())?;
         }
@@ -166,13 +170,13 @@ async fn rebuild_ns<S: StorageLike>(
     }
     let items: Vec<(String, String)> = by_content.into_iter().map(|(c, id)| (id, c)).collect();
     report.eligible = items.len();
-    let store = vector_store_for(deps.data_dir, ns, space);
+    let store = vector_store_for(deps.data_dir, Owner::Node, space);
     let todo = missing_ids(&store, &items).await;
     report.present = items.len() - todo.len();
     report.remaining = todo.len();
     if opts.dry_run {
         if opts.prune_old {
-            match prune_old(deps.data_dir, ns, &space.id, true).await {
+            match prune_old(deps.data_dir, &space.id, true).await {
                 Ok(n) => report.pruned = n,
                 Err(e) => return (report, Some(format!("{ns}: {e}"))),
             }
@@ -219,7 +223,7 @@ async fn rebuild_ns<S: StorageLike>(
             );
             return (report, Some(msg));
         }
-        match prune_old(deps.data_dir, ns, &space.id, false).await {
+        match prune_old(deps.data_dir, &space.id, false).await {
             Ok(n) => report.pruned = n,
             Err(e) => return (report, Some(format!("{ns}: {e}"))),
         }
@@ -237,7 +241,7 @@ async fn rebuild_turns<S>(
         .await
         .map_err(|e| format!("{ns}: {e}"))?;
     let items: Vec<(String, String)> = turns.into_iter().map(|t| (t.id, t.text)).collect();
-    let store = vector_store_for(deps.data_dir, &crate::sources::vector_namespace(ns), space);
+    let store = vector_store_for(deps.data_dir, Owner::Turn, space);
     let todo = missing_ids(&store, &items).await;
     if opts.dry_run {
         return Ok(todo.len());

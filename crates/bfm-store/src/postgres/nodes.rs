@@ -74,6 +74,7 @@ impl Backend {
     }
 
     pub(super) async fn erase_node(&self, id: &str) -> Result<(), StoreError> {
+        self.forget_node_vectors(id).await?;
         self.active_client()?
             .execute(ERASE_NODE, &[&id])
             .await
@@ -192,6 +193,7 @@ impl PostgresStorage {
                     .await
                     .map_err(store_error)?;
                 let statement = if open.get::<_, i64>(0) < 0 {
+                    backend.forget_node_vectors(id).await?;
                     DROP_UNSEEN_NODE
                 } else {
                     CLOSE_NODE

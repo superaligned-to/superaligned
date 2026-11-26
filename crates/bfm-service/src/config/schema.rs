@@ -116,7 +116,7 @@ const LLM_PROVIDERS: [&str; 6] = ["openai", "claude-code", "codex", "opencode", 
 
 const AUTH_MODES: [&str; 2] = ["none", "tokens"];
 
-pub(crate) const FIELDS: [Field; 53] = [
+pub(crate) const FIELDS: [Field; 54] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -242,6 +242,12 @@ pub(crate) const FIELDS: [Field; 53] = [
             min: 1000,
             max: 600000,
         },
+    },
+    Field {
+        key: "vector_max_dimensions",
+        mutability: Mutability::ReadOnly { registry: 36 },
+        default: Default::Int(4096),
+        validator: Validator::Intish { min: 1, max: 16000 },
     },
     Field {
         key: "llm_provider",

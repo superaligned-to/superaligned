@@ -39,7 +39,7 @@ use bfm_service::service::IngestPolicy;
 
 use super::Worker;
 use bfm_service::service::Clock;
-use bfm_service::service::read_set_vectors;
+use bfm_service::service::node_vectors;
 use bfm_service::service::tag_of;
 
 #[derive(Clone, Debug)]
@@ -158,12 +158,7 @@ impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
         Box::pin(async move {
             let wiring = match self.embeddings.as_deref() {
                 None => None,
-                Some(emb) => Some(read_set_vectors(
-                    &self.data_dir,
-                    &self.namespace,
-                    &self.namespaces,
-                    emb,
-                )?),
+                Some(emb) => Some(node_vectors(&self.data_dir, emb)?),
             };
             let now = || (self.clock.now)();
             let judge = self.judge.then(|| LlmJudge(&self.client));
@@ -172,7 +167,7 @@ impl<S: StorageLike + 'static> ImportDeps for JobDeps<S> {
                     vocab: &self.compiled_vocab,
                     judge_fragment: self.judge_fragment.as_deref(),
                     storage: &*self.storage,
-                    vectors: wiring.as_ref().map(|v| v as &dyn VectorIndex),
+                    vectors: wiring.as_deref().map(|v| v as &dyn VectorIndex),
                     embeddings: self.embeddings.as_deref(),
                     never_store: self.never_store.clone(),
                     semantic_dedup_threshold: self.threshold,

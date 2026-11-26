@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use bfm_core::types::MemoryFile;
 use bfm_store::port::{MemoryPatch, StorageLike};
+use bfm_store::vectors::Owner;
 
 use crate::embeddings::vector_store::vector_store_for;
 use crate::fault::{Fault, ServiceCode};
@@ -55,18 +56,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let mut vectors: std::collections::HashMap<String, Vec<f64>> =
             std::collections::HashMap::new();
         if let Some(emb) = self.embeddings.as_deref() {
-            let mut by_ns: Vec<(String, Vec<(String, String)>)> = Vec::new();
-            for (id, content, ns) in items {
-                match by_ns.iter_mut().find(|(n, _)| n == ns) {
-                    Some((_, batch)) => batch.push((id.clone(), content.clone())),
-                    None => by_ns.push((ns.clone(), vec![(id.clone(), content.clone())])),
-                }
-            }
+            let batch: Vec<(String, String)> = items
+                .iter()
+                .map(|(id, content, _)| (id.clone(), content.clone()))
+                .collect();
             let space = emb.space().map_err(|e| Fault::unavailable(e.to_string()))?;
-            for (ns, batch) in by_ns {
-                let store = vector_store_for(&self.data_dir, &ns, &space);
-                vectors.extend(store.vectors_for(&batch).await);
-            }
+            let store = vector_store_for(&self.data_dir, Owner::Node, &space);
+            vectors.extend(store.vectors_for(&batch).await);
         }
         let rows: Vec<CollapsibleRow> = items
             .iter()

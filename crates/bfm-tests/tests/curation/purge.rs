@@ -11,6 +11,7 @@ use bfm_tests::memory_ops as common;
 use std::path::Path;
 
 use bfm_service::embeddings::vector_store::vector_store_for;
+use bfm_store::vectors::Owner;
 use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space};
 use bfm_service::purge::{PurgeDeps, PurgeOptions, purge_candidates, run_purge};
 use bfm_worker::llm::TransportFuture;
@@ -73,7 +74,7 @@ async fn replay(fx: &Value, run: &Value) {
                 )
             })
             .collect();
-        vector_store_for(dir.path(), namespace, &space)
+        vector_store_for(dir.path(), Owner::Node, &space)
             .upsert(&rows)
             .await
             .unwrap_or_else(|err| panic!("{}", err.message));
@@ -133,7 +134,7 @@ async fn replay(fx: &Value, run: &Value) {
                 let db = bfm_store::registry::vector_store_at(dir.path())
                     .unwrap_or_else(|| panic!("{name}: no vector store"));
                 let mut got: Vec<String> = db
-                    .iter(namespace, &space_id, None, 1000)
+                    .iter(Owner::Node, &space_id, None, 1000)
                     .await
                     .unwrap_or_else(|err| panic!("{err}"))
                     .into_iter()

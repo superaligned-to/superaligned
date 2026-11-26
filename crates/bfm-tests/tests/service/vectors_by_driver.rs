@@ -1,32 +1,41 @@
 //! The service vector store: one script of upserts, lookups, searches,
-//! forgets, a namespace move and a space switch, with a pinned transcript.
+//! forgets, a removed node and a space switch, with a pinned transcript;
+//! vectors the caller computed itself; and the sidecar import.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bfm_core::compat::Env;
+use bfm_core::graph::types::Node;
+use bfm_service::config::parse_config;
 use bfm_service::embeddings::vector_store::{
-    ScoredId, VectorStore, import_pg_sidecars, search_sidecars, vector_store_for,
+    ScoredId, VectorStore, import_pg_sidecars, vector_store_for,
 };
 use bfm_service::embeddings::{EmbeddingSpace, make_space};
-use bfm_store::port::StateStore as _;
-use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
+use bfm_service::service::{Fault, MemoryService, ServiceCode, ServiceDeps};
+use bfm_store::port::{StateStore as _, StorageLike as _};
+use bfm_store::postgres::{PostgresOptions, PostgresStorage, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;
+use bfm_store::testing::seed_nodes;
+use bfm_store::vectors::Owner;
 use bfm_tests::temp_dir;
 use tokio_postgres::NoTls;
 
-const WANT: [&str; 14] = [
+const WANT: [&str; 15] = [
     "wrong width refused: true",
-    "missing: [\"m7\", \"mX\"]",
-    "vectors_for: [(\"m1\", [1.0, 0.0, 0.0]), (\"mX\", [0.0, 1.0, 0.0])]",
-    "team: m1=1.000000,m4=1.000000,m3=0.707107",
-    "both: m1=1.000000,m4=1.000000,m5=0.948683,m3=0.707107,m2=0.000000",
+    "missing: [\"m2\", \"m7\"]",
+    "vectors_for: [(\"m1\", [1.0, 0.0, 0.0])]",
+    "nodes: m1=1.000000,m4=1.000000,m3=0.707107",
+    "turns: turn-5=0.948683",
     "dims: err: refusing to search: the query vector has 2 dimensions and the space fixture-model@3 is 3",
     "zero limit: ",
     "forgot m2: m3=0.707107,m1=0.000000,m4=0.000000",
-    "moved m3: m3=0.707107,m5=0.316228,m1=0.000000,m4=0.000000",
+    "removed m3: m1=0.000000,m4=0.000000",
+    "turns after: turn-5=0.316228",
     "reembed: true",
     "stale: err: refusing to search: stored vectors are fixture-model@3 and the configured space is fixture-model@3+r2. Re-embed the corpus, or point the config back at the previous model and dimensionality.",
-    "stale set: err: refusing to search: stored vectors are fixture-model@3 and the configured space is fixture-model@3+r2. Re-embed the corpus, or point the config back at the previous model and dimensionality.",
+    "stale turns: err: refusing to search: stored vectors are fixture-model@3 and the configured space is fixture-model@3+r2. Re-embed the corpus, or point the config back at the previous model and dimensionality.",
     "reembed after: false",
     "new space: m1=1.000000",
 ];
@@ -53,35 +62,37 @@ fn hits(res: Result<Vec<ScoredId>, String>) -> String {
     }
 }
 
-async fn script(dir: &Path) -> Vec<String> {
+async fn script(dir: &Path, storage: &PostgresStorage) -> Vec<String> {
     let base = space(None);
-    let team = vector_store_for(dir, "team", &base);
-    let other = vector_store_for(dir, "other", &base);
+    let nodes = vector_store_for(dir, Owner::Node, &base);
+    let turns = vector_store_for(dir, Owner::Turn, &base);
     let mut out = Vec::new();
-    team.upsert(&rows(&[
-        ("m1", "alpha", [1.0, 0.0, 0.0]),
-        ("m2", "beta", [0.0, 1.0, 0.0]),
-        ("m3", "gamma", [0.5, 0.5, 0.0]),
-        ("m4", "delta", [1.0, 0.0, 0.0]),
-    ]))
-    .await
-    .unwrap_or_else(|e| panic!("{}", e.message));
-    other
-        .upsert(&rows(&[("m5", "epsilon", [0.75, 0.25, 0.0])]))
+    seed_nodes(storage, &["m1", "m2", "m3", "m4"]).await;
+    nodes
+        .upsert(&rows(&[
+            ("m1", "alpha", [1.0, 0.0, 0.0]),
+            ("m2", "beta", [0.0, 1.0, 0.0]),
+            ("m3", "gamma", [0.5, 0.5, 0.0]),
+            ("m4", "delta", [1.0, 0.0, 0.0]),
+        ]))
         .await
         .unwrap_or_else(|e| panic!("{}", e.message));
-    let wide = vec![("m9".to_owned(), "x".to_owned(), vec![1.0, 0.0])];
+    turns
+        .upsert(&rows(&[("turn-5", "epsilon", [0.75, 0.25, 0.0])]))
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message));
+    let wide = vec![("m1".to_owned(), "x".to_owned(), vec![1.0, 0.0])];
     out.push(format!(
         "wrong width refused: {}",
-        team.upsert(&wide).await.is_err()
+        nodes.upsert(&wide).await.is_err()
     ));
 
     let items = [
         ("m1".to_owned(), "alpha".to_owned()),
-        ("mX".to_owned(), "beta".to_owned()),
+        ("m2".to_owned(), "beta, reworded".to_owned()),
         ("m7".to_owned(), "never".to_owned()),
     ];
-    let mut missing: Vec<String> = team
+    let mut missing: Vec<String> = nodes
         .missing(&items)
         .await
         .into_iter()
@@ -89,51 +100,62 @@ async fn script(dir: &Path) -> Vec<String> {
         .collect();
     missing.sort();
     out.push(format!("missing: {missing:?}"));
-    let mut known: Vec<(String, Vec<f64>)> = team.vectors_for(&items).await.into_iter().collect();
+    let mut known: Vec<(String, Vec<f64>)> = nodes.vectors_for(&items).await.into_iter().collect();
     known.sort_by(|a, b| a.0.cmp(&b.0));
     out.push(format!("vectors_for: {known:?}"));
 
     out.push(format!(
-        "team: {}",
-        hits(team.search(&[1.0, 0.0, 0.0], 3).await)
+        "nodes: {}",
+        hits(nodes.search(&[1.0, 0.0, 0.0], 3).await)
     ));
-    let set = ["team".to_owned(), "other".to_owned()];
     out.push(format!(
-        "both: {}",
-        hits(search_sidecars(dir, &set, &base, &[1.0, 0.0, 0.0], 10).await)
+        "turns: {}",
+        hits(turns.search(&[1.0, 0.0, 0.0], 10).await)
     ));
-    out.push(format!("dims: {}", hits(team.search(&[1.0, 0.0], 3).await)));
+    out.push(format!("dims: {}", hits(nodes.search(&[1.0, 0.0], 3).await)));
     out.push(format!(
         "zero limit: {}",
-        hits(team.search(&[1.0, 0.0, 0.0], 0).await)
+        hits(nodes.search(&[1.0, 0.0, 0.0], 0).await)
     ));
 
-    team.forget("m2").await;
+    nodes.forget("m2").await;
     out.push(format!(
         "forgot m2: {}",
-        hits(team.search(&[0.0, 1.0, 0.0], 10).await)
+        hits(nodes.search(&[0.0, 1.0, 0.0], 10).await)
     ));
 
-    team.forget("m3").await;
-    other
-        .upsert(&rows(&[("m3", "gamma", [0.5, 0.5, 0.0])]))
+    let m3 = storage
+        .get_memory_by_id("m3", None)
         .await
-        .unwrap_or_else(|e| panic!("{}", e.message));
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("m3 was seeded"));
+    storage
+        .remove_memory_file(Path::new(&m3.locator))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
     out.push(format!(
-        "moved m3: {}",
-        hits(search_sidecars(dir, &set, &base, &[0.0, 1.0, 0.0], 10).await)
+        "removed m3: {}",
+        hits(nodes.search(&[0.0, 1.0, 0.0], 10).await)
+    ));
+    out.push(format!(
+        "turns after: {}",
+        hits(turns.search(&[0.0, 1.0, 0.0], 10).await)
     ));
 
     let next = space(Some("r2"));
-    let moved = VectorStore::open(dir, "team", &next);
+    let moved = VectorStore::open(dir, Owner::Node, &next);
     out.push(format!("reembed: {}", moved.needs_reembedding().await));
     out.push(format!(
         "stale: {}",
         hits(moved.search(&[1.0, 0.0, 0.0], 3).await)
     ));
     out.push(format!(
-        "stale set: {}",
-        hits(search_sidecars(dir, &set, &next, &[1.0, 0.0, 0.0], 3).await)
+        "stale turns: {}",
+        hits(
+            VectorStore::open(dir, Owner::Turn, &next)
+                .search(&[1.0, 0.0, 0.0], 3)
+                .await
+        )
     ));
     moved
         .upsert(&rows(&[("m1", "alpha", [0.0, 0.0, 1.0])]))
@@ -153,7 +175,135 @@ async fn script(dir: &Path) -> Vec<String> {
 #[tokio::test]
 async fn the_vector_transcript_is_stable() {
     let dir = temp_dir("memory-vec-pg-");
-    assert_eq!(script(dir.path()).await, WANT);
+    assert_eq!(script(dir.path(), &dir.storage()).await, WANT);
+}
+
+fn supplied(id: &str, model: &str, dims: u32) -> EmbeddingSpace {
+    EmbeddingSpace {
+        id: id.to_owned(),
+        model: model.to_owned(),
+        dimensions: dims,
+        revision: None,
+    }
+}
+
+fn code(res: Result<(), Fault>) -> Option<ServiceCode> {
+    match res {
+        Err(Fault::Service(err)) => Some(err.code),
+        Ok(()) => None,
+        Err(other) => panic!("{other}"),
+    }
+}
+
+#[tokio::test]
+async fn a_vector_the_caller_computed_is_stored_and_found_with_no_embedding_provider() {
+    let dir = temp_dir("memory-vec-supplied-");
+    let storage = dir.storage();
+    let raw = serde_json::json!({
+        "data_dir": dir.path(),
+        "embedding_driver": "none",
+        "vector_max_dimensions": 4,
+    });
+    let cfg =
+        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::new(storage.clone())))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(svc.embeddings().is_none());
+
+    seed_nodes(&storage, &["record"]).await;
+    let entity = storage
+        .add_node(Node {
+            kind: "project".to_owned(),
+            ..Node::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .id;
+    let space = supplied("app-space", "app-model", 3);
+    svc.put_vector("record", &space, &[1.0, 0.0, 0.0])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    svc.put_vector(&entity, &space, &[0.6, 0.8, 0.0])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let found = svc
+        .nearest("app-space", &[1.0, 0.0, 0.0], 5)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        hits(Ok(found)),
+        format!("record=1.000000,{entity}=0.600000")
+    );
+    svc.put_vector("record", &space, &[0.0, 1.0, 0.0])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let found = svc
+        .nearest("app-space", &[1.0, 0.0, 0.0], 5)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        hits(Ok(found)),
+        format!("{entity}=0.600000,record=0.000000"),
+        "a second write replaces the node's vector in that space"
+    );
+
+    for bad in [
+        vec![f64::NAN, 0.0, 0.0],
+        vec![f64::INFINITY, 0.0, 0.0],
+        vec![1e300, 0.0, 0.0],
+        vec![0.0, 0.0, 0.0],
+        vec![1.0, 0.0],
+    ] {
+        assert_eq!(
+            code(svc.put_vector("record", &space, &bad).await),
+            Some(ServiceCode::BadRequest),
+            "{bad:?}"
+        );
+    }
+    let wide = supplied("wide-space", "app-model", 5);
+    assert_eq!(
+        code(svc.put_vector("record", &wide, &[1.0; 5]).await),
+        Some(ServiceCode::BadRequest),
+        "a space over vector_max_dimensions"
+    );
+    assert_eq!(
+        code(svc.put_vector("absent", &space, &[1.0, 0.0, 0.0]).await),
+        Some(ServiceCode::NotFound)
+    );
+    for other in [
+        supplied("app-space", "app-model", 2),
+        supplied("app-space", "other-model", 3),
+    ] {
+        let v = vec![1.0; other.dimensions as usize];
+        assert_eq!(
+            code(svc.put_vector("record", &other, &v).await),
+            Some(ServiceCode::Conflict),
+            "{other:?}"
+        );
+    }
+
+    let unknown = svc.nearest("wide-space", &[1.0; 5], 5).await;
+    assert_eq!(
+        unknown.err(),
+        Some(Fault::not_found("no such vector space: wide-space"))
+    );
+    let short = svc.nearest("app-space", &[1.0, 0.0], 5).await;
+    assert_eq!(
+        short.err(),
+        Some(Fault::bad_request(
+            "the query vector has 2 dimensions, not 3"
+        ))
+    );
+    let found = svc
+        .nearest("app-space", &[1.0, 0.0, 0.0], 5)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        hits(Ok(found)),
+        format!("{entity}=0.600000,record=0.000000"),
+        "a refused write changes nothing"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -175,30 +325,59 @@ async fn a_postgres_state_table_sidecar_moves_into_the_vector_tables() {
     .await
     .unwrap_or_else(|e| panic!("{e}"));
     let state = store.state();
-    let key = "team/vectors.jsonl";
-    let raw = concat!(
-        r#"{"version":2,"space":{"id":"s1","model":"fixture-model","dimensions":3}}"#,
-        "\n",
-        r#"{"hash":"h1","id":"m1","v":[1,0,0]}"#,
-        "\n",
-        r#"{"hash":"h2","id":"m2","v":[0,1,0]}"#,
-        "\n"
+    seed_nodes(&store.storage(), &["m1", "m2"]).await;
+    let raw = |ids: [&str; 2]| {
+        format!(
+            concat!(
+                r#"{{"version":2,"space":{{"id":"s1","model":"fixture-model","dimensions":3}}}}"#,
+                "\n",
+                r#"{{"hash":"h1","id":"{}","v":[1,0,0]}}"#,
+                "\n",
+                r#"{{"hash":"h2","id":"{}","v":[0,1,0]}}"#,
+                "\n"
+            ),
+            ids[0], ids[1]
+        )
+    };
+    let (nodes, turns, old) = (
+        "default/vectors.jsonl",
+        "sources~003adefault/vectors.jsonl",
+        "team/vectors.jsonl",
     );
-    state
-        .write(key, raw)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    for (key, ids) in [
+        (nodes, ["m1", "m2"]),
+        (turns, ["turn-1", "turn-2"]),
+        (old, ["m1", "m2"]),
+    ] {
+        state
+            .write(key, &raw(ids))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
     let vecs = ensure_vector_schema(&store)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let n = import_pg_sidecars(&state, &vecs)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let count = vecs
-        .count("team", "s1")
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let left = state.read(key).await.unwrap_or_else(|e| panic!("{e}"));
+    let mut counts = Vec::new();
+    for owner in [Owner::Node, Owner::Turn] {
+        counts.push(
+            vecs.count(owner, "s1")
+                .await
+                .unwrap_or_else(|e| panic!("{e}")),
+        );
+    }
+    let mut left = Vec::new();
+    for key in [nodes, turns, old] {
+        left.push(
+            state
+                .read(key)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .is_some(),
+        );
+    }
     let again = import_pg_sidecars(&state, &vecs)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -209,5 +388,8 @@ async fn a_postgres_state_table_sidecar_moves_into_the_vector_tables() {
             .execute(&format!("drop schema if exists {schema} cascade"), &[])
             .await;
     }
-    assert_eq!((n, count, left, again), (1, 2, None, 0));
+    assert_eq!(
+        (n, counts, left, again),
+        (2, vec![2, 2], vec![false, false, true], 0)
+    );
 }

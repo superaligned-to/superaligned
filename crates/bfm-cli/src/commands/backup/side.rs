@@ -4,6 +4,7 @@ use bfm_core::namespaces::{decode_namespace, encode_namespace};
 use bfm_core::types::{MemoryFile, MemoryWrite};
 use bfm_service::embeddings::vector_store::{
     SIDECAR, SIDECAR_VERSION, SidecarHeader, SidecarRow, SpaceHeader as WireSpace, parse_sidecar,
+    sidecar_name, sidecar_owner,
 };
 use bfm_store::port::{StorageLike as _, StoreError};
 use bfm_store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
@@ -192,11 +193,17 @@ impl Side {
         }
     }
 
-    /// Every (namespace, space) holding vectors: the database tables, and a
-    /// `vectors.jsonl` state key for a namespace the tables have nothing for.
+    /// Every (sidecar name, space) holding vectors: the database tables, and
+    /// a `vectors.jsonl` state key for a name the tables have nothing for.
     pub async fn vector_layout(&self) -> Result<Vec<(String, SpaceHeader)>, String> {
-        let mut out = match &self.vectors {
-            Some(v) => v.layout().await.map_err(err)?,
+        let mut out: Vec<(String, SpaceHeader)> = match &self.vectors {
+            Some(v) => v
+                .layout()
+                .await
+                .map_err(err)?
+                .into_iter()
+                .map(|(owner, space)| (sidecar_name(owner), space))
+                .collect(),
             None => Vec::new(),
         };
         let listed = match &self.kind {
@@ -223,22 +230,28 @@ impl Side {
     }
 
     async fn sidecar(&self, ns: &str) -> Result<Option<(SpaceHeader, Vec<VectorRow>)>, String> {
+        let Some(owner) = sidecar_owner(ns) else {
+            return Ok(None);
+        };
         let key = format!("{}/{SIDECAR}", encode_namespace(ns));
         let Some(raw) = self.read(&key).await? else {
             return Ok(None);
         };
-        Ok(parse_sidecar(ns, &raw))
+        Ok(parse_sidecar(owner, &raw))
     }
 
     pub async fn vector_rows(&self, ns: &str, space: &str) -> Result<Vec<VectorRow>, String> {
+        let Some(owner) = sidecar_owner(ns) else {
+            return Ok(Vec::new());
+        };
         if let Some(v) = &self.vectors
-            && v.count(ns, space).await.map_err(err)? > 0
+            && v.count(owner, space).await.map_err(err)? > 0
         {
             let mut out: Vec<VectorRow> = Vec::new();
             loop {
-                let after = out.last().map(|r| r.hash.clone());
+                let after = out.last().map(|r| r.memory_id.clone());
                 let page = v
-                    .iter(ns, space, after.as_deref(), PAGE)
+                    .iter(owner, space, after.as_deref(), PAGE)
                     .await
                     .map_err(err)?;
                 let n = page.len();
@@ -271,7 +284,7 @@ pub fn render_sidecar(space: &SpaceHeader, rows: &[VectorRow]) -> String {
     let mut lines = vec![serde_json::to_string(&header).unwrap_or_default()];
     for r in rows {
         let row = SidecarRow {
-            hash: r.hash.clone(),
+            hash: r.hash.clone().unwrap_or_default(),
             id: r.memory_id.clone(),
             v: r.v
                 .iter()

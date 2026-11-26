@@ -723,7 +723,7 @@ impl Backend {
         });
     }
 
-    pub(crate) fn bump_vectors_at_commit(
+    pub(crate) fn on_vector_commit(
         &self,
         f: impl FnOnce(i64, Vec<crate::vectors::VectorOp>) + Send + 'static,
     ) {
@@ -774,7 +774,7 @@ impl Backend {
         });
     }
 
-    fn request_rollback(&self) {
+    pub(crate) fn request_rollback(&self) {
         let _ = ACTIVE_TX.try_with(|slot| {
             if let Some(tx) = slot.borrow_mut().as_mut() {
                 tx.rollback = true;
@@ -832,29 +832,29 @@ impl Backend {
             vector_commit: None,
             changed: Vec::new(),
         }));
-        let (value, (dirty, projection, versions, rollback, changed, vector_commit)) = ACTIVE_TX
-            .scope(slot, async {
-                let value = work().await;
-                let flags = ACTIVE_TX.with(|slot| {
-                    slot.borrow_mut().as_mut().map_or(
-                        (false, false, false, false, Vec::new(), None),
-                        |tx| {
-                            (
-                                tx.dirty,
-                                tx.projection,
-                                tx.versions,
-                                tx.rollback,
-                                std::mem::take(&mut tx.changed),
-                                tx.vector_commit
-                                    .take()
-                                    .map(|f| (f, std::mem::take(&mut tx.vector_ops))),
-                            )
-                        },
-                    )
-                });
-                (value, flags)
-            })
-            .await;
+        let (value, (dirty, projection, versions, rollback, changed, vector_ops, vector_commit)) =
+            ACTIVE_TX
+                .scope(slot, async {
+                    let value = work().await;
+                    let flags = ACTIVE_TX.with(|slot| {
+                        slot.borrow_mut().as_mut().map_or(
+                            (false, false, false, false, Vec::new(), Vec::new(), None),
+                            |tx| {
+                                (
+                                    tx.dirty,
+                                    tx.projection,
+                                    tx.versions,
+                                    tx.rollback,
+                                    std::mem::take(&mut tx.changed),
+                                    std::mem::take(&mut tx.vector_ops),
+                                    tx.vector_commit.take(),
+                                )
+                            },
+                        )
+                    });
+                    (value, flags)
+                })
+                .await;
         if rollback {
             client.execute(ROLLBACK, &[]).await.map_err(store_error)?;
         } else {
@@ -879,16 +879,14 @@ impl Backend {
                         .map_err(store_error)?;
                 }
             }
-            let vectors = match vector_commit {
-                Some((f, ops)) => {
-                    let rev = crate::postgres_vectors::bump_revision(&client).await?;
-                    Some((f, rev, ops))
-                }
-                None => None,
+            let vectors = if vector_ops.is_empty() {
+                None
+            } else {
+                Some(crate::postgres_vectors::bump_revision(&client).await?)
             };
             client.execute(COMMIT, &[]).await.map_err(store_error)?;
-            if let Some((f, rev, ops)) = vectors {
-                f(rev, ops);
+            if let (Some(rev), Some(f)) = (vectors, vector_commit) {
+                f(rev, vector_ops);
             }
             if let Some(rev) = moved {
                 self.changes.record(rev, changed);

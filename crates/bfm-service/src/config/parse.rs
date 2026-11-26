@@ -83,6 +83,7 @@ pub struct Config {
     pub embedding_model: String,
     pub embedding_dimensions: Option<u32>,
     pub embedding_timeout_ms: u32,
+    pub vector_max_dimensions: u32,
     pub llm_provider: LlmProvider,
     pub llm_command: Option<String>,
     pub llm_base_url: String,
@@ -199,6 +200,7 @@ impl Config {
             embedding_model: string_of(object, "embedding_model"),
             embedding_dimensions: optional_number_of(object, "embedding_dimensions"),
             embedding_timeout_ms: number_of(object, "embedding_timeout_ms"),
+            vector_max_dimensions: number_of(object, "vector_max_dimensions"),
             llm_provider: LlmProvider::parse(enum_of("llm_provider"))
                 .unwrap_or(LlmProvider::OpenAi),
             llm_command: optional_string_of(object, "llm_command"),
@@ -669,6 +671,10 @@ impl Config {
         put(
             "embedding_timeout_ms",
             num(f64::from(self.embedding_timeout_ms)),
+        );
+        put(
+            "vector_max_dimensions",
+            num(f64::from(self.vector_max_dimensions)),
         );
         put(
             "llm_provider",
