@@ -1,9 +1,15 @@
-//! The read projection kept warm per namespace: entity index, aliases and graph facts.
+//! The read projection kept warm per graph: entity index, aliases and graph facts.
+//!
+//! Each graph holds its projections behind its own lock and refresh flag, so a
+//! build in one graph never waits on another, and every graph of a process
+//! draws on one memory [`Budget`]. A projection holds the current revision
+//! only: a valid-time `asOf` filters the facts it holds, and a read as of an
+//! earlier revision is answered from SQL, never from a projection.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, PoisonError, Weak};
 
 use bfm_core::entity_alias::AliasTable;
 use bfm_core::entity_index::EntityIndex;
@@ -28,6 +34,10 @@ use bfm_core::temporal::is_indexable;
 use super::vectors::{bm25_of, snapshot};
 
 const HELD_MAX: usize = 8;
+const RECORD_BYTES: usize = 2048;
+const CONTENT_FACTOR: usize = 3;
+const NODE_BYTES: usize = 256;
+const EDGE_BYTES: usize = 384;
 
 pub struct Projection {
     pub rev: Option<String>,
@@ -39,6 +49,9 @@ pub struct Projection {
     pub bm25: Arc<Bm25Index>,
     pub facts: Vec<GraphFacts>,
     pub live: LiveGraph,
+    /// The memory this projection counts for against the [`Budget`]: an
+    /// estimate from its record, content, node and edge counts.
+    pub bytes: u64,
     entities: OnceLock<EntityIndex>,
 }
 
@@ -64,20 +77,92 @@ struct Held {
     sets: HashMap<String, (u64, Arc<Projection>)>,
 }
 
+/// The projection memory every graph of one process shares. When the graphs
+/// together hold more than `max` bytes, the least recently used graphs lose
+/// their projections until the rest fit; the graph being read and a graph in
+/// the middle of a build keep theirs.
+pub struct Budget {
+    max: u64,
+    tick: AtomicU64,
+    graphs: std::sync::Mutex<Vec<Weak<Projections>>>,
+}
+
+impl Budget {
+    #[must_use]
+    pub fn megabytes(max: u32) -> Self {
+        Self::new(u64::from(max) * 1024 * 1024)
+    }
+
+    fn new(max: u64) -> Self {
+        Self {
+            max,
+            tick: AtomicU64::new(0),
+            graphs: std::sync::Mutex::default(),
+        }
+    }
+
+    fn join(&self, graph: &Arc<Projections>) {
+        let mut graphs = self.graphs.lock().unwrap_or_else(PoisonError::into_inner);
+        graphs.retain(|g| g.strong_count() > 0);
+        graphs.push(Arc::downgrade(graph));
+    }
+
+    fn trim(&self, cur: &Projections) {
+        let graphs: Vec<Arc<Projections>> = self
+            .graphs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect();
+        let mut total: u64 = graphs.iter().map(|g| g.bytes.load(Ordering::Acquire)).sum();
+        if total <= self.max {
+            return;
+        }
+        let mut rest: Vec<&Arc<Projections>> = graphs
+            .iter()
+            .filter(|g| !std::ptr::eq(Arc::as_ptr(g), cur))
+            .collect();
+        rest.sort_by_key(|g| g.used.load(Ordering::Acquire));
+        for g in rest {
+            let Ok(mut held) = g.held.try_lock() else {
+                continue;
+            };
+            held.sets.clear();
+            total = total.saturating_sub(g.bytes.swap(0, Ordering::AcqRel));
+            if total <= self.max {
+                return;
+            }
+        }
+    }
+}
+
+/// One graph's projections: its own lock, its own refresh flag, and its share
+/// of the [`Budget`].
 pub struct Projections {
+    graph: String,
     held: Mutex<Held>,
     busy: AtomicBool,
+    bytes: AtomicU64,
+    used: AtomicU64,
+    budget: Arc<Budget>,
     vocab: Arc<Vocabulary>,
 }
 
 impl Projections {
     #[must_use]
-    pub fn new(vocab: Arc<Vocabulary>) -> Self {
-        Self {
+    pub fn new(graph: &str, vocab: Arc<Vocabulary>, budget: Arc<Budget>) -> Arc<Self> {
+        let own = Arc::new(Self {
+            graph: graph.to_owned(),
             held: Mutex::default(),
             busy: AtomicBool::new(false),
+            bytes: AtomicU64::new(0),
+            used: AtomicU64::new(0),
+            budget,
             vocab,
-        }
+        });
+        own.budget.join(&own);
+        own
     }
 
     pub async fn get<S: StorageLike>(
@@ -86,9 +171,37 @@ impl Projections {
         data_dir: &Path,
         read: &[String],
     ) -> Result<Arc<Projection>, Fault> {
+        let used = self.budget.tick.fetch_add(1, Ordering::AcqRel);
+        self.used.store(used, Ordering::Release);
+        self.fetch(storage, data_dir, read).await
+    }
+
+    async fn fetch<S: StorageLike>(
+        &self,
+        storage: &S,
+        data_dir: &Path,
+        read: &[String],
+    ) -> Result<Arc<Projection>, Fault> {
+        let p = {
+            let mut held = self.held.lock().await;
+            let p = self.load(&mut held, storage, data_dir, read).await;
+            let bytes = held.sets.values().map(|(_, p)| p.bytes).sum();
+            self.bytes.store(bytes, Ordering::Release);
+            p
+        }?;
+        self.budget.trim(self);
+        Ok(p)
+    }
+
+    async fn load<S: StorageLike>(
+        &self,
+        held: &mut Held,
+        storage: &S,
+        data_dir: &Path,
+        read: &[String],
+    ) -> Result<Arc<Projection>, Fault> {
         let set = namespace_set(read);
         let key = namespace_set_key(&set);
-        let mut held = self.held.lock().await;
         held.tick += 1;
         let tick = held.tick;
         let rev = storage.memory_revision().await?;
@@ -114,11 +227,11 @@ impl Projections {
         } else {
             "full"
         };
-        let p = match (prev, changes) {
+        let mut p = match (prev, changes) {
             (Some(prev), Some(ids)) => {
                 let mut p = patched(storage, read, prev, &ids, self.vocab.clone()).await?;
                 p.rev = rev;
-                Arc::new(p)
+                p
             }
             (prev, _) => {
                 let (snap, versions, facts) = refreshed(storage, read, prev).await?;
@@ -127,7 +240,7 @@ impl Projections {
                     tokio::task::spawn_blocking(move || build(snap, aliases, facts, &set, &vocab))
                         .await
                         .map_err(|e| Fault::internal(e.to_string()))?;
-                Arc::new(Projection {
+                Projection {
                     rev,
                     key: key.clone(),
                     read: read.to_vec(),
@@ -137,19 +250,23 @@ impl Projections {
                     bm25: Arc::new(bm25),
                     facts,
                     live,
+                    bytes: 0,
                     entities: OnceLock::new(),
-                })
+                }
             }
         };
-        let kind = [("kind", kind)];
-        bfm_core::metrics::add("bfm_projection_builds_total", &kind, 1.0);
+        p.bytes = weigh(&p);
+        let p = Arc::new(p);
+        let graph = self.graph.as_str();
+        let labels = [("graph", graph), ("kind", kind)];
+        bfm_core::metrics::add("bfm_projection_builds_total", &labels, 1.0);
         bfm_core::metrics::observe(
             "bfm_projection_build_duration_seconds",
-            &kind,
+            &labels,
             built.elapsed().as_secs_f64(),
         );
         let n: usize = read.iter().map(|ns| p.snap.memories(ns).len()).sum();
-        bfm_core::metrics::set("bfm_memories", &[], n as f64);
+        bfm_core::metrics::set("bfm_memories", &[("graph", graph)], n as f64);
         let warm = p.clone();
         tokio::task::spawn_blocking(move || {
             let _ = warm.entity_index();
@@ -206,10 +323,25 @@ impl Projections {
             .map(|(_, p)| p.read.clone())
             .collect();
         for read in reads {
-            self.get(storage, data_dir, &read).await?;
+            self.fetch(storage, data_dir, &read).await?;
         }
         Ok(())
     }
+}
+
+fn weigh(p: &Projection) -> u64 {
+    let records: usize = p
+        .read
+        .iter()
+        .map(|ns| {
+            let held = p.snap.memories(ns);
+            let content: usize = held.iter().map(|f| f.content.len()).sum();
+            held.len() * RECORD_BYTES + content * CONTENT_FACTOR
+        })
+        .sum();
+    let view = p.graph();
+    let edges: usize = view.adjacency.values().map(Vec::len).sum();
+    (records + view.nodes.len() * NODE_BYTES + edges * EDGE_BYTES) as u64
 }
 
 fn namespace_of(file: &MemoryFile) -> &str {
@@ -305,6 +437,7 @@ async fn patched<S: StorageLike>(
         bm25: Arc::new((*shared.bm25).clone()),
         facts: shared.facts.clone(),
         live: shared.live.clone(),
+        bytes: shared.bytes,
         entities: OnceLock::new(),
     });
     if ids.is_empty() {
@@ -387,17 +520,20 @@ fn build(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::time::Duration;
 
     use bfm_core::entity_alias::{AliasEntry, Verdict};
     use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
     use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
     use bfm_store::postgres::PostgresStorage;
+    use tokio::sync::{Notify, watch};
 
     use super::*;
     use crate::entity_alias::append_alias_entries;
     use crate::test_support::temp_dir;
 
     const AT: &str = "2026-06-01T00:00:00.000Z";
+    const LIMIT: Duration = Duration::from_secs(30);
 
     fn vocab() -> Arc<Vocabulary> {
         Arc::new(
@@ -430,6 +566,313 @@ mod tests {
         p.snap.get_memory_by_id(id).is_some()
     }
 
+    fn roomy() -> Arc<Budget> {
+        Arc::new(Budget::new(u64::MAX))
+    }
+
+    fn graph(name: &str, budget: &Arc<Budget>) -> Arc<Projections> {
+        Projections::new(name, vocab(), Arc::clone(budget))
+    }
+
+    async fn kept(g: &Projections) -> Vec<Arc<Projection>> {
+        let held = g.held.lock().await;
+        held.sets.values().map(|(_, p)| p.clone()).collect()
+    }
+
+    struct Gated {
+        inner: PostgresStorage,
+        entered: Notify,
+        open: watch::Sender<bool>,
+    }
+
+    impl Gated {
+        fn new(inner: PostgresStorage) -> Arc<Self> {
+            Arc::new(Self {
+                inner,
+                entered: Notify::new(),
+                open: watch::Sender::new(false),
+            })
+        }
+    }
+
+    impl StorageLike for Gated {
+        async fn ensure_directories(&self) -> Result<(), StoreError> {
+            self.inner.ensure_directories().await
+        }
+        async fn write_memory(&self, write: MemoryWrite) -> Result<PathBuf, StoreError> {
+            self.inner.write_memory(write).await
+        }
+        async fn get_memory_by_id(
+            &self,
+            id: &str,
+            namespace: Option<&str>,
+        ) -> Result<Option<MemoryFile>, StoreError> {
+            self.inner.get_memory_by_id(id, namespace).await
+        }
+        async fn read_memory_by_locator(
+            &self,
+            locator: &Path,
+        ) -> Result<Option<MemoryFile>, StoreError> {
+            self.inner.read_memory_by_locator(locator).await
+        }
+        async fn read_all_memories(
+            &self,
+            namespace: Option<&str>,
+        ) -> Result<Vec<MemoryFile>, StoreError> {
+            self.entered.notify_one();
+            let _ = self.open.subscribe().wait_for(|open| *open).await;
+            self.inner.read_all_memories(namespace).await
+        }
+        async fn update_memory(
+            &self,
+            id: &str,
+            patch: &MemoryPatch,
+            clear: &[&str],
+        ) -> Result<Option<MemoryFile>, StoreError> {
+            self.inner.update_memory(id, patch, clear).await
+        }
+        async fn record_access(&self, id: &str, at: &str) -> Result<(), StoreError> {
+            self.inner.record_access(id, at).await
+        }
+        async fn record_recurrence(&self, id: &str, at: &str) -> Result<(), StoreError> {
+            self.inner.record_recurrence(id, at).await
+        }
+        async fn remove_memory_file(&self, locator: &Path) -> Result<(), StoreError> {
+            self.inner.remove_memory_file(locator).await
+        }
+        async fn invalidate_memory(&self, id: &str) -> Result<(), StoreError> {
+            self.inner.invalidate_memory(id).await
+        }
+        fn invalidate_cache(&self) {
+            self.inner.invalidate_cache();
+        }
+        async fn memory_revision(&self) -> Result<Option<String>, StoreError> {
+            self.inner.memory_revision().await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_blocked_build_in_one_graph_does_not_delay_a_read_in_another() {
+        let (a_dir, b_dir) = (
+            temp_dir("memory-projection-"),
+            temp_dir("memory-projection-"),
+        );
+        let slow = Gated::new(a_dir.storage());
+        let st = b_dir.storage();
+        ok(st
+            .write_memory(mem("mem-0000003a", "team", "alpha", "svc"))
+            .await);
+        let budget = roomy();
+        let (a, b) = (graph("a", &budget), graph("b", &budget));
+        let build = {
+            let (a, slow, dir) = (a.clone(), slow.clone(), a_dir.path().to_owned());
+            tokio::spawn(async move { a.get(&*slow, &dir, &["team".to_owned()]).await })
+        };
+        slow.entered.notified().await;
+        assert!(a.held.try_lock().is_err());
+        let read = tokio::time::timeout(LIMIT, proj(&b, &st, b_dir.path()))
+            .await
+            .unwrap_or_else(|_| panic!("a read in one graph waited on a build in another"));
+        assert!(has(&read, "mem-0000003a"));
+        assert!(!build.is_finished());
+        slow.open.send_replace(true);
+        let built = build
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(built.bm25.size(), 0);
+    }
+
+    #[tokio::test]
+    async fn past_the_budget_the_least_recently_used_graph_is_dropped_and_rebuilt_on_next_use() {
+        let dirs = [(); 3].map(|()| temp_dir("memory-projection-"));
+        let sts = [0, 1, 2].map(|i| dirs[i].storage());
+        for (i, st) in sts.iter().enumerate() {
+            ok(st
+                .write_memory(mem(&format!("mem-0000004{i}"), "team", "alpha", "svc"))
+                .await);
+        }
+        let unit = proj(&graph("probe", &roomy()), &sts[0], dirs[0].path())
+            .await
+            .bytes;
+        let budget = Arc::new(Budget::new(unit * 5 / 2));
+        let [a, b, c] = ["a", "b", "c"].map(|name| graph(name, &budget));
+        let first_a = proj(&a, &sts[0], dirs[0].path()).await;
+        let first_b = proj(&b, &sts[1], dirs[1].path()).await;
+        assert_eq!((first_a.bytes, first_b.bytes), (unit, unit));
+        assert!(Arc::ptr_eq(
+            &first_a,
+            &proj(&a, &sts[0], dirs[0].path()).await
+        ));
+
+        proj(&c, &sts[2], dirs[2].path()).await;
+        assert!(kept(&b).await.is_empty());
+        assert_eq!(b.bytes.load(Ordering::Acquire), 0);
+        assert!(Arc::ptr_eq(&first_a, &kept(&a).await[0]));
+        assert_eq!(kept(&c).await.len(), 1);
+
+        let again = proj(&b, &sts[1], dirs[1].path()).await;
+        assert!(!Arc::ptr_eq(&first_b, &again));
+        assert!(has(&again, "mem-00000041"));
+        assert!(kept(&a).await.is_empty());
+        assert_eq!(kept(&c).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_refresh_does_not_count_as_a_use() {
+        let dirs = [(); 3].map(|()| temp_dir("memory-projection-"));
+        let sts = [0, 1, 2].map(|i| dirs[i].storage());
+        for (i, st) in sts.iter().enumerate() {
+            ok(st
+                .write_memory(mem(&format!("mem-0000009{i}"), "team", "alpha", "svc"))
+                .await);
+        }
+        let unit = proj(&graph("probe", &roomy()), &sts[0], dirs[0].path())
+            .await
+            .bytes;
+        let budget = Arc::new(Budget::new(unit * 5 / 2));
+        let [a, b, c] = ["a", "b", "c"].map(|name| graph(name, &budget));
+        proj(&a, &sts[0], dirs[0].path()).await;
+        proj(&b, &sts[1], dirs[1].path()).await;
+        let mut patch = MemoryPatch::new();
+        patch.set("status", "archived");
+        ok(sts[0].update_memory("mem-00000090", &patch, &[]).await);
+        a.refresh(&sts[0], dirs[0].path(), "team")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(kept(&a).await[0].bm25.size(), 0);
+
+        proj(&c, &sts[2], dirs[2].path()).await;
+        assert!(kept(&a).await.is_empty());
+        assert_eq!(kept(&b).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_graph_being_read_keeps_a_projection_larger_than_the_budget() {
+        let (a_dir, b_dir) = (
+            temp_dir("memory-projection-"),
+            temp_dir("memory-projection-"),
+        );
+        let (st_a, st_b) = (a_dir.storage(), b_dir.storage());
+        ok(st_a
+            .write_memory(mem("mem-0000005a", "team", "alpha", "svc"))
+            .await);
+        ok(st_b
+            .write_memory(mem("mem-0000005b", "team", "beta", "svc"))
+            .await);
+        let budget = Arc::new(Budget::new(1));
+        let (a, b) = (graph("a", &budget), graph("b", &budget));
+        let first = proj(&a, &st_a, a_dir.path()).await;
+        assert!(first.bytes > 1);
+        assert!(Arc::ptr_eq(&first, &proj(&a, &st_a, a_dir.path()).await));
+
+        let other = proj(&b, &st_b, b_dir.path()).await;
+        assert!(kept(&a).await.is_empty());
+        assert!(Arc::ptr_eq(&other, &proj(&b, &st_b, b_dir.path()).await));
+    }
+
+    #[tokio::test]
+    async fn a_graph_in_the_middle_of_a_build_keeps_its_projections() {
+        let (a_dir, b_dir) = (
+            temp_dir("memory-projection-"),
+            temp_dir("memory-projection-"),
+        );
+        let st = a_dir.storage();
+        let slow = Gated::new(b_dir.storage());
+        ok(st
+            .write_memory(mem("mem-0000008a", "team", "alpha", "svc"))
+            .await);
+        ok(slow
+            .inner
+            .write_memory(mem("mem-0000008b", "team", "beta", "svc"))
+            .await);
+        let budget = Arc::new(Budget::new(1));
+        let (a, b) = (graph("a", &budget), graph("b", &budget));
+        proj(&b, &slow.inner, b_dir.path()).await;
+        ok(slow
+            .inner
+            .write_memory(mem("mem-0000008c", "team", "gamma", "svc"))
+            .await);
+        let build = {
+            let (b, slow, dir) = (b.clone(), slow.clone(), b_dir.path().to_owned());
+            tokio::spawn(async move { b.get(&*slow, &dir, &["team".to_owned()]).await })
+        };
+        slow.entered.notified().await;
+
+        tokio::time::timeout(LIMIT, proj(&a, &st, a_dir.path()))
+            .await
+            .unwrap_or_else(|_| panic!("dropping another graph's projections waited on its build"));
+        assert!(b.bytes.load(Ordering::Acquire) > 0);
+        assert_eq!(kept(&a).await.len(), 1);
+
+        slow.open.send_replace(true);
+        let built = build
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(has(&built, "mem-0000008c"));
+        assert!(Arc::ptr_eq(&built, &kept(&b).await[0]));
+        assert!(kept(&a).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refresh_in_one_graph_does_not_rebuild_another() {
+        let (a_dir, b_dir) = (
+            temp_dir("memory-projection-"),
+            temp_dir("memory-projection-"),
+        );
+        let slow = Gated::new(a_dir.storage());
+        let st = b_dir.storage();
+        let budget = roomy();
+        let (a, b) = (graph("a", &budget), graph("b", &budget));
+        proj(&a, &slow.inner, a_dir.path()).await;
+        let first = proj(&b, &st, b_dir.path()).await;
+        ok(slow
+            .inner
+            .write_memory(mem("mem-0000006a", "team", "alpha", "svc"))
+            .await);
+        ok(st
+            .write_memory(mem("mem-0000006b", "team", "beta", "svc"))
+            .await);
+
+        a.spawn_refresh(slow.clone(), a_dir.path().to_owned(), "team".to_owned());
+        slow.entered.notified().await;
+        assert!(a.busy.load(Ordering::Acquire));
+        assert!(!b.busy.load(Ordering::Acquire));
+        assert!(Arc::ptr_eq(&first, &kept(&b).await[0]));
+
+        slow.open.send_replace(true);
+        assert!(has(&kept(&a).await[0], "mem-0000006a"));
+        assert!(Arc::ptr_eq(&first, &kept(&b).await[0]));
+    }
+
+    #[tokio::test]
+    async fn builds_and_the_memory_gauge_carry_the_graph_label() {
+        let dir = temp_dir("memory-projection-");
+        let st = dir.storage();
+        ok(st
+            .write_memory(mem("mem-0000007a", "team", "alpha", "svc"))
+            .await);
+        let name = format!("g{}", uuid::Uuid::new_v4().simple());
+        let p = graph(&name, &roomy());
+        proj(&p, &st, dir.path()).await;
+        ok(st
+            .write_memory(mem("mem-0000007b", "team", "beta", "svc"))
+            .await);
+        proj(&p, &st, dir.path()).await;
+        let text = bfm_core::metrics::render();
+        for line in [
+            format!("bfm_projection_builds_total{{graph=\"{name}\",kind=\"full\"}} 1"),
+            format!("bfm_projection_builds_total{{graph=\"{name}\",kind=\"delta\"}} 1"),
+            format!(
+                "bfm_projection_build_duration_seconds_count{{graph=\"{name}\",kind=\"full\"}} 1"
+            ),
+            format!("bfm_memories{{graph=\"{name}\"}} 2"),
+        ] {
+            assert!(text.lines().any(|l| l == line), "{line} not in:\n{text}");
+        }
+    }
+
     #[tokio::test]
     async fn every_memory_change_rebuilds_and_use_counters_do_not() {
         let dir = temp_dir("memory-projection-");
@@ -440,7 +883,7 @@ mod tests {
         ok(st
             .write_memory(mem("mem-0000000b", "team", "beta", "svc"))
             .await);
-        let p = Projections::new(vocab());
+        let p = graph("default", &roomy());
         let first = proj(&p, &st, dir.path()).await;
         assert!(Arc::ptr_eq(&first, &proj(&p, &st, dir.path()).await));
 
@@ -484,7 +927,7 @@ mod tests {
                 .await
                 .unwrap_or_else(|e| panic!("{e}"));
         }
-        let p = Projections::new(vocab());
+        let p = graph("default", &roomy());
         let before = proj(&p, &st, dir.path()).await;
         let merge = AliasEntry {
             from: "svc-a".to_owned(),
@@ -506,7 +949,7 @@ mod tests {
     async fn a_refresh_rebuilds_the_sets_holding_the_namespace() {
         let dir = temp_dir("memory-projection-");
         let st = dir.storage();
-        let p = Projections::new(vocab());
+        let p = graph("default", &roomy());
         let empty = proj(&p, &st, dir.path()).await;
         st.write_memory(mem("mem-0000002a", "team", "delta", "svc"))
             .await
@@ -583,7 +1026,7 @@ mod tests {
                 .await);
         }
         let read = vec!["scratch:me".to_owned(), "team".to_owned()];
-        let p = Projections::new(vocab());
+        let p = graph("default", &roomy());
         let first = p
             .get(&st, dir.path(), &read)
             .await

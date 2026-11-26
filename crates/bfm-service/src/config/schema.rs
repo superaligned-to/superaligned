@@ -112,7 +112,7 @@ const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const BACKUP_DRIVERS: [&str; 2] = ["none", "filesystem"];
 const LLM_PROVIDERS: [&str; 6] = ["openai", "claude-code", "codex", "opencode", "agy", "pi"];
 
-pub(crate) const FIELDS: [Field; 50] = [
+pub(crate) const FIELDS: [Field; 51] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -441,6 +441,15 @@ pub(crate) const FIELDS: [Field; 50] = [
         mutability: Mutability::ReadOnly { registry: 28 },
         default: Default::Int(64),
         validator: Validator::Intish { min: 1, max: 65535 },
+    },
+    Field {
+        key: "projection_memory_mb",
+        mutability: Mutability::ReadOnly { registry: 32 },
+        default: Default::Int(4096),
+        validator: Validator::Intish {
+            min: 1,
+            max: 1_048_576,
+        },
     },
     Field {
         key: "allow_open_network",

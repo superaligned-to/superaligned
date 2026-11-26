@@ -13,7 +13,7 @@ use bfm_core::compat::Env;
 use bfm_service::config::Config;
 use bfm_service::embeddings::Embeddings;
 use bfm_service::fault::Fault;
-use bfm_service::service::Clock;
+use bfm_service::service::{Clock, GraphServices};
 use bfm_store::port::StorageLike;
 use bfm_worker::llm::LlmClient;
 use bfm_worker::service::Worker;
@@ -21,6 +21,7 @@ use serde_json::Value;
 
 pub struct ServiceBackend<S: StorageLike + 'static> {
     pub svc: Arc<Worker<S>>,
+    pub graphs: Arc<GraphServices>,
     pub cfg: Config,
     pub client: Arc<LlmClient>,
     pub embeddings: Option<Arc<dyn Embeddings>>,
@@ -34,6 +35,7 @@ impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
     fn clone(&self) -> Self {
         Self {
             svc: Arc::clone(&self.svc),
+            graphs: Arc::clone(&self.graphs),
             cfg: self.cfg.clone(),
             client: Arc::clone(&self.client),
             embeddings: self.embeddings.clone(),

@@ -193,6 +193,7 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 | `BFM_EMBEDDING_DIMENSIONS` | `embedding_dimensions` | none                |
 | `BFM_PG_POOL_MAX`          | `pg_pool_max`          | `10`                |
 | `BFM_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`                |
+| `BFM_PROJECTION_MEMORY_MB` | `projection_memory_mb` | `4096`              |
 | `BFM_DEFAULT_ONTOLOGY`     | `default_ontology`     | `default`           |
 
 Only `BFM_STORAGE_DRIVER`, `BFM_CACHE_DRIVER` and `BFM_LOG_LEVEL` override a config file; the other variables apply only when `bfm-server` builds its configuration. An empty or whitespace-only value counts as unset.
@@ -200,6 +201,18 @@ Only `BFM_STORAGE_DRIVER`, `BFM_CACHE_DRIVER` and `BFM_LOG_LEVEL` override a con
 `bfm-server` has no authentication. It refuses to start on a non-loopback address unless `BFM_ALLOW_OPEN_NETWORK=true`. Requests are accepted only for loopback hosts and the host of `BFM_PUBLIC_URL`.
 
 Storage is PostgreSQL only. BFM keeps its tables in the schema `bfm`; add `?schema=<name>` to `database_url` to use another schema of the same database. To move a store between databases, take a snapshot with `bfm backup now` and restore it with `bfm backup restore <id> --into <config>`. Inference and embedding calls go to the providers you configure; embeddings are optional.
+
+## Projections
+
+Recall and `GET /v1/graph` read each graph from a projection held in memory: its records, keyword index, facts and graph. Each graph builds and refreshes its own, so a rebuild in one graph does not delay reads in another.
+
+| Key                    | Default | Meaning                                                                            |
+| ---------------------- | ------- | ---------------------------------------------------------------------------------- |
+| `projection_memory_mb` | `4096`  | Megabytes of projections kept in memory across all graphs, 1 to 1048576; read-only |
+
+A projection's size is an estimate taken when it is built, from its record, content, node and edge counts. When the graphs together pass the budget, the least recently used graph's projections are dropped and rebuilt on its next read. The graph being read is never dropped, so a single graph larger than the budget still loads.
+
+A projection holds the current revision only. `asOf` is valid time and filters that projection's facts. A read as of an earlier revision is answered from SQL and builds no projection.
 
 ## Ingest queue
 
@@ -250,8 +263,8 @@ Set the environment variable `BFM_METRICS_LISTEN` to an address such as `127.0.0
 | `bfm_embedding_duration_seconds`, `bfm_embedding_errors_total`         | histogram, counter |                                                |
 | `bfm_recall_duration_seconds`                                          | histogram          |                                                |
 | `bfm_recall_abstained_total`, `bfm_recall_packed_tokens_total`         | counter            |                                                |
-| `bfm_projection_builds_total`, `bfm_projection_build_duration_seconds` | counter, histogram | `kind` (`delta` or `full`)                     |
-| `bfm_memories`                                                         | gauge              |                                                |
+| `bfm_projection_builds_total`, `bfm_projection_build_duration_seconds` | counter, histogram | `graph`, `kind` (`delta` or `full`)            |
+| `bfm_memories`                                                         | gauge              | `graph`                                        |
 | `bfm_ingest_retries_total`, `bfm_ingest_failures_total`                | counter            |                                                |
 | `bfm_ingest_queue_depth`, `bfm_ingest_queue_oldest_queued_age_seconds` | gauge              |                                                |
 

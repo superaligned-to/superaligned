@@ -104,14 +104,14 @@ const FAMILIES: [Family; 20] = [
     fam(
         "bfm_projection_builds_total",
         Kind::Counter,
-        "Projection builds by kind.",
+        "Projection builds by graph and kind.",
     ),
     fam(
         "bfm_projection_build_duration_seconds",
         Kind::Histogram,
-        "Projection build duration by kind.",
+        "Projection build duration by graph and kind.",
     ),
-    fam("bfm_memories", Kind::Gauge, "Memories stored."),
+    fam("bfm_memories", Kind::Gauge, "Memories stored by graph."),
     fam(
         "bfm_ingest_retries_total",
         Kind::Counter,
@@ -381,7 +381,7 @@ mod tests {
             2.0,
         );
         add("bfm_llm_errors_total", &[("tier", "a\"b\\c\nd")], 1.0);
-        set("bfm_memories", &[], 3.0);
+        set("bfm_memories", &[("graph", "default")], 3.0);
         set("bfm_ingest_queue_depth", &[], 4.0);
         for s in [0.001, 0.2, 0.2, 7.0, 100.0] {
             observe(

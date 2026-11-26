@@ -6,6 +6,7 @@ use std::sync::Arc;
 use bfm_core::log;
 use bfm_core::vocab::Vocabulary;
 use bfm_store::port::StorageLike;
+use bfm_store::schema::DEFAULT_GRAPH;
 use serde_json::Value;
 
 use super::clock::Clock;
@@ -46,6 +47,20 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
     }
 }
 
+impl<S: StorageLike + 'static> Clone for ServiceDeps<S> {
+    fn clone(&self) -> Self {
+        Self {
+            cfg: self.cfg.clone(),
+            profile_dir: self.profile_dir.clone(),
+            storage: Arc::clone(&self.storage),
+            embeddings: self.embeddings.clone(),
+            never_store: self.never_store.clone(),
+            log: self.log.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+}
+
 pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) cfg: Config,
     pub(crate) data_dir: PathBuf,
@@ -66,6 +81,15 @@ pub struct MemoryService<S: StorageLike + 'static> {
 
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub fn open(deps: ServiceDeps<S>) -> Result<Self, Fault> {
+        let budget = projection::Budget::megabytes(deps.cfg.projection_memory_mb);
+        Self::open_in(deps, DEFAULT_GRAPH, Arc::new(budget))
+    }
+
+    pub(crate) fn open_in(
+        deps: ServiceDeps<S>,
+        graph: &str,
+        budget: Arc<projection::Budget>,
+    ) -> Result<Self, Fault> {
         let settings = Eff(crate::config::effective(&deps.cfg));
         let data_dir = PathBuf::from(&deps.cfg.data_dir);
         let sink: LogSink = match deps.log {
@@ -99,7 +123,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ),
             clock: deps.clock,
             feedback: FeedbackWindows::new(),
-            projections: Arc::new(projection::Projections::new(Arc::clone(&vocab))),
+            projections: projection::Projections::new(graph, Arc::clone(&vocab), budget),
             vocab,
             profile,
             sources: sources::SourceStore::default(),

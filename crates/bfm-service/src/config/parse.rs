@@ -108,6 +108,7 @@ pub struct Config {
     pub backup_ingest_log_archive_days: u32,
     pub pg_pool_max: u32,
     pub http_max_connections: u32,
+    pub projection_memory_mb: u32,
     pub signal_words: Option<Value>,
     pub extraction_instruction: Option<String>,
     pub judge_enabled: bool,
@@ -223,6 +224,7 @@ impl Config {
             backup_ingest_log_archive_days: number_of(object, "backup_ingest_log_archive_days"),
             pg_pool_max: number_of(object, "pg_pool_max"),
             http_max_connections: number_of(object, "http_max_connections"),
+            projection_memory_mb: number_of(object, "projection_memory_mb"),
             signal_words: object.get("signal_words").cloned(),
             extraction_instruction: optional_string_of(object, "extraction_instruction"),
             judge_enabled: bool_of(object, "judge_enabled"),
@@ -718,6 +720,10 @@ impl Config {
         put(
             "http_max_connections",
             num(f64::from(self.http_max_connections)),
+        );
+        put(
+            "projection_memory_mb",
+            num(f64::from(self.projection_memory_mb)),
         );
         put("allow_open_network", Value::Bool(self.allow_open_network));
         if let Some(words) = &self.signal_words {

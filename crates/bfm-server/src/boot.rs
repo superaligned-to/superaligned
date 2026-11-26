@@ -9,12 +9,13 @@ use bfm_service::config::{CacheDriver, Config, StorageDriver};
 use bfm_service::embeddings::vector_store::import_pg_sidecars;
 use bfm_service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
 use bfm_service::sanitize::{NeverStoreRule, parse_never_store};
-use bfm_service::service::{Clock, MemoryService, ServiceDeps};
+use bfm_service::service::{Clock, GraphServices, ServiceDeps};
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use bfm_store::port::StorageLike;
-use bfm_store::postgres::{Graphs, PostgresOptions, open_postgres_storage};
+use bfm_store::postgres::{Graphs, PostgresOptions, PostgresStorage, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, bind_state_store};
+use bfm_store::schema::DEFAULT_GRAPH;
 use bfm_store::vectors::AnyVectorStore;
 use bfm_worker::llm::Transport;
 use bfm_worker::llm::select::keyless_public_endpoint;
@@ -205,7 +206,7 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
                 Some(AnyVectorStore::Postgres(vectors)),
             );
             let storage = Arc::new(store.storage());
-            let graphs = Graphs::new(store.clone());
+            let graphs = Arc::new(Graphs::new(store.clone()));
             let ontology = cfg.profile_ids();
             let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> = Box::new(move || {
                 tokio::spawn(async move {
@@ -214,7 +215,7 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
                     cache.close().await;
                 })
             });
-            let booted = assemble(cfg, opts, storage, closer).await?;
+            let booted = assemble(cfg, opts, storage, Arc::clone(&graphs), closer).await?;
             graphs
                 .record_default_ontology(&ontology)
                 .await
@@ -265,10 +266,11 @@ fn embeddings_of(cfg: &Config) -> Result<Option<Arc<dyn Embeddings>>, BootError>
     .map_err(fail)
 }
 
-async fn assemble<S: StorageLike + 'static>(
+async fn assemble(
     cfg: Config,
     opts: BootOpts,
-    storage: Arc<S>,
+    storage: Arc<PostgresStorage>,
+    catalog: Arc<Graphs>,
     closer: Box<dyn FnOnce() -> JoinHandle<()> + Send>,
 ) -> Result<Booted, BootError> {
     let env = opts.env.clone().unwrap_or_else(process_env);
@@ -295,7 +297,8 @@ async fn assemble<S: StorageLike + 'static>(
     deps.embeddings = embeddings.clone();
     deps.never_store = never_store;
     deps.clock = clock.clone();
-    let engine = Arc::new(MemoryService::open(deps).map_err(fail)?);
+    let graphs = Arc::new(GraphServices::new(catalog, deps));
+    let engine = graphs.get(DEFAULT_GRAPH).await.map_err(fail)?;
     let svc = Arc::new(Worker::new(engine, WorkerDeps::new(Arc::clone(&client))));
     svc.begin_warm();
     phase("service", &mut at);
@@ -340,6 +343,7 @@ async fn assemble<S: StorageLike + 'static>(
     phase("listen", &mut at);
     let backend = ServiceBackend {
         svc: Arc::clone(&svc),
+        graphs,
         cfg: cfg.clone(),
         client,
         embeddings,
