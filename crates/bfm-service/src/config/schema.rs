@@ -444,7 +444,7 @@ pub(crate) const FIELDS: [Field; 51] = [
     },
     Field {
         key: "projection_memory_mb",
-        mutability: Mutability::ReadOnly { registry: 32 },
+        mutability: Mutability::ReadOnly { registry: 34 },
         default: Default::Int(4096),
         validator: Validator::Intish {
             min: 1,
