@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use bfm_core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologyRef};
 use tokio::sync::Semaphore;
 
 use super::{
@@ -13,14 +14,49 @@ use crate::port::StoreError;
 use crate::schema::{self, DEFAULT_GRAPH, graph_schema, quote_schema};
 use crate::upgrade::Backup;
 
-const SELECT_GRAPHS: &str = "select name, ontology from graphs order by name collate \"C\"";
+const SELECT_GRAPHS: &str = "select name, ontology, ontology_graph, ontology_revision, schemaless from graphs order by name collate \"C\"";
+const SELECT_GRAPH_ROW: &str = "select name, ontology, ontology_graph, ontology_revision, schemaless from graphs where name = $1";
 const SELECT_GRAPH: &str = "select 1 from graphs where name = $1";
-const INSERT_GRAPH: &str =
-    "insert into graphs(name, ontology) values ($1, $2) on conflict do nothing";
+const INSERT_GRAPH: &str = "insert into graphs(name, ontology, ontology_graph, ontology_revision, schemaless) values ($1, $2, $3, $4, $5) on conflict do nothing";
 const DELETE_GRAPH: &str = "delete from graphs where name = $1";
 const DELETE_GRANTS: &str = "delete from token_grants where graph = $1";
 const RECORD_ONTOLOGY: &str =
     "update graphs set ontology = $2 where name = $1 and ontology is null";
+const RECORD_DEFAULT_BINDING: &str = "update graphs set ontology_graph = $2, ontology_revision = $3, schemaless = $4 where name = $1 and ontology_graph is null and not schemaless";
+const SET_ONTOLOGY_BINDING: &str =
+    "update graphs set ontology_graph = $2, ontology_revision = $3, schemaless = $4 where name = $1";
+
+fn encode_binding(binding: &GraphOntology) -> (Option<&str>, Option<i64>, bool) {
+    match binding {
+        GraphOntology::Unset => (None, None, false),
+        GraphOntology::None => (None, None, true),
+        GraphOntology::Metamodel => (Some(METAMODEL_GRAPH), Some(0), false),
+        GraphOntology::Pinned(r) => (Some(r.graph.as_str()), Some(r.revision), false),
+    }
+}
+
+fn decode_binding(
+    ontology_graph: Option<String>,
+    ontology_revision: Option<i64>,
+    schemaless: bool,
+) -> GraphOntology {
+    if schemaless {
+        return GraphOntology::None;
+    }
+    match (ontology_graph, ontology_revision) {
+        (Some(g), _) if g == METAMODEL_GRAPH => GraphOntology::Metamodel,
+        (Some(graph), Some(revision)) => GraphOntology::Pinned(OntologyRef { graph, revision }),
+        _ => GraphOntology::Unset,
+    }
+}
+
+fn graph_of(row: &tokio_postgres::Row) -> Graph {
+    Graph {
+        name: row.get(0),
+        ontology: row.get(1),
+        ontology_ref: decode_binding(row.get(2), row.get(3), row.get(4)),
+    }
+}
 
 /// Opens the store bound to `graph`, whose tables live in `schema`: the ladder
 /// runs in one transaction under that schema's migration lock, and the
@@ -87,11 +123,14 @@ pub(super) async fn open_store(
 }
 
 /// A catalog row. `ontology` lists the profile ids the graph resolved when it
-/// was created; `None` means none has been recorded yet.
+/// was created; `None` means none has been recorded yet. `ontology_ref` holds
+/// the tri-state graph ontology binding (pinned ontology graph+revision,
+/// schemaless, metamodel, or unset).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Graph {
     pub name: String,
     pub ontology: Option<Vec<String>>,
+    pub ontology_ref: GraphOntology,
 }
 
 /// The graphs of one installation: the catalog kept in the `default` graph's
@@ -120,13 +159,21 @@ impl Graphs {
             .query(SELECT_GRAPHS, &[])
             .await
             .map_err(store_error)?;
-        Ok(rows
-            .iter()
-            .map(|row| Graph {
-                name: row.get(0),
-                ontology: row.get(1),
-            })
-            .collect())
+        Ok(rows.iter().map(graph_of).collect())
+    }
+
+    /// Reads one graph's catalog row, or `None` when not listed.
+    pub async fn get(&self, name: &str) -> Result<Option<Graph>, StoreError> {
+        let row = self
+            .default
+            .backend()
+            .work_client()
+            .await?
+            .client()
+            .query_opt(SELECT_GRAPH_ROW, &[&name])
+            .await
+            .map_err(store_error)?;
+        Ok(row.as_ref().map(graph_of))
     }
 
     /// Creates graph `name` with its own schema and answers its handle.
@@ -140,14 +187,31 @@ impl Graphs {
         name: &str,
         ontology: &[String],
     ) -> Result<PostgresStore, StoreError> {
+        self.create_graph_with(name, ontology, &GraphOntology::Unset)
+            .await
+    }
+
+    /// Creates graph `name` with an explicit tri-state ontology binding recorded
+    /// on the catalog row.
+    pub async fn create_graph_with(
+        &self,
+        name: &str,
+        ontology: &[String],
+        binding: &GraphOntology,
+    ) -> Result<PostgresStore, StoreError> {
         let schema = graph_schema(self.default.schema(), name)?;
+        let (onto_graph, onto_rev, schemaless) = encode_binding(binding);
+        let onto_graph = onto_graph.map(str::to_owned);
         let mut open = self.open.lock().await;
         let backend = self.default.backend();
         backend
             .transaction_result(|| async {
                 let client = backend.active_client()?;
                 let added = client
-                    .execute(INSERT_GRAPH, &[&name, &ontology])
+                    .execute(
+                        INSERT_GRAPH,
+                        &[&name, &ontology, &onto_graph, &onto_rev, &schemaless],
+                    )
                     .await
                     .map_err(store_error)?;
                 if added == 0 {
@@ -245,6 +309,49 @@ impl Graphs {
             .await?
             .client()
             .execute(RECORD_ONTOLOGY, &[&DEFAULT_GRAPH, &ontology])
+            .await
+            .map_err(store_error)?;
+        Ok(())
+    }
+
+    /// Records the ontology binding on `default` when none is recorded yet.
+    pub async fn record_default_ontology_binding(
+        &self,
+        binding: &GraphOntology,
+    ) -> Result<(), StoreError> {
+        let (onto_graph, onto_rev, schemaless) = encode_binding(binding);
+        let onto_graph = onto_graph.map(str::to_owned);
+        self.default
+            .backend()
+            .work_client()
+            .await?
+            .client()
+            .execute(
+                RECORD_DEFAULT_BINDING,
+                &[&DEFAULT_GRAPH, &onto_graph, &onto_rev, &schemaless],
+            )
+            .await
+            .map_err(store_error)?;
+        Ok(())
+    }
+
+    /// Updates a graph's ontology binding in the catalog.
+    pub async fn set_ontology_binding(
+        &self,
+        name: &str,
+        binding: &GraphOntology,
+    ) -> Result<(), StoreError> {
+        let (onto_graph, onto_rev, schemaless) = encode_binding(binding);
+        let onto_graph = onto_graph.map(str::to_owned);
+        self.default
+            .backend()
+            .work_client()
+            .await?
+            .client()
+            .execute(
+                SET_ONTOLOGY_BINDING,
+                &[&name, &onto_graph, &onto_rev, &schemaless],
+            )
             .await
             .map_err(store_error)?;
         Ok(())

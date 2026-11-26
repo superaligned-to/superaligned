@@ -140,9 +140,11 @@ fn a_started_server_records_the_ontology_its_default_graph_resolved() {
         let graphs = bfm_store::postgres::Graphs::new(dir.store().clone());
         let recorded = || async {
             let listed = graphs.list().await.unwrap_or_else(|e| panic!("{e}"));
-            assert_eq!(listed.len(), 1, "{listed:?}");
-            assert_eq!(listed[0].name, "default");
-            listed[0].ontology.clone()
+            let default = listed
+                .iter()
+                .find(|g| g.name == "default")
+                .unwrap_or_else(|| panic!("default graph missing: {listed:?}"));
+            default.ontology.clone()
         };
         assert_eq!(recorded().await, None);
 

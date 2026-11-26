@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use bfm_core::access::GraphName;
 use bfm_core::log;
+use bfm_core::ontology::{CompiledOntology, GraphOntology};
 use bfm_core::vocab::Vocabulary;
 use bfm_store::port::StorageLike;
 use bfm_store::schema::DEFAULT_GRAPH;
@@ -31,6 +32,7 @@ pub struct ServiceDeps<S: StorageLike + 'static> {
     pub never_store: Vec<NeverStoreRule>,
     pub log: Option<LogSink>,
     pub clock: Clock,
+    pub ontology: Option<(Arc<CompiledOntology>, GraphOntology)>,
 }
 
 impl<S: StorageLike + 'static> ServiceDeps<S> {
@@ -44,6 +46,7 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
             never_store: Vec::new(),
             log: None,
             clock: Clock::system(),
+            ontology: None,
         }
     }
 }
@@ -58,6 +61,10 @@ impl<S: StorageLike + 'static> Clone for ServiceDeps<S> {
             never_store: self.never_store.clone(),
             log: self.log.clone(),
             clock: self.clock.clone(),
+            ontology: self
+                .ontology
+                .as_ref()
+                .map(|(compiled, binding)| (Arc::clone(compiled), binding.clone())),
         }
     }
 }
@@ -74,6 +81,8 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) clock: Clock,
     pub(crate) feedback: FeedbackWindows,
     pub(crate) vocab: Arc<Vocabulary>,
+    pub(crate) ontology: Arc<CompiledOntology>,
+    pub(crate) ontology_binding: GraphOntology,
     profile: ProfileVocabulary,
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) sources: sources::SourceStore,
@@ -109,9 +118,19 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 })
             }
         };
-        let (profile, vocab) = profile::load_configured(&deps.cfg, deps.profile_dir.as_deref())
-            .map_err(Fault::internal)?;
-        let vocab = Arc::new(vocab);
+        let (profile, profile_vocab) =
+            profile::load_configured(&deps.cfg, deps.profile_dir.as_deref())
+                .map_err(Fault::internal)?;
+        let (ontology, ontology_binding, vocab) = match deps.ontology {
+            Some((compiled, binding)) => {
+                let vocab = Arc::new(compiled.vocab.clone());
+                (compiled, binding, vocab)
+            }
+            None => {
+                let compiled = Arc::new(CompiledOntology::from_vocab(profile_vocab.clone()));
+                (compiled, GraphOntology::Unset, Arc::new(profile_vocab))
+            }
+        };
         let recorder = recorder::Recorder::spawn(Arc::clone(&deps.storage), data_dir.clone());
         Ok(Self {
             graph: name,
@@ -130,6 +149,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             feedback: FeedbackWindows::new(),
             projections: projection::Projections::new(graph, Arc::clone(&vocab), budget),
             vocab,
+            ontology,
+            ontology_binding,
             profile,
             sources: sources::SourceStore::default(),
             recorder,
@@ -156,6 +177,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     #[must_use]
     pub fn vocab(&self) -> &Vocabulary {
         &self.vocab
+    }
+
+    #[must_use]
+    pub fn compiled_ontology(&self) -> &CompiledOntology {
+        &self.ontology
+    }
+
+    #[must_use]
+    pub fn ontology_binding(&self) -> &GraphOntology {
+        &self.ontology_binding
     }
 
     #[must_use]

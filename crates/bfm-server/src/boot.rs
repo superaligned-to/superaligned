@@ -386,6 +386,7 @@ async fn assemble(
     deps.never_store = never_store;
     deps.clock = clock.clone();
     let graphs = Arc::new(GraphServices::new(catalog, deps));
+    graphs.ensure_default_ontology(&cfg).await.map_err(fail)?;
     let engine = graphs.get(DEFAULT_GRAPH).await.map_err(fail)?;
     let origins = match &accounts {
         None => crate::local::origins(),

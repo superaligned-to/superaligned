@@ -57,6 +57,10 @@ name = "service_erase"
 path = "tests/service/erase.rs"
 
 [[test]]
+name = "service_ontology"
+path = "tests/service/ontology.rs"
+
+[[test]]
 name = "service_source_turns"
 path = "tests/service/source_turns.rs"
 

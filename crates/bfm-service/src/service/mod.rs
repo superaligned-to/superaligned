@@ -27,7 +27,7 @@ pub use admin_reads::{IngestLogIn, RecallLogIn};
 pub use agent::{OBSERVE_EVENTS, clamp};
 pub use clock::{Clock, MsFn, NowFn};
 pub use deps::{LogSink, MemoryService, ServiceDeps};
-pub use graphs::GraphServices;
+pub use graphs::{GraphServices, OntologyImportOutcome, default_ontology_graph_name};
 pub use ids::{assert_safe_id, memory_id_shape, require_text};
 pub(crate) use ops::FeedbackWindows;
 pub use ops::{ConfirmRequest, PurgeRequest};
@@ -41,7 +41,8 @@ pub use sources::TurnIndex;
 pub use vectors::{ArmedSearch, VectorHalf, arm_one, node_vectors, snapshot};
 pub use write::{WriteRequest, Written, tag_of};
 pub use batch::{
-    BatchAddLinksOp, BatchMutation, BatchOpResult, BatchRetractOp, BatchUpdateAttributesOp,
-    BatchWriteOp, MutationBatchOutcome, MutationBatchRequest, WriteCondition,
-    screen_edge_for_batch,
+    BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp, BatchCloseNodeOp,
+    BatchMutation, BatchOpResult, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
+    BatchUpdateAttributesOp, BatchWriteOp, MutationBatchOutcome, MutationBatchRequest,
+    WriteCondition, screen_edge_for_batch,
 };
