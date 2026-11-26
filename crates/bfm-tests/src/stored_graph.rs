@@ -5,6 +5,7 @@
 //! the records.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use bfm_core::graph::build::GraphFacts;
 use bfm_core::graph::store::{
@@ -16,7 +17,7 @@ use bfm_core::source::MapSource;
 use bfm_core::source::MemorySource;
 use bfm_core::temporal::is_indexable;
 use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
-use bfm_service::service::projection::Projections;
+use bfm_service::service::projection::{Budget, Projections};
 use bfm_store::port::{MemoryPatch, StorageLike};
 use serde_json::Value;
 
@@ -187,12 +188,17 @@ async fn check<S: StorageLike>(storage: &S, step: &str) {
     );
 }
 
+fn projections() -> Arc<Projections> {
+    let budget = Arc::new(Budget::megabytes(4096));
+    Projections::new("default", Arc::new(crate::vocab()), budget)
+}
+
 /// A projection held across steps and refreshed from what changed must equal
 /// one built from scratch: the same records, the same BM25 ranking, the same
 /// graph.
 async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, dir: &Path, step: &str) {
     let set: Vec<String> = NAMESPACES.iter().map(|ns| (*ns).to_owned()).collect();
-    let fresh = Projections::new(std::sync::Arc::new(crate::vocab()));
+    let fresh = projections();
     let (got, want) = (
         held.get(storage, dir, &set).await,
         fresh.get(storage, dir, &set).await,
@@ -245,7 +251,7 @@ async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, dir: 
 /// When a store's graph rows or a view drift from the oracle.
 pub async fn run<S: StorageLike>(storage: &S, seed: u64, steps: usize) {
     let mut rng = Rng(seed | 1);
-    let held = Projections::new(std::sync::Arc::new(crate::vocab()));
+    let held = projections();
     let dir = crate::temp_dir("bfm-stored-graph-projection-");
     for step in 0..steps {
         let id = rng.id();

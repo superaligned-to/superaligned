@@ -111,7 +111,7 @@ const NONE_MEMORY: [&str; 2] = ["none", "memory"];
 const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const BACKUP_DRIVERS: [&str; 2] = ["none", "filesystem"];
 
-pub(crate) const FIELDS: [Field; 48] = [
+pub(crate) const FIELDS: [Field; 49] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -425,6 +425,15 @@ pub(crate) const FIELDS: [Field; 48] = [
         mutability: Mutability::ReadOnly { registry: 28 },
         default: Default::Int(64),
         validator: Validator::Intish { min: 1, max: 65535 },
+    },
+    Field {
+        key: "projection_memory_mb",
+        mutability: Mutability::ReadOnly { registry: 32 },
+        default: Default::Int(4096),
+        validator: Validator::Intish {
+            min: 1,
+            max: 1_048_576,
+        },
     },
     Field {
         key: "allow_open_network",

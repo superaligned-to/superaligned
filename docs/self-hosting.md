@@ -73,6 +73,7 @@ This server has no login: it admits every caller that reaches it, with full acce
 | `BFM_PUBLIC_URL`           | none                | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy) |
 | `BFM_PG_POOL_MAX`          | `10`                | Largest connection pool, 4 to 1000                                                        |
 | `BFM_HTTP_MAX_CONNECTIONS` | `64`                | Open HTTP connections, 1 to 65535                                                         |
+| `BFM_PROJECTION_MEMORY_MB` | `4096`              | Megabytes of projections kept in memory across all graphs, 1 to 1048576                   |
 | `BFM_DEFAULT_ONTOLOGY`     | `default`           | A bundled or custom profile ID, or `none` to skip the base                                |
 | `BFM_DATA_DIR`             | `/data`             | Scratch state directory; the image declares it a volume                                   |
 | `BFM_STORAGE_DRIVER`       | `postgres`          | Only `postgres` is accepted; leave it unset                                               |

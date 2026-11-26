@@ -16,7 +16,7 @@ const fn ek(name: &'static str, key: &'static str, file: bool) -> EnvKey {
     EnvKey { name, key, file }
 }
 
-pub(super) const ENV_KEYS: [EnvKey; 17] = [
+pub(super) const ENV_KEYS: [EnvKey; 18] = [
     ek("BFM_STORAGE_DRIVER", "storage_driver", true),
     ek("BFM_CACHE_DRIVER", "cache_driver", true),
     ek("BFM_LOG_LEVEL", "log_level", true),
@@ -33,6 +33,7 @@ pub(super) const ENV_KEYS: [EnvKey; 17] = [
     ek("BFM_EMBEDDING_DIMENSIONS", "embedding_dimensions", false),
     ek("BFM_PG_POOL_MAX", "pg_pool_max", false),
     ek("BFM_HTTP_MAX_CONNECTIONS", "http_max_connections", false),
+    ek("BFM_PROJECTION_MEMORY_MB", "projection_memory_mb", false),
     ek("BFM_DEFAULT_ONTOLOGY", "default_ontology", false),
 ];
 
@@ -105,6 +106,7 @@ mod tests {
         assert_eq!(cfg.listen_port, 8787);
         assert_eq!(cfg.pg_pool_max, 10);
         assert_eq!(cfg.http_max_connections, 64);
+        assert_eq!(cfg.projection_memory_mb, 4096);
         assert_eq!(cfg.public_url, None);
     }
 
@@ -118,6 +120,7 @@ mod tests {
             ("BFM_EMBEDDING_DIMENSIONS", "768"),
             ("BFM_PG_POOL_MAX", "20"),
             ("BFM_HTTP_MAX_CONNECTIONS", "128"),
+            ("BFM_PROJECTION_MEMORY_MB", "512"),
             ("BFM_DEFAULT_ONTOLOGY", "none"),
         ])
         .unwrap_or_else(|e| panic!("{e}"));
@@ -128,6 +131,7 @@ mod tests {
         assert_eq!(cfg.embedding_dimensions, Some(768));
         assert_eq!(cfg.pg_pool_max, 20);
         assert_eq!(cfg.http_max_connections, 128);
+        assert_eq!(cfg.projection_memory_mb, 512);
         assert_eq!(cfg.default_ontology, "none");
     }
 
@@ -152,6 +156,12 @@ mod tests {
             ("BFM_PG_POOL_MAX", "1001", "pg_pool_max"),
             ("BFM_HTTP_MAX_CONNECTIONS", "0", "http_max_connections"),
             ("BFM_HTTP_MAX_CONNECTIONS", "65536", "http_max_connections"),
+            ("BFM_PROJECTION_MEMORY_MB", "0", "projection_memory_mb"),
+            (
+                "BFM_PROJECTION_MEMORY_MB",
+                "1048577",
+                "projection_memory_mb",
+            ),
         ] {
             let e = cfg_of(&[(name, val)]).err().unwrap_or_default();
             assert!(e.contains(key), "{name}={val}: {e}");
