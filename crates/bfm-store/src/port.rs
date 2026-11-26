@@ -336,6 +336,13 @@ pub trait StorageLike: Send + Sync {
         &self,
         locator: &Path,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+    /// Erases every version of `id`, its vectors in every space, and its
+    /// derived rows, leaving a content-free tombstone. Answers `true` when the
+    /// node existed and was erased.
+    fn erase_node(&self, id: &str) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        let _ = id;
+        std::future::ready(Ok(false))
+    }
     fn invalidate_memory(&self, id: &str) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     fn invalidate_cache(&self);

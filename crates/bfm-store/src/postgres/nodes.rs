@@ -27,7 +27,14 @@ delete from node_ids i where i.id = $1 and not exists (select 1 from nodes n whe
 const CLOSE_EDGES_OF: &str = "with gone as (delete from edges where (src = $1 or dst = $1) and revision_to is null and revision_from < 0) \
 update edges set revision_to = -1 where (src = $1 or dst = $1) and revision_to is null and revision_from >= 0";
 
-const ERASE_NODE: &str = "delete from node_ids where id = $1";
+const ERASE_NODE: &str = "with gone_edges as (delete from edges where properties->>'origin' = $1), \
+gone_node as (delete from node_ids where id = $1 returning id) \
+insert into node_tombstones(id, erased_at_revision) \
+select id, -1 from gone_node \
+on conflict (id) do update set erased_at_revision = excluded.erased_at_revision \
+returning id";
+
+const SELECT_TOMBSTONE: &str = "select erased_at_revision from node_tombstones where id = $1";
 
 const ERASE_HISTORY: &str = "with gone as (delete from edges where (src = $1 or dst = $1 or properties->>'origin' = $1) and revision_to is not null) \
 delete from nodes where id = $1 and revision_to is not null";
@@ -101,13 +108,18 @@ impl Backend {
         Ok(true)
     }
 
-    pub(super) async fn erase_node(&self, id: &str) -> Result<(), StoreError> {
+    pub(super) async fn erase_node(&self, id: &str) -> Result<bool, StoreError> {
         self.forget_node_vectors(id).await?;
-        self.active_client()?
-            .execute(ERASE_NODE, &[&id])
+        let erased = self
+            .active_client()?
+            .query_opt(ERASE_NODE, &[&id])
             .await
-            .map_err(store_error)?;
-        Ok(())
+            .map_err(store_error)?
+            .is_some();
+        if erased {
+            self.mark_versions();
+        }
+        Ok(erased)
     }
 
     pub(super) async fn erase_history(&self, id: &str) -> Result<(), StoreError> {
@@ -209,5 +221,40 @@ impl PostgresStorage {
         backend
             .transaction_result(|| backend.close_entity(id))
             .await
+    }
+
+    /// Erases every version of `id`, its vectors in every space, and its
+    /// derived rows, leaving a content-free tombstone in `node_tombstones`.
+    /// Answers `true` when the node existed and was erased.
+    pub async fn erase_node(&self, id: &str) -> Result<bool, StoreError> {
+        let backend = &self.backend;
+        backend
+            .transaction_result(|| async {
+                if backend.record_for_update(id).await?.is_some() {
+                    backend.remove_memory(id).await?;
+                    return Ok(true);
+                }
+                backend.derive_lock().await?;
+                let erased = backend.erase_node(id).await?;
+                if erased {
+                    backend.mark_dirty(false);
+                }
+                Ok(erased)
+            })
+            .await
+    }
+
+    /// Returns the revision at which `id` was erased, if a content-free
+    /// tombstone exists.
+    pub async fn tombstone(&self, id: &str) -> Result<Option<i64>, StoreError> {
+        let row = self
+            .backend
+            .work_client()
+            .await?
+            .client()
+            .query_opt(SELECT_TOMBSTONE, &[&id])
+            .await
+            .map_err(store_error)?;
+        Ok(row.map(|r| r.get(0)))
     }
 }

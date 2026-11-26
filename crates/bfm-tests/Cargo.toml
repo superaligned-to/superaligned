@@ -53,6 +53,10 @@ name = "service_add_links"
 path = "tests/service/add_links.rs"
 
 [[test]]
+name = "service_erase"
+path = "tests/service/erase.rs"
+
+[[test]]
 name = "service_source_turns"
 path = "tests/service/source_turns.rs"
 

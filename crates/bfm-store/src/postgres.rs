@@ -126,8 +126,9 @@ const UPDATE_REVISION_AND_PROJECTION: &str = "update schema_version set revision
 const UPDATE_REVISION_AND_DERIVED: &str = "update schema_version set revision = revision + 1, projection_revision = projection_revision + 1, \
 derived_revision = case when derived_revision = projection_revision and derived_ontology = $1 then projection_revision + 1 else derived_revision end \
 where singleton returning revision, projection_revision::bigint";
-const STAMP_VERSIONS: &str = "with stamped as (update nodes set revision_from = case when revision_from < 0 then $1 else revision_from end, revision_to = case when revision_to < 0 then $1 else revision_to end where revision_from < 0 or revision_to < 0) \
-update edges set revision_from = case when revision_from < 0 then $1 else revision_from end, revision_to = case when revision_to < 0 then $1 else revision_to end where revision_from < 0 or revision_to < 0";
+const STAMP_VERSIONS: &str = "with stamped_nodes as (update nodes set revision_from = case when revision_from < 0 then $1 else revision_from end, revision_to = case when revision_to < 0 then $1 else revision_to end where revision_from < 0 or revision_to < 0), \
+stamped_edges as (update edges set revision_from = case when revision_from < 0 then $1 else revision_from end, revision_to = case when revision_to < 0 then $1 else revision_to end where revision_from < 0 or revision_to < 0) \
+update node_tombstones set erased_at_revision = $1 where erased_at_revision < 0";
 
 const SELECT_SCHEMA_REVISION: &str =
     "select revision::text as revision from schema_version where singleton";
@@ -1295,6 +1296,10 @@ impl StorageLike for PostgresStorage {
         let locator = locator.to_string_lossy();
         let id = self.backend.id_for(&locator)?;
         self.backend.remove_memory(&id).await
+    }
+
+    async fn erase_node(&self, id: &str) -> Result<bool, StoreError> {
+        self.erase_node(id).await
     }
 
     async fn invalidate_memory(&self, _id: &str) -> Result<(), StoreError> {

@@ -609,6 +609,7 @@ async fn forget_and_purge_leave_no_row_in_any_version() {
 
     ok(storage.remove_memory_file(Path::new(&kept.locator)).await);
     let purged = ok(storage.revision().await);
+    assert_eq!(ok(storage.tombstone("mem-1").await), Some(purged));
     for table in [
         rows,
         edges,
@@ -627,5 +628,204 @@ async fn forget_and_purge_leave_no_row_in_any_version() {
         stored(&storage, "mem-2").await.frontmatter.get("links"),
         Some(&json!([{ "kind": "supports", "targetId": "mem-1" }]))
     );
+    finish(&url, &schema, store).await;
+}
+
+#[tokio::test]
+async fn erase_removes_all_versions_vectors_across_spaces_and_derived_rows() {
+    use crate::postgres_vectors::ensure_vector_schema;
+    use crate::vectors::{Owner, SpaceHeader, VectorRow};
+    use bfm_core::vocab::{CategoryDef, EdgeDef, EdgeRole, EntityDef, Vocabulary};
+
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let vocab = Vocabulary::new(
+        vec![CategoryDef {
+            name: "fact".to_owned(),
+            base_importance: 0.4,
+        }],
+        "fact",
+        vec![
+            EntityDef {
+                prefix: "person".to_owned(),
+                actor: false,
+                dashed: true,
+            },
+            EntityDef {
+                prefix: "project".to_owned(),
+                actor: false,
+                dashed: true,
+            },
+        ],
+        vec![
+            EdgeDef {
+                name: "about".to_owned(),
+                weight: 0.5,
+                timeless: true,
+                role: EdgeRole::Mention,
+            },
+            EdgeDef {
+                name: "supports".to_owned(),
+                weight: 0.5,
+                timeless: true,
+                role: EdgeRole::Link,
+            },
+            EdgeDef {
+                name: "co_occurs".to_owned(),
+                weight: 0.5,
+                timeless: true,
+                role: EdgeRole::Thread,
+            },
+        ],
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+
+    let storage = store.storage();
+    ok(storage.materialize(&vocab).await);
+    let vecs = ok(ensure_vector_schema(&store).await);
+    let space_a = SpaceHeader {
+        id: "space-a".to_owned(),
+        model: "m-a".to_owned(),
+        dimensions: 2,
+        revision: None,
+    };
+    let space_b = SpaceHeader {
+        id: "space-b".to_owned(),
+        model: "m-b".to_owned(),
+        dimensions: 2,
+        revision: None,
+    };
+
+    ok(storage
+        .write_memory(memory(
+            "mem-1",
+            json!({
+                "entity": "person:ann",
+                "relations": [{ "type": "leads", "target": "project:orbit" }]
+            }),
+            "ann leads orbit v1",
+        ))
+        .await);
+    ok(storage
+        .write_memory(memory(
+            "mem-1",
+            json!({
+                "entity": "person:ann",
+                "relations": [{ "type": "leads", "target": "project:orbit" }]
+            }),
+            "ann leads orbit v2",
+        ))
+        .await);
+    ok(storage
+        .write_memory(memory(
+            "mem-2",
+            json!({ "entity": "person:bob" }),
+            "bob is kept",
+        ))
+        .await);
+    ok(storage.record_access("mem-1", AT).await);
+
+    vecs.upsert(
+        &space_a,
+        vec![
+            VectorRow {
+                owner: Owner::Node,
+                space_id: "space-a".to_owned(),
+                memory_id: "mem-1".to_owned(),
+                hash: None,
+                v: vec![1.0, 0.0],
+            },
+            VectorRow {
+                owner: Owner::Node,
+                space_id: "space-a".to_owned(),
+                memory_id: "mem-2".to_owned(),
+                hash: None,
+                v: vec![0.6, 0.8],
+            },
+            VectorRow {
+                owner: Owner::Turn,
+                space_id: "space-a".to_owned(),
+                memory_id: "mem-1".to_owned(),
+                hash: None,
+                v: vec![0.0, 1.0],
+            },
+        ],
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    vecs.upsert(
+        &space_b,
+        vec![
+            VectorRow {
+                owner: Owner::Node,
+                space_id: "space-b".to_owned(),
+                memory_id: "mem-1".to_owned(),
+                hash: None,
+                v: vec![1.0, 0.0],
+            },
+            VectorRow {
+                owner: Owner::Node,
+                space_id: "space-b".to_owned(),
+                memory_id: "mem-2".to_owned(),
+                hash: None,
+                v: vec![0.6, 0.8],
+            },
+        ],
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let before_erase = ok(storage.revision().await);
+    let file = stored(&storage, "mem-1").await;
+    ok(storage.remove_memory_file(Path::new(&file.locator)).await);
+    let erased_rev = ok(storage.revision().await);
+    assert!(erased_rev > before_erase);
+    assert_eq!(ok(storage.tombstone("mem-1").await), Some(erased_rev));
+    assert!(!ok(storage.erase_node("mem-1").await));
+
+    for table in [
+        "select count(*) from nodes where id = $1",
+        "select count(*) from edges where src = $1 or dst = $1 or properties->>'origin' = $1",
+        "select count(*) from node_counters where node_id = $1",
+        "select count(*) from node_ids where id = $1",
+        "select count(*) from graph_nodes where id = $1",
+        "select count(*) from graph_edges where memory_id = $1",
+        "select count(*) from entity_relations where memory_id = $1",
+        "select count(*) from vectors where node_id = $1",
+    ] {
+        assert_eq!(count(&store, table, "mem-1").await, 0, "{table}");
+    }
+
+    for space in ["space-a", "space-b"] {
+        let hits = vecs
+            .search(Owner::Node, space, &[1.0, 0.0], 10)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let hit_ids: Vec<&str> = hits.iter().map(|h| h.memory_id.as_str()).collect();
+        assert_eq!(hit_ids, ["mem-2"], "space {space}");
+    }
+    assert_eq!(
+        vecs.count(Owner::Turn, "space-a")
+            .await
+            .unwrap_or_else(|e| panic!("{e}")),
+        1
+    );
+
+    for rev in 0..=erased_rev {
+        assert_eq!(node_at(&storage, "mem-1", Some(rev)).await, None, "{rev}");
+        let edges = ok(storage.edges_at(Some(rev)).await);
+        assert!(
+            edges.iter().all(|e| {
+                e.from != "mem-1"
+                    && e.to != "mem-1"
+                    && e.properties.get("origin").and_then(Value::as_str) != Some("mem-1")
+            }),
+            "rev {rev} still had edge for mem-1: {edges:?}"
+        );
+    }
+    assert_eq!(ok(storage.get_memory_by_id("mem-1", None).await), None);
+    assert_eq!(stored(&storage, "mem-2").await.content, "bob is kept");
     finish(&url, &schema, store).await;
 }

@@ -8,6 +8,7 @@ use bfm_core::access::{Erase, Lifecycle, Permit, Write};
 use bfm_core::source_turn::linked_turn_ids;
 use bfm_core::temporal::is_administratively_removed;
 use bfm_store::port::{MemoryPatch, StorageLike};
+use bfm_store::vectors::Owner;
 use serde_json::Value;
 
 use super::agent::clamp;
@@ -17,13 +18,15 @@ use crate::correction::apply::{
     CorrectionUndoDeps, CorrectionUndoOutcome, CorrectionUndoRequest, UndoAudit, UndoError,
     undo_correction,
 };
+use crate::correction::ledger::erase_corrections_for;
+use crate::embeddings::vector_store::vector_store_for;
 use crate::fault::{Fault, ServiceCode};
 use crate::http::TransportFuture;
 use crate::purge::{PurgeDeps, PurgeOptions, PurgeReport, run_purge};
 use crate::recall::feedback::{
     RECALL_FEEDBACK_MAX_IDS, RECALL_FEEDBACK_VERDICTS, RECALL_FEEDBACK_WINDOW_MS,
     RECALL_FEEDBACK_WRITE_CAP, RecallFeedbackEntry, append_recall_feedback,
-    is_recall_feedback_verdict,
+    erase_recall_feedback_for, is_recall_feedback_verdict,
 };
 
 pub(crate) const MIN_PURGE_WINDOW_DAYS: f64 = 30.0;
@@ -257,6 +260,55 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             );
         }
         Ok(report)
+    }
+
+    /// Erases every version of node `id`, its vectors in every space, its
+    /// derived rows, and its correction/feedback ledger entries, leaving a
+    /// content-free tombstone and writing an audit entry.
+    pub async fn erase_node(&self, p: Permit<'_, Erase>, id: &str) -> Result<bool, Fault> {
+        let namespace = p.graph().as_str().to_owned();
+        if id.trim().is_empty() {
+            return Err(Fault::bad_request("id must be a non-empty string"));
+        }
+        let record = self.storage.get_memory_by_id(id, None).await?;
+        if let Some(file) = &record
+            && file.frontmatter.get("namespace").and_then(Value::as_str)
+                != Some(namespace.as_str())
+        {
+            return Ok(false);
+        }
+        let turns: HashSet<String> = record
+            .as_ref()
+            .map(|f| linked_turn_ids(&f.frontmatter).into_iter().collect())
+            .unwrap_or_default();
+        let erased = self.storage.erase_node(id).await?;
+        if !erased {
+            return Ok(false);
+        }
+        if let Some(embeddings) = self.embeddings.as_deref()
+            && let Ok(space) = embeddings.space()
+        {
+            let vectors = vector_store_for(&self.data_dir, Owner::Node, &space);
+            vectors.forget(id).await;
+        }
+        let ids = vec![id.to_owned()];
+        erase_corrections_for(&self.data_dir, &ids).await;
+        erase_recall_feedback_for(&self.data_dir, &ids).await;
+        append_audit_strict(
+            &self.cfg.data_dir,
+            &AuditEntry {
+                at: self.now(),
+                actor: p.actor().clone(),
+                graph: namespace.clone(),
+                key: "node.erase".to_owned(),
+                from: serde_json::json!({ "id": id }),
+                to: serde_json::json!({ "erased": true }),
+            },
+        )
+        .await?;
+        self.drop_orphan_turns(&namespace, &turns).await;
+        self.reindex(&namespace);
+        Ok(true)
     }
 
     pub async fn undo_correction(
