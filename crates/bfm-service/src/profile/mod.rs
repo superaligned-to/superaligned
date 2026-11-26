@@ -6,11 +6,16 @@ use std::sync::LazyLock;
 use crate::config::Config;
 
 mod compile;
+pub mod ontology;
 mod parse;
 mod resolve;
 mod types;
 
 pub use compile::compile;
+pub use ontology::{
+    OntologyFormat, document_to_batch_ops, document_to_profile_toml, parse_ontology_payload,
+    parse_profile_toml_to_document, profile_to_document, render_ontology_payload,
+};
 pub(crate) use parse::parse_profile;
 use resolve::resolve;
 pub use types::{Category, EdgeType, EntityType, Instructions, Vocabulary};

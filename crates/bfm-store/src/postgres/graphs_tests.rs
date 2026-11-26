@@ -100,6 +100,7 @@ async fn a_graph_is_created_listed_opened_and_dropped_with_its_schema() {
     let named = |name: &str, ontology: Option<&[&str]>| Graph {
         name: name.to_owned(),
         ontology: ontology.map(|ids| ids.iter().map(|id| (*id).to_owned()).collect()),
+        ontology_ref: bfm_core::ontology::GraphOntology::Unset,
     };
     assert_eq!(store.graph(), "default");
     assert_eq!(
@@ -426,6 +427,7 @@ async fn a_version_six_store_migrates_in_place_and_is_the_default_graph() {
         vec![Graph {
             name: "default".to_owned(),
             ontology: ontology.map(|id| vec![id.to_owned()]),
+            ontology_ref: bfm_core::ontology::GraphOntology::Unset,
         }]
     };
     assert_eq!(graphs.list().await.ok(), Some(default(None)));

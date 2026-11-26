@@ -19,6 +19,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use bfm_core::graph::build::GraphFacts;
+use bfm_core::graph::types::{Edge, Node};
 use bfm_core::types::{MemoryFile, MemoryWrite};
 use serde_json::Value;
 
@@ -418,6 +419,77 @@ pub trait StorageLike: Send + Sync {
         &self,
     ) -> impl Future<Output = Result<Option<(i64, i64)>, StoreError>> + Send {
         std::future::ready(Ok(None))
+    }
+
+    /// The graph's numeric revision counter, if supported by this backend.
+    fn graph_revision(&self) -> impl Future<Output = Result<Option<i64>, StoreError>> + Send {
+        std::future::ready(Ok(None))
+    }
+
+    /// The nodes as they were once `rev` committed, or open versions when `rev` is `None`.
+    fn nodes_at(
+        &self,
+        rev: Option<i64>,
+    ) -> impl Future<Output = Result<Vec<Node>, StoreError>> + Send {
+        let _ = rev;
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    /// The edges as they were once `rev` committed, or open versions when `rev` is `None`.
+    fn edges_at(
+        &self,
+        rev: Option<i64>,
+    ) -> impl Future<Output = Result<Vec<Edge>, StoreError>> + Send {
+        let _ = rev;
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    /// Adds a non-record graph node, minting a UUID if `node.id` is empty.
+    fn add_node(&self, node: Node) -> impl Future<Output = Result<Node, StoreError>> + Send {
+        let _ = node;
+        std::future::ready(Err(StoreError::message(
+            "graph nodes are not supported by this backend",
+        )))
+    }
+
+    /// Replaces the open version of `node.id`, keeping the prior version as history.
+    fn set_node(&self, node: &Node) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        let _ = node;
+        std::future::ready(Err(StoreError::message(
+            "graph nodes are not supported by this backend",
+        )))
+    }
+
+    /// Closes an open graph node and its incident edges.
+    fn close_node(&self, id: &str) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        let _ = id;
+        std::future::ready(Err(StoreError::message(
+            "graph nodes are not supported by this backend",
+        )))
+    }
+
+    /// Adds a graph edge between two open nodes, minting a UUID if `edge.id` is empty.
+    fn add_edge(&self, edge: Edge) -> impl Future<Output = Result<Edge, StoreError>> + Send {
+        let _ = edge;
+        std::future::ready(Err(StoreError::message(
+            "graph edges are not supported by this backend",
+        )))
+    }
+
+    /// Replaces the open version of `edge.id`, keeping the prior version as history.
+    fn set_edge(&self, edge: &Edge) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        let _ = edge;
+        std::future::ready(Err(StoreError::message(
+            "graph edges are not supported by this backend",
+        )))
+    }
+
+    /// Closes an open graph edge.
+    fn close_edge(&self, id: &str) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        let _ = id;
+        std::future::ready(Err(StoreError::message(
+            "graph edges are not supported by this backend",
+        )))
     }
 }
 

@@ -7,7 +7,9 @@ use std::sync::Mutex;
 
 use bfm_core::access::{Actor, Lifecycle, Permit, Write};
 use bfm_core::content_hash::compute_hash;
+use bfm_core::graph::types::{Edge, Node};
 use bfm_core::importance::score_importance_in;
+use bfm_core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologySchema, compile_ontology};
 use bfm_core::supersession::{
     plan_contradictions, plan_supersession, retraction_patch, supersession_key, supersession_patch,
 };
@@ -140,6 +142,66 @@ pub struct BatchUpdateAttributesOp {
     pub agent: Option<AgentIdentity>,
 }
 
+/// Adds a graph node inside a batch. If `ref_id` is provided, later edge
+/// operations in the same batch may reference it as `from` or `to`.
+#[derive(Clone, Debug, Default)]
+pub struct BatchAddNodeOp {
+    pub ref_id: Option<String>,
+    pub kind: String,
+    pub properties: Map<String, Value>,
+    pub valid_at: Option<String>,
+    pub invalid_at: Option<String>,
+    pub provenance: Map<String, Value>,
+}
+
+/// Replaces an open graph node inside a batch, keeping the prior version as history.
+#[derive(Clone, Debug, Default)]
+pub struct BatchSetNodeOp {
+    pub id: String,
+    pub kind: String,
+    pub properties: Map<String, Value>,
+    pub valid_at: Option<String>,
+    pub invalid_at: Option<String>,
+    pub provenance: Map<String, Value>,
+}
+
+/// Closes an open graph node (and its incident edges) inside a batch.
+#[derive(Clone, Debug)]
+pub struct BatchCloseNodeOp {
+    pub id: String,
+}
+
+/// Adds a graph edge between two open nodes (or `ref_id` aliases from earlier in the batch).
+#[derive(Clone, Debug, Default)]
+pub struct BatchAddEdgeOp {
+    pub kind: String,
+    pub from: String,
+    pub to: String,
+    pub properties: Map<String, Value>,
+    pub valid_at: Option<String>,
+    pub invalid_at: Option<String>,
+    pub provenance: Map<String, Value>,
+}
+
+/// Replaces an open graph edge inside a batch, keeping the prior version as history.
+#[derive(Clone, Debug, Default)]
+pub struct BatchSetEdgeOp {
+    pub id: String,
+    pub kind: String,
+    pub from: String,
+    pub to: String,
+    pub properties: Map<String, Value>,
+    pub valid_at: Option<String>,
+    pub invalid_at: Option<String>,
+    pub provenance: Map<String, Value>,
+}
+
+/// Closes an open graph edge inside a batch.
+#[derive(Clone, Debug)]
+pub struct BatchCloseEdgeOp {
+    pub id: String,
+}
+
 /// One mutation inside a [`MutationBatchRequest`].
 #[derive(Clone, Debug)]
 #[allow(clippy::large_enum_variant)]
@@ -148,6 +210,12 @@ pub enum BatchMutation {
     Retract(BatchRetractOp),
     AddLinks(BatchAddLinksOp),
     UpdateAttributes(BatchUpdateAttributesOp),
+    AddNode(BatchAddNodeOp),
+    SetNode(BatchSetNodeOp),
+    CloseNode(BatchCloseNodeOp),
+    AddEdge(BatchAddEdgeOp),
+    SetEdge(BatchSetEdgeOp),
+    CloseEdge(BatchCloseEdgeOp),
 }
 
 /// An atomic batch of conditional mutations against one graph/namespace.
@@ -181,6 +249,30 @@ pub enum BatchOpResult {
         id: String,
         changed: bool,
     },
+    NodeAdded {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ref_id: Option<String>,
+    },
+    NodeUpdated {
+        id: String,
+        changed: bool,
+    },
+    NodeClosed {
+        id: String,
+        closed: bool,
+    },
+    EdgeAdded {
+        id: String,
+    },
+    EdgeUpdated {
+        id: String,
+        changed: bool,
+    },
+    EdgeClosed {
+        id: String,
+        closed: bool,
+    },
 }
 
 /// Result of executing a [`MutationBatchRequest`] atomically.
@@ -206,7 +298,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
 
         let policy = self.ingest_policy()?;
-        validate_and_screen_batch(req, &policy, &self.vocab)?;
+        validate_and_screen_batch(req, &policy, &self.vocab, &self.ontology.schema)?;
 
         let fingerprint = req
             .idempotency_key
@@ -312,13 +404,32 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
         let now_iso = self.now();
         let now_ms = parse_instant(&now_iso).unwrap_or(f64::NAN);
-        let mut corpus: Vec<MemoryFile> = self
-            .storage
-            .read_all_memories(Some(namespace))
-            .await?
-            .into_iter()
-            .filter(|m| is_current(&m.frontmatter, now_ms))
-            .collect();
+        let has_memory_ops = req
+            .operations
+            .iter()
+            .any(|op| matches!(op, BatchMutation::Write(_) | BatchMutation::Retract(_)));
+        let has_graph_ops = req.operations.iter().any(|op| {
+            matches!(
+                op,
+                BatchMutation::AddNode(_)
+                    | BatchMutation::SetNode(_)
+                    | BatchMutation::CloseNode(_)
+                    | BatchMutation::AddEdge(_)
+                    | BatchMutation::SetEdge(_)
+                    | BatchMutation::CloseEdge(_)
+            )
+        });
+
+        let mut corpus: Vec<MemoryFile> = if has_memory_ops {
+            self.storage
+                .read_all_memories(Some(namespace))
+                .await?
+                .into_iter()
+                .filter(|m| is_current(&m.frontmatter, now_ms))
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let mut by_hash: BTreeMap<String, String> = BTreeMap::new();
         for memory in &corpus {
@@ -326,6 +437,19 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 by_hash.insert(compute_hash(&memory.content), id.to_owned());
             }
         }
+
+        let mut live_nodes: BTreeMap<String, String> = if has_graph_ops {
+            self.storage
+                .nodes_at(None)
+                .await?
+                .into_iter()
+                .map(|n| (n.id, n.kind))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        let mut ref_map: BTreeMap<String, String> = BTreeMap::new();
+        let mut touched_node_kinds: Vec<String> = Vec::new();
 
         let mut pending_corrections: Option<Vec<CorrectionRecord>> = None;
         let mut results = Vec::with_capacity(req.operations.len());
@@ -427,6 +551,188 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         id: attr_op.target_id.clone(),
                         changed,
                     });
+                }
+                BatchMutation::AddNode(node_op) => {
+                    self.ontology
+                        .schema
+                        .validate_node(&node_op.kind, &node_op.properties)
+                        .map_err(Fault::bad_request)?;
+                    let mut provenance = node_op.provenance.clone();
+                    stamp_provenance(&self.ontology_binding, actor, &mut provenance);
+                    let added = self
+                        .storage
+                        .add_node(Node {
+                            id: String::new(),
+                            kind: node_op.kind.clone(),
+                            properties: node_op.properties.clone(),
+                            content: None,
+                            valid_at: node_op.valid_at.clone(),
+                            invalid_at: node_op.invalid_at.clone(),
+                            provenance,
+                        })
+                        .await?;
+                    live_nodes.insert(added.id.clone(), added.kind.clone());
+                    if let Some(ref_id) = &node_op.ref_id {
+                        ref_map.insert(ref_id.clone(), added.id.clone());
+                    }
+                    any_changed = true;
+                    results.push(BatchOpResult::NodeAdded {
+                        id: added.id,
+                        ref_id: node_op.ref_id.clone(),
+                    });
+                }
+                BatchMutation::SetNode(node_op) => {
+                    let resolved_id = resolve_ref(&ref_map, &node_op.id);
+                    self.ontology
+                        .schema
+                        .validate_node(&node_op.kind, &node_op.properties)
+                        .map_err(Fault::bad_request)?;
+                    let mut provenance = node_op.provenance.clone();
+                    stamp_provenance(&self.ontology_binding, actor, &mut provenance);
+                    let prev_kind = live_nodes.get(&resolved_id).cloned();
+                    let changed = self
+                        .storage
+                        .set_node(&Node {
+                            id: resolved_id.clone(),
+                            kind: node_op.kind.clone(),
+                            properties: node_op.properties.clone(),
+                            content: None,
+                            valid_at: node_op.valid_at.clone(),
+                            invalid_at: node_op.invalid_at.clone(),
+                            provenance,
+                        })
+                        .await?;
+                    if changed {
+                        live_nodes.insert(resolved_id.clone(), node_op.kind.clone());
+                        if prev_kind.as_deref() != Some(node_op.kind.as_str()) {
+                            touched_node_kinds.push(resolved_id.clone());
+                        }
+                        any_changed = true;
+                    }
+                    results.push(BatchOpResult::NodeUpdated {
+                        id: resolved_id,
+                        changed,
+                    });
+                }
+                BatchMutation::CloseNode(close_op) => {
+                    let resolved_id = resolve_ref(&ref_map, &close_op.id);
+                    let closed = self.storage.close_node(&resolved_id).await?;
+                    if closed {
+                        live_nodes.remove(&resolved_id);
+                        any_changed = true;
+                    }
+                    results.push(BatchOpResult::NodeClosed {
+                        id: resolved_id,
+                        closed,
+                    });
+                }
+                BatchMutation::AddEdge(edge_op) => {
+                    let from_id = resolve_ref(&ref_map, &edge_op.from);
+                    let to_id = resolve_ref(&ref_map, &edge_op.to);
+                    let from_kind = live_nodes.get(&from_id).ok_or_else(|| {
+                        Fault::bad_request(format!(
+                            "edge endpoint {from_id} is not an open node of this graph"
+                        ))
+                    })?;
+                    let to_kind = live_nodes.get(&to_id).ok_or_else(|| {
+                        Fault::bad_request(format!(
+                            "edge endpoint {to_id} is not an open node of this graph"
+                        ))
+                    })?;
+                    self.ontology
+                        .schema
+                        .validate_edge(&edge_op.kind, from_kind, to_kind, &edge_op.properties)
+                        .map_err(Fault::bad_request)?;
+                    let mut provenance = edge_op.provenance.clone();
+                    stamp_provenance(&self.ontology_binding, actor, &mut provenance);
+                    let added = self
+                        .storage
+                        .add_edge(Edge {
+                            id: String::new(),
+                            kind: edge_op.kind.clone(),
+                            from: from_id,
+                            to: to_id,
+                            properties: edge_op.properties.clone(),
+                            valid_at: edge_op.valid_at.clone(),
+                            invalid_at: edge_op.invalid_at.clone(),
+                            provenance,
+                        })
+                        .await?;
+                    any_changed = true;
+                    results.push(BatchOpResult::EdgeAdded { id: added.id });
+                }
+                BatchMutation::SetEdge(edge_op) => {
+                    let from_id = resolve_ref(&ref_map, &edge_op.from);
+                    let to_id = resolve_ref(&ref_map, &edge_op.to);
+                    let from_kind = live_nodes.get(&from_id).ok_or_else(|| {
+                        Fault::bad_request(format!(
+                            "edge endpoint {from_id} is not an open node of this graph"
+                        ))
+                    })?;
+                    let to_kind = live_nodes.get(&to_id).ok_or_else(|| {
+                        Fault::bad_request(format!(
+                            "edge endpoint {to_id} is not an open node of this graph"
+                        ))
+                    })?;
+                    self.ontology
+                        .schema
+                        .validate_edge(&edge_op.kind, from_kind, to_kind, &edge_op.properties)
+                        .map_err(Fault::bad_request)?;
+                    let mut provenance = edge_op.provenance.clone();
+                    stamp_provenance(&self.ontology_binding, actor, &mut provenance);
+                    let changed = self
+                        .storage
+                        .set_edge(&Edge {
+                            id: edge_op.id.clone(),
+                            kind: edge_op.kind.clone(),
+                            from: from_id,
+                            to: to_id,
+                            properties: edge_op.properties.clone(),
+                            valid_at: edge_op.valid_at.clone(),
+                            invalid_at: edge_op.invalid_at.clone(),
+                            provenance,
+                        })
+                        .await?;
+                    if changed {
+                        any_changed = true;
+                    }
+                    results.push(BatchOpResult::EdgeUpdated {
+                        id: edge_op.id.clone(),
+                        changed,
+                    });
+                }
+                BatchMutation::CloseEdge(close_op) => {
+                    let closed = self.storage.close_edge(&close_op.id).await?;
+                    if closed {
+                        any_changed = true;
+                    }
+                    results.push(BatchOpResult::EdgeClosed {
+                        id: close_op.id.clone(),
+                        closed,
+                    });
+                }
+            }
+        }
+
+        if has_graph_ops && self.ontology_binding.is_metamodel() {
+            let nodes = self.storage.nodes_at(None).await?;
+            let edges = self.storage.edges_at(None).await?;
+            compile_ontology(&nodes, &edges, Some(self.graph().as_str()), None)
+                .map_err(Fault::bad_request)?;
+        } else if !self.ontology.schema.is_schemaless()
+            && !self.ontology_binding.is_metamodel()
+            && !touched_node_kinds.is_empty()
+        {
+            let edges = self.storage.edges_at(None).await?;
+            for edge in &edges {
+                if touched_node_kinds.iter().any(|id| id == &edge.from || id == &edge.to)
+                    && let (Some(fk), Some(tk)) =
+                        (live_nodes.get(&edge.from), live_nodes.get(&edge.to))
+                {
+                    self.ontology
+                        .schema
+                        .validate_edge(&edge.kind, fk, tk, &edge.properties)
+                        .map_err(Fault::bad_request)?;
                 }
             }
         }
@@ -532,6 +838,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             &policy.vocab,
         )
         .map_err(|e| Fault::bad_request(e.message))?;
+
+        if let Some(pinned) = self.ontology_binding.pinned() {
+            envelope
+                .frontmatter
+                .set("ontology_graph", Value::String(pinned.graph.clone()));
+            envelope
+                .frontmatter
+                .set("ontology_revision", Value::from(pinned.revision));
+        }
 
         if !op.relations.is_empty() {
             envelope.frontmatter.set(
@@ -891,7 +1206,14 @@ fn resolve_permits(
                     ));
                 }
             }
-            BatchMutation::AddLinks(_) | BatchMutation::UpdateAttributes(_) => {
+            BatchMutation::AddLinks(_)
+            | BatchMutation::UpdateAttributes(_)
+            | BatchMutation::AddNode(_)
+            | BatchMutation::SetNode(_)
+            | BatchMutation::CloseNode(_)
+            | BatchMutation::AddEdge(_)
+            | BatchMutation::SetEdge(_)
+            | BatchMutation::CloseEdge(_) => {
                 if write.is_none() {
                     return Err(Fault::service(
                         ServiceCode::Forbidden,
@@ -932,10 +1254,44 @@ fn screen_opt(value: Option<&str>, rules: &[NeverStoreRule]) -> Result<(), Fault
     Ok(())
 }
 
+fn resolve_ref(ref_map: &BTreeMap<String, String>, id: &str) -> String {
+    ref_map
+        .get(id)
+        .cloned()
+        .unwrap_or_else(|| id.to_owned())
+}
+
+fn stamp_provenance(
+    binding: &GraphOntology,
+    actor: &Actor,
+    provenance: &mut Map<String, Value>,
+) {
+    if !provenance.contains_key("actor")
+        && let Ok(val) = serde_json::to_value(actor)
+    {
+        provenance.insert("actor".to_owned(), val);
+    }
+    match binding {
+        GraphOntology::Pinned(r) => {
+            provenance.insert("ontology_graph".to_owned(), Value::String(r.graph.clone()));
+            provenance.insert("ontology_revision".to_owned(), Value::from(r.revision));
+        }
+        GraphOntology::Metamodel => {
+            provenance.insert(
+                "ontology_graph".to_owned(),
+                Value::String(METAMODEL_GRAPH.to_owned()),
+            );
+            provenance.insert("ontology_revision".to_owned(), Value::from(0_i64));
+        }
+        GraphOntology::Unset | GraphOntology::None => {}
+    }
+}
+
 fn validate_and_screen_batch(
     req: &MutationBatchRequest,
     policy: &IngestPolicy,
     vocab: &bfm_core::vocab::Vocabulary,
+    schema: &OntologySchema,
 ) -> Result<(), Fault> {
     let rules = &policy.never_store;
     screen_opt(req.session_key.as_deref(), rules)?;
@@ -1037,6 +1393,60 @@ fn validate_and_screen_batch(
                     check_verdict(screen_content(&agent.kind, rules))?;
                     check_verdict(screen_content(&agent.id, rules))?;
                     screen_opt(agent.display_label.as_deref(), rules)?;
+                }
+            }
+            BatchMutation::AddNode(n) => {
+                check_verdict(screen_content(&n.kind, rules))?;
+                screen_opt(n.ref_id.as_deref(), rules)?;
+                screen_opt(n.valid_at.as_deref(), rules)?;
+                screen_opt(n.invalid_at.as_deref(), rules)?;
+                check_verdict(screen_value(&Value::Object(n.properties.clone()), rules))?;
+                check_verdict(screen_value(&Value::Object(n.provenance.clone()), rules))?;
+                schema
+                    .validate_node(&n.kind, &n.properties)
+                    .map_err(Fault::bad_request)?;
+            }
+            BatchMutation::SetNode(n) => {
+                if n.id.trim().is_empty() {
+                    return Err(Fault::bad_request("node id must not be empty"));
+                }
+                check_verdict(screen_content(&n.kind, rules))?;
+                screen_opt(n.valid_at.as_deref(), rules)?;
+                screen_opt(n.invalid_at.as_deref(), rules)?;
+                check_verdict(screen_value(&Value::Object(n.properties.clone()), rules))?;
+                check_verdict(screen_value(&Value::Object(n.provenance.clone()), rules))?;
+                schema
+                    .validate_node(&n.kind, &n.properties)
+                    .map_err(Fault::bad_request)?;
+            }
+            BatchMutation::CloseNode(c) => {
+                if c.id.trim().is_empty() {
+                    return Err(Fault::bad_request("node id must not be empty"));
+                }
+            }
+            BatchMutation::AddEdge(e) => {
+                if e.from.trim().is_empty() || e.to.trim().is_empty() {
+                    return Err(Fault::bad_request("edge endpoints must not be empty"));
+                }
+                screen_edge_for_batch(&e.kind, &e.properties, rules)?;
+                screen_opt(e.valid_at.as_deref(), rules)?;
+                screen_opt(e.invalid_at.as_deref(), rules)?;
+                check_verdict(screen_value(&Value::Object(e.provenance.clone()), rules))?;
+            }
+            BatchMutation::SetEdge(e) => {
+                if e.id.trim().is_empty() || e.from.trim().is_empty() || e.to.trim().is_empty() {
+                    return Err(Fault::bad_request(
+                        "edge id and endpoints must not be empty",
+                    ));
+                }
+                screen_edge_for_batch(&e.kind, &e.properties, rules)?;
+                screen_opt(e.valid_at.as_deref(), rules)?;
+                screen_opt(e.invalid_at.as_deref(), rules)?;
+                check_verdict(screen_value(&Value::Object(e.provenance.clone()), rules))?;
+            }
+            BatchMutation::CloseEdge(c) => {
+                if c.id.trim().is_empty() {
+                    return Err(Fault::bad_request("edge id must not be empty"));
                 }
             }
         }

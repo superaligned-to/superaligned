@@ -2,18 +2,54 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, PoisonError, RwLock};
 
-use bfm_store::postgres::{Graphs, PostgresStorage};
+use bfm_core::access::{Access, Actor, CatalogScopes, Grants, GraphName, LOCAL, Permit, Scopes, Write};
+use bfm_core::ontology::{
+    CompiledOntology, CreateGraphOntology, GraphOntology, OntologyDocument, OntologyRef,
+    compile_ontology,
+};
+use bfm_store::postgres::{Graph, Graphs, PostgresStorage};
 use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, StateBinding, bind_state_store};
 use bfm_store::schema::DEFAULT_GRAPH;
 use bfm_store::vectors::AnyVectorStore;
+use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
+use super::batch::MutationBatchRequest;
 use super::projection::Budget;
 use super::{MemoryService, ServiceDeps};
-use crate::fault::Fault;
+use crate::config::Config;
+use crate::fault::{Fault, ServiceCode};
+use crate::profile::{
+    OntologyFormat, document_to_batch_ops, document_to_profile_toml, parse_ontology_payload,
+    profile_to_document, render_ontology_payload,
+};
+
+/// Result of importing an ontology document into an ontology graph.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OntologyImportOutcome {
+    pub graph: String,
+    pub revision: i64,
+    pub node_types: usize,
+    pub edge_types: usize,
+}
+
+/// Maps a profile id (such as `"default"` or `"coding"`) to its ontology graph
+/// name in the catalog (e.g. `"ontology_default"`).
+#[must_use]
+pub fn default_ontology_graph_name(profile_id: &str) -> String {
+    let mut sanitized = String::with_capacity(profile_id.len());
+    for ch in profile_id.chars() {
+        if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' {
+            sanitized.push(ch);
+        } else {
+            sanitized.push('_');
+        }
+    }
+    format!("ontology_{sanitized}")
+}
 
 struct Open {
     svc: Arc<MemoryService<PostgresStorage>>,
@@ -21,15 +57,17 @@ struct Open {
 }
 
 /// The services of one installation, one per graph, sharing one projection
-/// memory budget. `default` runs on the dependencies given at construction;
-/// every other graph runs on a copy of them with its own storage and its own
-/// state root, `<data_dir>/graphs/<name>`, bound to that graph's schema.
+/// memory budget and a compiled ontology cache keyed by `(ontology_graph, revision)`.
+/// `default` runs on the dependencies given at construction; every other graph
+/// runs on a copy of them with its own storage and its own state root,
+/// `<data_dir>/graphs/<name>`, bound to that graph's schema.
 pub struct GraphServices {
     graphs: Arc<Graphs>,
     deps: ServiceDeps<PostgresStorage>,
     budget: Arc<Budget>,
     open: std::sync::Mutex<HashMap<String, Open>>,
     opening: Mutex<()>,
+    ontology_cache: RwLock<HashMap<(String, i64), Arc<CompiledOntology>>>,
 }
 
 impl GraphServices {
@@ -44,7 +82,287 @@ impl GraphServices {
             budget,
             open: std::sync::Mutex::default(),
             opening: Mutex::default(),
+            ontology_cache: RwLock::default(),
         }
+    }
+
+    #[must_use]
+    pub fn graphs(&self) -> &Arc<Graphs> {
+        &self.graphs
+    }
+
+    /// Compiles and caches the ontology stored in `ontology_graph` at `revision`.
+    pub async fn compiled_ontology(
+        &self,
+        ontology_graph: &str,
+        revision: i64,
+    ) -> Result<Arc<CompiledOntology>, Fault> {
+        let key = (ontology_graph.to_owned(), revision);
+        if let Some(hit) = self
+            .ontology_cache
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+        {
+            return Ok(Arc::clone(hit));
+        }
+
+        let store = self
+            .graphs
+            .open_graph(ontology_graph)
+            .await?
+            .ok_or_else(|| Fault::not_found(format!("ontology graph {ontology_graph} does not exist")))?;
+        let current_rev = store.storage().revision().await?;
+        if revision < 0 || revision > current_rev {
+            return Err(Fault::bad_request(format!(
+                "ontology graph {ontology_graph} revision {revision} is out of range (current: {current_rev})"
+            )));
+        }
+        let nodes = store.storage().nodes_at(Some(revision)).await?;
+        let edges = store.storage().edges_at(Some(revision)).await?;
+        let compiled = Arc::new(
+            compile_ontology(&nodes, &edges, Some(ontology_graph), Some(revision))
+                .map_err(Fault::bad_request)?,
+        );
+        self.ontology_cache
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, Arc::clone(&compiled));
+        Ok(compiled)
+    }
+
+    /// Creates a new graph with tri-state ontology selection:
+    /// - `Ref { graph, revision }` pins that ontology graph and revision (or its current revision).
+    /// - `None` creates a schemaless graph.
+    /// - `Default` resolves `cfg.default_ontology`.
+    /// - `Metamodel` creates an ontology graph governed by the fixed metamodel.
+    pub async fn create_graph(
+        &self,
+        name: &str,
+        ontology: CreateGraphOntology,
+    ) -> Result<Graph, Fault> {
+        let binding = self.resolve_create_ontology(ontology).await?;
+        self.graphs
+            .create_graph_with(name, &[], &binding)
+            .await
+            .map_err(|err| {
+                let msg = err.to_string();
+                if msg.contains("already exists") {
+                    Fault::service(ServiceCode::Conflict, msg)
+                } else if msg.contains("Invalid graph name") {
+                    Fault::bad_request(msg)
+                } else {
+                    Fault::from(err)
+                }
+            })?;
+        self.graphs
+            .get(name)
+            .await?
+            .ok_or_else(|| Fault::internal(format!("created graph {name} missing from catalog")))
+    }
+
+    /// Creates a new ontology graph governed by the fixed metamodel.
+    pub async fn create_ontology_graph(&self, name: &str) -> Result<Graph, Fault> {
+        self.create_graph(name, CreateGraphOntology::Metamodel)
+            .await
+    }
+
+    async fn resolve_create_ontology(
+        &self,
+        ontology: CreateGraphOntology,
+    ) -> Result<GraphOntology, Fault> {
+        match ontology {
+            CreateGraphOntology::None => Ok(GraphOntology::None),
+            CreateGraphOntology::Metamodel => Ok(GraphOntology::Metamodel),
+            CreateGraphOntology::Ref { graph, revision } => {
+                self.pin_ontology_ref(&graph, revision).await
+            }
+            CreateGraphOntology::Default => {
+                let default_id = self.deps.cfg.default_ontology.trim();
+                if default_id == "none" {
+                    return Ok(GraphOntology::None);
+                }
+                let candidate = if self
+                    .graphs
+                    .get(default_id)
+                    .await?
+                    .is_some_and(|g| g.ontology_ref.is_metamodel())
+                {
+                    default_id.to_owned()
+                } else {
+                    default_ontology_graph_name(default_id)
+                };
+                self.pin_ontology_ref(&candidate, None).await
+            }
+        }
+    }
+
+    async fn pin_ontology_ref(
+        &self,
+        ontology_graph: &str,
+        revision: Option<i64>,
+    ) -> Result<GraphOntology, Fault> {
+        let meta = self
+            .graphs
+            .get(ontology_graph)
+            .await?
+            .ok_or_else(|| Fault::not_found(format!("ontology graph {ontology_graph} does not exist")))?;
+        if !meta.ontology_ref.is_metamodel() {
+            return Err(Fault::bad_request(format!(
+                "graph {ontology_graph} is not an ontology graph"
+            )));
+        }
+        let store = self
+            .graphs
+            .open_graph(ontology_graph)
+            .await?
+            .ok_or_else(|| Fault::not_found(format!("ontology graph {ontology_graph} does not exist")))?;
+        let rev = match revision {
+            Some(r) => r,
+            None => store.storage().revision().await?,
+        };
+        let _ = self.compiled_ontology(ontology_graph, rev).await?;
+        Ok(GraphOntology::Pinned(OntologyRef {
+            graph: ontology_graph.to_owned(),
+            revision: rev,
+        }))
+    }
+
+    /// Imports an ontology payload (JSON or profile TOML) into `ontology_graph`
+    /// through the atomic mutation batch, validating against the metamodel and
+    /// screening every string against never-store rules.
+    pub async fn import_ontology(
+        &self,
+        ontology_graph: &str,
+        format: OntologyFormat,
+        payload: &str,
+        write: Permit<'_, Write>,
+    ) -> Result<OntologyImportOutcome, Fault> {
+        if write.graph().as_str() != ontology_graph {
+            return Err(Fault::bad_request(format!(
+                "write permit is for graph {}, not {ontology_graph}",
+                write.graph()
+            )));
+        }
+        let meta = self
+            .graphs
+            .get(ontology_graph)
+            .await?
+            .ok_or_else(|| Fault::not_found(format!("ontology graph {ontology_graph} does not exist")))?;
+        if !meta.ontology_ref.is_metamodel() {
+            return Err(Fault::bad_request(format!(
+                "graph {ontology_graph} is not an ontology graph"
+            )));
+        }
+
+        let doc = parse_ontology_payload(format, payload).map_err(Fault::bad_request)?;
+        let svc = self.get(ontology_graph).await?;
+        let existing_nodes = svc.storage().nodes_at(None).await?;
+        let existing_edges = svc.storage().edges_at(None).await?;
+        let ops = document_to_batch_ops(&doc, &existing_nodes, &existing_edges);
+
+        if !ops.is_empty() {
+            svc.mutate_batch(
+                Some(write),
+                None,
+                &MutationBatchRequest {
+                    idempotency_key: None,
+                    session_key: Some("ontology-import".to_owned()),
+                    operations: ops,
+                },
+            )
+            .await?;
+        }
+
+        let revision = svc.storage().revision().await?;
+        let compiled = self.compiled_ontology(ontology_graph, revision).await?;
+        Ok(OntologyImportOutcome {
+            graph: ontology_graph.to_owned(),
+            revision,
+            node_types: compiled.schema.node_types().len(),
+            edge_types: compiled.schema.edge_types().len(),
+        })
+    }
+
+    /// Exports an ontology graph at `revision` (or its current revision when `None`)
+    /// as a portable [`OntologyDocument`].
+    pub async fn export_ontology_document(
+        &self,
+        ontology_graph: &str,
+        revision: Option<i64>,
+    ) -> Result<OntologyDocument, Fault> {
+        let store = self
+            .graphs
+            .open_graph(ontology_graph)
+            .await?
+            .ok_or_else(|| Fault::not_found(format!("ontology graph {ontology_graph} does not exist")))?;
+        let rev = match revision {
+            Some(r) => r,
+            None => store.storage().revision().await?,
+        };
+        let compiled = self.compiled_ontology(ontology_graph, rev).await?;
+        Ok(OntologyDocument::from_schema(
+            Some(ontology_graph.to_owned()),
+            &compiled.schema,
+        ))
+    }
+
+    /// Exports an ontology graph at `revision` (or its current revision when `None`)
+    /// in the requested wire format (`Json` or `ProfileToml`).
+    pub async fn export_ontology(
+        &self,
+        ontology_graph: &str,
+        format: OntologyFormat,
+        revision: Option<i64>,
+    ) -> Result<String, Fault> {
+        let doc = self.export_ontology_document(ontology_graph, revision).await?;
+        render_ontology_payload(format, &doc).map_err(Fault::internal)
+    }
+
+    /// Ensures the configured `default_ontology` is imported into an ontology graph
+    /// via the public import path (when not already present) and records the
+    /// resulting binding on the `default` graph if unset.
+    pub async fn ensure_default_ontology(&self, cfg: &Config) -> Result<GraphOntology, Fault> {
+        let default_id = cfg.default_ontology.trim();
+        if default_id == "none" {
+            self.graphs
+                .record_default_ontology_binding(&GraphOntology::None)
+                .await?;
+            return Ok(GraphOntology::None);
+        }
+
+        let target = default_ontology_graph_name(default_id);
+        if self.graphs.get(&target).await?.is_none() {
+            self.create_ontology_graph(&target).await?;
+            let (profile, _) =
+                crate::profile::load_configured(cfg, self.deps.profile_dir.as_deref())
+                    .map_err(Fault::internal)?;
+            let doc = profile_to_document(&profile, Some(default_id));
+            let toml = document_to_profile_toml(&doc);
+            let graph_name = GraphName::parse(&target)
+                .ok_or_else(|| Fault::bad_request(format!("invalid ontology graph {target}")))?;
+            let access = Access {
+                actor: Actor {
+                    principal: LOCAL.to_owned(),
+                    token: "boot".to_owned(),
+                    on_behalf_of: None,
+                },
+                grants: Grants::new(Scopes::default(), vec![(graph_name.clone(), Scopes::ALL)]),
+                catalog: CatalogScopes::default(),
+                delegate: false,
+            };
+            let permit = access
+                .permit::<Write>(&graph_name)
+                .map_err(|e| Fault::internal(e.to_string()))?;
+            self.import_ontology(&target, OntologyFormat::ProfileToml, &toml, permit)
+                .await?;
+        }
+
+        let binding = self.pin_ontology_ref(&target, None).await?;
+        self.graphs
+            .record_default_ontology_binding(&binding)
+            .await?;
+        Ok(binding)
     }
 
     /// The service bound to graph `name`, the same one on every call.
@@ -60,6 +378,11 @@ impl GraphServices {
         if let Some(svc) = self.held(name) {
             return Ok(svc);
         }
+        let meta = self
+            .graphs
+            .get(name)
+            .await?
+            .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
         let mut deps = self.deps.clone();
         let mut root = None;
         if name != DEFAULT_GRAPH {
@@ -78,6 +401,21 @@ impl GraphServices {
             deps.cfg.data_dir = dir.to_string_lossy().into_owned();
             deps.storage = Arc::new(store.storage());
         }
+        deps.ontology = match &meta.ontology_ref {
+            GraphOntology::Unset => None,
+            GraphOntology::None => Some((
+                Arc::new(CompiledOntology::schemaless()),
+                GraphOntology::None,
+            )),
+            GraphOntology::Metamodel => Some((
+                Arc::new(CompiledOntology::metamodel()),
+                GraphOntology::Metamodel,
+            )),
+            GraphOntology::Pinned(r) => {
+                let compiled = self.compiled_ontology(&r.graph, r.revision).await?;
+                Some((compiled, GraphOntology::Pinned(r.clone())))
+            }
+        };
         let svc = Arc::new(MemoryService::open_in(
             deps,
             name,

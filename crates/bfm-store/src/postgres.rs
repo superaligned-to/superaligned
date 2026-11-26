@@ -1370,6 +1370,54 @@ impl StorageLike for PostgresStorage {
             .map_err(store_error)?;
         Ok(Some((row.get(0), i64::from(schema::CURRENT_VERSION))))
     }
+
+    async fn graph_revision(&self) -> Result<Option<i64>, StoreError> {
+        self.revision().await.map(Some)
+    }
+
+    async fn nodes_at(
+        &self,
+        rev: Option<i64>,
+    ) -> Result<Vec<bfm_core::graph::types::Node>, StoreError> {
+        self.nodes_at(rev).await
+    }
+
+    async fn edges_at(
+        &self,
+        rev: Option<i64>,
+    ) -> Result<Vec<bfm_core::graph::types::Edge>, StoreError> {
+        self.edges_at(rev).await
+    }
+
+    async fn add_node(
+        &self,
+        node: bfm_core::graph::types::Node,
+    ) -> Result<bfm_core::graph::types::Node, StoreError> {
+        self.add_node(node).await
+    }
+
+    async fn set_node(&self, node: &bfm_core::graph::types::Node) -> Result<bool, StoreError> {
+        self.set_node(node).await
+    }
+
+    async fn close_node(&self, id: &str) -> Result<bool, StoreError> {
+        self.close_node(id).await
+    }
+
+    async fn add_edge(
+        &self,
+        edge: bfm_core::graph::types::Edge,
+    ) -> Result<bfm_core::graph::types::Edge, StoreError> {
+        self.add_edge(edge).await
+    }
+
+    async fn set_edge(&self, edge: &bfm_core::graph::types::Edge) -> Result<bool, StoreError> {
+        self.set_edge(edge).await
+    }
+
+    async fn close_edge(&self, id: &str) -> Result<bool, StoreError> {
+        self.close_edge(id).await
+    }
 }
 
 #[cfg(test)]

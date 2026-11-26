@@ -23,6 +23,7 @@ pub mod json;
 pub mod log;
 pub mod metrics;
 pub mod namespaces;
+pub mod ontology;
 pub mod pagination;
 pub mod rank;
 pub mod scrub;
