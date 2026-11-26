@@ -1,15 +1,11 @@
 //! Recall: retrieve, rank and budget the memories for a prompt.
 
-use std::collections::HashMap;
-
 use bfm_core::access::AccessContext;
 use bfm_core::json::num;
-use bfm_core::rank::{RankDeps, RankRequest, rank_seeded, seed_stage};
 use bfm_core::recall::{
     PackDeps, RecallRequest, RecallResult, Surface, TurnSeeds, abstain_below, cap_of, mmr_depth,
     pack, seed_width, weights,
 };
-use bfm_core::search::port::SearchHit;
 use bfm_core::source::MemorySource;
 use bfm_core::temporal::{iso_instant, parse_as_of_timestamp};
 use bfm_ctxpack::estimate_tokens;
@@ -21,42 +17,11 @@ use crate::fault::Fault;
 use crate::recall::log::{RecallInput, RecallParams, RecordedWalk};
 
 use super::agent::{RecallOverrides, ResolvedSettings, graph_options_of, recall_settings};
+use super::rank::{RankIn, RankOut, Stages};
 use super::recall_json::recall_json;
-
-use super::recorder::Served;
-use super::vectors::{ArmedSearch, EXCEEDED, arm_one, arm_with_turns};
-use super::{MemoryService, MsFn, require_text};
+use super::{MemoryService, require_text};
 
 const PROMPT_MIN_SIMILARITY: f64 = 0.55;
-
-pub(super) type Stages = Vec<(&'static str, f64)>;
-
-struct Laps {
-    mono: MsFn,
-    at: f64,
-    stages: Stages,
-}
-
-impl Laps {
-    fn new(mono: &MsFn) -> Self {
-        Self {
-            mono: mono.clone(),
-            at: mono(),
-            stages: Vec::new(),
-        }
-    }
-
-    fn lap(&mut self, name: &'static str) {
-        let now = (self.mono)();
-        self.stages.push((name, now - self.at));
-        self.at = now;
-    }
-
-    fn overlapped(&mut self, parts: &[(&'static str, f64)]) {
-        self.stages.extend_from_slice(parts);
-        self.at = (self.mono)();
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct RecallIn {
@@ -157,13 +122,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         req: &RecallIn,
     ) -> Result<RecallOut, Fault> {
         let entered = tokio::time::Instant::now();
-        let semantic_deadline = match req.semantic_budget_ms.as_ref() {
+        let semantic_budget_ms = match req.semantic_budget_ms.as_ref() {
             None => None,
             Some(Value::Number(n))
                 if n.as_f64()
                     .is_some_and(|ms| ms.fract() == 0.0 && (1.0..=30_000.0).contains(&ms)) =>
             {
-                Some(entered + std::time::Duration::from_millis(n.as_u64().unwrap_or(1)))
+                Some(n.as_u64().unwrap_or(1))
             }
             Some(_) => {
                 return Err(Fault::bad_request(
@@ -182,9 +147,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let mut laps = Laps::new(&self.clock.mono_ms);
         let settings = recall_settings(&req.overrides);
-        let started = (self.clock.mono_ms)();
+        let started = (self.clock().mono_ms)();
         let as_of_ms = match &req.as_of {
             None => None,
             Some(raw) => {
@@ -206,122 +170,53 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             include_derived: req.overrides.include_derived,
             workspace: req.workspace.clone(),
         };
-        laps.lap("context");
-        let width = seed_width(limit, settings.budget_tokens as i64);
-        let include_source = req.overrides.include_source.unwrap_or(true);
-        let turn_idx = if include_source {
-            self.turn_index(context.read_namespaces).await
-        } else {
-            None
-        };
-        let with_turns = turn_idx.is_some();
-        let embed = {
-            let warming = self.embeddings.is_some() && self.is_warming();
-            let (dir, emb, mono) = (
-                self.data_dir.clone(),
-                self.embeddings.clone(),
-                self.clock.mono_ms.clone(),
-            );
-            let (write, read, text) = (
-                context.write_namespace.to_owned(),
-                context.read_namespaces.to_vec(),
-                prompt.clone(),
-            );
-            tokio::spawn(async move {
-                let at = mono();
-                if let (false, true, Some(emb)) = (warming, with_turns, emb.as_deref()) {
-                    let (vectors, turns) =
-                        arm_with_turns(&dir, emb, &write, &read, &text, width, semantic_deadline)
-                            .await;
-                    return (vectors, turns.ok(), mono() - at);
-                }
-                let vectors = if warming {
-                    HashMap::from([(text, Err(super::warm::WARMING.to_owned()))])
-                } else {
-                    arm_one(
-                        &dir,
-                        emb.as_deref(),
-                        &write,
-                        Some(&read),
-                        &text,
-                        width,
-                        semantic_deadline,
-                    )
-                    .await
-                };
-                (vectors, None, mono() - at)
-            })
-        };
-        let at = (self.clock.mono_ms)();
-        let proj = self
-            .projections
-            .get(&*self.storage, &self.data_dir, context.read_namespaces)
-            .await?;
-        let late = semantic_deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
-        let lexical = proj.bm25.search(&prompt, width);
-        let prep_ms = (self.clock.mono_ms)() - at;
-        let (mut vectors, turn_vectors, embed_ms) = embed.await.unwrap_or_else(|e| {
-            let failed = format!("query embedding failed: {e}");
-            (HashMap::from([(prompt.clone(), Err(failed))]), None, 0.0)
-        });
-        let warming = matches!(vectors.get(&prompt), Some(Err(e)) if e == super::warm::WARMING);
-        if late && self.embeddings.is_some() && !warming {
-            vectors = HashMap::from([(prompt.clone(), Err(EXCEEDED.to_owned()))]);
-        }
-        laps.overlapped(&[("projection", prep_ms), ("vectors", embed_ms)]);
-        let now_ms = (self.clock.wall_ms)();
-        let turn_seeds = turn_idx.as_ref().map(|idx| TurnSeeds {
-            turns: &idx.turns,
-            lexical: idx
-                .bm25
-                .search(&prompt, width)
-                .into_iter()
-                .map(|(id, score)| SearchHit { id, score })
-                .collect(),
-            vector: turn_vectors.unwrap_or_default(),
-        });
         let graph_options = graph_options_of(&settings, req.overrides.max_nodes);
-        let mut result = {
-            let mut search = ArmedSearch::new(&proj.snap, vectors)
-                .primed(proj.key.clone(), proj.bm25.clone())
-                .with_lexical(&proj.key, &prompt, width, lexical);
-            let rank_req = RankRequest {
-                prompt: prompt.clone(),
-                namespace: context.write_namespace.to_owned(),
-                namespaces: Some(context.read_namespaces.to_vec()),
-                as_of_ms,
-                width,
-                depth: mmr_depth(limit, settings.budget_tokens as i64),
-                include_derived: req.overrides.include_derived,
-                graph: Some(graph_options),
-                weights: weights(settings.mmr_lambda, req.workspace.as_deref()),
-            };
-            let mut deps = RankDeps {
-                source: &proj.snap,
-                search: &mut search,
-                now_ms,
-                graph: Some(proj.graph()),
-                aliases: Some(&proj.aliases),
-            };
-            let seeded =
-                seed_stage(&mut deps, &rank_req).map_err(|e| Fault::internal(e.message))?;
-            laps.lap("seed");
-            let ranking = rank_seeded(&deps, &rank_req, seeded);
-            pack(
-                &PackDeps {
-                    source: &proj.snap,
-                    graph: Some(proj.graph()),
-                    graph_options: Some(graph_options),
-                    profile: None,
-                    aliases: Some(&proj.aliases),
-                    entities: Some(proj.entity_index()),
-                    vocab: &self.vocab,
+        let RankOut {
+            ranking,
+            proj,
+            turns,
+            mut laps,
+        } = self
+            .rank(
+                context,
+                &RankIn {
+                    prompt: prompt.clone(),
+                    as_of_ms,
+                    semantic_budget_ms,
+                    width: seed_width(limit, rreq.budget_tokens),
+                    depth: mmr_depth(limit, rreq.budget_tokens),
+                    include_derived: rreq.include_derived,
+                    with_turns: req.overrides.include_source.unwrap_or(true),
+                    graph: graph_options,
+                    weights: weights(settings.mmr_lambda, req.workspace.as_deref()),
                 },
-                &rreq,
-                ranking,
-                turn_seeds.as_ref(),
             )
-        };
+            .await?;
+        let (index, hits) = turns
+            .map(|found| (found.index, (found.lexical, found.vector)))
+            .unzip();
+        let turn_seeds = index
+            .as_deref()
+            .zip(hits)
+            .map(|(index, (lexical, vector))| TurnSeeds {
+                turns: &index.turns,
+                lexical,
+                vector,
+            });
+        let mut result = pack(
+            &PackDeps {
+                source: &proj.snap,
+                graph: Some(proj.graph()),
+                graph_options: Some(graph_options),
+                profile: None,
+                aliases: Some(&proj.aliases),
+                entities: Some(proj.entity_index()),
+                vocab: self.vocab(),
+            },
+            &rreq,
+            ranking,
+            turn_seeds.as_ref(),
+        );
         laps.lap("assembly");
         let turn_vector = turn_seeds
             .as_ref()
@@ -337,20 +232,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             result.included_memories.clear();
             result.truncated = false;
         }
-        let accessed = iso_instant((self.clock.wall_ms)()).unwrap_or_default();
-        let accessed_ids: Vec<_> = result
-            .included_memories
-            .iter()
-            .map(|memory| memory.id.clone())
-            .collect();
+        let accessed = iso_instant((self.clock().wall_ms)()).unwrap_or_default();
         let session_key = req
             .session_key
             .as_ref()
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let latency = ((self.clock.mono_ms)() - started).ceil();
+        let latency = ((self.clock().mono_ms)() - started).ceil();
         let policy = self.ingest_policy()?;
-        let trace = result.trace.clone();
+        let trace = result.trace.as_ref();
         let input = RecallInput {
             at: self.now(),
             token_id: context.token_id.to_owned(),
@@ -367,7 +257,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 hop_decay: settings.hop_decay,
                 mmr_lambda: settings.mmr_lambda,
             },
-            seeds: trace.as_ref().map(|t| t.merged.clone()).unwrap_or_default(),
+            seeds: trace.map(|t| t.merged.clone()).unwrap_or_default(),
             selected_ids: result
                 .included_memories
                 .iter()
@@ -375,7 +265,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 .collect(),
             walk: Some(
                 trace
-                    .as_ref()
                     .map(|t| {
                         t.walk
                             .iter()
@@ -390,7 +279,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     .unwrap_or_default(),
             ),
             ranked: trace
-                .as_ref()
                 .map(|t| t.ranked.iter().map(|r| (r.id.clone(), r.score)).collect())
                 .unwrap_or_default(),
             packed_tokens: estimate_tokens(&result.context) as f64,
@@ -407,11 +295,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             bfm_core::metrics::add("bfm_recall_abstained_total", &[], 1.0);
         }
         bfm_core::metrics::add("bfm_recall_packed_tokens_total", &[], input.packed_tokens);
-        self.recorder.record(Served {
-            ids: accessed_ids,
-            at: accessed,
-            input,
-        });
+        self.record_recall(accessed, input);
         laps.lap("queue");
         let memories = req.with_memories.then(|| {
             result
