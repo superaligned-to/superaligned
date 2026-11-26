@@ -51,6 +51,8 @@ mod memory_stats;
 #[cfg(test)]
 mod memory_tests;
 mod nodes;
+#[cfg(test)]
+mod nodes_tests;
 mod queue;
 #[cfg(test)]
 mod queue_tests;

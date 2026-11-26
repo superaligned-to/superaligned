@@ -6,12 +6,31 @@ use serde_json::Value;
 use tokio_postgres::row::Row;
 
 use super::nodes::versions_at;
-use super::record::object;
+use super::record::{json, object};
 use super::{Backend, PostgresStorage, store_error};
 use crate::port::StoreError;
 
 const EDGE_COLUMNS: &str =
     "id, type, src, dst, properties::text, valid_at, invalid_at, provenance::text";
+
+const LOCK_ENDPOINTS: &str =
+    "select id from nodes where id = any($1) and revision_to is null for share";
+
+const INSERT_EDGE: &str = "insert into edges(id, revision_from, type, src, dst, properties, valid_at, invalid_at, provenance) \
+values ($1, -1, $2, $3, $4, $5::text::jsonb, $6, $7, $8::text::jsonb)";
+
+const REPLACE_EDGE: &str = "with old as (select * from edges where id = $1 and revision_to is null and revision_from >= 0), \
+new as (update edges set revision_from = -1, type = $2, src = $3, dst = $4, properties = $5::text::jsonb, valid_at = $6, invalid_at = $7, provenance = $8::text::jsonb \
+where id = $1 and revision_to is null returning 1) \
+insert into edges(id, revision_from, revision_to, type, src, dst, properties, valid_at, invalid_at, provenance) \
+select id, revision_from, -1, type, src, dst, properties, valid_at, invalid_at, provenance from old where exists (select 1 from new)";
+
+const LOCK_EDGE: &str =
+    "select revision_from from edges where id = $1 and revision_to is null for update";
+
+const CLOSE_EDGE: &str = "update edges set revision_to = -1 where id = $1 and revision_to is null";
+
+const DROP_UNSEEN_EDGE: &str = "delete from edges where id = $1 and revision_from < 0";
 
 const LINKS: &str = r#"{"field":"links"}"#;
 
@@ -93,6 +112,45 @@ impl Backend {
         self.mark_versions();
         Ok(())
     }
+
+    async fn write_edge(&self, statement: &str, edge: &Edge) -> Result<(), StoreError> {
+        let client = self.active_client()?;
+        let mut ends = vec![edge.from.as_str(), edge.to.as_str()];
+        ends.dedup();
+        let live = client
+            .query(LOCK_ENDPOINTS, &[&ends])
+            .await
+            .map_err(store_error)?;
+        if let Some(missing) = ends
+            .iter()
+            .find(|id| !live.iter().any(|row| row.get::<_, &str>(0) == **id))
+        {
+            return Err(StoreError::message(format!(
+                "edge endpoint {missing} is not a node of this graph"
+            )));
+        }
+        let properties = json(&edge.properties)?;
+        let provenance = json(&edge.provenance)?;
+        client
+            .execute(
+                statement,
+                &[
+                    &edge.id,
+                    &edge.kind,
+                    &edge.from,
+                    &edge.to,
+                    &properties,
+                    &edge.valid_at,
+                    &edge.invalid_at,
+                    &provenance,
+                ],
+            )
+            .await
+            .map_err(store_error)?;
+        self.mark_versions();
+        self.mark_dirty(false);
+        Ok(())
+    }
 }
 
 impl PostgresStorage {
@@ -107,5 +165,73 @@ impl PostgresStorage {
         }
         .map_err(store_error)?;
         rows.iter().map(edge_of).collect()
+    }
+
+    /// Adds `edge` under an id minted here and answers it with that id.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an edge whose endpoint is not an open node of this graph.
+    pub async fn add_edge(&self, mut edge: Edge) -> Result<Edge, StoreError> {
+        edge.id = uuid::Uuid::new_v4().to_string();
+        let backend = &self.backend;
+        backend
+            .transaction_result(|| backend.write_edge(INSERT_EDGE, &edge))
+            .await?;
+        Ok(edge)
+    }
+
+    /// Replaces the open version of `edge.id` with `edge`, keeping the one it
+    /// replaces as history. Answers `false` when no such edge is open.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an edge whose endpoint is not an open node of this graph.
+    pub async fn set_edge(&self, edge: &Edge) -> Result<bool, StoreError> {
+        let backend = &self.backend;
+        backend
+            .transaction_result(|| async {
+                let open = backend
+                    .active_client()?
+                    .query_opt(LOCK_EDGE, &[&edge.id])
+                    .await
+                    .map_err(store_error)?;
+                if open.is_none() {
+                    return Ok(false);
+                }
+                backend.write_edge(REPLACE_EDGE, edge).await?;
+                Ok(true)
+            })
+            .await
+    }
+
+    /// Closes edge `id`: later reads no longer see it and reads at an earlier
+    /// revision still do. Answers `false` when no such edge is open.
+    pub async fn close_edge(&self, id: &str) -> Result<bool, StoreError> {
+        let backend = &self.backend;
+        backend
+            .transaction_result(|| async {
+                let client = backend.active_client()?;
+                let Some(open) = client
+                    .query_opt(LOCK_EDGE, &[&id])
+                    .await
+                    .map_err(store_error)?
+                else {
+                    return Ok(false);
+                };
+                let statement = if open.get::<_, i64>(0) < 0 {
+                    DROP_UNSEEN_EDGE
+                } else {
+                    CLOSE_EDGE
+                };
+                client
+                    .execute(statement, &[&id])
+                    .await
+                    .map_err(store_error)?;
+                backend.mark_versions();
+                backend.mark_dirty(false);
+                Ok(true)
+            })
+            .await
     }
 }

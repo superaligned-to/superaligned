@@ -17,6 +17,16 @@ where id = $1 and revision_to is null returning 1) \
 insert into nodes(id, revision_from, revision_to, type, properties, content, valid_at, invalid_at, provenance) \
 select id, revision_from, -1, type, properties, content, valid_at, invalid_at, provenance from old where exists (select 1 from new)";
 
+const LOCK_ENTITY: &str = "select revision_from from nodes where id = $1 and revision_to is null and content is null for update";
+
+const CLOSE_NODE: &str = "update nodes set revision_to = -1 where id = $1 and revision_to is null";
+
+const DROP_UNSEEN_NODE: &str = "with gone as (delete from nodes where id = $1 and revision_from < 0) \
+delete from node_ids i where i.id = $1 and not exists (select 1 from nodes n where n.id = $1 and n.revision_from >= 0)";
+
+const CLOSE_EDGES_OF: &str = "with gone as (delete from edges where (src = $1 or dst = $1) and revision_to is null and revision_from < 0) \
+update edges set revision_to = -1 where (src = $1 or dst = $1) and revision_to is null and revision_from >= 0";
+
 const ERASE_NODE: &str = "delete from node_ids where id = $1";
 
 const ERASE_HISTORY: &str = "with gone as (delete from edges where (src = $1 or dst = $1) and revision_to is not null) \
@@ -80,6 +90,10 @@ impl Backend {
     }
 }
 
+fn record_refused() -> StoreError {
+    StoreError::message("a node with content is a record and is written as a memory")
+}
+
 impl PostgresStorage {
     /// The graph's revision: the number of committed mutations, and the
     /// `revision_from` of the versions the last one wrote.
@@ -107,5 +121,89 @@ impl PostgresStorage {
         }
         .map_err(store_error)?;
         rows.iter().map(node_of).collect()
+    }
+
+    /// Adds `node` under an id minted here and answers it with that id.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a node with content: a record is written as a memory.
+    pub async fn add_node(&self, mut node: Node) -> Result<Node, StoreError> {
+        if node.content.is_some() {
+            return Err(record_refused());
+        }
+        node.id = uuid::Uuid::new_v4().to_string();
+        let backend = &self.backend;
+        backend
+            .transaction_result(|| async {
+                backend.insert_node(&node).await?;
+                backend.mark_dirty(false);
+                Ok(())
+            })
+            .await?;
+        Ok(node)
+    }
+
+    /// Replaces the open version of `node.id` with `node`, keeping the one it
+    /// replaces as history. Answers `false` when no such node is open.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a node with content: a record is written as a memory.
+    pub async fn set_node(&self, node: &Node) -> Result<bool, StoreError> {
+        if node.content.is_some() {
+            return Err(record_refused());
+        }
+        let backend = &self.backend;
+        backend
+            .transaction_result(|| async {
+                let client = backend.active_client()?;
+                let open = client
+                    .query_opt(LOCK_ENTITY, &[&node.id])
+                    .await
+                    .map_err(store_error)?;
+                if open.is_none() {
+                    return Ok(false);
+                }
+                backend.replace_node(node).await?;
+                backend.mark_dirty(false);
+                Ok(true)
+            })
+            .await
+    }
+
+    /// Closes node `id` and the edges that touch it: later reads no longer
+    /// see them and reads at an earlier revision still do. Answers `false`
+    /// when no such node is open.
+    pub async fn close_node(&self, id: &str) -> Result<bool, StoreError> {
+        let backend = &self.backend;
+        backend
+            .transaction_result(|| async {
+                let client = backend.active_client()?;
+                let Some(open) = client
+                    .query_opt(LOCK_ENTITY, &[&id])
+                    .await
+                    .map_err(store_error)?
+                else {
+                    return Ok(false);
+                };
+                client
+                    .execute(CLOSE_EDGES_OF, &[&id])
+                    .await
+                    .map_err(store_error)?;
+                let statement = if open.get::<_, i64>(0) < 0 {
+                    DROP_UNSEEN_NODE
+                } else {
+                    CLOSE_NODE
+                };
+                client
+                    .execute(statement, &[&id])
+                    .await
+                    .map_err(store_error)?;
+                backend.mark_versions();
+                backend.mark_dirty(false);
+                Ok(true)
+            })
+            .await
     }
 }
