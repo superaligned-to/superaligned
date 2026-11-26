@@ -49,6 +49,8 @@ pub(crate) enum Validator {
         trim: bool,
     },
     SignalWords,
+    Users,
+    Tokens,
 }
 
 #[derive(Clone, Copy)]
@@ -110,8 +112,9 @@ const LOG_LEVELS: [&str; 3] = ["error", "warn", "info"];
 const NONE_MEMORY: [&str; 2] = ["none", "memory"];
 const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const BACKUP_DRIVERS: [&str; 2] = ["none", "filesystem"];
+const AUTH_MODES: [&str; 2] = ["none", "tokens"];
 
-pub(crate) const FIELDS: [Field; 48] = [
+pub(crate) const FIELDS: [Field; 50] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -427,10 +430,22 @@ pub(crate) const FIELDS: [Field; 48] = [
         validator: Validator::Intish { min: 1, max: 65535 },
     },
     Field {
-        key: "allow_open_network",
+        key: "auth_mode",
         mutability: Mutability::ReadOnly { registry: 30 },
-        default: Default::Bool(false),
-        validator: Validator::Boolish,
+        default: Default::Str("none"),
+        validator: Validator::Enum(&AUTH_MODES),
+    },
+    Field {
+        key: "users",
+        mutability: Mutability::ReadOnly { registry: 32 },
+        default: Default::None,
+        validator: Validator::Users,
+    },
+    Field {
+        key: "tokens",
+        mutability: Mutability::Secret { registry: 3 },
+        default: Default::None,
+        validator: Validator::Tokens,
     },
     Field {
         key: "signal_words",

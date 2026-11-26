@@ -3,7 +3,7 @@
 
 use bfm_core::compat::{Env, env_value, process_env};
 use bfm_server::boot::{BootOpts, boot, runtime};
-use bfm_service::config::{Config, default_home, env_config, parse_config};
+use bfm_service::config::{ADMIN_TOKEN_ENV, Config, default_home, env_config, parse_config};
 
 mod probe;
 
@@ -38,6 +38,16 @@ fn config_of(env: &Env) -> Result<Config, String> {
                 "BFM_PUBLIC_URL \"{u}\" must be an http or https URL with a host, such as https://bfm.example.com"
             ));
         }
+    }
+    if let Some(token) = trimmed(env, ADMIN_TOKEN_ENV)
+        && !(token.len() >= 32
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+    {
+        return Err(format!(
+            "{ADMIN_TOKEN_ENV} must be at least 32 letters, digits, _ or -, such as the output of `openssl rand -hex 32`"
+        ));
     }
     let data_dir = trimmed(env, "BFM_DATA_DIR").unwrap_or_else(|| "/data".to_owned());
     parse_config(
@@ -91,7 +101,7 @@ mod tests {
     use bfm_core::compat::env_of;
     use bfm_server::transport::{guard_policy_for, host_refusal};
 
-    use bfm_service::config::StorageDriver;
+    use bfm_service::config::{AuthMode, StorageDriver};
 
     use super::*;
 
@@ -151,6 +161,34 @@ mod tests {
                 .err()
                 .unwrap_or_default();
             assert!(e.contains(name), "{name}={val}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_admin_token_becomes_the_admin_account_and_a_weak_one_is_refused() {
+        let token = "f".repeat(32);
+        let cfg = config_of(&env_of([
+            URL,
+            ("BFM_AUTH_MODE", "tokens"),
+            ("BFM_ADMIN_TOKEN", &token),
+        ]))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.auth_mode, AuthMode::Tokens);
+        assert!(cfg.has_admin());
+        let unset = config_of(&env_of([URL, ("BFM_AUTH_MODE", "tokens")]))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!unset.has_admin());
+        for weak in [
+            "hunter2",
+            &"f".repeat(31),
+            &format!("{token} {token}"),
+            &format!("{token}!"),
+        ] {
+            let e = config_of(&env_of([URL, ("BFM_ADMIN_TOKEN", weak)]))
+                .err()
+                .unwrap_or_default();
+            assert!(e.starts_with("BFM_ADMIN_TOKEN must be"), "{e}");
+            assert!(!e.contains(weak), "{e}");
         }
     }
 

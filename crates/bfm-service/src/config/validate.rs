@@ -4,6 +4,7 @@
 use bfm_core::json::num;
 use serde_json::Value;
 
+use super::auth::{validate_tokens, validate_users};
 use super::expand_tilde;
 use super::ingest::{LEVELS, SIGNAL_WORD_LEN_MAX, SIGNAL_WORDS_MAX};
 use super::schema::{Default, Field, Transform, Validator};
@@ -304,6 +305,16 @@ pub(crate) fn validate(
         Validator::SignalWords => {
             let before = issues.len();
             validate_signal_words(path, value, issues);
+            store_validated(issues, before, value)
+        }
+        Validator::Users => {
+            let before = issues.len();
+            validate_users(path, value, issues);
+            store_validated(issues, before, value)
+        }
+        Validator::Tokens => {
+            let before = issues.len();
+            validate_tokens(path, value, issues);
             store_validated(issues, before, value)
         }
     }
