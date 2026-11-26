@@ -12,7 +12,7 @@ use bfm_service::sanitize::{NeverStoreRule, parse_never_store};
 use bfm_service::service::{Clock, MemoryService, ServiceDeps};
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use bfm_store::port::StorageLike;
-use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
+use bfm_store::postgres::{Graphs, PostgresOptions, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, bind_state_store};
 use bfm_store::vectors::AnyVectorStore;
@@ -205,6 +205,8 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
                 Some(AnyVectorStore::Postgres(vectors)),
             );
             let storage = Arc::new(store.storage());
+            let graphs = Graphs::new(store.clone());
+            let ontology = cfg.profile_ids();
             let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> = Box::new(move || {
                 tokio::spawn(async move {
                     drop(binding);
@@ -212,7 +214,12 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
                     cache.close().await;
                 })
             });
-            assemble(cfg, opts, storage, closer).await
+            let booted = assemble(cfg, opts, storage, closer).await?;
+            graphs
+                .record_default_ontology(&ontology)
+                .await
+                .map_err(fail)?;
+            Ok(booted)
         }
     }
 }

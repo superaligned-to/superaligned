@@ -131,3 +131,45 @@ fn a_server_without_a_worker_or_a_model_serves_memory_and_refuses_ingestion() {
         assert_eq!(hits.load(Ordering::SeqCst), 0);
     });
 }
+
+#[test]
+fn a_started_server_records_the_ontology_its_default_graph_resolved() {
+    let rt = runtime().unwrap_or_else(|e| panic!("{e}"));
+    rt.block_on(async {
+        let dir = temp_dir("memory-default-ontology-");
+        let graphs = bfm_store::postgres::Graphs::new(dir.store().clone());
+        let recorded = || async {
+            let listed = graphs.list().await.unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(listed.len(), 1, "{listed:?}");
+            assert_eq!(listed[0].name, "default");
+            listed[0].ontology.clone()
+        };
+        assert_eq!(recorded().await, None);
+
+        let raw = json!({
+            "data_dir": dir.path().to_string_lossy(),
+            "storage_driver": "postgres",
+            "database_url": dir.database_url(),
+            "embedding_driver": "none",
+            "listen_address": "127.0.0.1",
+            "profiles": ["coding"],
+        });
+        let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
+        let live = boot(
+            cfg,
+            BootOpts {
+                port: Some(0),
+                env: Some(Env::new()),
+                no_worker: true,
+                ..BootOpts::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            recorded().await,
+            Some(vec!["default".to_owned(), "coding".to_owned()])
+        );
+        live.stop().await;
+    });
+}
