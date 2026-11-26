@@ -18,7 +18,7 @@ use crate::entity_alias::{AliasTable, normalize_entity};
 use crate::graph::traverse::{
     GraphView, TraversalHit, TraversalOptions, TraversalTelemetry, empty_telemetry, traverse,
 };
-use crate::graph::types::{ENTITY_PREFIX, NodeKind, is_entity_node};
+use crate::graph::types::{ENTITY_PREFIX, NodeKind};
 use crate::search::bm25::words;
 use crate::search::port::{SearchBackend, SearchHit, SearchOutcome, SearchQuery};
 use crate::source::MemorySource;
@@ -531,7 +531,11 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
         Some(&mut walk),
         Some(&mut telemetry),
     );
-    seeds.retain(|hit| !is_entity_node(&hit.id));
+    seeds.retain(|hit| {
+        deps.graph
+            .and_then(|graph| graph.nodes.get(&hit.id))
+            .is_none_or(|node| node.kind != NodeKind::Entity)
+    });
 
     let mut dropped: Vec<DroppedCandidate> = Vec::new();
     let mut by_id: BTreeMap<String, MemoryFile> = BTreeMap::new();

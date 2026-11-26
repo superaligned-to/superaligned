@@ -1,23 +1,21 @@
 use super::*;
 
-// Locks the rows in id order, then rewrites only frontmatter; content is never
-// read. `version` still moves because it keys the row cache.
-const RECORD_ACCESS_SQL: &str = "with bumps as (select * from unnest($1::text[], $2::bigint[]) as b(id, n)),
-  locked as (select m.id, m.frontmatter from memories m join bumps using (id) order by m.id collate \"C\" for update of m)
-update memories as m set frontmatter = m.frontmatter || jsonb_build_object(
-    'accessCount', coalesce((m.frontmatter->>'accessCount')::bigint, 0) + bumps.n,
-    'lastAccessed', greatest(coalesce(m.frontmatter->>'lastAccessed', ''), $3::text)),
-  version = gen_random_uuid()
-from bumps, locked where m.id = bumps.id and locked.id = m.id
-returning locked.frontmatter::text, m.frontmatter::text";
+const LOCK_RECORDS: &str = "select id, type, properties::text, content, valid_at, invalid_at, provenance::text from nodes \
+where id = any($1) and revision_to is null and content is not null order by id collate \"C\" for update";
 
-pub(super) const RECORD_RECURRENCE_SQL: &str =
-    "update memories set frontmatter = frontmatter || jsonb_build_object(
-  'recurrence', jsonb_build_object(
-    'count', coalesce((frontmatter->'recurrence'->>'count')::bigint, 0) + 1,
-    'firstSeen', coalesce(frontmatter->'recurrence'->>'firstSeen', $2::text),
-    'lastSeen', greatest(coalesce(frontmatter->'recurrence'->>'lastSeen', ''), $2::text))),
-  version = gen_random_uuid() where id = $1";
+const BUMP_ACCESS: &str = "with bumps as (select * from unnest($1::text[], $2::bigint[]) as b(id, n)), \
+old as (select node_id, access_count, last_accessed from node_counters where node_id = any($1)), \
+new as (insert into node_counters(node_id, access_count, last_accessed) select id, n, $3::text from bumps \
+on conflict (node_id) do update set access_count = coalesce(node_counters.access_count, 0) + excluded.access_count, \
+last_accessed = greatest(coalesce(node_counters.last_accessed, ''), excluded.last_accessed) \
+returning node_id, access_count, last_accessed, recurrence_count, first_seen, last_seen) \
+select new.*, old.access_count, old.last_accessed from new left join old on old.node_id = new.node_id";
+
+const BUMP_RECURRENCE: &str = "insert into node_counters(node_id, recurrence_count, first_seen, last_seen) \
+select id, 1, $2::text, $2::text from nodes where id = $1 and revision_to is null and content is not null for update \
+on conflict (node_id) do update set recurrence_count = coalesce(node_counters.recurrence_count, 0) + 1, \
+first_seen = coalesce(node_counters.first_seen, excluded.first_seen), \
+last_seen = greatest(coalesce(node_counters.last_seen, ''), excluded.last_seen)";
 
 impl Backend {
     pub(super) async fn record_access_batch(
@@ -32,11 +30,22 @@ impl Backend {
         for id in ids {
             *multiplicities.entry(id.clone()).or_default() += 1;
         }
-        let (ids, increments): (Vec<String>, Vec<i64>) = multiplicities.into_iter().unzip();
+        let ids: Vec<&String> = multiplicities.keys().collect();
         self.transaction_result(|| async {
             let client = self.active_client()?;
+            let locked = client
+                .query(LOCK_RECORDS, &[&ids])
+                .await
+                .map_err(store_error)?;
+            let mut nodes = std::collections::BTreeMap::new();
+            for row in &locked {
+                let node = record::node_of(row)?;
+                nodes.insert(node.id.clone(), node);
+            }
+            let found: Vec<&String> = nodes.keys().collect();
+            let increments: Vec<i64> = found.iter().map(|id| multiplicities[*id]).collect();
             let rows = client
-                .query(RECORD_ACCESS_SQL, &[&ids, &increments, &at_iso])
+                .query(BUMP_ACCESS, &[&found, &increments, &at_iso])
                 .await
                 .map_err(store_error)?;
             let mut namespaces = std::collections::BTreeMap::<
@@ -44,8 +53,18 @@ impl Backend {
                 Vec<(MemoryFrontmatter, MemoryFrontmatter)>,
             >::new();
             for row in &rows {
-                let before = frontmatter_from_json(&row.get::<_, String>(0))?;
-                let after = frontmatter_from_json(&row.get::<_, String>(1))?;
+                let Some(node) = nodes.remove(row.get::<_, &str>(0)) else {
+                    continue;
+                };
+                let counters = record::Counters::of(row, 1);
+                let held = record::Counters {
+                    access_count: row.get(6),
+                    last_accessed: row.get(7),
+                    ..counters.clone()
+                };
+                let before = record::frontmatter(node, &held);
+                let mut after = before.clone();
+                counters.apply(&mut after);
                 namespaces
                     .entry(crate::stats::key(namespace_of(&after)))
                     .or_default()
@@ -74,10 +93,19 @@ impl Backend {
                     .await
                     .map_err(store_error)?;
             }
-            self.mark_dirty(false);
             Ok(())
         })
         .await
+    }
+
+    pub(super) async fn record_recurrence(&self, id: &str, at_iso: &str) -> Result<(), StoreError> {
+        self.work_client()
+            .await?
+            .client()
+            .execute(BUMP_RECURRENCE, &[&id, &at_iso])
+            .await
+            .map_err(store_error)?;
+        Ok(())
     }
 
     pub(super) async fn lock_stats_namespaces(
@@ -91,40 +119,6 @@ impl Backend {
             self.lock(&format!("state:{key}")).await?;
         }
         Ok(())
-    }
-
-    pub(super) async fn bump_counter(
-        &self,
-        statement: &str,
-        id: &str,
-        at_iso: &str,
-        projection: bool,
-    ) -> Result<(), StoreError> {
-        self.transaction_result(|| async {
-            let client = self.active_client()?;
-            let locked = client
-                .query(SELECT_ROW_FOR_UPDATE, &[&id])
-                .await
-                .map_err(store_error)?;
-            let before = locked
-                .first()
-                .map(|row| self.file_from_row(row))
-                .transpose()?;
-            let updated = client
-                .execute(statement, &[&id, &at_iso])
-                .await
-                .map_err(store_error)?;
-            if updated > 0 {
-                let after = self.read_id(id).await?;
-                self.stats_delta(before.as_ref(), after.as_ref()).await?;
-                if projection {
-                    self.mark_changed(id);
-                }
-                self.mark_dirty(projection);
-            }
-            Ok(())
-        })
-        .await
     }
 
     pub(super) async fn stats_delta(
@@ -169,25 +163,18 @@ impl PostgresStorage {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let rows = self
+        let files = self
             .backend
-            .work_client()
-            .await?
-            .client()
-            .query(
-                "select id,frontmatter::text from memories where frontmatter->>'namespace'=$1 and id=any($2)",
+            .records(
+                " and properties->>'namespace' = $1 and id = any($2)",
                 &[&namespace, &ids],
             )
-            .await
-            .map_err(store_error)?;
-        let mut current = Vec::new();
-        for row in rows {
-            let fm = frontmatter_from_json(&row.get::<_, String>(1))?;
-            if bfm_core::temporal::is_current(&fm, now_ms) {
-                current.push(row.get(0));
-            }
-        }
-        Ok(current)
+            .await?;
+        Ok(files
+            .iter()
+            .filter(|file| bfm_core::temporal::is_current(&file.frontmatter, now_ms))
+            .filter_map(|file| file.frontmatter.id().map(str::to_owned))
+            .collect())
     }
 
     pub(super) async fn read_memory_stats(

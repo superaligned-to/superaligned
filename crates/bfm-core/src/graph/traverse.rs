@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::graph::types::{GraphEdge, GraphNode, NodeInterval, is_entity_node};
+use crate::graph::types::{GraphEdge, GraphNode, NodeInterval, NodeKind};
 use crate::graph::validity::is_edge_valid_as_of;
 
 pub type Seed = bfm_beam::Seed<String>;
@@ -103,7 +103,10 @@ impl bfm_beam::Graph for AsOf<'_> {
     }
 
     fn emits(&self, id: &String) -> bool {
-        !is_entity_node(id)
+        self.view
+            .nodes
+            .get(id)
+            .is_none_or(|node| node.kind != NodeKind::Entity)
     }
 }
 
@@ -471,6 +474,22 @@ mod tests {
             hits.iter().any(|hit| hit.id == "m2"),
             "the entity did not join the memories"
         );
+    }
+
+    #[test]
+    fn a_node_is_an_entity_by_its_kind_not_by_its_id() {
+        let v = view(
+            &[node("m1"), node("entity:m2"), entity("e1")],
+            &[
+                stamped_edge("m1", "e1", "about"),
+                stamped_edge("entity:m2", "e1", "about"),
+            ],
+        );
+        let ids: Vec<String> = traverse(&v, &[seed("m1", 1.0)], &opts(), None)
+            .into_iter()
+            .map(|hit| hit.id)
+            .collect();
+        assert_eq!(ids, ["m1", "entity:m2"]);
     }
 
     #[test]

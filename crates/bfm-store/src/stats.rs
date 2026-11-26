@@ -161,7 +161,9 @@ mod tests {
             .unwrap_or_else(|err| panic!("{err}"));
         blocker
             .client()
-            .batch_execute("begin; select id from memories where id='d' for update")
+            .batch_execute(
+                "begin; select id from nodes where id='d' and revision_to is null for update",
+            )
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         let pid: i32 = blocker

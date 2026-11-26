@@ -9,7 +9,6 @@ use crate::ingest_queue::IngestQueueStore;
 use crate::port::{StateStore, StorageLike};
 
 const AT: &str = "2026-03-01T00:00:00.000Z";
-const VERSION: &str = "00000000-0000-4000-8000-000000000001";
 
 fn target() -> Option<(String, String)> {
     let Some(url) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
@@ -261,7 +260,7 @@ async fn two_graphs_keep_the_same_memory_id_apart_in_storage_and_in_the_row_cach
     for at in [schema.clone(), format!("{schema}_g_twin")] {
         run(
             &store,
-            &format!("update {at}.memories set version = '{VERSION}' where id = 'same'"),
+            &format!("update {at}.nodes set revision_from = 7 where id = 'same'"),
         )
         .await;
     }

@@ -4,6 +4,7 @@ use super::*;
 use crate::port::StorageLike;
 use crate::postgres::{PostgresOptions, open_postgres_storage};
 use bfm_core::temporal::parse_instant;
+use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
 
 const CREATED: [&str; 16] = [
     "ABSENT",
@@ -80,38 +81,35 @@ async fn sql_pages_and_tallies_match_the_rust_current_rule() {
     .unwrap_or_else(|err| panic!("{err}"));
     let storage = store.storage();
     let both = vec!["team".to_owned(), "scratch:me".to_owned()];
-    {
-        let conn = store
-            .backend()
-            .work_client()
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-        let mut i = 0usize;
-        for created in CREATED {
-            for shape in SHAPES {
-                let id = format!("mem-{i:03}");
-                let ns = &both[usize::from(i.is_multiple_of(3))];
-                let mut fm: serde_json::Value =
-                    serde_json::from_str(shape).unwrap_or_else(|err| panic!("{err}"));
-                fm["id"] = serde_json::json!(id);
-                fm["namespace"] = serde_json::json!(ns);
-                if created != "ABSENT" {
-                    fm["created"] =
-                        serde_json::from_str(created).unwrap_or_else(|err| panic!("{err}"));
-                }
-                if let Some(e) = ENTITIES[i % ENTITIES.len()] {
-                    fm["entityRef"] = serde_json::from_str(e).unwrap_or_else(|err| panic!("{err}"));
-                }
-                let fm = fm.to_string();
-                conn.client()
-                    .execute(
-                        "insert into memories(id, frontmatter, content) values ($1, $2::text::jsonb, $3)",
-                        &[&id, &fm, &format!("body {i}")],
-                    )
-                    .await
-                    .unwrap_or_else(|err| panic!("{err}"));
-                i += 1;
+    let mut i = 0usize;
+    for created in CREATED {
+        for shape in SHAPES {
+            let id = format!("mem-{i:03}");
+            let ns = &both[usize::from(i.is_multiple_of(3))];
+            let mut fm: serde_json::Map<String, Value> =
+                serde_json::from_str(shape).unwrap_or_else(|err| panic!("{err}"));
+            fm.insert("id".to_owned(), Value::from(id));
+            fm.insert("namespace".to_owned(), Value::from(ns.clone()));
+            if created != "ABSENT" {
+                fm.insert(
+                    "created".to_owned(),
+                    serde_json::from_str(created).unwrap_or_else(|err| panic!("{err}")),
+                );
             }
+            if let Some(e) = ENTITIES[i % ENTITIES.len()] {
+                fm.insert(
+                    "entityRef".to_owned(),
+                    serde_json::from_str(e).unwrap_or_else(|err| panic!("{err}")),
+                );
+            }
+            storage
+                .write_memory(MemoryWrite {
+                    frontmatter: MemoryFrontmatter::from_entries(fm),
+                    content: format!("body {i}"),
+                })
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+            i += 1;
         }
     }
 
