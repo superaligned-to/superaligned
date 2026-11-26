@@ -29,7 +29,7 @@ update edges set revision_to = -1 where (src = $1 or dst = $1) and revision_to i
 
 const ERASE_NODE: &str = "delete from node_ids where id = $1";
 
-const ERASE_HISTORY: &str = "with gone as (delete from edges where (src = $1 or dst = $1) and revision_to is not null) \
+const ERASE_HISTORY: &str = "with gone as (delete from edges where (src = $1 or dst = $1 or properties->>'origin' = $1) and revision_to is not null) \
 delete from nodes where id = $1 and revision_to is not null";
 
 pub(super) fn versions_at(columns: &str, table: &str, rev: Option<i64>) -> String {
@@ -71,6 +71,33 @@ impl Backend {
             .map_err(store_error)?;
         self.mark_versions();
         Ok(())
+    }
+
+    pub(super) async fn close_entity(&self, id: &str) -> Result<bool, StoreError> {
+        let client = self.active_client()?;
+        let Some(open) = client
+            .query_opt(LOCK_ENTITY, &[&id])
+            .await
+            .map_err(store_error)?
+        else {
+            return Ok(false);
+        };
+        client
+            .execute(CLOSE_EDGES_OF, &[&id])
+            .await
+            .map_err(store_error)?;
+        let statement = if open.get::<_, i64>(0) < 0 {
+            DROP_UNSEEN_NODE
+        } else {
+            CLOSE_NODE
+        };
+        client
+            .execute(statement, &[&id])
+            .await
+            .map_err(store_error)?;
+        self.mark_versions();
+        self.mark_dirty(false);
+        Ok(true)
     }
 
     pub(super) async fn erase_node(&self, id: &str) -> Result<(), StoreError> {
@@ -178,32 +205,7 @@ impl PostgresStorage {
     pub async fn close_node(&self, id: &str) -> Result<bool, StoreError> {
         let backend = &self.backend;
         backend
-            .transaction_result(|| async {
-                let client = backend.active_client()?;
-                let Some(open) = client
-                    .query_opt(LOCK_ENTITY, &[&id])
-                    .await
-                    .map_err(store_error)?
-                else {
-                    return Ok(false);
-                };
-                client
-                    .execute(CLOSE_EDGES_OF, &[&id])
-                    .await
-                    .map_err(store_error)?;
-                let statement = if open.get::<_, i64>(0) < 0 {
-                    DROP_UNSEEN_NODE
-                } else {
-                    CLOSE_NODE
-                };
-                client
-                    .execute(statement, &[&id])
-                    .await
-                    .map_err(store_error)?;
-                backend.mark_versions();
-                backend.mark_dirty(false);
-                Ok(true)
-            })
+            .transaction_result(|| backend.close_entity(id))
             .await
     }
 }

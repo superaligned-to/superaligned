@@ -11,6 +11,7 @@ use super::{
 use crate::cache::AnyCache;
 use crate::port::StoreError;
 use crate::schema::{self, DEFAULT_GRAPH, graph_schema, quote_schema};
+use crate::upgrade::Backup;
 
 const SELECT_GRAPHS: &str = "select name, ontology from graphs order by name collate \"C\"";
 const SELECT_GRAPH: &str = "select 1 from graphs where name = $1";
@@ -22,13 +23,15 @@ const RECORD_ONTOLOGY: &str =
 
 /// Opens the store bound to `graph`, whose tables live in `schema`: the ladder
 /// runs in one transaction under that schema's migration lock, and the
-/// `default` graph's schema also gets the catalog.
+/// `default` graph's schema also gets the catalog. A store that holds data
+/// leaves version 6 only once `backup` has taken its backup.
 pub(super) async fn open_store(
     url: String,
     schema: String,
     graph: &str,
     cache: Option<Arc<AnyCache>>,
     max: usize,
+    backup: Option<&dyn Backup>,
 ) -> Result<PostgresStore, StoreError> {
     schema::validate_schema_name(&schema)?;
     let pool = Arc::new(Pool::new(url, schema.clone(), max));
@@ -40,7 +43,7 @@ pub(super) async fn open_store(
         .execute(BEGIN, &[])
         .await
         .map_err(store_error)?;
-    let migrated = match schema::migrate(migration.client(), &schema).await {
+    let migrated = match schema::migrate(&migration.client_arc(), &schema, backup).await {
         Ok(identity) if graph == DEFAULT_GRAPH => schema::install_catalog(migration.client())
             .await
             .map(|()| identity),
@@ -71,7 +74,9 @@ pub(super) async fn open_store(
         locked: Arc::new(Semaphore::new(max - LOCKED_RESERVE)),
         list_indexes: AtomicBool::new(false),
         changes: crate::changes::ChangeLog::default(),
+        ontology: std::sync::RwLock::new(None),
     });
+    backend.import_aliases().await?;
     Ok(PostgresStore {
         storage: PostgresStorage {
             backend: Arc::clone(&backend),
@@ -247,6 +252,7 @@ impl Graphs {
             name,
             backend.cache.clone(),
             backend.pool.max,
+            None,
         )
         .await
     }

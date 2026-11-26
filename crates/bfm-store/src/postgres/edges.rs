@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use bfm_core::graph::types::Edge;
 use bfm_core::types::MemoryFile;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio_postgres::row::Row;
 
 use super::nodes::versions_at;
@@ -10,7 +10,7 @@ use super::record::{json, object};
 use super::{Backend, PostgresStorage, store_error};
 use crate::port::StoreError;
 
-const EDGE_COLUMNS: &str =
+pub(super) const EDGE_COLUMNS: &str =
     "id, type, src, dst, properties::text, valid_at, invalid_at, provenance::text";
 
 const LOCK_ENDPOINTS: &str = "select id from nodes where id = any($1) and revision_to is null order by id collate \"C\" for share";
@@ -30,6 +30,17 @@ const LOCK_EDGE: &str =
 const CLOSE_EDGE: &str = "update edges set revision_to = -1 where id = $1 and revision_to is null";
 
 const DROP_UNSEEN_EDGE: &str = "delete from edges where id = $1 and revision_from < 0";
+
+const INSERT_EDGES: &str = "with live as (select i.id from node_ids i join nodes n on n.id = i.id and n.revision_to is null \
+where i.id = any($8::text[]) for key share of i) \
+insert into edges(id, revision_from, type, src, dst, properties, valid_at, invalid_at, provenance) \
+select w.id, -1, w.kind, w.src, w.dst, w.props::jsonb, w.valid_at, w.invalid_at, w.provenance::jsonb \
+from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $9::text[]) \
+as w(id, kind, src, dst, props, valid_at, invalid_at, provenance) \
+where w.src in (select id from live) and w.dst in (select id from live)";
+
+const CLOSE_EDGES: &str = "with gone as (delete from edges where id = any($1) and revision_to is null and revision_from < 0) \
+update edges set revision_to = -1 where id = any($1) and revision_to is null and revision_from >= 0";
 
 const LINKS: &str = r#"{"field":"links"}"#;
 
@@ -76,7 +87,7 @@ fn links(file: &MemoryFile) -> Vec<(String, String, String)> {
     out
 }
 
-fn edge_of(row: &Row) -> Result<Edge, StoreError> {
+pub(super) fn edge_of(row: &Row) -> Result<Edge, StoreError> {
     Ok(Edge {
         id: row.get(0),
         kind: row.get(1),
@@ -110,6 +121,64 @@ impl Backend {
             .await
             .map_err(store_error)?;
         self.mark_versions();
+        Ok(())
+    }
+
+    /// Adds `edges` under the ids they carry, in one statement. An edge whose
+    /// endpoint is not an open node is left out. The endpoints are held by
+    /// their identity rows, which no write of a record locks, so this never
+    /// waits on a writer.
+    pub(super) async fn add_edges(&self, edges: &[Edge]) -> Result<(), StoreError> {
+        if edges.is_empty() {
+            return Ok(());
+        }
+        let col = |f: fn(&Edge) -> Option<&str>| edges.iter().map(f).collect::<Vec<_>>();
+        let text = |f: fn(&Edge) -> &Map<String, Value>| {
+            edges
+                .iter()
+                .map(|edge| json(f(edge)))
+                .collect::<Result<Vec<String>, StoreError>>()
+        };
+        let mut ends = col(|edge| Some(&edge.from));
+        ends.extend(col(|edge| Some(&edge.to)));
+        ends.sort_unstable();
+        ends.dedup();
+        self.active_client()?
+            .execute(
+                INSERT_EDGES,
+                &[
+                    &col(|edge| Some(&edge.id)),
+                    &col(|edge| Some(&edge.kind)),
+                    &col(|edge| Some(&edge.from)),
+                    &col(|edge| Some(&edge.to)),
+                    &text(|edge| &edge.properties)?,
+                    &col(|edge| edge.valid_at.as_deref()),
+                    &col(|edge| edge.invalid_at.as_deref()),
+                    &ends,
+                    &text(|edge| &edge.provenance)?,
+                ],
+            )
+            .await
+            .map_err(store_error)?;
+        self.mark_versions();
+        self.mark_dirty(false);
+        Ok(())
+    }
+
+    pub(super) async fn replace_edge(&self, edge: &Edge) -> Result<(), StoreError> {
+        self.write_edge(REPLACE_EDGE, edge).await
+    }
+
+    pub(super) async fn close_edges(&self, ids: &[String]) -> Result<(), StoreError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.active_client()?
+            .execute(CLOSE_EDGES, &[&ids])
+            .await
+            .map_err(store_error)?;
+        self.mark_versions();
+        self.mark_dirty(false);
         Ok(())
     }
 

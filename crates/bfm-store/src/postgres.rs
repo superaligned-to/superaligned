@@ -38,9 +38,15 @@
 mod accounts;
 #[cfg(test)]
 mod accounts_tests;
+mod aliases;
+#[cfg(test)]
+mod aliases_tests;
 mod chunk;
 #[cfg(test)]
 mod chunk_tests;
+mod derive;
+#[cfg(test)]
+mod derive_tests;
 mod edges;
 mod encoding;
 mod graph;
@@ -62,9 +68,12 @@ mod queue_tests;
 mod record;
 mod state;
 pub use accounts::Accounts;
+pub use aliases::{ALIAS, IMPORTED};
+pub use derive::DERIVED;
 pub use encoding::{decode_uri_component, encode_uri_component};
 pub use graphs::{Graph, Graphs};
 pub use state::PostgresStateStore;
+pub(crate) use state::{LIST_KEYS, READ_BODIES};
 
 use bfm_core::log;
 use std::cell::RefCell;
@@ -114,6 +123,9 @@ const ROLLBACK: &str = "rollback";
 const UPDATE_REVISION: &str =
     "update schema_version set revision = revision + 1 where singleton returning revision";
 const UPDATE_REVISION_AND_PROJECTION: &str = "update schema_version set revision = revision + 1, projection_revision = projection_revision + 1 where singleton returning revision, projection_revision::bigint";
+const UPDATE_REVISION_AND_DERIVED: &str = "update schema_version set revision = revision + 1, projection_revision = projection_revision + 1, \
+derived_revision = case when derived_revision = projection_revision and derived_ontology = $1 then projection_revision + 1 else derived_revision end \
+where singleton returning revision, projection_revision::bigint";
 const STAMP_VERSIONS: &str = "with stamped as (update nodes set revision_from = case when revision_from < 0 then $1 else revision_from end, revision_to = case when revision_to < 0 then $1 else revision_to end where revision_from < 0 or revision_to < 0) \
 update edges set revision_from = case when revision_from < 0 then $1 else revision_from end, revision_to = case when revision_to < 0 then $1 else revision_to end where revision_from < 0 or revision_to < 0";
 
@@ -502,6 +514,7 @@ struct ActiveTx {
     client: Arc<Client>,
     dirty: bool,
     projection: bool,
+    derived: Option<String>,
     versions: bool,
     rollback: bool,
     vector_ops: Vec<crate::vectors::VectorOp>,
@@ -548,6 +561,7 @@ pub(crate) struct Backend {
     locked: Arc<Semaphore>,
     list_indexes: AtomicBool,
     pub(crate) changes: crate::changes::ChangeLog,
+    ontology: std::sync::RwLock<Option<Arc<derive::Ontology>>>,
 }
 
 impl Backend {
@@ -766,6 +780,16 @@ impl Backend {
         });
     }
 
+    /// Records that every record and alias change of this transaction came
+    /// with its derived rows, under the ontology `mark` names.
+    pub(crate) fn mark_derived(&self, mark: &str) {
+        let _ = ACTIVE_TX.try_with(|slot| {
+            if let Some(tx) = slot.borrow_mut().as_mut() {
+                tx.derived = Some(mark.to_owned());
+            }
+        });
+    }
+
     pub(crate) fn mark_versions(&self) {
         let _ = ACTIVE_TX.try_with(|slot| {
             if let Some(tx) = slot.borrow_mut().as_mut() {
@@ -826,22 +850,25 @@ impl Backend {
             client: client.clone(),
             dirty: false,
             projection: false,
+            derived: None,
             versions: false,
             rollback: false,
             vector_ops: Vec::new(),
             vector_commit: None,
             changed: Vec::new(),
         }));
-        let (value, (dirty, projection, versions, rollback, changed, vector_commit)) = ACTIVE_TX
+        let (value, (dirty, projection, derived, versions, rollback, changed, vector_commit)) =
+            ACTIVE_TX
             .scope(slot, async {
                 let value = work().await;
                 let flags = ACTIVE_TX.with(|slot| {
                     slot.borrow_mut().as_mut().map_or(
-                        (false, false, false, false, Vec::new(), None),
+                        (false, false, None, false, false, Vec::new(), None),
                         |tx| {
                             (
                                 tx.dirty,
                                 tx.projection,
+                                tx.derived.take(),
                                 tx.versions,
                                 tx.rollback,
                                 std::mem::take(&mut tx.changed),
@@ -860,15 +887,16 @@ impl Backend {
         } else {
             let mut moved = None;
             if dirty {
-                let statement = if projection {
-                    UPDATE_REVISION_AND_PROJECTION
-                } else {
-                    UPDATE_REVISION
-                };
-                let row = client
-                    .query_one(statement, &[])
-                    .await
-                    .map_err(store_error)?;
+                let row = match (projection, &derived) {
+                    (true, Some(mark)) => {
+                        client
+                            .query_one(UPDATE_REVISION_AND_DERIVED, &[mark])
+                            .await
+                    }
+                    (true, None) => client.query_one(UPDATE_REVISION_AND_PROJECTION, &[]).await,
+                    (false, _) => client.query_one(UPDATE_REVISION, &[]).await,
+                }
+                .map_err(store_error)?;
                 if projection {
                     moved = Some(row.get::<_, i64>(1));
                 }
@@ -1074,7 +1102,33 @@ impl PostgresStore {
 /// Mirrors `openPostgresStorage`: the schema name is validated first, the
 /// ladder runs in one transaction under the migration advisory lock, and a
 /// newer stored version refuses startup with the same message shape.
+///
+/// # Errors
+///
+/// Refuses a store below schema version 7 that holds data: it moves only
+/// through [`open_postgres_storage_backed`].
 pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
+    open(options, None).await
+}
+
+/// [`open_postgres_storage`] for a store that may still be below schema
+/// version 7: when it holds data, `backup` takes its backup before the ladder
+/// rewrites anything.
+///
+/// # Errors
+///
+/// Refuses the upgrade, and changes nothing, when the backup fails.
+pub async fn open_postgres_storage_backed(
+    options: PostgresOptions,
+    backup: &dyn crate::upgrade::Backup,
+) -> Result<PostgresStore, StoreError> {
+    open(options, Some(backup)).await
+}
+
+async fn open(
+    options: PostgresOptions,
+    backup: Option<&dyn crate::upgrade::Backup>,
+) -> Result<PostgresStore, StoreError> {
     let PostgresOptions {
         url,
         schema,
@@ -1086,7 +1140,7 @@ pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresS
         .or(named)
         .unwrap_or_else(|| DEFAULT_SCHEMA.to_owned());
     let max = pool_max.unwrap_or(MAX_CONNECTIONS);
-    graphs::open_store(url, schema, DEFAULT_GRAPH, cache, max).await
+    graphs::open_store(url, schema, DEFAULT_GRAPH, cache, max, backup).await
 }
 
 /// The `StorageLike` half. Cheap to clone; every clone shares the pool, the

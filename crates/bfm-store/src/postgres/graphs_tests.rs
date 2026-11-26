@@ -384,7 +384,7 @@ async fn a_version_six_store_migrates_in_place_and_is_the_default_graph() {
     drop(client);
     let _ = driver.await;
 
-    let store = open(&url, &schema, None).await;
+    let store = crate::tests_support::upgraded(&url, &schema).await;
     assert_eq!(store.graph(), "default");
     assert_eq!(store.identity(), identity);
     assert_eq!(

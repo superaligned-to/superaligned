@@ -2,6 +2,7 @@ use bfm_core::graph::build::{GraphFacts, graph_facts};
 use bfm_core::types::MemoryFile;
 use tokio_postgres::Client;
 use tokio_postgres::row::Row;
+use tokio_postgres::types::ToSql;
 
 use super::record::{Counters, NODE_COLUMNS, file_of, node_of};
 use super::{BEGIN, Backend, COMMIT, PostgresStorage, ROLLBACK, store_error};
@@ -164,9 +165,27 @@ fn facts_of(row: &Row) -> GraphFacts {
     }
 }
 
+impl Backend {
+    /// The stored facts `filter` selects, edges folded in by the same
+    /// statement so a concurrent write is seen whole or not at all.
+    pub(super) async fn facts_where(
+        &self,
+        filter: &str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Vec<GraphFacts>, StoreError> {
+        let rows = self
+            .work_client()
+            .await?
+            .client()
+            .query(&format!("{SELECT_FACTS}{filter}"), params)
+            .await
+            .map_err(store_error)?;
+        Ok(rows.iter().map(facts_of).collect())
+    }
+}
+
 impl PostgresStorage {
-    /// The stored facts whose `field` is one of `values`, edges folded in by
-    /// the same statement so a concurrent write is seen whole or not at all.
+    /// The stored facts whose `field` is one of `values`.
     pub(super) async fn stored_graph(
         &self,
         field: &str,
@@ -175,16 +194,9 @@ impl PostgresStorage {
         if values.is_empty() {
             return Ok(Vec::new());
         }
-        let sql = format!("{SELECT_FACTS}{field} = any($1)");
-        let rows = self
-            .backend
-            .work_client()
-            .await?
-            .client()
-            .query(&sql, &[&values])
+        self.backend
+            .facts_where(&format!("{field} = any($1)"), &[&values])
             .await
-            .map_err(store_error)?;
-        Ok(rows.iter().map(facts_of).collect())
     }
 }
 

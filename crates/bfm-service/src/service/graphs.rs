@@ -83,6 +83,7 @@ impl GraphServices {
             name,
             Arc::clone(&self.budget),
         )?);
+        svc.storage().materialize(svc.vocab()).await?;
         self.open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

@@ -342,7 +342,7 @@ async fn a_version_six_store_serves_its_memories_unchanged_as_nodes() {
     drop(client);
     let _ = driver.await;
 
-    let store = open(&url, &schema).await;
+    let store = crate::tests_support::upgraded(&url, &schema).await;
     let storage = store.storage();
     let want: Vec<(MemoryFrontmatter, String)> = held
         .iter()

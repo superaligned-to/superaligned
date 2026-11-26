@@ -17,9 +17,12 @@
 //! text, because a schema upgraded by either engine must end up identical
 //! (a v1/v2/v3 schema structure diff is part of the contract lane).
 
+use std::sync::Arc;
+
 use tokio_postgres::Client;
 
 use crate::port::StoreError;
+use crate::upgrade::Backup;
 
 /// The default PostgreSQL schema name.
 pub const DEFAULT_SCHEMA: &str = "bfm";
@@ -215,8 +218,11 @@ where l.dst <> n.id and exists (select 1 from node_ids t where t.id = l.dst)";
 /// `revision_to` is null, `node_ids` holds each node's identity for edges to
 /// reference, and `node_counters` the use counters that are not versioned.
 /// Every memory becomes a node whose history starts at the revision the
-/// store had when it migrated, and `memories` goes.
-pub const VERSION_7_STATEMENTS: [&str; 25] = [
+/// store had when it migrated, and `memories` goes. The rows derived from the
+/// records are not written here: `derived_revision` stays null until the
+/// assembly has written them, and from then on names the projection revision
+/// they are true at, under the ontology `derived_ontology` names.
+pub const VERSION_7_STATEMENTS: [&str; 32] = [
     "alter table memories drop column namespace",
     "alter table graph_nodes drop column namespace",
     "alter table ingest_queue drop column namespace",
@@ -240,6 +246,13 @@ pub const VERSION_7_STATEMENTS: [&str; 25] = [
     "alter table graph_nodes drop constraint graph_nodes_id_fkey",
     "alter table graph_nodes add constraint graph_nodes_id_fkey foreign key (id) references node_ids(id) on delete cascade",
     "create index graph_edges_target on graph_edges(target)",
+    "create index graph_nodes_entity on graph_nodes(entity) where entity is not null",
+    "create index graph_nodes_thread on graph_nodes(thread) where thread is not null",
+    "create index graph_nodes_superseded_by on graph_nodes(superseded_by) where superseded_by is not null",
+    "create index entity_relations_target on entity_relations(target)",
+    "create index nodes_type on nodes(type) where content is null and revision_to is null",
+    "create index nodes_name on nodes((properties->>'name')) where content is null and revision_to is null",
+    "alter table schema_version add column if not exists derived_revision bigint, add column if not exists derived_ontology text",
     "drop table memories",
     "update schema_version set version = 7 where singleton",
 ];
@@ -248,7 +261,16 @@ pub const VERSION_7_STATEMENTS: [&str; 25] = [
 /// lock, `create schema if not exists`, the idempotent steps, and the
 /// installation identity (an existing one is kept, a fresh database gets a new
 /// uuid). Answers the identity.
-pub async fn migrate(client: &Client, schema: &str) -> Result<String, StoreError> {
+///
+/// # Errors
+///
+/// Refuses a store that holds data and is below version 7 unless `backup`
+/// takes its backup first.
+pub async fn migrate(
+    client: &Arc<Client>,
+    schema: &str,
+    backup: Option<&dyn Backup>,
+) -> Result<String, StoreError> {
     validate_schema_name(schema)?;
     client
         .execute(ADVISORY_XACT_LOCK, &[&migrate_lock_key(schema)])
@@ -341,6 +363,7 @@ pub async fn migrate(client: &Client, schema: &str) -> Result<String, StoreError
                 .map_err(|error| StoreError::message(error.to_string()))?;
             let found: Vec<String> = rows.iter().map(|row| row.get(0)).collect();
             crate::old_namespaces::only_default(&found, schema)?;
+            crate::upgrade::guard(client, schema, version, backup).await?;
         }
         for statement in VERSION_7_STATEMENTS {
             client
@@ -451,7 +474,7 @@ mod tests {
         assert_eq!(VERSION_4_STATEMENTS.len(), 4);
         assert_eq!(VERSION_5_STATEMENTS.len(), 2);
         assert_eq!(VERSION_6_STATEMENTS.len(), 5);
-        assert_eq!(VERSION_7_STATEMENTS.len(), 25);
+        assert_eq!(VERSION_7_STATEMENTS.len(), 32);
         assert!(!CREATE_SCHEMA_VERSION_TABLE.contains("projection_revision"));
     }
 }

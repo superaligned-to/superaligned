@@ -6,13 +6,13 @@ use tokio_postgres::Client;
 use super::{Backend, INSERT_DOCUMENT, store_error};
 use crate::port::{LockFailed, StateStore, StateStoreKind, StoreError, TailRead, resource_key};
 
-const READ_BODIES: &str = "select string_agg(body, ''::bytea order by sequence) as body from (
+pub(crate) const READ_BODIES: &str = "select string_agg(body, ''::bytea order by sequence) as body from (
   select 0::bigint as sequence, body from documents where key = $1
   union all select sequence, body from stream_entries where key = $1
 ) bodies";
 // Streams hold millions of rows over a few hundred keys: walk the distinct keys
 // down the (key, sequence) index instead of deduplicating every row.
-const LIST_KEYS: &str = "with recursive streams(key) as (
+pub(crate) const LIST_KEYS: &str = "with recursive streams(key) as (
   (select key from stream_entries order by key limit 1)
   union all
   select (select s.key from stream_entries s where s.key > streams.key order by s.key limit 1)
@@ -25,7 +25,7 @@ const DELETE_STREAM: &str = "delete from stream_entries where key = $1";
 const APPEND_STREAM: &str = "insert into stream_entries(key, body) values ($1, $2)";
 
 impl Backend {
-    async fn read_bodies(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+    pub(super) async fn read_bodies(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
         let rows = self
             .work_client()
             .await?

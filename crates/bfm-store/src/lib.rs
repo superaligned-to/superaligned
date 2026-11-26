@@ -27,6 +27,7 @@ pub mod registry;
 pub mod schema;
 pub mod stats;
 pub mod testing;
+pub mod upgrade;
 pub mod vectors;
 
 #[cfg(test)]
@@ -118,6 +119,31 @@ pub(crate) mod tests_support {
             run((*statement).to_owned()).await;
         }
         (client, driver)
+    }
+
+    pub(crate) struct Taken;
+
+    impl crate::upgrade::Backup for Taken {
+        fn take<'a>(
+            &'a self,
+            _: &'a crate::upgrade::Old,
+        ) -> crate::backup::BoxFut<'a, Result<String, crate::port::StoreError>> {
+            Box::pin(async { Ok("nowhere".to_owned()) })
+        }
+    }
+
+    pub(crate) async fn upgraded(url: &str, schema: &str) -> crate::postgres::PostgresStore {
+        crate::postgres::open_postgres_storage_backed(
+            crate::postgres::PostgresOptions {
+                url: url.to_owned(),
+                schema: Some(schema.to_owned()),
+                cache: None,
+                pool_max: None,
+            },
+            &Taken,
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
     }
 
     pub(crate) fn temp_dir(prefix: &str) -> TempDir {

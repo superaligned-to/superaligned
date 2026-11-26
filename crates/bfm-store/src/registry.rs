@@ -254,6 +254,35 @@ pub fn bind_state_store(
     }
 }
 
+/// The state store bound at the most specific root holding `path`.
+///
+/// # Errors
+///
+/// Fails when no store is bound at a root holding `path`.
+pub fn state_store_at(path: &Path) -> Result<Arc<AnyStateStore>, StoreError> {
+    let resolved = resolve_path(path);
+    let registry = registry();
+    let mut best: Option<(PathBuf, Arc<AnyStateStore>)> = None;
+    for (root, store) in &registry.bindings {
+        if !resolved.starts_with(root) {
+            continue;
+        }
+        let better = best
+            .as_ref()
+            .is_none_or(|(best_root, _)| root.as_os_str().len() > best_root.as_os_str().len());
+        if better {
+            best = Some((root.clone(), Arc::clone(store)));
+        }
+    }
+    match best {
+        Some((_, store)) => Ok(store),
+        None => Err(StoreError::message(format!(
+            "no state store is bound for {}",
+            path.display()
+        ))),
+    }
+}
+
 /// The vector store bound at the most specific root holding `path`; `None`
 /// means the root has no vector store.
 #[must_use]
