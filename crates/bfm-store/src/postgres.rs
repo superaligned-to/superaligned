@@ -8,8 +8,12 @@
 //! (after all workflow locks, so no lock cycle can form), `write_memory`
 //! upserts with the namespace-conflict refusal, patches serialize `for update`,
 //! `record_access`/`record_recurrence` bump in SQL so concurrent writers cannot
-//! lose an increment, and the `memory:<identity>:<version>:<url-encoded id>`
-//! cache key is the same string the Node engine writes.
+//! lose an increment, and the row cache key is
+//! `memory:<identity>:<graph>:<version>:<url-encoded id>`.
+//!
+//! A store handle is bound to one graph: its pool connects with the graph's
+//! schema as `search_path`, so every statement, the revision row and the
+//! migration ladder are that graph's own. [`Graphs`] maps names to handles.
 //!
 //! - **Nested transactions join the outer one.** Rust has no
 //!   `AsyncLocalStorage`; the active transaction lives in a tokio task-local
@@ -30,6 +34,9 @@ mod chunk;
 mod chunk_tests;
 mod encoding;
 mod graph;
+mod graphs;
+#[cfg(test)]
+mod graphs_tests;
 mod listing;
 mod locking;
 mod memory_stats;
@@ -38,6 +45,7 @@ mod queue;
 mod queue_tests;
 mod state;
 pub use encoding::{decode_uri_component, encode_uri_component};
+pub use graphs::{Graph, Graphs};
 pub use state::PostgresStateStore;
 
 use bfm_core::log;
@@ -63,7 +71,7 @@ use serde_json::Value;
 
 use crate::cache::AnyCache;
 use crate::port::{ListPage, ListQuery, MemoryPatch, StateStore, StorageLike, StoreError};
-use crate::schema::{self, DEFAULT_SCHEMA};
+use crate::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
 
 /// The epoch the Node implementation dates an absent patch `updated` to.
 const EPOCH_ISO: &str = "1970-01-01T00:00:00.000Z";
@@ -329,6 +337,7 @@ impl Drop for PooledConn {
 struct Pool {
     url: String,
     schema: String,
+    max: usize,
     idle: std::sync::Mutex<Vec<Arc<Client>>>,
     tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     permits: Arc<Semaphore>,
@@ -340,6 +349,7 @@ impl Pool {
         Self {
             url,
             schema,
+            max,
             idle: std::sync::Mutex::new(Vec::new()),
             tasks: std::sync::Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(max)),
@@ -517,6 +527,7 @@ impl WorkClient {
 
 pub(crate) struct Backend {
     pool: Arc<Pool>,
+    graph: String,
     /// Shared: a deployment (and the Node test) has one cache behind several
     /// store handles.
     cache: Option<Arc<AnyCache>>,
@@ -947,8 +958,9 @@ impl Backend {
         };
         let version: String = row.get(0);
         let key = format!(
-            "memory:{}:{}:{}",
+            "memory:{}:{}:{}:{}",
             self.identity,
+            self.graph,
             version,
             encode_uri_component(id)
         );
@@ -1210,8 +1222,10 @@ pub struct PostgresOptions {
     pub pool_max: Option<usize>,
 }
 
-/// An open PostgreSQL installation: the memory storage, the state store, and
-/// the close that ends both.
+/// One open graph of a PostgreSQL installation: the memory storage, the state
+/// store, and the close that ends both. Cheap to clone; every clone shares the
+/// pool.
+#[derive(Clone)]
 pub struct PostgresStore {
     storage: PostgresStorage,
     state: PostgresStateStore,
@@ -1247,6 +1261,12 @@ impl PostgresStore {
         self.storage.backend.schema()
     }
 
+    /// The graph this handle is bound to.
+    #[must_use]
+    pub fn graph(&self) -> &str {
+        &self.storage.backend.graph
+    }
+
     /// The installation identity a locator embeds.
     #[must_use]
     pub fn identity(&self) -> &str {
@@ -1260,10 +1280,10 @@ impl PostgresStore {
     }
 }
 
-/// Opens (or migrates) an installation. Mirrors `openPostgresStorage`: the
-/// schema name is validated first, the ladder runs in one transaction under
-/// the migration advisory lock, and a newer stored version refuses startup
-/// with the same message shape.
+/// Opens (or migrates) an installation and answers its `default` graph.
+/// Mirrors `openPostgresStorage`: the schema name is validated first, the
+/// ladder runs in one transaction under the migration advisory lock, and a
+/// newer stored version refuses startup with the same message shape.
 pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
     let PostgresOptions {
         url,
@@ -1271,52 +1291,12 @@ pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresS
         cache,
         pool_max,
     } = options;
-    let max = pool_max.unwrap_or(MAX_CONNECTIONS);
     let (url, named) = take_param(&url, "schema");
     let schema = schema
         .or(named)
         .unwrap_or_else(|| DEFAULT_SCHEMA.to_owned());
-    schema::validate_schema_name(&schema)?;
-    let pool = Arc::new(Pool::new(url, schema.clone(), max));
-    // The migration runs on the first pooled connection inside its own
-    // transaction; the same connection becomes the pool's first reusable one.
-    let mut migration = pool.acquire().await?;
-    migration
-        .client()
-        .execute(BEGIN, &[])
-        .await
-        .map_err(store_error)?;
-    let identity = match schema::migrate(migration.client(), &schema).await {
-        Ok(identity) => identity,
-        Err(error) => {
-            let _ = migration.client().execute(ROLLBACK, &[]).await;
-            return Err(error);
-        }
-    };
-    migration
-        .client()
-        .execute(COMMIT, &[])
-        .await
-        .map_err(store_error)?;
-    chunk::chunk_documents(migration.client(), &schema).await?;
-    graph::backfill(migration.client()).await?;
-    migration.keep();
-    drop(migration);
-    let backend = Arc::new(Backend {
-        pool,
-        cache,
-        identity,
-        key_turns: std::sync::Mutex::new(HashMap::new()),
-        locked: Arc::new(Semaphore::new(max - LOCKED_RESERVE)),
-        list_indexes: AtomicBool::new(false),
-        changes: crate::changes::ChangeLog::default(),
-    });
-    Ok(PostgresStore {
-        storage: PostgresStorage {
-            backend: Arc::clone(&backend),
-        },
-        state: PostgresStateStore::new(backend),
-    })
+    let max = pool_max.unwrap_or(MAX_CONNECTIONS);
+    graphs::open_store(url, schema, DEFAULT_GRAPH, cache, max).await
 }
 
 /// The `StorageLike` half. Cheap to clone; every clone shares the pool, the
