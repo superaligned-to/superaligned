@@ -212,7 +212,15 @@ pub fn model_for(entries: &Entries, job: &str) -> String {
 #[must_use]
 pub fn describe_routes(entries: &Entries) -> Vec<String> {
     JOBS.iter()
-        .map(|&job| format!("{job}: {}", model_for(entries, job)))
+        .map(|&job| {
+            let model = model_for(entries, job);
+            let shown = if model.is_empty() {
+                "provider default"
+            } else {
+                &model
+            };
+            format!("{job}: {shown}")
+        })
         .collect()
 }
 
@@ -234,5 +242,9 @@ mod tests {
         assert_eq!(model_for(&e, "extraction"), "f");
         assert_eq!(model_for(&e, "judge"), "j");
         assert_eq!(describe_routes(&e), ["extraction: f", "judge: j"]);
+        assert_eq!(
+            describe_routes(&entries(&[])),
+            ["extraction: provider default", "judge: provider default"]
+        );
     }
 }

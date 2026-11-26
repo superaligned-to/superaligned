@@ -51,6 +51,15 @@ enum_field!(CacheDriver, None => "none", Memory => "memory");
 enum_field!(EmbeddingDriver, OpenAiCompatible => "openai-compatible", None => "none");
 enum_field!(LogLevel, Error => "error", Warn => "warn", Info => "info");
 enum_field!(BackupDriver, None => "none", Filesystem => "filesystem");
+enum_field!(
+    LlmProvider,
+    OpenAi => "openai",
+    ClaudeCode => "claude-code",
+    Codex => "codex",
+    OpenCode => "opencode",
+    Agy => "agy",
+    Pi => "pi",
+);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -71,6 +80,8 @@ pub struct Config {
     pub embedding_model: String,
     pub embedding_dimensions: Option<u32>,
     pub embedding_timeout_ms: u32,
+    pub llm_provider: LlmProvider,
+    pub llm_command: Option<String>,
     pub llm_base_url: String,
     pub llm_api_key: Option<String>,
     pub llm_concurrency: u32,
@@ -182,6 +193,9 @@ impl Config {
             embedding_model: string_of(object, "embedding_model"),
             embedding_dimensions: optional_number_of(object, "embedding_dimensions"),
             embedding_timeout_ms: number_of(object, "embedding_timeout_ms"),
+            llm_provider: LlmProvider::parse(enum_of("llm_provider"))
+                .unwrap_or(LlmProvider::OpenAi),
+            llm_command: optional_string_of(object, "llm_command"),
             llm_base_url: string_of(object, "llm_base_url"),
             llm_api_key: optional_string_of(object, "llm_api_key"),
             llm_concurrency: number_of(object, "llm_concurrency"),
@@ -505,6 +519,10 @@ pub fn parse_config(raw: &Value, env: &Env, home: &str) -> Result<Config, Config
         ));
     }
 
+    let harness = merged
+        .get("llm_provider")
+        .and_then(Value::as_str)
+        .is_some_and(|p| p != LlmProvider::OpenAi.as_str());
     let mut issues: Vec<String> = Vec::new();
     let mut validated = Map::new();
     for field in config_fields() {
@@ -515,6 +533,7 @@ pub fn parse_config(raw: &Value, env: &Env, home: &str) -> Result<Config, Config
                     validated.insert(field.key.to_owned(), value);
                 }
             }
+            None if harness && matches!(field.key, "model_fast" | "model_deep") => {}
             None => {
                 if let Some(value) = default_value(field) {
                     validated.insert(field.key.to_owned(), value);
@@ -625,6 +644,11 @@ impl Config {
             "embedding_timeout_ms",
             num(f64::from(self.embedding_timeout_ms)),
         );
+        put(
+            "llm_provider",
+            Value::String(self.llm_provider.as_str().to_owned()),
+        );
+        put_optional(&mut put, "llm_command", self.llm_command.as_deref());
         put("llm_base_url", Value::String(self.llm_base_url.clone()));
         put_optional(&mut put, "llm_api_key", self.llm_api_key.as_deref());
         put("llm_concurrency", num(f64::from(self.llm_concurrency)));
@@ -635,8 +659,16 @@ impl Config {
             self.extraction_model.as_deref(),
         );
         put_optional(&mut put, "judge_model", self.judge_model.as_deref());
-        put("model_fast", Value::String(self.model_fast.clone()));
-        put("model_deep", Value::String(self.model_deep.clone()));
+        for (key, model) in [
+            ("model_fast", &self.model_fast),
+            ("model_deep", &self.model_deep),
+        ] {
+            put_optional(
+                &mut put,
+                key,
+                Some(model).filter(|m| !m.is_empty()).map(|m| m.as_str()),
+            );
+        }
         put_optional(
             &mut put,
             "never_store_patterns_path",
@@ -762,7 +794,6 @@ mod tests {
     fn removed_keys_are_refused_by_name() {
         assert!(parse(r#"{"judge_model":"j"}"#).is_ok());
         for key in [
-            "llm_provider",
             "judge_provider",
             "extraction_provider",
             "codex_home",
@@ -776,6 +807,32 @@ mod tests {
                 "{e}"
             );
         }
+    }
+
+    #[test]
+    fn the_provider_is_one_of_six_and_a_harness_has_no_default_model() {
+        for p in ["openai", "claude-code", "codex", "opencode", "agy", "pi"] {
+            let cfg =
+                parse(&format!(r#"{{"llm_provider":"{p}"}}"#)).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(cfg.llm_provider.as_str(), p);
+            assert_eq!(cfg.model_fast.is_empty(), p != "openai", "{p}");
+            assert_eq!(cfg.model_deep.is_empty(), p != "openai", "{p}");
+            assert_eq!(parse(&cfg.to_json_value().to_string()).ok(), Some(cfg));
+        }
+        assert_eq!(
+            parse("{}").map(|c| c.llm_provider).ok(),
+            Some(LlmProvider::OpenAi)
+        );
+        assert!(
+            error_of(r#"{"llm_provider":"gemini"}"#).contains("llm_provider: Invalid enum value"),
+        );
+        let cfg = parse(r#"{"llm_provider":"codex","model_fast":"gpt-5.5","llm_command":"~/c"}"#)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.model_fast, "gpt-5.5");
+        assert!(
+            cfg.llm_command
+                .is_some_and(|c| c.ends_with("/c") && !c.starts_with('~'))
+        );
     }
 
     #[test]
