@@ -1,4 +1,7 @@
-use bfm_core::access::{Caller, CatalogScope, CatalogScopes, Token, User, UserKind, token_hash};
+use bfm_core::access::{
+    Caller, CatalogScope, CatalogScopes, Grants, GraphName, Scope, Scopes, Token, User, UserKind,
+    token_hash,
+};
 
 use super::{Accounts, PostgresOptions, PostgresStore, open_postgres_storage};
 
@@ -42,8 +45,17 @@ fn token(id: &str, user: &str, admin: bool, revoked: bool) -> Token {
         } else {
             catalog
         },
+        grants: Grants::default(),
         revoked,
     }
+}
+
+fn graph(name: &str) -> GraphName {
+    GraphName::parse(name).unwrap_or_else(|| panic!("{name} is a graph name"))
+}
+
+fn scopes(held: &[Scope]) -> Scopes {
+    held.iter().copied().fold(Scopes::default(), Scopes::with)
 }
 
 async fn find(accounts: &Accounts, id: &str) -> Option<Caller> {
@@ -101,6 +113,7 @@ async fn a_token_resolves_until_it_is_revoked_its_user_disabled_or_either_remove
             name: "ada name".to_owned(),
             token: "t-ada".to_owned(),
             catalog: CatalogScopes::default().with(CatalogScope::Admin),
+            grants: Grants::default(),
         })
     );
     let found = find(&accounts, "t-bot").await;
@@ -215,6 +228,87 @@ async fn a_removed_user_loses_its_tokens_hashes_may_move_and_a_shared_hash_is_re
         .await;
     assert!(refused.is_err());
     assert_eq!(find(&accounts, "t-ada").await, None);
+
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    crate::tests_support::drop_schema(&url, &schema).await;
+}
+
+#[tokio::test]
+async fn a_token_holds_the_grants_declared_for_it_and_a_dropped_graph_takes_its_rows() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let accounts = Accounts::new(store.clone());
+    let ada = user("ada", UserKind::User, false);
+    let name = format!("g{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    let held = Grants::new(
+        scopes(&[Scope::Read]),
+        vec![
+            (graph("default"), scopes(&[Scope::Write, Scope::Lifecycle])),
+            (graph(&name), Scopes::ALL),
+        ],
+    );
+    let mut wide = token("t-wide", "ada", false, false);
+    wide.grants = held.clone();
+    let bare = token("t-bare", "ada", true, false);
+    load(
+        &accounts,
+        std::slice::from_ref(&ada),
+        &[wide.clone(), bare.clone()],
+    )
+    .await;
+    let found = find(&accounts, "t-wide").await;
+    assert_eq!(found.as_ref().map(|c| &c.grants), Some(&held));
+    assert_eq!(
+        found.map(|c| c.access().grants.on(&graph("default"))),
+        Some(scopes(&[Scope::Read, Scope::Write, Scope::Lifecycle]))
+    );
+    assert_eq!(
+        find(&accounts, "t-bare").await.map(|c| c.grants),
+        Some(Grants::default()),
+        "catalog admin implies no graph scope"
+    );
+    let resolved = accounts
+        .resolve("t-wide")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(resolved, find(&accounts, "t-wide").await);
+    let absent = accounts.resolve("t-none").await;
+    assert_eq!(absent.unwrap_or_else(|e| panic!("{e}")), None);
+
+    let graphs = super::Graphs::new(store.clone());
+    graphs
+        .create_graph(&name, &[])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    graphs
+        .drop_graph(&name)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let kept = Grants::new(
+        scopes(&[Scope::Read]),
+        vec![(graph("default"), scopes(&[Scope::Write, Scope::Lifecycle]))],
+    );
+    assert_eq!(
+        find(&accounts, "t-wide").await.map(|c| c.grants),
+        Some(kept)
+    );
+
+    wide.grants = Grants::new(Scopes::default(), vec![(graph("default"), Scopes::ALL)]);
+    wide.revoked = true;
+    load(&accounts, std::slice::from_ref(&ada), &[wide.clone(), bare]).await;
+    let revoked = accounts.resolve("t-wide").await;
+    assert_eq!(revoked.unwrap_or_else(|e| panic!("{e}")), None);
+    wide.revoked = false;
+    load(&accounts, std::slice::from_ref(&ada), &[wide]).await;
+    assert_eq!(
+        find(&accounts, "t-wide").await.map(|c| c.grants.all()),
+        Some(Scopes::default()),
+        "a grant no longer declared is gone"
+    );
+    const ORPHANS: &str = "select count(*)::text from token_grants where token_id = 't-bare'";
+    assert_eq!(stamp(&store, ORPHANS).await.as_deref(), Some("0"));
 
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
     crate::tests_support::drop_schema(&url, &schema).await;

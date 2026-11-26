@@ -3,7 +3,10 @@
 
 use std::collections::HashSet;
 
-use bfm_core::access::{CatalogScope, CatalogScopes, RESERVED_IDS, Token, User, UserKind};
+use bfm_core::access::{
+    CatalogScope, CatalogScopes, EVERY_GRAPH, Grants, GraphName, RESERVED_IDS, Scope, Scopes,
+    Token, User, UserKind,
+};
 use serde_json::{Map, Value};
 
 use super::validate::{issue, type_name};
@@ -14,7 +17,7 @@ const ID_RULE: &str =
 const TEXT_RULE: &str = "must be a non-empty string";
 const FLAG_RULE: &str = "must be a boolean";
 const USER_KEYS: [&str; 5] = ["id", "kind", "name", "email", "disabled"];
-const TOKEN_KEYS: [&str; 5] = ["id", "user", "hash", "catalog", "revoked"];
+const TOKEN_KEYS: [&str; 6] = ["id", "user", "hash", "catalog", "grants", "revoked"];
 
 fn is_id(val: &Value) -> bool {
     val.as_str().is_some_and(|id| {
@@ -44,6 +47,21 @@ fn is_catalog(val: &Value) -> bool {
         names
             .iter()
             .all(|name| name.as_str().and_then(CatalogScope::parse).is_some())
+    })
+}
+
+fn scopes_of(val: &Value) -> Option<Scopes> {
+    let names = val.as_array().filter(|names| !names.is_empty())?;
+    names.iter().try_fold(Scopes::default(), |held, name| {
+        Some(held.with(name.as_str().and_then(Scope::parse)?))
+    })
+}
+
+fn is_grants(val: &Value) -> bool {
+    val.as_object().is_some_and(|graphs| {
+        graphs.iter().all(|(graph, held)| {
+            (graph == EVERY_GRAPH || GraphName::parse(graph).is_some()) && scopes_of(held).is_some()
+        })
     })
 }
 
@@ -168,9 +186,20 @@ pub(crate) fn validate_tokens(path: &mut Vec<String>, value: &Value, issues: &mu
             (
                 "catalog",
                 false,
-                "must be a list of catalog scopes: 'admin'",
+                "must be a list of catalog scopes: 'admin', 'graph-create'",
             ),
             is_catalog,
+            issues,
+        );
+        check(
+            path,
+            row,
+            (
+                "grants",
+                false,
+                "must map a graph name or '*' to a non-empty list of scopes: 'read', 'write', 'lifecycle', 'ontology-admin', 'erase'",
+            ),
+            is_grants,
             issues,
         );
         check(
@@ -233,9 +262,42 @@ pub(super) fn tokens_of(object: &Map<String, Value>) -> Vec<Token> {
                 .flatten()
                 .filter_map(|name| name.as_str().and_then(CatalogScope::parse))
                 .fold(CatalogScopes::default(), CatalogScopes::with),
+            grants: grants_of(row.get("grants")),
             revoked: flag(row, "revoked"),
         })
         .collect()
+}
+
+fn grants_of(val: Option<&Value>) -> Grants {
+    let mut all = Scopes::default();
+    let mut named = Vec::new();
+    for (graph, held) in val.and_then(Value::as_object).into_iter().flatten() {
+        let held = scopes_of(held).unwrap_or_default();
+        match GraphName::parse(graph) {
+            Some(name) => named.push((name, held)),
+            None if graph == EVERY_GRAPH => all = held,
+            None => {}
+        }
+    }
+    Grants::new(all, named)
+}
+
+fn names(held: Scopes) -> Value {
+    Value::Array(
+        held.names()
+            .into_iter()
+            .map(|name| Value::String(name.to_owned()))
+            .collect(),
+    )
+}
+
+fn grants_json(grants: &Grants) -> Value {
+    let every = (!grants.all().is_empty()).then(|| (EVERY_GRAPH.to_owned(), names(grants.all())));
+    let named = grants
+        .named()
+        .iter()
+        .map(|(graph, held)| (graph.as_str().to_owned(), names(*held)));
+    Value::Object(every.into_iter().chain(named).collect())
 }
 
 fn row(fields: Vec<(&str, Value)>) -> Value {
@@ -267,7 +329,7 @@ pub(super) fn tokens_json(tokens: &[Token]) -> Value {
         tokens
             .iter()
             .map(|t| {
-                let catalog = [CatalogScope::Admin]
+                let catalog = CatalogScope::ALL
                     .into_iter()
                     .filter(|scope| t.catalog.has(*scope))
                     .map(|scope| Value::String(scope.as_str().to_owned()))
@@ -277,6 +339,7 @@ pub(super) fn tokens_json(tokens: &[Token]) -> Value {
                     ("user", Value::String(t.user.clone())),
                     ("hash", Value::String(t.hash.clone())),
                     ("catalog", Value::Array(catalog)),
+                    ("grants", grants_json(&t.grants)),
                     ("revoked", Value::Bool(t.revoked)),
                 ])
             })
@@ -323,7 +386,11 @@ mod tests {
             ],
             "tokens": [
                 {"id": "ada-laptop", "user": "ada", "hash": HASH, "catalog": ["admin"]},
-                {"id": "ci", "user": "ci-bot", "hash": HASH.replace('b', "c"), "revoked": true}
+                {
+                    "id": "ci", "user": "ci-bot", "hash": HASH.replace('b', "c"), "revoked": true,
+                    "catalog": ["graph-create"],
+                    "grants": {"*": ["read"], "default": ["write", "lifecycle"], "notes": ["erase"]}
+                }
             ]
         });
         assert_eq!(issues_of(&object["users"], false), Vec::<String>::new());
@@ -335,6 +402,15 @@ mod tests {
         assert!(users[1].disabled && users[1].kind == UserKind::Service);
         assert!(tokens[0].catalog.has(CatalogScope::Admin) && !tokens[0].revoked);
         assert!(!tokens[1].catalog.has(CatalogScope::Admin) && tokens[1].revoked);
+        assert!(tokens[1].catalog.has(CatalogScope::GraphCreate));
+        assert_eq!(tokens[0].grants, Grants::default());
+        let on = |graph: &str| {
+            let name = GraphName::parse(graph).unwrap_or_else(|| panic!("{graph}"));
+            tokens[1].grants.on(&name).names()
+        };
+        assert_eq!(on("default"), ["read", "write", "lifecycle"]);
+        assert_eq!(on("notes"), ["read", "erase"]);
+        assert_eq!(on("other"), ["read"]);
         assert_eq!(unowned_token(&users, &tokens), None);
         let written: Map<String, Value> = [
             ("users".to_owned(), users_json(&users)),
@@ -373,7 +449,11 @@ mod tests {
         let tokens = json!([
             {"id": "t1", "user": "ada", "hash": secret},
             {"id": "t2", "hash": HASH, "catalog": ["root"]},
-            {"id": "t2", "user": "ada", "hash": HASH, "revoked": 1}
+            {"id": "t2", "user": "ada", "hash": HASH, "revoked": 1},
+            {"id": "t3", "user": "ada", "hash": HASH.replace('b', "c"), "grants": {"default": ["admin"]}},
+            {"id": "t4", "user": "ada", "hash": HASH.replace('b', "d"), "grants": {"Default": ["read"]}},
+            {"id": "t5", "user": "ada", "hash": HASH.replace('b', "e"), "grants": {"default": []}},
+            {"id": "t6", "user": "ada", "hash": HASH.replace('b', "f"), "grants": ["read"]}
         ]);
         let found = issues_of(&tokens, true).join("\n");
         for want in [
@@ -383,6 +463,10 @@ mod tests {
             "tokens.2.revoked: must be a boolean",
             "tokens.2.id: is declared twice",
             "tokens.2.hash: is declared twice",
+            "tokens.3.grants: must map a graph name or '*'",
+            "tokens.4.grants: must map a graph name or '*'",
+            "tokens.5.grants: must map a graph name or '*'",
+            "tokens.6.grants: must map a graph name or '*'",
         ] {
             assert!(found.contains(want), "{want} is missing from:\n{found}");
         }

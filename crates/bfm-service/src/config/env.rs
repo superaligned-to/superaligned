@@ -1,6 +1,6 @@
 //! Reading the engine config from environment variables.
 
-use bfm_core::access::{CatalogScope, token_hash};
+use bfm_core::access::{CatalogScope, EVERY_GRAPH, Scope, token_hash};
 use bfm_core::compat::{Env, env_value};
 use bfm_core::json::num;
 use serde_json::{Map, Value};
@@ -77,7 +77,14 @@ pub fn env_config(env: &Env, data_dir: &str, storage_driver: &str) -> Value {
                 ("hash", s(&token_hash(&token))),
                 (
                     "catalog",
-                    Value::Array(vec![s(CatalogScope::Admin.as_str())]),
+                    Value::Array(CatalogScope::ALL.iter().map(|c| s(c.as_str())).collect()),
+                ),
+                (
+                    "grants",
+                    obj(vec![(
+                        EVERY_GRAPH,
+                        Value::Array(Scope::ALL.iter().map(|c| s(c.as_str())).collect()),
+                    )]),
                 ),
             ])]),
         );
@@ -139,6 +146,11 @@ mod tests {
         assert_eq!(cfg.tokens.len(), 1);
         assert_eq!(cfg.tokens[0].user, "admin");
         assert_eq!(cfg.tokens[0].hash, token_hash(token));
+        assert_eq!(cfg.tokens[0].catalog, bfm_core::access::CatalogScopes::ALL);
+        assert_eq!(
+            cfg.tokens[0].grants,
+            bfm_core::access::Grants::new(bfm_core::access::Scopes::ALL, Vec::new())
+        );
         assert!(!cfg.to_json_value().to_string().contains(token));
         let e = cfg_of(&[(ADMIN_TOKEN_ENV, token)])
             .err()

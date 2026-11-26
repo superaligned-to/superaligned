@@ -17,6 +17,7 @@ const SELECT_GRAPH: &str = "select 1 from graphs where name = $1";
 const INSERT_GRAPH: &str =
     "insert into graphs(name, ontology) values ($1, $2) on conflict do nothing";
 const DELETE_GRAPH: &str = "delete from graphs where name = $1";
+const DELETE_GRANTS: &str = "delete from token_grants where graph = $1";
 const RECORD_ONTOLOGY: &str =
     "update graphs set ontology = $2 where name = $1 and ontology is null";
 
@@ -187,8 +188,9 @@ impl Graphs {
         Ok(Some(store))
     }
 
-    /// Closes graph `name`, then removes its schema and its catalog row in one
-    /// transaction. Answers whether the catalog listed it.
+    /// Closes graph `name`, then removes its schema, its catalog row and the
+    /// token grants that name it in one transaction, so a later graph of the
+    /// same name inherits none. Answers whether the catalog listed it.
     ///
     /// # Errors
     ///
@@ -213,6 +215,10 @@ impl Graphs {
                 if removed == 0 {
                     return Ok(false);
                 }
+                client
+                    .execute(DELETE_GRANTS, &[&name])
+                    .await
+                    .map_err(store_error)?;
                 client
                     .execute(
                         &format!("drop schema if exists {} cascade", quote_schema(&schema)),

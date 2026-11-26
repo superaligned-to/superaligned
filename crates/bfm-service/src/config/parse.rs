@@ -909,7 +909,8 @@ mod tests {
                 "users":[{{"id":"ada","name":"Ada","email":"ada@example.com"}},
                          {{"id":"bot","kind":"service","name":"Bot","disabled":true}}],
                 "tokens":[{{"id":"t1","user":"ada","hash":"{hash}","catalog":["admin"]}},
-                          {{"id":"t2","user":"bot","hash":"{}","revoked":true}}]}}"#,
+                          {{"id":"t2","user":"bot","hash":"{}","revoked":true,
+                            "grants":{{"*":["read"],"default":["write","erase"]}}}}]}}"#,
             "cd".repeat(32)
         );
         let cfg = parse(&raw).unwrap_or_else(|error| panic!("{error}"));

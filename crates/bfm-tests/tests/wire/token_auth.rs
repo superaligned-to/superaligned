@@ -69,6 +69,7 @@ fn declared(revoked: &[&str], disabled: &[&str]) -> (Vec<User>, Vec<Token>) {
         } else {
             CatalogScopes::default()
         },
+        grants: bfm_core::access::Grants::default(),
         revoked: revoked.contains(&id),
     };
     (
