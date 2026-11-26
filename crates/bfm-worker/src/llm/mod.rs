@@ -5,10 +5,12 @@
 //! is caller-driven: an agent looping on observe would otherwise start one
 //! request per flush.
 //!
-//! The transport is [`openai`] (Chat Completions over HTTP); [`select`] is the
-//! one place that turns configuration into a transport, so `serve` and
-//! `doctor` cannot disagree about the endpoint in use.
+//! The transport is [`openai`] (Chat Completions over HTTP) or [`harness`] (a
+//! coding harness CLI run headless); [`select`] is the one place that turns
+//! configuration into a transport, so `serve` and `doctor` cannot disagree
+//! about the provider in use.
 
+pub mod harness;
 pub mod openai;
 pub mod select;
 
