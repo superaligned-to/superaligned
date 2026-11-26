@@ -297,7 +297,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             };
             let seeded = seed_stage(&mut deps, &rreq).map_err(|e| Fault::internal(e.message))?;
             laps.lap("seed");
-            assembly_sourced(&deps, &rreq, &seeded, None, turn_seeds.as_ref())
+            assembly_sourced(&deps, &rreq, &seeded, turn_seeds.as_ref())
                 .map_err(|e| Fault::internal(e.message))?
         };
         laps.lap("assembly");

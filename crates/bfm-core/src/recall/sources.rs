@@ -154,7 +154,7 @@ mod tests {
                 .collect(),
             vector: Vec::new(),
         };
-        assembly_sourced(&deps, &req, &seeded, None, Some(&seeds))
+        assembly_sourced(&deps, &req, &seeded, Some(&seeds))
             .unwrap_or_else(|e| panic!("{e}"))
             .context
     }

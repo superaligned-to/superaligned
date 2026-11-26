@@ -8,7 +8,6 @@
 use super::fixtures::*;
 use super::*;
 use crate::json::num;
-use crate::search::local::LocalSearchBackend;
 
 #[test]
 fn empty_prompts_and_task_notifications_are_skipped() {
@@ -954,57 +953,6 @@ fn evidence_a_conclusion_displaced_does_not_come_back_as_supporting_text() {
         );
         assert!(!result.context.contains("shipping is weekly\n"), "obs2 too");
     }
-}
-
-#[test]
-fn a_keep_set_narrows_the_pack_and_leaves_the_trace_whole() {
-    let files: Vec<MemoryFile> = (0..5)
-        .map(|i| {
-            mem(
-                &format!("m{i}"),
-                &format!("staging runs on port {}", 3000 + i),
-                "team",
-                &[],
-            )
-        })
-        .collect();
-    let source = source_of(&files);
-    let req = RecallRequest {
-        trace: true,
-        ..request("team")
-    };
-    let mut search = LocalSearchBackend::new(&source);
-    let mut deps = RecallDeps {
-        source: &source,
-        search: &mut search,
-        mmr_lambda: 0.7,
-        now_ms: JUL_MS,
-        graph: None,
-        graph_options: None,
-        profile: None,
-        aliases: None,
-        entities: None,
-        vocab: &crate::vocab::FIXTURE,
-    };
-    let seeded = seed_stage(&mut deps, &req).unwrap_or_else(|e| panic!("{e}"));
-    let full = assembly_stage(&deps, &req, &seeded).unwrap_or_else(|e| panic!("{e}"));
-    let ranked: Vec<String> = full
-        .trace
-        .as_ref()
-        .map(|t| t.ranked.iter().map(|s| s.id.clone()).collect())
-        .unwrap_or_default();
-    let all: BTreeSet<String> = ranked.iter().cloned().collect();
-    let same = assembly_kept(&deps, &req, &seeded, Some(&all)).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(same, full);
-    let one: BTreeSet<String> = [ranked[1].clone()].into();
-    let cut = assembly_kept(&deps, &req, &seeded, Some(&one)).unwrap_or_else(|e| panic!("{e}"));
-    let ids: Vec<&str> = cut
-        .included_memories
-        .iter()
-        .map(|m| m.id.as_str())
-        .collect();
-    assert_eq!(ids, [ranked[1].as_str()]);
-    assert_eq!(cut.trace.map(|t| t.ranked.len()), Some(ranked.len()));
 }
 
 #[test]

@@ -285,25 +285,11 @@ pub fn seed_stage(
     deps: &mut RecallDeps<'_>,
     request: &RecallRequest,
 ) -> Result<SeedOutcome, RecallError> {
-    seed_stage_width(
-        deps,
-        request,
-        seed_width(request.limit, request.budget_tokens),
-    )
-}
-
-/// The seed stage at an explicit search width, for a sweep that searches once
-/// for its widest combination.
-pub fn seed_stage_width(
-    deps: &mut RecallDeps<'_>,
-    request: &RecallRequest,
-    width: i64,
-) -> Result<SeedOutcome, RecallError> {
     let outcome = deps.search.search(&SearchQuery {
         text: request.prompt.clone(),
         namespace: request.namespace.clone(),
         namespaces: request.namespaces.clone(),
-        limit: width,
+        limit: seed_width(request.limit, request.budget_tokens),
     });
     match outcome {
         SearchOutcome::Err { error } => Err(RecallError::new(error)),
@@ -743,36 +729,16 @@ pub fn recall(
     request: &RecallRequest,
 ) -> Result<RecallResult, RecallError> {
     let outcome = seed_stage(&mut deps, request)?;
-    assembly_stage(&deps, request, &outcome)
+    assembly_sourced(&deps, request, &outcome, None)
 }
 
-/// The stages after the seed search, re-runnable without searching again.
-pub fn assembly_stage(
-    deps: &RecallDeps<'_>,
-    request: &RecallRequest,
-    seed_outcome: &SeedOutcome,
-) -> Result<RecallResult, RecallError> {
-    assembly_kept(deps, request, seed_outcome, None)
-}
-
-/// `assembly_stage` with the ranked list narrowed to `keep` before
-/// diversifying; the trace still records the full ranked list.
-pub fn assembly_kept(
-    deps: &RecallDeps<'_>,
-    request: &RecallRequest,
-    seed_outcome: &SeedOutcome,
-    keep: Option<&BTreeSet<String>>,
-) -> Result<RecallResult, RecallError> {
-    assembly_sourced(deps, request, seed_outcome, keep, None)
-}
-
-/// `assembly_kept` with the source turns of the winning memories, and the
-/// turns that matched the prompt themselves, packed ahead of the memories.
+/// The stages after the seed search, with the source turns of the winning
+/// memories, and the turns that matched the prompt themselves, packed ahead
+/// of the memories.
 pub fn assembly_sourced(
     deps: &RecallDeps<'_>,
     request: &RecallRequest,
     seed_outcome: &SeedOutcome,
-    keep: Option<&BTreeSet<String>>,
     turns: Option<&TurnSeeds<'_>>,
 ) -> Result<RecallResult, RecallError> {
     let outcome = seed_outcome;
@@ -845,18 +811,10 @@ pub fn assembly_sourced(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 
-    let pool: std::borrow::Cow<'_, [Ranked]> = match keep {
-        None => std::borrow::Cow::Borrowed(&scored),
-        Some(k) => scored
-            .iter()
-            .filter(|r| r.file.frontmatter.id().is_some_and(|id| k.contains(id)))
-            .cloned()
-            .collect(),
-    };
     let depth = request
         .limit
         .unwrap_or_else(|| budget_width(request.budget_tokens));
-    let diversified = diversify(&pool, deps.mmr_lambda, depth);
+    let diversified = diversify(&scored, deps.mmr_lambda, depth);
     let selected = substitute_derived(&diversified);
     // What a conclusion displaced. The entities section reads the corpus
     // itself, so without this the evidence that stepped aside walks straight
@@ -964,7 +922,6 @@ pub fn assembly_sourced(
 
     let admit = |file: &MemoryFile| {
         rejection(file, &namespaces, as_of_ms, request.include_derived).is_none()
-            && keep.is_none_or(|k| file.frontmatter.id().is_some_and(|id| k.contains(id)))
     };
     let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit);
     let budget = Budget {

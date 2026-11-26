@@ -89,7 +89,7 @@ fn source_turns_pack_beside_the_memories_that_cite_them() {
             .collect(),
         vector: Vec::new(),
     };
-    let got = assembly_sourced(&deps, &request, &seeded, None, Some(&seeds))
-        .unwrap_or_else(|e| panic!("{e}"));
+    let got =
+        assembly_sourced(&deps, &request, &seeded, Some(&seeds)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(got.context, text(&case, "context"));
 }
