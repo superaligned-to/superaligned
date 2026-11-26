@@ -228,7 +228,7 @@ where l.dst <> n.id and exists (select 1 from node_ids t where t.id = l.dst)";
 /// tables join the ladder in the same step, after these statements: their
 /// column type depends on whether pgvector is installed, so
 /// `postgres_vectors::install` writes them.
-pub const VERSION_7_STATEMENTS: [&str; 32] = [
+pub const VERSION_7_STATEMENTS: [&str; 33] = [
     "alter table memories drop column namespace",
     "alter table graph_nodes drop column namespace",
     "alter table ingest_queue drop column namespace",
@@ -236,6 +236,7 @@ pub const VERSION_7_STATEMENTS: [&str; 32] = [
     "create index ingest_queue_claim on ingest_queue(status, id)",
     "create index ingest_queue_session on ingest_queue(session, status)",
     "create table node_ids (id text primary key)",
+    "create table if not exists node_tombstones (id text primary key, erased_at_revision bigint not null)",
     "create table nodes (id text not null references node_ids(id) on delete cascade, revision_from bigint not null, revision_to bigint, type text not null, properties jsonb not null default '{}', content text, valid_at text, invalid_at text, provenance jsonb not null default '{}', primary key (id, revision_from))",
     "create unique index nodes_open on nodes(id) where revision_to is null",
     "create index nodes_pending on nodes(id) where revision_from < 0 or revision_to < 0",
@@ -481,7 +482,7 @@ mod tests {
         assert_eq!(VERSION_4_STATEMENTS.len(), 4);
         assert_eq!(VERSION_5_STATEMENTS.len(), 2);
         assert_eq!(VERSION_6_STATEMENTS.len(), 5);
-        assert_eq!(VERSION_7_STATEMENTS.len(), 32);
+        assert_eq!(VERSION_7_STATEMENTS.len(), 33);
         assert!(!CREATE_SCHEMA_VERSION_TABLE.contains("projection_revision"));
     }
 }

@@ -90,6 +90,7 @@ fn before_the_graph(schema: &str) -> Vec<String> {
         "graph_nodes",
         "edges",
         "node_counters",
+        "node_tombstones",
         "nodes",
         "node_ids",
     ] {
