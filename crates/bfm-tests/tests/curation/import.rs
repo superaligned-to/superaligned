@@ -349,7 +349,7 @@ impl ImportDeps for Deps {
                         judge: None,
                         now: &now_fn,
                     };
-                    persist_via_facts(&deps, &ns, &[], None, &slug, &facts, &chunk).await
+                    persist_via_facts(&deps, &ns, &[], None, None, &slug, &facts, &chunk).await
                 })
             })
             .await

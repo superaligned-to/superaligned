@@ -220,8 +220,9 @@ async fn a_vector_the_caller_computed_is_stored_and_found_with_no_embedding_prov
         .unwrap_or_else(|e| panic!("{e}"))
         .id;
     let access = bfm_core::access::Access::full("test");
-    let wp = || access.permit::<bfm_core::access::Write>(bfm_core::access::GraphName::default()).unwrap_or_else(|e| panic!("{e}"));
-    let rp = || access.permit::<bfm_core::access::Read>(bfm_core::access::GraphName::default()).unwrap_or_else(|e| panic!("{e}"));
+    let graph = bfm_core::access::GraphName::default();
+    let wp = || access.permit::<bfm_core::access::Write>(&graph).unwrap_or_else(|e| panic!("{e}"));
+    let rp = || access.permit::<bfm_core::access::Read>(&graph).unwrap_or_else(|e| panic!("{e}"));
     let space = supplied("app-space", "app-model", 3);
     svc.put_vector(wp(), "record", &space, &[1.0, 0.0, 0.0])
         .await
