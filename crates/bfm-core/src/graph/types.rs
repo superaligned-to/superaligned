@@ -7,6 +7,7 @@
 //! names only its lifecycle and generic relation edges.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::types::MemoryFrontmatter;
 use crate::vocab::Vocabulary;
@@ -136,6 +137,33 @@ pub struct GraphNode {
     pub subtype: Option<String>,
 }
 
+/// A node as a graph stores it. `kind` is its type in the graph's ontology;
+/// the id is minted and says nothing about the kind.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Node {
+    pub id: String,
+    pub kind: String,
+    pub properties: Map<String, Value>,
+    /// The text of a record; entity nodes carry none.
+    pub content: Option<String>,
+    pub valid_at: Option<String>,
+    pub invalid_at: Option<String>,
+    pub provenance: Map<String, Value>,
+}
+
+/// An edge as a graph stores it, between two nodes of the same graph.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Edge {
+    pub id: String,
+    pub kind: String,
+    pub from: String,
+    pub to: String,
+    pub properties: Map<String, Value>,
+    pub valid_at: Option<String>,
+    pub invalid_at: Option<String>,
+    pub provenance: Map<String, Value>,
+}
+
 pub const ENTITY_PREFIX: &str = "entity:";
 
 /// `resolve` folds aliased names onto one identity. Without it two spellings of
@@ -158,11 +186,6 @@ pub fn resolved_entity_ref(entity_ref: &str, resolve: Option<&dyn Fn(&str) -> St
         Some(resolve) => resolve(&normalized),
         None => normalized,
     }
-}
-
-#[must_use]
-pub fn is_entity_node(id: &str) -> bool {
-    id.starts_with(ENTITY_PREFIX)
 }
 
 /// Stable identity for an edge, so a rebuild does not accumulate duplicates.
@@ -205,8 +228,6 @@ mod tests {
             "entity:orbit"
         );
         assert_eq!(resolved_entity_ref(" Orbit ", None), "orbit");
-        assert!(is_entity_node("entity:acme"));
-        assert!(!is_entity_node("mem-1"));
     }
 
     #[test]

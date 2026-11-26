@@ -4,7 +4,7 @@ use bfm_core::entity_alias::{AliasTable, normalize_entity};
 use bfm_core::graph::build::graph_facts;
 use bfm_core::graph::store::facts_view;
 use bfm_core::graph::traverse::{GraphView, Seed, TraversalOptions, traverse};
-use bfm_core::graph::types::ENTITY_PREFIX;
+use bfm_core::graph::types::{ENTITY_PREFIX, NodeKind};
 use bfm_core::temporal::is_current;
 use bfm_core::types::MemoryFile;
 use bfm_core::vocab::Vocabulary;
@@ -164,10 +164,10 @@ impl Snapshot {
         let mut out: Vec<Seed> = self
             .view
             .nodes
-            .keys()
-            .filter(|id| id.starts_with(ENTITY_PREFIX) && id.contains(&needle))
+            .iter()
+            .filter(|(id, node)| node.kind == NodeKind::Entity && id.contains(&needle))
             .take(MAX_SEEDS)
-            .map(|id| Seed {
+            .map(|(id, _)| Seed {
                 id: id.clone(),
                 score: 0.8,
             })

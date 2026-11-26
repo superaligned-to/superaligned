@@ -66,6 +66,34 @@ async fn admin_client(url: &str) -> Client {
     client
 }
 
+/// The statements that put a current schema's records back in the `memories`
+/// table of the versions before the graph, and drop every later table.
+fn before_the_graph(schema: &str) -> Vec<String> {
+    let mut out = vec![
+        format!(
+            "create table {schema}.memories (id text primary key, namespace text not null default 'default', frontmatter jsonb not null, content text not null)"
+        ),
+        format!(
+            "insert into {schema}.memories(id, frontmatter, content) \
+             select id, properties || provenance || jsonb_build_object('id', id, 'category', type), content \
+             from {schema}.nodes where revision_to is null"
+        ),
+    ];
+    for table in [
+        "entity_relations",
+        "ingest_queue",
+        "graph_edges",
+        "graph_nodes",
+        "edges",
+        "node_counters",
+        "nodes",
+        "node_ids",
+    ] {
+        out.push(format!("drop table {schema}.{table}"));
+    }
+    out
+}
+
 async fn drop_schema(admin: &Client, schema: &str) {
     let _ = admin
         .execute(&format!("drop schema if exists {schema} cascade"), &[])
@@ -570,24 +598,18 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
 
     // Recreate a version-1 payload and let the ladder upgrade it: data stays,
     // and a NUL append works afterwards (the bytea conversion).
-    for statement in [
+    let mut downgrade = before_the_graph(&schema);
+    downgrade.extend([
         format!(
             "alter table {schema}.documents alter column body type text using convert_from(body, 'UTF8')"
         ),
         format!(
             "alter table {schema}.stream_entries alter column body type text using convert_from(body, 'UTF8')"
         ),
-        format!("drop table {schema}.entity_relations"),
-        format!("drop table {schema}.ingest_queue"),
-        format!("drop table {schema}.graph_edges"),
-        format!("drop table {schema}.graph_nodes"),
         format!("alter table {schema}.schema_version drop column projection_revision"),
-        format!("alter table {schema}.memories drop column version"),
-        format!(
-            "alter table {schema}.memories add column namespace text not null default 'default'"
-        ),
         format!("update {schema}.schema_version set version = 1"),
-    ] {
+    ]);
+    for statement in downgrade {
         admin
             .execute(&statement, &[])
             .await
@@ -678,14 +700,8 @@ async fn opening_a_version_three_store_backfills_its_graph_and_resumes() {
     let schema = format!("test_{}", unique_suffix());
     let admin = admin_client(&url).await;
     ok(open(&url, &schema, None).await.close().await, "close fresh");
-    for statement in [
-        format!("drop table {schema}.entity_relations"),
-        format!("drop table {schema}.ingest_queue"),
-        format!("drop table {schema}.graph_edges"),
-        format!("drop table {schema}.graph_nodes"),
-        format!(
-            "alter table {schema}.memories add column namespace text not null default 'default'"
-        ),
+    let mut downgrade = before_the_graph(&schema);
+    downgrade.extend([
         format!("update {schema}.schema_version set version = 3"),
         format!(
             "insert into {schema}.memories(id, frontmatter, content) \
@@ -699,7 +715,8 @@ async fn opening_a_version_three_store_backfills_its_graph_and_resumes() {
                  'kind', 'supports', 'targetId', 'g' || lpad((i - 1)::text, 4, '0'))) else '[]'::jsonb end), \
                'content ' || i from generate_series(0, 1233) as i"
         ),
-    ] {
+    ]);
+    for statement in downgrade {
         admin
             .execute(&statement, &[])
             .await

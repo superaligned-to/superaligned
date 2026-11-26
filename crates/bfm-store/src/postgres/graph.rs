@@ -3,14 +3,13 @@ use bfm_core::types::MemoryFile;
 use tokio_postgres::Client;
 use tokio_postgres::row::Row;
 
-use super::{
-    BEGIN, Backend, COMMIT, PostgresStorage, ROLLBACK, frontmatter_from_json, store_error,
-};
+use super::record::{Counters, NODE_COLUMNS, file_of, node_of};
+use super::{BEGIN, Backend, COMMIT, PostgresStorage, ROLLBACK, store_error};
 use crate::port::StoreError;
 
 const BACKFILL_BATCH: i64 = 500;
 
-const SELECT_FACTS: &str = "select n.id, m.frontmatter->>'namespace', n.created_ms, n.indexable, n.valid_at, n.invalid_at, n.importance, n.confidence, n.entity, n.thread, n.superseded_by, e.kinds, e.targets, r.types as rtypes, r.targets as rtargets from graph_nodes n join memories m on m.id = n.id left join lateral (select array_agg(kind order by ord) as kinds, array_agg(target order by ord) as targets from graph_edges g where g.memory_id = n.id) e on true left join lateral (select array_agg(type order by ord) as types, array_agg(target order by ord) as targets from entity_relations x where x.memory_id = n.id) r on true where ";
+const SELECT_FACTS: &str = "select n.id, m.properties->>'namespace', n.created_ms, n.indexable, n.valid_at, n.invalid_at, n.importance, n.confidence, n.entity, n.thread, n.superseded_by, e.kinds, e.targets, r.types as rtypes, r.targets as rtargets from graph_nodes n join nodes m on m.id = n.id and m.revision_to is null left join lateral (select array_agg(kind order by ord) as kinds, array_agg(target order by ord) as targets from graph_edges g where g.memory_id = n.id) e on true left join lateral (select array_agg(type order by ord) as types, array_agg(target order by ord) as targets from entity_relations x where x.memory_id = n.id) r on true where ";
 
 const UPSERT_NODE: &str = "insert into graph_nodes(id, created_ms, indexable, valid_at, invalid_at, importance, confidence, entity, thread, superseded_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) on conflict (id) do update set created_ms = excluded.created_ms, indexable = excluded.indexable, valid_at = excluded.valid_at, invalid_at = excluded.invalid_at, importance = excluded.importance, confidence = excluded.confidence, entity = excluded.entity, thread = excluded.thread, superseded_by = excluded.superseded_by";
 
@@ -24,7 +23,7 @@ const INSERT_RELATIONS: &str = "insert into entity_relations(memory_id, ord, typ
 
 const INSERT_NODES: &str = "insert into graph_nodes(id, created_ms, indexable, valid_at, invalid_at, importance, confidence, entity, thread, superseded_by) select * from unnest($1::text[], $2::float8[], $3::boolean[], $4::text[], $5::text[], $6::float8[], $7::float8[], $8::text[], $9::text[], $10::text[]) on conflict do nothing";
 
-const UNGRAPHED: &str = "select m.id, m.frontmatter::text from memories m where not exists (select 1 from graph_nodes g where g.id = m.id) order by m.id limit $1 for update of m";
+const UNGRAPHED: &str = "from nodes m where revision_to is null and content is not null and not exists (select 1 from graph_nodes g where g.id = m.id) order by id limit $1 for update of m";
 
 #[derive(Default)]
 struct Edges<'a> {
@@ -191,16 +190,15 @@ impl PostgresStorage {
 
 async fn backfill_batch(client: &Client) -> Result<usize, StoreError> {
     let rows = client
-        .query(UNGRAPHED, &[&BACKFILL_BATCH])
+        .query(
+            &format!("select {NODE_COLUMNS} {UNGRAPHED}"),
+            &[&BACKFILL_BATCH],
+        )
         .await
         .map_err(store_error)?;
     let mut facts = Vec::with_capacity(rows.len());
     for row in &rows {
-        let file = MemoryFile {
-            locator: String::new(),
-            frontmatter: frontmatter_from_json(&row.get::<_, String>(1))?,
-            content: String::new(),
-        };
+        let file = file_of(String::new(), node_of(row)?, &Counters::default());
         facts.extend(graph_facts(&file));
     }
     let col = |f: fn(&GraphFacts) -> Option<&str>| facts.iter().map(f).collect::<Vec<_>>();

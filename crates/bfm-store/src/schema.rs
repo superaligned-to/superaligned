@@ -169,15 +169,78 @@ pub const VERSION_6_STATEMENTS: [&str; 5] = [
     "update schema_version set version = 6 where singleton",
 ];
 
-/// The version-7 steps: a schema holds one graph, so the `namespace` columns
-/// go, and the indexes that led with one are rebuilt without it.
-pub const VERSION_7_STATEMENTS: [&str; 7] = [
+const MEMORIES_TO_NODES: &str = "insert into nodes(id, revision_from, type, properties, content, valid_at, invalid_at, provenance) \
+select m.id, v.revision, coalesce(k.category, ''), \
+m.frontmatter - array_remove(array['id', 'source', 'sources', case when k.category <> '' then 'category' end, case when k.valid_at is not null then 'valid_at' end, case when k.invalid_at is not null then 'invalid_at' end], null), \
+m.content, k.valid_at, k.invalid_at, \
+coalesce((select jsonb_object_agg(p.key, p.value) from jsonb_each(m.frontmatter) p where p.key in ('source', 'sources')), '{}'::jsonb) \
+from memories m cross join schema_version v cross join lateral (select \
+case when jsonb_typeof(m.frontmatter->'category') = 'string' then m.frontmatter->>'category' end as category, \
+case when jsonb_typeof(m.frontmatter->'valid_at') = 'string' then m.frontmatter->>'valid_at' end as valid_at, \
+case when jsonb_typeof(m.frontmatter->'invalid_at') = 'string' then m.frontmatter->>'invalid_at' end as invalid_at) k";
+
+const COUNTERS_TO_SIDE_TABLE: &str = "with lifted as (insert into node_counters(node_id, access_count, last_accessed, recurrence_count, first_seen, last_seen) \
+select id, a, l, rc, rf, rl from (select n.id, \
+case when x.a = trunc(x.a) and abs(x.a) < 9007199254740992 then x.a::bigint end as a, \
+case when jsonb_typeof(n.properties->'lastAccessed') = 'string' then n.properties->>'lastAccessed' end as l, \
+case when y.ok then y.c::bigint end as rc, \
+case when y.ok then y.r->>'firstSeen' end as rf, \
+case when y.ok then y.r->>'lastSeen' end as rl \
+from nodes n \
+cross join lateral (select case when jsonb_typeof(n.properties->'accessCount') = 'number' then (n.properties->>'accessCount')::numeric end as a) x \
+cross join lateral (select q.r, q.c, (q.r <> '{}'::jsonb and q.r - 'count' - 'firstSeen' - 'lastSeen' = '{}'::jsonb \
+and (not q.r ? 'count' or coalesce(q.c = trunc(q.c) and abs(q.c) < 9007199254740992, false)) \
+and (not q.r ? 'firstSeen' or jsonb_typeof(q.r->'firstSeen') = 'string') \
+and (not q.r ? 'lastSeen' or jsonb_typeof(q.r->'lastSeen') = 'string')) as ok \
+from (select p.r, case when jsonb_typeof(p.r->'count') = 'number' then (p.r->>'count')::numeric end as c \
+from (select case when jsonb_typeof(n.properties->'recurrence') = 'object' then n.properties->'recurrence' end as r) p) q) y \
+where n.properties ?| array['accessCount', 'lastAccessed', 'recurrence']) c \
+where coalesce(a::text, l, rc::text, rf, rl) is not null returning *) \
+update nodes n set properties = n.properties - array_remove(array[\
+case when c.access_count is not null then 'accessCount' end, \
+case when c.last_accessed is not null then 'lastAccessed' end, \
+case when coalesce(c.recurrence_count::text, c.first_seen, c.last_seen) is not null then 'recurrence' end], null) \
+from lifted c where c.node_id = n.id";
+
+const LINKS_TO_EDGES: &str = "insert into edges(id, revision_from, type, src, dst, properties, provenance) \
+select gen_random_uuid()::text, n.revision_from, l.kind, n.id, l.dst, l.props, '{\"field\":\"links\"}'::jsonb \
+from nodes n cross join lateral (select distinct item->>'kind' as kind, item->>'targetId' as dst, item - 'kind' - 'targetId' as props \
+from jsonb_array_elements(case when jsonb_typeof(n.properties->'links') = 'array' then n.properties->'links' else '[]'::jsonb end) item \
+where jsonb_typeof(item->'kind') = 'string' and jsonb_typeof(item->'targetId') = 'string') l \
+where l.dst <> n.id and exists (select 1 from node_ids t where t.id = l.dst)";
+
+/// The version-7 steps. A schema holds one graph, so the `namespace` columns
+/// go, and the indexes that led with one are rebuilt without it. The graph
+/// itself arrives: `nodes` and `edges` hold one row per version, open while
+/// `revision_to` is null, `node_ids` holds each node's identity for edges to
+/// reference, and `node_counters` the use counters that are not versioned.
+/// Every memory becomes a node whose history starts at the revision the
+/// store had when it migrated, and `memories` goes.
+pub const VERSION_7_STATEMENTS: [&str; 25] = [
     "alter table memories drop column namespace",
     "alter table graph_nodes drop column namespace",
     "alter table ingest_queue drop column namespace",
     "create unique index ingest_queue_external on ingest_queue(source, external_id) where external_id is not null",
     "create index ingest_queue_claim on ingest_queue(status, id)",
     "create index ingest_queue_session on ingest_queue(session, status)",
+    "create table node_ids (id text primary key)",
+    "create table nodes (id text not null references node_ids(id) on delete cascade, revision_from bigint not null, revision_to bigint, type text not null, properties jsonb not null default '{}', content text, valid_at text, invalid_at text, provenance jsonb not null default '{}', primary key (id, revision_from))",
+    "create unique index nodes_open on nodes(id) where revision_to is null",
+    "create index nodes_pending on nodes(id) where revision_from < 0 or revision_to < 0",
+    "create table edges (id text not null, revision_from bigint not null, revision_to bigint, type text not null, src text not null references node_ids(id) on delete cascade, dst text not null references node_ids(id) on delete cascade, properties jsonb not null default '{}', valid_at text, invalid_at text, provenance jsonb not null default '{}', primary key (id, revision_from))",
+    "create unique index edges_open on edges(id) where revision_to is null",
+    "create index edges_pending on edges(id) where revision_from < 0 or revision_to < 0",
+    "create index edges_src on edges(src)",
+    "create index edges_dst on edges(dst)",
+    "create table node_counters (node_id text primary key references node_ids(id) on delete cascade, access_count bigint, last_accessed text, recurrence_count bigint, first_seen text, last_seen text)",
+    "insert into node_ids(id) select id from memories",
+    MEMORIES_TO_NODES,
+    COUNTERS_TO_SIDE_TABLE,
+    LINKS_TO_EDGES,
+    "alter table graph_nodes drop constraint graph_nodes_id_fkey",
+    "alter table graph_nodes add constraint graph_nodes_id_fkey foreign key (id) references node_ids(id) on delete cascade",
+    "create index graph_edges_target on graph_edges(target)",
+    "drop table memories",
     "update schema_version set version = 7 where singleton",
 ];
 
@@ -388,7 +451,7 @@ mod tests {
         assert_eq!(VERSION_4_STATEMENTS.len(), 4);
         assert_eq!(VERSION_5_STATEMENTS.len(), 2);
         assert_eq!(VERSION_6_STATEMENTS.len(), 5);
-        assert_eq!(VERSION_7_STATEMENTS.len(), 7);
+        assert_eq!(VERSION_7_STATEMENTS.len(), 25);
         assert!(!CREATE_SCHEMA_VERSION_TABLE.contains("projection_revision"));
     }
 }
