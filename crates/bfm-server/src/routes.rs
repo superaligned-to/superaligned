@@ -96,7 +96,14 @@ const fn erase(key: &'static str) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 30] = [
+const fn ontology_admin(key: &'static str) -> Route {
+    Route {
+        key,
+        need: Need::Graph(Scope::OntologyAdmin),
+    }
+}
+
+pub const ROUTES: [Route; 44] = [
     open("GET /v1/health"),
     open("GET /v1/me"),
     admin("GET /v1/diagnostics"),
@@ -127,57 +134,142 @@ pub const ROUTES: [Route; 30] = [
     read("GET /v1/documents"),
     lifecycle("POST /v1/corrections/{id}/undo"),
     erase("POST /v1/purges"),
+    admin("GET /v1/graphs"),
+    admin("POST /v1/graphs"),
+    read("GET /v1/graphs/{graph}"),
+    admin("DELETE /v1/graphs/{graph}"),
+    read("GET /v1/graphs/{graph}/nodes"),
+    read("GET /v1/graphs/{graph}/nodes/{id}"),
+    erase("DELETE /v1/graphs/{graph}/nodes/{id}"),
+    read("GET /v1/graphs/{graph}/edges"),
+    read("GET /v1/graphs/{graph}/edges/{id}"),
+    write("POST /v1/graphs/{graph}/mutate"),
+    write("PUT /v1/graphs/{graph}/nodes/{id}/vectors"),
+    read("POST /v1/graphs/{graph}/vectors/search"),
+    read("GET /v1/graphs/{graph}/ontology"),
+    ontology_admin("POST /v1/graphs/{graph}/ontology/import"),
 ];
 
-fn bind<'k>(pattern: &str, key: &'k str) -> Option<Option<&'k str>> {
-    let mut id = None;
+/// Bound path parameters extracted from a matched route pattern.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PathParams<'k> {
+    pairs: Vec<(&'static str, &'k str)>,
+}
+
+impl<'k> PathParams<'k> {
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&'k str> {
+        self.pairs
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| *v)
+    }
+
+    #[must_use]
+    pub fn id(&self) -> Option<&'k str> {
+        self.get("id")
+    }
+
+    #[must_use]
+    pub fn graph(&self) -> Option<&'k str> {
+        self.get("graph")
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.pairs.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.pairs.is_empty()
+    }
+}
+
+fn param_name(segment: &'static str) -> Option<&'static str> {
+    segment
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+        .filter(|name| !name.is_empty())
+}
+
+fn bind<'k>(pattern: &'static str, key: &'k str) -> Option<PathParams<'k>> {
+    let mut pairs = Vec::new();
     let mut want = pattern.split('/');
     let mut have = key.split('/');
     loop {
         match (want.next(), have.next()) {
-            (None, None) => return Some(id),
-            (Some("{id}"), Some(seg)) if !seg.is_empty() => id = Some(seg),
+            (None, None) => return Some(PathParams { pairs }),
+            (Some(w), Some(seg)) if param_name(w).is_some() => {
+                if seg.is_empty() {
+                    return None;
+                }
+                if let Some(name) = param_name(w) {
+                    pairs.push((name, seg));
+                }
+            }
             (Some(w), Some(h)) if w == h => {}
             _ => return None,
         }
     }
 }
 
-/// The route `key` (`METHOD /path`) hits and the `{id}` it carries.
-/// A literal segment wins over `{id}`.
+/// The route `key` (`METHOD /path`) hits and the path parameters it carries.
+/// Literal segments always win over parameter segments.
 #[must_use]
-pub fn match_route<'r, 'k>(routes: &'r [Route], key: &'k str) -> Option<(&'r Route, Option<&'k str>)> {
+pub fn match_route<'r, 'k>(routes: &'r [Route], key: &'k str) -> Option<(&'r Route, PathParams<'k>)> {
     if let Some(exact) = routes.iter().find(|r| r.key == key) {
-        return Some((exact, None));
+        return Some((exact, PathParams::default()));
     }
     routes
         .iter()
-        .filter(|r| r.key.contains("{id}"))
-        .find_map(|r| bind(r.key, key).map(|id| (r, id)))
+        .filter(|r| r.key.contains('{'))
+        .filter_map(|r| bind(r.key, key).map(|params| (r, params)))
+        .min_by_key(|(_, params)| params.len())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn hit(key: &str) -> Option<(&'static str, Option<&str>)> {
-        match_route(&ROUTES, key).map(|(route, id)| (route.key, id))
+    fn hit(key: &str) -> Option<(&'static str, PathParams<'_>)> {
+        match_route(&ROUTES, key).map(|(route, params)| (route.key, params))
     }
 
     #[test]
     fn ids_bind_to_their_pattern() {
-        assert_eq!(
-            hit("GET /v1/memories/m_1"),
-            Some(("GET /v1/memories/{id}", Some("m_1")))
-        );
-        assert_eq!(
-            hit("POST /v1/memories/m_1/links"),
-            Some(("POST /v1/memories/{id}/links", Some("m_1")))
-        );
-        assert_eq!(
-            hit("POST /v1/corrections/c_9/undo"),
-            Some(("POST /v1/corrections/{id}/undo", Some("c_9")))
-        );
+        let (k, p) = hit("GET /v1/memories/m_1").unwrap_or_else(|| panic!("match"));
+        assert_eq!(k, "GET /v1/memories/{id}");
+        assert_eq!(p.id(), Some("m_1"));
+
+        let (k, p) = hit("POST /v1/memories/m_1/links").unwrap_or_else(|| panic!("match"));
+        assert_eq!(k, "POST /v1/memories/{id}/links");
+        assert_eq!(p.id(), Some("m_1"));
+
+        let (k, p) = hit("POST /v1/corrections/c_9/undo").unwrap_or_else(|| panic!("match"));
+        assert_eq!(k, "POST /v1/corrections/{id}/undo");
+        assert_eq!(p.id(), Some("c_9"));
+    }
+
+    #[test]
+    fn multiple_params_bind_graph_and_id() {
+        let (k, p) = hit("GET /v1/graphs/alpha/nodes/n_42").unwrap_or_else(|| panic!("match"));
+        assert_eq!(k, "GET /v1/graphs/{graph}/nodes/{id}");
+        assert_eq!(p.graph(), Some("alpha"));
+        assert_eq!(p.id(), Some("n_42"));
+        assert_eq!(p.len(), 2);
+
+        let (k, p) =
+            hit("PUT /v1/graphs/alpha/nodes/n_42/vectors").unwrap_or_else(|| panic!("match"));
+        assert_eq!(k, "PUT /v1/graphs/{graph}/nodes/{id}/vectors");
+        assert_eq!(p.graph(), Some("alpha"));
+        assert_eq!(p.id(), Some("n_42"));
+
+        let (k, p) =
+            hit("POST /v1/graphs/onto_team/ontology/import").unwrap_or_else(|| panic!("match"));
+        assert_eq!(k, "POST /v1/graphs/{graph}/ontology/import");
+        assert_eq!(p.graph(), Some("onto_team"));
+        assert_eq!(p.id(), None);
     }
 
     #[test]
@@ -185,6 +277,9 @@ mod tests {
         assert_eq!(hit("GET /v1/memories/"), None);
         assert_eq!(hit("PUT /v1/memories/m_1"), None);
         assert_eq!(hit("GET /v1/get"), None);
+        assert_eq!(hit("GET /v1/graphs/"), None);
+        assert_eq!(hit("GET /v1/graphs//nodes"), None);
+        assert_eq!(hit("GET /v1/graphs/alpha/nodes/"), None);
     }
 
     #[test]

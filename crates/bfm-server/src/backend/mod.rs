@@ -3,6 +3,7 @@ mod admin_views;
 pub mod agent;
 pub mod agent_conv;
 pub mod agent_search;
+mod graphs;
 mod mcp;
 mod ops;
 
@@ -126,6 +127,9 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
                 body: call.body,
                 url: call.url,
             };
+            if let Some(r) = graphs::handle(self, call).await {
+                return r;
+            }
             if let Some(r) = agent::handle(self, call).await {
                 return r;
             }

@@ -51,6 +51,7 @@ const INFO: &str = "The HTTP API of a BFM server. Every error is {\"error\": {\"
 fn status_text(status: &str) -> &'static str {
     match status {
         "200" => "OK",
+        "201" => "Created",
         "202" => "Accepted",
         "207" => "Some items were rejected",
         "422" => "Every item was rejected",
@@ -127,10 +128,16 @@ fn operation(key: &str, spec: &Value) -> Result<Value, String> {
         op.insert("description".to_owned(), json!(description));
     }
     let mut params = Vec::new();
-    if path.contains("{id}") {
-        params.push(
-            json!({"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}),
-        );
+    for seg in path.split('/') {
+        if let Some(name) = seg
+            .strip_prefix('{')
+            .and_then(|rest| rest.strip_suffix('}'))
+            .filter(|name| !name.is_empty())
+        {
+            params.push(
+                json!({"name": name, "in": "path", "required": true, "schema": {"type": "string"}}),
+            );
+        }
     }
     for q in spec
         .get("query")

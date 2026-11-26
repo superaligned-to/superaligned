@@ -34,6 +34,19 @@ impl Reply {
     }
 
     #[must_use]
+    pub fn text(status: u16, content_type: &str, body: String) -> Self {
+        let bytes = body.into_bytes();
+        Self {
+            status,
+            headers: vec![
+                ("content-type".to_owned(), content_type.to_owned()),
+                ("content-length".to_owned(), bytes.len().to_string()),
+            ],
+            body: bytes,
+        }
+    }
+
+    #[must_use]
     pub fn with_header(mut self, name: &str, val: &str) -> Self {
         self.headers.push((name.to_owned(), val.to_owned()));
         self

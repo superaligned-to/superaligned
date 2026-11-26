@@ -411,5 +411,151 @@
     "body": { "ref": "PurgeRequest", "required": false },
     "responses": { "200": { "ref": "PurgeReport" } },
     "errors": [400, 403, 409, 413]
+  },
+  "GET /v1/graphs": {
+    "operationId": "graphs.list",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "List graphs in the catalog",
+    "responses": { "200": { "ref": "GraphList" } },
+    "errors": [401, 403]
+  },
+  "POST /v1/graphs": {
+    "operationId": "graphs.create",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Create a graph",
+    "body": { "ref": "CreateGraphRequest", "required": true },
+    "responses": { "201": { "ref": "GraphInfo" } },
+    "errors": [400, 401, 403, 404, 409]
+  },
+  "GET /v1/graphs/{graph}": {
+    "operationId": "graphs.get",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Inspect a graph and its current revision",
+    "responses": { "200": { "ref": "GraphInfo" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "DELETE /v1/graphs/{graph}": {
+    "operationId": "graphs.delete",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Drop a graph and its schema",
+    "responses": { "200": { "ref": "GraphDeleted" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/nodes": {
+    "operationId": "graphs.nodes.list",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "List nodes in a graph, optionally as of a revision or instant",
+    "query": [
+      { "name": "type", "type": "string" },
+      { "name": "revision", "type": "integer" },
+      { "name": "as_of", "type": "string" },
+      { "name": "limit", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "NodeList" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/nodes/{id}": {
+    "operationId": "graphs.nodes.get",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Read a single node, optionally as of a revision or instant",
+    "query": [
+      { "name": "revision", "type": "integer" },
+      { "name": "as_of", "type": "string" }
+    ],
+    "responses": { "200": { "ref": "GraphNodeRecord" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "DELETE /v1/graphs/{graph}/nodes/{id}": {
+    "operationId": "graphs.nodes.erase",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Erase a node across all versions, vectors, and derived rows",
+    "responses": { "200": { "ref": "NodeErased" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/edges": {
+    "operationId": "graphs.edges.list",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "List edges in a graph, optionally as of a revision or instant",
+    "query": [
+      { "name": "type", "type": "string" },
+      { "name": "from", "type": "string" },
+      { "name": "to", "type": "string" },
+      { "name": "revision", "type": "integer" },
+      { "name": "as_of", "type": "string" },
+      { "name": "limit", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "EdgeList" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/edges/{id}": {
+    "operationId": "graphs.edges.get",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Read a single edge, optionally as of a revision or instant",
+    "query": [
+      { "name": "revision", "type": "integer" },
+      { "name": "as_of", "type": "string" }
+    ],
+    "responses": { "200": { "ref": "GraphEdgeRecord" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "POST /v1/graphs/{graph}/mutate": {
+    "operationId": "graphs.mutate",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Execute an atomic batch of graph mutations",
+    "body": { "ref": "MutateBatchRequest", "required": true },
+    "responses": { "200": { "ref": "MutateBatchResponse" } },
+    "errors": [400, 401, 403, 404, 409, 413]
+  },
+  "PUT /v1/graphs/{graph}/nodes/{id}/vectors": {
+    "operationId": "graphs.nodes.putVector",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Store a caller-supplied vector for a node in an embedding space",
+    "body": { "ref": "PutVectorRequest", "required": true },
+    "responses": { "200": { "ref": "PutVectorResponse" } },
+    "errors": [400, 401, 403, 404, 409]
+  },
+  "POST /v1/graphs/{graph}/vectors/search": {
+    "operationId": "graphs.vectors.search",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Search nearest nodes in a vector space",
+    "body": { "ref": "VectorSearchRequest", "required": true },
+    "responses": { "200": { "ref": "VectorSearchResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/ontology": {
+    "operationId": "graphs.ontology.export",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Export a graph's ontology as JSON or profile TOML",
+    "query": [
+      { "name": "format", "type": "string", "enum": ["json", "toml"] },
+      { "name": "revision", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "OntologyDocument" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "POST /v1/graphs/{graph}/ontology/import": {
+    "operationId": "graphs.ontology.import",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Import an ontology document (JSON or profile TOML) into an ontology graph",
+    "query": [
+      { "name": "format", "type": "string", "enum": ["json", "toml"] }
+    ],
+    "body": { "ref": "OntologyImportRequest", "required": true },
+    "responses": { "200": { "ref": "OntologyImportOutcome" } },
+    "errors": [400, 401, 403, 404, 413]
   }
 }

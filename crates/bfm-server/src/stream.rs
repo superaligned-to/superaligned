@@ -419,6 +419,7 @@ impl<G: Auth> Server<G> {
                     sent(emit(tx, &row(fields)).await)?;
                 }
             }
+            Ok(Out::Text(..)) => {}
             Err(fail) => {
                 let full = fail.status == 429;
                 if full {

@@ -4,7 +4,10 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use bfm_core::access::{Access, Actor, CatalogScopes, Grants, GraphName, LOCAL, Permit, Scopes, Write};
+use bfm_core::access::{
+    Access, Actor, CatalogScopes, Grants, GraphName, LOCAL, OntologyAdmin, Permit, Scope, Scopes,
+    Write,
+};
 use bfm_core::ontology::{
     CompiledOntology, CreateGraphOntology, GraphOntology, OntologyDocument, OntologyRef,
     compile_ontology,
@@ -167,6 +170,30 @@ impl GraphServices {
             .await
     }
 
+    /// Drops `name` from the catalog, evicting any open service and cached
+    /// compiled ontologies for it. Returns `false` when the catalog did not
+    /// list `name`.
+    pub async fn drop_graph(&self, name: &str) -> Result<bool, Fault> {
+        let _one = self.opening.lock().await;
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name);
+        self.ontology_cache
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(g, _), _| g != name);
+        self.graphs.drop_graph(name).await.map_err(|err| {
+            let msg = err.to_string();
+            if msg.contains("default graph cannot be dropped") || msg.contains("Invalid graph name")
+            {
+                Fault::bad_request(msg)
+            } else {
+                Fault::from(err)
+            }
+        })
+    }
+
     async fn resolve_create_ontology(
         &self,
         ontology: CreateGraphOntology,
@@ -282,6 +309,40 @@ impl GraphServices {
             node_types: compiled.schema.node_types().len(),
             edge_types: compiled.schema.edge_types().len(),
         })
+    }
+
+    /// Imports an ontology payload into `ontology_graph` under an
+    /// `ontology-admin` permit for that graph, preserving the caller's actor.
+    pub async fn import_ontology_as_admin(
+        &self,
+        ontology_graph: &str,
+        format: OntologyFormat,
+        payload: &str,
+        admin: Permit<'_, OntologyAdmin>,
+    ) -> Result<OntologyImportOutcome, Fault> {
+        if admin.graph().as_str() != ontology_graph {
+            return Err(Fault::bad_request(format!(
+                "ontology-admin permit is for graph {}, not {ontology_graph}",
+                admin.graph()
+            )));
+        }
+        let access = Access {
+            actor: admin.actor().clone(),
+            grants: Grants::new(
+                Scopes::default(),
+                vec![(
+                    admin.graph().clone(),
+                    Scopes::default().with(Scope::Write),
+                )],
+            ),
+            catalog: CatalogScopes::default(),
+            delegate: false,
+        };
+        let write = access
+            .permit::<Write>(admin.graph())
+            .map_err(|e| Fault::internal(e.to_string()))?;
+        self.import_ontology(ontology_graph, format, payload, write)
+            .await
     }
 
     /// Exports an ontology graph at `revision` (or its current revision when `None`)

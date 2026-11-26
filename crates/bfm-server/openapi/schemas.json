@@ -841,5 +841,242 @@
     },
     "additionalProperties": true
   },
-  "CorrectionUndone": { "type": "object", "additionalProperties": true }
+  "CorrectionUndone": { "type": "object", "additionalProperties": true },
+  "GraphOntologyBinding": {
+    "type": "object",
+    "required": ["mode"],
+    "properties": {
+      "mode": { "type": "string", "enum": ["unset", "none", "metamodel", "pinned"] },
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" }
+    },
+    "additionalProperties": false
+  },
+  "GraphInfo": {
+    "type": "object",
+    "required": ["name", "ontology"],
+    "properties": {
+      "name": { "type": "string" },
+      "ontology": { "$ref": "#/components/schemas/GraphOntologyBinding" },
+      "revision": { "type": "integer" }
+    },
+    "additionalProperties": false
+  },
+  "GraphList": {
+    "type": "object",
+    "required": ["graphs"],
+    "properties": {
+      "graphs": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/GraphInfo" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "CreateGraphRequest": {
+    "type": "object",
+    "required": ["name"],
+    "properties": {
+      "name": { "type": "string" },
+      "ontology": {
+        "oneOf": [
+          { "type": "string", "enum": ["default", "none", "metamodel"] },
+          {
+            "type": "object",
+            "required": ["graph"],
+            "properties": {
+              "graph": { "type": "string" },
+              "revision": { "type": "integer" }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "GraphDeleted": {
+    "type": "object",
+    "required": ["name", "deleted"],
+    "properties": {
+      "name": { "type": "string" },
+      "deleted": { "type": "boolean" }
+    },
+    "additionalProperties": false
+  },
+  "GraphNodeRecord": {
+    "type": "object",
+    "required": ["id", "type", "properties", "provenance"],
+    "properties": {
+      "id": { "type": "string" },
+      "type": { "type": "string" },
+      "properties": { "type": "object", "additionalProperties": true },
+      "content": { "type": "string" },
+      "valid_at": { "type": "string" },
+      "invalid_at": { "type": "string" },
+      "provenance": { "type": "object", "additionalProperties": true }
+    },
+    "additionalProperties": false
+  },
+  "NodeList": {
+    "type": "object",
+    "required": ["graph", "revision", "nodes"],
+    "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
+      "nodes": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/GraphNodeRecord" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "NodeErased": {
+    "type": "object",
+    "required": ["id", "erased"],
+    "properties": {
+      "id": { "type": "string" },
+      "erased": { "type": "boolean" }
+    },
+    "additionalProperties": false
+  },
+  "GraphEdgeRecord": {
+    "type": "object",
+    "required": ["id", "type", "from", "to", "properties", "provenance"],
+    "properties": {
+      "id": { "type": "string" },
+      "type": { "type": "string" },
+      "from": { "type": "string" },
+      "to": { "type": "string" },
+      "properties": { "type": "object", "additionalProperties": true },
+      "valid_at": { "type": "string" },
+      "invalid_at": { "type": "string" },
+      "provenance": { "type": "object", "additionalProperties": true }
+    },
+    "additionalProperties": false
+  },
+  "EdgeList": {
+    "type": "object",
+    "required": ["graph", "revision", "edges"],
+    "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
+      "edges": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/GraphEdgeRecord" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "MutateBatchRequest": {
+    "type": "object",
+    "required": ["operations"],
+    "properties": {
+      "idempotency_key": { "type": "string" },
+      "session_key": { "type": "string" },
+      "operations": {
+        "type": "array",
+        "items": { "type": "object", "additionalProperties": true }
+      }
+    }
+  },
+  "MutateBatchResponse": {
+    "type": "object",
+    "required": ["revision", "idempotent_replay", "results"],
+    "properties": {
+      "revision": { "type": "integer" },
+      "idempotent_replay": { "type": "boolean" },
+      "results": {
+        "type": "array",
+        "items": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "additionalProperties": false
+  },
+  "PutVectorRequest": {
+    "type": "object",
+    "required": ["space", "vector"],
+    "properties": {
+      "space": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string" },
+          "model": { "type": "string" },
+          "dimensions": { "type": "integer" },
+          "revision": { "type": "string" }
+        }
+      },
+      "vector": {
+        "type": "array",
+        "items": { "type": "number" }
+      }
+    }
+  },
+  "PutVectorResponse": {
+    "type": "object",
+    "required": ["id", "space", "dimensions"],
+    "properties": {
+      "id": { "type": "string" },
+      "space": { "type": "string" },
+      "dimensions": { "type": "integer" }
+    },
+    "additionalProperties": false
+  },
+  "VectorSearchRequest": {
+    "type": "object",
+    "required": ["space", "vector"],
+    "properties": {
+      "space": { "type": "string" },
+      "vector": {
+        "type": "array",
+        "items": { "type": "number" }
+      },
+      "limit": { "type": "integer" }
+    }
+  },
+  "VectorSearchHit": {
+    "type": "object",
+    "required": ["id", "score"],
+    "properties": {
+      "id": { "type": "string" },
+      "score": { "type": "number" }
+    },
+    "additionalProperties": false
+  },
+  "VectorSearchResponse": {
+    "type": "object",
+    "required": ["space", "hits"],
+    "properties": {
+      "space": { "type": "string" },
+      "hits": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/VectorSearchHit" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "OntologyDocument": {
+    "type": "object",
+    "required": ["node_types", "edge_types"],
+    "properties": {
+      "name": { "type": ["string", "null"] },
+      "node_types": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
+      "edge_types": { "type": "array", "items": { "type": "object", "additionalProperties": true } }
+    },
+    "additionalProperties": true
+  },
+  "OntologyImportRequest": {
+    "type": "object",
+    "additionalProperties": true
+  },
+  "OntologyImportOutcome": {
+    "type": "object",
+    "required": ["graph", "revision", "node_types", "edge_types"],
+    "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
+      "node_types": { "type": "integer" },
+      "edge_types": { "type": "integer" }
+    },
+    "additionalProperties": false
+  }
 }
