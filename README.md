@@ -50,20 +50,32 @@
 | [Zep / Graphiti](https://github.com/getzep/graphiti)        | 63.8     | 1,862          |
 | [Memori](https://github.com/MemoriLabs/Memori)              | 41.3     | 8,139          |
 
-Runner: [bfm-bench](https://github.com/superaligned-to/bfm-bench).
+Runner: [bfm-bench](https://github.com/superaligned-to/bfm-bench). The LoCoMo scores above are historical; the 4,000-token score has not been reproduced on PostgreSQL.
 
-### Recall speed by store size
+### PostgreSQL recall latency
 
-| Memories | p50 ms | p95 ms |
-| -------- | ------ | ------ |
-| 10,000   | 52     | 64     |
-| 30,000   | 68     | 77     |
-| 100,000  | 115    | 126    |
-| 150,000  | 152    | 172    |
+| Memories | p50 ms | p95 ms | p50 limit (ms) | p95 limit (ms) |
+| -------- | ------ | ------ | -------------- | -------------- |
+| 10,000   | 21.18  | 25.39  | 26             | 31             |
+| 30,000   | 24.12  | 27.98  | 29             | 34             |
+| 100,000  | 35.83  | 43.28  | 43             | 52             |
+| 150,000  | 45.57  | 51.54  | 55             | 62             |
 
-Median over 14 questions, 4,000-token budget, Apple M4 with 16 GB. The embedding provider call is not included. These numbers were measured on the SQLite engine, which has since been removed, and have not been measured again on PostgreSQL.
+Measured on November 25, 2026, on BFM `ce1b023` and an Apple M4 with 16 GiB RAM. PostgreSQL 18.6 with pgvector 0.8.7 ran in a Docker VM with 4 CPUs and 5.8 GiB RAM. This synthetic workload uses 64-dimensional hash embeddings and a 4,000-token budget, with no network model calls. Each row times 70 sequential service calls (14 prompts, five measured passes after one warmup pass). The timings exclude seeding and HTTP. The provisional limits allow 20% above this run, rounded up to whole milliseconds. If a limit is exceeded, rerun on the same setup before treating it as a regression. These results are not directly comparable to the old SQLite table.
 
-A bounded top-k scan, an entity index and a query-embedding cache cut CPU per recall at 30,000 memories from about 110 ms to 59 ms, measured against the previous build on the same machine.
+To reproduce, set `BFM_TEST_DATABASE_URL` to a disposable PostgreSQL database with pgvector and schema creation rights:
+
+```sh
+BFM_TEST_PG_VECTOR_MODE=native CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_DEV_CODEGEN_UNITS=16 \
+  cargo run --locked -q -p bfm-tests --example postgres_recall_latency
+```
+
+LoCoMo does not cover corrections or supersession. On the same disposable database, verify those paths without a live LLM provider:
+
+```sh
+BFM_TEST_PG_VECTOR_MODE=native cargo test --locked -p bfm-tests \
+  --test curation_correction --test curation_note_corrections --test service_recall_cache
+```
 
 ## Why BFM
 
