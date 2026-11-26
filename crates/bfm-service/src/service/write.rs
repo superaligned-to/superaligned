@@ -179,7 +179,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok((id, false))
     }
 
-    async fn provenance_of(
+    pub(super) async fn provenance_of(
         &self,
         req: &WriteRequest,
         session_key: &str,
@@ -213,7 +213,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         })
     }
 
-    async fn link_target(
+    pub(super) async fn link_target(
         &self,
         i: usize,
         link: &MemoryLink,
@@ -259,7 +259,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(file)
     }
 
-    async fn append_links(
+    pub(super) async fn append_links(
         &self,
         id: &str,
         links: &[MemoryLink],
@@ -325,7 +325,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(file)
     }
 
-    async fn patch_attributes(
+    pub(super) async fn patch_attributes(
         &self,
         id: &str,
         patch: &AttributePatch,

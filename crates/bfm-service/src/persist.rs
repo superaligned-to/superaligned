@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use crate::embeddings::Embeddings;
 use crate::http::TransportFuture;
-use crate::sanitize::{NeverStoreRule, screen_content};
+use crate::sanitize::{NeverStoreRule, ScrubVerdict, screen_content};
 use bfm_core::importance::score_importance_in;
 
 /// The verdict vocabulary the write path emits (the ingest log's, composed from
@@ -261,7 +261,7 @@ pub async fn persist_facts<S: StorageLike>(
     }
 
     for fact in &request.facts {
-        let screen = screen_content(&fact.content, &deps.never_store);
+        let screen = screen_fact(fact, request, &deps.never_store);
         if !screen.store {
             let reason = if screen
                 .reason
@@ -514,6 +514,99 @@ pub async fn persist_facts<S: StorageLike>(
         }
     }
     Ok(outcome)
+}
+
+fn screen_fact(
+    fact: &ExtractedFact,
+    request: &PersistRequest,
+    never_store: &[NeverStoreRule],
+) -> ScrubVerdict {
+    let check = |s: &str| screen_content(s, never_store);
+    let v = check(&fact.content);
+    if !v.store {
+        return v;
+    }
+    for opt in [
+        fact.subject.as_deref(),
+        fact.entity_ref.as_deref(),
+        fact.when.as_deref(),
+        fact.valid_at.as_deref(),
+        fact.quote.as_deref(),
+        request.agent.as_deref(),
+        request.workspace.as_deref(),
+        request.document_ref.as_deref(),
+        request.chunk_hash.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let v = check(opt);
+        if !v.store {
+            return v;
+        }
+    }
+    if let Some(attrs) = &fact.structured_attributes {
+        for (k, val) in attrs {
+            let v = check(k);
+            if !v.store {
+                return v;
+            }
+            let v = check(val);
+            if !v.store {
+                return v;
+            }
+        }
+    }
+    if let Some(tags) = &fact.tags {
+        for tag in tags {
+            let v = check(tag);
+            if !v.store {
+                return v;
+            }
+        }
+    }
+    for (kind, target) in fact.relations.iter().chain(fact.links.iter()) {
+        let v = check(kind);
+        if !v.store {
+            return v;
+        }
+        let v = check(target);
+        if !v.store {
+            return v;
+        }
+    }
+    for src in &request.provenance.sources {
+        for s in [
+            src.session_key.as_str(),
+            src.quote.as_str(),
+            src.observed_at.as_str(),
+        ] {
+            let v = check(s);
+            if !v.store {
+                return v;
+            }
+        }
+        if let Some(tid) = &src.turn_id {
+            let v = check(tid);
+            if !v.store {
+                return v;
+            }
+        }
+    }
+    for link in &request.provenance.links {
+        let v = check(link.kind.as_str());
+        if !v.store {
+            return v;
+        }
+        let v = check(link.target_id.as_str());
+        if !v.store {
+            return v;
+        }
+    }
+    ScrubVerdict {
+        store: true,
+        reason: None,
+    }
 }
 
 /// The candidate's frontmatter view for the contradiction plan (the persisted

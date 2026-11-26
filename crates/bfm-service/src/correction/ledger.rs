@@ -410,11 +410,14 @@ pub struct CorrectionWrite {
     pub reason: CorrectionWriteReason,
 }
 
-/// `writeCorrection`.
-pub async fn write_correction(data_dir: &Path, event: &CorrectionEvent) -> CorrectionWrite {
+/// `writeCorrection`, returning any store error so transactional callers can roll back.
+pub async fn try_write_correction(
+    data_dir: &Path,
+    event: &CorrectionEvent,
+) -> Result<CorrectionWrite, StoreError> {
     let record = event.clone().into_record();
     let target = corrections_path(data_dir);
-    let result: Result<CorrectionWrite, StoreError> = one_per_file(&target, || async {
+    one_per_file(&target, || async {
         let raw = read_state(&target).await?;
         let mut lines: Vec<String> = raw
             .as_deref()
@@ -460,8 +463,12 @@ pub async fn write_correction(data_dir: &Path, event: &CorrectionEvent) -> Corre
             }
         }
     })
-    .await;
-    match result {
+    .await
+}
+
+/// `writeCorrection`.
+pub async fn write_correction(data_dir: &Path, event: &CorrectionEvent) -> CorrectionWrite {
+    match try_write_correction(data_dir, event).await {
         Ok(write) => write,
         Err(_) => {
             let _ = record_correction_dropped(data_dir).await;
