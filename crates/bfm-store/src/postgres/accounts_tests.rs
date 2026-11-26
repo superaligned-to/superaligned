@@ -168,7 +168,7 @@ async fn a_token_resolves_until_it_is_revoked_its_user_disabled_or_either_remove
 }
 
 #[tokio::test]
-async fn removing_a_user_removes_its_tokens_and_a_shared_hash_is_refused() {
+async fn a_removed_user_loses_its_tokens_hashes_may_move_and_a_shared_hash_is_refused() {
     let Some((url, schema)) = target() else {
         return;
     };
@@ -183,6 +183,30 @@ async fn removing_a_user_removes_its_tokens_and_a_shared_hash_is_refused() {
     .await;
     load(&accounts, &[], &[]).await;
     assert_eq!(find(&accounts, "t-ada").await, None);
+
+    let (mut one, mut two) = (
+        token("t-one", "ada", false, false),
+        token("t-two", "ada", true, false),
+    );
+    load(
+        &accounts,
+        std::slice::from_ref(&ada),
+        &[one.clone(), two.clone()],
+    )
+    .await;
+    std::mem::swap(&mut one.hash, &mut two.hash);
+    load(&accounts, std::slice::from_ref(&ada), &[one, two]).await;
+    assert_eq!(
+        find(&accounts, "t-one").await.map(|c| c.token).as_deref(),
+        Some("t-two")
+    );
+    assert_eq!(
+        find(&accounts, "t-two")
+            .await
+            .map(|c| c.catalog.has(CatalogScope::Admin)),
+        Some(false)
+    );
+    load(&accounts, &[], &[]).await;
 
     let mut twin = token("t-twin", "ada", false, false);
     twin.hash = token_hash("secret-of-t-ada");
