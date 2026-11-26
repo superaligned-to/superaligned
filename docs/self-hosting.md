@@ -192,7 +192,7 @@ Logs are one JSON object per line on stdout, with `ts`, `level`, `component` and
 
 - Namespaces are gone. A store with data under a namespace other than `default` refuses to start and prints the SQL that renames it. Back up the database, run the SQL, then start again. Remove `default_namespace` and `namespaces` from the configuration; profile ids go in a top-level `profiles` list.
 - Storage is PostgreSQL only. Move a SQLite store to PostgreSQL with 0.1 (`bfm migrate-store`) before upgrading.
-- The only model provider is an OpenAI-compatible endpoint: `llm_base_url`, `llm_api_key`, `model_fast`, `model_deep`. Remove `llm_provider` and the Codex, Claude and opencode settings.
+- The Codex, Claude and opencode settings are gone; remove them. `llm_provider` now takes the values in [configuration.md](configuration.md#models), and the default is an OpenAI-compatible endpoint: `llm_base_url`, `llm_api_key`, `model_fast`, `model_deep`.
 - Tuning settings became constants. A configuration that still holds a removed key fails with `Unrecognized key(s)` and names the key; delete it. [configuration.md](configuration.md) lists the settings that remain.
 - `ui_origins` is replaced by `public_url`. Browser access from other origins is removed, with the dashboard.
 - Settings are no longer stored in the database. A store that still holds a settings document refuses to start and prints the lines to copy into the config file and the SQL that deletes the document. Per-agent overrides are gone.
