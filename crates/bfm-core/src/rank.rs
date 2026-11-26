@@ -714,13 +714,13 @@ mod tests {
                 "elsewhere",
                 "The staging port is 8080.",
                 "team",
-                &[("workspace", "harbor".into())],
+                &[("site", "harbor".into())],
             ),
             mem(
                 "here",
                 "The staging port is 8080.",
                 "team",
-                &[("workspace", "atlas".into())],
+                &[("site", "atlas".into())],
             ),
         ];
         let boosted = |value: &str| {
@@ -728,7 +728,7 @@ mod tests {
                 &files,
                 &request(Weights {
                     boosts: vec![FieldBoost {
-                        field: "workspace".to_owned(),
+                        field: "site".to_owned(),
                         value: value.to_owned(),
                         factor: 1.3,
                     }],

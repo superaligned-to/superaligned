@@ -5,8 +5,8 @@
 
 use super::fixtures::*;
 use super::*;
-use crate::graph::store::GraphStore;
-use crate::source::MapSource;
+use bfm_core::graph::store::GraphStore;
+use bfm_core::source::MapSource;
 
 #[test]
 fn traversal_reaches_a_record_sharing_no_words_with_the_question() {
@@ -547,10 +547,10 @@ fn an_alias_merge_reaches_the_entity_card_and_the_graph() {
             &[("entityRef", "project:orbit".into())],
         ),
     ]);
-    let table = crate::entity_alias::build_alias_table(&[crate::entity_alias::AliasEntry {
+    let table = bfm_core::entity_alias::build_alias_table(&[bfm_core::entity_alias::AliasEntry {
         from: "project:orbit".to_owned(),
         to: "orbit".to_owned(),
-        verdict: crate::entity_alias::Verdict::Same,
+        verdict: bfm_core::entity_alias::Verdict::Same,
         at: String::new(),
         reason: None,
     }]);
@@ -584,7 +584,7 @@ fn the_graph_store_builds_the_view_a_recall_walks() {
         "team",
         &[("entityRef", "svc".into())],
     ));
-    let mut store = GraphStore::new(&source, None, &crate::vocab::FIXTURE);
+    let mut store = GraphStore::new(&source, None, &crate::FIXTURE);
     let view = store.view(&["team".to_owned()]);
     assert!(view.nodes.contains_key("m1"));
     assert!(view.nodes.contains_key("entity:svc"));
@@ -638,13 +638,14 @@ fn an_entity_named_in_the_prompt_seeds_the_walk_to_its_memories() {
 fn an_alias_in_the_prompt_seeds_the_entity_it_resolves_to() {
     let source = priya_corpus();
     let view = graph_view_for(&source, &["team".to_owned()]);
-    let aliases = crate::entity_alias::build_alias_table(&[crate::entity_alias::AliasEntry {
-        from: "Priyanka Rao".to_owned(),
-        to: "person:priya".to_owned(),
-        verdict: crate::entity_alias::Verdict::Same,
-        at: MAR.to_owned(),
-        reason: None,
-    }]);
+    let aliases =
+        bfm_core::entity_alias::build_alias_table(&[bfm_core::entity_alias::AliasEntry {
+            from: "Priyanka Rao".to_owned(),
+            to: "person:priya".to_owned(),
+            verdict: bfm_core::entity_alias::Verdict::Same,
+            at: MAR.to_owned(),
+            reason: None,
+        }]);
     let ask = RecallRequest::new("what does priyanka rao handle", "team").with_budget(6000, 1500);
     let seen = run_full(
         &source,

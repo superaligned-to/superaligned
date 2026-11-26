@@ -84,6 +84,8 @@ pub struct RankOut {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
+    /// The engine's ranking call: seed, merge, traverse, boost and diversify
+    /// the read set's memories for a prompt, under the request's weights.
     pub async fn rank(&self, context: &AccessContext<'_>, req: &RankIn) -> Result<RankOut, Fault> {
         let semantic_deadline = req
             .semantic_budget_ms

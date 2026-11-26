@@ -18,26 +18,27 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use serde::{Deserialize, Serialize};
-
-use crate::entity_alias::AliasTable;
-use crate::entity_recall::{EntityIndex, build_entity_section, build_entity_section_indexed};
-use crate::graph::traverse::{GraphView, TraversalHit, TraversalOptions};
-use crate::rank::{
+use bfm_core::entity_alias::AliasTable;
+use bfm_core::entity_index::EntityIndex;
+use bfm_core::graph::traverse::{GraphView, TraversalHit, TraversalOptions};
+use bfm_core::rank::{
     DroppedCandidate, FieldBoost, RankDeps, RankError, RankRequest, Ranked, Ranking, Weights, rank,
     rejection,
 };
+use bfm_core::search::port::{SearchBackend, SearchHit};
+use bfm_core::source::MemorySource;
+use bfm_core::temporal::{is_derived, iso_instant, parse_instant};
+use bfm_core::types::MemoryFile;
+use bfm_core::vocab::Vocabulary;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::entity_recall::{build_entity_section, build_entity_section_indexed};
 use crate::recall_bind::{BindInput, BindVerdict, analyse_bind};
 use crate::recall_budget::{
     AssembleResult, Budget, SectionBucket, SectionChunk, assemble_sections,
 };
 use crate::recall_sections::SectionId;
-use crate::search::port::{SearchBackend, SearchHit};
-use crate::source::MemorySource;
-use crate::temporal::{is_derived, iso_instant, parse_instant};
-use crate::types::MemoryFile;
-use crate::vocab::Vocabulary;
-use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -682,8 +683,8 @@ mod tests;
 #[cfg(test)]
 #[test]
 fn neighbours_use_the_graphs_thread_role() {
-    use crate::graph::store::build_view;
-    use crate::vocab::{EdgeDef, EdgeRole};
+    use bfm_core::graph::store::build_view;
+    use bfm_core::vocab::{EdgeDef, EdgeRole};
     use fixtures::{mem, source_of};
 
     let files = [

@@ -14,7 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::graph::traverse::TraversalTelemetry;
+use bfm_core::graph::traverse::TraversalTelemetry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

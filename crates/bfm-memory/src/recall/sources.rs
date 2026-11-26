@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::rank::{Ranked, merge_hits};
+use bfm_core::rank::{Ranked, merge_hits};
+use bfm_core::search::port::SearchHit;
+use bfm_core::source_turn::{SourceTurn, SourceTurns, linked_turn_ids};
+use bfm_ctxpack::estimate_tokens;
+
 use crate::recall::{day, day_label};
 use crate::recall_budget::SectionChunk;
-use crate::search::port::SearchHit;
-use crate::source_turn::{SourceTurn, SourceTurns, linked_turn_ids};
-use bfm_ctxpack::estimate_tokens;
 
 pub(super) const SOURCE_RADIUS: u32 = 1;
 pub(super) const SOURCE_SHARE: f64 = 0.5;
@@ -106,8 +107,8 @@ pub(super) fn source_chunks(
 mod tests {
     use super::super::fixtures::*;
     use super::super::*;
-    use crate::search::local::LocalSearchBackend;
-    use crate::source_turn::{SourceTurn, SourceTurns};
+    use bfm_core::search::local::LocalSearchBackend;
+    use bfm_core::source_turn::{SourceTurn, SourceTurns};
 
     fn turn(id: &str, session: &str, pos: u32, day: &str, text: &str) -> SourceTurn {
         SourceTurn {
@@ -140,7 +141,7 @@ mod tests {
             profile: None,
             aliases: None,
             entities: None,
-            vocab: &crate::vocab::FIXTURE,
+            vocab: &crate::FIXTURE,
         };
         let req = request("team").with_budget(budget * 4, budget);
         let seeds = TurnSeeds {

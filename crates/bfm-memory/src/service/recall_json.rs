@@ -1,14 +1,14 @@
 //! The JSON shape of a recall result and its trace.
 
 use bfm_core::graph::traverse::TraversalHit;
-use bfm_core::json::num;
+use bfm_core::json::{num, obj, s};
 use bfm_core::rank::DroppedCandidate;
-use bfm_core::recall::{RecallResult, RecallTrace, Scored};
 use bfm_core::search::port::SearchHit;
 use serde_json::Value;
 
-use super::agent::ResolvedSettings;
-use bfm_core::json::{obj, s};
+use crate::recall::{RecallResult, RecallTrace, Scored};
+
+use super::settings::ResolvedSettings;
 
 fn n(val: f64) -> Value {
     num(val)

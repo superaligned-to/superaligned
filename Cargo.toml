@@ -1,9 +1,9 @@
 # Memory — the Rust workspace.
 #
 # One workspace at the repository root, beside `apps/` (pnpm's workspace glob
-# `apps/*` never sees `crates/`). Six shipped crates in dependency order —
-# `core` <- `store` <- `service` <- `worker` <- `server` <- `cli` — plus one unpublished
-# tool crate, and the independently versioned publishable crates in `libs/`.
+# `apps/*` never sees `crates/`). Seven shipped crates in dependency order —
+# `core` <- `store` <- `service` <- `memory`, `worker` <- `server` <- `cli` — plus one
+# unpublished tool crate, and the independently versioned publishable crates in `libs/`.
 # One lockfile, one `target/`, one toolchain pin.
 #
 # The dependency table below is the single place versions live. Each entry
@@ -17,6 +17,7 @@ members = [
   "crates/bfm-core",
   "crates/bfm-store",
   "crates/bfm-service",
+  "crates/bfm-memory",
   "crates/bfm-worker",
   "crates/bfm-server",
   "crates/bfm-cli",
@@ -53,6 +54,7 @@ expect_used = "warn"
 bfm-core = { path = "crates/bfm-core", version = "0.2.0" }
 bfm-store = { path = "crates/bfm-store", version = "0.2.0" }
 bfm-service = { path = "crates/bfm-service", version = "0.2.0" }
+bfm-memory = { path = "crates/bfm-memory", version = "0.2.0" }
 bfm-worker = { path = "crates/bfm-worker", version = "0.2.0" }
 bfm-server = { path = "crates/bfm-server", version = "0.2.0" }
 bfm-cli = { path = "crates/bfm-cli", version = "0.2.0" }

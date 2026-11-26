@@ -7,9 +7,9 @@
 
 use super::fixtures::*;
 use super::*;
-use crate::json::num;
-use crate::rank::is_generic_recall_excluded;
-use crate::search::port::{SearchOutcome, SearchQuery};
+use bfm_core::json::num;
+use bfm_core::rank::is_generic_recall_excluded;
+use bfm_core::search::port::{SearchOutcome, SearchQuery};
 
 #[test]
 fn empty_prompts_and_task_notifications_are_skipped() {
@@ -256,7 +256,7 @@ struct DegradingBackend;
 
 impl SearchBackend for DegradingBackend {
     fn search(&mut self, _query: &SearchQuery) -> SearchOutcome {
-        SearchOutcome::Ok(crate::search::port::SearchOk {
+        SearchOutcome::Ok(bfm_core::search::port::SearchOk {
             lexical: vec![SearchHit {
                 id: "a".to_owned(),
                 score: 1.0,
@@ -285,7 +285,7 @@ fn a_total_search_failure_is_an_error_not_empty_context() {
         profile: None,
         aliases: None,
         entities: None,
-        vocab: &crate::vocab::FIXTURE,
+        vocab: &crate::FIXTURE,
     };
     match recall(deps, &request("team"), None) {
         Err(error) => assert_eq!(error.message, "index unavailable"),
@@ -307,7 +307,7 @@ fn a_vector_outage_returns_lexical_results_flagged_degraded() {
         profile: None,
         aliases: None,
         entities: None,
-        vocab: &crate::vocab::FIXTURE,
+        vocab: &crate::FIXTURE,
     };
     let result = match recall(deps, &request("team"), None) {
         Ok(result) => result,

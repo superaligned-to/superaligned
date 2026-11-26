@@ -6,12 +6,12 @@
 //! without the helper duplication a narrower split would force.
 
 use super::*;
-use crate::graph::store::{build_view, live_corpus};
-use crate::graph::traverse::GraphView;
-use crate::namespaces::namespace_set;
-use crate::search::local::LocalSearchBackend;
-use crate::source::MapSource;
-use crate::types::MemoryFrontmatter;
+use bfm_core::graph::store::{build_view, live_corpus};
+use bfm_core::graph::traverse::GraphView;
+use bfm_core::namespaces::namespace_set;
+use bfm_core::search::local::LocalSearchBackend;
+use bfm_core::source::MapSource;
+use bfm_core::types::MemoryFrontmatter;
 
 pub(super) const MAR: &str = "2026-03-01T00:00:00.000Z";
 pub(super) const JUN: &str = "2026-06-01T00:00:00.000Z";
@@ -67,7 +67,7 @@ pub(super) fn run_full<'a>(
         profile,
         aliases,
         entities: None,
-        vocab: &crate::vocab::FIXTURE,
+        vocab: &crate::FIXTURE,
     };
     recall(deps, request, None)
 }
@@ -88,7 +88,7 @@ pub(super) fn graph_view_for(source: &MapSource, namespaces: &[String]) -> Graph
     build_view(
         &live_corpus(source, &namespace_set(namespaces)),
         None,
-        &crate::vocab::FIXTURE,
+        &crate::FIXTURE,
     )
 }
 

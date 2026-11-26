@@ -1,6 +1,6 @@
 //! `bfm-core` — the pure domain layer.
 //!
-//! Types, frontmatter, content hashing, chunking, recall assembly,
+//! Types, frontmatter, content hashing, chunking, candidate ranking,
 //! BM25/local search, graph operations, and quality math.
 //! Namespace identifiers and their encodings are data utilities; configured
 //! namespace selection stays in the service layer. Authorization context is
@@ -14,7 +14,7 @@ pub mod compat;
 pub mod content_hash;
 pub mod correction;
 pub mod entity_alias;
-pub mod entity_recall;
+pub mod entity_index;
 pub mod entity_type;
 pub mod frontmatter;
 pub mod graph;
@@ -25,10 +25,6 @@ pub mod metrics;
 pub mod namespaces;
 pub mod pagination;
 pub mod rank;
-pub mod recall;
-pub mod recall_bind;
-pub mod recall_budget;
-pub mod recall_sections;
 pub mod scrub;
 pub mod search;
 pub mod source;

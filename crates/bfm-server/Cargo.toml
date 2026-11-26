@@ -18,6 +18,7 @@ workspace = true
 [dependencies]
 # The reasons and the ceiling live in scripts/check-crates.mjs.
 bfm-core = { workspace = true }
+bfm-memory = { workspace = true }
 bfm-service = { workspace = true }
 bfm-worker = { workspace = true }
 bfm-store = { workspace = true }
