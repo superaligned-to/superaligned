@@ -47,6 +47,20 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
     }
 }
 
+impl<S: StorageLike + 'static> Clone for ServiceDeps<S> {
+    fn clone(&self) -> Self {
+        Self {
+            cfg: self.cfg.clone(),
+            profile_dir: self.profile_dir.clone(),
+            storage: Arc::clone(&self.storage),
+            embeddings: self.embeddings.clone(),
+            never_store: self.never_store.clone(),
+            log: self.log.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+}
+
 pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) cfg: Config,
     pub(crate) data_dir: PathBuf,
