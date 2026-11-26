@@ -48,6 +48,23 @@ pub async fn record_fingerprint(data_dir: &Path, fingerprint: &str) -> Result<()
     write_state_file(&marker_path(data_dir, fingerprint), "1").await
 }
 
+/// Reads the stored idempotency marker payload for `fingerprint`, if one exists.
+pub async fn read_fingerprint_payload(
+    data_dir: &Path,
+    fingerprint: &str,
+) -> Result<Option<String>, StoreError> {
+    read_state(&marker_path(data_dir, fingerprint)).await
+}
+
+/// Records an idempotency marker with an associated serialized payload.
+pub async fn record_fingerprint_payload(
+    data_dir: &Path,
+    fingerprint: &str,
+    payload: &str,
+) -> Result<(), StoreError> {
+    write_state_file(&marker_path(data_dir, fingerprint), payload).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +128,32 @@ mod tests {
         assert_ne!(
             write_lock_path(Path::new("/data"), "alpha"),
             write_lock_path(Path::new("/data"), "beta")
+        );
+    }
+
+    #[tokio::test]
+    async fn payload_fingerprints_round_trip_and_count_as_present() {
+        let dir = crate::tests_support::temp_store("memory-idempotency-payload-");
+        assert!(
+            read_fingerprint_payload(dir.path(), "batch-1")
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .is_none()
+        );
+        record_fingerprint_payload(dir.path(), "batch-1", r#"{"revision":"1"}"#)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            has_fingerprint(dir.path(), "batch-1")
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+        );
+        assert_eq!(
+            read_fingerprint_payload(dir.path(), "batch-1")
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .as_deref(),
+            Some(r#"{"revision":"1"}"#)
         );
     }
 }

@@ -2,6 +2,7 @@
 
 mod admin_reads;
 mod agent;
+mod batch;
 mod clock;
 mod deps;
 mod graph;
@@ -39,3 +40,8 @@ pub(crate) use settings::Eff;
 pub use sources::TurnIndex;
 pub use vectors::{ArmedSearch, VectorHalf, arm_one, node_vectors, snapshot};
 pub use write::{WriteRequest, Written, tag_of};
+pub use batch::{
+    BatchAddLinksOp, BatchMutation, BatchOpResult, BatchRetractOp, BatchUpdateAttributesOp,
+    BatchWriteOp, MutationBatchOutcome, MutationBatchRequest, WriteCondition,
+    screen_edge_for_batch,
+};

@@ -187,6 +187,53 @@ impl SupersessionPatch {
     }
 }
 
+/// The lifecycle patch a retraction writes: `invalid_at` and `supersessionCause`
+/// without a successor, plus an optional human/operator reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetractionPatch {
+    pub invalid_at: String,
+    pub cause: SupersessionCause,
+    pub reason: Option<String>,
+}
+
+#[must_use]
+pub fn retraction_patch(
+    invalid_at: impl Into<String>,
+    cause: SupersessionCause,
+    reason: Option<String>,
+) -> RetractionPatch {
+    RetractionPatch {
+        invalid_at: invalid_at.into(),
+        cause,
+        reason: reason
+            .map(|r| r.trim().to_owned())
+            .filter(|r| !r.is_empty()),
+    }
+}
+
+impl RetractionPatch {
+    #[must_use]
+    pub fn fields(&self) -> Vec<(&'static str, Value)> {
+        let mut fields = vec![
+            ("invalid_at", Value::String(self.invalid_at.clone())),
+            (
+                "supersessionCause",
+                Value::String(self.cause.as_str().to_owned()),
+            ),
+        ];
+        if let Some(reason) = &self.reason {
+            fields.push(("retractionReason", Value::String(reason.clone())));
+        }
+        fields
+    }
+
+    pub fn apply(&self, fm: &mut MemoryFrontmatter) {
+        for (key, value) in self.fields() {
+            fm.set(key, value);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,6 +582,29 @@ mod tests {
                 "invalid_at",
                 "supersessionCause"
             ]
+        );
+    }
+
+    #[test]
+    fn the_retraction_patch_sets_invalid_at_cause_and_optional_reason_without_a_successor() {
+        let patch = retraction_patch(
+            "2026-06-01T00:00:00.000Z",
+            SupersessionCause::Correction,
+            Some("  no longer true  ".to_owned()),
+        );
+        let mut fm = frontmatter("mem-old", &[]);
+        patch.apply(&mut fm);
+        assert_eq!(fm.invalid_at(), Some("2026-06-01T00:00:00.000Z"));
+        assert_eq!(fm.superseded_by(), None);
+        assert_eq!(fm.supersession_cause(), Some(SupersessionCause::Correction));
+        assert_eq!(
+            fm.get("retractionReason").and_then(Value::as_str),
+            Some("no longer true")
+        );
+        let lc = crate::temporal::lifecycle_of(&fm);
+        assert_eq!(
+            lc.map(|e| e.kind),
+            Some(crate::temporal::LifecycleKind::Retracted)
         );
     }
 }

@@ -48,6 +48,8 @@ pub struct MemoryWriteInput {
     /// Ids this claim was concluded from. Present only on a derived memory.
     pub derived_from: Option<Vec<String>>,
     pub source_turn_ids: Option<Vec<String>>,
+    /// The authenticated actor (`principal`, `token`, `on_behalf_of`) that submitted this write.
+    pub actor: Option<crate::access::Actor>,
 }
 
 /// The envelope context.
@@ -337,6 +339,11 @@ pub fn compose_memory_envelope_in(
     frontmatter.set("threadId", thread_id);
     if let Some(agent) = &input.agent {
         frontmatter.set("agent", agent.clone());
+    }
+    if let Some(actor) = &input.actor
+        && let Ok(val) = serde_json::to_value(actor)
+    {
+        frontmatter.set("actor", val);
     }
     if let Some(workspace) = &input.workspace {
         frontmatter.set("workspace", workspace.clone());

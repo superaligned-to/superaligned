@@ -11,7 +11,9 @@
 
 use std::sync::LazyLock;
 
+use bfm_core::types::MemoryFrontmatter;
 use regex::{Regex, RegexBuilder};
+use serde_json::{Map, Value};
 
 /// Compiles an operator-supplied pattern: always case-insensitive, Rust regex
 /// syntax. Look-around and backreferences are refused.
@@ -217,6 +219,89 @@ pub fn screen_content(content: &str, never_store: &[NeverStoreRule]) -> ScrubVer
     }
 }
 
+/// Recursively screens every string (including object keys) inside a JSON [`Value`].
+#[must_use]
+pub fn screen_value(value: &Value, never_store: &[NeverStoreRule]) -> ScrubVerdict {
+    match value {
+        Value::String(text) => screen_content(text, never_store),
+        Value::Array(items) => {
+            for item in items {
+                let verdict = screen_value(item, never_store);
+                if !verdict.store {
+                    return verdict;
+                }
+            }
+            ScrubVerdict {
+                store: true,
+                reason: None,
+            }
+        }
+        Value::Object(map) => screen_map(map, never_store),
+        Value::Null | Value::Bool(_) | Value::Number(_) => ScrubVerdict {
+            store: true,
+            reason: None,
+        },
+    }
+}
+
+fn screen_map(map: &Map<String, Value>, never_store: &[NeverStoreRule]) -> ScrubVerdict {
+    for (key, value) in map {
+        let key_verdict = screen_content(key, never_store);
+        if !key_verdict.store {
+            return key_verdict;
+        }
+        let val_verdict = screen_value(value, never_store);
+        if !val_verdict.store {
+            return val_verdict;
+        }
+    }
+    ScrubVerdict {
+        store: true,
+        reason: None,
+    }
+}
+
+/// Screens `content` and every string property in `frontmatter` (keys and values).
+#[must_use]
+pub fn screen_frontmatter_and_content(
+    content: &str,
+    frontmatter: &MemoryFrontmatter,
+    never_store: &[NeverStoreRule],
+) -> ScrubVerdict {
+    let content_verdict = screen_content(content, never_store);
+    if !content_verdict.store {
+        return content_verdict;
+    }
+    for (key, value) in frontmatter.entries() {
+        let key_verdict = screen_content(key, never_store);
+        if !key_verdict.store {
+            return key_verdict;
+        }
+        let val_verdict = screen_value(value, never_store);
+        if !val_verdict.store {
+            return val_verdict;
+        }
+    }
+    ScrubVerdict {
+        store: true,
+        reason: None,
+    }
+}
+
+/// Screens an edge's `kind` and every key/value in its `properties`.
+#[must_use]
+pub fn screen_edge_properties(
+    kind: &str,
+    properties: &Map<String, Value>,
+    never_store: &[NeverStoreRule],
+) -> ScrubVerdict {
+    let kind_verdict = screen_content(kind, never_store);
+    if !kind_verdict.store {
+        return kind_verdict;
+    }
+    screen_map(properties, never_store)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,5 +402,42 @@ mod tests {
             error.message()
         );
         assert!(never_store_rule("(?=x)").is_err());
+    }
+
+    #[test]
+    fn screen_value_and_edge_properties_catch_nested_credentials_and_rules() {
+        let rule = rule("forbidden_token");
+        let rules = std::slice::from_ref(&rule);
+
+        let nested = serde_json::json!({
+            "structuredAttributes": {
+                "api_key": "sk-abcdefghij0123456789xy"
+            }
+        });
+        let v = screen_value(&nested, rules);
+        assert!(!v.store);
+        assert_eq!(v.reason.as_deref(), Some("credential shape: openai-key"));
+
+        let in_key = serde_json::json!({
+            "forbidden_token": "harmless"
+        });
+        let v = screen_value(&in_key, rules);
+        assert!(!v.store);
+        assert_eq!(
+            v.reason.as_deref(),
+            Some("never-store rule: forbidden_token")
+        );
+
+        let mut edge_props = Map::new();
+        edge_props.insert(
+            "note".to_owned(),
+            Value::String("postgres://user:hunter2@host/db".to_owned()),
+        );
+        let v = screen_edge_properties("related", &edge_props, rules);
+        assert!(!v.store);
+        assert_eq!(
+            v.reason.as_deref(),
+            Some("credential shape: url-with-password")
+        );
     }
 }

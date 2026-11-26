@@ -4,8 +4,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use bfm_core::correction::{DetectedCorrection, Polarity};
-use bfm_core::supersession::supersession_key;
-use bfm_core::supersession::supersession_patch;
+use bfm_core::supersession::{retraction_patch, supersession_key, supersession_patch};
 use bfm_core::temporal::{is_current, parse_instant};
 use bfm_core::types::{MemoryFile, MemoryFrontmatter, SupersessionCause};
 use bfm_core::vocab::Vocabulary;
@@ -121,7 +120,7 @@ enum Relabel {
     Burst,
 }
 
-fn count_applied_in(records: &[CorrectionRecord], namespace: &str, at: &str) -> usize {
+pub(crate) fn count_applied_in(records: &[CorrectionRecord], namespace: &str, at: &str) -> usize {
     let now_ms = parse_instant(at).unwrap_or(f64::NAN);
     let since = now_ms - CORRECTION_BURST_WINDOW_MS;
     records
@@ -628,7 +627,10 @@ pub async fn apply_note_correction<S: StorageLike>(
         ));
         successor = Some(written);
     } else {
-        patch.set("invalid_at", at.clone());
+        let retraction = retraction_patch(at.clone(), SupersessionCause::Correction, None);
+        for (key, value) in retraction.fields() {
+            patch.set(key, value);
+        }
     }
 
     let outcome = match close_by_id(storage, data_dir, &event, &patch, &input.id).await? {
