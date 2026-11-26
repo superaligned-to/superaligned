@@ -216,6 +216,6 @@ impl Bench {
             entities: None,
             vocab: &vocab,
         };
-        recall(deps, &rreq).map_err(|e| e.message)
+        recall(deps, &rreq, None).map_err(|e| e.message)
     }
 }

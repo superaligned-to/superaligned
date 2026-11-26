@@ -2,7 +2,8 @@
 
 use bfm_core::graph::traverse::TraversalHit;
 use bfm_core::json::num;
-use bfm_core::recall::{DroppedCandidate, RecallResult, RecallTrace, Scored};
+use bfm_core::rank::DroppedCandidate;
+use bfm_core::recall::{RecallResult, RecallTrace, Scored};
 use bfm_core::search::port::SearchHit;
 use serde_json::Value;
 

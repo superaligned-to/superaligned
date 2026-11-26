@@ -24,6 +24,7 @@ pub mod log;
 pub mod metrics;
 pub mod namespaces;
 pub mod pagination;
+pub mod rank;
 pub mod recall;
 pub mod recall_bind;
 pub mod recall_budget;

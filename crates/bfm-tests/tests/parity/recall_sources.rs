@@ -1,4 +1,4 @@
-use bfm_core::recall::{RecallDeps, RecallRequest, TurnSeeds, assembly_sourced, seed_stage};
+use bfm_core::recall::{RecallDeps, RecallRequest, TurnSeeds, recall};
 use bfm_core::search::local::LocalSearchBackend;
 use bfm_core::search::port::SearchHit;
 use bfm_core::source::MapSource;
@@ -63,7 +63,7 @@ fn source_turns_pack_beside_the_memories_that_cite_them() {
     let budget = case["budgetTokens"].as_i64().unwrap_or(1000);
     let request = RecallRequest::new(text(&case, "prompt"), ns).with_budget(budget * 4, budget);
     let mut search = LocalSearchBackend::new(&source);
-    let mut deps = RecallDeps {
+    let deps = RecallDeps {
         source: &source,
         search: &mut search,
         mmr_lambda: 0.7,
@@ -75,7 +75,6 @@ fn source_turns_pack_beside_the_memories_that_cite_them() {
         entities: None,
         vocab: &bfm_tests::vocab(),
     };
-    let seeded = seed_stage(&mut deps, &request).unwrap_or_else(|e| panic!("{e}"));
     let seeds = TurnSeeds {
         turns: &turns,
         lexical: case["turnHits"]
@@ -89,7 +88,6 @@ fn source_turns_pack_beside_the_memories_that_cite_them() {
             .collect(),
         vector: Vec::new(),
     };
-    let got =
-        assembly_sourced(&deps, &request, &seeded, Some(&seeds)).unwrap_or_else(|e| panic!("{e}"));
+    let got = recall(deps, &request, Some(&seeds)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(got.context, text(&case, "context"));
 }

@@ -44,10 +44,7 @@ pub(super) fn request(namespace: &str) -> RecallRequest {
         .with_budget(4000, 1000)
 }
 
-pub(super) fn run(
-    source: &MapSource,
-    request: &RecallRequest,
-) -> Result<RecallResult, RecallError> {
+pub(super) fn run(source: &MapSource, request: &RecallRequest) -> Result<RecallResult, RankError> {
     run_full(source, request, None, None, None, None)
 }
 
@@ -58,7 +55,7 @@ pub(super) fn run_full<'a>(
     graph_options: Option<&'a GraphRecallOptions>,
     profile: Option<&'a str>,
     aliases: Option<&'a AliasTable>,
-) -> Result<RecallResult, RecallError> {
+) -> Result<RecallResult, RankError> {
     let mut search = LocalSearchBackend::new(source);
     let deps = RecallDeps {
         source,
@@ -72,7 +69,7 @@ pub(super) fn run_full<'a>(
         entities: None,
         vocab: &crate::vocab::FIXTURE,
     };
-    recall(deps, request)
+    recall(deps, request, None)
 }
 
 pub(super) fn ids(result: &RecallResult) -> Vec<String> {

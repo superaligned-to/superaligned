@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::recall::{Ranked, day, day_label, merge_hits};
+use crate::rank::{Ranked, merge_hits};
+use crate::recall::{day, day_label};
 use crate::recall_budget::SectionChunk;
 use crate::search::port::SearchHit;
 use crate::source_turn::{SourceTurn, SourceTurns, linked_turn_ids};
@@ -129,7 +130,7 @@ mod tests {
         let source = source_of(facts);
         let mut search = LocalSearchBackend::new(&source);
         let all = SourceTurns::new(turns);
-        let mut deps = RecallDeps {
+        let deps = RecallDeps {
             source: &source,
             search: &mut search,
             mmr_lambda: 0.7,
@@ -142,7 +143,6 @@ mod tests {
             vocab: &crate::vocab::FIXTURE,
         };
         let req = request("team").with_budget(budget * 4, budget);
-        let seeded = seed_stage(&mut deps, &req).unwrap_or_else(|e| panic!("{e}"));
         let seeds = TurnSeeds {
             turns: &all,
             lexical: hits
@@ -154,7 +154,7 @@ mod tests {
                 .collect(),
             vector: Vec::new(),
         };
-        assembly_sourced(&deps, &req, &seeded, Some(&seeds))
+        recall(deps, &req, Some(&seeds))
             .unwrap_or_else(|e| panic!("{e}"))
             .context
     }

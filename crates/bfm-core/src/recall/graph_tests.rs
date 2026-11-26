@@ -659,19 +659,6 @@ fn an_alias_in_the_prompt_seeds_the_entity_it_resolves_to() {
 }
 
 #[test]
-fn a_short_or_unnamed_entity_never_seeds() {
-    let source = source_of(&[mem(
-        "x",
-        "unrelated words",
-        "team",
-        &[("entityRef", "ui".into())],
-    )]);
-    let view = graph_view_for(&source, &["team".to_owned()]);
-    assert!(entity_seeds(&view, "fix the ui", None).is_empty());
-    assert!(entity_seeds(&view, "nothing named here", None).is_empty());
-}
-
-#[test]
 fn a_winner_packs_with_its_adjacent_turns_in_time_order_and_dated() {
     let turn = |id: &str, content: &str, created: &str, over: &[(&str, Value)]| {
         let mut fields = vec![("threadId", "t1".into()), ("created", created.into())];

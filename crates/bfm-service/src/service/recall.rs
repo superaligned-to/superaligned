@@ -4,9 +4,10 @@ use std::collections::HashMap;
 
 use bfm_core::access::AccessContext;
 use bfm_core::json::num;
+use bfm_core::rank::{RankDeps, RankRequest, rank_seeded, seed_stage};
 use bfm_core::recall::{
-    RecallDeps, RecallRequest, RecallResult, Surface, TurnSeeds, abstain_below, assembly_sourced,
-    cap_of, seed_stage, seed_width,
+    PackDeps, RecallRequest, RecallResult, Surface, TurnSeeds, abstain_below, cap_of, mmr_depth,
+    pack, seed_width, weights,
 };
 use bfm_core::search::port::SearchHit;
 use bfm_core::source::MemorySource;
@@ -279,26 +280,47 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 .collect(),
             vector: turn_vectors.unwrap_or_default(),
         });
+        let graph_options = graph_options_of(&settings, req.overrides.max_nodes);
         let mut result = {
             let mut search = ArmedSearch::new(&proj.snap, vectors)
                 .primed(proj.key.clone(), proj.bm25.clone())
                 .with_lexical(&proj.key, &prompt, width, lexical);
-            let mut deps = RecallDeps {
+            let rank_req = RankRequest {
+                prompt: prompt.clone(),
+                namespace: context.write_namespace.to_owned(),
+                namespaces: Some(context.read_namespaces.to_vec()),
+                as_of_ms,
+                width,
+                depth: mmr_depth(limit, settings.budget_tokens as i64),
+                include_derived: req.overrides.include_derived,
+                graph: Some(graph_options),
+                weights: weights(settings.mmr_lambda, req.workspace.as_deref()),
+            };
+            let mut deps = RankDeps {
                 source: &proj.snap,
                 search: &mut search,
-                mmr_lambda: settings.mmr_lambda,
                 now_ms,
                 graph: Some(proj.graph()),
-                graph_options: Some(graph_options_of(&settings, req.overrides.max_nodes)),
-                profile: None,
                 aliases: Some(&proj.aliases),
-                entities: Some(proj.entity_index()),
-                vocab: &self.vocab,
             };
-            let seeded = seed_stage(&mut deps, &rreq).map_err(|e| Fault::internal(e.message))?;
+            let seeded =
+                seed_stage(&mut deps, &rank_req).map_err(|e| Fault::internal(e.message))?;
             laps.lap("seed");
-            assembly_sourced(&deps, &rreq, &seeded, turn_seeds.as_ref())
-                .map_err(|e| Fault::internal(e.message))?
+            let ranking = rank_seeded(&deps, &rank_req, seeded);
+            pack(
+                &PackDeps {
+                    source: &proj.snap,
+                    graph: Some(proj.graph()),
+                    graph_options: Some(graph_options),
+                    profile: None,
+                    aliases: Some(&proj.aliases),
+                    entities: Some(proj.entity_index()),
+                    vocab: &self.vocab,
+                },
+                &rreq,
+                ranking,
+                turn_seeds.as_ref(),
+            )
         };
         laps.lap("assembly");
         let turn_vector = turn_seeds

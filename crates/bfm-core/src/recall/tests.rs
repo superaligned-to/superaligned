@@ -8,6 +8,8 @@
 use super::fixtures::*;
 use super::*;
 use crate::json::num;
+use crate::rank::is_generic_recall_excluded;
+use crate::search::port::{SearchOutcome, SearchQuery};
 
 #[test]
 fn empty_prompts_and_task_notifications_are_skipped() {
@@ -285,7 +287,7 @@ fn a_total_search_failure_is_an_error_not_empty_context() {
         entities: None,
         vocab: &crate::vocab::FIXTURE,
     };
-    match recall(deps, &request("team")) {
+    match recall(deps, &request("team"), None) {
         Err(error) => assert_eq!(error.message, "index unavailable"),
         Ok(_) => panic!("expected a failure"),
     }
@@ -307,7 +309,7 @@ fn a_vector_outage_returns_lexical_results_flagged_degraded() {
         entities: None,
         vocab: &crate::vocab::FIXTURE,
     };
-    let result = match recall(deps, &request("team")) {
+    let result = match recall(deps, &request("team"), None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -368,126 +370,6 @@ fn entity_association_returns_related_facts_with_no_edge_store_present() {
 }
 
 #[test]
-fn recall_without_a_graph_returns_the_seeds_unchanged() {
-    let seeds = vec![
-        SearchHit {
-            id: "a".to_owned(),
-            score: 1.0,
-        },
-        SearchHit {
-            id: "b".to_owned(),
-            score: 0.5,
-        },
-    ];
-    assert_eq!(
-        expand_via_graph(None, None, &seeds, JUL_MS, None, None),
-        seeds
-    );
-}
-
-fn hit(id: &str, score: f64) -> SearchHit {
-    SearchHit {
-        id: id.to_owned(),
-        score,
-    }
-}
-
-#[test]
-fn merging_scales_bm25_into_the_cosine_range() {
-    let merged = merge_hits(&[hit("a", 40.0)], &[hit("b", 0.9)]);
-    assert_eq!(merged, [hit("a", 1.0), hit("b", 0.9)]);
-}
-
-#[test]
-fn merging_rewards_agreement_and_scales_the_top_hit_to_one() {
-    let merged = merge_hits(
-        &[hit("a", 40.0), hit("b", 30.0)],
-        &[hit("b", 0.9), hit("c", 0.8)],
-    );
-    let order: Vec<&str> = merged.iter().map(|h| h.id.as_str()).collect();
-    assert_eq!(order, ["b", "a", "c"]);
-    let top = 0.75 + 0.9;
-    assert!((merged[0].score - 1.0).abs() < 1e-12);
-    assert!((merged[1].score - 1.0 / top).abs() < 1e-12);
-    assert!((merged[2].score - 0.8 / top).abs() < 1e-12);
-}
-
-#[test]
-fn merging_counts_an_id_once_per_side_at_its_best_score() {
-    let merged = merge_hits(&[hit("a", 10.0), hit("a", 2.0), hit("b", 1.0)], &[]);
-    assert_eq!(merged, [hit("a", 1.0), hit("b", 0.1)]);
-}
-
-#[test]
-fn merge_order_is_deterministic_including_ties() {
-    let a = merge_hits(
-        &[
-            SearchHit {
-                id: "zulu".to_owned(),
-                score: 1.0,
-            },
-            SearchHit {
-                id: "alpha".to_owned(),
-                score: 1.0,
-            },
-        ],
-        &[],
-    );
-    assert_eq!(
-        a.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>(),
-        ["alpha", "zulu"]
-    );
-    let b = merge_hits(
-        &[
-            SearchHit {
-                id: "alpha".to_owned(),
-                score: 1.0,
-            },
-            SearchHit {
-                id: "zulu".to_owned(),
-                score: 1.0,
-            },
-        ],
-        &[],
-    );
-    assert_eq!(a, b);
-}
-
-#[test]
-fn boost_lifts_important_and_recent_memories() {
-    let plain_file = mem("x", "x", "team", &[]);
-    let plain = boost(&plain_file, 1.0, APR_MS);
-    let important = boost(
-        &mem(
-            "x",
-            "x",
-            "team",
-            &[(
-                "importance",
-                serde_json::from_str::<Value>(
-                    "{\"score\":1,\"level\":\"critical\",\"reasons\":[]}",
-                )
-                .unwrap_or(Value::Null),
-            )],
-        ),
-        1.0,
-        APR_MS,
-    );
-    assert!(important > plain);
-    assert_eq!(
-        boost(
-            &mem("x", "x", "team", &[("accessCount", num(20.0))]),
-            1.0,
-            APR_MS
-        ),
-        plain
-    );
-    // The recency term falls with age: March is closer to April than to
-    // July.
-    assert!(boost(&plain_file, 1.0, APR_MS) > boost(&plain_file, 1.0, JUL_MS));
-}
-
-#[test]
 fn counting_an_access_does_not_change_the_next_recall() {
     let build = |counts: [f64; 3]| {
         let files: Vec<MemoryFile> = ["a", "b", "c"]
@@ -515,53 +397,6 @@ fn counting_an_access_does_not_change_the_next_recall() {
     assert_eq!(ids(&first), ["a", "b", "c"]);
     assert_eq!(ids(&first), ids(&later));
     assert_eq!(first.context, later.context);
-}
-
-#[test]
-fn diversification_prefers_a_different_memory_over_a_near_duplicate() {
-    let ranked = vec![
-        Ranked {
-            file: mem(
-                "a",
-                "the staging cluster runs on port three thousand",
-                "team",
-                &[],
-            ),
-            score: 1.0,
-        },
-        Ranked {
-            file: mem(
-                "b",
-                "the staging cluster runs on port three thousand also",
-                "team",
-                &[],
-            ),
-            score: 0.99,
-        },
-        Ranked {
-            file: mem(
-                "c",
-                "the billing service uses a completely different stack",
-                "team",
-                &[],
-            ),
-            score: 0.8,
-        },
-    ];
-    let picked = diversify(&ranked, 0.5, 2);
-    assert_eq!(
-        picked
-            .iter()
-            .map(|entry| entry.file.frontmatter.id().unwrap_or_default())
-            .collect::<Vec<_>>(),
-        ["a", "c"],
-        "the near-duplicate is skipped for the diverse one"
-    );
-}
-
-#[test]
-fn a_zero_limit_diversifies_to_nothing() {
-    assert!(diversify(&[], 0.7, 0).is_empty());
 }
 
 #[test]
@@ -1009,7 +844,7 @@ fn a_memory_from_the_callers_workspace_wins_a_tie_and_others_still_recall() {
         ),
     ];
     let source = source_of(&files);
-    let ids = |workspace: Option<&str>| -> Result<Vec<String>, RecallError> {
+    let ids = |workspace: Option<&str>| -> Result<Vec<String>, RankError> {
         let mut req = request("team");
         req.workspace = workspace.map(str::to_owned);
         Ok(run(&source, &req)?

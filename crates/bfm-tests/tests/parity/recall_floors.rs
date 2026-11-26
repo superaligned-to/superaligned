@@ -189,7 +189,7 @@ fn run_query(
         budget_tokens: BUDGET_TOKENS,
         ..RecallRequest::new(query, NAMESPACE)
     };
-    match recall(deps, &request) {
+    match recall(deps, &request, None) {
         Ok(result) => QueryOutcome {
             ranked: result
                 .included_memories
