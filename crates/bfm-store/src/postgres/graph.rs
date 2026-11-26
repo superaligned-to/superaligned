@@ -10,9 +10,9 @@ use crate::port::StoreError;
 
 const BACKFILL_BATCH: i64 = 500;
 
-const SELECT_FACTS: &str = "select n.id, n.namespace, n.created_ms, n.indexable, n.valid_at, n.invalid_at, n.importance, n.confidence, n.entity, n.thread, n.superseded_by, e.kinds, e.targets, r.types as rtypes, r.targets as rtargets from graph_nodes n left join lateral (select array_agg(kind order by ord) as kinds, array_agg(target order by ord) as targets from graph_edges g where g.memory_id = n.id) e on true left join lateral (select array_agg(type order by ord) as types, array_agg(target order by ord) as targets from entity_relations x where x.memory_id = n.id) r on true where n.";
+const SELECT_FACTS: &str = "select n.id, m.frontmatter->>'namespace', n.created_ms, n.indexable, n.valid_at, n.invalid_at, n.importance, n.confidence, n.entity, n.thread, n.superseded_by, e.kinds, e.targets, r.types as rtypes, r.targets as rtargets from graph_nodes n join memories m on m.id = n.id left join lateral (select array_agg(kind order by ord) as kinds, array_agg(target order by ord) as targets from graph_edges g where g.memory_id = n.id) e on true left join lateral (select array_agg(type order by ord) as types, array_agg(target order by ord) as targets from entity_relations x where x.memory_id = n.id) r on true where ";
 
-const UPSERT_NODE: &str = "insert into graph_nodes(id, namespace, created_ms, indexable, valid_at, invalid_at, importance, confidence, entity, thread, superseded_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) on conflict (id) do update set namespace = excluded.namespace, created_ms = excluded.created_ms, indexable = excluded.indexable, valid_at = excluded.valid_at, invalid_at = excluded.invalid_at, importance = excluded.importance, confidence = excluded.confidence, entity = excluded.entity, thread = excluded.thread, superseded_by = excluded.superseded_by";
+const UPSERT_NODE: &str = "insert into graph_nodes(id, created_ms, indexable, valid_at, invalid_at, importance, confidence, entity, thread, superseded_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) on conflict (id) do update set created_ms = excluded.created_ms, indexable = excluded.indexable, valid_at = excluded.valid_at, invalid_at = excluded.invalid_at, importance = excluded.importance, confidence = excluded.confidence, entity = excluded.entity, thread = excluded.thread, superseded_by = excluded.superseded_by";
 
 const DELETE_EDGES: &str = "delete from graph_edges where memory_id = $1";
 
@@ -22,9 +22,9 @@ const DELETE_RELATIONS: &str = "delete from entity_relations where memory_id = $
 
 const INSERT_RELATIONS: &str = "insert into entity_relations(memory_id, ord, type, target) select * from unnest($1::text[], $2::integer[], $3::text[], $4::text[]) on conflict do nothing";
 
-const INSERT_NODES: &str = "insert into graph_nodes(id, namespace, created_ms, indexable, valid_at, invalid_at, importance, confidence, entity, thread, superseded_by) select * from unnest($1::text[], $2::text[], $3::float8[], $4::boolean[], $5::text[], $6::text[], $7::float8[], $8::float8[], $9::text[], $10::text[], $11::text[]) on conflict do nothing";
+const INSERT_NODES: &str = "insert into graph_nodes(id, created_ms, indexable, valid_at, invalid_at, importance, confidence, entity, thread, superseded_by) select * from unnest($1::text[], $2::float8[], $3::boolean[], $4::text[], $5::text[], $6::float8[], $7::float8[], $8::text[], $9::text[], $10::text[]) on conflict do nothing";
 
-const UNGRAPHED: &str = "select m.id, m.namespace, m.frontmatter::text, '' from memories m where not exists (select 1 from graph_nodes g where g.id = m.id) order by m.id limit $1 for update of m";
+const UNGRAPHED: &str = "select m.id, m.frontmatter::text from memories m where not exists (select 1 from graph_nodes g where g.id = m.id) order by m.id limit $1 for update of m";
 
 #[derive(Default)]
 struct Edges<'a> {
@@ -105,7 +105,6 @@ impl Backend {
                 UPSERT_NODE,
                 &[
                     &f.id,
-                    &f.namespace,
                     &f.created_ms,
                     &f.indexable,
                     &f.valid_at,
@@ -167,17 +166,17 @@ fn facts_of(row: &Row) -> GraphFacts {
 }
 
 impl PostgresStorage {
-    /// The stored facts whose `column` is one of `values`, edges folded in by
+    /// The stored facts whose `field` is one of `values`, edges folded in by
     /// the same statement so a concurrent write is seen whole or not at all.
     pub(super) async fn stored_graph(
         &self,
-        column: &str,
+        field: &str,
         values: &[String],
     ) -> Result<Vec<GraphFacts>, StoreError> {
         if values.is_empty() {
             return Ok(Vec::new());
         }
-        let sql = format!("{SELECT_FACTS}{column} = any($1)");
+        let sql = format!("{SELECT_FACTS}{field} = any($1)");
         let rows = self
             .backend
             .work_client()
@@ -199,7 +198,7 @@ async fn backfill_batch(client: &Client) -> Result<usize, StoreError> {
     for row in &rows {
         let file = MemoryFile {
             locator: String::new(),
-            frontmatter: frontmatter_from_json(&row.get::<_, String>(2))?,
+            frontmatter: frontmatter_from_json(&row.get::<_, String>(1))?,
             content: String::new(),
         };
         facts.extend(graph_facts(&file));
@@ -210,7 +209,6 @@ async fn backfill_batch(client: &Client) -> Result<usize, StoreError> {
             INSERT_NODES,
             &[
                 &col(|f| Some(&f.id)),
-                &col(|f| Some(&f.namespace)),
                 &facts.iter().map(|f| f.created_ms).collect::<Vec<_>>(),
                 &facts.iter().map(|f| f.indexable).collect::<Vec<_>>(),
                 &col(|f| f.valid_at.as_deref()),

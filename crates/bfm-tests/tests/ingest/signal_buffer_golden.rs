@@ -817,7 +817,7 @@ async fn queue_stats(dir: &std::path::Path) -> bfm_store::ingest_queue::Stats {
     use bfm_store::ingest_queue::IngestQueueStore as _;
     bfm_store::queue_any::queue_store(dir)
         .unwrap_or_else(|e| panic!("{e}"))
-        .stats(None)
+        .stats()
         .await
         .unwrap_or_else(|e| panic!("{e}"))
 }

@@ -5,17 +5,11 @@ use crate::ingest_queue::{
     Claim, EnqueueError, Enqueued, IngestQueueStore, NewItem, Stats, Status, backoff_ms,
 };
 
-fn turn(ns: &str, session: &str, ext: Option<&str>) -> NewItem {
+fn turn(session: &str, ext: Option<&str>) -> NewItem {
     NewItem {
         external_id: ext.map(str::to_owned),
         session: Some(session.to_owned()),
-        ..NewItem::queued(
-            ns,
-            "hook",
-            "turn",
-            "2026-11-11T00:00:00.000Z",
-            "{}".to_owned(),
-        )
+        ..NewItem::queued("hook", "turn", "2026-11-11T00:00:00.000Z", "{}".to_owned())
     }
 }
 
@@ -29,29 +23,29 @@ fn ok<T>(e: crate::port::StoreError) -> T {
 
 pub(crate) async fn contract<Q: IngestQueueStore + 'static>(q: Arc<Q>) {
     let first = q
-        .enqueue(&[turn("a", "s1", Some("o1"))], None, 1_000)
+        .enqueue(&[turn("s1", Some("o1"))], None, 1_000)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let Enqueued::Accepted(id1) = first[0] else {
         panic!("first send is accepted")
     };
     let again = q
-        .enqueue(&[turn("a", "s1", Some("o1"))], None, 1_001)
+        .enqueue(&[turn("s1", Some("o1"))], None, 1_001)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(again, vec![Enqueued::Duplicate(id1)]);
-    let other_ns = q
-        .enqueue(&[turn("b", "s1", Some("o1"))], None, 1_002)
+    let other = q
+        .enqueue(&[turn("s3", Some("o2"))], None, 1_002)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    assert!(matches!(other_ns[0], Enqueued::Accepted(_)));
+    assert!(matches!(other[0], Enqueued::Accepted(_)));
     let anon = q
-        .enqueue(&[turn("a", "s2", None), turn("a", "s2", None)], None, 1_003)
+        .enqueue(&[turn("s2", None), turn("s2", None)], None, 1_003)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(anon.iter().all(|e| matches!(e, Enqueued::Accepted(_))));
 
-    let st = q.stats(None).await.unwrap_or_else(ok);
+    let st = q.stats().await.unwrap_or_else(ok);
     assert_eq!(
         st,
         Stats {
@@ -60,16 +54,17 @@ pub(crate) async fn contract<Q: IngestQueueStore + 'static>(q: Arc<Q>) {
             ..Stats::default()
         }
     );
-    assert_eq!(q.stats(Some("b")).await.unwrap_or_else(ok).queued, 1);
 
     let groups = q.groups("turn", 2_000, 10).await.unwrap_or_else(ok);
     assert_eq!(groups.len(), 3);
-    assert_eq!((groups[0].namespace.as_str(), groups[0].queued), ("a", 1));
+    assert_eq!(
+        (groups[0].session.as_deref(), groups[0].queued),
+        (Some("s1"), 1)
+    );
 
     let mine = q
         .claim(
             Claim {
-                namespace: Some("a"),
                 session: Some("s2"),
                 kind: Some("turn"),
             },
@@ -113,12 +108,9 @@ pub(crate) async fn contract<Q: IngestQueueStore + 'static>(q: Arc<Q>) {
         2,
         "the two w2 claims expired at 7000, the extended pair did not"
     );
-    let st = q.stats(None).await.unwrap_or_else(ok);
+    let st = q.stats().await.unwrap_or_else(ok);
     assert_eq!((st.queued, st.claimed), (2, 2));
-    let back = q
-        .list(Some(Status::Queued), None, 0, 10)
-        .await
-        .unwrap_or_else(ok);
+    let back = q.list(Some(Status::Queued), 0, 10).await.unwrap_or_else(ok);
     assert!(back.iter().all(|i| i.attempts == 1));
     assert!(
         back.iter()
@@ -146,10 +138,7 @@ pub(crate) async fn contract<Q: IngestQueueStore + 'static>(q: Arc<Q>) {
         .await
         .unwrap_or_else(ok);
     assert_eq!((f.retried, f.failed), (1, 0));
-    let held = q
-        .list(Some(Status::Queued), None, 0, 10)
-        .await
-        .unwrap_or_else(ok);
+    let held = q.list(Some(Status::Queued), 0, 10).await.unwrap_or_else(ok);
     let it = held
         .iter()
         .find(|i| i.id == id)
@@ -189,19 +178,16 @@ pub(crate) async fn contract<Q: IngestQueueStore + 'static>(q: Arc<Q>) {
         .await
         .unwrap_or_else(ok);
     assert_eq!((due.len(), f.retried, f.failed), (2, 1, 1));
-    let failed = q
-        .list(Some(Status::Failed), None, 0, 10)
-        .await
-        .unwrap_or_else(ok);
+    let failed = q.list(Some(Status::Failed), 0, 10).await.unwrap_or_else(ok);
     assert!(!failed.is_empty());
     assert!(failed.iter().all(|i| i.attempts >= 3));
-    let n = q.retry_failed(None, 50_000).await.unwrap_or_else(ok);
+    let n = q.retry_failed(50_000).await.unwrap_or_else(ok);
     assert_eq!(n, u64::try_from(failed.len()).unwrap_or(0));
-    let st = q.stats(None).await.unwrap_or_else(ok);
+    let st = q.stats().await.unwrap_or_else(ok);
     assert_eq!(st.failed, 0);
 
-    let all = q.list(None, None, 0, 100).await.unwrap_or_else(ok);
-    let page = q.list(None, None, all[1].id, 2).await.unwrap_or_else(ok);
+    let all = q.list(None, 0, 100).await.unwrap_or_else(ok);
+    let page = q.list(None, all[1].id, 2).await.unwrap_or_else(ok);
     assert_eq!(page.len(), 2);
     assert_eq!(page[0].id, all[2].id);
 
@@ -219,19 +205,16 @@ pub(crate) async fn contract<Q: IngestQueueStore + 'static>(q: Arc<Q>) {
     assert_eq!(done_ids.len(), 2);
     assert_eq!(q.purge_done(9_000).await.unwrap_or_else(ok), 0);
     assert_eq!(q.purge_done(9_001).await.unwrap_or_else(ok), 2);
-    assert_eq!(q.stats(None).await.unwrap_or_else(ok).done, 0);
+    assert_eq!(q.stats().await.unwrap_or_else(ok).done, 0);
 }
 
 pub(crate) async fn depth_limit<Q: IngestQueueStore + 'static>(q: Arc<Q>) {
     for n in 0..3 {
-        q.enqueue(&[turn("a", "s", Some(&format!("e{n}")))], Some(3), 1_000)
+        q.enqueue(&[turn("s", Some(&format!("e{n}")))], Some(3), 1_000)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
     }
-    match q
-        .enqueue(&[turn("a", "s", Some("e3"))], Some(3), 1_001)
-        .await
-    {
+    match q.enqueue(&[turn("s", Some("e3"))], Some(3), 1_001).await {
         Err(EnqueueError::Full { depth, max }) => assert_eq!((depth, max), (3, 3)),
         other => panic!("a full queue refuses: {other:?}"),
     }
@@ -241,8 +224,7 @@ pub(crate) async fn depth_limit<Q: IngestQueueStore + 'static>(q: Arc<Q>) {
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(
         matches!(
-            q.enqueue(&[turn("a", "s", Some("e4"))], Some(3), 1_003)
-                .await,
+            q.enqueue(&[turn("s", Some("e4"))], Some(3), 1_003).await,
             Err(EnqueueError::Full { .. })
         ),
         "a claimed item still counts toward the depth"
@@ -251,7 +233,7 @@ pub(crate) async fn depth_limit<Q: IngestQueueStore + 'static>(q: Arc<Q>) {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        q.enqueue(&[turn("a", "s", Some("e4"))], Some(3), 1_005)
+        q.enqueue(&[turn("s", Some("e4"))], Some(3), 1_005)
             .await
             .is_ok()
     );
@@ -259,7 +241,7 @@ pub(crate) async fn depth_limit<Q: IngestQueueStore + 'static>(q: Arc<Q>) {
 
 pub(crate) async fn concurrent_claims<Q: IngestQueueStore + 'static>(q: Arc<Q>) {
     let items: Vec<NewItem> = (0..60)
-        .map(|n| turn("a", &format!("s{}", n % 6), Some(&format!("c{n}"))))
+        .map(|n| turn(&format!("s{}", n % 6), Some(&format!("c{n}"))))
         .collect();
     q.enqueue(&items, None, 1_000)
         .await
@@ -291,5 +273,5 @@ pub(crate) async fn concurrent_claims<Q: IngestQueueStore + 'static>(q: Arc<Q>) 
         }
     }
     assert_eq!(total, 60);
-    assert_eq!(q.stats(None).await.unwrap_or_default().claimed, 60);
+    assert_eq!(q.stats().await.unwrap_or_default().claimed, 60);
 }

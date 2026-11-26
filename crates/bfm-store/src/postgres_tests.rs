@@ -493,7 +493,7 @@ async fn schema_version_reports_current_stale_and_closed() {
     .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
         store.storage().schema_version().await.ok(),
-        Some(Some((6, 6)))
+        Some(Some((7, 7)))
     );
     store
         .backend()
@@ -506,7 +506,7 @@ async fn schema_version_reports_current_stale_and_closed() {
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
         store.storage().schema_version().await.ok(),
-        Some(Some((5, 6)))
+        Some(Some((5, 7)))
     );
     store.close().await.unwrap_or_else(|err| panic!("{err}"));
     assert!(store.storage().schema_version().await.is_err());

@@ -105,8 +105,8 @@ async fn sql_pages_and_tallies_match_the_rust_current_rule() {
                 let fm = fm.to_string();
                 conn.client()
                     .execute(
-                        "insert into memories(id, namespace, frontmatter, content) values ($1, $2, $3::text::jsonb, $4)",
-                        &[&id, ns, &fm, &format!("body {i}")],
+                        "insert into memories(id, frontmatter, content) values ($1, $2::text::jsonb, $3)",
+                        &[&id, &fm, &format!("body {i}")],
                     )
                     .await
                     .unwrap_or_else(|err| panic!("{err}"));

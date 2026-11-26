@@ -37,7 +37,6 @@ impl Status {
 
 #[derive(Clone, Debug)]
 pub struct NewItem {
-    pub namespace: String,
     pub source: String,
     pub kind: String,
     pub external_id: Option<String>,
@@ -53,9 +52,8 @@ pub struct NewItem {
 
 impl NewItem {
     #[must_use]
-    pub fn queued(namespace: &str, source: &str, kind: &str, at: &str, payload: String) -> Self {
+    pub fn queued(source: &str, kind: &str, at: &str, payload: String) -> Self {
         Self {
-            namespace: namespace.to_owned(),
             source: source.to_owned(),
             kind: kind.to_owned(),
             external_id: None,
@@ -115,7 +113,6 @@ impl std::error::Error for EnqueueError {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub id: i64,
-    pub namespace: String,
     pub source: String,
     pub kind: String,
     pub external_id: Option<String>,
@@ -136,13 +133,11 @@ pub struct Item {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Claim<'a> {
     pub kind: Option<&'a str>,
-    pub namespace: Option<&'a str>,
     pub session: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
-    pub namespace: String,
     pub session: Option<String>,
     pub queued: u64,
     pub oldest_ms: i64,
@@ -175,8 +170,8 @@ pub fn backoff_ms(attempts: i64, base_ms: i64) -> i64 {
 /// item once it has used `max_attempts`.
 pub trait IngestQueueStore: Send + Sync {
     /// Refuses the whole batch with `EnqueueError::Full` when it would pass
-    /// `max_depth` queued and claimed items. An item whose namespace, source
-    /// and external id already exist is reported as `Duplicate`, not inserted.
+    /// `max_depth` queued and claimed items. An item whose source and
+    /// external id already exist is reported as `Duplicate`, not inserted.
     fn enqueue(
         &self,
         items: &[NewItem],
@@ -245,24 +240,16 @@ pub trait IngestQueueStore: Send + Sync {
         max_attempts: u32,
     ) -> impl Future<Output = Result<u64, StoreError>> + Send;
 
-    fn stats(
-        &self,
-        namespace: Option<&str>,
-    ) -> impl Future<Output = Result<Stats, StoreError>> + Send;
+    fn stats(&self) -> impl Future<Output = Result<Stats, StoreError>> + Send;
 
     fn list(
         &self,
         status: Option<Status>,
-        namespace: Option<&str>,
         after: i64,
         limit: usize,
     ) -> impl Future<Output = Result<Vec<Item>, StoreError>> + Send;
 
-    fn retry_failed(
-        &self,
-        namespace: Option<&str>,
-        now_ms: i64,
-    ) -> impl Future<Output = Result<u64, StoreError>> + Send;
+    fn retry_failed(&self, now_ms: i64) -> impl Future<Output = Result<u64, StoreError>> + Send;
 
     fn purge_done(
         &self,

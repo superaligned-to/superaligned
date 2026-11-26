@@ -35,7 +35,7 @@ fn item_line(item: &Item) -> String {
     let at = |ms: i64| iso_instant(ms as f64).unwrap_or_default();
     serde_json::json!({
         "id": item.id,
-        "namespace": item.namespace,
+        "namespace": bfm_core::namespaces::NAMESPACE,
         "source": item.source,
         "kind": item.kind,
         "status": item.status.as_str(),
@@ -73,7 +73,6 @@ pub async fn run_ingest_queue(cfg: &Config, argv: &[String]) -> CommandResult {
         Ok(s) => s,
         Err(e) => return CommandResult::fail(vec![e.to_string()]),
     };
-    let ns = Some(bfm_core::namespaces::NAMESPACE);
     let now = now_ms();
     match sub {
         "list" => {
@@ -93,16 +92,16 @@ pub async fn run_ingest_queue(cfg: &Config, argv: &[String]) -> CommandResult {
                 Some(Ok(n)) => n,
                 Some(Err(e)) => return bad(e),
             };
-            match IngestQueueStore::list(&*store, status, ns, 0, limit).await {
+            match IngestQueueStore::list(&*store, status, 0, limit).await {
                 Ok(items) => CommandResult::ok(items.iter().map(item_line).collect()),
                 Err(e) => CommandResult::fail(vec![e.to_string()]),
             }
         }
-        "stats" => match store.stats(ns).await {
+        "stats" => match store.stats().await {
             Ok(st) => CommandResult::ok(vec![stats_line(&st, now)]),
             Err(e) => CommandResult::fail(vec![e.to_string()]),
         },
-        "retry" => match store.retry_failed(ns, now).await {
+        "retry" => match store.retry_failed(now).await {
             Ok(n) => CommandResult::ok(vec![serde_json::json!({ "retried": n }).to_string()]),
             Err(e) => CommandResult::fail(vec![e.to_string()]),
         },

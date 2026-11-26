@@ -1,6 +1,6 @@
 //! Admin reads over the ingest queue.
 
-use bfm_core::access::AccessContext;
+use bfm_core::namespaces::NAMESPACE;
 use bfm_core::temporal::iso_instant;
 use bfm_store::ingest_queue::{IngestQueueStore, Item, Stats, Status};
 use bfm_store::port::StorageLike;
@@ -30,7 +30,7 @@ fn item_json(item: &Item) -> Value {
     let at = |ms: i64| s(iso_instant(ms as f64).unwrap_or_default());
     let mut out = vec![
         ("id", n(item.id as f64)),
-        ("namespace", s(&item.namespace)),
+        ("namespace", s(NAMESPACE)),
         ("source", s(&item.source)),
         ("kind", s(&item.kind)),
         ("status", s(item.status.as_str())),
@@ -69,11 +69,11 @@ fn stats_json(st: &Stats, now_ms: i64) -> Value {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    pub(crate) async fn queue_health(&self, namespace: &str) -> Value {
+    pub(crate) async fn queue_health(&self) -> Value {
         let Ok(store) = queue_store(&self.data_dir) else {
             return Value::Null;
         };
-        match store.stats(Some(namespace)).await {
+        match store.stats().await {
             Ok(st) => stats_json(&st, self.now_ms()),
             Err(_) => Value::Null,
         }
@@ -83,7 +83,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let Ok(store) = queue_store(&self.data_dir) else {
             return;
         };
-        let Ok(st) = store.stats(None).await else {
+        let Ok(st) = store.stats().await else {
             return;
         };
         let age = st
@@ -93,20 +93,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         bfm_core::metrics::set("bfm_ingest_queue_oldest_queued_age_seconds", &[], age);
     }
 
-    pub async fn ingest_queue_stats(&self, access: &AccessContext<'_>) -> Result<Value, Fault> {
+    pub async fn ingest_queue_stats(&self) -> Result<Value, Fault> {
         let store = queue_store(&self.data_dir)?;
-        let mut total = Stats::default();
-        for ns in access.read_namespaces {
-            let st = store.stats(Some(ns)).await?;
-            total.queued += st.queued;
-            total.claimed += st.claimed;
-            total.failed += st.failed;
-            total.done += st.done;
-            total.oldest_queued_ms = match (total.oldest_queued_ms, st.oldest_queued_ms) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
-        }
+        let total = store.stats().await?;
         let now = self.now_ms();
         Ok(obj(vec![
             ("queue", stats_json(&total, now)),
@@ -122,11 +111,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         ]))
     }
 
-    pub async fn ingest_queue_items(
-        &self,
-        access: &AccessContext<'_>,
-        req: &IngestQueueIn,
-    ) -> Result<Value, Fault> {
+    pub async fn ingest_queue_items(&self, req: &IngestQueueIn) -> Result<Value, Fault> {
         let status = match req.status.as_deref() {
             None => None,
             Some(v) => Some(Status::parse(v).ok_or_else(|| {
@@ -149,12 +134,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         };
         let store = queue_store(&self.data_dir)?;
-        let mut items: Vec<Item> = Vec::new();
-        for ns in access.read_namespaces {
-            items.extend(IngestQueueStore::list(&*store, status, Some(ns), after, limit).await?);
-        }
-        items.sort_by_key(|i| i.id);
-        items.truncate(limit);
+        let items: Vec<Item> = IngestQueueStore::list(&*store, status, after, limit).await?;
         let next = (items.len() == limit)
             .then(|| items.last().map(|i| s(i.id.to_string())))
             .flatten()
@@ -165,11 +145,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         ]))
     }
 
-    pub async fn ingest_queue_retry(&self, access: &AccessContext<'_>) -> Result<Value, Fault> {
+    pub async fn ingest_queue_retry(&self) -> Result<Value, Fault> {
         let store = queue_store(&self.data_dir)?;
-        let retried = store
-            .retry_failed(Some(access.write_namespace), self.now_ms())
-            .await?;
+        let retried = store.retry_failed(self.now_ms()).await?;
         Ok(obj(vec![("retried", n(retried as f64))]))
     }
 }

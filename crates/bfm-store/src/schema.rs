@@ -4,6 +4,11 @@
 //! Every migration takes the advisory lock `memory:migrate:<schema>`. The
 //! default schema is `bfm`.
 //!
+//! A deployment holds one schema per graph. Graph `default` lives in the
+//! deployment's own schema, which also holds the `graphs` catalog; every other
+//! graph lives in `<schema>_g_<name>` with its own ladder, migration lock and
+//! `schema_version` row.
+//!
 //! The ladder recognizes versions 1–3 and is idempotent: version 1 creates the
 //! tables, version 2 moves log bodies to `bytea` (log text can carry
 //! NUL separators, which PostgreSQL `text` cannot), version 3 adds the
@@ -21,7 +26,10 @@ pub const DEFAULT_SCHEMA: &str = "bfm";
 
 /// The versions this engine recognizes, and the one a fresh database gets.
 pub const OLDEST_RECOGNIZED_VERSION: i32 = 1;
-pub const CURRENT_VERSION: i32 = 6;
+pub const CURRENT_VERSION: i32 = 7;
+
+/// The graph every deployment holds, stored in the deployment's own schema.
+pub const DEFAULT_GRAPH: &str = "default";
 
 /// `PostgreSQL storage metadata is missing` — `revision()` with no row.
 pub const METADATA_MISSING: &str = "PostgreSQL storage metadata is missing";
@@ -46,6 +54,21 @@ pub fn validate_schema_name(schema: &str) -> Result<(), StoreError> {
         Ok(())
     } else {
         Err(StoreError::message("Invalid PostgreSQL schema name"))
+    }
+}
+
+/// The schema of graph `name` in the deployment whose default graph lives in
+/// `base`. A graph name has the schema-name shape and reaches SQL only as
+/// this validated identifier.
+pub fn graph_schema(base: &str, name: &str) -> Result<String, StoreError> {
+    if name == DEFAULT_GRAPH {
+        return Ok(base.to_owned());
+    }
+    let schema = format!("{base}_g_{name}");
+    if schema_name_is_valid(name) && schema_name_is_valid(&schema) {
+        Ok(schema)
+    } else {
+        Err(StoreError::message("Invalid graph name"))
     }
 }
 
@@ -80,6 +103,13 @@ pub const SELECT_SCHEMA_VERSION: &str = "select version, identity::text from sch
 
 pub const INSERT_SCHEMA_VERSION: &str =
     "insert into schema_version(singleton, version, identity) values (true, 1, $1::text::uuid)";
+
+/// The catalog of a deployment's graphs, kept in the default graph's schema.
+/// `ontology` is what the graph resolved when it was created.
+pub const CATALOG_STATEMENTS: [&str; 2] = [
+    "create table if not exists graphs (name text primary key, ontology text[])",
+    "insert into graphs(name) values ('default') on conflict do nothing",
+];
 
 pub const ADVISORY_XACT_LOCK: &str = "select pg_advisory_xact_lock(hashtextextended($1, 0))";
 
@@ -133,6 +163,18 @@ pub const VERSION_6_STATEMENTS: [&str; 5] = [
     "create index ingest_queue_claim on ingest_queue(status, namespace, id)",
     "create index ingest_queue_session on ingest_queue(namespace, session, status)",
     "update schema_version set version = 6 where singleton",
+];
+
+/// The version-7 steps: a schema holds one graph, so the `namespace` columns
+/// go, and the indexes that led with one are rebuilt without it.
+pub const VERSION_7_STATEMENTS: [&str; 7] = [
+    "alter table memories drop column namespace",
+    "alter table graph_nodes drop column namespace",
+    "alter table ingest_queue drop column namespace",
+    "create unique index ingest_queue_external on ingest_queue(source, external_id) where external_id is not null",
+    "create index ingest_queue_claim on ingest_queue(status, id)",
+    "create index ingest_queue_session on ingest_queue(session, status)",
+    "update schema_version set version = 7 where singleton",
 ];
 
 /// The migration ladder, run inside the caller's transaction: the advisory
@@ -224,7 +266,35 @@ pub async fn migrate(client: &Client, schema: &str) -> Result<String, StoreError
                 .map_err(|error| StoreError::message(error.to_string()))?;
         }
     }
+    if existing.is_none() || version < 7 {
+        if existing.is_some() {
+            let rows = client
+                .query(crate::old_namespaces::FOUND, &[])
+                .await
+                .map_err(|error| StoreError::message(error.to_string()))?;
+            let found: Vec<String> = rows.iter().map(|row| row.get(0)).collect();
+            crate::old_namespaces::only_default(&found, schema)?;
+        }
+        for statement in VERSION_7_STATEMENTS {
+            client
+                .execute(statement, &[])
+                .await
+                .map_err(|error| StoreError::message(error.to_string()))?;
+        }
+    }
     Ok(identity)
+}
+
+/// Creates the graph catalog in the connection's schema and lists graph
+/// `default` in it. Idempotent, and run inside the migration transaction.
+pub async fn install_catalog(client: &Client) -> Result<(), StoreError> {
+    for statement in CATALOG_STATEMENTS {
+        client
+            .execute(statement, &[])
+            .await
+            .map_err(|error| StoreError::message(error.to_string()))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -263,6 +333,32 @@ mod tests {
     }
 
     #[test]
+    fn a_graph_name_is_a_schema_name_that_fits_under_its_deployment() {
+        assert_eq!(graph_schema("bfm", "default").ok().as_deref(), Some("bfm"));
+        assert_eq!(
+            graph_schema("bfm", "research_2").ok().as_deref(),
+            Some("bfm_g_research_2")
+        );
+        assert!(graph_schema("bfm", &"a".repeat(57)).is_ok());
+        for invalid in [
+            "",
+            "Research",
+            "1st",
+            "_x",
+            "a-b",
+            "a.b",
+            "a b",
+            "x\"; drop schema bfm cascade; --",
+            &"a".repeat(58),
+        ] {
+            let error = graph_schema("bfm", invalid)
+                .err()
+                .unwrap_or_else(|| panic!("{invalid:?} must be refused"));
+            assert_eq!(error.to_string(), "Invalid graph name");
+        }
+    }
+
+    #[test]
     fn versions_one_through_five_are_recognized_and_newer_ones_are_not() {
         assert!(version_is_recognized(1));
         assert!(version_is_recognized(2));
@@ -270,9 +366,10 @@ mod tests {
         assert!(version_is_recognized(4));
         assert!(version_is_recognized(5));
         assert!(version_is_recognized(6));
+        assert!(version_is_recognized(7));
         assert!(!version_is_recognized(0));
-        assert!(!version_is_recognized(7));
-        assert_eq!(CURRENT_VERSION, 6);
+        assert!(!version_is_recognized(8));
+        assert_eq!(CURRENT_VERSION, 7);
         assert_eq!(
             unsupported_version_message(999),
             "Unsupported PostgreSQL storage schema version: 999"
@@ -287,6 +384,7 @@ mod tests {
         assert_eq!(VERSION_4_STATEMENTS.len(), 4);
         assert_eq!(VERSION_5_STATEMENTS.len(), 2);
         assert_eq!(VERSION_6_STATEMENTS.len(), 5);
+        assert_eq!(VERSION_7_STATEMENTS.len(), 7);
         assert!(!CREATE_SCHEMA_VERSION_TABLE.contains("projection_revision"));
     }
 }

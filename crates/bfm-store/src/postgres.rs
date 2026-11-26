@@ -8,8 +8,12 @@
 //! (after all workflow locks, so no lock cycle can form), `write_memory`
 //! upserts with the namespace-conflict refusal, patches serialize `for update`,
 //! `record_access`/`record_recurrence` bump in SQL so concurrent writers cannot
-//! lose an increment, and the `memory:<identity>:<version>:<url-encoded id>`
-//! cache key is the same string the Node engine writes.
+//! lose an increment, and the row cache key is
+//! `memory:<identity>:<graph>:<version>:<url-encoded id>`.
+//!
+//! A store handle is bound to one graph: its pool connects with the graph's
+//! schema as `search_path`, so every statement, the revision row and the
+//! migration ladder are that graph's own. [`Graphs`] maps names to handles.
 //!
 //! - **Nested transactions join the outer one.** Rust has no
 //!   `AsyncLocalStorage`; the active transaction lives in a tokio task-local
@@ -30,6 +34,9 @@ mod chunk;
 mod chunk_tests;
 mod encoding;
 mod graph;
+mod graphs;
+#[cfg(test)]
+mod graphs_tests;
 mod listing;
 mod locking;
 mod memory_stats;
@@ -38,6 +45,7 @@ mod queue;
 mod queue_tests;
 mod state;
 pub use encoding::{decode_uri_component, encode_uri_component};
+pub use graphs::{Graph, Graphs};
 pub use state::PostgresStateStore;
 
 use bfm_core::log;
@@ -63,7 +71,7 @@ use serde_json::Value;
 
 use crate::cache::AnyCache;
 use crate::port::{ListPage, ListQuery, MemoryPatch, StateStore, StorageLike, StoreError};
-use crate::schema::{self, DEFAULT_SCHEMA};
+use crate::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
 
 /// The epoch the Node implementation dates an absent patch `updated` to.
 const EPOCH_ISO: &str = "1970-01-01T00:00:00.000Z";
@@ -94,14 +102,14 @@ const SELECT_SCHEMA_REVISION: &str =
 const SELECT_PROJECTION_REVISION: &str =
     "select projection_revision::text as revision from schema_version where singleton";
 const INSERT_DOCUMENT: &str = "insert into documents(key, body) values ($1, $2) on conflict(key) do update set body = excluded.body";
-const SELECT_MEMORY_COLUMNS: &str = "select id, namespace, frontmatter::text, content from ";
+const SELECT_MEMORY_COLUMNS: &str = "select id, frontmatter::text, content from ";
 const SELECT_MEMORY_VERSION: &str = "select version::text as version from memories where id = $1";
 const SELECT_ROW_FOR_UPDATE: &str =
-    "select id, namespace, frontmatter::text, content from memories where id = $1 for update";
-const INSERT_MEMORY: &str = "insert into memories(id, namespace, frontmatter, content) values ($1, $2, $3::text::jsonb, $4) on conflict(id) do update set frontmatter = excluded.frontmatter, content = excluded.content, version = gen_random_uuid() where memories.namespace = excluded.namespace returning id";
+    "select id, frontmatter::text, content from memories where id = $1 for update";
+const INSERT_MEMORY: &str = "insert into memories(id, frontmatter, content) values ($1, $2::text::jsonb, $3) on conflict(id) do update set frontmatter = excluded.frontmatter, content = excluded.content, version = gen_random_uuid() where memories.frontmatter->>'namespace' = excluded.frontmatter->>'namespace' returning id";
 const UPDATE_MEMORY_FRONTMATTER: &str =
     "update memories set frontmatter = $2::text::jsonb, version = gen_random_uuid() where id = $1";
-const MOVE_MEMORY: &str = "update memories set namespace = $2, frontmatter = $3::text::jsonb, content = $4, version = gen_random_uuid() where id = $1";
+const MOVE_MEMORY: &str = "update memories set frontmatter = $2::text::jsonb, content = $3, version = gen_random_uuid() where id = $1";
 const DELETE_MEMORY: &str = "delete from memories where id = $1";
 
 /// A database-class failure the way `PersistenceError` reads: the registry
@@ -329,6 +337,7 @@ impl Drop for PooledConn {
 struct Pool {
     url: String,
     schema: String,
+    max: usize,
     idle: std::sync::Mutex<Vec<Arc<Client>>>,
     tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     permits: Arc<Semaphore>,
@@ -340,6 +349,7 @@ impl Pool {
         Self {
             url,
             schema,
+            max,
             idle: std::sync::Mutex::new(Vec::new()),
             tasks: std::sync::Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(max)),
@@ -517,6 +527,7 @@ impl WorkClient {
 
 pub(crate) struct Backend {
     pool: Arc<Pool>,
+    graph: String,
     /// Shared: a deployment (and the Node test) has one cache behind several
     /// store handles.
     cache: Option<Arc<AnyCache>>,
@@ -901,11 +912,11 @@ impl Backend {
 
     pub(crate) fn file_from_row(&self, row: &Row) -> Result<MemoryFile, StoreError> {
         let id: String = row.get(0);
-        let frontmatter_text: String = row.get(2);
+        let frontmatter_text: String = row.get(1);
         Ok(MemoryFile {
             locator: self.locator_for(&id),
             frontmatter: frontmatter_from_json(&frontmatter_text)?,
-            content: row.get(3),
+            content: row.get(2),
         })
     }
 
@@ -947,8 +958,9 @@ impl Backend {
         };
         let version: String = row.get(0);
         let key = format!(
-            "memory:{}:{}:{}",
+            "memory:{}:{}:{}:{}",
             self.identity,
+            self.graph,
             version,
             encode_uri_component(id)
         );
@@ -970,12 +982,9 @@ impl Backend {
             .id()
             .filter(|id| !id.is_empty())
             .ok_or_else(|| StoreError::message("Memory id and namespace are required"))?;
-        let namespace = write
-            .frontmatter
-            .get("namespace")
-            .and_then(Value::as_str)
-            .filter(|namespace| !namespace.is_empty())
-            .ok_or_else(|| StoreError::message("Memory id and namespace are required"))?;
+        if namespace_of(&write.frontmatter).is_empty() {
+            return Err(StoreError::message("Memory id and namespace are required"));
+        }
         let frontmatter = frontmatter_json(&write.frontmatter).to_string();
         let content = write.content.trim();
         self.transaction_result(|| async {
@@ -990,7 +999,7 @@ impl Backend {
                 .map(|row| self.file_from_row(row))
                 .transpose()?;
             let rows = client
-                .query(INSERT_MEMORY, &[&id, &namespace, &frontmatter, &content])
+                .query(INSERT_MEMORY, &[&id, &frontmatter, &content])
                 .await
                 .map_err(store_error)?;
             if rows.is_empty() {
@@ -1027,14 +1036,14 @@ impl Backend {
                 return Ok(None);
             };
             let before = self.file_from_row(row)?;
-            let namespace: String = row.get(1);
+            let namespace = namespace_of(&before.frontmatter).to_owned();
             if let Some(patched) = patch.get("namespace")
                 && patched.as_str() != Some(namespace.as_str())
             {
                 return Err(StoreError::message("Cannot change a memory namespace"));
             }
-            let mut merged = frontmatter_from_json(&row.get::<_, String>(2))?;
-            let content: String = row.get(3);
+            let mut merged = before.frontmatter.clone();
+            let content = before.content.clone();
             for (key, value) in patch.entries() {
                 merged.set(key, value.clone());
             }
@@ -1076,19 +1085,15 @@ impl Backend {
         write: &MemoryWrite,
     ) -> Result<MemoryFile, StoreError> {
         let id = self.id_for(&src.locator)?;
-        let namespace = write
-            .frontmatter
-            .get("namespace")
-            .and_then(Value::as_str)
-            .filter(|namespace| !namespace.is_empty());
-        let Some(namespace) = namespace else {
+        let namespace = namespace_of(&write.frontmatter);
+        if namespace.is_empty() {
             return Err(StoreError::message("Invalid memory move identity"));
-        };
+        }
         if src.frontmatter.id() != Some(id.as_str()) || write.frontmatter.id() != Some(id.as_str())
         {
             return Err(StoreError::message("Invalid memory move identity"));
         }
-        let src_namespace = src.frontmatter.get("namespace").and_then(Value::as_str);
+        let src_namespace = namespace_of(&src.frontmatter);
         self.transaction_result(|| async {
             let client = self.active_client()?;
             let rows = client
@@ -1098,12 +1103,12 @@ impl Backend {
             let Some(row) = rows.first() else {
                 return Err(StoreError::message("Memory no longer exists"));
             };
-            let current_namespace: String = row.get(1);
-            if current_namespace == namespace {
-                return self.file_from_row(row);
-            }
             let current = self.file_from_row(row)?;
-            if Some(current_namespace.as_str()) != src_namespace
+            let current_namespace = namespace_of(&current.frontmatter);
+            if current_namespace == namespace {
+                return Ok(current);
+            }
+            if current_namespace != src_namespace
                 || current.content != src.content
                 || !current.frontmatter.same_ignoring_use(&src.frontmatter)
             {
@@ -1114,7 +1119,7 @@ impl Backend {
             let content = write.content.trim();
             let frontmatter = frontmatter_json(&write.frontmatter).to_string();
             client
-                .execute(MOVE_MEMORY, &[&id, &namespace, &frontmatter, &content])
+                .execute(MOVE_MEMORY, &[&id, &frontmatter, &content])
                 .await
                 .map_err(store_error)?;
             let after = MemoryFile {
@@ -1122,7 +1127,7 @@ impl Backend {
                 frontmatter: write.frontmatter.clone(),
                 content: content.to_owned(),
             };
-            self.lock_stats_namespaces(&current_namespace, namespace)
+            self.lock_stats_namespaces(current_namespace, namespace)
                 .await?;
             self.stats_delta(Some(&current), None).await?;
             self.stats_delta(None, Some(&after)).await?;
@@ -1180,6 +1185,13 @@ fn parse_cached_file(value: &str, locator: &str, id: &str) -> Option<MemoryFile>
     })
 }
 
+fn namespace_of(frontmatter: &MemoryFrontmatter) -> &str {
+    frontmatter
+        .get("namespace")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
 fn frontmatter_json(frontmatter: &MemoryFrontmatter) -> Value {
     Value::Object(
         frontmatter
@@ -1210,8 +1222,10 @@ pub struct PostgresOptions {
     pub pool_max: Option<usize>,
 }
 
-/// An open PostgreSQL installation: the memory storage, the state store, and
-/// the close that ends both.
+/// One open graph of a PostgreSQL installation: the memory storage, the state
+/// store, and the close that ends both. Cheap to clone; every clone shares the
+/// pool.
+#[derive(Clone)]
 pub struct PostgresStore {
     storage: PostgresStorage,
     state: PostgresStateStore,
@@ -1232,18 +1246,6 @@ impl PostgresStore {
         Arc::clone(&self.storage.backend)
     }
 
-    pub async fn only_default(&self) -> Result<(), StoreError> {
-        let backend = &self.storage.backend;
-        let conn = backend.pool.acquire().await?;
-        let rows = conn
-            .client()
-            .query(crate::old_namespaces::FOUND, &[])
-            .await
-            .map_err(store_error)?;
-        let found: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
-        crate::old_namespaces::only_default(&found, backend.schema())
-    }
-
     pub async fn stored_settings(&self) -> Result<Option<(&'static str, String)>, StoreError> {
         let st = self.state();
         for key in ["state/settings.toml", "state/settings.json"] {
@@ -1259,6 +1261,12 @@ impl PostgresStore {
         self.storage.backend.schema()
     }
 
+    /// The graph this handle is bound to.
+    #[must_use]
+    pub fn graph(&self) -> &str {
+        &self.storage.backend.graph
+    }
+
     /// The installation identity a locator embeds.
     #[must_use]
     pub fn identity(&self) -> &str {
@@ -1272,10 +1280,10 @@ impl PostgresStore {
     }
 }
 
-/// Opens (or migrates) an installation. Mirrors `openPostgresStorage`: the
-/// schema name is validated first, the ladder runs in one transaction under
-/// the migration advisory lock, and a newer stored version refuses startup
-/// with the same message shape.
+/// Opens (or migrates) an installation and answers its `default` graph.
+/// Mirrors `openPostgresStorage`: the schema name is validated first, the
+/// ladder runs in one transaction under the migration advisory lock, and a
+/// newer stored version refuses startup with the same message shape.
 pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
     let PostgresOptions {
         url,
@@ -1283,52 +1291,12 @@ pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresS
         cache,
         pool_max,
     } = options;
-    let max = pool_max.unwrap_or(MAX_CONNECTIONS);
     let (url, named) = take_param(&url, "schema");
     let schema = schema
         .or(named)
         .unwrap_or_else(|| DEFAULT_SCHEMA.to_owned());
-    schema::validate_schema_name(&schema)?;
-    let pool = Arc::new(Pool::new(url, schema.clone(), max));
-    // The migration runs on the first pooled connection inside its own
-    // transaction; the same connection becomes the pool's first reusable one.
-    let mut migration = pool.acquire().await?;
-    migration
-        .client()
-        .execute(BEGIN, &[])
-        .await
-        .map_err(store_error)?;
-    let identity = match schema::migrate(migration.client(), &schema).await {
-        Ok(identity) => identity,
-        Err(error) => {
-            let _ = migration.client().execute(ROLLBACK, &[]).await;
-            return Err(error);
-        }
-    };
-    migration
-        .client()
-        .execute(COMMIT, &[])
-        .await
-        .map_err(store_error)?;
-    chunk::chunk_documents(migration.client(), &schema).await?;
-    graph::backfill(migration.client()).await?;
-    migration.keep();
-    drop(migration);
-    let backend = Arc::new(Backend {
-        pool,
-        cache,
-        identity,
-        key_turns: std::sync::Mutex::new(HashMap::new()),
-        locked: Arc::new(Semaphore::new(max - LOCKED_RESERVE)),
-        list_indexes: AtomicBool::new(false),
-        changes: crate::changes::ChangeLog::default(),
-    });
-    Ok(PostgresStore {
-        storage: PostgresStorage {
-            backend: Arc::clone(&backend),
-        },
-        state: PostgresStateStore::new(backend),
-    })
+    let max = pool_max.unwrap_or(MAX_CONNECTIONS);
+    graphs::open_store(url, schema, DEFAULT_GRAPH, cache, max).await
 }
 
 /// The `StorageLike` half. Cheap to clone; every clone shares the pool, the
@@ -1360,12 +1328,9 @@ impl StorageLike for PostgresStorage {
         namespace: Option<&str>,
     ) -> Result<Option<MemoryFile>, StoreError> {
         let memory = self.backend.cached_memory(id).await?;
-        Ok(match namespace {
-            None => memory,
-            Some(namespace) => memory.filter(|file| {
-                file.frontmatter.get("namespace").and_then(Value::as_str) == Some(namespace)
-            }),
-        })
+        Ok(memory.filter(|file| {
+            namespace.is_none_or(|namespace| namespace_of(&file.frontmatter) == namespace)
+        }))
     }
 
     async fn get_memory_for_update(
@@ -1393,7 +1358,7 @@ impl StorageLike for PostgresStorage {
         let statement = match namespace {
             None => format!("{SELECT_MEMORY_COLUMNS}memories order by id collate \"C\""),
             Some(_) => format!(
-                "{SELECT_MEMORY_COLUMNS}memories where namespace = $1 order by id collate \"C\""
+                "{SELECT_MEMORY_COLUMNS}memories where frontmatter->>'namespace' = $1 order by id collate \"C\""
             ),
         };
         let rows = match namespace {
@@ -1430,7 +1395,7 @@ impl StorageLike for PostgresStorage {
             .await?
             .client()
             .query(
-                "select id, version::text from memories where namespace = any($1)",
+                "select id, version::text from memories where frontmatter->>'namespace' = any($1)",
                 &[&namespaces],
             )
             .await
@@ -1464,14 +1429,16 @@ impl StorageLike for PostgresStorage {
         &self,
         namespaces: &[String],
     ) -> Result<Option<Vec<GraphFacts>>, StoreError> {
-        self.stored_graph("namespace", namespaces).await.map(Some)
+        self.stored_graph("m.frontmatter->>'namespace'", namespaces)
+            .await
+            .map(Some)
     }
 
     async fn graph_facts_by_ids(
         &self,
         ids: &[String],
     ) -> Result<Option<Vec<GraphFacts>>, StoreError> {
-        self.stored_graph("id", ids).await.map(Some)
+        self.stored_graph("n.id", ids).await.map(Some)
     }
 
     async fn current_entity_counts(

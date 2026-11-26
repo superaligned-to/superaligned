@@ -85,10 +85,8 @@ pub fn only_default(found: &[String], schema: &str) -> Result<(), StoreError> {
 
 #[cfg(test)]
 mod tests {
-    use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
-
     use super::*;
-    use crate::ingest_queue::{IngestQueueStore, NewItem, Stats};
+    use crate::ingest_queue::IngestQueueStore;
     use crate::port::{StateStore, StorageLike};
 
     const AT: &str = "2026-03-01T00:00:00.000Z";
@@ -99,37 +97,46 @@ mod tests {
         + (select count(*) from documents where key like '%team/%' or key like '%ops/%') \
         + (select count(*) from stream_entries where key like '%team/%' or key like '%ops/%')";
 
-    async fn seed<S: StorageLike, T: StateStore + IngestQueueStore>(storage: &S, state: &T) {
-        let fm = MemoryFrontmatter::new("mem-1", "fact", AT, AT, "test", "team");
-        storage
-            .write_memory(MemoryWrite {
-                frontmatter: fm,
-                content: "kept".to_owned(),
-            })
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
+    async fn seed(client: &tokio_postgres::Client) {
+        let fm = format!(
+            r#"{{"id":"mem-1","type":"fact","created":"{AT}","updated":"{AT}","source":"test","namespace":"team"}}"#
+        );
+        let run = |sql: String| async move {
+            client
+                .batch_execute(&sql)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+        };
+        run(format!(
+            "insert into memories(id, namespace, frontmatter, content) values ('mem-1', 'team', '{fm}', 'kept'); \
+             insert into graph_nodes(id, namespace, indexable, importance, confidence) values ('mem-1', 'team', true, 0.4, 0.6); \
+             create table vectors (namespace text not null, space_id text not null, hash text not null, memory_id text not null); \
+             insert into vectors values ('team', 's', 'h', 'mem-1'), ('sources:team', 's', 'h', 'mem-1')"
+        ))
+        .await;
         for (key, body) in [
             ("team/aliases.jsonl", "{\"alias\":\"a\"}\n"),
             ("team/source-turns.jsonl", "{\"turn\":1}\n"),
             ("stats/team/ingest.json", "{}"),
             ("state/janitor-entities/team/catalog.json", "{}"),
             ("state/costs/started-at", "kept"),
+            ("ops/documents.json", "{}"),
         ] {
-            state
-                .write(key, body)
-                .await
-                .unwrap_or_else(|e| panic!("{e}"));
+            run(format!(
+                "insert into documents(key, body) values ('{key}', convert_to('{body}', 'UTF8'))"
+            ))
+            .await;
         }
-        state
-            .append(
-                "team/ingest-log.jsonl",
-                "{\"namespace\":\"team\",\"id\":1}\n",
-            )
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        let job = NewItem::queued("team", "observe", "turn", AT, "{}".to_owned());
-        if state.enqueue(&[job], None, 0).await.is_err() {
-            panic!("the job was not queued");
+        run(
+            "insert into stream_entries(key, body) values ('team/ingest-log.jsonl', convert_to('{\"namespace\":\"team\",\"id\":1}' || chr(10), 'UTF8'))"
+                .to_owned(),
+        )
+        .await;
+        for ns in ["team", "ops"] {
+            run(format!(
+                "insert into ingest_queue(namespace, source, kind, at, payload, created_ms, updated_ms) values ('{ns}', 'observe', 'turn', '{AT}', '{{}}', 0, 0)"
+            ))
+            .await;
         }
     }
 
@@ -154,6 +161,7 @@ mod tests {
                 "default/ingest-log.jsonl",
                 "{\"namespace\":\"default\",\"id\":1}\n",
             ),
+            ("default/documents.json", "{}"),
         ] {
             assert_eq!(
                 state.read(key).await.ok().flatten().as_deref(),
@@ -161,30 +169,7 @@ mod tests {
                 "{key}"
             );
         }
-        let queued = state.stats(Some(NAMESPACE)).await.map(|s| s.queued);
-        assert_eq!(queued.ok(), Some(2));
-        assert_eq!(
-            state
-                .read("default/documents.json")
-                .await
-                .ok()
-                .flatten()
-                .as_deref(),
-            Some("{}")
-        );
-        assert_eq!(state.stats(Some("team")).await.ok(), Some(Stats::default()));
-    }
-
-    fn refused(res: Result<(), StoreError>, sql: &str) {
-        let msg = res
-            .err()
-            .unwrap_or_else(|| panic!("a store under team must be refused"))
-            .to_string();
-        assert!(
-            msg.contains("under the namespaces \"ops\", \"team\""),
-            "{msg}"
-        );
-        assert!(msg.ends_with(sql), "{msg}");
+        assert_eq!(state.stats().await.map(|s| s.queued).ok(), Some(2));
     }
 
     #[test]
@@ -233,37 +218,29 @@ mod tests {
                 pool_max: None,
             })
         };
-        let store = open().await.unwrap_or_else(|e| panic!("{e}"));
-        let vectors = crate::postgres_vectors::ensure_vector_schema(&store)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        seed(&store.storage(), &store.state()).await;
-        let extra = NewItem::queued("ops", "observe", "turn", AT, "{}".to_owned());
-        if store.state().enqueue(&[extra], None, 0).await.is_err() {
-            panic!("the job was not queued");
-        }
-        store
-            .state()
-            .write("ops/documents.json", "{}")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        let sql = rename_sql(&["ops", "team"], &schema);
-        refused(store.only_default().await, &sql);
-        drop(vectors);
-        store.close().await.unwrap_or_else(|e| panic!("{e}"));
+        let (client, driver) = crate::tests_support::v6(&url, &schema).await;
+        seed(&client).await;
 
-        let config: tokio_postgres::Config = url.parse().unwrap_or_else(|e| panic!("{e}"));
-        let (client, connection) = config
-            .connect(tokio_postgres::NoTls)
+        let sql = rename_sql(&["ops", "team"], &schema);
+        let msg = open()
             .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        let driver = tokio::spawn(connection);
+            .err()
+            .unwrap_or_else(|| panic!("a store under team must be refused"))
+            .to_string();
+        assert!(
+            msg.contains("under the namespaces \"ops\", \"team\""),
+            "{msg}"
+        );
+        assert!(msg.ends_with(&sql), "{msg}");
+        let version: i32 = client
+            .query_one("select version from schema_version", &[])
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .get(0);
+        assert_eq!(version, 6, "a refused store is left as it was");
+
         client
             .batch_execute(&sql)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        client
-            .batch_execute(&format!("set search_path to {schema}, public"))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let left: i64 = client
@@ -276,7 +253,6 @@ mod tests {
         let _ = driver.await;
 
         let store = open().await.unwrap_or_else(|e| panic!("{e}"));
-        assert!(store.only_default().await.is_ok());
         renamed(&store.storage(), &store.state()).await;
         store.close().await.unwrap_or_else(|e| panic!("{e}"));
         crate::tests_support::drop_schema(&url, &schema).await;

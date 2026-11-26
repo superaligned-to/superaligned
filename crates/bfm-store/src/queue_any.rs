@@ -97,22 +97,21 @@ impl IngestQueueStore for AnyStateStore {
         both!(self, s => s.release_expired(now_ms, max_attempts).await)
     }
 
-    async fn stats(&self, namespace: Option<&str>) -> Result<Stats, StoreError> {
-        both!(self, s => s.stats(namespace).await)
+    async fn stats(&self) -> Result<Stats, StoreError> {
+        both!(self, s => s.stats().await)
     }
 
     async fn list(
         &self,
         status: Option<Status>,
-        namespace: Option<&str>,
         after: i64,
         limit: usize,
     ) -> Result<Vec<Item>, StoreError> {
-        both!(self, s => s.list(status, namespace, after, limit).await)
+        both!(self, s => s.list(status, after, limit).await)
     }
 
-    async fn retry_failed(&self, namespace: Option<&str>, now_ms: i64) -> Result<u64, StoreError> {
-        both!(self, s => s.retry_failed(namespace, now_ms).await)
+    async fn retry_failed(&self, now_ms: i64) -> Result<u64, StoreError> {
+        both!(self, s => s.retry_failed(now_ms).await)
     }
 
     async fn purge_done(&self, older_than_ms: i64) -> Result<u64, StoreError> {
