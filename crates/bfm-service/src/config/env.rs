@@ -163,6 +163,7 @@ mod tests {
         let cfg = cfg_of(&[
             ("BFM_LISTEN_ADDRESS", "127.0.0.1"),
             ("BFM_LISTEN_PORT", "18787"),
+            ("BFM_AUTH_MODE", "tokens"),
             ("BFM_PUBLIC_URL", "http://bfm.test"),
             ("BFM_EMBEDDING_BASE_URL", "http://emb.test/v1"),
             ("BFM_EMBEDDING_DIMENSIONS", "768"),

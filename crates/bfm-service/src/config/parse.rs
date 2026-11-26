@@ -407,6 +407,18 @@ impl Config {
                 "accounts are declared (users, tokens or BFM_ADMIN_TOKEN), but auth_mode \"none\" would admit every caller without them: set auth_mode = \"tokens\" (BFM_AUTH_MODE=tokens) or remove them".to_owned()
             })
         })
+        .or_else(|| {
+            let host = self
+                .public_url
+                .as_deref()
+                .filter(|_| self.auth_mode == AuthMode::None)
+                .and_then(|raw| url::Url::parse(raw).ok())
+                .and_then(|parsed| parsed.host_str().map(str::to_owned))
+                .filter(|host| !is_loopback_host(host))?;
+            Some(format!(
+                "public_url names {host}, which is not a loopback host, and auth_mode \"none\" admits every caller with every scope: set auth_mode = \"tokens\" (BFM_AUTH_MODE=tokens) and declare an administrator, or remove public_url"
+            ))
+        })
     }
 
     #[must_use]
@@ -942,6 +954,19 @@ mod tests {
             "{}",
             error_of(unused)
         );
+        let open = error_of(r#"{"public_url":"https://bfm.example.com"}"#);
+        assert!(
+            open.starts_with("public_url names bfm.example.com, which is not a loopback host"),
+            "{open}"
+        );
+        for kept in [
+            r#"{"public_url":"http://127.0.0.1:8787"}"#,
+            r#"{"public_url":"http://localhost:8787"}"#,
+            r#"{"public_url":"http://[::1]:8787"}"#,
+            r#"{"public_url":"https://bfm.example.com","auth_mode":"tokens"}"#,
+        ] {
+            assert!(parse(kept).is_ok(), "{kept}");
+        }
         let cfg = parse(r#"{"auth_mode":"tokens"}"#).unwrap_or_else(|error| panic!("{error}"));
         assert!(!cfg.has_admin());
         assert_eq!(
@@ -1156,7 +1181,8 @@ mod tests {
                 );
             }
             for url in ["http://127.0.0.1:11434/v1", "https://api.x.test/v1"] {
-                assert!(parse(&format!(r#"{{"{key}":"{url}"}}"#)).is_ok(), "{key}");
+                let raw = format!(r#"{{"auth_mode":"tokens","{key}":"{url}"}}"#);
+                assert!(parse(&raw).is_ok(), "{key}");
             }
         }
     }
