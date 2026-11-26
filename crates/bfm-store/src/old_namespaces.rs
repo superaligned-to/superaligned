@@ -88,6 +88,7 @@ mod tests {
     use super::*;
     use crate::ingest_queue::IngestQueueStore;
     use crate::port::{StateStore, StorageLike};
+    use crate::vectors::Owner;
 
     const AT: &str = "2026-03-01T00:00:00.000Z";
     const LEFT: &str = "select (select count(*) from memories where namespace <> 'default') \
@@ -110,8 +111,12 @@ mod tests {
         run(format!(
             "insert into memories(id, namespace, frontmatter, content) values ('mem-1', 'team', '{fm}', 'kept'); \
              insert into graph_nodes(id, namespace, indexable, importance, confidence) values ('mem-1', 'team', true, 0.4, 0.6); \
-             create table vectors (namespace text not null, space_id text not null, hash text not null, memory_id text not null); \
-             insert into vectors values ('team', 's', 'h', 'mem-1'), ('sources:team', 's', 'h', 'mem-1')"
+             create table vector_schema_version (singleton boolean primary key default true check (singleton), version integer not null, mode text not null, revision bigint not null default 0); \
+             insert into vector_schema_version(version, mode) values (1, 'portable'); \
+             create table vector_spaces (space_id text primary key, model text not null, dimensions integer not null, revision text); \
+             insert into vector_spaces values ('s', 'm', 1, null); \
+             create table vectors (namespace text not null, space_id text not null references vector_spaces, hash text not null, memory_id text not null, embedding real[] not null, primary key (namespace, space_id, hash)); \
+             insert into vectors values ('team', 's', 'h', 'mem-1', '{{1}}'), ('sources:team', 's', 'h', 'turn-1', '{{1}}')"
         ))
         .await;
         for (key, body) in [
@@ -254,6 +259,16 @@ mod tests {
 
         let store = open().await.unwrap_or_else(|e| panic!("{e}"));
         renamed(&store.storage(), &store.state()).await;
+        let vectors = crate::postgres_vectors::ensure_vector_schema(&store)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        for (owner, id) in [(Owner::Node, "mem-1"), (Owner::Turn, "turn-1")] {
+            let held = vectors
+                .lookup(owner, "s", &[id.to_owned()])
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(held.len(), 1, "{id} keeps its vector under {owner:?}");
+        }
         store.close().await.unwrap_or_else(|e| panic!("{e}"));
         crate::tests_support::drop_schema(&url, &schema).await;
     }

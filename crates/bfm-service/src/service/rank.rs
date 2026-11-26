@@ -117,32 +117,18 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 self.embeddings.clone(),
                 self.clock.mono_ms.clone(),
             );
-            let (write, read, text) = (
-                context.write_namespace.to_owned(),
-                context.read_namespaces.to_vec(),
-                req.prompt.clone(),
-            );
+            let text = req.prompt.clone();
             tokio::spawn(async move {
                 let at = mono();
                 if let (false, true, Some(emb)) = (warming, with_turns, emb.as_deref()) {
                     let (vectors, turns) =
-                        arm_with_turns(&dir, emb, &write, &read, &text, width, semantic_deadline)
-                            .await;
+                        arm_with_turns(&dir, emb, &text, width, semantic_deadline).await;
                     return (vectors, turns.ok(), mono() - at);
                 }
                 let vectors = if warming {
                     HashMap::from([(text, Err(super::warm::WARMING.to_owned()))])
                 } else {
-                    arm_one(
-                        &dir,
-                        emb.as_deref(),
-                        &write,
-                        Some(&read),
-                        &text,
-                        width,
-                        semantic_deadline,
-                    )
-                    .await
+                    arm_one(&dir, emb.as_deref(), &text, width, semantic_deadline).await
                 };
                 (vectors, None, mono() - at)
             })

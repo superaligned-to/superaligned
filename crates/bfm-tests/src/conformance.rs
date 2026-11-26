@@ -4,10 +4,14 @@
 //! backend's own lane.
 
 use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
-use bfm_store::port::{StateStore, StoreError};
-use bfm_store::vectors::{AnyVectorStore, SpaceHeader, VectorRow};
+use bfm_store::port::StateStore;
+use bfm_store::postgres::PostgresStorage;
+use bfm_store::testing::seed_nodes;
+use bfm_store::vectors::{
+    AnyVectorStore, Owner, ScoredRow, SpaceHeader, VectorError, VectorRow,
+};
 
-pub fn ok<T>(res: Result<T, StoreError>, what: &str) -> T {
+pub fn ok<T, E: std::fmt::Display>(res: Result<T, E>, what: &str) -> T {
     match res {
         Ok(val) => val,
         Err(err) => panic!("{what}: {err}"),
@@ -173,27 +177,35 @@ fn space(id: &str, dims: u32) -> SpaceHeader {
     }
 }
 
-fn vrow(ns: &str, space: &str, hash: &str, id: &str, v: &[f32]) -> VectorRow {
+fn vrow(owner: Owner, space: &str, hash: &str, id: &str, v: &[f32]) -> VectorRow {
     VectorRow {
-        namespace: ns.to_owned(),
+        owner,
         space_id: space.to_owned(),
-        hash: hash.to_owned(),
+        hash: Some(hash.to_owned()),
         memory_id: id.to_owned(),
         v: v.to_vec(),
     }
 }
 
-pub async fn vectors_upsert_search_and_forget_by_space(vecs: &AnyVectorStore) {
+fn ids(hits: &[ScoredRow]) -> Vec<&str> {
+    hits.iter().map(|h| h.memory_id.as_str()).collect()
+}
+
+pub async fn vectors_upsert_search_and_forget_by_owner(
+    storage: &PostgresStorage,
+    vecs: &AnyVectorStore,
+) {
+    seed_nodes(storage, &["w", "x", "y"]).await;
     let a = space("m@2", 2);
     let rev0 = ok(vecs.revision().await, "revision");
     ok(
         vecs.upsert(
             &a,
             vec![
-                vrow("team", "m@2", "h1", "x", &[1.0, 0.0]),
-                vrow("team", "m@2", "h2", "y", &[0.0, 1.0]),
-                vrow("team", "m@2", "h3", "w", &[1.0, 0.0]),
-                vrow("other", "m@2", "h4", "z", &[1.0, 0.1]),
+                vrow(Owner::Node, "m@2", "h1", "x", &[1.0, 0.0]),
+                vrow(Owner::Node, "m@2", "h2", "y", &[0.0, 1.0]),
+                vrow(Owner::Node, "m@2", "h3", "w", &[1.0, 0.0]),
+                vrow(Owner::Turn, "m@2", "h4", "turn-z", &[1.0, 0.1]),
             ],
         )
         .await,
@@ -201,86 +213,99 @@ pub async fn vectors_upsert_search_and_forget_by_space(vecs: &AnyVectorStore) {
     );
     assert_ne!(ok(vecs.revision().await, "revision"), rev0);
 
-    let team = ["team".to_owned()];
-    let hits = ok(vecs.search(&team, "m@2", &[1.0, 0.0], 2).await, "search");
-    let ids: Vec<&str> = hits.iter().map(|h| h.memory_id.as_str()).collect();
-    assert_eq!(ids, ["w", "x"], "ties break on id");
-    assert!((hits[0].score - 1.0).abs() < 1e-6, "{}", hits[0].score);
-    let both = ok(
-        vecs.search(
-            &["team".to_owned(), "other".to_owned()],
-            "m@2",
-            &[1.0, 0.0],
-            10,
-        )
-        .await,
+    let hits = ok(
+        vecs.search(Owner::Node, "m@2", &[1.0, 0.0], 2).await,
         "search",
     );
-    let ids: Vec<&str> = both.iter().map(|h| h.memory_id.as_str()).collect();
-    assert_eq!(ids, ["w", "x", "z", "y"]);
-    assert!(both[3].score.abs() < 1e-6, "{}", both[3].score);
+    assert_eq!(ids(&hits), ["w", "x"], "ties break on id");
+    assert!((hits[0].score - 1.0).abs() < 1e-6, "{}", hits[0].score);
+    let nodes = ok(
+        vecs.search(Owner::Node, "m@2", &[1.0, 0.0], 10).await,
+        "search",
+    );
+    assert_eq!(ids(&nodes), ["w", "x", "y"], "a turn is not a node");
+    assert!(nodes[2].score.abs() < 1e-6, "{}", nodes[2].score);
+    let turns = ok(
+        vecs.search(Owner::Turn, "m@2", &[1.0, 0.0], 10).await,
+        "search",
+    );
+    assert_eq!(ids(&turns), ["turn-z"]);
 
     let bad = vecs
-        .upsert(&a, vec![vrow("team", "m@2", "h9", "q", &[1.0])])
+        .upsert(&a, vec![vrow(Owner::Node, "m@2", "h9", "x", &[1.0])])
         .await;
-    assert!(bad.is_err(), "a row of the wrong width must be refused");
+    assert!(
+        matches!(bad, Err(VectorError::Invalid(_))),
+        "a row of the wrong width must be refused: {bad:?}"
+    );
 
     ok(
         vecs.upsert(
             &space("n@3", 3),
-            vec![vrow("team", "n@3", "h1", "x", &[1.0, 0.0, 0.0])],
+            vec![vrow(Owner::Node, "n@3", "h1", "x", &[1.0, 0.0, 0.0])],
         )
         .await,
         "upsert",
     );
-    let status = ok(vecs.space_status("team", "m@2").await, "status");
+    let status = ok(vecs.space_status(Owner::Node, "m@2").await, "status");
     assert!(status.configured_present);
-    let others: Vec<&str> = status.other_spaces.iter().map(|s| s.id.as_str()).collect();
-    assert_eq!(others, ["n@3"]);
-    assert_eq!(status.other_spaces[0].dimensions, 3);
-    let fresh = ok(vecs.space_status("empty", "m@2").await, "status");
-    assert!(!fresh.configured_present && fresh.other_spaces.is_empty());
+    assert_eq!(status.other_spaces, [space("n@3", 3)]);
+    let turn_status = ok(vecs.space_status(Owner::Turn, "n@3").await, "status");
+    assert!(!turn_status.configured_present);
+    assert_eq!(turn_status.other_spaces, [space("m@2", 2)]);
+    assert_eq!(
+        ok(vecs.layout().await, "layout"),
+        [
+            (Owner::Node, space("m@2", 2)),
+            (Owner::Node, space("n@3", 3)),
+            (Owner::Turn, space("m@2", 2)),
+        ]
+    );
 
     let looked = ok(
-        vecs.lookup("team", "m@2", &["h2".to_owned(), "nope".to_owned()])
+        vecs.lookup(Owner::Node, "m@2", &["y".to_owned(), "nope".to_owned()])
             .await,
         "lookup",
     );
-    assert_eq!(looked.len(), 1);
-    assert_eq!(looked[0].memory_id, "y");
-    assert_eq!(looked[0].v, vec![0.0, 1.0]);
+    assert_eq!(looked, [vrow(Owner::Node, "m@2", "h2", "y", &[0.0, 1.0])]);
 
     ok(
-        vecs.upsert(&a, vec![vrow("team", "m@2", "h2", "y2", &[0.5, 0.5])])
+        vecs.upsert(&a, vec![vrow(Owner::Node, "m@2", "h5", "y", &[0.5, 0.5])])
             .await,
         "re-upsert",
     );
     let looked = ok(
-        vecs.lookup("team", "m@2", &["h2".to_owned()]).await,
+        vecs.lookup(Owner::Node, "m@2", &["y".to_owned()]).await,
         "lookup",
     );
-    assert_eq!(looked[0].memory_id, "y2");
-    assert_eq!(looked[0].v, vec![0.5, 0.5]);
-
-    let before = ok(vecs.revision().await, "revision");
-    ok(vecs.forget("team", "nobody").await, "forget");
-    assert_eq!(ok(vecs.revision().await, "revision"), before);
-    ok(vecs.forget("team", "x").await, "forget");
-    assert_ne!(ok(vecs.revision().await, "revision"), before);
-    assert_eq!(ok(vecs.count("team", "m@2").await, "count"), 2);
-    assert_eq!(ok(vecs.count("team", "n@3").await, "count"), 0);
-    let hits = ok(vecs.search(&team, "m@2", &[1.0, 0.0], 10).await, "search");
-    assert!(
-        hits.iter().all(|h| h.memory_id != "x"),
-        "the cache must drop forgotten rows"
+    assert_eq!(
+        looked,
+        [vrow(Owner::Node, "m@2", "h5", "y", &[0.5, 0.5])],
+        "an owner holds one vector in a space"
     );
 
-    let page = ok(vecs.iter("team", "m@2", None, 1).await, "iter");
+    let before = ok(vecs.revision().await, "revision");
+    ok(vecs.forget(Owner::Node, "nobody").await, "forget");
+    ok(vecs.forget(Owner::Turn, "x").await, "forget");
+    assert_eq!(ok(vecs.revision().await, "revision"), before);
+    ok(vecs.forget(Owner::Node, "x").await, "forget");
+    assert_ne!(ok(vecs.revision().await, "revision"), before);
+    assert_eq!(ok(vecs.count(Owner::Node, "m@2").await, "count"), 2);
+    assert_eq!(ok(vecs.count(Owner::Node, "n@3").await, "count"), 0);
+    assert_eq!(ok(vecs.count(Owner::Turn, "m@2").await, "count"), 1);
+    let hits = ok(
+        vecs.search(Owner::Node, "m@2", &[1.0, 0.0], 10).await,
+        "search",
+    );
+    assert_eq!(ids(&hits), ["w", "y"], "the cache must drop forgotten rows");
+
+    let page = ok(vecs.iter(Owner::Node, "m@2", None, 1).await, "iter");
     assert_eq!(page.len(), 1);
     let rest = ok(
-        vecs.iter("team", "m@2", Some(&page[0].hash), 10).await,
+        vecs.iter(Owner::Node, "m@2", Some(&page[0].memory_id), 10)
+            .await,
         "iter",
     );
     assert_eq!(rest.len(), 1);
-    assert!(rest[0].hash > page[0].hash);
+    assert!(rest[0].memory_id > page[0].memory_id);
 }

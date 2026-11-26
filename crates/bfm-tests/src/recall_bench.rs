@@ -191,8 +191,6 @@ impl Bench {
         let vectors = arm_one(
             &self.data_dir,
             Some(emb),
-            &self.write_namespace,
-            Some(&self.read_namespaces),
             &p.text,
             seed_width(limit, settings.budget_tokens as i64),
             None,

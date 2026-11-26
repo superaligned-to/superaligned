@@ -4,10 +4,10 @@ use bfm_core::log;
 use serde_json::Value;
 use std::sync::atomic::Ordering;
 
-use bfm_core::namespaces::namespace_set;
 use bfm_store::port::StorageLike;
+use bfm_store::vectors::Owner;
 
-use crate::embeddings::vector_store::search_sidecars;
+use crate::embeddings::vector_store::vector_store_for;
 
 use super::MemoryService;
 
@@ -47,9 +47,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         at = now;
         if let Some(space) = self.embeddings.as_ref().and_then(|e| e.space().ok()) {
             let probe = vec![1.0; space.dimensions as usize];
-            if let Err(err) =
-                search_sidecars(&self.data_dir, &namespace_set(read), &space, &probe, 1).await
-            {
+            let nodes = vector_store_for(&self.data_dir, Owner::Node, &space);
+            if let Err(err) = nodes.search(&probe, 1).await {
                 log::warn(
                     "service",
                     "warm-up vector load failed",

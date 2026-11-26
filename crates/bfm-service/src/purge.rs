@@ -6,6 +6,7 @@ use std::path::Path;
 use bfm_core::temporal::{is_administratively_removed, is_current, parse_instant};
 use bfm_core::types::{MemoryFile, MemoryFrontmatter};
 use bfm_store::port::{StorageLike, StoreError};
+use bfm_store::vectors::Owner;
 use serde::Serialize;
 
 use crate::correction::ledger::erase_corrections_for;
@@ -155,7 +156,7 @@ pub async fn run_purge<S: StorageLike>(
         {
             match embeddings.space() {
                 Ok(space) => {
-                    let vectors = vector_store_for(deps.data_dir, namespace, &space);
+                    let vectors = vector_store_for(deps.data_dir, Owner::Node, &space);
                     for cand in &removed {
                         vectors.forget(&cand.id).await;
                     }

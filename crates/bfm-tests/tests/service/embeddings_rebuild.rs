@@ -15,7 +15,7 @@ use bfm_store::port::StorageLike;
 use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
 use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, bind_state_store, vector_store_at};
-use bfm_store::vectors::AnyVectorStore;
+use bfm_store::vectors::{AnyVectorStore, Owner};
 use bfm_tests::conformance::{memory, ok};
 use bfm_tests::temp_dir;
 use bfm_worker::llm::TransportFuture;
@@ -148,15 +148,18 @@ async fn gap<S: StorageLike>(storage: &S, dir: &Path, ns: &str) -> usize {
             )
         })
         .collect();
-    vector_store_for(dir, ns, &space("new-model"))
+    vector_store_for(dir, Owner::Node, &space("new-model"))
         .missing(&items)
         .await
         .len()
 }
 
-async fn old_rows(dir: &Path, ns: &str) -> u64 {
+async fn old_rows(dir: &Path) -> u64 {
     match vector_store_at(dir) {
-        Some(db) => db.count(ns, &space("old-model").id).await.unwrap_or(0),
+        Some(db) => db
+            .count(Owner::Node, &space("old-model").id)
+            .await
+            .unwrap_or(0),
         None => 0,
     }
 }
@@ -167,7 +170,7 @@ async fn put_old(dir: &Path, ns: &str, contents: &[&str]) {
         .enumerate()
         .map(|(i, c)| (format!("{ns}-{i}"), (*c).to_owned(), vec![0.0, 1.0, 0.0]))
         .collect();
-    vector_store_for(dir, ns, &space("old-model"))
+    vector_store_for(dir, Owner::Node, &space("old-model"))
         .upsert(&rows)
         .await
         .unwrap_or_else(|e| panic!("{}", e.message));
@@ -210,7 +213,7 @@ async fn script<S: StorageLike>(storage: &S, dir: &Path) {
     );
     assert_eq!(healthy.calls(), 3, "five memories at two per request");
     assert_eq!(gap(storage, dir, "full").await, 0);
-    let hits = vector_store_for(dir, "full", &space("new-model"))
+    let hits = vector_store_for(dir, Owner::Node, &space("new-model"))
         .search(&[1.0, 9.0, 0.5], 3)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -282,7 +285,7 @@ async fn script<S: StorageLike>(storage: &S, dir: &Path) {
         "a second run finds nothing to do"
     );
     assert_eq!(
-        old_rows(dir, "dup").await,
+        old_rows(dir).await,
         0,
         "the complete space is pruned"
     );
@@ -297,12 +300,12 @@ async fn script<S: StorageLike>(storage: &S, dir: &Path) {
     let out = run(storage, dir, &kept, &preview).await;
     assert!(out.error.is_none(), "{:?}", out.error);
     assert_eq!(out.reports[0].pruned, 5, "the preview counts the old rows");
-    assert_eq!(old_rows(dir, "prune").await, 5, "and removes none");
+    assert_eq!(old_rows(dir).await, 5, "and removes none");
     let out = run(storage, dir, &kept, &prune).await;
     assert!(out.error.is_none(), "{:?}", out.error);
     assert_eq!(gap(storage, dir, "prune").await, 0);
     assert_eq!(out.reports[0].pruned, 5);
-    assert_eq!(old_rows(dir, "prune").await, 0, "old space removed");
+    assert_eq!(old_rows(dir).await, 0, "old space removed");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

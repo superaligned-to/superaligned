@@ -80,6 +80,8 @@ fn before_the_graph(schema: &str) -> Vec<String> {
         ),
     ];
     for table in [
+        "vectors",
+        "vector_spaces",
         "entity_relations",
         "ingest_queue",
         "graph_edges",
@@ -91,6 +93,9 @@ fn before_the_graph(schema: &str) -> Vec<String> {
     ] {
         out.push(format!("drop table {schema}.{table}"));
     }
+    out.push(format!(
+        "alter table {schema}.schema_version drop column if exists vector_mode, drop column if exists vector_revision"
+    ));
     out
 }
 

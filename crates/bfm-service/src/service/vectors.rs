@@ -1,7 +1,8 @@
-//! Vector search over the read set: snapshots, arming and the search backend.
+//! Vector search over the graph: snapshots, arming, the search backend, and
+//! vectors the caller computed itself.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use bfm_core::namespaces::{namespace_set, namespace_set_key};
@@ -10,66 +11,101 @@ use bfm_core::search::port::{SearchBackend, SearchHit, SearchOk, SearchOutcome, 
 use bfm_core::source::{MapSource, MemorySource};
 use bfm_core::temporal::is_indexable;
 use bfm_store::port::{StorageLike, StoreError};
+use bfm_store::registry::vector_store_at;
+use bfm_store::vectors::{AnyVectorStore, Owner, VectorError, VectorRow, check_vector};
 
-use crate::embeddings::vector_store::{VectorStore, search_sidecars, vector_store_for};
+use super::MemoryService;
+use crate::embeddings::vector_store::{
+    ScoredId, VectorStore, db_space, no_store, to_f32, vector_store_for,
+};
 use crate::embeddings::{EmbedOpts, EmbeddingSpace, Embeddings};
-use crate::persist::{VectorFuture, VectorIndex};
-use crate::sources;
+use crate::fault::{Fault, ServiceCode};
 
-pub struct ReadSetVectors {
-    data_dir: PathBuf,
-    read: Vec<String>,
-    space: EmbeddingSpace,
-    write: Arc<VectorStore>,
-}
-
-impl ReadSetVectors {
-    #[must_use]
-    pub fn new(
-        data_dir: &Path,
-        read: &[String],
-        space: EmbeddingSpace,
-        write: Arc<VectorStore>,
-    ) -> Self {
-        Self {
-            data_dir: data_dir.to_path_buf(),
-            read: read.to_vec(),
-            space,
-            write,
-        }
-    }
-}
-
-impl VectorIndex for ReadSetVectors {
-    fn search<'a>(
-        &'a self,
-        vector: &'a [f64],
-        limit: usize,
-    ) -> VectorFuture<'a, Vec<(String, f64)>> {
-        if self.read.len() == 1 {
-            return VectorIndex::search(self.write.as_ref(), vector, limit);
-        }
-        Box::pin(async move {
-            let hits =
-                search_sidecars(&self.data_dir, &self.read, &self.space, vector, limit).await?;
-            Ok(hits.into_iter().map(|h| (h.id, h.score)).collect())
-        })
-    }
-
-    fn upsert<'a>(&'a self, entries: &'a [(String, String, Vec<f64>)]) -> VectorFuture<'a, ()> {
-        VectorIndex::upsert(self.write.as_ref(), entries)
-    }
-}
-
-pub fn read_set_vectors(
+/// The node vectors of the configured embedding space.
+pub fn node_vectors(
     data_dir: &Path,
-    write_ns: &str,
-    read: &[String],
     embeddings: &dyn Embeddings,
-) -> Result<ReadSetVectors, String> {
+) -> Result<Arc<VectorStore>, String> {
     let space = embeddings.space().map_err(|e| e.to_string())?;
-    let write = vector_store_for(data_dir, write_ns, &space);
-    Ok(ReadSetVectors::new(data_dir, read, space, write))
+    Ok(vector_store_for(data_dir, Owner::Node, &space))
+}
+
+impl<S: StorageLike + 'static> MemoryService<S> {
+    fn vectors(&self) -> Result<Arc<AnyVectorStore>, Fault> {
+        vector_store_at(&self.data_dir).ok_or_else(|| Fault::internal(no_store(&self.data_dir)))
+    }
+
+    /// Stores `vector` as node `id`'s vector in `space`, replacing the one the
+    /// node holds there. The first write to name a space creates it, and no
+    /// embedding provider is involved.
+    ///
+    /// # Errors
+    ///
+    /// Bad request for a space over `vector_max_dimensions` and for a vector
+    /// the space cannot rank, both before anything reaches the store;
+    /// conflict when the space exists with another model, dimensionality or
+    /// revision; not found when no node has `id`.
+    pub async fn put_vector(
+        &self,
+        id: &str,
+        space: &EmbeddingSpace,
+        vector: &[f64],
+    ) -> Result<(), Fault> {
+        let cap = self.cfg.vector_max_dimensions;
+        if space.dimensions > cap {
+            return Err(Fault::bad_request(format!(
+                "the space {} has {} dimensions and vector_max_dimensions is {cap}",
+                space.id, space.dimensions
+            )));
+        }
+        let row = VectorRow {
+            owner: Owner::Node,
+            space_id: space.id.clone(),
+            hash: None,
+            memory_id: id.to_owned(),
+            v: to_f32(vector),
+        };
+        self.vectors()?
+            .upsert(&db_space(space), vec![row])
+            .await
+            .map_err(|err| match err {
+                VectorError::Invalid(msg) => Fault::bad_request(msg),
+                VectorError::Space(msg) => Fault::service(ServiceCode::Conflict, msg),
+                VectorError::NoNode(msg) => Fault::not_found(msg),
+                VectorError::Store(err) => err.into(),
+            })
+    }
+
+    /// The nodes nearest `query` in the space `space_id`, best first, over the
+    /// vectors stored there whoever made them.
+    ///
+    /// # Errors
+    ///
+    /// Not found when no write has named the space; bad request for a query
+    /// the space cannot rank.
+    pub async fn nearest(
+        &self,
+        space_id: &str,
+        query: &[f64],
+        limit: usize,
+    ) -> Result<Vec<ScoredId>, Fault> {
+        let db = self.vectors()?;
+        let space = db
+            .space(space_id)
+            .await?
+            .ok_or_else(|| Fault::not_found(format!("no such vector space: {space_id}")))?;
+        let query = to_f32(query);
+        check_vector(&query, space.dimensions)
+            .map_err(|why| Fault::bad_request(format!("the query vector {why}")))?;
+        let hits = db.search(Owner::Node, space_id, &query, limit).await?;
+        Ok(hits
+            .into_iter()
+            .map(|h| ScoredId {
+                id: h.memory_id,
+                score: h.score,
+            })
+            .collect())
+    }
 }
 
 pub async fn snapshot<S: StorageLike>(
@@ -132,12 +168,14 @@ async fn embed_query(
 async fn search_half(
     data_dir: &Path,
     embeddings: &dyn Embeddings,
-    set: &[String],
+    owner: Owner,
     query: &[f64],
     limit: i64,
 ) -> VectorHalf {
     let space = embeddings.space().map_err(|e| e.to_string())?;
-    let hits = search_sidecars(data_dir, set, &space, query, limit.max(0) as usize).await?;
+    let hits = vector_store_for(data_dir, owner, &space)
+        .search(query, limit.max(0) as usize)
+        .await?;
     Ok(hits
         .into_iter()
         .map(|h| SearchHit {
@@ -145,36 +183,6 @@ async fn search_half(
             score: h.score,
         })
         .collect())
-}
-
-pub(super) async fn vector_half(
-    data_dir: &Path,
-    embeddings: &dyn Embeddings,
-    set: &[String],
-    text: &str,
-    limit: i64,
-    semantic_deadline: Option<tokio::time::Instant>,
-) -> VectorHalf {
-    let query = embed_query(embeddings, text, semantic_deadline).await?;
-    search_half(data_dir, embeddings, set, &query, limit).await
-}
-
-pub(super) async fn vector_halves(
-    data_dir: &Path,
-    embeddings: &dyn Embeddings,
-    set: &[String],
-    turn_set: &[String],
-    text: &str,
-    limit: i64,
-    semantic_deadline: Option<tokio::time::Instant>,
-) -> (VectorHalf, VectorHalf) {
-    let query = match embed_query(embeddings, text, semantic_deadline).await {
-        Ok(q) => q,
-        Err(e) => return (Err(e.clone()), Err(e)),
-    };
-    let facts = search_half(data_dir, embeddings, set, &query, limit).await;
-    let turns = search_half(data_dir, embeddings, turn_set, &query, limit).await;
-    (facts, turns)
 }
 
 #[must_use]
@@ -321,8 +329,6 @@ impl SearchBackend for ArmedSearch<'_> {
 pub async fn arm_one(
     data_dir: &Path,
     embeddings: Option<&dyn Embeddings>,
-    namespace: &str,
-    namespaces: Option<&[String]>,
     text: &str,
     limit: i64,
     semantic_deadline: Option<tokio::time::Instant>,
@@ -331,44 +337,33 @@ pub async fn arm_one(
     let Some(embeddings) = embeddings else {
         return out;
     };
-    if limit <= 0 || namespace.trim().is_empty() {
+    if limit <= 0 {
         return out;
     }
-    let set = match namespaces {
-        Some(list) => namespace_set(list),
-        None => namespace_set(&[namespace.to_owned()]),
+    let half = match embed_query(embeddings, text, semantic_deadline).await {
+        Ok(query) => search_half(data_dir, embeddings, Owner::Node, &query, limit).await,
+        Err(e) => Err(e),
     };
-    out.insert(
-        text.to_owned(),
-        vector_half(data_dir, embeddings, &set, text, limit, semantic_deadline).await,
-    );
+    out.insert(text.to_owned(), half);
     out
 }
 
 pub(super) async fn arm_with_turns(
     data_dir: &Path,
     embeddings: &dyn Embeddings,
-    namespace: &str,
-    namespaces: &[String],
     text: &str,
     limit: i64,
     semantic_deadline: Option<tokio::time::Instant>,
 ) -> (HashMap<String, VectorHalf>, VectorHalf) {
-    let set = namespace_set(namespaces);
-    let turn_set: Vec<String> = set.iter().map(|ns| sources::vector_namespace(ns)).collect();
-    if limit <= 0 || namespace.trim().is_empty() {
+    if limit <= 0 {
         return (HashMap::new(), Err("no query".to_owned()));
     }
-    let (facts, turns) = vector_halves(
-        data_dir,
-        embeddings,
-        &set,
-        &turn_set,
-        text,
-        limit,
-        semantic_deadline,
-    )
-    .await;
+    let query = match embed_query(embeddings, text, semantic_deadline).await {
+        Ok(q) => q,
+        Err(e) => return (HashMap::from([(text.to_owned(), Err(e.clone()))]), Err(e)),
+    };
+    let facts = search_half(data_dir, embeddings, Owner::Node, &query, limit).await;
+    let turns = search_half(data_dir, embeddings, Owner::Turn, &query, limit).await;
     (HashMap::from([(text.to_owned(), facts)]), turns)
 }
 

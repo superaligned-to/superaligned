@@ -167,7 +167,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         if let Some(emb) = self.embeddings.as_deref() {
             let item = [(turn.id.clone(), turn.text.clone())];
-            if let Err(e) = sources::embed(&self.data_dir, emb, &ns, &item).await {
+            if let Err(e) = sources::embed(&self.data_dir, emb, &item).await {
                 log::warn(
                     "service",
                     "source turn not embedded",

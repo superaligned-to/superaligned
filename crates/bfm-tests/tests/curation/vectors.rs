@@ -9,7 +9,9 @@
 
 use bfm_service::embeddings::make_space;
 use bfm_service::embeddings::vector_store::VectorStore;
-use bfm_tests::temp_dir;
+use bfm_store::testing::seed_nodes;
+use bfm_store::vectors::Owner;
+use bfm_tests::{TempDir, temp_dir};
 use serde_json::Value;
 
 const FIXTURE: &str = include_str!("../../../../fixtures/curation/curation-cases.json");
@@ -37,6 +39,27 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
         .unwrap_or_else(|| panic!("{key} is not a string"))
 }
 
+fn rows_of(case: &Value) -> Vec<(String, String, Vec<f64>)> {
+    array(case, "rows")
+        .iter()
+        .map(|row| {
+            (
+                text(row, "id").to_owned(),
+                text(row, "content").to_owned(),
+                array(row, "vector")
+                    .iter()
+                    .map(|value| value.as_f64().unwrap_or(0.0))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+async fn seed(dir: &TempDir, rows: &[(String, String, Vec<f64>)]) {
+    let ids: Vec<&str> = rows.iter().map(|row| row.0.as_str()).collect();
+    seed_nodes(&dir.storage(), &ids).await;
+}
+
 #[tokio::test]
 async fn the_recorded_vectors_rank_and_report_missing_the_same_way() {
     let fixture = fixture();
@@ -51,27 +74,16 @@ async fn the_recorded_vectors_rank_and_report_missing_the_same_way() {
     )
     .unwrap_or_else(|error| panic!("{error}"));
 
-    let store = VectorStore::open(dir.path(), "team", &space);
-    let rows: Vec<(String, String, Vec<f64>)> = array(case, "rows")
-        .iter()
-        .map(|row| {
-            (
-                text(row, "id").to_owned(),
-                text(row, "content").to_owned(),
-                array(row, "vector")
-                    .iter()
-                    .map(|value| value.as_f64().unwrap_or(0.0))
-                    .collect(),
-            )
-        })
-        .collect();
+    let store = VectorStore::open(dir.path(), Owner::Node, &space);
+    let rows = rows_of(case);
+    seed(&dir, &rows).await;
     store
         .upsert(&rows)
         .await
         .unwrap_or_else(|error| panic!("{}", error.message));
 
     // A fresh handle ranks the same way.
-    let reloaded = VectorStore::open(dir.path(), "team", &space);
+    let reloaded = VectorStore::open(dir.path(), Owner::Node, &space);
     let hits = reloaded
         .search(&[1.0, 0.0, 0.0], 2)
         .await
@@ -123,20 +135,10 @@ async fn the_recorded_space_mismatch_replays() {
         None,
     )
     .unwrap_or_else(|error| panic!("{error}"));
-    let base = VectorStore::open(dir.path(), "team", &base_space);
-    let rows: Vec<(String, String, Vec<f64>)> = array(source, "rows")
-        .iter()
-        .map(|row| {
-            (
-                text(row, "id").to_owned(),
-                text(row, "content").to_owned(),
-                array(row, "vector")
-                    .iter()
-                    .map(|value| value.as_f64().unwrap_or(0.0))
-                    .collect(),
-            )
-        })
-        .collect();
+    let base = VectorStore::open(dir.path(), Owner::Node, &base_space);
+    let rows = rows_of(source);
+    seed(&dir, &rows).await;
+    seed_nodes(&dir.storage(), &["mem-d"]).await;
     base.upsert(&rows)
         .await
         .unwrap_or_else(|error| panic!("{}", error.message));
@@ -149,7 +151,7 @@ async fn the_recorded_space_mismatch_replays() {
         field(case, "space").get("revision").and_then(Value::as_str),
     )
     .unwrap_or_else(|error| panic!("{error}"));
-    let other = VectorStore::open(dir.path(), "team", &other_space);
+    let other = VectorStore::open(dir.path(), Owner::Node, &other_space);
     assert!(other.needs_reembedding().await);
     let error = other
         .search(&[1.0, 0.0, 0.0], 1)

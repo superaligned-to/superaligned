@@ -1,5 +1,5 @@
 //! The concrete vector store: a thin handle over the database vector tables,
-//! one row per (namespace, space, content hash).
+//! one row per (space, owner), where an owner is a node or a source turn.
 //!
 //! Re-embedding the corpus on boot cannot meet a five-second cold start, makes
 //! the embedding API a hard startup dependency, and re-bills every restart, so
@@ -13,12 +13,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use bfm_core::content_hash::compute_hash;
-use bfm_core::namespaces::{decode_namespace, encode_namespace};
+use bfm_core::namespaces::{NAMESPACE, decode_namespace};
 use bfm_store::port::{StateStore as _, StoreError};
 use bfm_store::postgres::PostgresStateStore;
 use bfm_store::postgres_vectors::PgVectors;
 use bfm_store::registry::vector_store_at;
-use bfm_store::vectors::{AnyVectorStore, SpaceHeader as DbSpace, VectorRow};
+use bfm_store::vectors::{
+    AnyVectorStore, Owner, SpaceHeader as DbSpace, VectorError, VectorRow,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::embeddings::{EmbeddingSpace, EmbeddingSpaceError};
@@ -89,15 +91,33 @@ pub struct ScoredId {
     pub score: f64,
 }
 
+/// The name a sidecar files `owner`'s vectors under: the one pool for node
+/// vectors, and the turn pool beside it.
 #[must_use]
-pub fn parse_sidecar(ns: &str, raw: &str) -> Option<(DbSpace, Vec<VectorRow>)> {
+pub fn sidecar_name(owner: Owner) -> String {
+    match owner {
+        Owner::Node => NAMESPACE.to_owned(),
+        Owner::Turn => format!("sources:{NAMESPACE}"),
+    }
+}
+
+/// The reader of [`sidecar_name`]; `None` for a name no vector is filed under.
+#[must_use]
+pub fn sidecar_owner(name: &str) -> Option<Owner> {
+    [Owner::Node, Owner::Turn]
+        .into_iter()
+        .find(|owner| sidecar_name(*owner) == name)
+}
+
+#[must_use]
+pub fn parse_sidecar(owner: Owner, raw: &str) -> Option<(DbSpace, Vec<VectorRow>)> {
     let mut lines = raw.split('\n').filter(|l| !l.trim().is_empty());
     let h: SidecarHeader = serde_json::from_str(lines.next()?).ok()?;
     if h.version != SIDECAR_VERSION || h.space.id.is_empty() {
         return None;
     }
     let dims = h.space.dimensions as usize;
-    let mut by_hash: std::collections::BTreeMap<String, VectorRow> = Default::default();
+    let mut by_id: std::collections::BTreeMap<String, VectorRow> = Default::default();
     for l in lines {
         let Ok(r) = serde_json::from_str::<SidecarRow>(l) else {
             continue;
@@ -105,12 +125,12 @@ pub fn parse_sidecar(ns: &str, raw: &str) -> Option<(DbSpace, Vec<VectorRow>)> {
         if r.v.len() != dims {
             continue;
         }
-        by_hash.insert(
-            r.hash.clone(),
+        by_id.insert(
+            r.id.clone(),
             VectorRow {
-                namespace: ns.to_owned(),
+                owner,
                 space_id: h.space.id.clone(),
-                hash: r.hash,
+                hash: Some(r.hash).filter(|hash| !hash.is_empty()),
                 memory_id: r.id,
                 v: r.v.iter().map(|x| *x as f32).collect(),
             },
@@ -122,13 +142,14 @@ pub fn parse_sidecar(ns: &str, raw: &str) -> Option<(DbSpace, Vec<VectorRow>)> {
         dimensions: h.space.dimensions,
         revision: h.space.revision,
     };
-    Some((space, by_hash.into_values().collect()))
+    Some((space, by_id.into_values().collect()))
 }
 
 /// Moves sidecars a PostgreSQL install kept in its state table, before the
-/// vectors had tables of their own, into those tables once: a namespace the
-/// tables already hold is left alone, and an imported sidecar is removed so it
-/// cannot come back after the namespace's rows are forgotten.
+/// vectors had tables of their own, into those tables once: an owner kind the
+/// tables already hold is left alone, as is a sidecar that names a node the
+/// store no longer has, and an imported sidecar is removed so it cannot come
+/// back after its rows are forgotten.
 pub async fn import_pg_sidecars(
     state: &PostgresStateStore,
     vectors: &PgVectors,
@@ -142,33 +163,34 @@ pub async fn import_pg_sidecars(
         if enc.contains('/') {
             continue;
         }
-        let ns = decode_namespace(enc);
-        if held.iter().any(|(h, _)| *h == ns) {
+        let Some(owner) = sidecar_owner(&decode_namespace(enc)) else {
+            continue;
+        };
+        if held.iter().any(|(h, _)| *h == owner) {
             continue;
         }
         let Some(raw) = state.read(&key).await? else {
             continue;
         };
-        let Some((space, rows)) = parse_sidecar(&ns, &raw) else {
+        let Some((space, rows)) = parse_sidecar(owner, &raw) else {
             continue;
         };
-        vectors.upsert(&space, rows).await?;
+        match vectors.upsert(&space, rows).await {
+            Ok(()) => {}
+            Err(VectorError::NoNode(_)) => continue,
+            Err(e) => return Err(e.into()),
+        }
         state.remove(&key).await?;
         n += 1;
     }
     Ok(n)
 }
 
-#[must_use]
-pub fn sidecar_path(data_dir: &Path, namespace: &str) -> PathBuf {
-    data_dir.join(encode_namespace(namespace)).join(SIDECAR)
-}
-
-fn to_f32(v: &[f64]) -> Vec<f32> {
+pub(crate) fn to_f32(v: &[f64]) -> Vec<f32> {
     v.iter().map(|x| *x as f32).collect()
 }
 
-fn db_space(s: &EmbeddingSpace) -> DbSpace {
+pub(crate) fn db_space(s: &EmbeddingSpace) -> DbSpace {
     DbSpace {
         id: s.id.clone(),
         model: s.model.clone(),
@@ -177,83 +199,31 @@ fn db_space(s: &EmbeddingSpace) -> DbSpace {
     }
 }
 
-async fn db_search(
-    db: &AnyVectorStore,
-    namespaces: &[String],
-    space_id: &str,
-    query: &[f64],
-    limit: usize,
-) -> Result<Vec<ScoredId>, String> {
-    let hits = db
-        .search(namespaces, space_id, &to_f32(query), limit)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(hits
-        .into_iter()
-        .map(|h| ScoredId {
-            id: h.memory_id,
-            score: h.score,
-        })
-        .collect())
-}
-
-/// One ranked list over several namespaces, in one query. Cosine shares a
-/// space across namespaces, so merging by score is sound where merging BM25
-/// is not.
-pub async fn search_sidecars(
-    data_dir: &Path,
-    namespaces: &[String],
-    space: &EmbeddingSpace,
-    query: &[f64],
-    limit: usize,
-) -> Result<Vec<ScoredId>, String> {
-    let Some(db) = vector_store_at(data_dir) else {
-        return Err(no_store(data_dir));
-    };
-    if limit == 0 || query.is_empty() {
-        return Ok(Vec::new());
-    }
-    for ns in namespaces {
-        vector_store_for(data_dir, ns, space)
-            .guard(&db, query)
-            .await?;
-    }
-    db_search(&db, namespaces, &space.id, query, limit).await
-}
-
-fn no_store(at: &Path) -> String {
+pub(crate) fn no_store(at: &Path) -> String {
     format!("no vector store is bound for {}", at.display())
 }
 
-/// The store for one namespace and space, shared for the life of the process.
+/// The store for one owner kind and space, shared for the life of the process.
 #[must_use]
-pub fn vector_store_for(
-    data_dir: &Path,
-    namespace: &str,
-    space: &EmbeddingSpace,
-) -> Arc<VectorStore> {
-    static STORES: OnceLock<Mutex<HashMap<String, Arc<VectorStore>>>> = OnceLock::new();
-    let at = sidecar_path(data_dir, namespace);
-    let key = format!("{}\u{0}{}", at.display(), space.id);
+pub fn vector_store_for(data_dir: &Path, owner: Owner, space: &EmbeddingSpace) -> Arc<VectorStore> {
+    type StoreKey = (PathBuf, Owner, String);
+    static STORES: OnceLock<Mutex<HashMap<StoreKey, Arc<VectorStore>>>> = OnceLock::new();
+    let key = (data_dir.to_path_buf(), owner, space.id.clone());
     let stores = STORES.get_or_init(|| Mutex::new(HashMap::new()));
     let mut held = match stores.lock() {
         Ok(held) => held,
         Err(poisoned) => poisoned.into_inner(),
     };
-    Arc::clone(held.entry(key).or_insert_with(|| {
-        Arc::new(VectorStore {
-            at,
-            ns: namespace.to_owned(),
-            space: space.clone(),
-            stale: Mutex::new(None),
-        })
-    }))
+    Arc::clone(
+        held.entry(key)
+            .or_insert_with(|| Arc::new(VectorStore::open(data_dir, owner, space))),
+    )
 }
 
 #[derive(Debug)]
 pub struct VectorStore {
     at: PathBuf,
-    ns: String,
+    owner: Owner,
     space: EmbeddingSpace,
     stale: Mutex<Option<EmbeddingSpace>>,
 }
@@ -261,10 +231,10 @@ pub struct VectorStore {
 impl VectorStore {
     /// A fresh instance, not the process-shared one.
     #[must_use]
-    pub fn open(data_dir: &Path, namespace: &str, space: &EmbeddingSpace) -> Self {
+    pub fn open(data_dir: &Path, owner: Owner, space: &EmbeddingSpace) -> Self {
         Self {
-            at: sidecar_path(data_dir, namespace),
-            ns: namespace.to_owned(),
+            at: data_dir.to_path_buf(),
+            owner,
             space: space.clone(),
             stale: Mutex::new(None),
         }
@@ -298,11 +268,11 @@ impl VectorStore {
         vector_store_at(&self.at)
     }
 
-    /// The configured space has no rows in this namespace and another space
-    /// does.
+    /// The configured space has no rows for this owner kind and another
+    /// space does.
     async fn db_status(&self, db: &AnyVectorStore) -> Result<(), String> {
         let st = db
-            .space_status(&self.ns, &self.space.id)
+            .space_status(self.owner, &self.space.id)
             .await
             .map_err(|e| e.to_string())?;
         let stale = if st.configured_present {
@@ -319,11 +289,6 @@ impl VectorStore {
             *slot = stale;
         }
         Ok(())
-    }
-
-    async fn guard(&self, db: &AnyVectorStore, query: &[f64]) -> Result<(), String> {
-        self.db_status(db).await?;
-        self.refuse(query)
     }
 
     fn refuse(&self, query: &[f64]) -> Result<(), String> {
@@ -351,17 +316,18 @@ impl VectorStore {
         db: &AnyVectorStore,
         items: &[(String, String)],
     ) -> HashMap<String, VectorRow> {
-        let hashes: Vec<String> = items.iter().map(|(_, c)| compute_hash(c)).collect();
-        db.lookup(&self.ns, &self.space.id, &hashes)
+        let ids: Vec<String> = items.iter().map(|(id, _)| id.clone()).collect();
+        db.lookup(self.owner, &self.space.id, &ids)
             .await
             .unwrap_or_default()
             .into_iter()
-            .map(|r| (r.hash.clone(), r))
+            .map(|r| (r.memory_id.clone(), r))
             .collect()
     }
 
-    /// Content whose vector is absent or stale, so a caller embeds only what
-    /// it must.
+    /// Content whose vector is absent or was made from other content, so a
+    /// caller embeds only what it must. A vector the caller supplied carries
+    /// no hash and is never reported.
     pub async fn missing(&self, items: &[(String, String)]) -> Vec<(String, String, String)> {
         let known = match self.db() {
             Some(db) => self.db_rows(&db, items).await,
@@ -371,8 +337,8 @@ impl VectorStore {
             .iter()
             .filter_map(|(id, content)| {
                 let hash = compute_hash(content);
-                match known.get(&hash) {
-                    Some(r) if r.memory_id == *id => None,
+                match known.get(id) {
+                    Some(r) if r.hash.as_ref().is_none_or(|held| *held == hash) => None,
                     _ => Some((id.clone(), content.clone(), hash)),
                 }
             })
@@ -380,7 +346,7 @@ impl VectorStore {
     }
 
     /// Vectors for content the caller holds, keyed by id; a miss means it was
-    /// never embedded.
+    /// never embedded, or was embedded from other content.
     pub async fn vectors_for(&self, items: &[(String, String)]) -> HashMap<String, Vec<f64>> {
         let Some(db) = self.db() else {
             return HashMap::new();
@@ -389,7 +355,13 @@ impl VectorStore {
         items
             .iter()
             .filter_map(|(id, content)| {
-                let r = known.get(&compute_hash(content))?;
+                let r = known.get(id)?;
+                if r.hash
+                    .as_ref()
+                    .is_some_and(|held| *held != compute_hash(content))
+                {
+                    return None;
+                }
                 Some((id.clone(), r.v.iter().map(|x| f64::from(*x)).collect()))
             })
             .collect()
@@ -419,9 +391,9 @@ impl VectorStore {
         let rows = entries
             .iter()
             .map(|(id, content, v)| VectorRow {
-                namespace: self.ns.clone(),
+                owner: self.owner,
                 space_id: self.space.id.clone(),
-                hash: compute_hash(content),
+                hash: Some(compute_hash(content)),
                 memory_id: id.clone(),
                 v: to_f32(v),
             })
@@ -446,20 +418,24 @@ impl VectorStore {
         if limit == 0 || query.is_empty() {
             return Ok(Vec::new());
         }
-        self.guard(&db, query).await?;
-        db_search(
-            &db,
-            std::slice::from_ref(&self.ns),
-            &self.space.id,
-            query,
-            limit,
-        )
-        .await
+        self.db_status(&db).await?;
+        self.refuse(query)?;
+        let hits = db
+            .search(self.owner, &self.space.id, &to_f32(query), limit)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(hits
+            .into_iter()
+            .map(|h| ScoredId {
+                id: h.memory_id,
+                score: h.score,
+            })
+            .collect())
     }
 
     pub async fn forget(&self, id: &str) {
         if let Some(db) = self.db() {
-            let _ = db.forget(&self.ns, id).await;
+            let _ = db.forget(self.owner, id).await;
         }
     }
 }
@@ -497,7 +473,7 @@ impl VectorIndex for VectorStore {
 mod tests {
     use super::*;
     use crate::embeddings::make_space;
-    use crate::test_support::temp_dir;
+    use crate::test_support::{seed_nodes, temp_dir};
 
     fn space() -> EmbeddingSpace {
         make_space("fixture-model", 3.0, None).unwrap_or_else(|error| panic!("{error}"))
@@ -507,11 +483,15 @@ mod tests {
         (id.to_owned(), content.to_owned(), vector)
     }
 
+    fn ids(hits: &[ScoredId]) -> Vec<&str> {
+        hits.iter().map(|h| h.id.as_str()).collect()
+    }
+
     #[tokio::test]
     async fn an_unbound_root_has_no_vector_store() {
         let dir =
             std::env::temp_dir().join(format!("memory-vectors-unbound-{}", uuid::Uuid::new_v4()));
-        let store = vector_store_for(&dir, "team", &space());
+        let store = vector_store_for(&dir, Owner::Node, &space());
         assert!(
             store
                 .upsert(&[row("m1", "a memory", vec![1.0, 0.0, 0.0])])
@@ -524,14 +504,15 @@ mod tests {
     #[tokio::test]
     async fn a_space_other_than_the_stored_one_refuses_to_search_and_reembeds() {
         let dir = temp_dir("memory-vectors-space-");
-        let store = vector_store_for(dir.path(), "team", &space());
+        seed_nodes(&dir.storage(), &["m1", "m2"]).await;
+        let store = vector_store_for(dir.path(), Owner::Node, &space());
         store
             .upsert(&[row("m1", "a memory", vec![1.0, 0.0, 0.0])])
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         let other =
             make_space("fixture-model", 3.0, Some("r2")).unwrap_or_else(|error| panic!("{error}"));
-        let other_store = vector_store_for(dir.path(), "team", &other);
+        let other_store = vector_store_for(dir.path(), Owner::Node, &other);
         assert!(other_store.needs_reembedding().await);
         assert!(other_store.search(&[1.0, 0.0, 0.0], 1).await.is_err());
         other_store
@@ -542,9 +523,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn vectors_live_in_the_bound_database_and_forget_drops_an_id() {
+    async fn vectors_live_in_the_bound_database_by_owner_and_forget_drops_an_id() {
         let dir = temp_dir("memory-vectors-db-");
-        let store = vector_store_for(dir.path(), "team", &space());
+        seed_nodes(&dir.storage(), &["m1", "m2"]).await;
+        let store = vector_store_for(dir.path(), Owner::Node, &space());
         store
             .upsert(&[
                 row("m1", "a memory", vec![1.0, 0.0, 0.0]),
@@ -552,14 +534,15 @@ mod tests {
             ])
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        vector_store_for(dir.path(), "other", &space())
-            .upsert(&[row("m3", "elsewhere", vec![0.9, 0.1, 0.0])])
+        let turns = vector_store_for(dir.path(), Owner::Turn, &space());
+        turns
+            .upsert(&[row("turn-3", "said elsewhere", vec![0.9, 0.1, 0.0])])
             .await
             .unwrap_or_else(|e| panic!("{e}"));
 
         let items = [
             ("m1".to_owned(), "a memory".to_owned()),
-            ("mX".to_owned(), "another".to_owned()),
+            ("m2".to_owned(), "another, reworded".to_owned()),
             ("m9".to_owned(), "never embedded".to_owned()),
         ];
         let missing: Vec<String> = store
@@ -568,32 +551,28 @@ mod tests {
             .into_iter()
             .map(|m| m.0)
             .collect();
-        assert_eq!(missing, ["mX", "m9"]);
-        assert_eq!(
-            store.vectors_for(&items).await.get("m1"),
-            Some(&vec![1.0, 0.0, 0.0])
-        );
+        assert_eq!(missing, ["m2", "m9"]);
+        let known = store.vectors_for(&items).await;
+        assert_eq!(known.get("m1"), Some(&vec![1.0, 0.0, 0.0]));
+        assert_eq!(known.len(), 1, "a vector made from other content is not it");
 
         let hits = store.search(&[1.0, 0.0, 0.0], 5).await.unwrap_or_default();
-        assert_eq!(
-            hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
-            ["m1", "m2"]
-        );
-        let set = ["team".to_owned(), "other".to_owned()];
-        let both = search_sidecars(dir.path(), &set, &space(), &[1.0, 0.0, 0.0], 2)
-            .await
-            .unwrap_or_default();
-        assert_eq!(
-            both.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
-            ["m1", "m3"]
-        );
+        assert_eq!(ids(&hits), ["m1", "m2"]);
+        let said = turns.search(&[1.0, 0.0, 0.0], 5).await.unwrap_or_default();
+        assert_eq!(ids(&said), ["turn-3"]);
         assert!(store.search(&[1.0, 0.0], 5).await.is_err());
 
         store.forget("m1").await;
         let hits = store.search(&[1.0, 0.0, 0.0], 5).await.unwrap_or_default();
-        assert_eq!(
-            hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
-            ["m2"]
-        );
+        assert_eq!(ids(&hits), ["m2"]);
+    }
+
+    #[test]
+    fn a_sidecar_is_filed_under_the_owner_it_holds_vectors_for() {
+        assert_eq!(sidecar_name(Owner::Node), "default");
+        assert_eq!(sidecar_name(Owner::Turn), "sources:default");
+        assert_eq!(sidecar_owner("default"), Some(Owner::Node));
+        assert_eq!(sidecar_owner("sources:default"), Some(Owner::Turn));
+        assert_eq!(sidecar_owner("team"), None);
     }
 }

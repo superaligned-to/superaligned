@@ -42,7 +42,7 @@ use super::Worker;
 use bfm_service::service::IngestPolicy;
 
 use bfm_service::service::tag_of;
-use bfm_service::service::{ArmedSearch, VectorHalf, arm_one, read_set_vectors, snapshot};
+use bfm_service::service::{ArmedSearch, VectorHalf, arm_one, node_vectors, snapshot};
 
 const CORRECTION_CONFIDENCE_FLOOR: f64 = 0.75;
 
@@ -381,10 +381,7 @@ impl<S: StorageLike + 'static> Worker<S> {
         let persist_started = (self.clock().wall_ms)();
         let wiring = match self.embeddings() {
             None => None,
-            Some(emb) => Some(
-                read_set_vectors(self.data_dir(), &namespace, &namespaces, emb)
-                    .map_err(Fault::internal)?,
-            ),
+            Some(emb) => Some(node_vectors(self.data_dir(), emb).map_err(Fault::internal)?),
         };
         let judge = policy.judge_enabled.then(|| LlmJudge(&self.client));
         let mut records: Vec<PersistLogRecord> = Vec::new();
@@ -396,7 +393,7 @@ impl<S: StorageLike + 'static> Worker<S> {
                     judge_fragment: policy.judge_fragment.as_deref(),
                     storage: self.storage(),
                     vectors: wiring
-                        .as_ref()
+                        .as_deref()
                         .map(|v| v as &dyn bfm_service::persist::VectorIndex),
                     embeddings: self.embeddings(),
                     never_store: policy.never_store.clone(),
@@ -576,31 +573,19 @@ impl<S: StorageLike + 'static> Worker<S> {
                     e.target_hint.as_str()
                 });
             vectors.extend(
-                arm_one(
-                    self.data_dir(),
-                    self.embeddings(),
-                    &namespace,
-                    None,
-                    hint,
-                    5,
-                    None,
-                )
-                .await,
+                arm_one(self.data_dir(), self.embeddings(), hint, 5, None).await,
             );
         }
         let mut search = ArmedSearch::new(&snap, vectors);
         let wiring = match self.embeddings() {
             None => None,
-            Some(emb) => Some(
-                read_set_vectors(self.data_dir(), &namespace, context.read_namespaces, emb)
-                    .map_err(Fault::internal)?,
-            ),
+            Some(emb) => Some(node_vectors(self.data_dir(), emb).map_err(Fault::internal)?),
         };
         let now = || self.now();
         let judge = policy.judge_enabled.then(|| LlmJudge(&self.client));
         let judge = &judge;
         let successor = |fact: CorrectionSuccessorFact| -> TransportFuture<'_, Result<Option<MemoryFile>, StoreError>> {
-            let wiring = wiring.as_ref();
+            let wiring = wiring.as_deref();
             let namespace = namespace.clone();
             let namespaces = context.read_namespaces.to_vec();
             let session_key = session_key.to_owned();

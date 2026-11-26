@@ -9,6 +9,7 @@ use bfm_core::source_turn::{SourceTurn, TURN_PREFIX};
 use bfm_store::ledger::{append_line, read_jsonl};
 use bfm_store::port::StoreError;
 use bfm_store::registry::{with_state_lock_result, write_state_file};
+use bfm_store::vectors::Owner;
 
 use crate::embeddings::vector_store::vector_store_for;
 use crate::embeddings::{EmbedOpts, Embeddings};
@@ -21,11 +22,6 @@ pub const MAX_TURN_CHARS: usize = 8000;
 #[must_use]
 pub fn path_for(data_dir: &Path, namespace: &str) -> PathBuf {
     data_dir.join(encode_namespace(namespace)).join(FILE)
-}
-
-#[must_use]
-pub fn vector_namespace(namespace: &str) -> String {
-    format!("sources:{namespace}")
 }
 
 #[must_use]
@@ -89,7 +85,7 @@ pub async fn remove(
     if let Some(emb) = embeddings
         && let Ok(space) = emb.space()
     {
-        let vectors = vector_store_for(data_dir, &vector_namespace(namespace), &space);
+        let vectors = vector_store_for(data_dir, Owner::Turn, &space);
         for id in ids {
             vectors.forget(id).await;
         }
@@ -100,7 +96,6 @@ pub async fn remove(
 pub async fn embed(
     data_dir: &Path,
     embeddings: &dyn Embeddings,
-    namespace: &str,
     items: &[(String, String)],
 ) -> Result<(), String> {
     if items.is_empty() {
@@ -124,7 +119,7 @@ pub async fn embed(
         .zip(vectors)
         .map(|((id, text), v)| (id.clone(), text.clone(), v))
         .collect();
-    vector_store_for(data_dir, &vector_namespace(namespace), &space)
+    vector_store_for(data_dir, Owner::Turn, &space)
         .upsert(&rows)
         .await
         .map_err(|e| e.message)
