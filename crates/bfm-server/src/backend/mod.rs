@@ -8,8 +8,9 @@ mod ops;
 
 use std::sync::Arc;
 
-use crate::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, McpCall, Out};
+use crate::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, Identity, McpCall, Out};
 use bfm_core::compat::Env;
+use bfm_core::json::{obj, s};
 use bfm_service::config::Config;
 use bfm_service::embeddings::Embeddings;
 use bfm_service::fault::Fault;
@@ -83,8 +84,11 @@ pub fn fail_of(fault: &Fault) -> Fail {
 }
 
 /// Serves every principal: the engine needs only the granted access,
-/// so each call is narrowed to the principal-free shape the handlers read.
-impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceBackend<S> {
+/// so each call but `GET /v1/me` is narrowed to the principal-free shape the
+/// handlers read.
+impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
+    for ServiceBackend<S>
+{
     fn ready(&self) -> Fut<'_, Vec<&'static str>> {
         Box::pin(self.svc.readiness())
     }
@@ -95,6 +99,15 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceB
 
     fn call<'a>(&'a self, call: &'a Call<'a, P>) -> Fut<'a, Result<Out, Fail>> {
         Box::pin(async move {
+            if call.key == "GET /v1/me" {
+                let me = call.principal.me();
+                return Ok(Out::Json(obj(vec![
+                    ("id", s(me.id)),
+                    ("name", s(me.name)),
+                    ("kind", s(me.kind.as_str())),
+                    ("admin", Value::Bool(call.access.capabilities.admin)),
+                ])));
+            }
             self.worker_gate(call.key)?;
             let call = &Call {
                 key: call.key,

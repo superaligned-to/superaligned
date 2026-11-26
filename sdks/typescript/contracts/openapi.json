@@ -75,6 +75,29 @@
         "x-coverage": "full"
       }
     },
+    "/v1/me": {
+      "get": {
+        "operationId": "me",
+        "tags": [
+          "system"
+        ],
+        "summary": "The account the caller was admitted as",
+        "description": "A server that requires no token answers the local account, an administrator with the id local.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
     "/v1/diagnostics": {
       "get": {
         "operationId": "diagnostics",
@@ -1739,6 +1762,34 @@
           }
         },
         "additionalProperties": true
+      },
+      "Me": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "admin"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "user",
+              "service"
+            ]
+          },
+          "admin": {
+            "type": "boolean",
+            "description": "Whether the caller's token holds the catalog scope admin."
+          }
+        }
       },
       "Health": {
         "type": "object",

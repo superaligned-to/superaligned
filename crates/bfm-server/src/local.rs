@@ -1,11 +1,11 @@
 //! The local auth: every request on the loopback service is the local operator.
 
-use bfm_core::access::Capabilities;
+use bfm_core::access::{Capabilities, UserKind};
 use bfm_core::namespaces::NAMESPACE;
 
 use crate::pipeline::Head;
 use crate::reply::Reply;
-use crate::seam::{AccessRequest, Admitted, Auth, Fail, Fut, Grant};
+use crate::seam::{AccessRequest, Admitted, Auth, Fail, Fut, Grant, Identity, Me};
 use crate::transport::ParsedUrl;
 
 /// Admits every protected request as the local administrator.
@@ -44,6 +44,16 @@ impl LocalAuth {
             write_namespace: NAMESPACE.to_owned(),
             capabilities: Capabilities { admin: true },
             agent: None,
+        }
+    }
+}
+
+impl Identity for () {
+    fn me(&self) -> Me<'_> {
+        Me {
+            id: "local",
+            name: "local",
+            kind: UserKind::User,
         }
     }
 }
