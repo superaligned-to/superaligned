@@ -5,6 +5,7 @@ use bfm_core::toml_json;
 use bfm_service::config::{
     Config, expand_tilde, home_config_path, load_config_file, secret_env_value,
 };
+use bfm_worker::llm::harness::SPECS;
 use inquire::validator::Validation;
 use inquire::{Confirm, MultiSelect, Password, Select, Text};
 use serde_json::Value;
@@ -18,6 +19,7 @@ use super::init_plan::{
 };
 use super::postgres::{host_pin, run_install};
 use crate::args::{has, index_of};
+use crate::harness::aclp_cli::on_path;
 use crate::pg_embedded::{Layout, ensure_running, read_install};
 use crate::prompt::{PromptCancelled, can_prompt, cancelled, current_io, missing_flags};
 use crate::result::CommandResult;
@@ -79,14 +81,14 @@ fn ask_key(what: &str, key: &str, saved: Option<&str>, env: &Env) -> Ask<Option<
 
 fn ask_embedding(a: &InitAnswers, prev: Option<&Config>, env: &Env) -> Ask<Embedding> {
     let d = schema_defaults();
-    let pick = select(
-        "Embeddings",
-        vec![
-            format!("Same endpoint  ({})", a.llm_base_url),
-            "Another OpenAI-compatible endpoint".to_owned(),
-            "None  (keyword search only)".to_owned(),
-        ],
-    )?;
+    let mut labels = vec![
+        format!("Same endpoint  ({})", a.llm_base_url),
+        "Another OpenAI-compatible endpoint".to_owned(),
+        "None  (keyword search only)".to_owned(),
+    ];
+    let skipped = usize::from(a.harness.is_some());
+    labels.drain(..skipped);
+    let pick = select("Embeddings", labels)? + skipped;
     if pick == 2 {
         return Ok(Embedding::None);
     }
@@ -118,7 +120,36 @@ fn ask_embedding(a: &InitAnswers, prev: Option<&Config>, env: &Env) -> Ask<Embed
     })
 }
 
+fn ask_harness(env: &Env) -> Ask<Option<InitAnswers>> {
+    let found: Vec<(&str, String)> = SPECS
+        .iter()
+        .filter_map(|s| Some((s.provider, on_path(s.bin, env)?)))
+        .collect();
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let mut labels: Vec<String> = found
+        .iter()
+        .map(|(p, bin)| format!("{p}  (the CLI you are signed in to, {bin})"))
+        .collect();
+    labels.push("An OpenAI-compatible endpoint with an API key".to_owned());
+    let Some((provider, _)) = found.get(select("Where does inference come from?", labels)?) else {
+        return Ok(None);
+    };
+    let model = text("Model (blank for the CLI's default)", None, |_| None)?;
+    Ok(Some(InitAnswers {
+        harness: Some((*provider).to_owned()),
+        model_fast: model.clone(),
+        model_deep: model,
+        ..InitAnswers::default()
+    }))
+}
+
 fn ask(prev: Option<&Config>, env: &Env) -> Ask<InitAnswers> {
+    if let Some(mut a) = ask_harness(env)? {
+        a.embedding = ask_embedding(&a, prev, env)?;
+        return Ok(a);
+    }
     let d = schema_defaults();
     let base = text(
         "Model endpoint (OpenAI-compatible base URL)",
@@ -131,12 +162,20 @@ fn ask(prev: Option<&Config>, env: &Env) -> Ask<InitAnswers> {
     let key = ask_key("model API key", "llm_api_key", saved, env)?;
     let fast = text(
         "Fast model, used for extraction",
-        Some(prev.map_or(d.model_fast.as_str(), |p| p.model_fast.as_str())),
+        Some(
+            prev.map(|p| p.model_fast.as_str())
+                .filter(|m| !m.is_empty())
+                .unwrap_or(d.model_fast.as_str()),
+        ),
         required,
     )?;
     let deep = text(
         "Deep model",
-        Some(prev.map_or(fast.as_str(), |p| p.model_deep.as_str())),
+        Some(
+            prev.map(|p| p.model_deep.as_str())
+                .filter(|m| !m.is_empty())
+                .unwrap_or(fast.as_str()),
+        ),
         required,
     )?;
     let mut a = InitAnswers {

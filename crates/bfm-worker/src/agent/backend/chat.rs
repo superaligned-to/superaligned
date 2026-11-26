@@ -8,8 +8,38 @@ use crate::llm::openai::{OpenAiTransport, Turn, read_turn, read_usage};
 use crate::llm::{CompletionUsage, LlmError, TransportFuture};
 use bfm_core::json::{obj, s};
 
+pub struct TurnRequest<'a> {
+    pub model: &'a str,
+    pub msgs: &'a [Value],
+    pub tools: &'a [ToolSpec],
+    pub timeout_ms: u64,
+}
+
+/// Where a session's next assistant turn comes from: the history and tools in
+/// Chat Completions shape in, one turn out.
+pub trait TurnSource: Send + Sync {
+    fn turn<'a>(
+        &'a self,
+        req: TurnRequest<'a>,
+    ) -> TransportFuture<'a, Result<(Turn, Option<CompletionUsage>), LlmError>>;
+}
+
+impl TurnSource for OpenAiTransport {
+    fn turn<'a>(
+        &'a self,
+        req: TurnRequest<'a>,
+    ) -> TransportFuture<'a, Result<(Turn, Option<CompletionUsage>), LlmError>> {
+        Box::pin(async move {
+            let body = chat_body(req.model, req.msgs, req.tools);
+            let payload = self.post_json(body, req.timeout_ms, None).await?;
+
+            Ok((read_turn(&payload)?, read_usage(&payload)))
+        })
+    }
+}
+
 pub struct ChatSession {
-    transport: Arc<OpenAiTransport>,
+    transport: Arc<dyn TurnSource>,
     model: String,
     timeout_ms: u64,
     tools: Vec<ToolSpec>,
@@ -25,7 +55,7 @@ impl ChatSession {
     #[must_use]
     pub fn new(
         spec: SessionSpec,
-        transport: Arc<OpenAiTransport>,
+        transport: Arc<dyn TurnSource>,
         model: String,
         timeout_ms: u64,
     ) -> Self {
@@ -113,14 +143,17 @@ impl Session for ChatSession {
                 return Err(LlmError::message("nothing was sent to the model"));
             }
 
-            let body = chat_body(&self.model, &self.msgs, &self.tools);
-            let payload = self
+            let (turn, usage) = self
                 .transport
-                .post_json(body, self.timeout_ms, None)
+                .turn(TurnRequest {
+                    model: &self.model,
+                    msgs: &self.msgs,
+                    tools: &self.tools,
+                    timeout_ms: self.timeout_ms,
+                })
                 .await?;
-            let turn = read_turn(&payload)?;
 
-            self.take(turn, read_usage(&payload));
+            self.take(turn, usage);
 
             self.queue
                 .pop_front()
@@ -218,7 +251,7 @@ fn chat_body(model: &str, msgs: &[Value], tools: &[ToolSpec]) -> Value {
     Value::Object(entries.into_iter().collect())
 }
 
-fn tool_json(t: &ToolSpec) -> Value {
+pub(crate) fn tool_json(t: &ToolSpec) -> Value {
     obj(vec![
         ("type", s("function")),
         (

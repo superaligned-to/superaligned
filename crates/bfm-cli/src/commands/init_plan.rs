@@ -59,6 +59,7 @@ pub enum Embedding {
 #[derive(Clone, Debug, Default)]
 pub struct InitAnswers {
     pub storage: StorageChoice,
+    pub harness: Option<String>,
     pub llm_base_url: String,
     pub llm_api_key: Option<String>,
     pub model_fast: String,
@@ -107,12 +108,20 @@ pub fn build_config(a: &InitAnswers) -> Value {
     if let StorageChoice::Postgres(url) = &a.storage {
         c.push(("database_url", str_val(url.trim())));
     }
-    c.push(("llm_base_url", str_val(&a.llm_base_url)));
-    if let Some(k) = &a.llm_api_key {
-        c.push(("llm_api_key", str_val(k)));
+    match &a.harness {
+        Some(p) => c.push(("llm_provider", str_val(p))),
+        None => {
+            c.push(("llm_base_url", str_val(&a.llm_base_url)));
+            if let Some(k) = &a.llm_api_key {
+                c.push(("llm_api_key", str_val(k)));
+            }
+        }
     }
-    c.push(("model_fast", str_val(&a.model_fast)));
-    c.push(("model_deep", str_val(&a.model_deep)));
+    for (key, model) in [("model_fast", &a.model_fast), ("model_deep", &a.model_deep)] {
+        if !model.is_empty() {
+            c.push((key, str_val(model)));
+        }
+    }
     match &a.embedding {
         Embedding::None => c.push(("embedding_driver", str_val("none"))),
         Embedding::Endpoint {
@@ -175,6 +184,25 @@ mod tests {
         assert_eq!(c.embedding_model, "nomic-embed-text");
         assert_eq!(c.embedding_dimensions, Some(768));
         assert!(c.embedding_api_key.is_none());
+    }
+
+    #[test]
+    fn a_harness_provider_writes_no_endpoint_no_key_and_only_a_chosen_model() {
+        let mut a = InitAnswers {
+            harness: Some("claude-code".to_owned()),
+            ..answers()
+        };
+        a.model_fast = String::new();
+        a.model_deep = String::new();
+        let cfg = build_config(&a);
+        for key in ["llm_api_key", "llm_base_url", "model_fast", "model_deep"] {
+            assert!(cfg.get(key).is_none(), "{key}");
+        }
+        let c = parsed(&a);
+        assert_eq!(c.llm_provider.as_str(), "claude-code");
+        assert_eq!((c.llm_api_key, c.model_fast.as_str()), (None, ""));
+        a.model_fast = "haiku".to_owned();
+        assert_eq!(parsed(&a).model_fast, "haiku");
     }
 
     #[test]

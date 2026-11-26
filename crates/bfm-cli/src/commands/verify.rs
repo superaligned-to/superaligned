@@ -73,8 +73,13 @@ impl Outcome {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Target {
-    Text { model: String },
-    Embed { model: String },
+    Text {
+        provider: &'static str,
+        model: String,
+    },
+    Embed {
+        model: String,
+    },
 }
 
 pub struct Item {
@@ -93,6 +98,7 @@ pub fn items(cfg: &Config) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new();
     for job in [Job::Extraction, Job::Judge] {
         let target = Target::Text {
+            provider: cfg.llm_provider.as_str(),
             model: model_for(&base, job.as_str()),
         };
         match out.iter_mut().find(|i| i.target == target) {
@@ -117,20 +123,34 @@ pub fn items(cfg: &Config) -> Vec<Item> {
 fn label(i: &Item) -> String {
     let jobs = i.jobs.join(" + ");
     match &i.target {
-        Target::Text { model } => format!("{jobs} openai/{model}"),
+        Target::Text { provider, model } => {
+            format!("{jobs} {provider}/{}", shown(model))
+        }
         Target::Embed { model } => format!("{jobs} {model}"),
     }
+}
+
+fn shown(model: &str) -> &str {
+    if model.is_empty() { "default" } else { model }
 }
 
 fn serves_extraction(i: &Item) -> bool {
     i.jobs.contains(&"extraction")
 }
 
+fn probes_tools(i: &Item) -> bool {
+    serves_extraction(i)
+        && matches!(
+            i.target,
+            Target::Text {
+                provider: "openai",
+                ..
+            }
+        )
+}
+
 fn calls(i: &Item) -> usize {
-    match &i.target {
-        Target::Text { .. } if serves_extraction(i) => 2,
-        _ => 1,
-    }
+    if probes_tools(i) { 2 } else { 1 }
 }
 
 fn host_of(raw: &str) -> Option<String> {
@@ -172,7 +192,10 @@ pub fn disclose(cfg: &Config, items: &[Item], rate: bool, opts: &DoctorOpts) -> 
     for i in items {
         let n = calls(i);
         let (model, dest, bill) = match &i.target {
-            Target::Text { model } => {
+            Target::Text {
+                provider: "openai",
+                model,
+            } => {
                 let (dest, local) = http_dest(&cfg.llm_base_url);
                 (
                     model.clone(),
@@ -180,6 +203,11 @@ pub fn disclose(cfg: &Config, items: &[Item], rate: bool, opts: &DoctorOpts) -> 
                     key_billing(local, cfg.llm_api_key.is_some()).to_owned(),
                 )
             }
+            Target::Text { provider, model } => (
+                format!("the {} model", shown(model)),
+                format!("the {provider} CLI"),
+                format!("your {provider} login"),
+            ),
             Target::Embed { model } => {
                 let (dest, local) = http_dest(&cfg.embedding_base_url);
                 (
@@ -201,7 +229,8 @@ pub fn disclose(cfg: &Config, items: &[Item], rate: bool, opts: &DoctorOpts) -> 
     if rate {
         out.push(format!(
             "rate sample: {} extra calls to {}",
-            opts.rate_probe_calls, cfg.model_fast
+            opts.rate_probe_calls,
+            shown(&cfg.model_fast)
         ));
     }
     out.push(NO_DATA.to_owned());
@@ -287,7 +316,6 @@ fn answers_facts(content: &str) -> bool {
 }
 
 async fn text_route(cfg: &Config, i: &Item, model: &str, deps: &Deps<'_>) -> Outcome {
-    let extraction = serves_extraction(i);
     let mut c = cfg.clone();
     c.model_fast = model.to_owned();
     c.model_deep = model.to_owned();
@@ -307,7 +335,7 @@ async fn text_route(cfg: &Config, i: &Item, model: &str, deps: &Deps<'_>) -> Out
         );
     }
     let mut said = "answered the structured task".to_owned();
-    if extraction {
+    if probes_tools(i) {
         bfm_service::tls::install_crypto_provider();
         let t = match OpenAiTransport::connect(&c.llm_base_url, c.llm_api_key.clone()) {
             Ok(t) => t,
@@ -391,7 +419,7 @@ pub async fn run(cfg: &Config, items: Vec<Item>, rate: bool, deps: &Deps<'_>) ->
     for i in &items {
         res.push(match &i.target {
             Target::Embed { .. } => embed_route(cfg, deps).await,
-            Target::Text { model } => text_route(cfg, i, model, deps).await,
+            Target::Text { model, .. } => text_route(cfg, i, model, deps).await,
         });
     }
     let (mut out, mut err) = (Vec::new(), Vec::new());

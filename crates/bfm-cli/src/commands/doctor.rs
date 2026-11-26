@@ -5,7 +5,9 @@ use bfm_service::doctor::{
     is_throttle_message, probe_once, refusal,
 };
 use bfm_service::embeddings::{EmbeddingConfig, create_embeddings, describe_embeddings};
-use bfm_worker::llm::select::{describe_provider, keyless_public_endpoint, select_transport};
+use bfm_worker::llm::select::{
+    describe_provider, keyless_public_endpoint, provider_version, select_transport,
+};
 use bfm_worker::llm::{
     CompleteRequest, LlmClient, LlmOptions, Tier, create_llm_client, user_message,
 };
@@ -268,6 +270,14 @@ pub async fn run_doctor_with<F: ProbeFetch>(
     let mut out = vec![format!("provider: {}", describe_provider(cfg))];
     let mut err: Vec<String> = Vec::new();
     let mut failed = false;
+    match provider_version(cfg).await {
+        Some(Ok(v)) => out.push(format!("provider version: {v}")),
+        Some(Err(e)) => {
+            err.push(format!("provider: {}", e.message));
+            failed = true;
+        }
+        None => {}
+    }
     if let Some(k) = keyless_public_endpoint(cfg) {
         out.push(format!("warning: {k}"));
     }

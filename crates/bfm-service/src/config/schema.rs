@@ -110,8 +110,9 @@ const LOG_LEVELS: [&str; 3] = ["error", "warn", "info"];
 const NONE_MEMORY: [&str; 2] = ["none", "memory"];
 const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const BACKUP_DRIVERS: [&str; 2] = ["none", "filesystem"];
+const LLM_PROVIDERS: [&str; 6] = ["openai", "claude-code", "codex", "opencode", "agy", "pi"];
 
-pub(crate) const FIELDS: [Field; 48] = [
+pub(crate) const FIELDS: [Field; 50] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -236,6 +237,21 @@ pub(crate) const FIELDS: [Field; 48] = [
         validator: Validator::Intish {
             min: 1000,
             max: 600000,
+        },
+    },
+    Field {
+        key: "llm_provider",
+        mutability: Mutability::ReadOnly { registry: 32 },
+        default: Default::Str("openai"),
+        validator: Validator::Enum(&LLM_PROVIDERS),
+    },
+    Field {
+        key: "llm_command",
+        mutability: Mutability::ReadOnly { registry: 33 },
+        default: Default::None,
+        validator: Validator::Str {
+            min1: true,
+            transform: Transform::ExpandTilde,
         },
     },
     Field {

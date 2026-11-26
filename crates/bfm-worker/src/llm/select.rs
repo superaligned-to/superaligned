@@ -2,14 +2,27 @@ use std::sync::Arc;
 
 use bfm_service::config::{Config, is_private_host};
 
+use super::harness::{HarnessTransport, spec};
 use super::openai::{OpenAiTransport, OpenAiTransportOptions};
 use super::{LlmError, Transport};
 use bfm_service::http::http_client;
+
+fn harness(config: &Config) -> Option<HarnessTransport> {
+    Some(HarnessTransport::new(
+        spec(config.llm_provider.as_str())?,
+        config.llm_command.clone(),
+        config.llm_concurrency as usize,
+    ))
+}
 
 pub fn select_transport(
     config: &Config,
     client: Option<reqwest::Client>,
 ) -> Result<Arc<dyn Transport>, LlmError> {
+    if let Some(h) = harness(config) {
+        return Ok(Arc::new(h));
+    }
+
     Ok(Arc::new(OpenAiTransport::new(OpenAiTransportOptions {
         base_url: config.llm_base_url.clone(),
         api_key: config.llm_api_key.clone(),
@@ -25,7 +38,7 @@ pub fn select_transport(
 /// alone because local runtimes and internal gateways usually want no key.
 #[must_use]
 pub fn keyless_public_endpoint(config: &Config) -> Option<String> {
-    if config.llm_api_key.is_some() {
+    if config.llm_api_key.is_some() || harness(config).is_some() {
         return None;
     }
     let host = url_host(&config.llm_base_url)?;
@@ -49,7 +62,15 @@ fn url_host(base_url: &str) -> Option<String> {
 
 #[must_use]
 pub fn describe_provider(config: &Config) -> String {
-    format!("openai-compatible at {}", config.llm_base_url)
+    match harness(config) {
+        Some(h) => h.describe(),
+        None => format!("openai-compatible at {}", config.llm_base_url),
+    }
+}
+
+/// The harness CLI's `--version` line; `None` for an HTTP endpoint.
+pub async fn provider_version(config: &Config) -> Option<Result<String, LlmError>> {
+    Some(harness(config)?.version().await)
 }
 
 #[cfg(test)]
@@ -76,6 +97,41 @@ mod tests {
         config.llm_base_url = "https://api.openai.com/v1".to_owned();
         config.llm_api_key = Some("sk-test".to_owned());
         assert_eq!(keyless_public_endpoint(&config), None);
+    }
+
+    #[tokio::test]
+    async fn a_harness_provider_selects_the_cli_and_names_its_binary() {
+        let mut config = config_with("https://api.openai.com/v1");
+        assert!(provider_version(&config).await.is_none());
+        config.llm_provider = bfm_service::config::LlmProvider::ClaudeCode;
+        config.llm_command = Some("/nonexistent/claude".to_owned());
+        assert_eq!(
+            describe_provider(&config),
+            "claude-code CLI at /nonexistent/claude"
+        );
+        assert_eq!(keyless_public_endpoint(&config), None);
+        let transport = select_transport(&config, None).unwrap_or_else(|e| panic!("{e}"));
+        let err = transport
+            .complete(crate::llm::TransportRequest {
+                model: String::new(),
+                job: None,
+                messages: vec![crate::llm::user_message("hi")],
+                timeout_ms: 5000,
+                signal: None,
+            })
+            .await
+            .err()
+            .map(|e| e.message)
+            .unwrap_or_default();
+        assert!(
+            err.starts_with("could not start /nonexistent/claude"),
+            "{err}"
+        );
+        let version = provider_version(&config).await;
+        assert!(matches!(version, Some(Err(_))));
+        config.llm_command = None;
+        config.llm_provider = bfm_service::config::LlmProvider::Pi;
+        assert!(describe_provider(&config).starts_with("pi CLI"));
     }
 
     fn config_with(base_url: &str) -> Config {

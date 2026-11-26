@@ -186,7 +186,7 @@ fn call<D>(
     Ok(res)
 }
 
-async fn cancelled(signal: Option<watch::Receiver<bool>>) {
+pub(crate) async fn cancelled(signal: Option<watch::Receiver<bool>>) {
     let Some(mut rx) = signal else {
         std::future::pending::<()>().await;
         return;
@@ -207,7 +207,7 @@ fn backend(err: LlmError) -> Failure {
     Failure::Backend(err.message)
 }
 
-fn sum(a: &CompletionUsage, b: &CompletionUsage) -> CompletionUsage {
+pub(crate) fn sum(a: &CompletionUsage, b: &CompletionUsage) -> CompletionUsage {
     CompletionUsage {
         input_tokens: plus(a.input_tokens, b.input_tokens),
         output_tokens: plus(a.output_tokens, b.output_tokens),

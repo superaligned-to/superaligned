@@ -26,9 +26,9 @@ MIT licensed. See [LICENSE](LICENSE).
 
 Every config file of a local install is TOML: `bfm.toml` (the install), `~/.bfm/harness.toml` (where agent hosts reach the daemon) and the profile files in `~/.bfm/profiles/`. Settings live in `bfm.toml` and the environment only; a store that still holds a settings document from an earlier version refuses to start and prints the lines to copy into `bfm.toml`.
 
-`bfm doctor` makes no inference or embedding call. For every text route (extraction and judge, shown once when they share a model) and the embedding model it prints `configured, not verified`: the configuration is there, but nothing has proved the model works. Service readiness is not proof of extraction or embedding readiness. The state is computed from the effective config each run, so changing a model never inherits an earlier success.
+`bfm doctor` makes no inference or embedding call. It prints the provider; for a harness CLI that is the binary it found and the version the binary reports, and a missing binary is an error. For every text route (extraction and judge, shown once when they share a model) and the embedding model it prints `configured, not verified`: the configuration is there, but nothing has proved the model works. Service readiness is not proof of extraction or embedding readiness. The state is computed from the effective config each run, so changing a model never inherits an earlier success.
 
-`bfm doctor --verify` is the opt-in check. It first prints one line per route with the number of calls, the model, the destination (`local` or `remote (<host>)`) and the billing (`none`, `API key` or `unknown`), plus `synthetic input only; nothing from your memories or files is sent`. It then makes one call per unique route, one after the other: a text route must answer a fixed synthetic note with JSON shaped `{"facts":[{"text":...}]}`; the extraction route also gets one tools request; the embedding route embeds one fixed sentence and must return finite values of the configured `embedding_dimensions`. Each route ends as `verified`, `failed (<kind>)` or `configured, not verified`, and any failure exits 1. `--verify --rate` adds a 5-call sustained-rate sample. Nothing is changed, re-routed or re-embedded.
+`bfm doctor --verify` is the opt-in check. It first prints one line per route with the number of calls, the model, the destination (`local` or `remote (<host>)`) and the billing (`none`, `API key` or `unknown`), plus `synthetic input only; nothing from your memories or files is sent`. It then makes one call per unique route, one after the other: a text route must answer a fixed synthetic note with JSON shaped `{"facts":[{"text":...}]}`; the extraction route also gets one tools request, except with a harness provider, where the route is one call through the CLI and the line shows the CLI and your login in place of the host and the key; the embedding route embeds one fixed sentence and must return finite values of the configured `embedding_dimensions`. Each route ends as `verified`, `failed (<kind>)` or `configured, not verified`, and any failure exits 1. `--verify --rate` adds a 5-call sustained-rate sample. Nothing is changed, re-routed or re-embedded.
 
 | Failure kind   | Meaning                                                 | Fix                                                                               |
 | -------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -48,7 +48,16 @@ Optional disposable end-to-end check, never run during install or against privat
 
 ## Models
 
-BFM talks to one OpenAI-compatible endpoint, set by `llm_base_url` and `llm_api_key`. OpenAI, a gateway, a hosted provider and a local Ollama (`http://127.0.0.1:11434/v1`) all work. `llm_provider` accepts only `openai`; any other value is refused when the config loads.
+`llm_provider` names where inference comes from. Any other value is refused when the config loads.
+
+- `openai` (default): one OpenAI-compatible endpoint, set by `llm_base_url` and `llm_api_key`. OpenAI, a gateway, a hosted provider and a local Ollama (`http://127.0.0.1:11434/v1`) all work.
+- `claude-code`, `codex`, `opencode`, `agy`, `pi`: the coding harness CLI you are already signed in to (`claude`, `codex`, `opencode`, `agy`, `pi`).
+
+A harness provider runs the CLI headless, one process per completion, with the CLI's own tools switched off, in a new empty temporary directory that is removed afterwards. The prompt goes in on stdin. The process inherits the environment without `BFM_LLM_API_KEY`, `BFM_EMBEDDING_API_KEY` and `BFM_DATABASE_URL`. BFM still runs the extraction tool loop: each turn asks the CLI for one JSON object holding either tool calls or the final text. `llm_base_url` and `llm_api_key` are not read.
+
+`llm_command` is the path to the binary; when unset, the binary is found on `PATH`. `model_fast`, `model_deep`, `extraction_model` and `judge_model` are passed as the CLI's model flag; when none is set, the CLI uses its own default model. `llm_timeout_ms` is the longest one process may run before it is killed, and `llm_concurrency` is how many run at once.
+
+Harness CLIs do not embed, so configure embeddings separately or set `embedding_driver = "none"`. OpenCode still loads your plugins and MCP servers, with every permission denied, and Antigravity (`agy`) keeps its tool list but runs in `strict` mode with every file, URL, command and MCP action denied. The `codex` and `pi` flags follow their documentation and have not been run against the real CLIs.
 
 Extraction and the durability judge use `model_fast` unless a key below overrides it.
 
