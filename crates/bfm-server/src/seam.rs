@@ -1,12 +1,15 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use bfm_core::access::{AccessContext, Capabilities, UserKind};
+use bfm_core::access::{
+    Access, Admin, CatalogPermit, Denied, GraphName, Need as Scoped, Permit, UserKind,
+};
 use bfm_service::agent_identity::AgentIdentity;
 use serde_json::Value;
 
 use crate::pipeline::Head;
 use crate::reply::Reply;
+use crate::routes::Route;
 use crate::transport::ParsedUrl;
 
 pub type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -62,6 +65,12 @@ impl Fail {
     }
 }
 
+impl From<Denied> for Fail {
+    fn from(denied: Denied) -> Self {
+        Self::new(403, denied.to_string())
+    }
+}
+
 pub enum Out {
     Json(Value),
     Accepted(Value),
@@ -73,15 +82,36 @@ pub struct Call<'a, P = ()> {
     pub key: &'a str,
     pub id: Option<&'a str>,
     pub principal: &'a P,
-    pub access: &'a AccessContext<'a>,
+    pub access: &'a Access,
+    /// The graph the call acts on.
+    pub graph: &'a GraphName,
     pub agent: Option<&'a AgentIdentity>,
     pub body: &'a Value,
     pub url: &'a ParsedUrl,
 }
 
+impl<'a, P> Call<'a, P> {
+    /// The permit for scope `N` on the call's graph.
+    ///
+    /// # Errors
+    ///
+    /// A 403 that names the scope the caller lacks.
+    pub fn permit<N: Scoped>(&self) -> Result<Permit<'a, N>, Fail> {
+        Ok(self.access.permit(self.graph)?)
+    }
+
+    /// The catalog `admin` permit, when the caller holds that scope.
+    #[must_use]
+    pub fn admin(&self) -> Option<CatalogPermit<'a, Admin>> {
+        self.access.catalog_permit().ok()
+    }
+}
+
 pub struct McpCall<'a, P = ()> {
     pub principal: &'a P,
-    pub access: &'a AccessContext<'a>,
+    pub access: &'a Access,
+    /// The graph the call acts on.
+    pub graph: &'a GraphName,
     pub agent: Option<&'a AgentIdentity>,
     pub rpc: &'a Value,
 }
@@ -106,56 +136,30 @@ pub trait Backend<P = ()>: Send + Sync + 'static {
         Box::pin(std::future::ready(Vec::new()))
     }
 
-    /// The `METHOD /path` patterns this backend serves; any other `/v1` key is a 404.
-    fn routes(&self) -> &[&str];
+    /// The routes this backend serves, each with the scope it needs; any
+    /// other `/v1` key is a 404.
+    fn routes(&self) -> &[Route];
 
     fn call<'a>(&'a self, call: &'a Call<'a, P>) -> Fut<'a, Result<Out, Fail>>;
 
     fn mcp<'a>(&'a self, call: &'a McpCall<'a, P>) -> Fut<'a, Result<Value, Fail>>;
 }
 
-/// A caller that passed authentication, and whether it presented a bearer credential.
+/// A caller that passed authentication: who it is, what it may do, and
+/// whether it presented a bearer credential.
 ///
 /// A bearer-carrying request is not a browser form post, so the pipeline skips
 /// the browser-origin guard and the JSON content-type requirement for it.
 #[derive(Debug)]
 pub struct Admitted<P> {
     pub principal: P,
+    pub access: Access,
+    pub agent: Option<AgentIdentity>,
     pub bearer: bool,
 }
 
-pub struct AccessRequest<'a> {
-    pub key: &'a str,
-    pub head: &'a Head,
-    pub url: &'a ParsedUrl,
-    pub body: &'a Value,
-    pub rpc: bool,
-}
-
-/// The engine authority one request was granted.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Grant {
-    pub token_id: String,
-    pub read_namespaces: Vec<String>,
-    pub write_namespace: String,
-    pub capabilities: Capabilities,
-    pub agent: Option<AgentIdentity>,
-}
-
-impl Grant {
-    #[must_use]
-    pub fn context(&self) -> AccessContext<'_> {
-        AccessContext {
-            token_id: &self.token_id,
-            read_namespaces: &self.read_namespaces,
-            write_namespace: &self.write_namespace,
-            capabilities: self.capabilities,
-        }
-    }
-}
-
-/// Decides who a request is and what it may touch; the replaceable part of
-/// the pipeline.
+/// Decides who a request is and what it may do; the replaceable part of the
+/// pipeline.
 pub trait Auth: Send + Sync + 'static {
     type Principal: Send + Sync + 'static;
 
@@ -169,7 +173,8 @@ pub trait Auth: Send + Sync + 'static {
         Box::pin(async { None })
     }
 
-    /// Identifies the caller of a protected request, or refuses it with a reply.
+    /// Identifies the caller of a protected request and the access its
+    /// credential resolves to, or refuses it with a reply.
     ///
     /// # Errors
     ///
@@ -179,21 +184,4 @@ pub trait Auth: Send + Sync + 'static {
         head: &'a Head,
         url: &'a ParsedUrl,
     ) -> Fut<'a, Result<Admitted<Self::Principal>, Reply>>;
-
-    /// Resolves the namespaces and capabilities the admitted caller gets for one request.
-    ///
-    /// # Errors
-    ///
-    /// A refusal is rendered as an HTTP error, or as a JSON-RPC error for `/mcp`.
-    fn access<'a>(
-        &'a self,
-        principal: &'a Self::Principal,
-        req: &'a AccessRequest<'a>,
-    ) -> Fut<'a, Result<Grant, Fail>>;
-
-    /// The access the ACLP listener and background work run with.
-    fn internal(&self, token_id: &str) -> Grant;
-
-    /// The exact `Authorization` value the ACLP listener requires; `None` admits every caller.
-    fn aclp_authorization(&self) -> Option<String>;
 }

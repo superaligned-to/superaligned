@@ -24,7 +24,7 @@ fn take() -> Vec<serde_json::Value> {
 struct Logs(Stub);
 
 impl Backend for Logs {
-    fn routes(&self) -> &[&str] {
+    fn routes(&self) -> &[bfm_server::routes::Route] {
         self.0.routes()
     }
     fn call<'a>(&'a self, call: &'a Call<'a>) -> Fut<'a, Result<Out, Fail>> {

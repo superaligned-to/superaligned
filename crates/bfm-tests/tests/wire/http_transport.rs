@@ -186,7 +186,7 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
 
     struct Panics(Stub);
     impl Backend for Panics {
-        fn routes(&self) -> &[&str] {
+        fn routes(&self) -> &[bfm_server::routes::Route] {
             self.0.routes()
         }
         fn call<'a>(&'a self, _call: &'a Call<'a>) -> Fut<'a, Result<Out, Fail>> {

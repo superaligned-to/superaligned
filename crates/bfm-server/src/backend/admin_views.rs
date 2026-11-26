@@ -1,4 +1,4 @@
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Admin, CatalogPermit};
 use bfm_service::admin::eff::Eff;
 use bfm_service::config::Entries;
 use bfm_service::config::ingest::model_for;
@@ -6,7 +6,6 @@ use bfm_service::settings::SettingsView;
 use bfm_worker::llm::Job;
 use serde_json::Value;
 
-use crate::seam::Fail;
 use bfm_core::json::{obj, s};
 use bfm_core::log;
 
@@ -51,28 +50,22 @@ fn present(e: &Eff<'_>, key: &str) -> bool {
     e.get(key).is_some_and(|value| *value != Value::Null)
 }
 
-pub(super) fn diagnostics(entries: &Entries, access: &AccessContext<'_>) -> Result<Value, Fail> {
-    if !access.capabilities.admin {
-        return Err(Fail::new(403, "diagnostics is not authorized"));
-    }
+pub(super) fn diagnostics(entries: &Entries, _p: CatalogPermit<'_, Admin>) -> Value {
     let e = Eff(entries);
-    Ok(obj(vec![
+    obj(vec![
         ("dataDir", s(&e.string("data_dir"))),
         ("modelFast", text_or_null(&e, "model_fast")),
         ("modelDeep", text_or_null(&e, "model_deep")),
-    ]))
+    ])
 }
 
-pub(super) fn alerts(entries: &Entries, access: &AccessContext<'_>) -> Result<Value, Fail> {
-    if !access.capabilities.admin {
-        return Err(Fail::new(403, "alerts is not authorized"));
-    }
+pub(super) fn alerts(entries: &Entries, _p: CatalogPermit<'_, Admin>) -> Value {
     let e = Eff(entries);
     let dims = match e.get("embedding_dimensions") {
         Some(v) if *v != Value::Null => v.clone(),
         _ => Value::Null,
     };
-    Ok(obj(vec![
+    obj(vec![
         ("problems", log::recent_problems()),
         (
             "providers",
@@ -104,7 +97,7 @@ pub(super) fn alerts(entries: &Entries, access: &AccessContext<'_>) -> Result<Va
                 ),
             ]),
         ),
-    ]))
+    ])
 }
 
 fn routes(entries: &Entries) -> Value {

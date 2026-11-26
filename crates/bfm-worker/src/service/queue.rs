@@ -1,9 +1,8 @@
 use bfm_core::log;
-use bfm_core::namespaces::NAMESPACE;
 use serde_json::Value;
 use std::collections::HashMap;
 
-use bfm_core::access::{AccessContext, Capabilities};
+use bfm_core::access::{GraphName, LOCAL, Origin};
 use bfm_core::temporal::iso_instant;
 use bfm_store::ingest_queue::{
     Claim, EnqueueError, Enqueued, IngestQueueStore, Item, NewItem, Status,
@@ -11,7 +10,7 @@ use bfm_store::ingest_queue::{
 use bfm_store::locator::sha256_hex;
 use bfm_store::queue_any::queue_store;
 use bfm_store::registry::{list_state_files, read_state, remove_state_file};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::buffer::{BufferEntry, Role, Turn};
 use bfm_service::agent_identity::AgentIdentity;
@@ -20,7 +19,6 @@ use bfm_service::ingest_log::read_log_since;
 
 use super::Worker;
 use super::buffer::PendingEntry;
-use super::idle_flush::SavedAccess;
 use super::observe::ObserveRequest;
 
 const SOURCE_OBSERVE: &str = "observe";
@@ -33,13 +31,22 @@ pub const DONE_RETENTION_DAYS: u32 = 7;
 const GROUPS_PER_TICK: usize = 64;
 const CLAIM_PER_SESSION: usize = 1_000;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Access {
-    pub token_id: String,
-    pub read_namespaces: Vec<String>,
-    pub write_namespace: String,
-    pub admin: bool,
+/// Reads the origin a queue payload names. A payload queued before origins
+/// existed carries `access` with a `tokenId`; its token is the origin and
+/// nothing else in it is read.
+pub(super) fn origin_of<'de, D: Deserializer<'de>>(de: D) -> Result<Origin, D::Error> {
+    #[derive(Deserialize)]
+    struct Stored {
+        #[serde(default)]
+        principal: String,
+        #[serde(alias = "tokenId")]
+        token: String,
+    }
+    let stored = Stored::deserialize(de)?;
+    Ok(Origin {
+        principal: stored.principal,
+        token: stored.token,
+    })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -50,7 +57,10 @@ pub(super) struct TurnPayload {
     pub role: String,
     pub content: String,
     pub at: String,
-    pub access: Access,
+    #[serde(alias = "access", deserialize_with = "origin_of")]
+    pub origin: Origin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,7 +78,18 @@ type Seen = HashMap<String, (String, String, Option<String>)>;
 
 pub(crate) type Held = HashMap<String, Vec<(String, i64)>>;
 
-pub(crate) fn key_of(namespace: &str, session: &str) -> String {
+/// The buffer key of one origin token's turns in one session, so a batch has
+/// one origin.
+pub(crate) fn key_of(namespace: &str, token: &str, session: &str) -> String {
+    format!("{namespace}\u{0}{token}\u{0}{session}")
+}
+
+fn session_of(key: &str) -> Option<&str> {
+    key.splitn(3, '\u{0}').nth(2)
+}
+
+/// The key a pending buffer file of an earlier version was named by.
+fn pending_key(namespace: &str, session: &str) -> String {
     format!("{namespace}\u{0}{session}")
 }
 
@@ -89,7 +110,7 @@ fn item_turn(item: &Item) -> Option<(TurnPayload, Turn)> {
         role,
         content: payload.content.clone(),
         at: payload.at.clone(),
-        token_id: Some(payload.access.token_id.clone()),
+        token_id: Some(payload.origin.token.clone()),
     };
     Some((payload, turn))
 }
@@ -146,24 +167,19 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
     pub(crate) async fn hold_turn(
         &self,
         key: &str,
-        context: &AccessContext<'_>,
+        origin: &Origin,
         req: &ObserveRequest,
         observation_id: &str,
         at: &str,
     ) -> Result<Option<i64>, Fault> {
-        let namespace = context.write_namespace;
         let payload = TurnPayload {
             session_key: req.session_key.clone(),
             observation_id: observation_id.to_owned(),
             role: req.role.as_str().to_owned(),
             content: req.content.clone(),
             at: at.to_owned(),
-            access: Access {
-                token_id: context.token_id.to_owned(),
-                read_namespaces: context.read_namespaces.to_vec(),
-                write_namespace: namespace.to_owned(),
-                admin: context.capabilities.admin,
-            },
+            origin: origin.clone(),
+            label: None,
             workspace: req.workspace.clone(),
             agent: req.agent.clone(),
         };
@@ -172,7 +188,7 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
         let item = NewItem {
             external_id: Some(observation_id.to_owned()),
             session: Some(req.session_key.clone()),
-            actor: Some(context.token_id.to_owned()),
+            actor: Some(origin.principal.clone()),
             status: Status::Claimed,
             claimed_by: Some(self.worker.clone()),
             lease_until_ms: Some(now + lease),
@@ -255,13 +271,35 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
         }
     }
 
-    pub(crate) async fn fail_turns(&self, key: &str, observation_ids: &[String], error: &str) {
+    /// Drops the buffer of `key` and fails its items for good: the origin
+    /// that queued them no longer holds `write`.
+    pub(crate) async fn refuse_held(&self, key: &str, fault: &Fault) {
+        let ids = {
+            let mut buf = self.buffer.lock();
+            let ids = buf.observation_ids(key).to_vec();
+            buf.clear(key);
+            ids
+        };
+        self.fail_turns(key, &ids, fault.message(), 1).await;
+        self.writers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(key);
+    }
+
+    pub(crate) async fn fail_turns(
+        &self,
+        key: &str,
+        observation_ids: &[String],
+        error: &str,
+        max: u32,
+    ) {
         let ids = self.held_ids(key, observation_ids);
         self.drop_held(key, &ids);
         let Ok(store) = queue_store(self.data_dir()) else {
             return;
         };
-        let (max, _, base) = self.queue_limits();
+        let (_, _, base) = self.queue_limits();
         match store.fail(&ids, error, self.now_ms(), max, base).await {
             Ok(f) => {
                 bfm_core::metrics::add("bfm_ingest_retries_total", &[], f.retried as f64);
@@ -318,13 +356,11 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
             Ok(groups) => {
                 for g in groups {
                     let Some(session) = g.session else { continue };
-                    let key = key_of(NAMESPACE, &session);
-                    if self.buffer.lock().snapshot(&key).is_some() {
+                    let live = self.buffer.lock().keys();
+                    if live.iter().any(|key| session_of(key) == Some(&session)) {
                         continue;
                     }
-                    if self.rehydrate(&store, &key, &session, now).await {
-                        loaded += 1;
-                    }
+                    loaded += self.rehydrate(&store, &session, now).await;
                 }
             }
             Err(e) => log::warn(
@@ -347,10 +383,9 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
     async fn rehydrate(
         &self,
         store: &bfm_store::registry::AnyStateStore,
-        key: &str,
         session: &str,
         now: i64,
-    ) -> bool {
+    ) -> usize {
         let (_, lease, _) = self.queue_limits();
         let claim = Claim {
             kind: Some(KIND_TURN),
@@ -367,23 +402,20 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
                     "ingest queue claim failed",
                     &[("error", Value::String(e.to_string()))],
                 );
-                return false;
+                return 0;
             }
         };
-        let mut turns = Vec::new();
-        let mut obs = Vec::new();
-        let mut held = Vec::new();
-        let mut last: Option<TurnPayload> = None;
+        let mut by_token: Vec<(String, Vec<(&Item, TurnPayload, Turn)>)> = Vec::new();
         let mut bad = Vec::new();
         for item in &items {
-            match item_turn(item) {
-                Some((payload, turn)) => {
-                    obs.push(payload.observation_id.clone());
-                    held.push((payload.observation_id.clone(), item.id));
-                    turns.push(turn);
-                    last = Some(payload);
-                }
-                None => bad.push(item.id),
+            let Some((payload, turn)) = item_turn(item) else {
+                bad.push(item.id);
+                continue;
+            };
+            let token = payload.origin.token.clone();
+            match by_token.iter_mut().find(|(held, _)| *held == token) {
+                Some((_, rows)) => rows.push((item, payload, turn)),
+                None => by_token.push((token, vec![(item, payload, turn)])),
             }
         }
         if !bad.is_empty()
@@ -397,34 +429,37 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
                 &[("error", Value::String(e.to_string()))],
             );
         }
-        let Some(last) = last else { return false };
-        let opened = items.iter().map(|i| i.created_ms).min().unwrap_or(now) as f64;
-        self.buffer.lock().restore(
-            key,
-            Some(BufferEntry {
-                turns,
-                observation_ids: obs,
-                opened_at_ms: opened,
-            }),
-        );
-        self.held
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key.to_owned(), held);
-        self.remember_session(key, last);
-        true
+        let loaded = by_token.len();
+        for (token, rows) in by_token {
+            let key = key_of(self.graph().as_str(), &token, session);
+            let opened = rows.iter().map(|(i, ..)| i.created_ms).min().unwrap_or(now) as f64;
+            let held = rows
+                .iter()
+                .map(|(i, p, _)| (p.observation_id.clone(), i.id))
+                .collect();
+            let observation_ids = rows.iter().map(|(_, p, _)| p.observation_id.clone());
+            let observation_ids = observation_ids.collect();
+            let last = rows.last().map(|(_, p, _)| p.clone());
+            self.buffer.lock().restore(
+                &key,
+                Some(BufferEntry {
+                    turns: rows.into_iter().map(|(.., turn)| turn).collect(),
+                    observation_ids,
+                    opened_at_ms: opened,
+                }),
+            );
+            self.held
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key.clone(), held);
+            if let Some(last) = last {
+                self.remember_session(&key, last);
+            }
+        }
+        loaded
     }
 
     fn remember_session(&self, key: &str, last: TurnPayload) {
-        let access = SavedAccess {
-            token_id: last.access.token_id.clone(),
-            read_namespaces: vec![NAMESPACE.to_owned()],
-            write_namespace: NAMESPACE.to_owned(),
-            capabilities: Capabilities {
-                admin: last.access.admin,
-            },
-        };
-        let ctx = access.context();
         let req = ObserveRequest {
             session_key: last.session_key,
             role: Role::User,
@@ -435,7 +470,8 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
             turn_id: None,
             workspace: last.workspace,
         };
-        self.remember_writer(key, &ctx, &req);
+        let graph: GraphName = self.graph().clone();
+        self.remember_writer(key, &graph, &last.origin, &req);
     }
 
     pub async fn import_pending(&self, now_ms: f64) -> PendingImport {
@@ -480,15 +516,15 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
                 seen.as_ref().and_then(|m| {
                     entry.observation_ids.iter().find_map(|id| {
                         let (ns, sk, tok) = m.get(id)?;
-                        let key = key_of(ns, sk);
+                        let key = pending_key(ns, sk);
                         (sha256_hex(&key) == hash).then(|| (ns.clone(), sk.clone(), tok.clone()))
                     })
                 })
             };
             let items = match found {
-                Some((ns, sk, tok)) => {
+                Some((_, sk, tok)) => {
                     out.queued += 1;
-                    self.pending_items(&hash, &entry, &ns, &sk, tok.as_deref())
+                    self.pending_items(&hash, &entry, &sk, tok.as_deref())
                 }
                 None => {
                     let reason = if stale { "expired" } else { "unmatched" };
@@ -537,7 +573,8 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
 
     async fn observed_since(&self, since_ms: f64) -> Seen {
         let mut seen = HashMap::new();
-        let Ok(rows) = read_log_since(self.data_dir(), NAMESPACE, since_ms).await else {
+        let Ok(rows) = read_log_since(self.data_dir(), self.graph().as_str(), since_ms).await
+        else {
             return seen;
         };
         for row in rows.into_iter().filter(|r| r.stage == "observed") {
@@ -553,7 +590,6 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
         &self,
         hash: &str,
         entry: &PendingEntry,
-        namespace: &str,
         session: &str,
         token: Option<&str>,
     ) -> Vec<NewItem> {
@@ -574,12 +610,11 @@ impl<S: bfm_store::port::StorageLike + 'static> Worker<S> {
                     role: t.role.clone(),
                     content: t.content.clone(),
                     at: t.at.clone(),
-                    access: Access {
-                        token_id: tok.clone().unwrap_or_else(|| "local".to_owned()),
-                        read_namespaces: vec![namespace.to_owned()],
-                        write_namespace: namespace.to_owned(),
-                        admin: false,
+                    origin: Origin {
+                        principal: String::new(),
+                        token: tok.clone().unwrap_or_else(|| LOCAL.to_owned()),
                     },
+                    label: None,
                     workspace: None,
                     agent: None,
                 };

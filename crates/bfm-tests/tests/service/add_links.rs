@@ -1,6 +1,5 @@
 #![recursion_limit = "256"]
 
-use bfm_core::access::AccessContext;
 use bfm_service::service::{Clock, Fault, ServiceCode, WriteRequest};
 use bfm_store::port::StorageLike;
 use bfm_tests::recall_bench::{Bench, open_bench};
@@ -13,9 +12,12 @@ const NS: &str = "team";
 async fn write(bench: &Bench, content: &str, links: Option<Value>) -> String {
     let mut req = WriteRequest::new(content, "decision");
     req.links = links;
+    let access = bench.access();
+    let graph = bench.graph();
+    let permit = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
     bench
         .svc
-        .write(&bench.access_context(), &req)
+        .write(permit, &req)
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()))
         .id
@@ -38,7 +40,9 @@ async fn added_links_close_a_cycle_in_the_stored_graph_and_repeat_as_a_no_op() {
     let bench = open_bench(dir.path(), NS, "hash", 8, Clock::fixed(&iso, NOW_MS))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let ctx = bench.access_context();
+    let access = bench.access();
+    let graph = bench.graph();
+    let permit = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
     let a = write(&bench, "The importer ships on Friday.", None).await;
     let fwd = json!([{"kind": "supports", "targetId": a}]);
     let b = write(&bench, "QA signed off on the importer.", Some(fwd.clone())).await;
@@ -46,7 +50,7 @@ async fn added_links_close_a_cycle_in_the_stored_graph_and_repeat_as_a_no_op() {
     let back = json!([{"kind": "supports", "targetId": b}]);
     let file = bench
         .svc
-        .add_links(&ctx, &json!(a), &back)
+        .add_links(permit, &json!(a), &back)
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()));
     assert_eq!(file.frontmatter.get("links"), Some(&back));
@@ -71,37 +75,17 @@ async fn added_links_close_a_cycle_in_the_stored_graph_and_repeat_as_a_no_op() {
 
     let same = bench
         .svc
-        .add_links(&ctx, &json!(a), &back)
+        .add_links(permit, &json!(a), &back)
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()));
     assert_eq!(same.frontmatter, file.frontmatter);
 
-    let other = vec!["other".to_owned()];
-    let both = vec![NS.to_owned(), "other".to_owned()];
-    let scoped = |read_namespaces, write_namespace| AccessContext {
-        read_namespaces,
-        write_namespace,
-        ..bench.access_context()
-    };
     let unknown = json!([{"kind": "supports", "targetId": "mem-00000000deadbeef"}]);
-    let more = json!([{"kind": "elaborates", "targetId": b}]);
-    for (ctx, raw_id, links, want) in [
-        (&ctx, a.as_str(), &unknown, ServiceCode::BadRequest),
-        (&ctx, "mem-00000000deadbeef", &back, ServiceCode::NotFound),
-        (
-            &scoped(&other, "other"),
-            a.as_str(),
-            &more,
-            ServiceCode::NotFound,
-        ),
-        (
-            &scoped(&both, "other"),
-            a.as_str(),
-            &more,
-            ServiceCode::Forbidden,
-        ),
+    for (raw_id, links, want) in [
+        (a.as_str(), &unknown, ServiceCode::BadRequest),
+        ("mem-00000000deadbeef", &back, ServiceCode::NotFound),
     ] {
-        let got = match bench.svc.add_links(ctx, &json!(raw_id), links).await {
+        let got = match bench.svc.add_links(permit, &json!(raw_id), links).await {
             Err(Fault::Service(e)) => Some(e.code),
             _ => None,
         };

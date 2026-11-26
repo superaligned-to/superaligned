@@ -1,6 +1,6 @@
 //! Writing a memory: the request, the stored result and the agent tag.
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Permit, Write};
 use bfm_core::temporal::is_indexable;
 use bfm_core::types::{MemoryFile, MemoryLink};
 use bfm_store::idempotency::{has_fingerprint, record_fingerprint, write_lock_path};
@@ -16,7 +16,7 @@ use crate::provenance::{
     ATTRIBUTES_MAX, AttributePatch, LINKS_MAX, parse_attribute_patch, parse_links, parse_sources,
 };
 
-use super::{MemoryService, ServiceCode};
+use super::MemoryService;
 
 pub(super) const ATTRIBUTE_EDITS_MAX: usize = 50;
 
@@ -81,13 +81,9 @@ pub fn tag_of(agent: Option<&AgentIdentity>) -> Option<String> {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    pub async fn write(
-        &self,
-        context: &AccessContext<'_>,
-        req: &WriteRequest,
-    ) -> Result<Written, Fault> {
-        let namespace = context.write_namespace;
-        let namespaces = context.read_namespaces.to_vec();
+    pub async fn write(&self, p: Permit<'_, Write>, req: &WriteRequest) -> Result<Written, Fault> {
+        let namespace = p.graph().as_str();
+        let namespaces = [namespace.to_owned()];
         let lock = write_lock_path(&self.data_dir, namespace);
         let (id, duplicate) =
             with_state_lock(&lock, || self.write_inner(req, namespace, &namespaces)).await?;
@@ -239,37 +235,26 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
     pub async fn add_links(
         &self,
-        context: &AccessContext<'_>,
+        p: Permit<'_, Write>,
         raw_id: &Value,
         raw_links: &Value,
     ) -> Result<MemoryFile, Fault> {
         let links = parse_links(raw_links, &self.vocab)?;
-        let file = self.read(context, raw_id).await?;
-        let fm = &file.frontmatter;
-        let namespace = fm
-            .get("namespace")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        if !context.can_write(&namespace) {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "memory namespace is not writable",
-            ));
-        }
-        let id = fm.id().unwrap_or_default().to_owned();
+        let namespace = p.graph().as_str();
+        let file = self.stored(namespace, raw_id).await?;
+        let id = file.frontmatter.id().unwrap_or_default().to_owned();
         for (i, link) in links.iter().enumerate() {
             if link.target_id == id {
                 return Err(Fault::bad_request(format!(
                     "links[{i}].targetId names the memory itself"
                 )));
             }
-            self.link_target(i, link, context.read_namespaces).await?;
+            self.link_target(i, link, &[namespace.to_owned()]).await?;
         }
-        let lock = write_lock_path(&self.data_dir, &namespace);
+        let lock = write_lock_path(&self.data_dir, namespace);
         let (file, changed) = with_state_lock(&lock, || self.append_links(&id, &links)).await?;
         if changed {
-            self.reindex(&namespace);
+            self.reindex(namespace);
         }
         Ok(file)
     }
@@ -321,32 +306,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
     pub async fn update_attributes(
         &self,
-        context: &AccessContext<'_>,
+        p: Permit<'_, Write>,
         raw_id: &Value,
         raw_patch: &Value,
         agent: Option<&AgentIdentity>,
     ) -> Result<MemoryFile, Fault> {
         let patch = parse_attribute_patch(raw_patch)?;
-        let file = self.read(context, raw_id).await?;
-        let fm = &file.frontmatter;
-        let namespace = fm
-            .get("namespace")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        if !context.can_write(&namespace) {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "memory namespace is not writable",
-            ));
-        }
-        let id = fm.id().unwrap_or_default().to_owned();
-        let lock = write_lock_path(&self.data_dir, &namespace);
+        let namespace = p.graph().as_str();
+        let file = self.stored(namespace, raw_id).await?;
+        let id = file.frontmatter.id().unwrap_or_default().to_owned();
+        let lock = write_lock_path(&self.data_dir, namespace);
         let tag = tag_of(agent);
         let (file, changed) =
             with_state_lock(&lock, || self.patch_attributes(&id, &patch, tag)).await?;
         if changed {
-            self.reindex(&namespace);
+            self.reindex(namespace);
         }
         Ok(file)
     }

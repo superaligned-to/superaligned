@@ -30,9 +30,11 @@ async fn say(bench: &Bench, session: &str, text: &str, at: &str) {
         turn_id: None,
         workspace: None,
     };
+    let access = bench.access();
+    let graph = bench.graph();
     bench
         .svc
-        .observe(&bench.access_context(), &req)
+        .observe(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &req)
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()));
 }
@@ -40,7 +42,9 @@ async fn say(bench: &Bench, session: &str, text: &str, at: &str) {
 async fn recall(bench: &Bench, prompt: &str, source: Option<bool>) -> String {
     let mut req = RecallIn::new(prompt);
     req.overrides.include_source = source;
-    bfm_memory::service::recall(&bench.svc, &bench.access_context(), &req)
+    let access = bench.access();
+    let graph = bench.graph();
+    bfm_memory::service::recall(&bench.svc, access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &req)
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()))
         .result
@@ -100,10 +104,12 @@ async fn turn_id_of(bench: &Bench, needle: &str) -> String {
 }
 
 async fn cite(bench: &Bench, content: &str, turns: &[&str]) -> String {
+    let access = bench.access();
+    let graph = bench.graph();
     let id = bench
         .svc
         .write(
-            &bench.access_context(),
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
             &bfm_service::service::WriteRequest::new(content, "fact"),
         )
         .await
@@ -128,9 +134,14 @@ async fn cite(bench: &Bench, content: &str, turns: &[&str]) -> String {
 }
 
 async fn forget(bench: &Bench, id: &str) {
+    let access = bench.access();
+    let graph = bench.graph();
     bench
         .svc
-        .forget(&bench.access_context(), &Value::String(id.to_owned()))
+        .forget(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &Value::String(id.to_owned()),
+        )
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()));
 }
@@ -219,10 +230,9 @@ async fn purging_a_removed_memory_removes_the_turn_only_it_cited() {
             .contains("zeppelin hangar")
     );
 
-    let admin = bfm_core::access::AccessContext {
-        capabilities: bfm_core::access::Capabilities { admin: true },
-        ..bench.access_context()
-    };
+    let access = bench.access();
+    let graph = bench.graph();
+    let erase = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
     for (expect, want) in [
         (None, "apply needs expect"),
         (Some(2.0), "expect does not match"),
@@ -230,7 +240,7 @@ async fn purging_a_removed_memory_removes_the_turn_only_it_cited() {
         let refused = bench
             .svc
             .purge(
-                &admin,
+                erase,
                 &bfm_service::service::PurgeRequest {
                     window_days: Some(30.0),
                     apply: true,
@@ -253,7 +263,7 @@ async fn purging_a_removed_memory_removes_the_turn_only_it_cited() {
     let report = bench
         .svc
         .purge(
-            &admin,
+            erase,
             &bfm_service::service::PurgeRequest {
                 window_days: Some(30.0),
                 apply: true,

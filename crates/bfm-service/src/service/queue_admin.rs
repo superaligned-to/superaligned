@@ -1,5 +1,6 @@
 //! Admin reads over the ingest queue.
 
+use bfm_core::access::{Lifecycle, Permit, Read};
 use bfm_core::namespaces::NAMESPACE;
 use bfm_core::temporal::iso_instant;
 use bfm_store::ingest_queue::{IngestQueueStore, Item, Stats, Status};
@@ -8,6 +9,7 @@ use bfm_store::queue_any::queue_store;
 use serde_json::Value;
 
 use crate::admin::eff::{n, obj, s};
+use crate::audit::{AuditEntry, append_audit_strict};
 use crate::fault::Fault;
 
 use super::MemoryService;
@@ -93,7 +95,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         bfm_core::metrics::set("bfm_ingest_queue_oldest_queued_age_seconds", &[], age);
     }
 
-    pub async fn ingest_queue_stats(&self) -> Result<Value, Fault> {
+    pub async fn ingest_queue_stats(&self, _p: Permit<'_, Read>) -> Result<Value, Fault> {
         let store = queue_store(&self.data_dir)?;
         let total = store.stats().await?;
         let now = self.now_ms();
@@ -111,7 +113,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         ]))
     }
 
-    pub async fn ingest_queue_items(&self, req: &IngestQueueIn) -> Result<Value, Fault> {
+    pub async fn ingest_queue_items(
+        &self,
+        _p: Permit<'_, Read>,
+        req: &IngestQueueIn,
+    ) -> Result<Value, Fault> {
         let status = match req.status.as_deref() {
             None => None,
             Some(v) => Some(Status::parse(v).ok_or_else(|| {
@@ -145,9 +151,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         ]))
     }
 
-    pub async fn ingest_queue_retry(&self) -> Result<Value, Fault> {
+    pub async fn ingest_queue_retry(&self, p: Permit<'_, Lifecycle>) -> Result<Value, Fault> {
         let store = queue_store(&self.data_dir)?;
         let retried = store.retry_failed(self.now_ms()).await?;
+        append_audit_strict(
+            &self.cfg.data_dir,
+            &AuditEntry {
+                at: self.now(),
+                actor: p.actor().clone(),
+                graph: p.graph().as_str().to_owned(),
+                key: "ingest_queue.retry".to_owned(),
+                from: Value::Null,
+                to: serde_json::json!({ "retried": retried }),
+            },
+        )
+        .await?;
         Ok(obj(vec![("retried", n(retried as f64))]))
     }
 }

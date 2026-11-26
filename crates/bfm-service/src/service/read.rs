@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Lifecycle, Permit, Read};
 use bfm_core::json::num;
 use bfm_core::pagination::PageRequest;
 use bfm_core::search::collapse::{
@@ -16,8 +16,9 @@ use bfm_core::types::MemoryFile;
 use bfm_store::port::{MemoryPatch, StorageLike};
 use bfm_store::vectors::Owner;
 
+use crate::audit::{AuditEntry, append_audit_strict};
 use crate::embeddings::vector_store::vector_store_for;
-use crate::fault::{Fault, ServiceCode};
+use crate::fault::Fault;
 
 use super::{MemoryService, assert_safe_id};
 
@@ -46,9 +47,11 @@ fn locator_contained(locator: &str) -> bool {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
+    /// Groups `items`, each an id and its content, by near-duplicate.
     pub async fn duplicate_groups(
         &self,
-        items: &[(String, String, String)],
+        p: Permit<'_, Read>,
+        items: &[(String, String)],
     ) -> Result<BTreeMap<String, Vec<String>>, Fault> {
         if items.is_empty() {
             return Ok(BTreeMap::new());
@@ -56,17 +59,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let mut vectors: std::collections::HashMap<String, Vec<f64>> =
             std::collections::HashMap::new();
         if let Some(emb) = self.embeddings.as_deref() {
-            let batch: Vec<(String, String)> = items
-                .iter()
-                .map(|(id, content, _)| (id.clone(), content.clone()))
-                .collect();
             let space = emb.space().map_err(|e| Fault::unavailable(e.to_string()))?;
             let store = vector_store_for(&self.data_dir, Owner::Node, &space);
-            vectors.extend(store.vectors_for(&batch).await);
+            vectors.extend(store.vectors_for(items).await);
         }
         let rows: Vec<CollapsibleRow> = items
             .iter()
-            .map(|(id, content, _)| CollapsibleRow {
+            .map(|(id, content)| CollapsibleRow {
                 id: id.clone(),
                 content: content.clone(),
                 vector: vectors.get(id).cloned(),
@@ -83,12 +82,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         .duplicates)
     }
 
-    pub async fn get(
-        &self,
-        context: &AccessContext<'_>,
-        raw_id: &Value,
-    ) -> Result<MemoryFile, Fault> {
-        let file = self.read(context, raw_id).await?;
+    pub async fn get(&self, p: Permit<'_, Read>, raw_id: &Value) -> Result<MemoryFile, Fault> {
+        self.current(p.graph().as_str(), raw_id).await
+    }
+
+    pub(crate) async fn current(&self, ns: &str, raw_id: &Value) -> Result<MemoryFile, Fault> {
+        let file = self.stored(ns, raw_id).await?;
         if !is_current(&file.frontmatter, (self.clock.wall_ms)()) {
             let id = file.frontmatter.id().unwrap_or_default();
             return Err(Fault::not_found(format!("no such memory: {id}")));
@@ -98,22 +97,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
     /// A stored memory by id, current or replaced. Only a forgotten or
     /// archived record reads as missing.
-    pub async fn read(
-        &self,
-        context: &AccessContext<'_>,
-        raw_id: &Value,
-    ) -> Result<MemoryFile, Fault> {
+    pub async fn read(&self, p: Permit<'_, Read>, raw_id: &Value) -> Result<MemoryFile, Fault> {
+        self.stored(p.graph().as_str(), raw_id).await
+    }
+
+    pub(crate) async fn stored(&self, ns: &str, raw_id: &Value) -> Result<MemoryFile, Fault> {
         let id = assert_safe_id(raw_id)?;
         let missing = || Fault::not_found(format!("no such memory: {id}"));
         let Some(file) = self.storage.get_memory_by_id(&id, None).await? else {
             return Err(missing());
         };
-        let ns = file
-            .frontmatter
-            .get("namespace")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if !context.can_read(ns) {
+        if file.frontmatter.get("namespace").and_then(Value::as_str) != Some(ns) {
             return Err(missing());
         }
         if !locator_contained(&file.locator) {
@@ -127,29 +121,27 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(file)
     }
 
-    pub async fn forget(&self, context: &AccessContext<'_>, raw_id: &Value) -> Result<(), Fault> {
-        let file = self.get(context, raw_id).await?;
-        let namespace = file
-            .frontmatter
-            .get("namespace")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if !context.can_write(namespace) {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "memory namespace is not writable",
-            ));
-        }
+    pub async fn forget(&self, p: Permit<'_, Lifecycle>, raw_id: &Value) -> Result<(), Fault> {
+        let ns = p.graph().as_str();
+        let file = self.current(ns, raw_id).await?;
         let id = file.frontmatter.id().unwrap_or_default().to_owned();
+        let at = self.now();
         let mut patch = MemoryPatch::new();
         patch.set("status", "forgotten");
-        patch.set("forgottenAt", self.now());
+        patch.set("forgottenAt", at.clone());
         self.storage.update_memory(&id, &patch, &[]).await?;
-        let ns = file
-            .frontmatter
-            .get("namespace")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        append_audit_strict(
+            &self.cfg.data_dir,
+            &AuditEntry {
+                at,
+                actor: p.actor().clone(),
+                graph: ns.to_owned(),
+                key: "memory.forget".to_owned(),
+                from: serde_json::json!({ "id": id }),
+                to: serde_json::json!({ "status": "forgotten" }),
+            },
+        )
+        .await?;
         let turns: HashSet<String> = linked_turn_ids(&file.frontmatter).into_iter().collect();
         self.drop_orphan_turns(ns, &turns).await;
         self.reindex(ns);

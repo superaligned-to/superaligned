@@ -2,19 +2,19 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bfm_core::access::AccessContext;
 use bfm_service::service::OBSERVE_EVENTS;
 use serde_json::{Map, Value};
 
 use super::tools::{
     COUNT_GROUPINGS, GET_MANY_MAX, LIST_BUDGET_WINDOW_MS, LIST_PAGE_MAX, LIST_ROW_BUDGET,
-    find_tool, is_admin_only, known_args, tools,
+    find_tool, known_args, need_of, tools,
 };
 use super::{
-    ChangesReq, CountReq, DiagnoseRecallReq, ErrKind, ImportReq, ListReq, McpBackend, McpError,
+    ChangesReq, CountReq, Ctx, DiagnoseRecallReq, ErrKind, ImportReq, ListReq, McpBackend, McpError,
     McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role, RouteCall, SearchReq, ServiceCode,
     WriteReq,
 };
+use crate::routes::Need;
 use bfm_core::json::obj;
 
 const INVALID_PARAMS: i64 = -32602;
@@ -160,7 +160,7 @@ const ROUTE_TOOLS: [RouteTool; 12] = [
 
 async fn run_route<B: McpBackend>(
     backend: &B,
-    principal: &AccessContext<'_>,
+    principal: &Ctx<'_>,
     tool: &RouteTool,
     a: &Args<'_>,
 ) -> McpResult {
@@ -300,7 +300,7 @@ fn harness_event(a: &Args<'_>) -> Result<Option<String>, McpError> {
 
 pub async fn dispatch_mcp<B: McpBackend>(
     backend: &B,
-    principal: &AccessContext<'_>,
+    principal: &Ctx<'_>,
     id: &Value,
     method: &str,
     params: Option<&Value>,
@@ -319,9 +319,15 @@ pub async fn dispatch_mcp<B: McpBackend>(
         );
     }
     if method == "tools/list" {
+        let access = principal.access;
         let listed: Vec<Value> = tools()
             .iter()
-            .filter(|t| principal.capabilities.admin || !is_admin_only(t))
+            .filter(|tool| match need_of(tool) {
+                Some(Need::Open) => true,
+                Some(Need::Graph(scope)) => access.grants.any().has(scope),
+                Some(Need::Catalog(scope)) => access.catalog.has(scope),
+                None => false,
+            })
             .cloned()
             .collect();
         return reply(id, obj(vec![("tools", Value::Array(listed))]));
@@ -388,7 +394,7 @@ pub async fn dispatch_mcp<B: McpBackend>(
 
 pub async fn call_tool<B: McpBackend>(
     backend: &B,
-    principal: &AccessContext<'_>,
+    principal: &Ctx<'_>,
     name: &str,
     args: &Value,
 ) -> McpResult {
@@ -397,7 +403,7 @@ pub async fn call_tool<B: McpBackend>(
 
 async fn run_tool<B: McpBackend>(
     backend: &B,
-    principal: &AccessContext<'_>,
+    principal: &Ctx<'_>,
     name: &str,
     a: &Args<'_>,
 ) -> McpResult {
@@ -559,7 +565,7 @@ async fn run_tool<B: McpBackend>(
                 },
                 |items| Ok(items.len()),
             )?;
-            consume_list_budget(principal.token_id, rows, now_ms())?;
+            consume_list_budget(&principal.access.actor.origin().token, rows, now_ms())?;
             Ok(listing)
         }
         "memory_get" => match (a.raw("id"), a.raw("ids")) {
@@ -596,7 +602,7 @@ async fn run_tool<B: McpBackend>(
 
 async fn count<B: McpBackend>(
     backend: &B,
-    principal: &AccessContext<'_>,
+    principal: &Ctx<'_>,
     a: &Args<'_>,
 ) -> McpResult {
     let group_by = a.s("groupBy").unwrap_or_default();
@@ -622,7 +628,7 @@ async fn count<B: McpBackend>(
 
 async fn get_many<B: McpBackend>(
     backend: &B,
-    principal: &AccessContext<'_>,
+    principal: &Ctx<'_>,
     raw: Option<&Value>,
 ) -> McpResult {
     let ids = match raw.and_then(Value::as_array) {
@@ -731,7 +737,7 @@ fn http_error(status: u16, msg: &str) -> RpcOutcome {
 
 pub async fn handle_body<B: McpBackend>(
     backend: &B,
-    principal: &AccessContext<'_>,
+    principal: &Ctx<'_>,
     raw: &[u8],
 ) -> RpcOutcome {
     let body = if raw.is_empty() {

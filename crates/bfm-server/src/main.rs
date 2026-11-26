@@ -140,6 +140,7 @@ mod tests {
         let cfg = config_of(&env_of([
             URL,
             ("BFM_PUBLIC_URL", "http://bfm.test"),
+            ("BFM_AUTH_MODE", "tokens"),
             ("BFM_LISTEN_ADDRESS", "127.0.0.1"),
         ]))
         .unwrap_or_else(|e| panic!("{e}"));

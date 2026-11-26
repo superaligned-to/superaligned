@@ -323,7 +323,7 @@ fn discovery_advertises_the_endpoint_its_events_and_input_submitted_as_a_request
 struct NoTools;
 
 impl bfm_server::Backend for NoTools {
-    fn routes(&self) -> &[&str] {
+    fn routes(&self) -> &[bfm_server::routes::Route] {
         &[]
     }
 
@@ -343,7 +343,7 @@ impl bfm_server::Backend for NoTools {
 }
 
 #[tokio::test]
-async fn a_required_authorization_refuses_callers_without_it() {
+async fn aclp_endpoint_serves_through_pipeline() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|error| panic!("{error}"));
@@ -353,29 +353,19 @@ async fn a_required_authorization_refuses_callers_without_it() {
             .local_addr()
             .unwrap_or_else(|error| panic!("{error}"))
     );
-    let grant = bfm_server::Grant {
-        token_id: "local".to_owned(),
-        read_namespaces: vec!["default".to_owned()],
-        write_namespace: "default".to_owned(),
-        capabilities: bfm_core::access::Capabilities { admin: true },
-        agent: None,
-    };
-    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let task = tokio::spawn(bfm_server::aclp::serve(
-        listener,
+    let doc = bfm_tests::http_bridge::fixture();
+    let server = std::sync::Arc::new(bfm_server::Server::new(
+        bfm_server::LocalAuth::new(),
         std::sync::Arc::new(NoTools),
-        grant,
-        Some("Bearer s3".to_owned()),
-        async move {
-            let _ = stopped.await;
-        },
+        bfm_tests::http_bridge::server_cfg(&doc),
     ));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(bfm_server::aclp::serve(listener, server, async move {
+        let _ = stopped.await;
+    }));
     let open =
-        Client::new(ClientOptions::new(url.clone())).unwrap_or_else(|error| panic!("{error}"));
-    assert!(open.request(&input("   "), &schema()).await.is_err());
-    let held = Client::new(ClientOptions::new(url).authorization("Bearer s3"))
-        .unwrap_or_else(|error| panic!("{error}"));
-    let reply = held
+        Client::new(ClientOptions::new(url)).unwrap_or_else(|error| panic!("{error}"));
+    let reply = open
         .request(&input("   "), &schema())
         .await
         .unwrap_or_else(|error| panic!("{error}"));

@@ -118,7 +118,7 @@ pub fn list_response<T: Clone, P>(
 ) -> Result<Out, Fail> {
     let scope = format!(
         "{}:{}:{}",
-        call.access.token_id,
+        call.access.actor.token,
         call.url.pathname,
         filters_of(call.url)
     );

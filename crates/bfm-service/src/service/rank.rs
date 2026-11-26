@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Permit, Read};
 use bfm_core::graph::traverse::TraversalOptions;
 use bfm_core::rank::{RankDeps, RankRequest, Ranking, Weights, rank_seeded, seed_stage};
 use bfm_core::search::port::SearchHit;
@@ -86,15 +86,17 @@ pub struct RankOut {
 impl<S: StorageLike + 'static> MemoryService<S> {
     /// The engine's ranking call: seed, merge, traverse, boost and diversify
     /// the read set's memories for a prompt, under the request's weights.
-    pub async fn rank(&self, context: &AccessContext<'_>, req: &RankIn) -> Result<RankOut, Fault> {
+    pub async fn rank(&self, p: Permit<'_, Read>, req: &RankIn) -> Result<RankOut, Fault> {
+        let namespace = p.graph().as_str();
+        let read = [namespace.to_owned()];
         let semantic_deadline = req
             .semantic_budget_ms
             .map(|ms| tokio::time::Instant::now() + std::time::Duration::from_millis(ms));
         let mut laps = Laps::new(&self.clock.mono_ms);
         let rreq = RankRequest {
             prompt: req.prompt.clone(),
-            namespace: context.write_namespace.to_owned(),
-            namespaces: Some(context.read_namespaces.to_vec()),
+            namespace: namespace.to_owned(),
+            namespaces: Some(read.to_vec()),
             as_of_ms: req.as_of_ms,
             width: req.width,
             depth: req.depth,
@@ -105,7 +107,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         laps.lap("context");
         let width = req.width;
         let turn_idx = if req.with_turns {
-            self.turn_index(context.read_namespaces).await
+            self.turn_index(&read).await
         } else {
             None
         };
@@ -136,7 +138,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let at = (self.clock.mono_ms)();
         let proj = self
             .projections
-            .get(&*self.storage, &self.data_dir, context.read_namespaces)
+            .get(&*self.storage, &self.data_dir, &read)
             .await?;
         let late = semantic_deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
         let lexical = proj.bm25.search(&req.prompt, width);

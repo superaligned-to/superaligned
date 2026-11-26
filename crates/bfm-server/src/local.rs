@@ -1,14 +1,17 @@
 //! The local auth: every request on the loopback service is the local operator.
 
-use bfm_core::access::{Capabilities, UserKind};
-use bfm_core::namespaces::NAMESPACE;
+use std::sync::Arc;
+
+use bfm_core::access::{Access, LOCAL, UserKind};
+use bfm_worker::service::Origins;
 
 use crate::pipeline::Head;
 use crate::reply::Reply;
-use crate::seam::{AccessRequest, Admitted, Auth, Fail, Fut, Grant, Identity, Me};
+use crate::seam::{Admitted, Auth, Fut, Identity, Me};
 use crate::transport::ParsedUrl;
 
-/// Admits every protected request as the local administrator.
+/// Admits every protected request as the local operator, with every scope on
+/// every graph.
 #[derive(Default)]
 pub struct LocalAuth;
 
@@ -19,39 +22,25 @@ impl LocalAuth {
     }
 }
 
-pub(crate) fn refuse_namespace(req: &AccessRequest<'_>) -> Result<(), Fail> {
-    let args = if req.rpc {
-        req.body
-            .get("params")
-            .and_then(|params| params.get("arguments"))
-    } else {
-        Some(req.body)
-    };
-    let named = req.url.get("namespace").is_some()
-        || args
-            .and_then(|args| args.get("namespace"))
-            .is_some_and(|ns| !ns.is_null());
-    if named {
-        return Err(Fail::range("namespaces were removed"));
-    }
-    Ok(())
-}
-
-pub(crate) fn grant(token_id: &str, admin: bool) -> Grant {
-    Grant {
-        token_id: token_id.to_owned(),
-        read_namespaces: vec![NAMESPACE.to_owned()],
-        write_namespace: NAMESPACE.to_owned(),
-        capabilities: Capabilities { admin },
-        agent: None,
-    }
+/// Resolves every origin of queued work to the local operator.
+#[must_use]
+pub fn origins() -> Origins {
+    Arc::new(|token| {
+        Box::pin(async move {
+            let mut access = Access::full(LOCAL);
+            if !token.is_empty() {
+                access.actor.token = token;
+            }
+            Ok(Some(access))
+        })
+    })
 }
 
 impl Identity for () {
     fn me(&self) -> Me<'_> {
         Me {
-            id: "local",
-            name: "local",
+            id: LOCAL,
+            name: LOCAL,
             kind: UserKind::User,
         }
     }
@@ -68,27 +57,10 @@ impl Auth for LocalAuth {
         Box::pin(async move {
             Ok(Admitted {
                 principal: (),
+                access: Access::full(LOCAL),
+                agent: None,
                 bearer: false,
             })
         })
-    }
-
-    fn access<'a>(
-        &'a self,
-        _principal: &'a (),
-        req: &'a AccessRequest<'a>,
-    ) -> Fut<'a, Result<Grant, Fail>> {
-        Box::pin(async move {
-            refuse_namespace(req)?;
-            Ok(grant("local", true))
-        })
-    }
-
-    fn internal(&self, token_id: &str) -> Grant {
-        grant(token_id, true)
-    }
-
-    fn aclp_authorization(&self) -> Option<String> {
-        None
     }
 }

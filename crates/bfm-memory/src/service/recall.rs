@@ -1,6 +1,6 @@
 //! Recall: one engine ranking call for a prompt, packed into context and recorded.
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Permit, Read};
 use bfm_core::json::num;
 use bfm_core::source::MemorySource;
 use bfm_core::temporal::{iso_instant, parse_as_of_timestamp};
@@ -117,10 +117,11 @@ impl RecallOut {
 /// context, recorded as served.
 pub async fn recall<S: StorageLike + 'static>(
     svc: &MemoryService<S>,
-    context: &AccessContext<'_>,
+    p: Permit<'_, Read>,
     req: &RecallIn,
 ) -> Result<RecallOut, Fault> {
     let entered = std::time::Instant::now();
+    let namespace = p.graph().as_str();
     let semantic_budget_ms = match req.semantic_budget_ms.as_ref() {
         None => None,
         Some(Value::Number(n))
@@ -155,8 +156,8 @@ pub async fn recall<S: StorageLike + 'static>(
     let limit = cap_of(settings.limit as i64);
     let rreq = RecallRequest {
         prompt: prompt.clone(),
-        namespace: context.write_namespace.to_owned(),
-        namespaces: Some(context.read_namespaces.to_vec()),
+        namespace: namespace.to_owned(),
+        namespaces: Some(vec![namespace.to_owned()]),
         as_of_ms,
         limit,
         budget_chars: (settings.budget_tokens * 4.0) as i64,
@@ -175,7 +176,7 @@ pub async fn recall<S: StorageLike + 'static>(
         mut laps,
     } = svc
         .rank(
-            context,
+            p,
             &RankIn {
                 prompt: prompt.clone(),
                 as_of_ms,
@@ -240,8 +241,8 @@ pub async fn recall<S: StorageLike + 'static>(
     let trace = result.trace.as_ref();
     let input = RecallInput {
         at: svc.now(),
-        token_id: context.token_id.to_owned(),
-        namespace: context.write_namespace.to_owned(),
+        token_id: p.actor().origin().token,
+        namespace: namespace.to_owned(),
         session_key,
         context: Some(result.context.clone()),
         prompt,

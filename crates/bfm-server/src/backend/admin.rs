@@ -1,38 +1,30 @@
-use bfm_core::access::AccessContext;
 use bfm_service::settings::describe_settings;
 use bfm_store::port::StorageLike;
-use serde_json::Value;
 
 use super::ServiceBackend;
 use super::admin_views::{diagnostics, settings_json};
 use crate::seam::{Call, Fail, Out};
 
-fn admin_of(access: &AccessContext<'_>, op: &str) -> Result<(), Fail> {
-    if access.capabilities.admin {
-        Ok(())
-    } else {
-        Err(Fail::new(403, format!("{op} is not authorized")))
-    }
-}
-
 pub(super) async fn handle<S: StorageLike + 'static>(
     b: &ServiceBackend<S>,
     call: &Call<'_>,
 ) -> Option<Result<Out, Fail>> {
-    let access = call.access;
-    let json = |r: Result<Value, Fail>| Some(r.map(Out::Json));
-    match call.key {
-        "GET /v1/diagnostics" => json(diagnostics(&b.svc.settings().0, access)),
+    let out: Result<Out, Fail> = match call.key {
+        "GET /v1/diagnostics" => call
+            .access
+            .catalog_permit()
+            .map(|p| Out::Json(diagnostics(&b.svc.settings().0, p)))
+            .map_err(Fail::from),
         "GET /v1/settings" => {
-            if let Err(f) = admin_of(access, "settings") {
-                return Some(Err(f));
+            async {
+                let view = describe_settings(call.access.catalog_permit()?, &b.cfg)
+                    .await
+                    .map_err(|e| Fail::other(e.to_string()))?;
+                Ok(Out::Json(settings_json(&view)))
             }
-            let view = match describe_settings(&b.cfg).await {
-                Ok(v) => v,
-                Err(e) => return Some(Err(Fail::other(e.to_string()))),
-            };
-            json(Ok(settings_json(&view)))
+            .await
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(out)
 }

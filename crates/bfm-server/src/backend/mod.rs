@@ -8,7 +8,9 @@ mod ops;
 
 use std::sync::Arc;
 
+use crate::routes::Route;
 use crate::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, Identity, McpCall, Out};
+use bfm_core::access::CatalogScope;
 use bfm_core::compat::Env;
 use bfm_core::json::{obj, s};
 use bfm_service::config::Config;
@@ -85,9 +87,9 @@ pub fn fail_of(fault: &Fault) -> Fail {
     }
 }
 
-/// Serves every principal: the engine needs only the granted access,
-/// so each call but `GET /v1/me` is narrowed to the principal-free shape the
-/// handlers read.
+/// Serves every principal: the engine needs only the permits a call's access
+/// yields, so each call but `GET /v1/me` is narrowed to the principal-free
+/// shape the handlers read.
 impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
     for ServiceBackend<S>
 {
@@ -95,7 +97,7 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
         Box::pin(self.svc.readiness())
     }
 
-    fn routes(&self) -> &[&str] {
+    fn routes(&self) -> &[Route] {
         &crate::routes::ROUTES
     }
 
@@ -107,7 +109,10 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
                     ("id", s(me.id)),
                     ("name", s(me.name)),
                     ("kind", s(me.kind.as_str())),
-                    ("admin", Value::Bool(call.access.capabilities.admin)),
+                    (
+                        "admin",
+                        Value::Bool(call.access.catalog.has(CatalogScope::Admin)),
+                    ),
                 ])));
             }
             self.worker_gate(call.key)?;
@@ -116,6 +121,7 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
                 id: call.id,
                 principal: &(),
                 access: call.access,
+                graph: call.graph,
                 agent: call.agent,
                 body: call.body,
                 url: call.url,
@@ -138,6 +144,7 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
             let call = McpCall {
                 principal: &(),
                 access: call.access,
+                graph: call.graph,
                 agent: call.agent,
                 rpc: call.rpc,
             };

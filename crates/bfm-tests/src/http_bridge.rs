@@ -31,7 +31,7 @@ fn failure_for(id: &str) -> Option<Fail> {
 }
 
 impl Backend for Stub {
-    fn routes(&self) -> &[&str] {
+    fn routes(&self) -> &[bfm_server::routes::Route] {
         &bfm_server::routes::ROUTES
     }
 
@@ -86,6 +86,7 @@ pub fn fixture() -> Value {
 pub fn server_cfg(doc: &Value) -> ServerCfg {
     let raw = obj(vec![
         ("data_dir", s("/tmp/memory-http-bridge")),
+        ("auth_mode", s("tokens")),
         ("public_url", doc["publicUrl"].clone()),
     ]);
     let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|err| panic!("{err:?}"));

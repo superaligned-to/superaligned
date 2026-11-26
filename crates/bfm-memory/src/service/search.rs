@@ -1,6 +1,6 @@
 //! Search: the memories a recall packs for a text, narrowed by subject and thread.
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Permit, Read};
 use bfm_service::fault::Fault;
 use bfm_service::service::{MemoryService, require_text};
 use bfm_store::port::StorageLike;
@@ -23,7 +23,7 @@ fn text_of(val: &Value) -> String {
 
 pub async fn search<S: StorageLike + 'static>(
     svc: &MemoryService<S>,
-    context: &AccessContext<'_>,
+    p: Permit<'_, Read>,
     req: &SearchRequest,
 ) -> Result<Vec<(String, String)>, Fault> {
     require_text("text", &req.text)?;
@@ -39,7 +39,7 @@ pub async fn search<S: StorageLike + 'static>(
         limit: req.limit,
         ..RecallOverrides::default()
     };
-    let result = Box::pin(recall(svc, context, &recall_in)).await?;
+    let result = Box::pin(recall(svc, p, &recall_in)).await?;
     let mut out = Vec::new();
     for included in &result.result.included_memories {
         let Some(file) = svc.storage().get_memory_by_id(&included.id, None).await? else {

@@ -1,15 +1,27 @@
 use std::sync::Arc;
 
-use bfm_core::access::Capabilities;
+use bfm_core::access::{Access, Actor, CatalogScopes, Grants, Scope, Scopes};
 use bfm_server::reply::err_reply;
+use bfm_server::routes::{Need, Route};
 use bfm_server::transport::ParsedUrl;
-use bfm_server::{
-    AccessRequest, Admitted, Auth, Backend, Call, Fail, Fut, Grant, Head, McpCall, Out, Reply,
-};
+use bfm_server::{Admitted, Auth, Backend, Call, Fail, Fut, Head, McpCall, Out, Reply};
 use bfm_tests::http_bridge::{boot, exchange, fixture, parse, server_cfg, wire};
 use serde_json::Value;
 
-const EXTRA_ROUTES: [&str; 3] = ["GET /v1/health", "GET /v1/whoami", "POST /v1/whoami"];
+const EXTRA_ROUTES: [Route; 3] = [
+    Route {
+        key: "GET /v1/health",
+        need: Need::Graph(Scope::Read),
+    },
+    Route {
+        key: "GET /v1/whoami",
+        need: Need::Open,
+    },
+    Route {
+        key: "POST /v1/whoami",
+        need: Need::Open,
+    },
+];
 
 struct BearerAuth;
 
@@ -45,53 +57,38 @@ impl Auth for BearerAuth {
                 .header("authorization")
                 .and_then(|v| v.strip_prefix("Bearer "))
             {
-                Some(name) => Ok(Admitted {
-                    principal: name.to_owned(),
-                    bearer: true,
-                }),
+                Some(name) => {
+                    let grants = if name == "denied" {
+                        Grants::default()
+                    } else {
+                        Grants::new(Scopes::ALL, Vec::new())
+                    };
+                    Ok(Admitted {
+                        principal: name.to_owned(),
+                        access: Access {
+                            actor: Actor {
+                                principal: name.to_owned(),
+                                token: format!("tok-{name}"),
+                                on_behalf_of: None,
+                            },
+                            grants,
+                            catalog: CatalogScopes::default(),
+                            delegate: false,
+                        },
+                        agent: None,
+                        bearer: true,
+                    })
+                }
                 None => Err(err_reply(401, "sign in first")),
             }
         })
-    }
-
-    fn access<'a>(
-        &'a self,
-        principal: &'a String,
-        _req: &'a AccessRequest<'a>,
-    ) -> Fut<'a, Result<Grant, Fail>> {
-        Box::pin(async move {
-            if principal == "denied" {
-                return Err(Fail::new(403, "namespace is not yours"));
-            }
-            Ok(Grant {
-                token_id: format!("tok-{principal}"),
-                read_namespaces: vec!["team".to_owned()],
-                write_namespace: "team".to_owned(),
-                capabilities: Capabilities::default(),
-                agent: None,
-            })
-        })
-    }
-
-    fn internal(&self, token_id: &str) -> Grant {
-        Grant {
-            token_id: token_id.to_owned(),
-            read_namespaces: vec!["team".to_owned()],
-            write_namespace: "team".to_owned(),
-            capabilities: Capabilities { admin: true },
-            agent: None,
-        }
-    }
-
-    fn aclp_authorization(&self) -> Option<String> {
-        None
     }
 }
 
 struct WhoAmI;
 
 impl Backend<String> for WhoAmI {
-    fn routes(&self) -> &[&str] {
+    fn routes(&self) -> &[Route] {
         &EXTRA_ROUTES
     }
 
@@ -105,7 +102,7 @@ impl Backend<String> for WhoAmI {
                     ),
                     (
                         "token".to_owned(),
-                        Value::String(call.access.token_id.to_owned()),
+                        Value::String(call.access.actor.token.clone()),
                     ),
                 ]
                 .into_iter()
@@ -115,7 +112,12 @@ impl Backend<String> for WhoAmI {
     }
 
     fn mcp<'a>(&'a self, call: &'a McpCall<'a, String>) -> Fut<'a, Result<Value, Fail>> {
-        Box::pin(async move { Ok(Value::String(call.principal.clone())) })
+        Box::pin(async move {
+            if call.access.grants.on(call.graph).is_empty() {
+                return Err(Fail::new(403, "forbidden"));
+            }
+            Ok(Value::String(call.principal.clone()))
+        })
     }
 }
 
@@ -126,7 +128,7 @@ impl Backend<String> for Cold {
         Box::pin(async { vec!["database_unreachable", "embeddings_warming"] })
     }
 
-    fn routes(&self) -> &[&str] {
+    fn routes(&self) -> &[Route] {
         &EXTRA_ROUTES
     }
 
@@ -197,7 +199,7 @@ async fn auth_refuses_unauthenticated_and_denied_callers() {
     .await;
     assert_eq!(denied.status, 403);
     assert!(
-        denied.body.contains("namespace is not yours"),
+        denied.body.contains("forbidden"),
         "{}",
         denied.body
     );

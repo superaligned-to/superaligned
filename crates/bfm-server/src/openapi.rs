@@ -216,7 +216,7 @@ pub fn document() -> Result<Value, String> {
         serde_json::from_str(OPERATIONS).map_err(|e| format!("operations.json: {e}"))?;
     let schemas: Map<String, Value> =
         serde_json::from_str(SCHEMAS).map_err(|e| format!("schemas.json: {e}"))?;
-    let keys: &[&str] = &ROUTES;
+    let keys: Vec<&str> = ROUTES.iter().map(|r| r.key).collect();
     for k in ops.keys() {
         if !keys.contains(&k.as_str()) {
             return Err(format!("{k} is described but is not in the route table"));
@@ -224,7 +224,7 @@ pub fn document() -> Result<Value, String> {
     }
     let mut paths: Map<String, Value> = Map::new();
     let mut tags: Vec<String> = Vec::new();
-    for key in keys {
+    for key in &keys {
         let spec = ops
             .get(*key)
             .ok_or_else(|| format!("{key} is in the route table but has no description"))?;

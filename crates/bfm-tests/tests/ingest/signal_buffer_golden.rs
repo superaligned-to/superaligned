@@ -409,7 +409,7 @@ async fn service_with(
     }));
     let svc = bfm_worker::service::Worker::new(
         Arc::new(bfm_service::service::MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))),
-        bfm_worker::service::WorkerDeps::new(Arc::new(client)),
+        bfm_worker::service::WorkerDeps::new(Arc::new(client), bfm_server::local::origins()),
     );
     (svc, queue)
 }
@@ -436,7 +436,7 @@ fn extractions(queue: &Mutex<Vec<bfm_service::ingest_log::LogEntry>>) -> usize {
         .count()
 }
 
-async fn hold_two_turns(svc: &Svc, who: &bfm_core::access::AccessContext<'_>) {
+async fn hold_two_turns(svc: &Svc, who: bfm_core::access::Permit<'_, bfm_core::access::Write>) {
     for (content, role) in [
         ("the release is planned for some day", Role::User),
         ("noted, it is planned for some day", Role::Assistant),
@@ -447,15 +447,12 @@ async fn hold_two_turns(svc: &Svc, who: &bfm_core::access::AccessContext<'_>) {
     }
 }
 
-fn idle_agent() -> bfm_core::access::AccessContext<'static> {
-    static NAMESPACES: std::sync::LazyLock<Vec<String>> =
-        std::sync::LazyLock::new(|| vec!["default".to_owned()]);
-    bfm_core::access::AccessContext {
-        token_id: "tok-a",
-        read_namespaces: &NAMESPACES,
-        write_namespace: "default",
-        capabilities: bfm_core::access::Capabilities::default(),
-    }
+fn idle_agent() -> bfm_core::access::Permit<'static, bfm_core::access::Write> {
+    static ACCESS: std::sync::LazyLock<bfm_core::access::Access> =
+        std::sync::LazyLock::new(|| bfm_core::access::Access::full(bfm_core::access::LOCAL));
+    static GRAPH: std::sync::LazyLock<bfm_core::access::GraphName> =
+        std::sync::LazyLock::new(bfm_core::access::GraphName::default);
+    ACCESS.permit(&GRAPH).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn on_worker(fut: impl std::future::Future<Output = ()> + Send + 'static) {
@@ -470,7 +467,7 @@ fn a_quiet_buffer_is_extracted_once_after_buffer_max_minutes() {
         let dir = bfm_tests::temp_dir("memory-idle-flush-");
         let (svc, queue) = idle_service(dir.path()).await;
         let who = idle_agent();
-        hold_two_turns(&svc, &who).await;
+        hold_two_turns(&svc, who).await;
         assert_eq!(extractions(&queue), 0);
         assert_eq!(svc.flush_idle(AT_MS + MAX_MS - 1000.0).await, 0);
         assert_eq!(extractions(&queue), 0);
@@ -487,8 +484,8 @@ fn a_buffer_flushed_by_session_ended_is_not_extracted_again() {
         let dir = bfm_tests::temp_dir("memory-idle-flush-");
         let (svc, queue) = idle_service(dir.path()).await;
         let who = idle_agent();
-        hold_two_turns(&svc, &who).await;
-        svc.observe(&who, &idle_turn("", Role::User, true))
+        hold_two_turns(&svc, who).await;
+        svc.observe(who, &idle_turn("", Role::User, true))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(extractions(&queue), 1);
@@ -560,7 +557,7 @@ fn a_backfilled_turn_keeps_the_instant_it_was_said() {
             )
         };
         assert_eq!(
-            svc.observe(&who, &turn)
+            svc.observe(who, &turn)
                 .await
                 .unwrap_or_else(|e| panic!("{e}")),
             1
@@ -657,7 +654,7 @@ fn a_tool_run_stores_its_note_and_commits_its_aliases() {
         );
 
         assert_eq!(
-            svc.observe(&who, &turn)
+            svc.observe(who, &turn)
                 .await
                 .unwrap_or_else(|e| panic!("{e}")),
             1
@@ -694,7 +691,7 @@ fn a_turn_with_an_unparseable_observed_at_is_refused() {
             ..idle_turn("hello there", Role::User, true)
         };
         let err = svc
-            .observe(&idle_agent(), &turn)
+            .observe(idle_agent(), &turn)
             .await
             .err()
             .unwrap_or_else(|| panic!("an unparseable observedAt is refused"));
@@ -799,7 +796,7 @@ async fn service_with_depth(
     };
     bfm_worker::service::Worker::new(
         Arc::new(bfm_service::service::MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))),
-        bfm_worker::service::WorkerDeps::new(Arc::new(client)),
+        bfm_worker::service::WorkerDeps::new(Arc::new(client), bfm_server::local::origins()),
     )
 }
 
@@ -842,7 +839,7 @@ fn a_failing_extractor_is_retried_with_growing_gaps_then_parked() {
         )
         .await;
         let who = idle_agent();
-        hold_two_turns(&svc, &who).await;
+        hold_two_turns(&svc, who).await;
         assert_eq!(queue_stats(dir.path()).await.claimed, 2);
 
         let t0 = AT_MS + MAX_MS;
@@ -872,7 +869,7 @@ fn a_failing_extractor_is_retried_with_growing_gaps_then_parked() {
 
         at(&wall, t0 + 41.0 * 3_600_000.0);
         svc.observe(
-            &who,
+            who,
             &idle_turn("another turn about the release", Role::User, false),
         )
         .await
@@ -907,10 +904,10 @@ fn a_full_ingest_queue_refuses_a_turn_until_the_batch_is_extracted() {
         )
         .await;
         let who = idle_agent();
-        hold_two_turns(&svc, &who).await;
+        hold_two_turns(&svc, who).await;
         let err = svc
             .observe(
-                &who,
+                who,
                 &idle_turn("a third turn about the release", Role::User, false),
             )
             .await
@@ -920,7 +917,7 @@ fn a_full_ingest_queue_refuses_a_turn_until_the_batch_is_extracted() {
         assert_eq!(opened(&count), 0);
         assert_eq!(tick(&svc, &wall, AT_MS + MAX_MS).await, 1);
         svc.observe(
-            &who,
+            who,
             &idle_turn("a third turn about the release", Role::User, false),
         )
         .await
@@ -940,7 +937,7 @@ fn a_claimed_batch_is_rehydrated_and_flushed_after_a_restart() {
             }),
         )
         .await;
-        hold_two_turns(&first, &idle_agent()).await;
+        hold_two_turns(&first, idle_agent()).await;
         drop(first);
         assert_eq!(queue_stats(dir.path()).await.claimed, 2);
 
@@ -1059,7 +1056,7 @@ async fn send(svc: &Svc, s: &Say<'_>) {
         turn_id: s.id.map(str::to_owned),
         ..idle_turn(s.text, Role::User, s.flush)
     };
-    svc.observe(&idle_agent(), &turn)
+    svc.observe(idle_agent(), &turn)
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()));
 }

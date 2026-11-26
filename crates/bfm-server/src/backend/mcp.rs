@@ -1,5 +1,4 @@
 use crate::transport::ParsedUrl;
-use bfm_core::access::AccessContext;
 use bfm_core::pagination::PageRequest;
 use bfm_memory::recall::Surface;
 use bfm_memory::service::{RecallIn, RecallOverrides, recall};
@@ -15,9 +14,9 @@ use super::agent_conv::{fault_of_admin, form_escape, n, obj, s};
 use super::agent_search::{SearchPageReq, search_page};
 use super::{ServiceBackend, admin, agent, ops};
 use crate::mcp::{
-    ChangesReq, CountReq, DiagnoseRecallReq, ErrKind, ImportReq, ListReq, McpBackend, McpError,
-    McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role, RouteCall, SearchReq, ServiceCode,
-    WriteReq, dispatch_mcp,
+    ChangesReq, CountReq, Ctx, DiagnoseRecallReq, ErrKind, ImportReq, ListReq, McpBackend,
+    McpError, McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role, RouteCall, SearchReq,
+    ServiceCode, WriteReq, dispatch_mcp,
 };
 use crate::seam::{CURSOR_INVALID, Call, Fail, McpCall, Out};
 
@@ -87,7 +86,7 @@ fn query(pairs: &[(&str, String)]) -> String {
 }
 
 impl<S: StorageLike + 'static> Adapter<'_, S> {
-    async fn call(&self, access: &AccessContext<'_>, rc: &RouteCall<'_>) -> McpResult {
+    async fn call(&self, ctx: &Ctx<'_>, rc: &RouteCall<'_>) -> McpResult {
         self.b.worker_gate(rc.key).map_err(fail_err)?;
         let path = rc.key.split_once(' ').map_or(rc.key, |(_, p)| p);
         let path = match rc.id {
@@ -100,7 +99,8 @@ impl<S: StorageLike + 'static> Adapter<'_, S> {
             key: rc.key,
             id: rc.id,
             principal: &(),
-            access,
+            access: ctx.access,
+            graph: ctx.graph,
             agent: self.agent,
             body: &rc.body,
             url: &url,
@@ -121,15 +121,11 @@ impl<S: StorageLike + 'static> Adapter<'_, S> {
 }
 
 impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
-    async fn diagnose_recall(
-        &self,
-        principal: &AccessContext<'_>,
-        req: &DiagnoseRecallReq,
-    ) -> McpResult {
+    async fn diagnose_recall(&self, ctx: &Ctx<'_>, req: &DiagnoseRecallReq) -> McpResult {
         let mut f: Vec<(&'static str, Value)> = Vec::new();
         put(&mut f, "prompt", opt_s(&req.prompt));
         self.call(
-            principal,
+            ctx,
             &RouteCall {
                 key: "POST /v1/recalls/diagnoses",
                 id: None,
@@ -140,14 +136,14 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
         .await
     }
 
-    async fn start_import(&self, principal: &AccessContext<'_>, req: &ImportReq) -> McpResult {
+    async fn start_import(&self, ctx: &Ctx<'_>, req: &ImportReq) -> McpResult {
         let mut f: Vec<(&'static str, Value)> = Vec::new();
         put(&mut f, "slug", opt_s(&req.slug));
         put(&mut f, "text", opt_s(&req.text));
         put(&mut f, "title", opt_s(&req.title));
         put(&mut f, "maxChunks", opt_n(req.max_chunks));
         self.call(
-            principal,
+            ctx,
             &RouteCall {
                 key: "POST /v1/imports",
                 id: None,
@@ -158,14 +154,10 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
         .await
     }
 
-    async fn import_status(
-        &self,
-        principal: &AccessContext<'_>,
-        job_id: Option<&str>,
-    ) -> McpResult {
+    async fn import_status(&self, ctx: &Ctx<'_>, job_id: Option<&str>) -> McpResult {
         let id = job_id.ok_or_else(|| McpError::bad_request("jobId must be a string"))?;
         self.call(
-            principal,
+            ctx,
             &RouteCall {
                 key: "GET /v1/imports/{id}",
                 id: Some(id),
@@ -176,7 +168,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
         .await
     }
 
-    async fn observe(&self, principal: &AccessContext<'_>, req: &ObserveReq) -> McpResult {
+    async fn observe(&self, ctx: &Ctx<'_>, req: &ObserveReq) -> McpResult {
         self.b.worker_gate("POST /v1/turns").map_err(fail_err)?;
         let svc = &*self.b.svc;
         let r = ObserveRequest {
@@ -192,11 +184,11 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             observed_at: req.observed_at.clone(),
             turn_id: req.turn_id.clone(),
         };
-        let extracted = svc.observe(principal, &r).await.map_err(fault_err)?;
+        let extracted = svc.observe(ctx.permit()?, &r).await.map_err(fault_err)?;
         Ok(obj(vec![("extracted", n(extracted as f64))]))
     }
 
-    async fn write(&self, principal: &AccessContext<'_>, req: &WriteReq) -> McpResult {
+    async fn write(&self, ctx: &Ctx<'_>, req: &WriteReq) -> McpResult {
         let svc = &*self.b.svc;
         let r = WriteRequest {
             content: req.content.clone(),
@@ -210,11 +202,11 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             idempotency_key: req.idempotency_key.clone(),
             agent: self.agent.cloned(),
         };
-        let w = svc.write(principal, &r).await.map_err(fault_err)?;
+        let w = svc.write(ctx.permit()?, &r).await.map_err(fault_err)?;
         Ok(written_json(&w))
     }
 
-    async fn recall(&self, principal: &AccessContext<'_>, req: &RecallReq) -> McpResult {
+    async fn recall(&self, ctx: &Ctx<'_>, req: &RecallReq) -> McpResult {
         crate::mcp::dispatch::validate_semantic_budget(req.semantic_budget_ms.as_ref())?;
         let overrides = RecallOverrides {
             limit: req.limit,
@@ -235,20 +227,16 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             }),
             with_memories: req.with_memories,
         };
-        let out = recall(svc, principal, &r).await.map_err(fault_err)?;
+        let out = recall(svc, ctx.permit()?, &r).await.map_err(fault_err)?;
         Ok(out.to_json())
     }
 
-    async fn recall_feedback(
-        &self,
-        principal: &AccessContext<'_>,
-        req: &RecallFeedbackReq,
-    ) -> McpResult {
+    async fn recall_feedback(&self, ctx: &Ctx<'_>, req: &RecallFeedbackReq) -> McpResult {
         let session = req.session_key.as_deref().map(s);
         self.b
             .svc
             .recall_feedback(
-                principal,
+                ctx.permit()?,
                 req.memory_ids.as_ref().unwrap_or(&Value::Null),
                 req.verdict.as_ref().unwrap_or(&Value::Null),
                 session.as_ref(),
@@ -257,7 +245,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             .map_err(fault_err)
     }
 
-    async fn search_page(&self, principal: &AccessContext<'_>, req: &SearchReq) -> McpResult {
+    async fn search_page(&self, ctx: &Ctx<'_>, req: &SearchReq) -> McpResult {
         let r = SearchPageReq {
             cursor: opt_s(&req.cursor),
             text: s(&req.text),
@@ -271,13 +259,13 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             until: opt_s(&req.until),
             sort: opt_s(&req.sort),
         };
-        search_page(&self.b.svc, principal, &r)
+        search_page(&self.b.svc, ctx.permit()?, &r)
             .await
             .map(|p| p.into_json())
             .map_err(fault_err)
     }
 
-    async fn list_memories(&self, principal: &AccessContext<'_>, req: &ListReq) -> McpResult {
+    async fn list_memories(&self, ctx: &Ctx<'_>, req: &ListReq) -> McpResult {
         let r = ListRequest {
             page: PageRequest {
                 limit: Some(n(req.limit)),
@@ -288,43 +276,39 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
         };
         self.b
             .svc
-            .list_memories(principal, &r)
+            .list_memories(ctx.permit()?, &r)
             .await
             .map_err(fault_err)
     }
 
-    async fn get(&self, principal: &AccessContext<'_>, id: Option<&Value>) -> McpResult {
+    async fn get(&self, ctx: &Ctx<'_>, id: Option<&Value>) -> McpResult {
         self.b
             .svc
-            .read(principal, id.unwrap_or(&Value::Null))
+            .read(ctx.permit()?, id.unwrap_or(&Value::Null))
             .await
             .map(|f| memory_file_json(&f))
             .map_err(fault_err)
     }
 
-    async fn get_projected(&self, principal: &AccessContext<'_>, id: &str) -> McpResult {
-        projected(&self.b.svc, principal, id)
+    async fn get_projected(&self, ctx: &Ctx<'_>, id: &str) -> McpResult {
+        projected(&self.b.svc, ctx.permit()?, id)
             .await
             .map_err(fault_err)
     }
 
-    async fn forget(
-        &self,
-        principal: &AccessContext<'_>,
-        id: Option<&Value>,
-    ) -> Result<(), McpError> {
+    async fn forget(&self, ctx: &Ctx<'_>, id: Option<&Value>) -> Result<(), McpError> {
         self.b
             .svc
-            .forget(principal, id.unwrap_or(&Value::Null))
+            .forget(ctx.permit()?, id.unwrap_or(&Value::Null))
             .await
             .map_err(fault_err)
     }
 
-    async fn route(&self, principal: &AccessContext<'_>, call: &RouteCall<'_>) -> McpResult {
-        self.call(principal, call).await
+    async fn route(&self, ctx: &Ctx<'_>, call: &RouteCall<'_>) -> McpResult {
+        self.call(ctx, call).await
     }
 
-    async fn count_memories(&self, principal: &AccessContext<'_>, req: &CountReq) -> McpResult {
+    async fn count_memories(&self, ctx: &Ctx<'_>, req: &CountReq) -> McpResult {
         let r = CountRequest {
             group_by: s(&req.group_by),
             category: opt_s(&req.category),
@@ -334,21 +318,20 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
         };
         self.b
             .svc
-            .count_memories(principal, &r)
+            .count_memories(ctx.permit()?, &r)
             .await
             .map_err(fault_err)
     }
 
-    async fn changes(&self, principal: &AccessContext<'_>, req: &ChangesReq) -> McpResult {
+    async fn changes(&self, ctx: &Ctx<'_>, req: &ChangesReq) -> McpResult {
         let svc = &*self.b.svc;
-        let cs = svc.changes_scope(principal).await.map_err(fault_err)?;
+        let cs = svc.changes_scope(ctx.permit()?).await.map_err(fault_err)?;
         let input = ChangesInput {
             memories: &cs.memories,
             corrections: &cs.corrections,
             namespaces: &cs.read,
             namespace: None,
-            token_id: principal.token_id,
-            admin: principal.capabilities.admin,
+            token_id: &ctx.access.actor.token,
             now: &cs.now,
             vocab: svc.vocab(),
         };
@@ -377,5 +360,9 @@ pub(super) async fn dispatch<S: StorageLike + 'static>(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let params = rpc.get("params");
-    Ok(dispatch_mcp(&adapter, call.access, &id, method, params).await)
+    let ctx = Ctx {
+        access: call.access,
+        graph: call.graph,
+    };
+    Ok(dispatch_mcp(&adapter, &ctx, &id, method, params).await)
 }

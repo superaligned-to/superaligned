@@ -1,7 +1,6 @@
-use bfm_core::access::{AccessContext, Capabilities};
+use bfm_core::access::{Origin, Permit, Write};
 use bfm_core::json::num;
 use bfm_core::log;
-use bfm_core::namespaces::NAMESPACE;
 use bfm_core::source_turn::SourceTurn;
 use bfm_core::temporal::{iso_instant, parse_instant};
 use bfm_store::ingest_queue::{
@@ -20,9 +19,9 @@ use bfm_service::ingest_log::{ObservedInput, observed_entry};
 use bfm_service::sanitize::screen_content;
 use bfm_service::sources;
 
-use super::Worker;
 use super::imports::StartImport;
-use super::queue::{Access, KIND_TURN, TurnPayload};
+use super::queue::{KIND_TURN, MAX_ATTEMPTS, TurnPayload, origin_of};
+use super::{Worker, refused};
 use bfm_service::service::WriteRequest;
 
 pub(super) const KIND_DOCUMENT: &str = "document";
@@ -158,10 +157,18 @@ impl IngestOut {
 
 #[derive(Serialize, Deserialize)]
 struct Work {
-    access: Access,
+    #[serde(alias = "access", deserialize_with = "origin_of")]
+    origin: Origin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<AgentIdentity>,
     body: Value,
+}
+
+struct Stamp<'a> {
+    origin: &'a Origin,
+    namespace: &'a str,
 }
 
 struct Prepared {
@@ -175,15 +182,6 @@ fn text_of<'a>(body: &'a Value, key: &str) -> Option<&'a str> {
     body.get(key)
         .and_then(Value::as_str)
         .filter(|t| !t.trim().is_empty())
-}
-
-fn access_of(ctx: &AccessContext<'_>) -> Access {
-    Access {
-        token_id: ctx.token_id.to_owned(),
-        read_namespaces: ctx.read_namespaces.to_vec(),
-        write_namespace: ctx.write_namespace.to_owned(),
-        admin: ctx.capabilities.admin,
-    }
 }
 
 fn pairs_of(body: &Value) -> Result<Option<Vec<(String, String)>>, Reject> {
@@ -250,7 +248,7 @@ struct Common<'a> {
     external: Option<String>,
     at: String,
     session: Option<String>,
-    actor: String,
+    label: Option<String>,
     body: &'a Value,
 }
 
@@ -262,7 +260,7 @@ fn opt_text(raw: &Value, key: &str, invalid: Reject) -> Result<Option<String>, R
     }
 }
 
-fn common<'a>(ctx: &AccessContext<'_>, raw: &'a Value, now: f64) -> Result<Common<'a>, Reject> {
+fn common(raw: &Value, now: f64) -> Result<Common<'_>, Reject> {
     let Value::Object(_) = raw else {
         return Err(Reject::ItemInvalid);
     };
@@ -288,10 +286,7 @@ fn common<'a>(ctx: &AccessContext<'_>, raw: &'a Value, now: f64) -> Result<Commo
     }
     let at = iso_instant(at_ms).ok_or(Reject::AtInvalid)?;
     let session = opt_text(raw, "session", Reject::SessionInvalid)?;
-    let actor = raw
-        .get("actor")
-        .and_then(Value::as_str)
-        .map_or_else(|| ctx.token_id.to_owned(), str::to_owned);
+    let label = raw.get("actor").and_then(Value::as_str).map(str::to_owned);
     let body = raw.get("payload").ok_or(Reject::PayloadMissing)?;
     if !body.is_object() {
         return Err(Reject::PayloadInvalid);
@@ -305,18 +300,20 @@ fn common<'a>(ctx: &AccessContext<'_>, raw: &'a Value, now: f64) -> Result<Commo
         external,
         at,
         session,
-        actor,
+        label,
         body,
     })
 }
 
 fn work_payload(
-    ctx: &AccessContext<'_>,
+    origin: &Origin,
     agent: Option<&AgentIdentity>,
-    body: &Value,
+    c: &Common<'_>,
 ) -> Result<String, Reject> {
+    let body = c.body;
     serde_json::to_string(&Work {
-        access: access_of(ctx),
+        origin: origin.clone(),
+        label: c.label.clone(),
         agent: agent.cloned(),
         body: body.clone(),
     })
@@ -324,17 +321,17 @@ fn work_payload(
 }
 
 fn prepare(
-    ctx: &AccessContext<'_>,
+    ctx: &Stamp<'_>,
     agent: Option<&AgentIdentity>,
     raw: &Value,
     now: f64,
     never_store: &[bfm_service::sanitize::NeverStoreRule],
 ) -> Result<Prepared, Reject> {
-    let c = common(ctx, raw, now)?;
+    let c = common(raw, now)?;
     let base = NewItem {
         external_id: c.external.clone(),
         session: c.session.clone(),
-        actor: Some(c.actor.clone()),
+        actor: Some(ctx.origin.principal.clone()),
         ..NewItem::queued(c.source, c.kind, &c.at, String::new())
     };
     match c.kind {
@@ -343,7 +340,7 @@ fn prepare(
             pairs_of(c.body)?;
             text_of(c.body, "content").ok_or(Reject::ContentMissing)?;
             text_of(c.body, "category").ok_or(Reject::CategoryMissing)?;
-            Ok(deferred(base, work_payload(ctx, agent, c.body)?))
+            Ok(deferred(base, work_payload(ctx.origin, agent, &c)?))
         }
         KIND_DOCUMENT => {
             if c.body.get("source").is_some()
@@ -353,7 +350,7 @@ fn prepare(
                 return Err(Reject::DocumentSourceUnsupported);
             }
             text_of(c.body, "text").ok_or(Reject::TextMissing)?;
-            Ok(deferred(base, work_payload(ctx, agent, c.body)?))
+            Ok(deferred(base, work_payload(ctx.origin, agent, &c)?))
         }
         KIND_EVENT => prepare_event(ctx, agent, c, base, never_store),
         _ => Err(Reject::KindInvalid),
@@ -370,13 +367,13 @@ fn deferred(base: NewItem, payload: String) -> Prepared {
 }
 
 fn prepare_turn(
-    ctx: &AccessContext<'_>,
+    ctx: &Stamp<'_>,
     agent: Option<&AgentIdentity>,
     c: Common<'_>,
     base: NewItem,
     never_store: &[bfm_service::sanitize::NeverStoreRule],
 ) -> Result<Prepared, Reject> {
-    let namespace = ctx.write_namespace;
+    let namespace = ctx.namespace;
     let session = c.session.ok_or(Reject::SessionMissing)?;
     let role = match text_of(c.body, "role") {
         Some("user") => "user",
@@ -400,7 +397,8 @@ fn prepare_turn(
         role: role.to_owned(),
         content: content.to_owned(),
         at: c.at.clone(),
-        access: access_of(ctx),
+        origin: ctx.origin.clone(),
+        label: c.label.clone(),
         workspace: None,
         agent: agent.cloned(),
     };
@@ -419,7 +417,7 @@ fn prepare_turn(
             role: Some(role.to_owned()),
             content: Some(content.to_owned()),
             never_store: never_store.to_vec(),
-            token_id: Some(ctx.token_id.to_owned()),
+            token_id: Some(ctx.origin.token.clone()),
         }),
         turn: Some(SourceTurn {
             id: sources::turn_id(&observation_id),
@@ -435,7 +433,7 @@ fn prepare_turn(
 }
 
 fn prepare_event(
-    ctx: &AccessContext<'_>,
+    ctx: &Stamp<'_>,
     agent: Option<&AgentIdentity>,
     c: Common<'_>,
     base: NewItem,
@@ -448,19 +446,19 @@ fn prepare_event(
     Ok(Prepared {
         item: NewItem {
             status: ItemStatus::Done,
-            external_id: c.external,
-            payload: work_payload(ctx, agent, c.body)?,
+            external_id: c.external.clone(),
+            payload: work_payload(ctx.origin, agent, &c)?,
             ..base
         },
         observed: Some(ObservedInput {
             at: Some(c.at),
-            namespace: ctx.write_namespace.to_owned(),
+            namespace: ctx.namespace.to_owned(),
             session_key: c.session.unwrap_or_else(|| c.source.to_owned()),
             observation_id: id,
             role: Some("event".to_owned()),
             content: Some(event_text(c.body)),
             never_store: never_store.to_vec(),
-            token_id: Some(ctx.token_id.to_owned()),
+            token_id: Some(ctx.origin.token.clone()),
         }),
         turn: None,
         wake: false,
@@ -468,9 +466,11 @@ fn prepare_event(
 }
 
 impl<S: StorageLike + 'static> Worker<S> {
+    /// Queues `items` for the permit's graph. Each row is stamped with the
+    /// caller's account and token; an item's own `actor` is kept as a label.
     pub async fn ingest(
         &self,
-        ctx: &AccessContext<'_>,
+        p: Permit<'_, Write>,
         agent: Option<&AgentIdentity>,
         items: &[Value],
     ) -> Result<IngestOut, Fault> {
@@ -489,6 +489,11 @@ impl<S: StorageLike + 'static> Worker<S> {
         }
         let policy = self.ingest_policy()?;
         let now = self.now_ms() as f64;
+        let origin = p.actor().origin();
+        let ctx = &Stamp {
+            origin: &origin,
+            namespace: p.graph().as_str(),
+        };
         let mut results: Vec<Option<IngestResult>> = vec![None; items.len()];
         let mut prepared: Vec<(usize, Prepared)> = Vec::new();
         for (index, raw) in items.iter().enumerate() {
@@ -529,7 +534,7 @@ impl<S: StorageLike + 'static> Worker<S> {
                     self.log_entry(observed_entry(observed)).await;
                 }
                 if let Some(turn) = turn {
-                    self.record_turn(turn, &policy.never_store).await;
+                    self.record_turn(p, turn, &policy.never_store).await;
                 }
             }
             if wake {
@@ -603,9 +608,10 @@ impl<S: StorageLike + 'static> Worker<S> {
                     );
                 }
             }
-            Err(reason) => {
-                let (max, _, base) = self.queue_limits();
-                if let Err(e) = store.fail(&ids, &reason, now, max, base).await {
+            Err(fault) => {
+                let (_, _, base) = self.queue_limits();
+                let max = if refused(&fault) { 1 } else { MAX_ATTEMPTS };
+                if let Err(e) = store.fail(&ids, fault.message(), now, max, base).await {
                     log::warn(
                         "service",
                         "ingest queue fail update failed",
@@ -616,17 +622,11 @@ impl<S: StorageLike + 'static> Worker<S> {
         }
     }
 
-    async fn run_work(&self, item: &Item) -> Result<(), String> {
-        let work: Work = serde_json::from_str(&item.payload).map_err(|e| e.to_string())?;
-        let read = [NAMESPACE.to_owned()];
-        let ctx = AccessContext {
-            token_id: &work.access.token_id,
-            read_namespaces: &read,
-            write_namespace: NAMESPACE,
-            capabilities: Capabilities {
-                admin: work.access.admin,
-            },
-        };
+    async fn run_work(&self, item: &Item) -> Result<(), Fault> {
+        let work: Work =
+            serde_json::from_str(&item.payload).map_err(|e| Fault::internal(e.to_string()))?;
+        let acting = self.acting(&work.origin).await?;
+        let p: Permit<'_, Write> = acting.permit(self.graph())?;
         match item.kind.as_str() {
             KIND_FACT => {
                 let key = item
@@ -634,19 +634,20 @@ impl<S: StorageLike + 'static> Worker<S> {
                     .as_ref()
                     .map(|e| format!("ingest:{}:{e}", item.source));
                 let req = fact_request(&work.body, key, work.agent.clone())
-                    .ok_or_else(|| "unreadable fact payload".to_owned())?;
-                self.write(&ctx, &req)
-                    .await
-                    .map(|_| ())
-                    .map_err(|f| f.message().to_owned())
+                    .ok_or_else(|| Fault::internal("unreadable fact payload"))?;
+                self.write(p, &req).await.map(|_| ())
             }
             KIND_DOCUMENT => {
                 let text = text_of(&work.body, "text")
-                    .ok_or_else(|| "unreadable document payload".to_owned())?;
+                    .ok_or_else(|| Fault::internal("unreadable document payload"))?;
                 let slug = text_of(&work.body, "slug").map_or_else(
                     || {
                         let seed = item.external_id.clone().unwrap_or_else(|| text.to_owned());
-                        let hex = sha256_hex(&format!("{NAMESPACE}\0{}\0{seed}", item.source));
+                        let hex = sha256_hex(&format!(
+                            "{}\0{}\0{seed}",
+                            self.graph().as_str(),
+                            item.source
+                        ));
                         format!("ingest-{}", &hex[..12])
                     },
                     str::to_owned,
@@ -665,12 +666,9 @@ impl<S: StorageLike + 'static> Worker<S> {
                     body: Value::Object(body.into_iter().collect()),
                     agent: work.agent.clone(),
                 };
-                self.start_import(&ctx, &req)
-                    .await
-                    .map(|_| ())
-                    .map_err(|f| f.message().to_owned())
+                self.start_import(p, None, &req).await.map(|_| ())
             }
-            other => Err(format!("no worker for kind {other}")),
+            other => Err(Fault::internal(format!("no worker for kind {other}"))),
         }
     }
 }

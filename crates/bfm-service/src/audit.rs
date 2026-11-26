@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use bfm_core::access::Actor;
 use bfm_core::log;
 use bfm_store::port::StoreError;
 use bfm_store::registry::{append_state_file, read_state, with_state_lock, write_state_file};
@@ -18,7 +19,8 @@ pub fn audit_path(data_dir: &str) -> PathBuf {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuditEntry {
     pub at: String,
-    pub token_id: String,
+    pub actor: Actor,
+    pub graph: String,
     pub key: String,
     pub from: Value,
     pub to: Value,
@@ -30,7 +32,11 @@ impl AuditEntry {
         Value::Object(
             vec![
                 ("at".to_owned(), Value::String(self.at.clone())),
-                ("tokenId".to_owned(), Value::String(self.token_id.clone())),
+                (
+                    "actor".to_owned(),
+                    serde_json::to_value(&self.actor).unwrap_or(Value::Null),
+                ),
+                ("graph".to_owned(), Value::String(self.graph.clone())),
                 ("key".to_owned(), Value::String(self.key.clone())),
                 ("from".to_owned(), self.from.clone()),
                 ("to".to_owned(), self.to.clone()),

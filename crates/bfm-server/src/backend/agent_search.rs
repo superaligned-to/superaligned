@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Permit, Read};
 use bfm_core::base64url::{base64_url_decode, base64_url_encode};
 use bfm_core::pagination::{PageRequest, paginate};
 use bfm_core::temporal::parse_instant;
@@ -169,7 +169,7 @@ fn at_of(file: &MemoryFile) -> f64 {
 
 pub async fn search_page<S: StorageLike + 'static>(
     svc: &MemoryService<S>,
-    access: &AccessContext<'_>,
+    p: Permit<'_, Read>,
     req: &SearchPageReq,
 ) -> Result<SearchPage, Fault> {
     let limit = paginate::<String>(
@@ -205,10 +205,8 @@ pub async fn search_page<S: StorageLike + 'static>(
     };
     let opt = |v: &Option<String>| v.as_deref().map_or(Value::Null, s);
     let scope_key = Value::Array(vec![
-        s(access.token_id),
-        Value::Array(access.read_namespaces.iter().map(|n| s(n)).collect()),
-        s(access.write_namespace),
-        Value::Bool(access.capabilities.admin),
+        s(&p.actor().origin().token),
+        s(p.graph().as_str()),
         req.text.clone(),
         opt(&filters.entity_ref),
         opt(&filters.category),
@@ -231,7 +229,7 @@ pub async fn search_page<S: StorageLike + 'static>(
         None => {
             let found = search(
                 svc,
-                access,
+                p,
                 &SearchRequest {
                     text: req.text.clone(),
                     limit: Some(100.0),
@@ -240,20 +238,14 @@ pub async fn search_page<S: StorageLike + 'static>(
                 },
             )
             .await?;
-            let mut rows: Vec<(String, String, String, f64)> = Vec::new();
+            let mut rows: Vec<(String, String, f64)> = Vec::new();
             for (found_id, _) in &found {
-                match svc.get(access, &s(found_id)).await {
+                match svc.get(p, &s(found_id)).await {
                     Ok(file) => {
                         if !matches(&file, &filters) {
                             continue;
                         }
-                        let ns = file
-                            .frontmatter
-                            .get("namespace")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                        rows.push((found_id.clone(), file.content.clone(), ns, at_of(&file)));
+                        rows.push((found_id.clone(), file.content.clone(), at_of(&file)));
                     }
                     Err(Fault::Service(e)) if e.code == ServiceCode::NotFound => {}
                     Err(e) => return Err(e),
@@ -261,7 +253,7 @@ pub async fn search_page<S: StorageLike + 'static>(
             }
             if recent {
                 rows.sort_by(|a, b| {
-                    let d = b.3 - a.3;
+                    let d = b.2 - a.2;
                     if d > 0.0 {
                         std::cmp::Ordering::Greater
                     } else if d < 0.0 {
@@ -271,11 +263,9 @@ pub async fn search_page<S: StorageLike + 'static>(
                     }
                 });
             }
-            let triples: Vec<(String, String, String)> = rows
-                .iter()
-                .map(|r| (r.0.clone(), r.1.clone(), r.2.clone()))
-                .collect();
-            let groups = svc.duplicate_groups(&triples).await?;
+            let pairs: Vec<(String, String)> =
+                rows.iter().map(|r| (r.0.clone(), r.1.clone())).collect();
+            let groups = svc.duplicate_groups(p, &pairs).await?;
             let absorbed: HashSet<&String> = groups.values().flatten().collect();
             let mut ids = Vec::new();
             let mut dups = BTreeMap::new();
@@ -323,7 +313,7 @@ pub async fn search_page<S: StorageLike + 'static>(
     while offset < ids.len() && items.len() < limit {
         let memory_id = &ids[offset];
         offset += 1;
-        match svc.get(access, &s(memory_id)).await {
+        match svc.get(p, &s(memory_id)).await {
             Ok(file) => {
                 let mut f = vec![
                     ("id".to_owned(), s(memory_id)),
@@ -335,10 +325,7 @@ pub async fn search_page<S: StorageLike + 'static>(
                         Value::Array(g.iter().map(|d| s(d)).collect()),
                     ));
                 }
-                if verbose
-                    && let Value::Object(extra) =
-                        memory_fields(&file.frontmatter, access.capabilities.admin)
-                {
+                if verbose && let Value::Object(extra) = memory_fields(&file.frontmatter, true) {
                     f.extend(extra);
                 }
                 items.push(Value::Object(f.into_iter().collect()));

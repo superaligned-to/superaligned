@@ -5,18 +5,19 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
+use bfm_core::access::{GraphName, Scope};
 use bfm_core::json::num;
 use http_body_util::BodyExt as _;
 use hyper::body::{Body, Bytes, Frame, Incoming};
-use serde_json::Map;
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
 use crate::pipeline::{Head, Server};
 use crate::reply::{Reply, err_reply, fail_reply};
-use crate::seam::{AccessRequest, Admitted, Auth, Call, Fail, Grant, Out};
-use crate::transport::{BrowserGuardInput, ParsedUrl, browser_guard_refusal};
+use crate::routes::Need;
+use crate::seam::{Admitted, Auth, Call, Fail, Out};
+use crate::transport::ParsedUrl;
 
 pub const STREAM_PATH: &str = "/v1/ingest/stream";
 
@@ -122,6 +123,7 @@ enum Halt {
     IdleTimeout,
     ItemLimit,
     Gone,
+    Refused(&'static str),
 }
 
 impl Halt {
@@ -130,6 +132,7 @@ impl Halt {
             Self::IdleTimeout => "idle_timeout",
             Self::ItemLimit => "stream_item_limit",
             Self::Gone => "client_gone",
+            Self::Refused(code) => code,
         }
     }
 }
@@ -189,11 +192,12 @@ fn is_stream_type(value: Option<&str>) -> bool {
 
 impl<G: Auth> Server<G> {
     pub async fn open_stream(self: Arc<Self>, head: Head, body: Incoming) -> StreamOpen {
-        match self.admit_stream(&head).await {
+        let graph = GraphName::default();
+        match self.admit_stream(&head, &graph).await {
             Err(reply) => StreamOpen::Refused(reply),
             Ok(_) => {
                 let (tx, rx) = mpsc::channel(ACK_QUEUE);
-                StreamOpen::Open(AckBody::spawn(rx, self.pump(head, body, tx)))
+                StreamOpen::Open(AckBody::spawn(rx, self.pump(head, graph, body, tx)))
             }
         }
     }
@@ -201,43 +205,33 @@ impl<G: Auth> Server<G> {
     async fn admit_stream(
         &self,
         head: &Head,
-    ) -> Result<(Admitted<G::Principal>, Grant, ParsedUrl), Reply> {
+        graph: &GraphName,
+    ) -> Result<(Admitted<G::Principal>, ParsedUrl), Reply> {
         let url = self.check_head(head)?;
-        let admitted = self.auth.authenticate(head, &url).await?;
-        if !admitted.bearer {
-            let input = BrowserGuardInput {
-                method: head.method.clone(),
-                origin: head.header("origin").map(str::to_owned),
-                host: head.header("host").map(str::to_owned),
-                sec_fetch_site: head.header("sec-fetch-site").map(str::to_owned),
-            };
-            if let Some(msg) = browser_guard_refusal(&input) {
-                return Err(err_reply(403, &msg));
-            }
-            if !is_stream_type(head.header("content-type")) {
-                return Err(err_reply(
-                    400,
-                    "streams require Content-Type: application/x-ndjson",
-                ));
-            }
+        let admitted = self.admit(head, &url).await?;
+        let fail = |fail: Fail| fail_reply(&fail);
+        Need::Graph(Scope::Write)
+            .check(&admitted.access, graph)
+            .map_err(|denied| fail(denied.into()))?;
+        if !admitted.bearer && !is_stream_type(head.header("content-type")) {
+            return Err(err_reply(
+                400,
+                "streams require Content-Type: application/x-ndjson",
+            ));
         }
-        let empty = Value::Object(Map::new());
-        let req = AccessRequest {
-            key: INGEST_KEY,
-            head,
-            url: &url,
-            body: &empty,
-            rpc: false,
-        };
-        let grant = self
-            .auth
-            .access(&admitted.principal, &req)
-            .await
-            .map_err(|f| fail_reply(&f))?;
-        Ok((admitted, grant, url))
+        if url.get("namespace").is_some() {
+            return Err(fail(Fail::range("namespaces were removed")));
+        }
+        Ok((admitted, url))
     }
 
-    async fn pump(self: Arc<Self>, head: Head, mut body: Incoming, tx: mpsc::Sender<Bytes>) {
+    async fn pump(
+        self: Arc<Self>,
+        head: Head,
+        graph: GraphName,
+        mut body: Incoming,
+        tx: mpsc::Sender<Bytes>,
+    ) {
         let limits = self.ingest;
         let mut lines = Lines::default();
         let mut intake = Intake::default();
@@ -263,14 +257,25 @@ impl<G: Auth> Server<G> {
                         break 'read;
                     }
                 }
-                if intake.batch.len() >= limits.max_batch
-                    && self.flush(&head, &mut intake, &tx).await.is_break()
-                {
-                    return;
+                if intake.batch.len() < limits.max_batch {
+                    continue;
+                }
+                match self.flush(&head, &graph, &mut intake, &tx).await {
+                    ControlFlow::Continue(()) => {}
+                    ControlFlow::Break(Halt::Gone) => return,
+                    ControlFlow::Break(halt) => {
+                        ended = Some(halt);
+                        break 'read;
+                    }
                 }
             }
-            if self.flush(&head, &mut intake, &tx).await.is_break() {
-                return;
+            match self.flush(&head, &graph, &mut intake, &tx).await {
+                ControlFlow::Continue(()) => {}
+                ControlFlow::Break(Halt::Gone) => return,
+                ControlFlow::Break(halt) => {
+                    ended = Some(halt);
+                    break;
+                }
             }
         }
         if ended.is_none()
@@ -282,8 +287,10 @@ impl<G: Auth> Server<G> {
                 ControlFlow::Break(halt) => ended = Some(halt),
             }
         }
-        if self.flush(&head, &mut intake, &tx).await.is_break() {
-            return;
+        match self.flush(&head, &graph, &mut intake, &tx).await {
+            ControlFlow::Break(Halt::Gone) => return,
+            ControlFlow::Break(halt) => ended = ended.or(Some(halt)),
+            ControlFlow::Continue(()) => {}
         }
         let tally = &intake.tally;
         let mut done = vec![
@@ -346,6 +353,7 @@ impl<G: Auth> Server<G> {
     async fn flush(
         &self,
         head: &Head,
+        graph: &GraphName,
         intake: &mut Intake,
         tx: &mpsc::Sender<Bytes>,
     ) -> ControlFlow<Halt> {
@@ -358,21 +366,28 @@ impl<G: Auth> Server<G> {
             "items",
             Value::Array(pending.iter().map(|(_, v)| v.clone()).collect()),
         )]);
-        let out = match self.admit_stream(head).await {
-            Ok((admitted, grant, url)) => {
-                let access = grant.context();
+        let mut refused = None;
+        let out = match self.admit_stream(head, graph).await {
+            Ok((admitted, url)) => {
                 let call = Call {
                     key: INGEST_KEY,
                     id: None,
                     principal: &admitted.principal,
-                    access: &access,
-                    agent: grant.agent.as_ref(),
+                    access: &admitted.access,
+                    graph,
+                    agent: admitted.agent.as_ref(),
                     body: &body,
                     url: &url,
                 };
                 self.backend.call(&call).await
             }
-            Err(reply) => Err(Fail::new(reply.status, "the caller is no longer admitted")),
+            Err(reply) => {
+                let fail = Fail::new(reply.status, "the caller is no longer admitted");
+                if matches!(fail.status, 401 | 403) {
+                    refused = Some(Halt::Refused(fail.code));
+                }
+                Err(fail)
+            }
         };
         let mut credit = 0.0;
         let mut retry_after = None;
@@ -425,6 +440,9 @@ impl<G: Auth> Server<G> {
                     sent(emit(tx, &row(fields)).await)?;
                 }
             }
+        }
+        if let Some(halt) = refused {
+            return ControlFlow::Break(halt);
         }
         let mut fields = vec![("credit", num(credit))];
         if let Some(secs) = retry_after {

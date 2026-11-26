@@ -1,6 +1,7 @@
 [
   {
     "name": "turn_observe",
+    "scope": "write",
     "description": "Record one conversation turn. Buffering and extraction are server-side.",
     "inputSchema": {
       "type": "object",
@@ -45,6 +46,7 @@
   },
   {
     "name": "recall_diagnose",
+    "scope": "read",
     "description": "Explain why a recall returned what it did: which ceiling bound the result, which memories were selected and whether the context was truncated. Use it to debug a recall; retrieve with recall_run, and use memory_search for an explicit lookup.",
     "inputSchema": {
       "type": "object",
@@ -59,6 +61,7 @@
   },
   {
     "name": "document_import",
+    "scope": "write",
     "description": "Import a document as memories. Chunking and extraction are server-side. Re-importing the same slug retires claims the new version no longer makes. Returns a jobId; call document_import again with only that jobId to poll its progress.",
     "inputSchema": {
       "type": "object",
@@ -89,6 +92,7 @@
   },
   {
     "name": "memory_write",
+    "scope": "write",
     "description": "Store one memory directly, bypassing extraction. subject names who asserted it: user, agent, or world. sources records where the claim came from and links draws edges to stored memories; both are stored on the memory as extraction stores them, and an invalid entry refuses the whole write. A write that repeats a stored memory or an idempotencyKey returns duplicate and adds nothing.",
     "inputSchema": {
       "type": "object",
@@ -180,6 +184,7 @@
   },
   {
     "name": "recall_run",
+    "scope": "read",
     "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; memory_search covers explicit lookups and recall_diagnose explains a recall.",
     "inputSchema": {
       "type": "object",
@@ -230,6 +235,7 @@
   },
   {
     "name": "recall_feedback",
+    "scope": "write",
     "description": "Record whether a recall_run's context helped, per memory it returned: used, irrelevant or wrong. Advisory only — it never changes ranking, corrections or forgetting. Ids outside the caller's read context are ignored; memoryIds holds at most 50 ids and writes are rate-bounded.",
     "inputSchema": {
       "type": "object",
@@ -259,6 +265,7 @@
   },
   {
     "name": "memory_search",
+    "scope": "read",
     "description": "Return a page of ranked memory matches. Pass nextCursor with the same query to continue; cursors expire after 10 minutes. Each result carries id and content; verbose adds the record's category, subject, threadId, entityRef, namespace, timestamps, source, tags, importance, recurrence and provenance sources (their quoted text only where retained-text access permits). entityRef, category, subject, threadId, since and until narrow the result set. Filters select within the recalled candidate window (at most 100 rows) and never widen it, so a match ranked below it stays out of reach whatever the filters say. Results are ranked by relevance; sort=recent orders by observation time, newest first. Use for explicit lookups; recall_run packs context for a prompt.",
     "inputSchema": {
       "type": "object",
@@ -316,6 +323,7 @@
   },
   {
     "name": "memory_list",
+    "scope": "read",
     "description": "Enumerate memories in the caller's read context without a query, newest first: ids and titles. Use it to take stock of what is stored; use memory_search for ranked matches to a query. The page is capped and a per-context window budget bounds how many rows may be enumerated. Two other views share this tool: groupBy counts memories grouped by category, entityRef, source, tag, subject, threadId, UTC day or ISO week (total counts matches; groups come back largest first, capped at 100), and since or until without groupBy lists what changed over a window, newest first: new, superseded (with cause), retracted, removed by a later document revision, removed, contradicted (with contradictedBy and the edge), and correction events (defaults to the last 7 days; correction hints require the generic admin capability, so other callers see counts and ids).",
     "inputSchema": {
       "type": "object",
@@ -360,6 +368,7 @@
   },
   {
     "name": "memory_get",
+    "scope": "read",
     "description": "Fetch one memory by id, or up to 50 with ids. Pass exactly one of id and ids. A replaced memory is returned with its status and supersededBy, so a trail can show what was replaced; a forgotten one is missing. With ids, any that are missing or outside the caller's scope are listed separately under missing.",
     "inputSchema": {
       "type": "object",
@@ -383,6 +392,7 @@
   },
   {
     "name": "memory_update",
+    "scope": "write",
     "description": "Merge keys into one memory's structuredAttributes in place. A string sets a key and null removes it; keys left out are kept. The memory keeps its id and content, and each change is appended to its attributeEdits with the values it replaced. Returns the updated memory.",
     "inputSchema": {
       "type": "object",
@@ -405,6 +415,7 @@
   },
   {
     "name": "memory_forget",
+    "scope": "lifecycle",
     "description": "Mark one memory forgotten. Reversible only by an operator.",
     "inputSchema": {
       "type": "object",
@@ -420,6 +431,7 @@
   },
   {
     "name": "system_diagnostics",
+    "scope": "open",
     "description": "System state by section. diagnostics (the default, admin only): the data directory and the configured models. health: liveness, plus the recent problems and provider settings for an admin caller. ingest: the ingest funnel over windowHours (observations in, buffer verdicts, extractions, facts produced and written, rejections by reason, last-write timestamp, yield percentage, duplicate share, dropped appends), which says whether memory is being formed.",
     "inputSchema": {
       "type": "object",
@@ -439,8 +451,8 @@
   },
   {
     "name": "settings_get",
+    "scope": "admin",
     "description": "Effective settings, where each value comes from, and the settings audit trail. Secrets are masked.",
-    "adminOnly": true,
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -449,6 +461,7 @@
   },
   {
     "name": "ingest_log",
+    "scope": "read",
     "description": "Page through the ingest log, newest first. Without since it reads a bounded window at the end of the queue. It carries what the pipeline deliberately did not memorise — text refused by the judge, text under the importance floor, and turns dropped at the buffer auth — beside the verdict trail for everything else. Retained text is access-controlled: callers may read entries allowed by their access context, while the generic admin capability can read every entry. Text reads are budgeted and audited; a refused text read returns the entry redacted. See system_diagnostics with section ingest for the aggregate the slices explain.",
     "inputSchema": {
       "type": "object",
@@ -488,6 +501,7 @@
   },
   {
     "name": "ingest_queue_stats",
+    "scope": "read",
     "description": "How much work the ingest queue holds: items waiting, claimed by a worker, failed for good and done, the age of the oldest waiting item, and the configured depth limit, worker count, retry budget and lease. Items enter the queue when a harness hook or the ACLP endpoint reports a turn; an extraction worker claims them, and an item that keeps failing parks as failed until it is retried. Use ingest_log for what became of each observation.",
     "inputSchema": {
       "type": "object",
@@ -497,6 +511,7 @@
   },
   {
     "name": "ingest",
+    "scope": "write",
     "description": "Hands a batch of items to the ingest queue and returns at once, without waiting for extraction. Each item names its source (a free-text label for who sent it), its kind (turn, document, fact or event) and a payload for that kind. A turn takes session plus payload {role, content}; a document takes payload {text, title?, slug?}; a fact takes payload {content, category, subject?, entityRef?, structuredAttributes?}; an event only enters the ingest log. Send externalId to make a retry safe: the same source and externalId is accepted once and reported as a duplicate afterwards. The result lists accepted, duplicate or rejected per item, with a reason for each rejection, plus the queue depth and the credit left for the next batch.",
     "inputSchema": {
       "type": "object",
@@ -526,6 +541,7 @@
   },
   {
     "name": "recall_history",
+    "scope": "read",
     "description": "Past recalls, newest first: prompt, packed memories, latency and scores.",
     "inputSchema": {
       "type": "object",
@@ -553,6 +569,7 @@
   },
   {
     "name": "activity",
+    "scope": "read",
     "description": "Observe and recall events in a time window (paged), plus the sessions, days, agents and totals in that window.",
     "inputSchema": {
       "type": "object",
@@ -593,8 +610,8 @@
   },
   {
     "name": "document_list",
+    "scope": "read",
     "description": "Imported documents, newest first.",
-    "adminOnly": true,
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -613,8 +630,8 @@
   },
   {
     "name": "correction_undo",
+    "scope": "lifecycle",
     "description": "Undo one applied correction: restore the memory it superseded.",
-    "adminOnly": true,
     "inputSchema": {
       "type": "object",
       "required": ["id"],

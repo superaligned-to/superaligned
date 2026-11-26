@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Permit, Read};
 use bfm_core::graph::store::{facts_as_of, facts_view};
 use bfm_core::graph::types::{GraphEdge, NodeKind, edge_id};
 use bfm_core::json::num;
@@ -25,12 +25,13 @@ fn utf16_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn graph_view(
         &self,
-        context: &AccessContext<'_>,
+        p: Permit<'_, Read>,
         as_of: Option<&str>,
         attributes: bool,
     ) -> Result<Value, Fault> {
-        let read = context.read_namespaces;
-        let namespace = context.write_namespace;
+        let namespace = p.graph().as_str();
+        let read = [namespace.to_owned()];
+        let read = &read[..];
 
         let as_of_ms = match as_of {
             None => None,

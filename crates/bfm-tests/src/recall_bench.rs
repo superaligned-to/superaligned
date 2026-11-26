@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bfm_core::access::{AccessContext, Capabilities};
+use bfm_core::access::{Access, GraphName};
 use bfm_core::compat::Env;
 use bfm_core::graph::store::GraphStore;
 use bfm_memory::recall::{RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width};
@@ -143,18 +143,19 @@ pub async fn open_service<S: StorageLike + 'static>(
     let engine = MemoryService::open(deps).map_err(|e| e.to_string())?;
     Ok(Worker::new(
         Arc::new(engine),
-        WorkerDeps::new(Arc::new(client)),
+        WorkerDeps::new(Arc::new(client), bfm_server::local::origins()),
     ))
 }
 
 impl Bench {
-    pub fn access_context(&self) -> AccessContext<'_> {
-        AccessContext {
-            token_id: &self.token_id,
-            read_namespaces: &self.read_namespaces,
-            write_namespace: &self.write_namespace,
-            capabilities: Capabilities::default(),
-        }
+    #[must_use]
+    pub fn access(&self) -> Access {
+        Access::full(bfm_core::access::LOCAL)
+    }
+
+    #[must_use]
+    pub fn graph(&self) -> GraphName {
+        GraphName::parse(&self.write_namespace).unwrap_or_default()
     }
 
     pub fn recall_in(&self, p: &Prompt) -> RecallIn {

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Origin, Permit, Write};
 use bfm_core::correction::detect_correction;
 use bfm_core::entity_alias::{AliasEntry, AliasTable};
 use bfm_core::temporal::parse_instant;
@@ -38,7 +38,8 @@ use bfm_service::persist::{
 use bfm_service::sanitize::screen_content;
 use bfm_service::sources;
 
-use super::Worker;
+use super::queue::{MAX_ATTEMPTS, key_of};
+use super::{Worker, refused};
 use bfm_service::service::IngestPolicy;
 
 use bfm_service::service::tag_of;
@@ -85,9 +86,12 @@ struct Pending {
 }
 
 impl<S: StorageLike + 'static> Worker<S> {
+    /// Takes one turn of a session and extracts the session's batch when it
+    /// is due. Extraction writes as this worker on behalf of the turn's
+    /// origin, so it needs the origin's token to hold `write` at that moment.
     pub async fn observe(
         &self,
-        context: &AccessContext<'_>,
+        p: Permit<'_, Write>,
         req: &ObserveRequest,
     ) -> Result<usize, Fault> {
         if let Some(at) = &req.observed_at
@@ -97,14 +101,15 @@ impl<S: StorageLike + 'static> Worker<S> {
                 "observedAt must be an ISO 8601 timestamp",
             ));
         }
-        let namespace = context.write_namespace.to_owned();
-        let key = format!("{namespace}\u{0}{}", req.session_key);
-        self.remember_writer(&key, context, req);
+        let origin = p.actor().origin();
+        let namespace = p.graph().as_str().to_owned();
+        let key = key_of(&namespace, &origin.token, &req.session_key);
+        self.remember_writer(&key, p.graph(), &origin, req);
         let policy = self.ingest_policy()?;
         let at = self.now();
         let observation_id = observation_id_of(&namespace, req, &at);
         let has_text = !req.content.trim().is_empty();
-        let dup = has_text && self.has_turn(&namespace, &observation_id).await;
+        let dup = has_text && self.has_turn(p, &observation_id).await;
         if dup && !req.flush {
             return Ok(0);
         }
@@ -128,10 +133,11 @@ impl<S: StorageLike + 'static> Worker<S> {
                 role: Some(req.role.as_str().to_owned()),
                 content: Some(req.content.clone()),
                 never_store: policy.never_store.clone(),
-                token_id: Some(context.token_id.to_owned()),
+                token_id: Some(origin.token.clone()),
             }))
             .await;
             self.record_turn(
+                p,
                 SourceTurn {
                     id: sources::turn_id(&observation_id),
                     namespace: namespace.clone(),
@@ -148,7 +154,7 @@ impl<S: StorageLike + 'static> Worker<S> {
 
         let wanted = dup
             || self
-                .buffer_turn(context, req, &key, &policy, &observation_id, &stamp)
+                .buffer_turn(&origin, req, &key, &policy, &observation_id, &stamp)
                 .await?;
         if !wanted {
             return Ok(0);
@@ -159,21 +165,39 @@ impl<S: StorageLike + 'static> Worker<S> {
             return Ok(0);
         };
         let n = turns.len();
-        let done = Box::pin(self.extract_batch(
-            context,
-            req,
-            observation_id.clone(),
-            at.clone(),
-            turns,
-            observation_ids.clone(),
-        ))
-        .await;
         let batch = &observation_ids[..n.min(observation_ids.len())];
+        let acting;
+        let writer = if p.actor().on_behalf_of.is_some() {
+            Ok(p)
+        } else {
+            match self.acting(&origin).await {
+                Ok(held) => {
+                    acting = held;
+                    acting.permit(p.graph()).map_err(Fault::from)
+                }
+                Err(fault) => Err(fault),
+            }
+        };
+        let done = match writer {
+            Ok(writer) => {
+                Box::pin(self.extract_batch(
+                    writer,
+                    req,
+                    observation_id.clone(),
+                    at.clone(),
+                    turns,
+                    observation_ids.clone(),
+                ))
+                .await
+            }
+            Err(fault) => Err(fault),
+        };
         match &done {
             Ok(_) => {
                 self.buffer.lock().consume(&key, n);
                 self.finish_turns(&key, batch).await;
             }
+            Err(fault) if refused(fault) => self.refuse_held(&key, fault).await,
             Err(_) if has_text => {
                 self.buffer.lock().discard(&key, &observation_id);
                 self.release_turns(&key, std::slice::from_ref(&observation_id))
@@ -186,7 +210,8 @@ impl<S: StorageLike + 'static> Worker<S> {
                         buf.discard(&key, id);
                     }
                 }
-                self.fail_turns(&key, batch, fault.message()).await;
+                self.fail_turns(&key, batch, fault.message(), MAX_ATTEMPTS)
+                    .await;
             }
         }
         done
@@ -194,7 +219,7 @@ impl<S: StorageLike + 'static> Worker<S> {
 
     async fn buffer_turn(
         &self,
-        context: &AccessContext<'_>,
+        origin: &Origin,
         req: &ObserveRequest,
         key: &str,
         policy: &IngestPolicy,
@@ -206,7 +231,7 @@ impl<S: StorageLike + 'static> Worker<S> {
             let turn_at = req.observed_at.clone().unwrap_or_else(|| self.now());
             if screen_content(&req.content, &policy.never_store).store
                 && self
-                    .hold_turn(key, context, req, observation_id, &turn_at)
+                    .hold_turn(key, origin, req, observation_id, &turn_at)
                     .await?
                     .is_none()
             {
@@ -221,7 +246,7 @@ impl<S: StorageLike + 'static> Worker<S> {
                         role: req.role,
                         content: req.content.clone(),
                         at: req.observed_at.clone().unwrap_or_else(|| self.now()),
-                        token_id: Some(context.token_id.to_owned()),
+                        token_id: Some(origin.token.clone()),
                     },
                     &BufferPolicy::from_ingest(policy),
                     Some(observation_id),
@@ -295,7 +320,7 @@ impl<S: StorageLike + 'static> Worker<S> {
 
     async fn extract_batch(
         &self,
-        context: &AccessContext<'_>,
+        p: Permit<'_, Write>,
         req: &ObserveRequest,
         observation_id: String,
         at: String,
@@ -303,8 +328,8 @@ impl<S: StorageLike + 'static> Worker<S> {
         observation_ids: Vec<String>,
     ) -> Result<usize, Fault> {
         let now = || self.now();
-        let namespace = context.write_namespace.to_owned();
-        let namespaces = context.read_namespaces.to_vec();
+        let namespace = p.graph().as_str().to_owned();
+        let namespaces = vec![namespace.clone()];
         let agent = tag_of(req.agent.as_ref());
         let policy = self.ingest_policy()?;
         let batch_id = uuid::Uuid::new_v4().to_string();
@@ -466,7 +491,7 @@ impl<S: StorageLike + 'static> Worker<S> {
             && eff.flag("corrections_enabled")
         {
             self.apply_corrections(
-                context,
+                p,
                 &policy,
                 &req.session_key,
                 &outcome.written,
@@ -554,7 +579,7 @@ impl<S: StorageLike + 'static> Worker<S> {
     #[allow(clippy::too_many_arguments)]
     async fn apply_corrections(
         &self,
-        context: &AccessContext<'_>,
+        p: Permit<'_, Write>,
         policy: &IngestPolicy,
         session_key: &str,
         written: &[MemoryFile],
@@ -562,8 +587,10 @@ impl<S: StorageLike + 'static> Worker<S> {
         by_id: &[NoteCorrection],
         floor: f64,
     ) -> Result<bool, Fault> {
-        let namespace = context.write_namespace.to_owned();
-        let snap = snapshot(self.storage(), std::slice::from_ref(&namespace)).await?;
+        let namespace = p.graph().as_str().to_owned();
+        let read = [namespace.clone()];
+        let token = p.actor().origin().token;
+        let snap = snapshot(self.storage(), &read).await?;
         let mut vectors: HashMap<String, VectorHalf> = HashMap::new();
         for item in pending {
             let hint = item
@@ -587,7 +614,7 @@ impl<S: StorageLike + 'static> Worker<S> {
         let successor = |fact: CorrectionSuccessorFact| -> TransportFuture<'_, Result<Option<MemoryFile>, StoreError>> {
             let wiring = wiring.as_deref();
             let namespace = namespace.clone();
-            let namespaces = context.read_namespaces.to_vec();
+            let namespaces = read.to_vec();
             let session_key = session_key.to_owned();
             let now = &now;
             Box::pin(async move {
@@ -661,7 +688,7 @@ impl<S: StorageLike + 'static> Worker<S> {
                 &DetectedBatchCorrection {
                     namespace: namespace.clone(),
                     session_key: session_key.to_owned(),
-                    token_id: context.token_id.to_owned(),
+                    token_id: token.clone(),
                     detected: item.detected.clone(),
                     emitted: item.emitted.clone(),
                     written: written.to_vec(),
@@ -681,7 +708,7 @@ impl<S: StorageLike + 'static> Worker<S> {
                 &NoteCorrectionInput {
                     namespace: namespace.clone(),
                     session_key: session_key.to_owned(),
-                    token_id: context.token_id.to_owned(),
+                    token_id: token.clone(),
                     id: c.id.clone(),
                     text: c.text.clone(),
                 },
