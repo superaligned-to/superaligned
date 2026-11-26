@@ -18,7 +18,8 @@ use super::MemoryService;
 use crate::sanitize::NeverStoreRule;
 use crate::sources;
 
-pub(crate) struct TurnIndex {
+/// The source turns of one read set and the lexical index over their text.
+pub struct TurnIndex {
     pub turns: SourceTurns,
     pub bm25: Bm25Index,
 }

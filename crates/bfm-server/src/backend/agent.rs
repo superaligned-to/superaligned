@@ -2,14 +2,13 @@ use std::collections::HashSet;
 
 use bfm_core::access::AccessContext;
 use bfm_core::pagination::PageRequest;
-use bfm_core::recall::Surface;
 use bfm_core::temporal::lifecycle_of;
+use bfm_memory::recall::Surface;
+use bfm_memory::service::{RecallIn, RecallOverrides, recall};
 use bfm_service::config::Entries;
 use bfm_service::fault::{Fault, ServiceCode};
 use bfm_service::memory_fields::memory_fields;
-use bfm_service::service::{
-    ListRequest, MemoryService, RecallIn, RecallOverrides, WriteRequest, Written,
-};
+use bfm_service::service::{ListRequest, MemoryService, WriteRequest, Written};
 use bfm_store::port::StorageLike;
 use bfm_worker::buffer::Role;
 use bfm_worker::service::ObserveRequest;
@@ -224,8 +223,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             }
             .await
         }
-        "POST /v1/recalls" => svc
-            .recall(access, &recall_in(body))
+        "POST /v1/recalls" => recall(svc, access, &recall_in(body))
             .await
             .map(|o| Out::Json(o.to_json()))
             .map_err(|f| fail_of(&f)),

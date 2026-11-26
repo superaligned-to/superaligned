@@ -16,6 +16,7 @@ workspace = true
 bfm-core = { workspace = true }
 bfm-store = { workspace = true }
 bfm-service = { workspace = true }
+bfm-memory = { workspace = true }
 bfm-worker = { workspace = true }
 bfm-server = { workspace = true }
 bfm-cli = { workspace = true }

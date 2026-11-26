@@ -1,10 +1,11 @@
 use crate::transport::ParsedUrl;
 use bfm_core::access::AccessContext;
 use bfm_core::pagination::PageRequest;
-use bfm_core::recall::Surface;
+use bfm_memory::recall::Surface;
+use bfm_memory::service::{RecallIn, RecallOverrides, recall};
 use bfm_service::admin::changes::{ChangesInput, ChangesRequest, build_changes};
 use bfm_service::fault::{Fault, ServiceCode as FaultCode};
-use bfm_service::service::{CountRequest, ListRequest, RecallIn, RecallOverrides, WriteRequest};
+use bfm_service::service::{CountRequest, ListRequest, WriteRequest};
 use bfm_store::port::StorageLike;
 use bfm_worker::service::ObserveRequest;
 use serde_json::Value;
@@ -234,7 +235,7 @@ impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
             }),
             with_memories: req.with_memories,
         };
-        let out = svc.recall(principal, &r).await.map_err(fault_err)?;
+        let out = recall(svc, principal, &r).await.map_err(fault_err)?;
         Ok(out.to_json())
     }
 

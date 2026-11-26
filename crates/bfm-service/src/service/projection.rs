@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use bfm_core::entity_alias::AliasTable;
-use bfm_core::entity_recall::EntityIndex;
+use bfm_core::entity_index::EntityIndex;
 use bfm_core::graph::build::{GraphFacts, graph_facts};
 use bfm_core::graph::live::LiveGraph;
 use bfm_core::graph::store::{live_facts, source_facts};

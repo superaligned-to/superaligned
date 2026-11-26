@@ -1,7 +1,7 @@
 #![recursion_limit = "256"]
 
+use bfm_memory::service::RecallIn;
 use bfm_service::service::Clock;
-use bfm_service::service::RecallIn;
 use bfm_store::port::StorageLike;
 use bfm_tests::recall_bench::{Bench, open_bench};
 use bfm_tests::temp_dir;
@@ -40,9 +40,7 @@ async fn say(bench: &Bench, session: &str, text: &str, at: &str) {
 async fn recall(bench: &Bench, prompt: &str, source: Option<bool>) -> String {
     let mut req = RecallIn::new(prompt);
     req.overrides.include_source = source;
-    bench
-        .svc
-        .recall(&bench.access_context(), &req)
+    bfm_memory::service::recall(&bench.svc, &bench.access_context(), &req)
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()))
         .result

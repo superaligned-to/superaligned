@@ -22,10 +22,10 @@
 
 use bfm_core::graph::store::{build_view, live_corpus};
 use bfm_core::graph::traverse::TraversalOptions;
-use bfm_core::recall::{RecallDeps, RecallRequest, recall};
 use bfm_core::search::local::LocalSearchBackend;
 use bfm_core::source::MapSource;
 use bfm_core::types::{MemoryFile, MemoryFrontmatter};
+use bfm_memory::recall::{RecallDeps, RecallRequest, recall};
 use serde_json::Value;
 
 const QUERIES: &str = include_str!("../../../../fixtures/parity/queries.json");
@@ -189,7 +189,7 @@ fn run_query(
         budget_tokens: BUDGET_TOKENS,
         ..RecallRequest::new(query, NAMESPACE)
     };
-    match recall(deps, &request) {
+    match recall(deps, &request, None) {
         Ok(result) => QueryOutcome {
             ranked: result
                 .included_memories

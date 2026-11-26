@@ -1,3 +1,4 @@
+use bfm_memory::service::diagnose_recall;
 use bfm_service::activity::{ActivityRequest, UnlinkedInput};
 use bfm_service::service::{ConfirmRequest, IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn};
 use bfm_store::port::StorageLike;
@@ -188,8 +189,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 .map(Out::Json)
                 .map_err(|f| fail_of(&f))
         }
-        "POST /v1/recalls/diagnoses" => svc
-            .diagnose_recall(p, &recall_in(body))
+        "POST /v1/recalls/diagnoses" => diagnose_recall(svc, p, &recall_in(body))
             .await
             .map(Out::Json)
             .map_err(|f| fail_of(&f)),

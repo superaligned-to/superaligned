@@ -2,7 +2,8 @@ use std::time::Instant;
 
 use bfm_core::content_hash::compute_hash;
 use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
-use bfm_service::service::{Clock, RecallIn};
+use bfm_memory::service::{RecallIn, recall};
+use bfm_service::service::Clock;
 use bfm_store::port::StorageLike;
 use bfm_store::registry::vector_store_at;
 use bfm_store::testing::temp_dir;
@@ -95,7 +96,7 @@ async fn main() -> Result<(), Error> {
                 let mut request = RecallIn::new(&prompt);
                 request.overrides.budget_tokens = Some(4_000.0);
                 let started = Instant::now();
-                let reply = bench.svc.recall(&bench.access_context(), &request).await?;
+                let reply = recall(&bench.svc, &bench.access_context(), &request).await?;
                 let ms = started.elapsed().as_secs_f64() * 1_000.0;
                 if reply.result.context.is_empty() {
                     return Err(format!("empty recall for {topic} at size {size}").into());

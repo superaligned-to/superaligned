@@ -7,11 +7,12 @@ use bfm_core::base64url::{base64_url_decode, base64_url_encode};
 use bfm_core::pagination::{PageRequest, paginate};
 use bfm_core::temporal::parse_instant;
 use bfm_core::types::MemoryFile;
+use bfm_memory::service::{SearchRequest, search};
 use bfm_service::fault::{Fault, ServiceCode};
 use bfm_service::memory_fields::memory_fields;
 use bfm_service::random::{os_randomness, random_id};
 use bfm_service::request_filters::{request_instant, request_text};
-use bfm_service::service::{MemoryService, SearchRequest};
+use bfm_service::service::MemoryService;
 use bfm_store::port::StorageLike;
 use serde_json::Value;
 
@@ -228,17 +229,17 @@ pub async fn search_page<S: StorageLike + 'static>(
     let (id, mut offset) = match req.cursor.as_ref().filter(|c| truthy(c)) {
         Some(raw) => decode(raw)?,
         None => {
-            let found = svc
-                .search(
-                    access,
-                    &SearchRequest {
-                        text: req.text.clone(),
-                        limit: Some(100.0),
-                        subject: filters.subject.clone().map(Value::String),
-                        thread_id: filters.thread_id.clone().map(Value::String),
-                    },
-                )
-                .await?;
+            let found = search(
+                svc,
+                access,
+                &SearchRequest {
+                    text: req.text.clone(),
+                    limit: Some(100.0),
+                    subject: filters.subject.clone().map(Value::String),
+                    thread_id: filters.thread_id.clone().map(Value::String),
+                },
+            )
+            .await?;
             let mut rows: Vec<(String, String, String, f64)> = Vec::new();
             for (found_id, _) in &found {
                 match svc.get(access, &s(found_id)).await {

@@ -3,13 +3,14 @@
 //! Related entities come from what the memories themselves declare, so this
 //! does not depend on the edge store: it never consulted it to begin with.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
-use crate::entity_type::{bare_entity_name_in, classify_entity_subtype_in};
-use crate::source::MemorySource;
-use crate::temporal::{is_current, is_derived};
-use crate::types::MemoryFile;
-use crate::vocab::Vocabulary;
+use bfm_core::entity_index::EntityIndex;
+use bfm_core::entity_type::{bare_entity_name_in, classify_entity_subtype_in};
+use bfm_core::source::MemorySource;
+use bfm_core::temporal::{is_current, is_derived};
+use bfm_core::types::MemoryFile;
+use bfm_core::vocab::Vocabulary;
 
 const MAX_ENTITIES: usize = 5;
 const MAX_SUPPORTING: usize = 3;
@@ -157,47 +158,6 @@ fn seed_identities(
         .collect()
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct EntityIndex {
-    members: HashMap<String, Vec<String>>,
-}
-
-impl EntityIndex {
-    #[must_use]
-    pub fn build<'a>(
-        files: impl Iterator<Item = &'a MemoryFile>,
-        resolve: &dyn Fn(&str) -> String,
-    ) -> Self {
-        let mut members: HashMap<String, Vec<String>> = HashMap::new();
-        for file in files {
-            let Some(reference) = file
-                .frontmatter
-                .get("entityRef")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-            else {
-                continue;
-            };
-            let Some(id) = file.frontmatter.id() else {
-                continue;
-            };
-            members
-                .entry(resolve(reference))
-                .or_default()
-                .push(id.to_owned());
-        }
-        for ids in members.values_mut() {
-            ids.sort_unstable();
-            ids.dedup();
-        }
-        Self { members }
-    }
-
-    fn of(&self, identity: &str) -> &[String] {
-        self.members.get(identity).map_or(&[], Vec::as_slice)
-    }
-}
-
 #[must_use]
 pub fn build_entity_section_indexed(
     vocab: &Vocabulary,
@@ -265,8 +225,8 @@ fn render_cards(vocab: &Vocabulary, cards: Vec<EntityCard>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::MemoryFrontmatter;
-    use crate::vocab::FIXTURE;
+    use crate::FIXTURE;
+    use bfm_core::types::MemoryFrontmatter;
 
     fn mem(id: &str, content: &str, namespace: &str, over: &[(&str, &str)]) -> MemoryFile {
         let mut frontmatter = MemoryFrontmatter::new(
@@ -474,13 +434,14 @@ mod tests {
                 &[("entityRef", "project:orbit")],
             ),
         ];
-        let table = crate::entity_alias::build_alias_table(&[crate::entity_alias::AliasEntry {
-            from: "project:orbit".to_owned(),
-            to: "orbit".to_owned(),
-            verdict: crate::entity_alias::Verdict::Same,
-            at: String::new(),
-            reason: None,
-        }]);
+        let table =
+            bfm_core::entity_alias::build_alias_table(&[bfm_core::entity_alias::AliasEntry {
+                from: "project:orbit".to_owned(),
+                to: "orbit".to_owned(),
+                verdict: bfm_core::entity_alias::Verdict::Same,
+                at: String::new(),
+                reason: None,
+            }]);
         let resolve = |reference: &str| table.resolve(reference);
         let seeds = vec![corpus[1].clone()];
         let cards = collect_entity_cards_in(
@@ -672,7 +633,7 @@ mod tests {
         ));
         let seeds = vec![corpus[0].clone()];
         let refs: Vec<&MemoryFile> = corpus.iter().collect();
-        let mut source = crate::source::MapSource::new();
+        let mut source = bfm_core::source::MapSource::new();
         for file in &corpus {
             source.push(file.clone());
         }

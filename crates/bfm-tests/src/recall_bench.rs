@@ -4,14 +4,12 @@ use std::sync::Arc;
 use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::compat::Env;
 use bfm_core::graph::store::GraphStore;
-use bfm_core::recall::{RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width};
+use bfm_memory::recall::{RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width};
+use bfm_memory::service::{RecallIn, RecallOverrides, graph_options_of, recall_settings};
 use bfm_service::config::parse_config;
 use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space};
 use bfm_service::entity_alias::read_alias_table_for_namespaces;
-use bfm_service::service::{
-    ArmedSearch, Clock, MemoryService, RecallIn, RecallOverrides, ServiceDeps, arm_one,
-    graph_options_of, recall_settings, snapshot,
-};
+use bfm_service::service::{ArmedSearch, Clock, MemoryService, ServiceDeps, arm_one, snapshot};
 use bfm_store::port::StorageLike;
 use bfm_store::postgres::PostgresStorage;
 use bfm_store::testing::store_at;
@@ -216,6 +214,6 @@ impl Bench {
             entities: None,
             vocab: &vocab,
         };
-        recall(deps, &rreq).map_err(|e| e.message)
+        recall(deps, &rreq, None).map_err(|e| e.message)
     }
 }

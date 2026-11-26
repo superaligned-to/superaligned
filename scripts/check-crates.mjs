@@ -5,8 +5,8 @@
  * The counting rule is stated rather than implied, because "a dependency" can
  * be read permissively and the ceiling would stop being enforced:
  *
- *   - `MAX_RUNTIME_CRATES` counts every entry in `[dependencies]` of the six
- *     shipped workspace crates (bfm-core|store|service|worker|server|cli),
+ *   - `MAX_RUNTIME_CRATES` counts every entry in `[dependencies]` of the seven
+ *     shipped workspace crates (bfm-core|store|service|memory|worker|server|cli),
  *     deduplicated across the workspace and restricted to external packages
  *     (workspace members never count).
  *   - `MAX_LOCK_CRATES` counts every external package reachable from a shipped
@@ -63,6 +63,8 @@ import { fileURLToPath } from "node:url";
 // proc-macro ceilings do not move. Rejected: `regex-lite` (a second lock
 // package, ASCII-only `\w`/`\b`/case folding).
 // Lowered to 22 (2026-11-17): `rusqlite` went with the SQLite store.
+// Unchanged by `bfm-memory` (2026-11-26): a workspace member, and each of its
+// dependencies was already counted.
 export const MAX_RUNTIME_CRATES = 22;
 
 // First measurement: 262 external packages in the normal-edge closure of the
@@ -118,7 +120,15 @@ export const MAX_BUILD_SCRIPT_CRATES = 48;
 // Lowered to 23 (2026-11-07) when `cron` and `chrono-tz` went.
 export const MAX_PROC_MACRO_CRATES = 23;
 
-export const SHIPPED_CRATES = ["bfm-core", "bfm-store", "bfm-service", "bfm-worker", "bfm-server", "bfm-cli"];
+export const SHIPPED_CRATES = [
+  "bfm-core",
+  "bfm-store",
+  "bfm-service",
+  "bfm-memory",
+  "bfm-worker",
+  "bfm-server",
+  "bfm-cli",
+];
 
 export const TOOL_CRATES = ["bfm-tests"];
 

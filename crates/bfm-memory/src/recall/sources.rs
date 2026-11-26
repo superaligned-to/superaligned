@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::recall::{Ranked, day, day_label, merge_hits};
-use crate::recall_budget::SectionChunk;
-use crate::search::port::SearchHit;
-use crate::source_turn::{SourceTurn, SourceTurns, linked_turn_ids};
+use bfm_core::rank::{Ranked, merge_hits};
+use bfm_core::search::port::SearchHit;
+use bfm_core::source_turn::{SourceTurn, SourceTurns, linked_turn_ids};
 use bfm_ctxpack::estimate_tokens;
+
+use crate::recall::{day, day_label};
+use crate::recall_budget::SectionChunk;
 
 pub(super) const SOURCE_RADIUS: u32 = 1;
 pub(super) const SOURCE_SHARE: f64 = 0.5;
@@ -105,8 +107,8 @@ pub(super) fn source_chunks(
 mod tests {
     use super::super::fixtures::*;
     use super::super::*;
-    use crate::search::local::LocalSearchBackend;
-    use crate::source_turn::{SourceTurn, SourceTurns};
+    use bfm_core::search::local::LocalSearchBackend;
+    use bfm_core::source_turn::{SourceTurn, SourceTurns};
 
     fn turn(id: &str, session: &str, pos: u32, day: &str, text: &str) -> SourceTurn {
         SourceTurn {
@@ -129,7 +131,7 @@ mod tests {
         let source = source_of(facts);
         let mut search = LocalSearchBackend::new(&source);
         let all = SourceTurns::new(turns);
-        let mut deps = RecallDeps {
+        let deps = RecallDeps {
             source: &source,
             search: &mut search,
             mmr_lambda: 0.7,
@@ -139,10 +141,9 @@ mod tests {
             profile: None,
             aliases: None,
             entities: None,
-            vocab: &crate::vocab::FIXTURE,
+            vocab: &crate::FIXTURE,
         };
         let req = request("team").with_budget(budget * 4, budget);
-        let seeded = seed_stage(&mut deps, &req).unwrap_or_else(|e| panic!("{e}"));
         let seeds = TurnSeeds {
             turns: &all,
             lexical: hits
@@ -154,7 +155,7 @@ mod tests {
                 .collect(),
             vector: Vec::new(),
         };
-        assembly_sourced(&deps, &req, &seeded, None, Some(&seeds))
+        recall(deps, &req, Some(&seeds))
             .unwrap_or_else(|e| panic!("{e}"))
             .context
     }

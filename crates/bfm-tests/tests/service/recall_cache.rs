@@ -5,13 +5,12 @@ use std::sync::Arc;
 use bfm_core::access::{AccessContext, Capabilities};
 use bfm_core::compat::Env;
 use bfm_core::entity_alias::{AliasEntry, Verdict};
-use bfm_core::recall::RecallResult;
 use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
+use bfm_memory::recall::RecallResult;
+use bfm_memory::service::{RecallIn, RecallOverrides, recall};
 use bfm_service::config::parse_config;
 use bfm_service::entity_alias::append_alias_entries;
-use bfm_service::service::{
-    Clock, MemoryService, RecallIn, RecallOverrides, ServiceDeps, WriteRequest,
-};
+use bfm_service::service::{Clock, MemoryService, ServiceDeps, WriteRequest};
 use bfm_store::port::{MemoryPatch, StorageLike};
 use bfm_tests::recall_bench::{Bench, Prompt, open_bench};
 use bfm_tests::temp_dir;
@@ -89,9 +88,7 @@ async fn seed(bench: &Bench) {
 
 async fn both(bench: &Bench, text: &str) -> (RecallResult, RecallResult) {
     let p = prompt(text);
-    let out = bench
-        .svc
-        .recall(&bench.access_context(), &bench.recall_in(&p))
+    let out = recall(&bench.svc, &bench.access_context(), &bench.recall_in(&p))
         .await
         .unwrap_or_else(|e| panic!("{text}: {e}"));
     let refr = bench
@@ -183,8 +180,7 @@ timeless = true
         .write(&access, &write)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let recalled = service
-        .recall(&access, &RecallIn::new(&write.content))
+    let recalled = recall(&service, &access, &RecallIn::new(&write.content))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(
@@ -392,18 +388,14 @@ async fn with_memories_returns_the_packed_records_in_packed_order() {
     let bench = open(dir.path()).await;
     seed(&bench).await;
     let mut req = bench.recall_in(&prompt("staging cluster deploy"));
-    let plain = bench
-        .svc
-        .recall(&bench.access_context(), &req)
+    let plain = recall(&bench.svc, &bench.access_context(), &req)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(plain.memories.is_none());
     assert!(plain.to_json().get("memories").is_none());
 
     req.with_memories = true;
-    let out = bench
-        .svc
-        .recall(&bench.access_context(), &req)
+    let out = recall(&bench.svc, &bench.access_context(), &req)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let packed: Vec<String> = out
