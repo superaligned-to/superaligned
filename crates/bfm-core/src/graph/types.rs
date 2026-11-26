@@ -160,11 +160,6 @@ pub fn resolved_entity_ref(entity_ref: &str, resolve: Option<&dyn Fn(&str) -> St
     }
 }
 
-#[must_use]
-pub fn is_entity_node(id: &str) -> bool {
-    id.starts_with(ENTITY_PREFIX)
-}
-
 /// Stable identity for an edge, so a rebuild does not accumulate duplicates.
 #[must_use]
 pub fn edge_id(edge: &GraphEdge) -> String {
@@ -205,8 +200,6 @@ mod tests {
             "entity:orbit"
         );
         assert_eq!(resolved_entity_ref(" Orbit ", None), "orbit");
-        assert!(is_entity_node("entity:acme"));
-        assert!(!is_entity_node("mem-1"));
     }
 
     #[test]
