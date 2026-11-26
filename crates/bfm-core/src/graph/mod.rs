@@ -6,6 +6,7 @@
 
 pub mod build;
 pub mod live;
+pub mod pagerank;
 pub mod store;
 pub mod traverse;
 pub mod types;
