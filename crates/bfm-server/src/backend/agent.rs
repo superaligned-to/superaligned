@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Admin, CatalogPermit, Permit, Read};
 use bfm_core::pagination::PageRequest;
 use bfm_core::temporal::lifecycle_of;
 use bfm_memory::recall::Surface;
@@ -104,12 +104,24 @@ fn search_req(url: &ParsedUrl, q: &str) -> SearchPageReq {
     }
 }
 
+fn stored_json(c: &Call<'_>, file: &bfm_core::types::MemoryFile) -> Value {
+    if c.permit::<Read>().is_ok() {
+        return memory_file_json(file);
+    }
+    let id = file.frontmatter.get("id").cloned().unwrap_or(Value::Null);
+    obj(vec![
+        ("locator", s(&file.locator)),
+        ("frontmatter", obj(vec![("id", id)])),
+        ("content", s("")),
+    ])
+}
+
 pub async fn projected<S: StorageLike + 'static>(
     svc: &MemoryService<S>,
-    access: &AccessContext<'_>,
+    p: Permit<'_, Read>,
     id: &str,
 ) -> Result<Value, Fault> {
-    let file = svc.read(access, &s(id)).await?;
+    let file = svc.read(p, &s(id)).await?;
     let fm = &file.frontmatter;
     let mut f = vec![
         (
@@ -130,7 +142,7 @@ pub async fn projected<S: StorageLike + 'static>(
             }
         }
     }
-    if let Value::Object(extra) = memory_fields(&file.frontmatter, access.capabilities.admin) {
+    if let Value::Object(extra) = memory_fields(&file.frontmatter, true) {
         f.extend(extra);
     }
     Ok(Value::Object(f.into_iter().collect()))
@@ -138,7 +150,7 @@ pub async fn projected<S: StorageLike + 'static>(
 
 pub async fn get_many<S: StorageLike + 'static>(
     svc: &MemoryService<S>,
-    access: &AccessContext<'_>,
+    p: Permit<'_, Read>,
     ids: &[&str],
 ) -> Result<Value, Fault> {
     if ids.is_empty() || ids.len() > GET_MANY_MAX {
@@ -153,7 +165,7 @@ pub async fn get_many<S: StorageLike + 'static>(
         if !seen.insert(*id) {
             continue;
         }
-        match projected(svc, access, id).await {
+        match projected(svc, p, id).await {
             Ok(entry) => items.push(entry),
             Err(Fault::Service(e)) if e.code == ServiceCode::NotFound => missing.push(s(id)),
             Err(f) => return Err(f),
@@ -166,10 +178,14 @@ pub async fn get_many<S: StorageLike + 'static>(
     ]))
 }
 
-pub fn health_json(svc_health: Value, eff: &Entries, access: &AccessContext<'_>) -> Value {
+pub fn health_json(
+    svc_health: Value,
+    eff: &Entries,
+    admin: Option<CatalogPermit<'_, Admin>>,
+) -> Value {
     let mut out = svc_health;
-    if let Ok(alerts) = alerts(eff, access) {
-        out["alerts"] = alerts;
+    if let Some(p) = admin {
+        out["alerts"] = alerts(eff, p);
     }
     out
 }
@@ -179,13 +195,13 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     c: &Call<'_>,
 ) -> Option<Result<Out, Fail>> {
     let svc = &*b.svc;
-    let access = c.access;
     let url = c.url;
     let body = c.body;
     let id = || s(c.id.unwrap_or_default());
     let out: Result<Out, Fail> = match c.key {
         "POST /v1/turns" => {
             async {
+                let p = c.permit()?;
                 let role = bstr(body, "role")
                     .and_then(|r| Role::parse(r.as_str()))
                     .ok_or_else(|| Fail::new(400, "role must be user or assistant"))?;
@@ -199,13 +215,14 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     observed_at: bstr(body, "observedAt"),
                     turn_id: bstr(body, "turnId"),
                 };
-                let extracted = svc.observe(access, &req).await.map_err(|f| fail_of(&f))?;
+                let extracted = svc.observe(p, &req).await.map_err(|f| fail_of(&f))?;
                 Ok(Out::Json(obj(vec![("extracted", n(extracted as f64))])))
             }
             .await
         }
         "POST /v1/memories" => {
             async {
+                let p = c.permit()?;
                 let req = WriteRequest {
                     content: need_text(body, "content")?,
                     category: need_text(body, "category")?,
@@ -218,88 +235,125 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     idempotency_key: bstr(body, "idempotencyKey"),
                     agent: c.agent.cloned(),
                 };
-                let w = svc.write(access, &req).await.map_err(|f| fail_of(&f))?;
+                let w = svc.write(p, &req).await.map_err(|f| fail_of(&f))?;
                 Ok(Out::Json(written_json(&w)))
             }
             .await
         }
-        "POST /v1/recalls" => recall(svc, access, &recall_in(body))
-            .await
-            .map(|o| Out::Json(o.to_json()))
-            .map_err(|f| fail_of(&f)),
-        "POST /v1/recalls/feedback" => svc
-            .recall_feedback(
-                access,
-                body.get("memoryIds").unwrap_or(&Value::Null),
-                body.get("verdict").unwrap_or(&Value::Null),
-                body.get("sessionKey"),
-            )
-            .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
-        "GET /v1/memories" => {
-            let res = if let Some(ids) = url.get("ids") {
-                let ids: Vec<&str> = ids.split(',').filter(|i| !i.is_empty()).collect();
-                get_many(svc, access, &ids).await
-            } else if let Some(q) = url.get("q") {
-                search_page(svc, access, &search_req(url, q))
+        "POST /v1/recalls" => {
+            async {
+                recall(svc, c.permit()?, &recall_in(body))
                     .await
-                    .map(SearchPage::into_json)
-            } else {
-                svc.list_memories(
-                    access,
-                    &ListRequest {
-                        page: PageRequest {
-                            limit: qs(url, "limit"),
-                            cursor: qs(url, "cursor"),
-                        },
-                        search: qs(url, "search"),
-                        entity_ref: qs(url, "entityRef"),
-                    },
+                    .map(|o| Out::Json(o.to_json()))
+                    .map_err(|f| fail_of(&f))
+            }
+            .await
+        }
+        "POST /v1/recalls/feedback" => {
+            async {
+                svc.recall_feedback(
+                    c.permit()?,
+                    body.get("memoryIds").unwrap_or(&Value::Null),
+                    body.get("verdict").unwrap_or(&Value::Null),
+                    body.get("sessionKey"),
                 )
                 .await
-            };
-            res.map(Out::Json).map_err(|f| fail_of(&f))
+                .map(Out::Json)
+                .map_err(|f| fail_of(&f))
+            }
+            .await
         }
-        "DELETE /v1/memories/{id}" => svc
-            .forget(access, &id())
+        "GET /v1/memories" => {
+            async {
+                let p = c.permit()?;
+                let res = if let Some(ids) = url.get("ids") {
+                    let ids: Vec<&str> = ids.split(',').filter(|i| !i.is_empty()).collect();
+                    get_many(svc, p, &ids).await
+                } else if let Some(q) = url.get("q") {
+                    search_page(svc, p, &search_req(url, q))
+                        .await
+                        .map(SearchPage::into_json)
+                } else {
+                    svc.list_memories(
+                        p,
+                        &ListRequest {
+                            page: PageRequest {
+                                limit: qs(url, "limit"),
+                                cursor: qs(url, "cursor"),
+                            },
+                            search: qs(url, "search"),
+                            entity_ref: qs(url, "entityRef"),
+                        },
+                    )
+                    .await
+                };
+                res.map(Out::Json).map_err(|f| fail_of(&f))
+            }
             .await
-            .map(|()| Out::Json(obj(vec![("forgotten", Value::Bool(true))])))
-            .map_err(|f| fail_of(&f)),
-        "GET /v1/memories/{id}" => svc
-            .read(access, &id())
+        }
+        "DELETE /v1/memories/{id}" => {
+            async {
+                svc.forget(c.permit()?, &id())
+                    .await
+                    .map(|()| Out::Json(obj(vec![("forgotten", Value::Bool(true))])))
+                    .map_err(|f| fail_of(&f))
+            }
             .await
-            .map(|file| Out::Json(memory_file_json(&file)))
-            .map_err(|f| fail_of(&f)),
-        "PATCH /v1/memories/{id}" => svc
-            .update_attributes(
-                access,
-                &id(),
-                body.get("structuredAttributes").unwrap_or(&Value::Null),
-                c.agent,
-            )
+        }
+        "GET /v1/memories/{id}" => {
+            async {
+                svc.read(c.permit()?, &id())
+                    .await
+                    .map(|file| Out::Json(memory_file_json(&file)))
+                    .map_err(|f| fail_of(&f))
+            }
             .await
-            .map(|file| Out::Json(memory_file_json(&file)))
-            .map_err(|f| fail_of(&f)),
-        "POST /v1/memories/{id}/links" => svc
-            .add_links(access, &id(), body.get("links").unwrap_or(&Value::Null))
+        }
+        "PATCH /v1/memories/{id}" => {
+            async {
+                svc.update_attributes(
+                    c.permit()?,
+                    &id(),
+                    body.get("structuredAttributes").unwrap_or(&Value::Null),
+                    c.agent,
+                )
+                .await
+                .map(|file| Out::Json(stored_json(c, &file)))
+                .map_err(|f| fail_of(&f))
+            }
             .await
-            .map(|file| Out::Json(memory_file_json(&file)))
-            .map_err(|f| fail_of(&f)),
+        }
+        "POST /v1/memories/{id}/links" => {
+            async {
+                svc.add_links(
+                    c.permit()?,
+                    &id(),
+                    body.get("links").unwrap_or(&Value::Null),
+                )
+                .await
+                .map(|file| Out::Json(stored_json(c, &file)))
+                .map_err(|f| fail_of(&f))
+            }
+            .await
+        }
         "GET /v1/health" => Ok(Out::Json(health_json(
             svc.health().await,
             &svc.settings().0,
-            access,
+            c.admin(),
         ))),
-        "GET /v1/graph" => svc
-            .graph_view(
-                access,
-                qstr(url, "asOf").as_deref(),
-                url.get("attributes") == Some("true"),
-            )
+        "GET /v1/graph" => {
+            async {
+                svc.graph_view(
+                    c.permit()?,
+                    qstr(url, "asOf").as_deref(),
+                    url.get("attributes") == Some("true"),
+                )
+                .await
+                .map(Out::Json)
+                .map_err(|f| fail_of(&f))
+            }
             .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
+        }
         _ => return None,
     };
     Some(out)

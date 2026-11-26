@@ -15,7 +15,7 @@ use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
-use crate::seam::{Backend, Grant, McpCall};
+use crate::pipeline::Rpc;
 use bfm_core::log;
 
 mod session;
@@ -96,8 +96,7 @@ pub struct Job {
 }
 
 struct Ctx {
-    backend: Arc<dyn Backend>,
-    grant: Grant,
+    rpc: Arc<dyn Rpc>,
 }
 
 struct Hooks {
@@ -273,8 +272,6 @@ fn memories(result: &Value) -> Vec<ContextItem> {
 
 impl Ctx {
     async fn tool(&self, name: &str, args: Value) -> Result<Value, String> {
-        let access = self.grant.context();
-
         let rpc = object(vec![
             ("jsonrpc", text("2.0")),
             ("id", text("aclp")),
@@ -285,16 +282,7 @@ impl Ctx {
             ),
         ]);
 
-        let out = self
-            .backend
-            .mcp(&McpCall {
-                principal: &(),
-                access: &access,
-                agent: None,
-                rpc: &rpc,
-            })
-            .await
-            .map_err(|f| f.message)?;
+        let out = self.rpc.rpc(&rpc).await.map_err(|f| f.message)?;
 
         if let Some(err) = out.get("error") {
             let msg = err.get("message").and_then(Value::as_str);
@@ -482,18 +470,13 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
 /// Serves ACLP callbacks on `listener` until `shutdown`, then drains queued captures.
 ///
 /// A prompt sent as a request is captured and answered with recalled context; sent as a
-/// notification it is only captured. Recall and capture run through the in-process MCP
-/// tools, so access matches the `/mcp` surface.
-pub async fn serve(
-    listener: TcpListener,
-    backend: Arc<dyn Backend>,
-    grant: Grant,
-    authorization: Option<String>,
-    shutdown: impl Future<Output = ()>,
-) {
+/// notification it is only captured. Recall and capture run through the MCP tools, and
+/// each call is admitted by `rpc` like a request to `/mcp`, so the listener holds no
+/// access of its own.
+pub async fn serve(listener: TcpListener, rpc: Arc<dyn Rpc>, shutdown: impl Future<Output = ()>) {
     let (jobs, mut rx) = mpsc::channel(QUEUE);
 
-    let ctx = Arc::new(Ctx { backend, grant });
+    let ctx = Arc::new(Ctx { rpc });
 
     let worker = Arc::clone(&ctx);
 
@@ -506,10 +489,6 @@ pub async fn serve(
     let mut opts = ServerOptions::new().on_error(|err: &CallbackError| {
         log::warn("server", &format!("aclp: {err}"), &[]);
     });
-
-    if let Some(val) = authorization {
-        opts = opts.authorization(val);
-    }
 
     if let Ok(addr) = listener.local_addr() {
         opts = opts.discovery(Discovery::new(format!("http://{addr}/aclp")).name("bfm"));

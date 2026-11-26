@@ -1,35 +1,45 @@
 //! The token auth: every request carries the bearer token of a stored account.
 
-use bfm_core::access::{Caller, CatalogScope, token_hash};
+use std::sync::Arc;
+
+use bfm_core::access::{Caller, token_hash};
 use bfm_core::log;
-use bfm_service::random::{OsRandomness, Randomness, hex_lower};
+use bfm_service::fault::Fault;
 use bfm_store::postgres::Accounts;
+use bfm_worker::service::Origins;
 use serde_json::Value;
 
-use crate::local::{grant, refuse_namespace};
 use crate::pipeline::Head;
 use crate::reply::{Reply, err_reply};
-use crate::seam::{AccessRequest, Admitted, Auth, Fail, Fut, Grant, Identity, Me};
+use crate::seam::{Admitted, Auth, Fut, Identity, Me};
 use crate::transport::ParsedUrl;
 
 /// Admits a request whose bearer token hashes to a stored token that is not
-/// revoked, of a user that is not disabled. The tables are read on every
-/// request, so a revocation applies to the next one.
+/// revoked, of a user that is not disabled, with the grants that token holds.
+/// The tables are read on every request, so a revocation or a changed grant
+/// applies to the next one.
 pub struct TokenAuth {
     accounts: Accounts,
-    aclp: String,
 }
 
 impl TokenAuth {
-    /// The ACLP credential is random and handed to no one: the listener takes
-    /// one fixed value and cannot tell callers apart.
     #[must_use]
     pub fn new(accounts: Accounts) -> Self {
-        Self {
-            accounts,
-            aclp: format!("Bearer {}", hex_lower(&OsRandomness.bytes(32))),
-        }
+        Self { accounts }
     }
+}
+
+/// Resolves the origin of queued work to what its token holds now.
+#[must_use]
+pub fn origins(accounts: Accounts) -> Origins {
+    let accounts = Arc::new(accounts);
+    Arc::new(move |id| {
+        let accounts = Arc::clone(&accounts);
+        Box::pin(async move {
+            let caller = accounts.resolve(&id).await.map_err(Fault::from)?;
+            Ok(caller.map(|caller| caller.access()))
+        })
+    })
 }
 
 fn bearer(head: &Head) -> Option<&str> {
@@ -68,7 +78,9 @@ impl Auth for TokenAuth {
             };
             match self.accounts.find(&token_hash(token)).await {
                 Ok(Some(caller)) => Ok(Admitted {
+                    access: caller.access(),
                     principal: caller,
+                    agent: None,
                     bearer: true,
                 }),
                 Ok(None) => Err(refusal()),
@@ -82,28 +94,6 @@ impl Auth for TokenAuth {
                 }
             }
         })
-    }
-
-    fn access<'a>(
-        &'a self,
-        principal: &'a Caller,
-        req: &'a AccessRequest<'a>,
-    ) -> Fut<'a, Result<Grant, Fail>> {
-        Box::pin(async move {
-            refuse_namespace(req)?;
-            Ok(grant(
-                &principal.token,
-                principal.catalog.has(CatalogScope::Admin),
-            ))
-        })
-    }
-
-    fn internal(&self, token_id: &str) -> Grant {
-        grant(token_id, false)
-    }
-
-    fn aclp_authorization(&self) -> Option<String> {
-        Some(self.aclp.clone())
     }
 }
 

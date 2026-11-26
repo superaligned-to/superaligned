@@ -4,7 +4,7 @@ use bfm_core::log;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Erase, Lifecycle, Permit, Write};
 use bfm_core::source_turn::linked_turn_ids;
 use bfm_core::temporal::is_administratively_removed;
 use bfm_store::port::{MemoryPatch, StorageLike};
@@ -102,16 +102,10 @@ fn json_of<T: serde::Serialize>(val: &T) -> Value {
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn confirm(
         &self,
-        access: &AccessContext<'_>,
+        p: Permit<'_, Lifecycle>,
         req: &ConfirmRequest,
     ) -> Result<usize, Fault> {
-        if !access.capabilities.admin {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "confirm is not authorized",
-            ));
-        }
-        let namespace = access.write_namespace.to_owned();
+        let namespace = p.graph().as_str().to_owned();
         let raw = req.ids.as_array().map_or(&[][..], Vec::as_slice);
         if raw.is_empty() {
             return Err(Fault::bad_request("ids must be a non-empty array"));
@@ -121,7 +115,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .map(assert_safe_id)
             .collect::<Result<Vec<_>, _>>()?;
         let at = self.now();
-        let mut confirmed = 0;
+        let mut confirmed_ids = Vec::new();
         for id in ids {
             let Some(file) = self.storage.get_memory_by_id(&id, None).await? else {
                 continue;
@@ -142,23 +136,32 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 patch.set("updated", updated.clone());
             }
             self.storage.update_memory(&id, &patch, &[]).await?;
-            confirmed += 1;
+            confirmed_ids.push(id);
+        }
+        let confirmed = confirmed_ids.len();
+        if confirmed > 0 {
+            append_audit_strict(
+                &self.cfg.data_dir,
+                &AuditEntry {
+                    at,
+                    actor: p.actor().clone(),
+                    graph: namespace,
+                    key: "memory.confirm".to_owned(),
+                    from: serde_json::json!({ "ids": confirmed_ids }),
+                    to: serde_json::json!({ "confirmed": confirmed }),
+                },
+            )
+            .await?;
         }
         Ok(confirmed)
     }
 
     pub async fn purge(
         &self,
-        access: &AccessContext<'_>,
+        p: Permit<'_, Erase>,
         req: &PurgeRequest,
     ) -> Result<PurgeReport, Fault> {
-        if !access.capabilities.admin {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "purge is not authorized",
-            ));
-        }
-        let namespace = access.write_namespace.to_owned();
+        let namespace = p.graph().as_str().to_owned();
         let window_days = clamp(req.window_days, MIN_PURGE_WINDOW_DAYS, 36500.0, 365.0);
         let now = || self.now();
         if req.apply {
@@ -217,6 +220,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             },
         )
         .await?;
+        if req.apply {
+            let purged_ids: Vec<&str> = report.purged.iter().map(|c| c.id.as_str()).collect();
+            append_audit_strict(
+                &self.cfg.data_dir,
+                &AuditEntry {
+                    at: self.now(),
+                    actor: p.actor().clone(),
+                    graph: namespace.clone(),
+                    key: "memory.purge".to_owned(),
+                    from: serde_json::json!({ "windowDays": window_days }),
+                    to: serde_json::json!({ "purged": purged_ids.len(), "ids": purged_ids }),
+                },
+            )
+            .await?;
+        }
         if req.apply && !report.purged.is_empty() {
             let turns: HashSet<String> = report
                 .purged
@@ -243,15 +261,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
     pub async fn undo_correction(
         &self,
-        access: &AccessContext<'_>,
+        p: Permit<'_, Lifecycle>,
         id: &Value,
     ) -> Result<CorrectionUndoOutcome, Fault> {
-        if !access.capabilities.admin {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "corrections.undo is not authorized",
-            ));
-        }
         require_text("id", id)?;
         let id = id.as_str().unwrap_or_default().to_owned();
         let corrections = crate::correction::ledger::read_corrections(&self.data_dir).await?;
@@ -259,15 +271,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .iter()
             .find(|correction| correction.id == id)
             .ok_or_else(|| Fault::not_found("correction not found"))?;
-        if !access.can_write(&correction.namespace) {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "correction namespace is not writable",
-            ));
+        if correction.namespace != p.graph().as_str() {
+            return Err(Fault::not_found("correction not found"));
         }
         let now = || self.now();
+        let actor = p.actor().clone();
+        let origin = actor.origin();
+        let graph = p.graph().as_str().to_owned();
         let audit = |undo: UndoAudit| -> TransportFuture<'_, Result<(), String>> {
-            let token_id = access.token_id.to_owned();
+            let actor = actor.clone();
+            let graph = graph.clone();
             Box::pin(async move {
                 let from = Value::Object(
                     vec![
@@ -282,7 +295,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     &self.cfg.data_dir,
                     &AuditEntry {
                         at: self.now(),
-                        token_id,
+                        actor,
+                        graph,
                         key: "correction.undo".to_owned(),
                         from,
                         to: json_of(&undo.restored),
@@ -301,7 +315,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             },
             &CorrectionUndoRequest {
                 id,
-                actor: Some(access.token_id.to_owned()),
+                actor: Some(origin.token.clone()),
             },
         )
         .await
@@ -316,12 +330,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
     pub async fn recall_feedback(
         &self,
-        access: &AccessContext<'_>,
+        p: Permit<'_, Write>,
         memory_ids: &Value,
         verdict: &Value,
         session_key: Option<&Value>,
     ) -> Result<Value, Fault> {
-        let namespace = access.write_namespace;
+        let namespace = p.graph().as_str();
+        let origin = p.actor().origin();
         let verdict = match verdict.as_str() {
             Some(v) if is_recall_feedback_verdict(v) => v.to_owned(),
             _ => {
@@ -358,12 +373,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         for id in ids {
             let record = self.storage.get_memory_by_id(&id, None).await?;
             let readable = record.as_ref().is_some_and(|f| {
-                let ns = f
-                    .frontmatter
-                    .get("namespace")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                access.can_read(ns)
+                f.frontmatter.get("namespace").and_then(Value::as_str) == Some(namespace)
             });
             if readable {
                 accepted.push(id);
@@ -373,12 +383,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         if !accepted.is_empty() {
             self.feedback
-                .consume(access.token_id, (self.clock.wall_ms)())?;
+                .consume(&origin.token, (self.clock.wall_ms)())?;
             append_recall_feedback(
                 &self.data_dir,
                 &RecallFeedbackEntry {
                     at: self.now(),
-                    token_id: access.token_id.to_owned(),
+                    token_id: origin.token,
                     namespace: namespace.to_owned(),
                     session_key: session,
                     memory_ids: accepted.clone(),

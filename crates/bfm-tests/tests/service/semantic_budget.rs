@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use bfm_core::access::{AccessContext, Capabilities};
+use bfm_core::access::{Access, GraphName, Permit, Read};
 use bfm_core::compat::Env;
 use bfm_core::json::num;
 use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
@@ -141,15 +141,12 @@ impl Drop for Provider {
     }
 }
 
-fn access() -> AccessContext<'static> {
-    static NAMESPACES: std::sync::LazyLock<Vec<String>> =
-        std::sync::LazyLock::new(|| vec!["team".to_owned()]);
-    AccessContext {
-        token_id: "budget-reader",
-        read_namespaces: &NAMESPACES,
-        write_namespace: "team",
-        capabilities: Capabilities::default(),
-    }
+fn permit() -> Permit<'static, Read> {
+    static ACCESS: std::sync::LazyLock<Access> =
+        std::sync::LazyLock::new(|| Access::full("budget-reader"));
+    static GRAPH: std::sync::LazyLock<GraphName> =
+        std::sync::LazyLock::new(|| GraphName::parse("team").unwrap_or_default());
+    ACCESS.permit(&GRAPH).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn memory(id: &str, ns: &str, text: &str, entity: &str) -> MemoryWrite {
@@ -280,13 +277,13 @@ async fn slow_http_embeddings_degrade_to_current_scoped_lexical_graph_without_re
     let storage = Arc::new(dir.storage());
     let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
     seed(storage.as_ref(), dir.path()).await;
-    recall(&svc, &access(), &request("quartz gateway", Some(2_000.0)))
+    recall(&svc, permit(), &request("quartz gateway", Some(2_000.0)))
         .await
         .expect("warm current projection");
     provider.delay_ms.store(1_500, Ordering::SeqCst);
     let before = provider.calls.load(Ordering::SeqCst);
     let started = Instant::now();
-    let out = recall(&svc, &access(), &request("quartz gateway", Some(150.0)))
+    let out = recall(&svc, permit(), &request("quartz gateway", Some(150.0)))
         .await
         .expect("degraded recall succeeds");
     assert!(
@@ -305,7 +302,7 @@ async fn slow_http_embeddings_degrade_to_current_scoped_lexical_graph_without_re
         ))
         .await
         .expect("add a memory after the previous recall");
-    let fresh = recall(&svc, &access(), &request("numbat invoice", Some(150.0)))
+    let fresh = recall(&svc, permit(), &request("numbat invoice", Some(150.0)))
         .await
         .expect("new query recomputes fresh degraded results");
     assert!(fresh.result.degraded);
@@ -344,7 +341,7 @@ async fn healthy_budgeted_http_embedding_retains_real_semantic_candidates() {
     seed(storage.as_ref(), dir.path()).await;
     let out = recall(
         &svc,
-        &access(),
+        permit(),
         &request("who handles shipment planning", Some(2_000.0)),
     )
     .await
@@ -370,7 +367,7 @@ async fn explicit_budget_disables_retries_but_absence_keeps_configured_retries()
     let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
     seed(storage.as_ref(), dir.path()).await;
     provider.failures_left.store(1, Ordering::SeqCst);
-    let out = recall(&svc, &access(), &request("quartz gateway", Some(2_000.0)))
+    let out = recall(&svc, permit(), &request("quartz gateway", Some(2_000.0)))
         .await
         .expect("budgeted provider failure degrades");
     assert_lexical_graph(&out);
@@ -381,7 +378,7 @@ async fn explicit_budget_disables_retries_but_absence_keeps_configured_retries()
     );
 
     provider.failures_left.store(1, Ordering::SeqCst);
-    let normal = recall(&svc, &access(), &request("quartz gateway", None))
+    let normal = recall(&svc, permit(), &request("quartz gateway", None))
         .await
         .expect("ordinary recall retains retry behavior");
     assert!(!normal.result.degraded);
@@ -404,20 +401,20 @@ async fn budget_never_extends_the_configured_timeout_and_absence_keeps_timeout_r
     )
     .await;
     seed(storage.as_ref(), dir.path()).await;
-    recall(&svc, &access(), &request("quartz gateway", Some(2_000.0)))
+    recall(&svc, permit(), &request("quartz gateway", Some(2_000.0)))
         .await
         .expect("warm projection before timeout measurement");
     provider.delay_ms.store(500, Ordering::SeqCst);
     let before = provider.calls.load(Ordering::SeqCst);
     let started = Instant::now();
-    let budgeted = recall(&svc, &access(), &request("quartz gateway", Some(2_000.0)))
+    let budgeted = recall(&svc, permit(), &request("quartz gateway", Some(2_000.0)))
         .await
         .expect("the configured shorter timeout still degrades");
     assert_lexical_graph(&budgeted);
     assert!(started.elapsed() < Duration::from_millis(400));
     assert_eq!(provider.calls.load(Ordering::SeqCst) - before, 1);
 
-    let normal = recall(&svc, &access(), &request("quartz gateway", None))
+    let normal = recall(&svc, permit(), &request("quartz gateway", None))
         .await
         .expect("unbudgeted configured timeouts retain retries");
     assert_lexical_graph(&normal);
@@ -446,7 +443,7 @@ async fn invalid_raw_budgets_are_refused_at_entry_before_scope_resolution_or_emb
     ] {
         let mut req = request("quartz gateway", None);
         req.semantic_budget_ms = Some(value.clone());
-        let error = recall(&svc, &access(), &req)
+        let error = recall(&svc, permit(), &req)
             .await
             .expect_err("invalid raw semantic budget must not be ignored");
         assert_eq!(
@@ -458,7 +455,7 @@ async fn invalid_raw_budgets_are_refused_at_entry_before_scope_resolution_or_emb
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
     assert!(RecallIn::new("quartz gateway").semantic_budget_ms.is_none());
     for value in [1.0, 30_000.0] {
-        recall(&svc, &access(), &request("quartz gateway", Some(value)))
+        recall(&svc, permit(), &request("quartz gateway", Some(value)))
             .await
             .expect("inclusive valid semantic budget boundary");
     }
@@ -533,7 +530,7 @@ async fn projection_setup_past_the_budget_degrades_even_when_the_overlapped_embe
     });
     let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
     seed(storage.as_ref(), dir.path()).await;
-    let out = recall(&svc, &access(), &request("quartz gateway", Some(30.0)))
+    let out = recall(&svc, permit(), &request("quartz gateway", Some(30.0)))
         .await
         .expect("setup exhaustion degrades instead of skipping memory");
     assert_lexical_graph(&out);
@@ -577,7 +574,7 @@ async fn outer_semantic_deadline_bounds_custom_providers_that_ignore_timeout_opt
     let svc = service(dir.path(), storage.clone(), embeddings.clone()).await;
     seed(storage.as_ref(), dir.path()).await;
     let started = Instant::now();
-    let out = recall(&svc, &access(), &request("quartz gateway", Some(150.0)))
+    let out = recall(&svc, permit(), &request("quartz gateway", Some(150.0)))
         .await
         .expect("outer deadline provides truthful degraded recall");
     assert!(started.elapsed() < Duration::from_secs(1));
@@ -594,7 +591,7 @@ async fn a_cold_service_answers_lexical_graph_until_warmed_then_semantic() {
     seed(storage.as_ref(), dir.path()).await;
     svc.begin_warm();
     let before = provider.calls.load(Ordering::SeqCst);
-    let cold = recall(&svc, &access(), &request("quartz gateway", None))
+    let cold = recall(&svc, permit(), &request("quartz gateway", None))
         .await
         .expect("cold recall succeeds");
     assert_lexical_graph(&cold);
@@ -609,7 +606,7 @@ async fn a_cold_service_answers_lexical_graph_until_warmed_then_semantic() {
         ["projection", "vectors"]
     );
     assert!(!svc.is_warming());
-    let warm = recall(&svc, &access(), &request("quartz gateway", None))
+    let warm = recall(&svc, permit(), &request("quartz gateway", None))
         .await
         .expect("warm recall succeeds");
     assert!(!warm.result.degraded, "{:?}", warm.result.degraded_reason);
@@ -646,7 +643,7 @@ async fn a_prompt_with_no_close_memory_injects_nothing_on_the_prompt_surfaces() 
     svc.begin_warm();
     svc.warm(&["team".to_owned()]).await;
     for surface in [Surface::Hook, Surface::Aclp] {
-        let out = recall(&svc, &access(), &on(Some(surface)))
+        let out = recall(&svc, permit(), &on(Some(surface)))
             .await
             .expect("prompt-time recall succeeds");
         let (similarity, floor) = out.abstained.expect("nothing close enough to inject");
@@ -657,7 +654,7 @@ async fn a_prompt_with_no_close_memory_injects_nothing_on_the_prompt_surfaces() 
         assert!(out.to_json().get("abstained").is_some());
     }
     for surface in [Some(Surface::Mcp), None] {
-        let out = recall(&svc, &access(), &on(surface))
+        let out = recall(&svc, permit(), &on(surface))
             .await
             .expect("explicit recall succeeds");
         assert!(out.abstained.is_none());
@@ -675,7 +672,7 @@ async fn a_prompt_with_a_close_memory_still_gets_context() {
     seed(storage.as_ref(), dir.path()).await;
     svc.begin_warm();
     svc.warm(&["team".to_owned()]).await;
-    let out = recall(&svc, &access(), &on(Some(Surface::Aclp)))
+    let out = recall(&svc, permit(), &on(Some(Surface::Aclp)))
         .await
         .expect("prompt-time recall succeeds");
     assert!(out.abstained.is_none());
@@ -696,7 +693,7 @@ async fn a_recall_without_vector_evidence_never_abstains() {
     seed(storage.as_ref(), dir.path()).await;
     restore_semantic_vector(dir.path(), vec![0.3, 0.9539]).await;
     svc.begin_warm();
-    let out = recall(&svc, &access(), &on(Some(Surface::Hook)))
+    let out = recall(&svc, permit(), &on(Some(Surface::Hook)))
         .await
         .expect("cold recall succeeds");
     assert!(out.abstained.is_none());

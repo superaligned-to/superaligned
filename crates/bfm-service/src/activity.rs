@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Admin, CatalogPermit, Permit, Read};
 use bfm_core::base64url::{base64_url_decode, base64_url_encode};
 use bfm_core::json::num;
 use bfm_store::port::StoreError;
@@ -328,35 +328,26 @@ fn add(counts: &mut Counts, event: &ActivityEvent) {
     }
 }
 
-fn assert_scope(access: &AccessContext<'_>, namespace: &str) -> Result<(), ActivityError> {
-    if !access.can_read(namespace) {
-        return Err(ActivityError::Forbidden(
-            "activity namespace is not readable".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 fn resolve_query(
-    access: &AccessContext<'_>,
+    own: &str,
+    every: bool,
     namespace: &str,
     filters: &ActivityFilters,
     now_ms: f64,
 ) -> Result<Query, ActivityError> {
-    assert_scope(access, namespace)?;
-    let token = if access.capabilities.admin {
+    let token = if every {
         filters.token_id.clone()
     } else {
         if filters
             .token_id
             .as_deref()
-            .is_some_and(|token| token != access.token_id)
+            .is_some_and(|token| token != own)
         {
             return Err(ActivityError::Forbidden(
-                "filtering another token requires admin capability".to_owned(),
+                "filtering another token requires catalog scope admin".to_owned(),
             ));
         }
-        Some(access.token_id.to_owned())
+        Some(own.to_owned())
     };
     let cursor = decode(filters.cursor.as_deref())?;
     let prev = cursor.as_ref();
@@ -674,14 +665,18 @@ fn build_activity_with_query(
     })
 }
 
+/// The activity of the permit's graph: the caller's own, or every
+/// principal's for a caller with catalog `admin`.
 pub async fn read_activity(
     data_dir: &Path,
-    access: &AccessContext<'_>,
-    namespace: &str,
+    p: Permit<'_, Read>,
+    admin: Option<CatalogPermit<'_, Admin>>,
     filters: &ActivityFilters,
     now_ms: f64,
 ) -> Result<ActivityResponse, ActivityError> {
-    let query = resolve_query(access, namespace, filters, now_ms)?;
+    let namespace = p.graph().as_str();
+    let own = p.actor().origin().token;
+    let query = resolve_query(&own, admin.is_some(), namespace, filters, now_ms)?;
     let ingest = read_log_since(data_dir, namespace, query.from).await?;
     let recalls = read_recall_log_since(data_dir, namespace, query.from).await?;
     build_activity_with_query(&ingest, &recalls, namespace, filters, query)
@@ -765,19 +760,11 @@ pub fn activity_filters(req: &ActivityRequest) -> Result<ActivityFilters, Activi
 #[cfg(test)]
 mod access_tests {
     use super::{ActivityError, ActivityFilters, Query, resolve_query};
-    use bfm_core::access::{AccessContext, Capabilities};
 
     #[test]
-    fn non_admin_activity_is_bound_to_the_callers_token() {
-        let namespaces = ["team".to_owned()];
-        let access = AccessContext {
-            token_id: "alice",
-            read_namespaces: &namespaces,
-            write_namespace: "team",
-            capabilities: Capabilities { admin: false },
-        };
+    fn activity_is_bound_to_the_callers_token_without_catalog_admin() {
         assert!(matches!(
-            resolve_query(&access, "team", &ActivityFilters::default(), 1_000.0),
+            resolve_query("alice", false, "team", &ActivityFilters::default(), 1_000.0),
             Ok(Query { token: Some(token), .. }) if token == "alice"
         ));
         let own = ActivityFilters {
@@ -785,7 +772,7 @@ mod access_tests {
             ..Default::default()
         };
         assert!(matches!(
-            resolve_query(&access, "team", &own, 1_000.0),
+            resolve_query("alice", false, "team", &own, 1_000.0),
             Ok(Query { token: Some(token), .. }) if token == "alice"
         ));
         let other = ActivityFilters {
@@ -793,31 +780,24 @@ mod access_tests {
             ..Default::default()
         };
         assert!(matches!(
-            resolve_query(&access, "team", &other, 1_000.0),
+            resolve_query("alice", false, "team", &other, 1_000.0),
             Err(ActivityError::Forbidden(_))
         ));
     }
 
     #[test]
-    fn admin_activity_filter_cannot_escape_authorized_namespaces() {
-        let namespaces = ["team".to_owned()];
-        let access = AccessContext {
-            token_id: "alice",
-            read_namespaces: &namespaces,
-            write_namespace: "team",
-            capabilities: Capabilities { admin: true },
-        };
+    fn catalog_admin_reads_every_token_or_the_one_it_names() {
         let other = ActivityFilters {
             token_id: Some("bob".to_owned()),
             ..Default::default()
         };
         assert!(matches!(
-            resolve_query(&access, "team", &other, 1_000.0),
+            resolve_query("alice", true, "team", &other, 1_000.0),
             Ok(Query { token: Some(token), .. }) if token == "bob"
         ));
         assert!(matches!(
-            resolve_query(&access, "unreadable", &other, 1_000.0),
-            Err(ActivityError::Forbidden(_))
+            resolve_query("alice", true, "team", &ActivityFilters::default(), 1_000.0),
+            Ok(Query { token: None, .. })
         ));
     }
 }

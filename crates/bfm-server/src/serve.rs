@@ -145,8 +145,8 @@ async fn respond<G: Auth>(
 fn route_label<G: Auth>(server: &Server<G>, method: &str, path: &str) -> String {
     let method = if method == "HEAD" { "GET" } else { method };
     let key = format!("{method} {path}");
-    if let Some((tpl, _)) = match_route(server.backend.routes(), &key) {
-        return tpl.to_owned();
+    if let Some((route, _)) = match_route(server.backend.routes(), &key) {
+        return route.key.to_owned();
     }
     match key.as_str() {
         "POST /mcp" | "POST /v1/ingest/stream" | "GET /healthz" => key,
@@ -336,7 +336,7 @@ mod tests {
     }
 
     impl Backend for Blocking {
-        fn routes(&self) -> &[&str] {
+        fn routes(&self) -> &[crate::routes::Route] {
             &crate::routes::ROUTES
         }
 

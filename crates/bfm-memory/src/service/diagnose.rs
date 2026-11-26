@@ -1,6 +1,6 @@
 //! Diagnosing one recall: the same pipeline with the trace returned.
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Permit, Read};
 use bfm_service::fault::Fault;
 use bfm_service::service::{MemoryService, require_text};
 use bfm_store::port::StorageLike;
@@ -10,13 +10,13 @@ use super::recall::{RecallIn, recall};
 
 pub async fn diagnose_recall<S: StorageLike + 'static>(
     svc: &MemoryService<S>,
-    access: &AccessContext<'_>,
+    p: Permit<'_, Read>,
     req: &RecallIn,
 ) -> Result<Value, Fault> {
     require_text("prompt", req.prompt.as_ref().unwrap_or(&Value::Null))?;
     let mut bound = req.clone();
     bound.overrides.bind = true;
-    let out = Box::pin(recall(svc, access, &bound)).await?;
+    let out = Box::pin(recall(svc, p, &bound)).await?;
     let bind = out
         .result
         .bind

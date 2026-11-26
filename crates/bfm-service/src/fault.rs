@@ -150,6 +150,12 @@ impl From<StoreError> for Fault {
     }
 }
 
+impl From<bfm_core::access::Denied> for Fault {
+    fn from(denied: bfm_core::access::Denied) -> Self {
+        Fault::service(ServiceCode::Forbidden, denied.to_string())
+    }
+}
+
 impl From<ServiceError> for Fault {
     fn from(err: ServiceError) -> Self {
         Fault::Service(err)

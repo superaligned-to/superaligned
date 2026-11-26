@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Access, Admin, CatalogPermit, Denied, GraphName, Need, Permit};
 use serde_json::Value;
 
 pub mod dispatch;
@@ -86,6 +86,39 @@ impl std::fmt::Display for McpError {
 }
 
 impl std::error::Error for McpError {}
+
+impl From<Denied> for McpError {
+    fn from(denied: Denied) -> Self {
+        Self::new(
+            ErrKind::Service(ServiceCode::Forbidden),
+            denied.to_string(),
+        )
+    }
+}
+
+/// Who calls a tool and the graph it acts on.
+#[derive(Clone, Copy)]
+pub struct Ctx<'a> {
+    pub access: &'a Access,
+    pub graph: &'a GraphName,
+}
+
+impl<'a> Ctx<'a> {
+    /// The permit for scope `N` on the call's graph.
+    ///
+    /// # Errors
+    ///
+    /// A forbidden error that names the scope the caller lacks.
+    pub fn permit<N: Need>(&self) -> Result<Permit<'a, N>, McpError> {
+        Ok(self.access.permit(self.graph)?)
+    }
+
+    /// The catalog `admin` permit, when the caller holds that scope.
+    #[must_use]
+    pub fn admin(&self) -> Option<CatalogPermit<'a, Admin>> {
+        self.access.catalog_permit().ok()
+    }
+}
 
 pub type McpResult = Result<Value, McpError>;
 
@@ -200,78 +233,78 @@ pub struct RouteCall<'a> {
 pub trait McpBackend: Send + Sync {
     fn diagnose_recall(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         req: &DiagnoseRecallReq,
     ) -> impl Future<Output = McpResult> + Send;
     fn start_import(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         req: &ImportReq,
     ) -> impl Future<Output = McpResult> + Send;
     fn import_status(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         job_id: Option<&str>,
     ) -> impl Future<Output = McpResult> + Send;
     fn observe(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         req: &ObserveReq,
     ) -> impl Future<Output = McpResult> + Send;
     fn write(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         req: &WriteReq,
     ) -> impl Future<Output = McpResult> + Send;
     fn recall(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         req: &RecallReq,
     ) -> impl Future<Output = McpResult> + Send;
     fn recall_feedback(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         req: &RecallFeedbackReq,
     ) -> impl Future<Output = McpResult> + Send;
     fn search_page(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         req: &SearchReq,
     ) -> impl Future<Output = McpResult> + Send;
     fn list_memories(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         req: &ListReq,
     ) -> impl Future<Output = McpResult> + Send;
     fn get(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         id: Option<&Value>,
     ) -> impl Future<Output = McpResult> + Send;
     fn get_projected(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         id: &str,
     ) -> impl Future<Output = McpResult> + Send;
     fn forget(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         id: Option<&Value>,
     ) -> impl Future<Output = Result<(), McpError>> + Send;
     /// Runs one HTTP route for a tool that is a plain view of it.
     fn route(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         call: &RouteCall<'_>,
     ) -> impl Future<Output = McpResult> + Send;
     fn count_memories(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         req: &CountReq,
     ) -> impl Future<Output = McpResult> + Send;
     fn changes(
         &self,
-        access: &AccessContext<'_>,
+        ctx: &Ctx<'_>,
         req: &ChangesReq,
     ) -> impl Future<Output = McpResult> + Send;
 }

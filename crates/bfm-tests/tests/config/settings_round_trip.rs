@@ -27,7 +27,9 @@ async fn settings_description_masks_secrets() {
     );
     let config =
         parse_config(&raw, &Env::new(), FIXTURE_HOME).unwrap_or_else(|error| panic!("{error}"));
-    let view = describe_settings(&config)
+    let access = bfm_core::access::Access::full("test");
+    let permit = access.catalog_permit().unwrap_or_else(|e| panic!("{e}"));
+    let view = describe_settings(permit, &config)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     assert!(

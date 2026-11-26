@@ -32,8 +32,8 @@ use crate::backend::ServiceBackend;
 use crate::boot_llm::{build_client, models_cell};
 use crate::boot_observe;
 use crate::local::LocalAuth;
-use crate::pipeline::{Server, ServerCfg};
-use crate::seam::{Auth, Backend, Identity};
+use crate::pipeline::{Rpc, Server, ServerCfg};
+use crate::seam::{Auth, Identity};
 use crate::serve::{listen, serve};
 use crate::token::TokenAuth;
 use crate::transport::guard_policy_for;
@@ -286,7 +286,6 @@ async fn listen_aclp(cfg: &Config, opts: &BootOpts, port: u16) -> Result<TcpList
 }
 
 /// Serves HTTP, and ACLP when its listener is bound, as `auth` admits.
-/// Answers the tasks and the namespaces to warm.
 fn spawn_listeners<S, G>(
     auth: G,
     backend: ServiceBackend<S>,
@@ -294,18 +293,12 @@ fn spawn_listeners<S, G>(
     aclp: Option<TcpListener>,
     cfg: &Config,
     rx: &watch::Receiver<bool>,
-) -> (Vec<JoinHandle<()>>, Vec<String>)
+) -> Vec<JoinHandle<()>>
 where
     S: StorageLike + 'static,
     G: Auth,
     G::Principal: Identity,
 {
-    let grant = auth.internal("local");
-    let warm = grant.read_namespaces.clone();
-    let aclp = aclp.map(|listener| {
-        let backend: Arc<dyn Backend> = Arc::new(backend.clone());
-        (listener, backend, auth.aclp_authorization())
-    });
     let server = Arc::new(Server::new(
         auth,
         Arc::new(backend),
@@ -317,25 +310,24 @@ where
     let mut stop = rx.clone();
     let mut tasks = vec![tokio::spawn(serve(
         http,
-        server,
+        Arc::clone(&server),
         async move {
             stopped(&mut stop).await;
         },
         cfg.http_max_connections as usize,
     ))];
-    if let Some((listener, backend, authorization)) = aclp {
+    if let Some(listener) = aclp {
         let mut stop = rx.clone();
+        let rpc: Arc<dyn Rpc> = server;
         tasks.push(tokio::spawn(crate::aclp::serve(
             listener,
-            backend,
-            grant,
-            authorization,
+            rpc,
             async move {
                 stopped(&mut stop).await;
             },
         )));
     }
-    (tasks, warm)
+    tasks
 }
 
 fn never_store_of(cfg: &Config) -> Result<Vec<NeverStoreRule>, BootError> {
@@ -394,7 +386,14 @@ async fn assemble(
     deps.clock = clock.clone();
     let graphs = Arc::new(GraphServices::new(catalog, deps));
     let engine = graphs.get(DEFAULT_GRAPH).await.map_err(fail)?;
-    let svc = Arc::new(Worker::new(engine, WorkerDeps::new(Arc::clone(&client))));
+    let origins = match &accounts {
+        None => crate::local::origins(),
+        Some(accounts) => crate::token::origins(accounts.clone()),
+    };
+    let svc = Arc::new(Worker::new(
+        engine,
+        WorkerDeps::new(Arc::clone(&client), origins),
+    ));
     svc.begin_warm();
     phase("service", &mut at);
 
@@ -441,7 +440,7 @@ async fn assemble(
         worker: !opts.no_worker,
     };
     let (stop, rx) = watch::channel(false);
-    let (mut tasks, warm_namespaces) = match accounts {
+    let mut tasks = match accounts {
         None => spawn_listeners(
             LocalAuth::new(),
             backend,
@@ -459,6 +458,7 @@ async fn assemble(
             &rx,
         ),
     };
+    let warm_namespaces = vec![DEFAULT_GRAPH.to_owned()];
     if let Some(listener) = metrics_listener {
         let mut rx = rx.clone();
         let scrape_svc = Arc::clone(&svc);

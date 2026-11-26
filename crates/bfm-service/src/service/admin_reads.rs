@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Admin, CatalogPermit, Permit, Read};
 use bfm_core::base64url::{base64_url_decode, base64_url_encode};
 use bfm_core::json::{num, ser};
 use bfm_core::temporal::{iso_instant, parse_instant};
@@ -286,17 +286,16 @@ fn activity_fault(err: ActivityError) -> Fault {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    fn writable(&self, access: &AccessContext<'_>) -> String {
-        access.write_namespace.to_owned()
-    }
-
+    /// The ingest funnel of the graph. The `backup` block describes the
+    /// deployment, so only a caller with catalog `admin` gets it.
     pub async fn ingest_health(
         &self,
-        access: &AccessContext<'_>,
+        p: Permit<'_, Read>,
+        admin: Option<CatalogPermit<'_, Admin>>,
         hours: Option<f64>,
     ) -> Result<Value, Fault> {
         let eff = &self.settings;
-        let ns = self.writable(access);
+        let ns = p.graph().as_str().to_owned();
         let hours = window_hours(eff, hours)?;
         let now_ms = parse_instant(&self.now()).unwrap_or(0.0);
         let to = now_ms;
@@ -320,25 +319,31 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             dropped,
             base_arrived,
         ));
-        let sink = crate::backup::sink_of_settings(
-            eff.str("backup_driver"),
-            eff.str("backup_dir"),
-            &self.data_dir.to_string_lossy(),
-        );
-        out.push((
-            "backup".to_owned(),
-            crate::backup::health(sink, now_ms).await,
-        ));
+        if admin.is_some() {
+            let sink = crate::backup::sink_of_settings(
+                eff.str("backup_driver"),
+                eff.str("backup_dir"),
+                &self.data_dir.to_string_lossy(),
+            );
+            out.push((
+                "backup".to_owned(),
+                crate::backup::health(sink, now_ms).await,
+            ));
+        }
         out.push(("queue".to_owned(), self.queue_health().await));
         Ok(Value::Object(out.into_iter().collect()))
     }
 
+    /// A page of the graph's ingest log: the caller's own entries, or every
+    /// principal's for a caller with catalog `admin`.
     pub async fn ingest_log(
         &self,
-        access: &AccessContext<'_>,
+        p: Permit<'_, Read>,
+        admin: Option<CatalogPermit<'_, Admin>>,
         req: &IngestLogIn,
     ) -> Result<Value, Fault> {
-        let ns = self.writable(access);
+        let ns = p.graph().as_str().to_owned();
+        let own = p.actor().origin().token;
         let (limit, clamped) = slice_limit(req.limit)?;
         let limit = limit as usize;
         let since = req
@@ -364,10 +369,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         if let Some(v) = &req.token_id {
             identity_filter("tokenId", v)?;
-            if !access.capabilities.admin {
+            if admin.is_none() {
                 return Err(Fault::service(
                     crate::fault::ServiceCode::Forbidden,
-                    "tokenId filtering requires admin capability",
+                    "tokenId filtering requires catalog scope admin",
                 ));
             }
         }
@@ -375,7 +380,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             stage: req.stage.clone(),
             verdict: req.reason.clone(),
             session: req.session.clone(),
-            token_id: req.token_id.clone(),
+            token_id: match admin {
+                Some(_) => req.token_id.clone(),
+                None => Some(own.clone()),
+            },
             since,
             until,
             limit: usize::MAX,
@@ -395,8 +403,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         let scope = crate::sha1::sha1_hex(
             format!(
-                "{}:{ns}:{}",
-                access.token_id,
+                "{own}:{ns}:{}",
                 Value::Object(scope_parts.into_iter().collect())
             )
             .as_bytes(),
@@ -471,12 +478,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         ]))
     }
 
+    /// A page of the graph's recall log, under the rule of
+    /// [`MemoryService::ingest_log`].
     pub async fn recall_log(
         &self,
-        access: &AccessContext<'_>,
+        p: Permit<'_, Read>,
+        admin: Option<CatalogPermit<'_, Admin>>,
         req: &RecallLogIn,
     ) -> Result<Value, Fault> {
-        let ns = self.writable(access);
+        let ns = p.graph().as_str().to_owned();
         let (limit, clamped) = slice_limit(req.limit)?;
         let since = req
             .since
@@ -504,10 +514,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ),
         };
         let m = RecallMatch {
-            token_id: if access.capabilities.admin {
-                req.token_id.clone()
-            } else {
-                Some(access.token_id.to_owned())
+            token_id: match admin {
+                Some(_) => req.token_id.clone(),
+                None => Some(p.actor().origin().token),
             },
             session: None,
             since,
@@ -539,21 +548,22 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         ]))
     }
 
+    /// The graph's activity, under the rule of [`MemoryService::ingest_log`].
     pub async fn activity(
         &self,
-        access: &AccessContext<'_>,
+        p: Permit<'_, Read>,
+        admin: Option<CatalogPermit<'_, Admin>>,
         req: &ActivityRequest,
     ) -> Result<Value, Fault> {
-        let ns = self.writable(access);
         let now_ms = parse_instant(&self.now()).unwrap_or(0.0);
         let filters = activity_filters(req).map_err(activity_fault)?;
-        if req.token_id.is_some() && !access.capabilities.admin {
+        if req.token_id.is_some() && admin.is_none() {
             return Err(Fault::service(
                 crate::fault::ServiceCode::Forbidden,
-                "tokenId filtering requires admin capability",
+                "tokenId filtering requires catalog scope admin",
             ));
         }
-        let res = read_activity(&self.data_dir, access, &ns, &filters, now_ms)
+        let res = read_activity(&self.data_dir, p, admin, &filters, now_ms)
             .await
             .map_err(activity_fault)?;
         Ok(ser(&res))

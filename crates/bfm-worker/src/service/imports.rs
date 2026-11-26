@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Admin, CatalogPermit, Permit, Read, Write};
 use bfm_core::entity_alias::AliasBook;
 use bfm_core::types::MemoryFile;
 use bfm_core::vocab::Vocabulary;
@@ -214,40 +214,30 @@ fn source_fault(err: ImportSourceError) -> Fault {
 }
 
 impl<S: StorageLike + 'static> Worker<S> {
-    pub fn import_status(
-        &self,
-        context: &AccessContext<'_>,
-        raw_id: &Value,
-    ) -> Result<ImportJob, Fault> {
+    pub fn import_status(&self, p: Permit<'_, Read>, raw_id: &Value) -> Result<ImportJob, Fault> {
         let Value::String(id) = raw_id else {
             return Err(Fault::bad_request("jobId must be a string"));
         };
         let missing = || Fault::not_found(format!("no such import: {id}"));
         let job = self.imports.get(id).ok_or_else(missing)?;
-        if !context.can_read(&job.namespace) {
+        if job.namespace != p.graph().as_str() {
             return Err(missing());
         }
         Ok(job)
     }
 
-    pub async fn list_documents(
-        &self,
-        context: &AccessContext<'_>,
-    ) -> Result<Vec<DocumentView>, Fault> {
-        if !context.capabilities.admin {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                "documents is not authorized",
-            ));
-        }
-        list_documents(self.data_dir(), self.storage(), context.write_namespace)
+    pub async fn list_documents(&self, p: Permit<'_, Read>) -> Result<Vec<DocumentView>, Fault> {
+        list_documents(self.data_dir(), self.storage(), p.graph().as_str())
             .await
             .map_err(Fault::internal)
     }
 
+    /// Starts an import into the permit's graph. A source the server reads
+    /// from a path or fetches from an address also needs catalog `admin`.
     pub async fn start_import(
         &self,
-        context: &AccessContext<'_>,
+        p: Permit<'_, Write>,
+        admin: Option<CatalogPermit<'_, Admin>>,
         req: &StartImport,
     ) -> Result<String, Fault> {
         let slug = normalise_slug(req.body.get("slug").unwrap_or(&Value::Null))
@@ -258,10 +248,10 @@ impl<S: StorageLike + 'static> Worker<S> {
                 ImportSourceKind::Path => "path",
                 _ => "url",
             };
-            if !context.capabilities.admin {
+            if admin.is_none() {
                 return Err(Fault::service(
                     ServiceCode::Forbidden,
-                    format!("import.{kind} is not authorized"),
+                    format!("import.{kind} is not authorized: catalog scope admin is required"),
                 ));
             }
         }
@@ -283,9 +273,10 @@ impl<S: StorageLike + 'static> Worker<S> {
                 _ => Some(source.val.clone()),
             },
         };
-        let deps = self.job_deps(context, &slug, &policy, req);
+        let namespace = p.graph().as_str();
+        let deps = self.job_deps(namespace, &slug, &policy, req);
         let id = self.imports.start(ImportJobStart {
-            namespace: context.write_namespace.to_owned(),
+            namespace: namespace.to_owned(),
             slug,
             title,
             source: doc_source,
@@ -299,7 +290,7 @@ impl<S: StorageLike + 'static> Worker<S> {
 
     fn job_deps(
         &self,
-        context: &AccessContext<'_>,
+        namespace: &str,
         slug: &str,
         policy: &IngestPolicy,
         req: &StartImport,
@@ -310,8 +301,8 @@ impl<S: StorageLike + 'static> Worker<S> {
             embeddings: self.embeddings_arc(),
             data_dir: self.data_dir().to_path_buf(),
             clock: self.clock().clone(),
-            namespace: context.write_namespace.to_owned(),
-            namespaces: context.read_namespaces.to_vec(),
+            namespace: namespace.to_owned(),
+            namespaces: vec![namespace.to_owned()],
             agent: tag_of(req.agent.as_ref()),
             slug: slug.to_owned(),
             never_store: policy.never_store.clone(),

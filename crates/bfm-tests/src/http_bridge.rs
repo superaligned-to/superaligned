@@ -31,7 +31,7 @@ fn failure_for(id: &str) -> Option<Fail> {
 }
 
 impl Backend for Stub {
-    fn routes(&self) -> &[&str] {
+    fn routes(&self) -> &[bfm_server::routes::Route] {
         &bfm_server::routes::ROUTES
     }
 

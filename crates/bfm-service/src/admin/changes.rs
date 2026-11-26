@@ -52,7 +52,6 @@ pub struct ChangesInput<'a> {
     pub namespaces: &'a [String],
     pub namespace: Option<&'a str>,
     pub token_id: &'a str,
-    pub admin: bool,
     pub now: &'a str,
     pub vocab: &'a Vocabulary,
 }
@@ -211,13 +210,11 @@ fn collect(input: &ChangesInput<'_>, from: f64, to: f64) -> Vec<Value> {
         if let Some(v) = &rec.polarity {
             fields.insert("polarity".to_owned(), s(v.clone()));
         }
-        if input.admin {
-            if let Some(v) = &rec.target_hint {
-                fields.insert("hint".to_owned(), s(v.clone()));
-            }
-            if let Some(v) = &rec.reason {
-                fields.insert("reason".to_owned(), s(v.clone()));
-            }
+        if let Some(v) = &rec.target_hint {
+            fields.insert("hint".to_owned(), s(v.clone()));
+        }
+        if let Some(v) = &rec.reason {
+            fields.insert("reason".to_owned(), s(v.clone()));
         }
         events.push(Value::Object(fields));
     }
@@ -406,10 +403,7 @@ pub fn build_changes(input: &ChangesInput<'_>, req: &ChangesRequest) -> Result<V
                 ("restoresRepresented", Value::Bool(false)),
                 ("purgesRepresented", Value::Bool(false)),
                 ("historicalRecordsReadAsNew", Value::Bool(true)),
-                (
-                    "ledgerHints",
-                    s(if input.admin { "admin" } else { "redacted" }),
-                ),
+                ("ledgerHints", s("included")),
             ]),
         ),
     ]))

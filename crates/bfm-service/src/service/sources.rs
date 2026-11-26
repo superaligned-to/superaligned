@@ -1,5 +1,6 @@
 //! The in-memory turn store and turn index behind memory sources.
 
+use bfm_core::access::{Permit, Write};
 use bfm_core::log;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -136,13 +137,15 @@ impl SourceStore {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
+    /// Stores `turn` as a source turn of the permit's graph.
     pub async fn record_turn(
         &self,
+        p: Permit<'_, Write>,
         turn: SourceTurn,
         never_store: &[NeverStoreRule],
     ) -> Option<SourceTurn> {
         let text = sources::clean(&turn.text, never_store)?;
-        let ns = turn.namespace.clone();
+        let ns = p.graph().as_str().to_owned();
         if let Err(e) = self.sources.load(&self.data_dir, &ns).await {
             log::warn(
                 "service",
@@ -154,7 +157,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             );
             return None;
         }
-        let turn = self.sources.add(SourceTurn { text, ..turn });
+        let turn = self.sources.add(SourceTurn {
+            text,
+            namespace: ns.clone(),
+            ..turn
+        });
         if let Err(e) = sources::append(&self.data_dir, &ns, std::slice::from_ref(&turn)).await {
             log::warn(
                 "service",
@@ -181,7 +188,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Some(turn)
     }
 
-    pub async fn has_turn(&self, namespace: &str, observation_id: &str) -> bool {
+    pub async fn has_turn(&self, p: Permit<'_, Write>, observation_id: &str) -> bool {
+        let namespace = p.graph().as_str();
         if let Err(e) = self.sources.load(&self.data_dir, namespace).await {
             log::warn(
                 "service",

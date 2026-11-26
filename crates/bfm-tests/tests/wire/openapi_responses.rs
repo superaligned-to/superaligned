@@ -484,7 +484,7 @@ async fn real_responses_match_their_documented_schemas() {
 
     let missing: Vec<&str> = ROUTES
         .iter()
-        .copied()
+        .map(|r| r.key)
         .filter(|r| !covered.contains(*r))
         .collect();
     assert!(missing.is_empty(), "no live check for {missing:?}");

@@ -1,6 +1,7 @@
 //! The settings view: the values the server runs with, where each came from,
 //! and what the pipeline does with them.
 
+use bfm_core::access::{Admin, CatalogPermit};
 use bfm_store::port::StoreError;
 use serde_json::{Map, Value};
 
@@ -35,7 +36,10 @@ pub fn secret_presence(key: &str, effective: &Entries) -> &'static str {
     }
 }
 
-pub async fn describe_settings(config: &Config) -> Result<SettingsView, StoreError> {
+pub async fn describe_settings(
+    _p: CatalogPermit<'_, Admin>,
+    config: &Config,
+) -> Result<SettingsView, StoreError> {
     let effective = effective(config);
     let config_object = config.to_json_value();
     let mut values = Map::new();

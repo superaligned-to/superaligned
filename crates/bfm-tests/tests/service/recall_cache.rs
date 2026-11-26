@@ -2,7 +2,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use bfm_core::access::{AccessContext, Capabilities};
+use bfm_core::access::{Access, GraphName};
 use bfm_core::compat::Env;
 use bfm_core::entity_alias::{AliasEntry, Verdict};
 use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
@@ -88,9 +88,15 @@ async fn seed(bench: &Bench) {
 
 async fn both(bench: &Bench, text: &str) -> (RecallResult, RecallResult) {
     let p = prompt(text);
-    let out = recall(&bench.svc, &bench.access_context(), &bench.recall_in(&p))
-        .await
-        .unwrap_or_else(|e| panic!("{text}: {e}"));
+    let access = bench.access();
+    let graph = bench.graph();
+    let out = recall(
+        &bench.svc,
+        access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+        &bench.recall_in(&p),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{text}: {e}"));
     let refr = bench
         .reference(&p, NOW_MS)
         .await
@@ -163,13 +169,8 @@ timeless = true
         deps.clock = Clock::fixed(AT, NOW_MS);
         MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))
     };
-    let namespaces = [NS.to_owned()];
-    let access = AccessContext {
-        token_id: "test-profile",
-        read_namespaces: &namespaces,
-        write_namespace: NS,
-        capabilities: Capabilities::default(),
-    };
+    let access = Access::full("test-profile");
+    let graph = GraphName::parse(NS).unwrap_or_default();
     let service = open();
     let mut write = WriteRequest::new(
         "The marmot boiler needs a service every April",
@@ -177,12 +178,16 @@ timeless = true
     );
     write.entity_ref = Some("facility:marmot".to_owned());
     let saved = service
-        .write(&access, &write)
+        .write(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &write)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let recalled = recall(&service, &access, &RecallIn::new(&write.content))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    let recalled = recall(
+        &service,
+        access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn::new(&write.content),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(
         recalled
             .result
@@ -192,19 +197,19 @@ timeless = true
     );
 
     let view = service
-        .graph_view(&access, None, false)
+        .graph_view(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), None, false)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(view["edges"][0]["kind"], "concerns");
     assert_eq!(view["edges"][0]["weight"], 0.2);
     profile(0.9);
     let still_open = service
-        .graph_view(&access, None, false)
+        .graph_view(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), None, false)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(still_open["edges"][0]["weight"], 0.2);
     let reopened = open()
-        .graph_view(&access, None, false)
+        .graph_view(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), None, false)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(reopened["edges"][0]["weight"], 0.9);
@@ -214,16 +219,18 @@ timeless = true
 async fn writing_the_same_content_twice_answers_with_the_first_memory() {
     let dir = temp_dir("memory-write-duplicate-");
     let bench = open(dir.path()).await;
+    let access = bench.access();
+    let graph = bench.graph();
     let w = WriteRequest::new("the marmot ledger closes on the last friday", "fact");
     let first = bench
         .svc
-        .write(&bench.access_context(), &w)
+        .write(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &w)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!first.duplicate);
     let again = bench
         .svc
-        .write(&bench.access_context(), &w)
+        .write(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &w)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(again.duplicate);
@@ -237,17 +244,22 @@ async fn every_write_path_is_seen_by_the_next_recall() {
     seed(&bench).await;
     ids(&bench, "staging cluster").await;
 
+    let access = bench.access();
+    let graph = bench.graph();
     let w = WriteRequest::new("the zephyrine gateway answers on port 7443", "fact");
     let written = bench
         .svc
-        .write(&bench.access_context(), &w)
+        .write(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &w)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(ids(&bench, "zephyrine gateway").await.contains(&written.id));
 
     bench
         .svc
-        .forget(&bench.access_context(), &Value::String(written.id.clone()))
+        .forget(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &Value::String(written.id.clone()),
+        )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!ids(&bench, "zephyrine gateway").await.contains(&written.id));
@@ -359,10 +371,7 @@ async fn every_write_path_is_seen_by_the_next_recall() {
 async fn another_namespace_stays_outside_the_access_context_read_set() {
     let dir = temp_dir("memory-recall-cache-");
     let bench = open(dir.path()).await;
-    let access = bench.access_context();
-    assert_eq!(access.read_namespaces.len(), 1);
-    assert_eq!(access.read_namespaces[0], NS);
-    assert_eq!(access.write_namespace, NS);
+    assert_eq!(bench.graph().as_str(), NS);
     seed(&bench).await;
     ids(&bench, "staging cluster").await;
     let mut fm = MemoryFrontmatter::new("mem-0000ffff", "fact", AT, AT, "test", "ops");
@@ -387,17 +396,27 @@ async fn with_memories_returns_the_packed_records_in_packed_order() {
     let dir = temp_dir("memory-recall-cache-");
     let bench = open(dir.path()).await;
     seed(&bench).await;
+    let access = bench.access();
+    let graph = bench.graph();
     let mut req = bench.recall_in(&prompt("staging cluster deploy"));
-    let plain = recall(&bench.svc, &bench.access_context(), &req)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    let plain = recall(
+        &bench.svc,
+        access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+        &req,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(plain.memories.is_none());
     assert!(plain.to_json().get("memories").is_none());
 
     req.with_memories = true;
-    let out = recall(&bench.svc, &bench.access_context(), &req)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    let out = recall(
+        &bench.svc,
+        access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+        &req,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
     let packed: Vec<String> = out
         .result
         .included_memories

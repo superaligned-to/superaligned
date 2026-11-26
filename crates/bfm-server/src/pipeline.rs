@@ -4,15 +4,17 @@ use crate::transport::{
     BrowserGuardInput, GuardPolicy, ParsedUrl, absolute_form_host, browser_guard_refusal,
     host_refusal, hostname_of, is_api_path, is_json_content_type,
 };
+use bfm_core::access::GraphName;
 use bfm_core::json::num;
 use http_body_util::{BodyExt as _, Limited};
 use hyper::body::Incoming;
 use serde_json::Map;
 use serde_json::Value;
 
+use crate::mcp::tools::{find_tool, need_of};
 use crate::reply::{Reply, err_reply, fail_reply, internal_reply, not_found};
 use crate::routes::{HEALTHZ_PRODUCT, MAX_BODY, match_route};
-use crate::seam::{AccessRequest, Auth, Backend, Call, Fail, McpCall, Out};
+use crate::seam::{Admitted, Auth, Backend, Call, Fail, Fut, McpCall, Out};
 use bfm_core::log;
 
 pub struct ServerCfg {
@@ -41,7 +43,8 @@ impl IngestLimits {
 }
 
 /// The HTTP/MCP request pipeline; the auth supplies identity and access, the
-/// backend serves admitted calls.
+/// route and tool tables say what a call needs, the backend serves admitted
+/// calls.
 pub struct Server<G: Auth> {
     pub(crate) auth: G,
     pub(crate) backend: Arc<dyn Backend<G::Principal>>,
@@ -72,14 +75,44 @@ fn parse_target(target: &str, host: &str) -> Option<ParsedUrl> {
     ParsedUrl::parse(full.path(), full.query().unwrap_or(""))
 }
 
+fn refuse_namespace(url: &ParsedUrl, body: &Value, rpc: bool) -> Result<(), Fail> {
+    let args = if rpc {
+        body.get("params")
+            .and_then(|params| params.get("arguments"))
+    } else {
+        Some(body)
+    };
+    let named = url.get("namespace").is_some()
+        || args
+            .and_then(|args| args.get("namespace"))
+            .is_some_and(|ns| !ns.is_null());
+    if named {
+        return Err(Fail::range("namespaces were removed"));
+    }
+    Ok(())
+}
+
+fn tool_of(rpc: &Value) -> Option<&'static Value> {
+    if rpc.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return None;
+    }
+    let name = rpc.get("params")?.get("name")?.as_str()?;
+    find_tool(name)
+}
+
 fn refuse(rpc: bool, body: &Value, fail: &Fail) -> Reply {
     if !rpc {
         return fail_reply(fail);
     }
     let id = body.get("id").cloned().unwrap_or(Value::Null);
+    let code = if fail.status == 403 {
+        -32000.0
+    } else {
+        -32602.0
+    };
     let err = Value::Object(
         vec![
-            ("code".to_owned(), num(-32602.0)),
+            ("code".to_owned(), num(code)),
             ("message".to_owned(), Value::String(fail.message.clone())),
             (
                 "data".to_owned(),
@@ -238,12 +271,61 @@ impl<G: Auth> Server<G> {
             return not_found();
         }
 
-        self.protected(&head, &url, body).await
+        self.protected(&head, &url, &GraphName::default(), body)
+            .await
     }
 
-    async fn protected(&self, head: &Head, url: &ParsedUrl, body: Incoming) -> Reply {
+    /// Identifies the caller of one request. HTTP routes, `/mcp`, ingest
+    /// streams and ACLP events are all admitted here.
+    pub(crate) async fn admit(
+        &self,
+        head: &Head,
+        url: &ParsedUrl,
+    ) -> Result<Admitted<G::Principal>, Reply> {
+        let admitted = self.auth.authenticate(head, url).await?;
+        if !admitted.bearer {
+            let input = BrowserGuardInput {
+                method: head.method.clone(),
+                origin: head.header("origin").map(str::to_owned),
+                host: head.header("host").map(str::to_owned),
+                sec_fetch_site: head.header("sec-fetch-site").map(str::to_owned),
+            };
+            if let Some(msg) = browser_guard_refusal(&input) {
+                return Err(err_reply(403, &msg));
+            }
+        }
+        Ok(admitted)
+    }
+
+    async fn run_rpc(
+        &self,
+        admitted: &Admitted<G::Principal>,
+        graph: &GraphName,
+        body: &Value,
+    ) -> Result<Value, Fail> {
+        if let Some(tool) = tool_of(body) {
+            let need = need_of(tool).ok_or_else(|| Fail::new(403, "the tool declares no scope"))?;
+            need.check(&admitted.access, graph)?;
+        }
+        let call = McpCall {
+            principal: &admitted.principal,
+            access: &admitted.access,
+            graph,
+            agent: admitted.agent.as_ref(),
+            rpc: body,
+        };
+        self.backend.mcp(&call).await
+    }
+
+    async fn protected(
+        &self,
+        head: &Head,
+        url: &ParsedUrl,
+        graph: &GraphName,
+        body: Incoming,
+    ) -> Reply {
         let key = format!("{} {}", head.method, url.pathname);
-        match self.protected_inner(head, url, body, &key).await {
+        match self.protected_inner(head, url, graph, body, &key).await {
             Ok(r) => r,
             Err(fail) => {
                 if fail.status >= 500 && fail.code != "internal" {
@@ -265,25 +347,19 @@ impl<G: Auth> Server<G> {
         &self,
         head: &Head,
         url: &ParsedUrl,
+        graph: &GraphName,
         body: Incoming,
         key: &str,
     ) -> Result<Reply, Fail> {
         let method = head.method.as_str();
-        let admitted = match self.auth.authenticate(head, url).await {
+        let admitted = match self.admit(head, url).await {
             Ok(admitted) => admitted,
             Err(reply) => return Ok(reply),
         };
-
-        if !admitted.bearer {
-            let input = BrowserGuardInput {
-                method: method.to_owned(),
-                origin: head.header("origin").map(str::to_owned),
-                host: head.header("host").map(str::to_owned),
-                sec_fetch_site: head.header("sec-fetch-site").map(str::to_owned),
-            };
-            if let Some(msg) = browser_guard_refusal(&input) {
-                return Ok(err_reply(403, &msg));
-            }
+        let rpc = key == "POST /mcp";
+        let hit = match_route(self.backend.routes(), key).filter(|_| !rpc);
+        if let Some((route, _)) = hit {
+            route.need.check(&admitted.access, graph)?;
         }
 
         let require_json = method != "GET" && method != "HEAD" && !admitted.bearer;
@@ -293,29 +369,12 @@ impl<G: Auth> Server<G> {
             MAX_BODY
         };
         let body = read_body(body, head, require_json, limit).await?;
-        let rpc = key == "POST /mcp";
-        let (key, id) = if rpc {
-            (key, None)
-        } else {
-            match match_route(self.backend.routes(), key) {
-                Some(hit) => hit,
-                None => return Err(Fail::new(404, format!("no such route: {key}"))),
-            }
-        };
-        let request = AccessRequest {
-            key,
-            head,
-            url,
-            body: &body,
-            rpc,
-        };
-        let grant = match self.auth.access(&admitted.principal, &request).await {
-            Ok(grant) => grant,
-            Err(fail) => return Ok(refuse(rpc, &body, &fail)),
-        };
-        let access = grant.context();
-        let principal = &admitted.principal;
-        let agent = grant.agent.as_ref();
+        if !rpc && hit.is_none() {
+            return Err(Fail::new(404, format!("no such route: {key}")));
+        }
+        if let Err(fail) = refuse_namespace(url, &body, rpc) {
+            return Ok(refuse(rpc, &body, &fail));
+        }
 
         if rpc {
             let valid = body.get("jsonrpc").and_then(Value::as_str) == Some("2.0")
@@ -345,22 +404,23 @@ impl<G: Auth> Server<G> {
                     ),
                 ));
             }
-            let call = McpCall {
-                principal,
-                access: &access,
-                agent,
-                rpc: &body,
+            return match self.run_rpc(&admitted, graph, &body).await {
+                Ok(out) => Ok(Reply::json(200, &out)),
+                Err(fail) if fail.status == 403 => Ok(refuse(true, &body, &fail)),
+                Err(fail) => Err(fail),
             };
-            let out = self.backend.mcp(&call).await?;
-            return Ok(Reply::json(200, &out));
         }
 
+        let Some((route, id)) = hit else {
+            return Err(Fail::new(404, format!("no such route: {key}")));
+        };
         let call = Call {
-            key,
+            key: route.key,
             id,
-            principal,
-            access: &access,
-            agent,
+            principal: &admitted.principal,
+            access: &admitted.access,
+            graph,
+            agent: admitted.agent.as_ref(),
             body: &body,
             url,
         };
@@ -368,6 +428,34 @@ impl<G: Auth> Server<G> {
             Out::Json(v) => Reply::json(200, &v),
             Out::Accepted(v) => Reply::json(202, &v),
             Out::Coded(status, v) => Reply::json(status, &v),
+        })
+    }
+}
+
+/// Runs JSON-RPC requests for a listener that has no HTTP request of its own
+/// to admit, such as the ACLP one.
+pub trait Rpc: Send + Sync + 'static {
+    /// Admits the caller as a loopback request without a credential, then
+    /// runs `body` under the tool table like a `POST /mcp`.
+    fn rpc<'a>(&'a self, body: &'a Value) -> Fut<'a, Result<Value, Fail>>;
+}
+
+impl<G: Auth> Rpc for Server<G> {
+    fn rpc<'a>(&'a self, body: &'a Value) -> Fut<'a, Result<Value, Fail>> {
+        Box::pin(async move {
+            let head = Head {
+                method: "POST".to_owned(),
+                target: "/mcp".to_owned(),
+                headers: Vec::new(),
+                peer_ip: "127.0.0.1".to_owned(),
+            };
+            let url = ParsedUrl::parse("/mcp", "")
+                .ok_or_else(|| Fail::other("the tool endpoint has no URL"))?;
+            let admitted = self
+                .admit(&head, &url)
+                .await
+                .map_err(|reply| Fail::new(reply.status, "the caller is not admitted"))?;
+            self.run_rpc(&admitted, &GraphName::default(), body).await
         })
     }
 }

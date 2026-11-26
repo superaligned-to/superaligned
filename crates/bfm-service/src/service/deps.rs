@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use bfm_core::access::GraphName;
 use bfm_core::log;
 use bfm_core::vocab::Vocabulary;
 use bfm_store::port::StorageLike;
@@ -62,6 +63,7 @@ impl<S: StorageLike + 'static> Clone for ServiceDeps<S> {
 }
 
 pub struct MemoryService<S: StorageLike + 'static> {
+    graph: GraphName,
     pub(crate) cfg: Config,
     pub(crate) data_dir: PathBuf,
     pub(crate) storage: Arc<S>,
@@ -90,6 +92,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         graph: &str,
         budget: Arc<projection::Budget>,
     ) -> Result<Self, Fault> {
+        let name = GraphName::parse(graph)
+            .ok_or_else(|| Fault::bad_request(format!("{graph} is not a graph name")))?;
         let settings = Eff(crate::config::effective(&deps.cfg));
         let data_dir = PathBuf::from(&deps.cfg.data_dir);
         let sink: LogSink = match deps.log {
@@ -110,6 +114,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let vocab = Arc::new(vocab);
         let recorder = recorder::Recorder::spawn(Arc::clone(&deps.storage), data_dir.clone());
         Ok(Self {
+            graph: name,
             data_dir,
             cfg: deps.cfg,
             storage: deps.storage,
@@ -135,6 +140,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     /// Waits for recall records queued so far to land, up to `deadline`.
     pub async fn drain_records(&self, deadline: std::time::Duration) -> bool {
         self.recorder.drain(deadline).await
+    }
+
+    /// The graph this service is bound to.
+    #[must_use]
+    pub fn graph(&self) -> &GraphName {
+        &self.graph
     }
 
     #[must_use]

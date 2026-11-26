@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use bfm_core::access::AccessContext;
+use bfm_core::access::{Permit, Read};
 use bfm_core::json::num;
 use bfm_core::pagination::{page_window, paginate};
 use bfm_core::temporal::{is_current, iso_instant, parse_instant};
@@ -167,10 +167,11 @@ fn list_json(items: &[&Item], total: usize, next: Option<&str>) -> Value {
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn list_memories(
         &self,
-        access: &AccessContext<'_>,
+        p: Permit<'_, Read>,
         req: &ListRequest,
     ) -> Result<Value, Fault> {
-        let read = access.read_namespaces;
+        let read = [p.graph().as_str().to_owned()];
+        let read = &read[..];
         if let Some(search) = &req.search {
             match search {
                 Value::String(s) if s.chars().count() <= 2000 => {}
@@ -192,7 +193,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let entity_filter = req.entity_ref.as_ref().and_then(Value::as_str);
         let s = |v: &str| Value::String(v.to_owned());
         let fingerprint = Value::Array(vec![
-            s(access.token_id),
+            s(&p.actor().origin().token),
             Value::Array(read.iter().map(|r| s(r)).collect()),
             s(&needle),
             Value::Null,
@@ -264,7 +265,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
     pub async fn count_memories(
         &self,
-        access: &AccessContext<'_>,
+        p: Permit<'_, Read>,
         req: &CountRequest,
     ) -> Result<Value, Fault> {
         let group = match req.group_by.as_str() {
@@ -285,8 +286,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let now = (self.clock.wall_ms)();
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         let mut total = 0usize;
-        for ns in access.read_namespaces {
-            for file in self.storage.read_all_memories(Some(ns)).await? {
+        let ns = p.graph().as_str();
+        for file in self.storage.read_all_memories(Some(ns)).await? {
                 let fm = &file.frontmatter;
                 if !is_current(fm, now) {
                     continue;
@@ -318,7 +319,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     }
                     *counts.entry(key).or_insert(0) += 1;
                 }
-            }
         }
         let mut groups: Vec<(String, usize)> = counts.into_iter().collect();
         groups.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -360,15 +360,12 @@ pub struct ChangesScope {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    pub async fn changes_scope(&self, access: &AccessContext<'_>) -> Result<ChangesScope, Fault> {
-        let read = access.read_namespaces;
-        let mut memories = Vec::new();
-        for ns in read {
-            memories.extend(self.storage.read_all_memories(Some(ns)).await?);
-        }
+    pub async fn changes_scope(&self, p: Permit<'_, Read>) -> Result<ChangesScope, Fault> {
+        let ns = p.graph().as_str();
+        let memories = self.storage.read_all_memories(Some(ns)).await?;
         let corrections = crate::correction::ledger::read_corrections(&self.data_dir).await?;
         Ok(ChangesScope {
-            read: read.to_vec(),
+            read: vec![ns.to_owned()],
             memories,
             corrections,
             now: self.now(),

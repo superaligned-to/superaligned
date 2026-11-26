@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bfm_core::access::{AccessContext, Capabilities};
+use bfm_core::access::{Access, GraphName};
 use bfm_service::fault::{Fault, ServiceCode};
 use bfm_service::service::MemoryService;
 use bfm_store::port::StorageLike as _;
@@ -204,7 +204,7 @@ async fn fixture(hold: Hold) -> Option<Fx> {
     let deps = bfm_service::service::ServiceDeps::new(cfg, storage);
     let svc = Worker::new(
         Arc::new(MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))),
-        WorkerDeps::new(Arc::new(client)),
+        WorkerDeps::new(Arc::new(client), bfm_server::local::origins()),
     );
     Some(Fx {
         svc: Arc::new(svc),
@@ -225,15 +225,16 @@ async fn teardown(fx: Fx) {
     }
 }
 
-fn who() -> AccessContext<'static> {
-    static NAMESPACES: std::sync::LazyLock<Vec<String>> =
-        std::sync::LazyLock::new(|| vec!["alpha".to_owned()]);
-    AccessContext {
-        token_id: "tok-a",
-        read_namespaces: &NAMESPACES,
-        write_namespace: "alpha",
-        capabilities: Capabilities::default(),
-    }
+fn who() -> &'static Access {
+    static ACCESS: std::sync::LazyLock<Access> =
+        std::sync::LazyLock::new(|| Access::full(bfm_core::access::LOCAL));
+    &ACCESS
+}
+
+fn alpha_graph() -> &'static GraphName {
+    static GRAPH: std::sync::LazyLock<GraphName> =
+        std::sync::LazyLock::new(|| GraphName::parse("alpha").unwrap_or_default());
+    &GRAPH
 }
 
 fn turn(session: &str, content: &str, flush: bool) -> ObserveRequest {
@@ -250,7 +251,8 @@ fn turn(session: &str, content: &str, flush: bool) -> ObserveRequest {
 }
 
 async fn observe(svc: &Svc, req: ObserveRequest) -> Result<usize, bfm_service::fault::Fault> {
-    svc.observe(&who(), &req).await
+    svc.observe(who().permit(alpha_graph()).unwrap_or_else(|e| panic!("{e}")), &req)
+        .await
 }
 
 fn count(prompts: &[String], needle: &str) -> usize {

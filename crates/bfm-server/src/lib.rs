@@ -17,7 +17,7 @@ pub mod transport;
 pub use local::LocalAuth;
 pub use pipeline::{Head, IngestLimits, Server, ServerCfg};
 pub use reply::Reply;
-pub use seam::{AccessRequest, Admitted, Auth, Backend, Call, Fail, Fut, Grant, McpCall, Out};
+pub use seam::{Admitted, Auth, Backend, Call, Fail, Fut, McpCall, Out};
 pub use serve::{listen, serve};
 pub use token::TokenAuth;
 

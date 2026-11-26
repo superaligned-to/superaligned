@@ -1,5 +1,6 @@
 use bfm_memory::service::diagnose_recall;
 use bfm_service::activity::{ActivityRequest, UnlinkedInput};
+use bfm_service::fault::Fault;
 use bfm_service::service::{ConfirmRequest, IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn};
 use bfm_store::port::StorageLike;
 use bfm_worker::service::{StartImport, Verdict};
@@ -86,43 +87,48 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     c: &Call<'_>,
 ) -> Option<Result<Out, Fail>> {
     let svc = &*b.svc;
-    let p = c.access;
     let body = c.body;
     let url = c.url;
     let id = || c.id.map_or(Value::Null, s);
+    let fault = |f: Fault| fail_of(&f);
     let out: Result<Out, Fail> = match c.key {
-        "GET /v1/ingest-log/health" => svc
-            .ingest_health(p, q_num(c, "windowHours"))
+        "GET /v1/ingest-log/health" => {
+            async {
+                svc.ingest_health(c.permit()?, c.admin(), q_num(c, "windowHours"))
+                    .await
+                    .map(Out::Json)
+                    .map_err(fault)
+            }
             .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
+        }
         "GET /v1/ingest-log" => {
-            let req = IngestLogIn {
-                cursor: qstr(url, "cursor"),
-                stage: qstr(url, "stage"),
-                reason: qstr(url, "reason"),
-                session: qstr(url, "session"),
-                token_id: None,
-                since: qstr(url, "since"),
-                until: qstr(url, "until"),
-                limit: q_num(c, "limit"),
-            };
-            svc.ingest_log(p, &req)
-                .await
-                .map(Out::Json)
-                .map_err(|f| fail_of(&f))
+            async {
+                let req = IngestLogIn {
+                    cursor: qstr(url, "cursor"),
+                    stage: qstr(url, "stage"),
+                    reason: qstr(url, "reason"),
+                    session: qstr(url, "session"),
+                    token_id: None,
+                    since: qstr(url, "since"),
+                    until: qstr(url, "until"),
+                    limit: q_num(c, "limit"),
+                };
+                svc.ingest_log(c.permit()?, c.admin(), &req)
+                    .await
+                    .map(Out::Json)
+                    .map_err(fault)
+            }
+            .await
         }
         "POST /v1/ingest" => {
             async {
+                let p = c.permit()?;
                 let items: Vec<serde_json::Value> = match body.get("items") {
                     Some(Value::Array(list)) => list.iter().map(to_value).collect(),
                     Some(_) => return Err(Fail::new(400, "items must be an array")),
                     None => vec![to_value(body)],
                 };
-                let out = svc
-                    .ingest(p, c.agent, &items)
-                    .await
-                    .map_err(|f| fail_of(&f))?;
+                let out = svc.ingest(p, c.agent, &items).await.map_err(fault)?;
                 let rejected = out
                     .results
                     .iter()
@@ -138,113 +144,150 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             .await
         }
         "GET /v1/ingest-queue" => {
-            let req = IngestQueueIn {
-                status: qstr(url, "status"),
-                after: qstr(url, "cursor"),
-                limit: q_num(c, "limit"),
-            };
-            svc.ingest_queue_items(&req)
-                .await
-                .map(Out::Json)
-                .map_err(|f| fail_of(&f))
+            async {
+                let req = IngestQueueIn {
+                    status: qstr(url, "status"),
+                    after: qstr(url, "cursor"),
+                    limit: q_num(c, "limit"),
+                };
+                svc.ingest_queue_items(c.permit()?, &req)
+                    .await
+                    .map(Out::Json)
+                    .map_err(fault)
+            }
+            .await
         }
-        "GET /v1/ingest-queue/stats" => svc
-            .ingest_queue_stats()
+        "GET /v1/ingest-queue/stats" => {
+            async {
+                svc.ingest_queue_stats(c.permit()?)
+                    .await
+                    .map(Out::Json)
+                    .map_err(fault)
+            }
             .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
-        "POST /v1/ingest-queue/retry" => svc
-            .ingest_queue_retry()
+        }
+        "POST /v1/ingest-queue/retry" => {
+            async {
+                svc.ingest_queue_retry(c.permit()?)
+                    .await
+                    .map(Out::Json)
+                    .map_err(fault)
+            }
             .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
+        }
         "GET /v1/recalls" => {
-            let req = RecallLogIn {
-                token_id: None,
-                since: qstr(url, "since"),
-                until: qstr(url, "until"),
-                cursor: qstr(url, "cursor"),
-                limit: q_num(c, "limit"),
-            };
-            let summary = c.url.get("view") == Some("summary");
-            svc.recall_log(p, &req)
-                .await
-                .map(|v| Out::Json(if summary { slim_recalls(v) } else { v }))
-                .map_err(|f| fail_of(&f))
+            async {
+                let req = RecallLogIn {
+                    token_id: None,
+                    since: qstr(url, "since"),
+                    until: qstr(url, "until"),
+                    cursor: qstr(url, "cursor"),
+                    limit: q_num(c, "limit"),
+                };
+                let summary = c.url.get("view") == Some("summary");
+                svc.recall_log(c.permit()?, c.admin(), &req)
+                    .await
+                    .map(|v| Out::Json(if summary { slim_recalls(v) } else { v }))
+                    .map_err(fault)
+            }
+            .await
         }
         "GET /v1/activity" => {
-            let req = ActivityRequest {
-                namespace: None,
-                since: qstr(url, "since"),
-                until: qstr(url, "until"),
-                kind: qstr(url, "kind"),
-                unlinked: qstr(url, "unlinked").map(UnlinkedInput::Text),
-                token_id: None,
-                session: qstr(url, "session"),
-                cursor: qstr(url, "cursor"),
-                limit: q_num(c, "limit"),
-            };
-            svc.activity(p, &req)
-                .await
-                .map(Out::Json)
-                .map_err(|f| fail_of(&f))
-        }
-        "POST /v1/recalls/diagnoses" => diagnose_recall(svc, p, &recall_in(body))
+            async {
+                let req = ActivityRequest {
+                    namespace: None,
+                    since: qstr(url, "since"),
+                    until: qstr(url, "until"),
+                    kind: qstr(url, "kind"),
+                    unlinked: qstr(url, "unlinked").map(UnlinkedInput::Text),
+                    token_id: None,
+                    session: qstr(url, "session"),
+                    cursor: qstr(url, "cursor"),
+                    limit: q_num(c, "limit"),
+                };
+                svc.activity(c.permit()?, c.admin(), &req)
+                    .await
+                    .map(Out::Json)
+                    .map_err(fault)
+            }
             .await
-            .map(Out::Json)
-            .map_err(|f| fail_of(&f)),
+        }
+        "POST /v1/recalls/diagnoses" => {
+            async {
+                diagnose_recall(svc, c.permit()?, &recall_in(body))
+                    .await
+                    .map(Out::Json)
+                    .map_err(fault)
+            }
+            .await
+        }
         "POST /v1/imports" => {
             async {
                 let req = StartImport {
                     body: body.clone(),
                     agent: c.agent.cloned(),
                 };
-                let id = svc.start_import(p, &req).await.map_err(|f| fail_of(&f))?;
+                let id = svc
+                    .start_import(c.permit()?, c.admin(), &req)
+                    .await
+                    .map_err(fault)?;
                 Ok(Out::Accepted(obj(vec![("jobId", s(&id))])))
             }
             .await
         }
-        "GET /v1/imports/{id}" => svc
-            .import_status(p, &id())
-            .map(|job| Out::Json(ser(&job)))
-            .map_err(|f| fail_of(&f)),
-        "GET /v1/documents" => match svc.list_documents(p).await {
-            Err(f) => Err(fail_of(&f)),
-            Ok(docs) => list_response(
-                c,
-                &docs,
-                |d| format!("{}:{}", d.imported_at, d.slug),
-                true,
-                |page| Value::Array(page.iter().map(ser).collect()),
-            ),
-        },
-        "POST /v1/memories/confirm" => svc
-            .confirm(
-                p,
-                &ConfirmRequest {
-                    ids: braw(body, "ids").unwrap_or(Value::Null),
-                },
-            )
+        "GET /v1/imports/{id}" => c.permit().and_then(|p| {
+            svc.import_status(p, &id())
+                .map(|job| Out::Json(ser(&job)))
+                .map_err(fault)
+        }),
+        "GET /v1/documents" => {
+            async {
+                let docs = svc.list_documents(c.permit()?).await.map_err(fault)?;
+                list_response(
+                    c,
+                    &docs,
+                    |d| format!("{}:{}", d.imported_at, d.slug),
+                    true,
+                    |page| Value::Array(page.iter().map(ser).collect()),
+                )
+            }
             .await
-            .map(|count| Out::Json(obj(vec![("confirmed", n(count as f64))])))
-            .map_err(|f| fail_of(&f)),
-        "POST /v1/purges" => svc
-            .purge(
-                p,
-                &PurgeRequest {
+        }
+        "POST /v1/memories/confirm" => {
+            async {
+                let req = ConfirmRequest {
+                    ids: braw(body, "ids").unwrap_or(Value::Null),
+                };
+                svc.confirm(c.permit()?, &req)
+                    .await
+                    .map(|count| Out::Json(obj(vec![("confirmed", n(count as f64))])))
+                    .map_err(fault)
+            }
+            .await
+        }
+        "POST /v1/purges" => {
+            async {
+                let req = PurgeRequest {
                     window_days: bnum(body, "windowDays"),
                     apply: bflag(body, "apply"),
                     expect: bnum(body, "expect"),
-                },
-            )
+                };
+                svc.purge(c.permit()?, &req)
+                    .await
+                    .map(|report| Out::Json(ser(&report)))
+                    .map_err(fault)
+            }
             .await
-            .map(|report| Out::Json(ser(&report)))
-            .map_err(|f| fail_of(&f)),
-        "POST /v1/corrections/{id}/undo" => svc
-            .undo_correction(p, &id())
+        }
+        "POST /v1/corrections/{id}/undo" => {
+            async {
+                svc.undo_correction(c.permit()?, &id())
+                    .await
+                    .map(|o| Out::Json(undo_json(&o)))
+                    .map_err(fault)
+            }
             .await
-            .map(|o| Out::Json(undo_json(&o)))
-            .map_err(|f| fail_of(&f)),
+        }
         _ => return None,
     };
     Some(out)

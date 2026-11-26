@@ -47,6 +47,7 @@ fn caller_of(row: &Row) -> Result<Caller, StoreError> {
 
 /// The accounts and bearer tokens of one installation, kept beside the graph
 /// catalog in the `default` graph's schema.
+#[derive(Clone)]
 pub struct Accounts {
     default: PostgresStore,
 }

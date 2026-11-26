@@ -8,6 +8,9 @@ mod queue;
 use std::ops::Deref;
 use std::sync::Arc;
 
+use bfm_core::access::{Access, Actor, CatalogScopes, Grants, Origin, Scope, Scopes, WORKER};
+use bfm_service::fault::{Fault, ServiceCode};
+use bfm_service::http::TransportFuture;
 use bfm_service::service::MemoryService;
 use bfm_store::port::StorageLike;
 
@@ -22,18 +25,45 @@ pub use ingest::{IngestOut, IngestResult, Reject, Verdict};
 pub use observe::ObserveRequest;
 pub use queue::{DONE_RETENTION_DAYS, PendingImport};
 
+pub(crate) fn refused(fault: &Fault) -> bool {
+    matches!(fault, Fault::Service(err) if err.code == ServiceCode::Forbidden)
+}
+
+/// Answers the access a token id resolves to now: `None` once the token is
+/// revoked, its user disabled or either removed.
+pub type Origins =
+    Arc<dyn Fn(String) -> TransportFuture<'static, Result<Option<Access>, Fault>> + Send + Sync>;
+
 pub struct WorkerDeps {
     pub client: Arc<LlmClient>,
     pub import_fetch: Option<UrlFetchOptions>,
+    pub origins: Origins,
 }
 
 impl WorkerDeps {
     #[must_use]
-    pub fn new(client: Arc<LlmClient>) -> Self {
+    pub fn new(client: Arc<LlmClient>, origins: Origins) -> Self {
         Self {
             client,
             import_fetch: None,
+            origins,
         }
+    }
+}
+
+fn own_access() -> Access {
+    let held = [Scope::Read, Scope::Write, Scope::Lifecycle]
+        .into_iter()
+        .fold(Scopes::default(), Scopes::with);
+    Access {
+        actor: Actor {
+            principal: WORKER.to_owned(),
+            token: WORKER.to_owned(),
+            on_behalf_of: None,
+        },
+        grants: Grants::new(held, Vec::new()),
+        catalog: CatalogScopes::default(),
+        delegate: true,
     }
 }
 
@@ -47,6 +77,8 @@ pub struct Worker<S: StorageLike + 'static> {
     pub(crate) wake: tokio::sync::Notify,
     pub(crate) imports: ImportJobs,
     pub(crate) import_fetch: Option<UrlFetchOptions>,
+    access: Access,
+    origins: Origins,
 }
 
 impl<S: StorageLike + 'static> Deref for Worker<S> {
@@ -71,8 +103,31 @@ impl<S: StorageLike + 'static> Worker<S> {
             wake: tokio::sync::Notify::new(),
             client: deps.client,
             import_fetch: deps.import_fetch,
+            access: own_access(),
+            origins: deps.origins,
             svc,
         }
+    }
+
+    /// The access this worker writes with for `origin`: its own scopes,
+    /// `read`, `write` and `lifecycle` on every graph, narrowed to those the
+    /// origin's token holds now.
+    ///
+    /// # Errors
+    ///
+    /// Answers forbidden once the token no longer resolves to the principal
+    /// that queued the work.
+    pub(crate) async fn acting(&self, origin: &Origin) -> Result<Access, Fault> {
+        let held = (self.origins)(origin.token.clone())
+            .await?
+            .filter(|cur| origin.principal.is_empty() || cur.actor.principal == origin.principal)
+            .ok_or_else(|| {
+                Fault::service(
+                    ServiceCode::Forbidden,
+                    format!("token {} no longer admits the work it queued", origin.token),
+                )
+            })?;
+        Ok(self.access.on_behalf(&held)?)
     }
 
     #[must_use]
