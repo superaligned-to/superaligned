@@ -222,6 +222,66 @@ async fn a_counter_moves_without_a_version_or_a_revision() {
 }
 
 #[tokio::test]
+async fn concurrent_writers_and_counter_bumps_on_one_record_lose_nothing() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+    ok(storage
+        .write_memory(memory("mem-1", json!({}), "kept"))
+        .await);
+    let written = ok(storage.revision().await);
+
+    let mut tasks = Vec::new();
+    for i in 0..12 {
+        let storage = storage.clone();
+        tasks.push(tokio::spawn(async move {
+            if i % 2 == 1 {
+                return storage.record_access("mem-1", AT).await.map(|()| true);
+            }
+            let mut patch = MemoryPatch::new();
+            patch.set(format!("k{i}"), i);
+            let patched = storage.update_memory("mem-1", &patch, &[]).await?;
+            Ok(patched.is_some())
+        }));
+    }
+    for task in tasks {
+        assert!(
+            ok(task.await.unwrap_or_else(|e| panic!("{e}"))),
+            "a writer that waited still found the record"
+        );
+    }
+
+    let read = stored(&storage, "mem-1").await;
+    assert_eq!(read.frontmatter.get("accessCount"), Some(&json!(6)));
+    for i in [0, 2, 4, 6, 8, 10] {
+        assert_eq!(read.frontmatter.get(&format!("k{i}")), Some(&json!(i)));
+    }
+    assert_eq!(ok(storage.revision().await), written + 6);
+    assert_eq!(
+        count(&store, "select count(*) from nodes where id = $1", "mem-1").await,
+        7
+    );
+    assert_eq!(
+        count(
+            &store,
+            "select count(*) from nodes where id = $1 and revision_to is null",
+            "mem-1"
+        )
+        .await,
+        1
+    );
+    let first = node_at(&storage, "mem-1", Some(written)).await;
+    assert_eq!(
+        first.map(|node| node.properties.len()),
+        Some(3),
+        "the first version reads as it was written"
+    );
+    finish(&url, &schema, store).await;
+}
+
+#[tokio::test]
 async fn a_version_six_store_serves_its_memories_unchanged_as_nodes() {
     let Some((url, schema)) = target() else {
         return;
