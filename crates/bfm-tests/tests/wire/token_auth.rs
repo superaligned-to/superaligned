@@ -186,7 +186,7 @@ fn requests() -> Vec<Req> {
         out.push(Req {
             label: key.to_owned(),
             method,
-            target: path.replace("{id}", "x"),
+            target: path.replace("{graph}", "default").replace("{id}", "x"),
             kind: if path == "/v1/ingest/stream" {
                 "application/x-ndjson"
             } else {

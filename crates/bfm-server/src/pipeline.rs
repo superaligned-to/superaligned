@@ -140,6 +140,47 @@ fn refuse(rpc: bool, body: &Value, fail: &Fail) -> Reply {
     )
 }
 
+fn is_toml_import(route_key: &str, head: &Head, url: &ParsedUrl) -> bool {
+    if route_key != "POST /v1/graphs/{graph}/ontology/import" {
+        return false;
+    }
+    let ct = head
+        .header("content-type")
+        .and_then(|v| v.split(';').next())
+        .map(|s| s.trim().to_ascii_lowercase());
+    if matches!(
+        ct.as_deref(),
+        Some("application/toml" | "text/plain" | "text/x-toml")
+    ) {
+        return true;
+    }
+    if ct.as_deref() == Some("application/json") {
+        return false;
+    }
+    url.get("format").is_some_and(|f| {
+        matches!(
+            f.trim().to_ascii_lowercase().as_str(),
+            "toml" | "profile-toml" | "profile_toml" | "application/toml"
+        )
+    })
+}
+
+async fn read_raw_body(body: Incoming, limit: usize) -> Result<String, Fail> {
+    let bytes = match Limited::new(body, limit).collect().await {
+        Ok(c) => c.to_bytes(),
+        Err(err)
+            if err
+                .downcast_ref::<http_body_util::LengthLimitError>()
+                .is_some() =>
+        {
+            return Err(Fail::new(413, "request body too large"));
+        }
+        Err(_) => return Err(Fail::range("failed to read request body")),
+    };
+    String::from_utf8(bytes.to_vec())
+        .map_err(|_| Fail::range("request body must be valid UTF-8"))
+}
+
 async fn read_body(
     body: Incoming,
     head: &Head,
@@ -358,8 +399,13 @@ impl<G: Auth> Server<G> {
         };
         let rpc = key == "POST /mcp";
         let hit = match_route(self.backend.routes(), key).filter(|_| !rpc);
-        if let Some((route, _)) = hit {
-            route.need.check(&admitted.access, graph)?;
+        let effective_graph = match hit.as_ref().and_then(|(_, params)| params.graph()) {
+            Some(raw) => GraphName::parse(raw)
+                .ok_or_else(|| Fail::range(format!("invalid graph name: {raw}")))?,
+            None => graph.clone(),
+        };
+        if let Some((route, _)) = &hit {
+            route.need.check(&admitted.access, &effective_graph)?;
         }
 
         let require_json = method != "GET" && method != "HEAD" && !admitted.bearer;
@@ -368,7 +414,22 @@ impl<G: Auth> Server<G> {
         } else {
             MAX_BODY
         };
-        let body = read_body(body, head, require_json, limit).await?;
+        let toml_import = hit
+            .as_ref()
+            .is_some_and(|(route, _)| is_toml_import(route.key, head, url));
+        let body = if toml_import {
+            let text = read_raw_body(body, limit).await?;
+            Value::Object(
+                vec![
+                    ("format".to_owned(), Value::String("toml".to_owned())),
+                    ("payload".to_owned(), Value::String(text)),
+                ]
+                .into_iter()
+                .collect(),
+            )
+        } else {
+            read_body(body, head, require_json, limit).await?
+        };
         if !rpc && hit.is_none() {
             return Err(Fail::new(404, format!("no such route: {key}")));
         }
@@ -404,22 +465,22 @@ impl<G: Auth> Server<G> {
                     ),
                 ));
             }
-            return match self.run_rpc(&admitted, graph, &body).await {
+            return match self.run_rpc(&admitted, &effective_graph, &body).await {
                 Ok(out) => Ok(Reply::json(200, &out)),
                 Err(fail) if fail.status == 403 => Ok(refuse(true, &body, &fail)),
                 Err(fail) => Err(fail),
             };
         }
 
-        let Some((route, id)) = hit else {
+        let Some((route, params)) = hit else {
             return Err(Fail::new(404, format!("no such route: {key}")));
         };
         let call = Call {
             key: route.key,
-            id,
+            id: params.id(),
             principal: &admitted.principal,
             access: &admitted.access,
-            graph,
+            graph: &effective_graph,
             agent: admitted.agent.as_ref(),
             body: &body,
             url,
@@ -428,6 +489,7 @@ impl<G: Auth> Server<G> {
             Out::Json(v) => Reply::json(200, &v),
             Out::Accepted(v) => Reply::json(202, &v),
             Out::Coded(status, v) => Reply::json(status, &v),
+            Out::Text(status, content_type, text) => Reply::text(status, content_type, text),
         })
     }
 }

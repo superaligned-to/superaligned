@@ -38,6 +38,10 @@ tokio-postgres = { workspace = true }
 name = "wire_frontmatter_golden"
 path = "tests/wire/frontmatter_golden.rs"
 
+[[test]]
+name = "wire_graph_routes"
+path = "tests/wire/graph_routes.rs"
+
 
 [[test]]
 name = "wire_search_golden"

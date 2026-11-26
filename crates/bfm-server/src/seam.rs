@@ -75,6 +75,7 @@ pub enum Out {
     Json(Value),
     Accepted(Value),
     Coded(u16, Value),
+    Text(u16, &'static str, String),
 }
 
 pub struct Call<'a, P = ()> {

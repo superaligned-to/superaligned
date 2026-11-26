@@ -464,6 +464,148 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
 
+    run("GET /v1/graphs", call(port, "GET", "/v1/graphs", None).await, &d);
+    let onto_created = call(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "onto_oapi", "ontology": "metamodel"})),
+    )
+    .await;
+    assert_eq!(onto_created.status, 201, "{:?}", onto_created.body);
+    run("POST /v1/graphs", onto_created, &d);
+    run(
+        "POST /v1/graphs/{graph}/ontology/import",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/onto_oapi/ontology/import",
+            Some(&json!({
+                "name": "onto_oapi",
+                "node_types": [
+                    {"name": "person", "properties": [{"name": "name", "value_type": "string", "required": true}]}
+                ],
+                "edge_types": [
+                    {"name": "knows", "domain": ["person"], "range": ["person"]}
+                ]
+            })),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/ontology",
+        call(port, "GET", "/v1/graphs/onto_oapi/ontology", None).await,
+        &d,
+    );
+    let data_graph = call(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "data_oapi", "ontology": {"graph": "onto_oapi"}})),
+    )
+    .await;
+    assert_eq!(data_graph.status, 201, "{:?}", data_graph.body);
+    run(
+        "GET /v1/graphs/{graph}",
+        call(port, "GET", "/v1/graphs/data_oapi", None).await,
+        &d,
+    );
+    let mutated = call(
+        port,
+        "POST",
+        "/v1/graphs/data_oapi/mutate",
+        Some(&json!({
+            "operations": [
+                {"op": "add_node", "ref_id": "a", "type": "person", "properties": {"name": "Ada"}},
+                {"op": "add_node", "ref_id": "b", "type": "person", "properties": {"name": "Grace"}},
+                {"op": "add_edge", "type": "knows", "from": "a", "to": "b"}
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(mutated.status, 200, "{:?}", mutated.body);
+    let node_id = mutated.body["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("node id: {:?}", mutated.body))
+        .to_owned();
+    let edge_id = mutated.body["results"][2]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("edge id: {:?}", mutated.body))
+        .to_owned();
+    run("POST /v1/graphs/{graph}/mutate", mutated, &d);
+    run(
+        "GET /v1/graphs/{graph}/nodes",
+        call(port, "GET", "/v1/graphs/data_oapi/nodes", None).await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/nodes/{id}",
+        call(
+            port,
+            "GET",
+            &format!("/v1/graphs/data_oapi/nodes/{node_id}"),
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/edges",
+        call(port, "GET", "/v1/graphs/data_oapi/edges", None).await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/edges/{id}",
+        call(
+            port,
+            "GET",
+            &format!("/v1/graphs/data_oapi/edges/{edge_id}"),
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "PUT /v1/graphs/{graph}/nodes/{id}/vectors",
+        call(
+            port,
+            "PUT",
+            &format!("/v1/graphs/data_oapi/nodes/{node_id}/vectors"),
+            Some(&json!({"space": {"id": "v1", "dimensions": 3}, "vector": [1.0, 0.0, 0.0]})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/vectors/search",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/vectors/search",
+            Some(&json!({"space": "v1", "vector": [1.0, 0.0, 0.0], "limit": 5})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "DELETE /v1/graphs/{graph}/nodes/{id}",
+        call(
+            port,
+            "DELETE",
+            &format!("/v1/graphs/data_oapi/nodes/{node_id}"),
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "DELETE /v1/graphs/{graph}",
+        call(port, "DELETE", "/v1/graphs/data_oapi", None).await,
+        &d,
+    );
+    let _ = call(port, "DELETE", "/v1/graphs/onto_oapi", None).await;
+
     let stream = {
         let host = format!("127.0.0.1:{port}");
         let lines = ["{\"source\":\"ci\",\"kind\":\"event\",\"externalId\":\"s-1\",\"payload\":{\"text\":\"a\"}}", "not json", "{\"source\":\"ci\",\"kind\":\"event\",\"externalId\":\"s-1\",\"payload\":{\"text\":\"a\"}}"]
