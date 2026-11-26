@@ -1,6 +1,7 @@
 #![recursion_limit = "256"]
 
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use bfm_core::access::{CatalogScope, CatalogScopes, Token, User, UserKind, token_hash};
 use bfm_core::compat::Env;
@@ -11,6 +12,8 @@ use bfm_store::postgres::Accounts;
 use bfm_tests::http_bridge::{Parsed, exchange, parse, wire};
 use bfm_tests::{TempDir, temp_dir};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
 
 const ADMIN: &str = "adm-4f1c9a7e2b6d4c0f8a3e5b7d9c1f2a4e6b8d0c2f";
 const SERVICE: &str = "svc-7a3e5b9d1c2f4a6e8b0d2c4f6a8e0b2d4c6f8a0e";
@@ -422,6 +425,81 @@ async fn a_revoked_token_and_a_disabled_user_are_refused_on_the_next_request() {
     redeclare(&dir, &["ada-old"], &["old"]).await;
     assert_eq!(me(port, DOOMED).await.0, 200);
     assert_eq!(me(port, EVE).await.0, 200);
+    assert_nothing_secret_was_logged();
+    live.stop().await;
+}
+
+fn chunk(text: &str) -> Vec<u8> {
+    format!("{:x}\r\n{text}\r\n", text.len()).into_bytes()
+}
+
+async fn read_until(stream: &mut TcpStream, raw: &mut Vec<u8>, needle: &str) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !String::from_utf8_lossy(raw).contains(needle) {
+        assert!(
+            Instant::now() < end,
+            "never saw {needle} in {}",
+            String::from_utf8_lossy(raw)
+        );
+        let mut buf = [0u8; 4096];
+        if let Ok(Ok(n)) =
+            tokio::time::timeout(Duration::from_millis(200), stream.read(&mut buf)).await
+        {
+            assert!(n > 0, "closed before {needle}");
+            raw.extend_from_slice(&buf[..n]);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_stream_stops_writing_once_its_token_is_revoked() {
+    let (live, dir) = start(auth_config()).await;
+    let port = live.port();
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let head = format!(
+        "POST /v1/ingest/stream HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {DOOMED}\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n"
+    );
+    let event = |n: usize| {
+        json!({"source": "ci", "kind": "event", "externalId": format!("e-{n}"), "payload": {"text": format!("step {n}")}})
+            .to_string()
+            + "\n"
+    };
+    stream
+        .write_all(head.as_bytes())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    stream
+        .write_all(&chunk(&event(1)))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut raw = Vec::new();
+    read_until(&mut stream, &mut raw, "\"credit\"").await;
+    let seen = String::from_utf8_lossy(&raw).into_owned();
+    assert!(seen.starts_with("HTTP/1.1 200"), "{seen}");
+    assert!(
+        seen.contains("\"line\":1,\"status\":\"accepted\""),
+        "{seen}"
+    );
+
+    redeclare(&dir, &["ada-old", "ada-doomed"], &["old"]).await;
+    stream
+        .write_all(&chunk(&event(2)))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    stream
+        .write_all(b"0\r\n\r\n")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    read_until(&mut stream, &mut raw, "\"done\"").await;
+    let seen = String::from_utf8_lossy(&raw).into_owned();
+    assert!(
+        seen.contains("\"line\":2,\"status\":\"rejected\",\"reason\":\"unauthenticated\""),
+        "{seen}"
+    );
+    assert!(seen.contains("\"accepted\":1"), "{seen}");
+    assert!(!seen.contains(DOOMED), "{seen}");
     assert_nothing_secret_was_logged();
     live.stop().await;
 }
