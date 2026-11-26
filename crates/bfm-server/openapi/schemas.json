@@ -38,6 +38,16 @@
     },
     "additionalProperties": true
   },
+  "Me": {
+    "type": "object",
+    "required": ["id", "name", "kind", "admin"],
+    "properties": {
+      "id": { "type": "string" },
+      "name": { "type": "string" },
+      "kind": { "type": "string", "enum": ["user", "service"] },
+      "admin": { "type": "boolean", "description": "Whether the caller's token holds the catalog scope admin." }
+    }
+  },
   "Health": {
     "type": "object",
     "required": ["ok"],

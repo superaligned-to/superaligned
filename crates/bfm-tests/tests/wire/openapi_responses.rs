@@ -204,6 +204,7 @@ async fn real_responses_match_their_documented_schemas() {
         call(port, "GET", "/v1/health", None).await,
         &d,
     );
+    run("GET /v1/me", call(port, "GET", "/v1/me", None).await, &d);
     run(
         "GET /v1/diagnostics",
         call(port, "GET", "/v1/diagnostics", None).await,

@@ -1,0 +1,221 @@
+use bfm_core::access::{Caller, CatalogScope, CatalogScopes, Token, User, UserKind, token_hash};
+
+use super::{Accounts, PostgresOptions, PostgresStore, open_postgres_storage};
+
+fn target() -> Option<(String, String)> {
+    let Some(url) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL accounts test skipped: BFM_TEST_DATABASE_URL is unset");
+        return None;
+    };
+    Some((url, format!("t_{}", uuid::Uuid::new_v4().simple())))
+}
+
+async fn open(url: &str, schema: &str) -> PostgresStore {
+    open_postgres_storage(PostgresOptions {
+        url: url.to_owned(),
+        schema: Some(schema.to_owned()),
+        cache: None,
+        pool_max: None,
+    })
+    .await
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn user(id: &str, kind: UserKind, disabled: bool) -> User {
+    User {
+        id: id.to_owned(),
+        kind,
+        name: format!("{id} name"),
+        email: (kind == UserKind::User).then(|| format!("{id}@example.com")),
+        disabled,
+    }
+}
+
+fn token(id: &str, user: &str, admin: bool, revoked: bool) -> Token {
+    let catalog = CatalogScopes::default();
+    Token {
+        id: id.to_owned(),
+        user: user.to_owned(),
+        hash: token_hash(&format!("secret-of-{id}")),
+        catalog: if admin {
+            catalog.with(CatalogScope::Admin)
+        } else {
+            catalog
+        },
+        revoked,
+    }
+}
+
+async fn find(accounts: &Accounts, id: &str) -> Option<Caller> {
+    accounts
+        .find(&token_hash(&format!("secret-of-{id}")))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+async fn load(accounts: &Accounts, users: &[User], tokens: &[Token]) {
+    accounts
+        .load(users, tokens)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+async fn stamp(store: &PostgresStore, sql: &str) -> Option<String> {
+    store
+        .backend()
+        .work_client()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .client()
+        .query_one(sql, &[])
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e}"))
+        .get(0)
+}
+
+#[tokio::test]
+async fn a_token_resolves_until_it_is_revoked_its_user_disabled_or_either_removed() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let accounts = Accounts::new(store.clone());
+    assert_eq!(find(&accounts, "t-ada").await, None);
+
+    let ada = user("ada", UserKind::User, false);
+    let bot = user("bot", UserKind::Service, false);
+    load(
+        &accounts,
+        &[ada.clone(), bot.clone()],
+        &[
+            token("t-ada", "ada", true, false),
+            token("t-bot", "bot", false, false),
+        ],
+    )
+    .await;
+    assert_eq!(
+        find(&accounts, "t-ada").await,
+        Some(Caller {
+            user: "ada".to_owned(),
+            kind: UserKind::User,
+            name: "ada name".to_owned(),
+            token: "t-ada".to_owned(),
+            catalog: CatalogScopes::default().with(CatalogScope::Admin),
+        })
+    );
+    let found = find(&accounts, "t-bot").await;
+    assert_eq!(found.as_ref().map(|c| c.kind), Some(UserKind::Service));
+    assert_eq!(
+        found.map(|c| c.catalog.has(CatalogScope::Admin)),
+        Some(false)
+    );
+    assert_eq!(find(&accounts, "t-nobody").await, None);
+
+    let reopened = open(&url, &schema).await;
+    assert!(
+        find(&Accounts::new(reopened.clone()), "t-ada")
+            .await
+            .is_some()
+    );
+    reopened.close().await.unwrap_or_else(|e| panic!("{e}"));
+
+    let both = [ada.clone(), bot.clone()];
+    load(
+        &accounts,
+        &both,
+        &[
+            token("t-ada", "ada", true, true),
+            token("t-bot", "bot", false, false),
+        ],
+    )
+    .await;
+    assert_eq!(find(&accounts, "t-ada").await, None);
+    assert!(find(&accounts, "t-bot").await.is_some());
+    const REVOKED: &str = "select revoked_at::text from tokens where id = 't-ada'";
+    let first = stamp(&store, REVOKED).await;
+    assert!(first.is_some());
+    load(
+        &accounts,
+        &both,
+        &[
+            token("t-ada", "ada", true, true),
+            token("t-bot", "bot", false, false),
+        ],
+    )
+    .await;
+    assert_eq!(stamp(&store, REVOKED).await, first);
+
+    load(
+        &accounts,
+        &[ada.clone(), user("bot", UserKind::Service, true)],
+        &[
+            token("t-ada", "ada", true, false),
+            token("t-bot", "bot", false, false),
+        ],
+    )
+    .await;
+    assert!(find(&accounts, "t-ada").await.is_some());
+    assert_eq!(find(&accounts, "t-bot").await, None);
+
+    load(&accounts, &[ada], &[]).await;
+    assert_eq!(find(&accounts, "t-ada").await, None);
+    load(&accounts, &[], &[]).await;
+    const USERS: &str = "select count(*)::text from users";
+    assert_eq!(stamp(&store, USERS).await.as_deref(), Some("0"));
+
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    crate::tests_support::drop_schema(&url, &schema).await;
+}
+
+#[tokio::test]
+async fn a_removed_user_loses_its_tokens_hashes_may_move_and_a_shared_hash_is_refused() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let accounts = Accounts::new(store.clone());
+    let ada = user("ada", UserKind::User, false);
+    load(
+        &accounts,
+        std::slice::from_ref(&ada),
+        &[token("t-ada", "ada", false, false)],
+    )
+    .await;
+    load(&accounts, &[], &[]).await;
+    assert_eq!(find(&accounts, "t-ada").await, None);
+
+    let (mut one, mut two) = (
+        token("t-one", "ada", false, false),
+        token("t-two", "ada", true, false),
+    );
+    load(
+        &accounts,
+        std::slice::from_ref(&ada),
+        &[one.clone(), two.clone()],
+    )
+    .await;
+    std::mem::swap(&mut one.hash, &mut two.hash);
+    load(&accounts, std::slice::from_ref(&ada), &[one, two]).await;
+    assert_eq!(
+        find(&accounts, "t-one").await.map(|c| c.token).as_deref(),
+        Some("t-two")
+    );
+    assert_eq!(
+        find(&accounts, "t-two")
+            .await
+            .map(|c| c.catalog.has(CatalogScope::Admin)),
+        Some(false)
+    );
+    load(&accounts, &[], &[]).await;
+
+    let mut twin = token("t-twin", "ada", false, false);
+    twin.hash = token_hash("secret-of-t-ada");
+    let refused = accounts
+        .load(&[ada], &[token("t-ada", "ada", false, false), twin])
+        .await;
+    assert!(refused.is_err());
+    assert_eq!(find(&accounts, "t-ada").await, None);
+
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    crate::tests_support::drop_schema(&url, &schema).await;
+}

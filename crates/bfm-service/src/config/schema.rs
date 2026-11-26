@@ -49,6 +49,8 @@ pub(crate) enum Validator {
         trim: bool,
     },
     SignalWords,
+    Users,
+    Tokens,
 }
 
 #[derive(Clone, Copy)]
@@ -112,7 +114,9 @@ const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 const BACKUP_DRIVERS: [&str; 2] = ["none", "filesystem"];
 const LLM_PROVIDERS: [&str; 6] = ["openai", "claude-code", "codex", "opencode", "agy", "pi"];
 
-pub(crate) const FIELDS: [Field; 51] = [
+const AUTH_MODES: [&str; 2] = ["none", "tokens"];
+
+pub(crate) const FIELDS: [Field; 53] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -452,10 +456,22 @@ pub(crate) const FIELDS: [Field; 51] = [
         },
     },
     Field {
-        key: "allow_open_network",
+        key: "auth_mode",
         mutability: Mutability::ReadOnly { registry: 30 },
-        default: Default::Bool(false),
-        validator: Validator::Boolish,
+        default: Default::Str("none"),
+        validator: Validator::Enum(&AUTH_MODES),
+    },
+    Field {
+        key: "users",
+        mutability: Mutability::ReadOnly { registry: 35 },
+        default: Default::None,
+        validator: Validator::Users,
+    },
+    Field {
+        key: "tokens",
+        mutability: Mutability::Secret { registry: 3 },
+        default: Default::None,
+        validator: Validator::Tokens,
     },
     Field {
         key: "signal_words",

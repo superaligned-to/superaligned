@@ -15,7 +15,7 @@ use tokio::task::AbortHandle;
 
 use crate::pipeline::{Head, Server};
 use crate::reply::{Reply, err_reply, fail_reply};
-use crate::seam::{AccessRequest, Admitted, Auth, Call, Grant, Out};
+use crate::seam::{AccessRequest, Admitted, Auth, Call, Fail, Grant, Out};
 use crate::transport::{BrowserGuardInput, ParsedUrl, browser_guard_refusal};
 
 pub const STREAM_PATH: &str = "/v1/ingest/stream";
@@ -191,12 +191,9 @@ impl<G: Auth> Server<G> {
     pub async fn open_stream(self: Arc<Self>, head: Head, body: Incoming) -> StreamOpen {
         match self.admit_stream(&head).await {
             Err(reply) => StreamOpen::Refused(reply),
-            Ok((admitted, grant, url)) => {
+            Ok(_) => {
                 let (tx, rx) = mpsc::channel(ACK_QUEUE);
-                StreamOpen::Open(AckBody::spawn(
-                    rx,
-                    self.pump(admitted, grant, url, body, tx),
-                ))
+                StreamOpen::Open(AckBody::spawn(rx, self.pump(head, body, tx)))
             }
         }
     }
@@ -240,14 +237,7 @@ impl<G: Auth> Server<G> {
         Ok((admitted, grant, url))
     }
 
-    async fn pump(
-        self: Arc<Self>,
-        admitted: Admitted<G::Principal>,
-        grant: Grant,
-        url: ParsedUrl,
-        mut body: Incoming,
-        tx: mpsc::Sender<Bytes>,
-    ) {
+    async fn pump(self: Arc<Self>, head: Head, mut body: Incoming, tx: mpsc::Sender<Bytes>) {
         let limits = self.ingest;
         let mut lines = Lines::default();
         let mut intake = Intake::default();
@@ -274,19 +264,12 @@ impl<G: Auth> Server<G> {
                     }
                 }
                 if intake.batch.len() >= limits.max_batch
-                    && self
-                        .flush(&admitted, &grant, &url, &mut intake, &tx)
-                        .await
-                        .is_break()
+                    && self.flush(&head, &mut intake, &tx).await.is_break()
                 {
                     return;
                 }
             }
-            if self
-                .flush(&admitted, &grant, &url, &mut intake, &tx)
-                .await
-                .is_break()
-            {
+            if self.flush(&head, &mut intake, &tx).await.is_break() {
                 return;
             }
         }
@@ -299,11 +282,7 @@ impl<G: Auth> Server<G> {
                 ControlFlow::Break(halt) => ended = Some(halt),
             }
         }
-        if self
-            .flush(&admitted, &grant, &url, &mut intake, &tx)
-            .await
-            .is_break()
-        {
+        if self.flush(&head, &mut intake, &tx).await.is_break() {
             return;
         }
         let tally = &intake.tally;
@@ -366,9 +345,7 @@ impl<G: Auth> Server<G> {
 
     async fn flush(
         &self,
-        admitted: &Admitted<G::Principal>,
-        grant: &Grant,
-        url: &ParsedUrl,
+        head: &Head,
         intake: &mut Intake,
         tx: &mpsc::Sender<Bytes>,
     ) -> ControlFlow<Halt> {
@@ -381,17 +358,22 @@ impl<G: Auth> Server<G> {
             "items",
             Value::Array(pending.iter().map(|(_, v)| v.clone()).collect()),
         )]);
-        let access = grant.context();
-        let call = Call {
-            key: INGEST_KEY,
-            id: None,
-            principal: &admitted.principal,
-            access: &access,
-            agent: grant.agent.as_ref(),
-            body: &body,
-            url,
+        let out = match self.admit_stream(head).await {
+            Ok((admitted, grant, url)) => {
+                let access = grant.context();
+                let call = Call {
+                    key: INGEST_KEY,
+                    id: None,
+                    principal: &admitted.principal,
+                    access: &access,
+                    agent: grant.agent.as_ref(),
+                    body: &body,
+                    url: &url,
+                };
+                self.backend.call(&call).await
+            }
+            Err(reply) => Err(Fail::new(reply.status, "the caller is no longer admitted")),
         };
-        let out = self.backend.call(&call).await;
         let mut credit = 0.0;
         let mut retry_after = None;
         match out {

@@ -350,7 +350,7 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
         let response = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             request(
-                live.aclp_addr.port(),
+                live.aclp_addr.map_or(0, |addr| addr.port()),
                 "/aclp",
                 json!({
                     "jsonrpc": "2.0",

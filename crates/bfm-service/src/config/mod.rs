@@ -99,6 +99,7 @@ impl std::fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+mod auth;
 mod env;
 pub mod ingest;
 mod parse;
@@ -106,11 +107,11 @@ pub(crate) mod schema;
 mod stored;
 pub(crate) mod validate;
 
-pub use env::env_config;
+pub use env::{ADMIN_TOKEN_ENV, env_config};
 pub use parse::{
-    BackupDriver, CacheDriver, Config, EmbeddingDriver, LlmProvider, LogLevel, StorageDriver,
-    config_invariant, home_config_path, is_loopback_host, is_private_host, load_config_file,
-    parse_config, read_config_path,
+    AuthMode, BackupDriver, CacheDriver, Config, EmbeddingDriver, LlmProvider, LogLevel,
+    StorageDriver, config_invariant, home_config_path, is_loopback_host, is_private_host,
+    load_config_file, parse_config, read_config_path,
 };
 pub use schema::{config_key_count, config_keys};
 pub use stored::stored_settings_refusal;

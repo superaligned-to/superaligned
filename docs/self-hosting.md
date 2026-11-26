@@ -10,21 +10,24 @@ The repository ships a `compose.yml` with `bfm-server` and a pgvector PostgreSQL
 git clone git@github.com:superaligned-to/bfm.git
 cd bfm
 export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+export BFM_ADMIN_TOKEN="$(openssl rand -hex 32)"
 docker compose up -d --build --wait
 curl -i http://127.0.0.1:8787/readyz
+curl -s http://127.0.0.1:8787/v1/me -H "authorization: Bearer $BFM_ADMIN_TOKEN"
 ```
 
-`/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. `--build` builds the image locally as `ghcr.io/superaligned-to/bfm:local`. To run a released image instead, use `BFM_VERSION=0.2.0 docker compose up -d --no-build --wait`; releases are tagged `ghcr.io/superaligned-to/bfm:<version>` for amd64 and arm64. The port is published on loopback only. The server has no authentication yet and treats every caller as an administrator, so it refuses to listen on a non-loopback address unless `BFM_ALLOW_OPEN_NETWORK=true` is set; `compose.yml` sets it because the container must listen on `0.0.0.0`, and that is safe only while every machine that can reach the port is trusted. Edit the `ports` entry in `compose.yml` to use a host port other than `8787`.
+`/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. `--build` builds the image locally as `ghcr.io/superaligned-to/bfm:local`. To run a released image instead, use `BFM_VERSION=0.2.0 docker compose up -d --no-build --wait`; releases are tagged `ghcr.io/superaligned-to/bfm:<version>` for amd64 and arm64. The port is published on loopback only. The image runs with `BFM_AUTH_MODE=tokens`, so every `/v1` and `/mcp` request needs the header `Authorization: Bearer <token>`; `BFM_ADMIN_TOKEN` is the token of the account `admin`, and `/v1/me` answers that account. Keep the token: the server stores only its SHA-256. Edit the `ports` entry in `compose.yml` to use a host port other than `8787`.
 
 Check that it works: link two facts to one entity, look at the graph, and recall through the link.
 
 ```bash
+auth="authorization: Bearer $BFM_ADMIN_TOKEN"
 for fact in 'Orbit stores everything in PostgreSQL 18.' 'Orbit deploys go through Coolify.'; do
-  curl -s http://127.0.0.1:8787/v1/memories -H 'content-type: application/json' \
+  curl -s http://127.0.0.1:8787/v1/memories -H "$auth" -H 'content-type: application/json' \
     -d "{\"content\":\"$fact\",\"category\":\"fact\",\"entityRef\":\"project:orbit\"}"
 done
-curl -s http://127.0.0.1:8787/v1/graph | jq '.edges'
-curl -s http://127.0.0.1:8787/v1/recalls -H 'content-type: application/json' \
+curl -s http://127.0.0.1:8787/v1/graph -H "$auth" | jq '.edges'
+curl -s http://127.0.0.1:8787/v1/recalls -H "$auth" -H 'content-type: application/json' \
   -d '{"prompt":"How do we ship Orbit?"}' | jq -r .context
 ```
 
@@ -47,13 +50,17 @@ services:
 
 Export both keys, then run `docker compose up -d --wait` again. `BFM_LLM_API_KEY` turns on extraction. Embeddings stay off until you delete the embedding driver line from the `environment` block of `compose.yml`. Point `BFM_LLM_BASE_URL` and `BFM_EMBEDDING_BASE_URL` at any OpenAI-compatible endpoint.
 
-## No authentication
+## Authentication
 
-This server has no login: it admits every caller that reaches it, with full access. Publish the port on loopback or a private network, or put it behind a proxy that authenticates callers. Sign-in and users are not built yet.
+The image sets `BFM_AUTH_MODE=tokens`. A request to `/v1` or `/mcp` without the bearer token of an account answers `401` with code `unauthenticated`; `/healthz` and `/readyz` need no token. The token is looked up on every request.
+
+`BFM_ADMIN_TOKEN` declares one account, `admin`, whose token it is. It must be at least 32 letters, digits, `_` or `-`; `openssl rand -hex 32` makes one. The server refuses to start in this mode without an administrator, and prints that it needs one. To change the token, set a new value and restart: the old token stops working at that start. More accounts need a config file, which `bfm serve` reads and `bfm-server` does not; see [configuration.md](configuration.md#authentication).
+
+`BFM_AUTH_MODE=none` admits every caller as an administrator. It is accepted on a loopback `BFM_LISTEN_ADDRESS` only, so it cannot serve from a container, and it is refused while `BFM_ADMIN_TOKEN` is set. The ACLP listener for agent hooks runs only in that mode.
 
 ## Environment reference
 
-`bfm-server` reads no config file. Every setting is an environment variable, and an empty or whitespace-only value counts as unset. Secrets are `BFM_DATABASE_URL`, `BFM_LLM_API_KEY` and `BFM_EMBEDDING_API_KEY`.
+`bfm-server` reads no config file. Every setting is an environment variable, and an empty or whitespace-only value counts as unset. Secrets are `BFM_DATABASE_URL`, `BFM_ADMIN_TOKEN`, `BFM_LLM_API_KEY` and `BFM_EMBEDDING_API_KEY`.
 
 | Variable                   | Default             | Rule                                                                                      |
 | -------------------------- | ------------------- | ----------------------------------------------------------------------------------------- |
@@ -69,7 +76,8 @@ This server has no login: it admits every caller that reaches it, with full acce
 | `BFM_EMBEDDING_DIMENSIONS` | none                | Integer                                                                                   |
 | `BFM_LISTEN_ADDRESS`       | `0.0.0.0`           | An IP address; `localhost` is refused                                                     |
 | `BFM_LISTEN_PORT`          | `8787`              | The image sets `8787`                                                                     |
-| `BFM_ALLOW_OPEN_NETWORK`   | `false`             | Required as `true` to listen on a non-loopback address; the server has no authentication  |
+| `BFM_AUTH_MODE`            | `none`              | `none` or `tokens`; the image sets `tokens`. `none` needs a loopback listen address       |
+| `BFM_ADMIN_TOKEN`          | none                | Required with `tokens`. The bearer token of the account `admin`, 32 characters or more    |
 | `BFM_PUBLIC_URL`           | none                | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy) |
 | `BFM_PG_POOL_MAX`          | `10`                | Largest connection pool, 4 to 1000                                                        |
 | `BFM_HTTP_MAX_CONNECTIONS` | `64`                | Open HTTP connections, 1 to 65535                                                         |
@@ -121,7 +129,7 @@ An unreadable `sslrootcert` file stops the boot with an error.
 | ------------ | ------------------------------------------------------- |
 | `/healthz`   | Liveness. Always `200` while the process runs           |
 | `/readyz`    | Readiness. `200` `{"ok":true}`, or `503` `{"ok":false}` |
-| `/v1/health` | Details, including the database state                   |
+| `/v1/health` | Details, including the database state; needs the token  |
 
 When `/readyz` answers `503`, the server log line `not ready` lists the reasons: `database_unreachable`, `schema_stale` or `embeddings_warming`. The image's Docker `HEALTHCHECK` runs `bfm-server probe`, which calls `/readyz` on `BFM_LISTEN_PORT`.
 
@@ -154,13 +162,13 @@ bfm.example.com {
 }
 ```
 
-Caddy passes the original `Host` through, so no other setting is needed. The server has no login, so add authentication in the proxy, such as `basic_auth` or a forward-auth service, before exposing it.
+Caddy passes the original `Host` through, so no other setting is needed. Clients still send the bearer token, so serve the public address over TLS only.
 
 ## Coolify
 
 Create a Docker Compose resource from this repository and select `compose.yml`.
 
-1. Set `POSTGRES_PASSWORD` and `BFM_PUBLIC_URL` as environment variables, and the provider keys if you use them.
+1. Set `POSTGRES_PASSWORD`, `BFM_ADMIN_TOKEN` and `BFM_PUBLIC_URL` as environment variables, and the provider keys if you use them.
 2. Assign your domain to the `bfm` service on port `8787`.
 3. Set the health check path to `/readyz`.
 
@@ -181,7 +189,7 @@ services:
       BFM_METRICS_LISTEN: 0.0.0.0:9464
 ```
 
-A non-loopback metrics address also needs `BFM_ALLOW_OPEN_NETWORK=true`.
+A non-loopback metrics address is accepted only with `BFM_AUTH_MODE=tokens`. The metrics listener itself asks for no token.
 
 `GET /metrics` on that listener returns Prometheus text format 0.0.4. The public listener never serves it, so do not publish port `9464` to the internet: leave it out of `ports` and let Prometheus reach it over the private network. The families are listed in [configuration.md](configuration.md#metrics). To check it from the host, run `docker run --rm --network <project>_default alpine wget -qO- http://bfm:9464/metrics`, where `<project>` is the Compose project name.
 
@@ -197,5 +205,5 @@ Logs are one JSON object per line on stdout, with `ts`, `level`, `component` and
 - Tuning settings became constants. A configuration that still holds a removed key fails with `Unrecognized key(s)` and names the key; delete it. [configuration.md](configuration.md) lists the settings that remain.
 - `ui_origins` is replaced by `public_url`. Browser access from other origins is removed, with the dashboard.
 - Settings are no longer stored in the database. A store that still holds a settings document refuses to start and prints the lines to copy into the config file and the SQL that deletes the document. Per-agent overrides are gone.
-- A server on a non-loopback address needs `BFM_ALLOW_OPEN_NETWORK=true`.
+- A server on a non-loopback address needs `BFM_AUTH_MODE=tokens` and an administrator token. `BFM_ALLOW_OPEN_NETWORK` was removed.
 - `POST /v1/purges` with `apply: true` needs `expect`, the count a dry run returned.

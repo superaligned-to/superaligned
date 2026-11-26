@@ -1,10 +1,11 @@
 //! Reading the engine config from environment variables.
 
+use bfm_core::access::{CatalogScope, token_hash};
 use bfm_core::compat::{Env, env_value};
 use bfm_core::json::num;
 use serde_json::{Map, Value};
 
-use bfm_core::json::s;
+use bfm_core::json::{obj, s};
 
 pub(super) struct EnvKey {
     pub name: &'static str,
@@ -22,7 +23,7 @@ pub(super) const ENV_KEYS: [EnvKey; 18] = [
     ek("BFM_LOG_LEVEL", "log_level", true),
     ek("BFM_LISTEN_ADDRESS", "listen_address", false),
     ek("BFM_LISTEN_PORT", "listen_port", false),
-    ek("BFM_ALLOW_OPEN_NETWORK", "allow_open_network", false),
+    ek("BFM_AUTH_MODE", "auth_mode", false),
     ek("BFM_PUBLIC_URL", "public_url", false),
     ek("BFM_LLM_BASE_URL", "llm_base_url", false),
     ek("BFM_MODEL_FAST", "model_fast", false),
@@ -36,6 +37,10 @@ pub(super) const ENV_KEYS: [EnvKey; 18] = [
     ek("BFM_PROJECTION_MEMORY_MB", "projection_memory_mb", false),
     ek("BFM_DEFAULT_ONTOLOGY", "default_ontology", false),
 ];
+
+pub const ADMIN_TOKEN_ENV: &str = "BFM_ADMIN_TOKEN";
+
+const ADMIN: &str = "admin";
 
 pub(super) fn trimmed(env: &Env, name: &str) -> Option<String> {
     env_value(env, name)
@@ -59,6 +64,24 @@ pub fn env_config(env: &Env, data_dir: &str, storage_driver: &str) -> Value {
         };
         m.insert(e.key.to_owned(), s(&v));
     }
+    if let Some(token) = trimmed(env, ADMIN_TOKEN_ENV) {
+        m.insert(
+            "users".to_owned(),
+            Value::Array(vec![obj(vec![("id", s(ADMIN)), ("name", s(ADMIN))])]),
+        );
+        m.insert(
+            "tokens".to_owned(),
+            Value::Array(vec![obj(vec![
+                ("id", s(ADMIN)),
+                ("user", s(ADMIN)),
+                ("hash", s(&token_hash(&token))),
+                (
+                    "catalog",
+                    Value::Array(vec![s(CatalogScope::Admin.as_str())]),
+                ),
+            ])]),
+        );
+    }
     Value::Object(m)
 }
 
@@ -67,7 +90,7 @@ mod tests {
     use bfm_core::compat::env_of;
 
     use super::*;
-    use crate::config::{Config, parse_config};
+    use crate::config::{AuthMode, Config, parse_config};
 
     fn cfg_of(pairs: &[(&str, &str)]) -> Result<Config, String> {
         let env: Env = pairs
@@ -92,11 +115,36 @@ mod tests {
     }
 
     #[test]
-    fn the_open_network_override_is_off_until_set() {
+    fn auth_is_off_until_the_mode_is_set_and_other_modes_are_refused() {
         let unset = cfg_of(&[]).unwrap_or_else(|e| panic!("{e}"));
-        assert!(!unset.allow_open_network);
-        let set = cfg_of(&[("BFM_ALLOW_OPEN_NETWORK", "true")]).unwrap_or_else(|e| panic!("{e}"));
-        assert!(set.allow_open_network);
+        assert_eq!(unset.auth_mode, AuthMode::None);
+        assert!(unset.users.is_empty() && unset.tokens.is_empty());
+        let set = cfg_of(&[("BFM_AUTH_MODE", "tokens")]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(set.auth_mode, AuthMode::Tokens);
+        assert!(!set.has_admin());
+        let e = cfg_of(&[("BFM_AUTH_MODE", "oidc")])
+            .err()
+            .unwrap_or_default();
+        assert!(e.contains("auth_mode"), "{e}");
+    }
+
+    #[test]
+    fn the_admin_token_declares_one_admin_by_its_hash() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let cfg = cfg_of(&[("BFM_AUTH_MODE", "tokens"), (ADMIN_TOKEN_ENV, token)])
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(cfg.has_admin());
+        assert_eq!(cfg.users.len(), 1);
+        assert_eq!(cfg.users[0].id, "admin");
+        assert_eq!(cfg.tokens.len(), 1);
+        assert_eq!(cfg.tokens[0].user, "admin");
+        assert_eq!(cfg.tokens[0].hash, token_hash(token));
+        assert!(!cfg.to_json_value().to_string().contains(token));
+        let e = cfg_of(&[(ADMIN_TOKEN_ENV, token)])
+            .err()
+            .unwrap_or_default();
+        assert!(e.starts_with("accounts are declared"), "{e}");
+        assert!(!e.contains(token), "{e}");
     }
 
     #[test]

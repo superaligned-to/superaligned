@@ -18,11 +18,12 @@ BFM by superaligned is pre-1.0. Security fixes are applied to the latest code on
 
 ## Local access
 
-The service has no authentication. Every request to it is an
-administrator, so it binds to loopback by default. A non-loopback
-`listen_address`, or the self-host image, gives every client that can reach the
-port full access: restrict the network path or put an authenticating proxy in
-front of it.
+With `auth_mode = "none"`, the default, the service has no authentication:
+every request to it is an administrator, so it listens on loopback only and
+refuses to start on another address. A non-loopback `listen_address` and the
+self-host image need `auth_mode = "tokens"`, where every request carries the
+bearer token of a declared account and the server stores only the token's
+SHA-256.
 
 ## Secret handling
 

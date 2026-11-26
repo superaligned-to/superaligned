@@ -6,6 +6,14 @@
     "summary": "Liveness, plus recent problems and provider settings for callers that may see them",
     "responses": { "200": { "ref": "Health" } }
   },
+  "GET /v1/me": {
+    "operationId": "me",
+    "tag": "system",
+    "coverage": "full",
+    "summary": "The account the caller was admitted as",
+    "description": "A server that requires no token answers the local account, an administrator with the id local.",
+    "responses": { "200": { "ref": "Me" } }
+  },
   "GET /v1/diagnostics": {
     "operationId": "diagnostics",
     "tag": "system",

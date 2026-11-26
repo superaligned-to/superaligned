@@ -22,7 +22,8 @@ COPY --from=server /out/bfm-server /usr/local/bin/bfm-server
 COPY --from=server --chown=65532:65532 /empty /data
 ENV BFM_DATA_DIR=/data \
     BFM_LISTEN_ADDRESS=0.0.0.0 \
-    BFM_LISTEN_PORT=8787
+    BFM_LISTEN_PORT=8787 \
+    BFM_AUTH_MODE=tokens
 VOLUME /data
 USER 65532:65532
 EXPOSE 8787

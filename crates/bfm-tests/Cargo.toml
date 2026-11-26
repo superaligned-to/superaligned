@@ -228,3 +228,7 @@ path = "tests/service/log_scale.rs"
 [[test]]
 name = "wire_openapi_responses"
 path = "tests/wire/openapi_responses.rs"
+
+[[test]]
+name = "wire_token_auth"
+path = "tests/wire/token_auth.rs"

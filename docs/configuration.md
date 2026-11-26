@@ -167,11 +167,10 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 | `postgres-embedded` (default) | Managed PostgreSQL cluster under `<data_dir>/postgres`; binaries shared in `~/.bfm/postgres` |
 | `postgres`                    | The database named by `database_url`                                                         |
 
-| Key                    | Default | Meaning                                                                                                                                     |
-| ---------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pg_pool_max`          | `10`    | Largest PostgreSQL connection pool, 4 to 1000; read-only                                                                                    |
-| `http_max_connections` | `64`    | Open HTTP connections `bfm serve` accepts, 1 to 65535; read-only                                                                            |
-| `allow_open_network`   | `false` | Allows a non-loopback `listen_address` or metrics address; the server has no authentication, so set it only on a trusted network; read-only |
+| Key                    | Default | Meaning                                                          |
+| ---------------------- | ------- | ---------------------------------------------------------------- |
+| `pg_pool_max`          | `10`    | Largest PostgreSQL connection pool, 4 to 1000; read-only         |
+| `http_max_connections` | `64`    | Open HTTP connections `bfm serve` accepts, 1 to 65535; read-only |
 
 `bfm-server` is the Docker image's binary. It runs on PostgreSQL only and exits with an error when `BFM_STORAGE_DRIVER` is `postgres-embedded`. It reads no config file; these variables build its configuration, and `BFM_DATABASE_URL`, `BFM_LLM_API_KEY` and `BFM_EMBEDDING_API_KEY` supply the secrets. The full variable reference and the deployment guide are in [self-hosting.md](self-hosting.md).
 
@@ -182,7 +181,7 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 | `BFM_LOG_LEVEL`            | `log_level`            | `info`              |
 | `BFM_LISTEN_ADDRESS`       | `listen_address`       | `0.0.0.0`           |
 | `BFM_LISTEN_PORT`          | `listen_port`          | `8787`              |
-| `BFM_ALLOW_OPEN_NETWORK`   | `allow_open_network`   | `false`             |
+| `BFM_AUTH_MODE`            | `auth_mode`            | `none`              |
 | `BFM_PUBLIC_URL`           | `public_url`           | none                |
 | `BFM_LLM_BASE_URL`         | `llm_base_url`         | none                |
 | `BFM_MODEL_FAST`           | `model_fast`           | none                |
@@ -198,7 +197,7 @@ Each request logs one `request` line at `info` with `method`, `route` (the route
 
 Only `BFM_STORAGE_DRIVER`, `BFM_CACHE_DRIVER` and `BFM_LOG_LEVEL` override a config file; the other variables apply only when `bfm-server` builds its configuration. An empty or whitespace-only value counts as unset.
 
-`bfm-server` has no authentication. It refuses to start on a non-loopback address unless `BFM_ALLOW_OPEN_NETWORK=true`. Requests are accepted only for loopback hosts and the host of `BFM_PUBLIC_URL`.
+`bfm-server` also reads `BFM_ADMIN_TOKEN`, the bearer token of an account `admin` with the catalog scope `admin`; it is the only account that binary can declare. Requests are accepted only for loopback hosts and the host of `BFM_PUBLIC_URL`.
 
 Storage is PostgreSQL only. BFM keeps its tables in the schema `bfm`; add `?schema=<name>` to `database_url` to use another schema of the same database. To move a store between databases, take a snapshot with `bfm backup now` and restore it with `bfm backup restore <id> --into <config>`. Inference and embedding calls go to the providers you configure; embeddings are optional.
 
@@ -213,6 +212,40 @@ Recall and `GET /v1/graph` read each graph from a projection held in memory: its
 A projection's size is an estimate taken when it is built, from its record, content, node and edge counts. When the graphs together pass the budget, the least recently used graph's projections are dropped and rebuilt on its next read. The graph being read is never dropped, so a single graph larger than the budget still loads.
 
 A projection holds the current revision only. `asOf` is valid time and filters that projection's facts. A read as of an earlier revision is answered from SQL and builds no projection.
+
+## Authentication
+
+| Key         | Default | Meaning                                                                                                  |
+| ----------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `auth_mode` | `none`  | `none` or `tokens`; read-only                                                                            |
+| `users`     | none    | The accounts of `tokens` mode, one `[[users]]` table each; read-only                                     |
+| `tokens`    | none    | Their bearer tokens, one `[[tokens]]` table each; a secret, reported as set or unset and never read back |
+
+`auth_mode = "none"` admits every caller as the local administrator. It is accepted on a loopback `listen_address` and a loopback metrics address only, and `allow_open_network`, which lifted that rule, was removed. A config that declares `users` or `tokens` in this mode is refused when it loads.
+
+`auth_mode = "tokens"` requires `Authorization: Bearer <token>` on every `/v1` and `/mcp` request and answers `401` with code `unauthenticated` otherwise; `/healthz` and `/readyz` need no token. A non-loopback `listen_address` is allowed, and the ACLP listener does not start. Any other `auth_mode` is refused when the config loads.
+
+```toml
+auth_mode = "tokens"
+
+[[users]]
+id = "ada"                  # 1 to 64 lowercase letters, digits, _ or -; not local or worker
+name = "Ada Lovelace"
+kind = "user"               # or "service"; "user" when omitted
+email = "ada@example.com"   # optional
+disabled = false            # optional; true refuses every token of the user
+
+[[tokens]]
+id = "ada-laptop"
+user = "ada"
+hash = "<64 hex characters>"  # SHA-256 of the token
+catalog = ["admin"]         # optional; "admin" makes the token an administrator's
+revoked = false             # optional; true refuses the token
+```
+
+The file holds the SHA-256 of a token, never the token. Make a token and its hash with `token="$(openssl rand -hex 32)"` and `printf %s "$token" | shasum -a 256`, and give the token to the client.
+
+The server refuses to start in this mode unless one token that is not revoked, of a user that is not disabled, has `catalog = ["admin"]`. The declared accounts replace the stored ones at every start, so an account or token removed from the file stops working at the next start. A token is looked up on every request. `GET /v1/me` answers the caller's `id`, `name`, `kind` and `admin`.
 
 ## Ingest queue
 

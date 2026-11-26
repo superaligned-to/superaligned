@@ -7,12 +7,14 @@ use std::path::Path;
 use bfm_core::json::num;
 use serde_json::{Map, Value};
 
+use super::auth::{tokens_json, tokens_of, unowned_token, users_json, users_of};
 use super::env::{ENV_KEYS, trimmed};
 #[cfg(test)]
 use super::schema::Default;
 use super::schema::{FIELDS, config_fields};
 use super::validate::{default_value, validate};
 use super::{ConfigError, SECRET_ENV, expand_tilde, join_path, secret_env_value};
+use bfm_core::access::{CatalogScope, Token, User};
 use bfm_core::compat::Env;
 
 macro_rules! enum_field {
@@ -60,6 +62,7 @@ enum_field!(
     Agy => "agy",
     Pi => "pi",
 );
+enum_field!(AuthMode, None => "none", Tokens => "tokens");
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -104,7 +107,9 @@ pub struct Config {
     pub backup_keep_daily: u32,
     pub backup_keep_weekly: u32,
     pub backup_pg_dump: bool,
-    pub allow_open_network: bool,
+    pub auth_mode: AuthMode,
+    pub users: Vec<User>,
+    pub tokens: Vec<Token>,
     pub backup_ingest_log_archive_days: u32,
     pub pg_pool_max: u32,
     pub http_max_connections: u32,
@@ -220,7 +225,9 @@ impl Config {
             backup_keep_daily: number_of(object, "backup_keep_daily"),
             backup_keep_weekly: number_of(object, "backup_keep_weekly"),
             backup_pg_dump: bool_of(object, "backup_pg_dump"),
-            allow_open_network: bool_of(object, "allow_open_network"),
+            auth_mode: AuthMode::parse(enum_of("auth_mode")).unwrap_or(AuthMode::None),
+            users: users_of(object),
+            tokens: tokens_of(object),
             backup_ingest_log_archive_days: number_of(object, "backup_ingest_log_archive_days"),
             pg_pool_max: number_of(object, "pg_pool_max"),
             http_max_connections: number_of(object, "http_max_connections"),
@@ -392,6 +399,23 @@ impl Config {
             self.ingest_log_retention_days,
             &self.profiles,
         )
+        .or_else(|| unowned_token(&self.users, &self.tokens))
+        .or_else(|| {
+            let ignored = self.auth_mode == AuthMode::None
+                && !(self.users.is_empty() && self.tokens.is_empty());
+            ignored.then(|| {
+                "accounts are declared (users, tokens or BFM_ADMIN_TOKEN), but auth_mode \"none\" would admit every caller without them: set auth_mode = \"tokens\" (BFM_AUTH_MODE=tokens) or remove them".to_owned()
+            })
+        })
+    }
+
+    #[must_use]
+    pub fn has_admin(&self) -> bool {
+        self.tokens.iter().any(|t| {
+            !t.revoked
+                && t.catalog.has(CatalogScope::Admin)
+                && self.users.iter().any(|u| u.id == t.user && !u.disabled)
+        })
     }
 }
 
@@ -725,7 +749,16 @@ impl Config {
             "projection_memory_mb",
             num(f64::from(self.projection_memory_mb)),
         );
-        put("allow_open_network", Value::Bool(self.allow_open_network));
+        put(
+            "auth_mode",
+            Value::String(self.auth_mode.as_str().to_owned()),
+        );
+        if !self.users.is_empty() {
+            put("users", users_json(&self.users));
+        }
+        if !self.tokens.is_empty() {
+            put("tokens", tokens_json(&self.tokens));
+        }
         if let Some(words) = &self.signal_words {
             put("signal_words", words.clone());
         }
@@ -853,6 +886,67 @@ mod tests {
         assert!(
             error_of(r#"{"backup_time_of_day":"25:00"}"#)
                 .contains("backup_time_of_day must be HH:MM")
+        );
+    }
+
+    #[test]
+    fn auth_mode_and_declared_accounts_survive_a_write_and_reparse() {
+        let hash = "ab".repeat(32);
+        let raw = format!(
+            r#"{{"auth_mode":"tokens",
+                "users":[{{"id":"ada","name":"Ada","email":"ada@example.com"}},
+                         {{"id":"bot","kind":"service","name":"Bot","disabled":true}}],
+                "tokens":[{{"id":"t1","user":"ada","hash":"{hash}","catalog":["admin"]}},
+                          {{"id":"t2","user":"bot","hash":"{}","revoked":true}}]}}"#,
+            "cd".repeat(32)
+        );
+        let cfg = parse(&raw).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(cfg.auth_mode, super::AuthMode::Tokens);
+        assert!(cfg.has_admin());
+        let written = cfg.to_json_value();
+        assert_eq!(parse(&written.to_string()).as_ref(), Ok(&cfg));
+        let toml = bfm_core::toml_json::to_string(&written);
+        assert!(
+            toml.contains("[[users]]") && toml.contains("[[tokens]]"),
+            "{toml}"
+        );
+        let reread = bfm_core::toml_json::parse(&toml).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            parse_config(&reread, &Env::new(), "/fixture-home").as_ref(),
+            Ok(&cfg)
+        );
+    }
+
+    #[test]
+    fn other_auth_modes_ownerless_tokens_and_the_removed_override_are_refused() {
+        assert!(error_of(r#"{"auth_mode":"oidc"}"#).contains(
+            "auth_mode: Invalid enum value. Expected 'none' | 'tokens', received 'oidc'"
+        ));
+        assert!(
+            error_of(r#"{"allow_open_network":true}"#)
+                .contains("Unrecognized key(s) in object: 'allow_open_network'")
+        );
+        let orphan = format!(
+            r#"{{"users":[],"tokens":[{{"id":"t1","user":"bob","hash":"{}"}}]}}"#,
+            "ab".repeat(32)
+        );
+        assert_eq!(
+            error_of(&orphan),
+            "token t1 names user bob, which users does not declare"
+        );
+        let unused = r#"{"users":[{"id":"ada","name":"Ada"}]}"#;
+        assert!(
+            error_of(unused).starts_with(
+                "accounts are declared (users, tokens or BFM_ADMIN_TOKEN), but auth_mode \"none\""
+            ),
+            "{}",
+            error_of(unused)
+        );
+        let cfg = parse(r#"{"auth_mode":"tokens"}"#).unwrap_or_else(|error| panic!("{error}"));
+        assert!(!cfg.has_admin());
+        assert_eq!(
+            parse("{}").map(|cfg| cfg.auth_mode),
+            Ok(super::AuthMode::None)
         );
     }
 

@@ -5,14 +5,17 @@ use std::time::Duration;
 
 use bfm_core::compat::{Env, env_value, process_env};
 use bfm_core::json::num;
-use bfm_service::config::{CacheDriver, Config, StorageDriver};
+use bfm_core::scrub::scrub_text;
+use bfm_service::config::{AuthMode, CacheDriver, Config, StorageDriver};
 use bfm_service::embeddings::vector_store::import_pg_sidecars;
 use bfm_service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
 use bfm_service::sanitize::{NeverStoreRule, parse_never_store};
 use bfm_service::service::{Clock, GraphServices, ServiceDeps};
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use bfm_store::port::StorageLike;
-use bfm_store::postgres::{Graphs, PostgresOptions, PostgresStorage, open_postgres_storage};
+use bfm_store::postgres::{
+    Accounts, Graphs, PostgresOptions, PostgresStorage, open_postgres_storage,
+};
 use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, bind_state_store};
 use bfm_store::schema::DEFAULT_GRAPH;
@@ -21,6 +24,7 @@ use bfm_worker::llm::Transport;
 use bfm_worker::llm::select::keyless_public_endpoint;
 use bfm_worker::service::{IDLE_FLUSH_INTERVAL, Worker, WorkerDeps};
 use serde_json::Value;
+use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -29,8 +33,9 @@ use crate::boot_llm::{build_client, models_cell};
 use crate::boot_observe;
 use crate::local::LocalAuth;
 use crate::pipeline::{Server, ServerCfg};
-use crate::seam::{Auth, Backend};
+use crate::seam::{Auth, Backend, Identity};
 use crate::serve::{listen, serve};
+use crate::token::TokenAuth;
 use crate::transport::guard_policy_for;
 use bfm_core::log;
 
@@ -87,7 +92,8 @@ fn fail<E: std::fmt::Display>(e: E) -> BootError {
 
 pub struct Booted {
     pub addr: SocketAddr,
-    pub aclp_addr: SocketAddr,
+    /// `None` when requests need a token: the ACLP listener then stays off.
+    pub aclp_addr: Option<SocketAddr>,
     pub metrics_addr: Option<SocketAddr>,
     stop: watch::Sender<bool>,
     tasks: Vec<JoinHandle<()>>,
@@ -151,8 +157,11 @@ pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 ///
 /// Fails when exposure, storage, settings or the listener cannot be set up.
 pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> {
-    if !cfg.allow_open_network && !loopback(&cfg.listen_address) {
+    if cfg.auth_mode == AuthMode::None && !loopback(&cfg.listen_address) {
         return Err(open_network("listen_address", &cfg.listen_address));
+    }
+    if cfg.auth_mode == AuthMode::Tokens && !cfg.has_admin() {
+        return Err(BootError(NO_ADMIN.to_owned()));
     }
     log::reset_problems();
     log::set_level(log::Level::parse(cfg.log_level.as_str()).unwrap_or(log::Level::Info));
@@ -193,6 +202,17 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
                     store.schema(),
                 )));
             }
+            let accounts = match cfg.auth_mode {
+                AuthMode::None => None,
+                AuthMode::Tokens => {
+                    let accounts = Accounts::new(store.clone());
+                    accounts
+                        .load(&cfg.users, &cfg.tokens)
+                        .await
+                        .map_err(|e| BootError(scrub_text(&e.to_string())))?;
+                    Some(accounts)
+                }
+            };
             phase("store open", &mut at);
             let vectors = ensure_vector_schema(&store).await.map_err(fail)?;
             phase("vector schema", &mut at);
@@ -215,7 +235,8 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
                     cache.close().await;
                 })
             });
-            let booted = assemble(cfg, opts, storage, Arc::clone(&graphs), closer).await?;
+            let booted =
+                assemble(cfg, opts, storage, Arc::clone(&graphs), accounts, closer).await?;
             graphs
                 .record_default_ontology(&ontology)
                 .await
@@ -238,10 +259,83 @@ fn loopback(addr: &str) -> bool {
         })
 }
 
+const NO_ADMIN: &str = "auth_mode \"tokens\" needs an administrator: declare a user and a token of it with catalog = [\"admin\"], neither disabled nor revoked, or set BFM_ADMIN_TOKEN for bfm-server";
+
 fn open_network(key: &str, addr: &str) -> BootError {
     BootError(format!(
-        "{key} {addr} is not a loopback address and this server has no authentication: every caller is an administrator. Use a loopback address, or set allow_open_network = true (BFM_ALLOW_OPEN_NETWORK=true) when every machine that can reach it is trusted"
+        "{key} {addr} is not a loopback address, and auth_mode \"none\" admits every caller as an administrator. Use a loopback address, or set auth_mode = \"tokens\" (BFM_AUTH_MODE=tokens) and declare an administrator"
     ))
+}
+
+async fn listen_aclp(cfg: &Config, opts: &BootOpts, port: u16) -> Result<TcpListener, BootError> {
+    let aclp_port = match opts.aclp_port {
+        Some(p) => p,
+        None if cfg.aclp_listen_port.is_some() => cfg
+            .aclp_port()
+            .ok_or_else(|| fail("aclp_listen_port is out of range"))?,
+        None if port == 0 => 0,
+        None => port
+            .checked_add(1)
+            .ok_or_else(|| fail("set aclp_listen_port: listen_port has no next port"))?,
+    };
+    listen("127.0.0.1", aclp_port).await.map_err(|e| {
+        fail(format!(
+            "ACLP endpoint 127.0.0.1:{aclp_port} (aclp_listen_port): {e}"
+        ))
+    })
+}
+
+/// Serves HTTP, and ACLP when its listener is bound, as `auth` admits.
+/// Answers the tasks and the namespaces to warm.
+fn spawn_listeners<S, G>(
+    auth: G,
+    backend: ServiceBackend<S>,
+    http: TcpListener,
+    aclp: Option<TcpListener>,
+    cfg: &Config,
+    rx: &watch::Receiver<bool>,
+) -> (Vec<JoinHandle<()>>, Vec<String>)
+where
+    S: StorageLike + 'static,
+    G: Auth,
+    G::Principal: Identity,
+{
+    let grant = auth.internal("local");
+    let warm = grant.read_namespaces.clone();
+    let aclp = aclp.map(|listener| {
+        let backend: Arc<dyn Backend> = Arc::new(backend.clone());
+        (listener, backend, auth.aclp_authorization())
+    });
+    let server = Arc::new(Server::new(
+        auth,
+        Arc::new(backend),
+        ServerCfg {
+            policy: guard_policy_for(cfg),
+            ingest: crate::IngestLimits::of(cfg),
+        },
+    ));
+    let mut stop = rx.clone();
+    let mut tasks = vec![tokio::spawn(serve(
+        http,
+        server,
+        async move {
+            stopped(&mut stop).await;
+        },
+        cfg.http_max_connections as usize,
+    ))];
+    if let Some((listener, backend, authorization)) = aclp {
+        let mut stop = rx.clone();
+        tasks.push(tokio::spawn(crate::aclp::serve(
+            listener,
+            backend,
+            grant,
+            authorization,
+            async move {
+                stopped(&mut stop).await;
+            },
+        )));
+    }
+    (tasks, warm)
 }
 
 fn never_store_of(cfg: &Config) -> Result<Vec<NeverStoreRule>, BootError> {
@@ -271,6 +365,7 @@ async fn assemble(
     opts: BootOpts,
     storage: Arc<PostgresStorage>,
     catalog: Arc<Graphs>,
+    accounts: Option<Accounts>,
     closer: Box<dyn FnOnce() -> JoinHandle<()> + Send>,
 ) -> Result<Booted, BootError> {
     let env = opts.env.clone().unwrap_or_else(process_env);
@@ -308,28 +403,21 @@ async fn assemble(
         .unwrap_or(u16::try_from(cfg.listen_port).map_err(fail)?);
     let listener = listen(&cfg.listen_address, port).await.map_err(fail)?;
     let addr = listener.local_addr().map_err(fail)?;
-    let aclp_port = match opts.aclp_port {
-        Some(p) => p,
-        None if cfg.aclp_listen_port.is_some() => cfg
-            .aclp_port()
-            .ok_or_else(|| fail("aclp_listen_port is out of range"))?,
-        None if port == 0 => 0,
-        None => port
-            .checked_add(1)
-            .ok_or_else(|| fail("set aclp_listen_port: listen_port has no next port"))?,
+    let aclp_listener = match accounts {
+        Some(_) => None,
+        None => Some(listen_aclp(&cfg, &opts, port).await?),
     };
-    let aclp_listener = listen("127.0.0.1", aclp_port).await.map_err(|e| {
-        fail(format!(
-            "ACLP endpoint 127.0.0.1:{aclp_port} (aclp_listen_port): {e}"
-        ))
-    })?;
-    let aclp_addr = aclp_listener.local_addr().map_err(fail)?;
+    let aclp_addr = aclp_listener
+        .as_ref()
+        .map(TcpListener::local_addr)
+        .transpose()
+        .map_err(fail)?;
     let metrics_listener = match env_value(&env, "BFM_METRICS_LISTEN") {
-        Some(a) if !cfg.allow_open_network && !loopback(&a) => {
+        Some(a) if cfg.auth_mode == AuthMode::None && !loopback(&a) => {
             return Err(open_network("BFM_METRICS_LISTEN", &a));
         }
         Some(a) => Some(
-            tokio::net::TcpListener::bind(a.as_str())
+            TcpListener::bind(a.as_str())
                 .await
                 .map_err(|e| fail(format!("BFM_METRICS_LISTEN {a}: {e}")))?,
         ),
@@ -337,7 +425,7 @@ async fn assemble(
     };
     let metrics_addr = metrics_listener
         .as_ref()
-        .map(tokio::net::TcpListener::local_addr)
+        .map(TcpListener::local_addr)
         .transpose()
         .map_err(fail)?;
     phase("listen", &mut at);
@@ -352,45 +440,25 @@ async fn assemble(
         models: cell.clone(),
         worker: !opts.no_worker,
     };
-    let aclp_backend: Arc<dyn Backend> = Arc::new(backend.clone());
-    let auth = LocalAuth::new();
-    let backend: Arc<dyn Backend> = Arc::new(backend);
-    let aclp_grant = auth.internal("local");
-    let aclp_authorization = auth.aclp_authorization();
-    let warm_namespaces = aclp_grant.read_namespaces.clone();
-    let http = Arc::new(Server::new(
-        auth,
-        backend,
-        ServerCfg {
-            policy: guard_policy_for(&cfg),
-            ingest: crate::IngestLimits::of(&cfg),
-        },
-    ));
     let (stop, rx) = watch::channel(false);
-    let mut tasks: Vec<JoinHandle<()>> = Vec::new();
-    {
-        let mut rx = rx.clone();
-        tasks.push(tokio::spawn(serve(
+    let (mut tasks, warm_namespaces) = match accounts {
+        None => spawn_listeners(
+            LocalAuth::new(),
+            backend,
             listener,
-            http,
-            async move {
-                stopped(&mut rx).await;
-            },
-            cfg.http_max_connections as usize,
-        )));
-    }
-    {
-        let mut rx = rx.clone();
-        tasks.push(tokio::spawn(crate::aclp::serve(
             aclp_listener,
-            aclp_backend,
-            aclp_grant,
-            aclp_authorization,
-            async move {
-                stopped(&mut rx).await;
-            },
-        )));
-    }
+            &cfg,
+            &rx,
+        ),
+        Some(accounts) => spawn_listeners(
+            TokenAuth::new(accounts),
+            backend,
+            listener,
+            aclp_listener,
+            &cfg,
+            &rx,
+        ),
+    };
     if let Some(listener) = metrics_listener {
         let mut rx = rx.clone();
         let scrape_svc = Arc::clone(&svc);
@@ -537,7 +605,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_loopback_addresses_pass_without_the_override() {
+    fn only_loopback_addresses_count_as_loopback() {
         for addr in [
             "127.0.0.1",
             "::1",
@@ -561,26 +629,71 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_network_address_is_refused_until_the_override_is_set() {
-        let raw = serde_json::json!({
+    const HASH: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    async fn refusal(extra: serde_json::Value) -> String {
+        let mut raw = serde_json::json!({
             "data_dir": "/nonexistent",
             "storage_driver": "postgres",
             "database_url": "postgres://u@127.0.0.1:1/x",
             "listen_address": "0.0.0.0",
         });
+        for (k, v) in extra.as_object().into_iter().flatten() {
+            raw[k] = v.clone();
+        }
         let cfg =
             bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), "/home/test")
                 .unwrap_or_else(|e| panic!("{e:?}"));
-        let err = boot(cfg, BootOpts::default())
+        boot(cfg, BootOpts::default())
             .await
             .err()
-            .unwrap_or_else(|| panic!("0.0.0.0 must be refused"))
-            .to_string();
+            .unwrap_or_else(|| panic!("no database is reachable, so the boot must fail"))
+            .to_string()
+    }
+
+    fn accounts(disabled: bool, revoked: bool, catalog: &[&str]) -> serde_json::Value {
+        serde_json::json!({
+            "auth_mode": "tokens",
+            "users": [{"id": "ada", "name": "Ada", "disabled": disabled}],
+            "tokens": [{
+                "id": "t1", "user": "ada", "hash": HASH, "catalog": catalog, "revoked": revoked
+            }],
+        })
+    }
+
+    #[tokio::test]
+    async fn a_network_address_is_refused_without_authentication() {
+        let err = refusal(serde_json::json!({})).await;
         assert!(
             err.starts_with("listen_address 0.0.0.0 is not a loopback"),
             "{err}"
         );
-        assert!(err.contains("allow_open_network = true"), "{err}");
+        assert!(err.contains("auth_mode = \"tokens\""), "{err}");
+        let err = refusal(serde_json::json!({"auth_mode": "none"})).await;
+        assert!(err.starts_with("listen_address 0.0.0.0"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn token_authentication_is_refused_without_a_usable_administrator() {
+        for extra in [
+            serde_json::json!({"auth_mode": "tokens"}),
+            accounts(false, false, &[]),
+            accounts(true, false, &["admin"]),
+            accounts(false, true, &["admin"]),
+        ] {
+            let err = refusal(extra.clone()).await;
+            assert!(
+                err.starts_with("auth_mode \"tokens\" needs an administrator"),
+                "{extra}: {err}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_network_address_passes_the_exposure_check_under_token_authentication() {
+        let err = refusal(accounts(false, false, &["admin"])).await;
+        assert!(!err.contains("loopback"), "{err}");
+        assert!(!err.contains("administrator"), "{err}");
+        assert!(!err.contains(HASH), "{err}");
     }
 }

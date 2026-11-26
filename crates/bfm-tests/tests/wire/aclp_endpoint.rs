@@ -68,7 +68,10 @@ fn schema() -> aclp::ResultSchema<bfm_server::aclp::ContextReply> {
 }
 
 fn client(live: &Booted) -> Client {
-    let url = format!("http://127.0.0.1:{}/aclp", live.aclp_addr.port());
+    let url = format!(
+        "http://127.0.0.1:{}/aclp",
+        live.aclp_addr.map_or(0, |addr| addr.port())
+    );
     Client::new(ClientOptions::new(url)).unwrap_or_else(|error| panic!("{error}"))
 }
 
@@ -291,7 +294,10 @@ fn discovery_advertises_the_endpoint_its_events_and_input_submitted_as_a_request
         .block_on(async {
             let dir = temp_dir("memory-aclp-discovery-");
             let live = start(dir.path()).await;
-            let url = format!("http://127.0.0.1:{}/aclp", live.aclp_addr.port());
+            let url = format!(
+                "http://127.0.0.1:{}/aclp",
+                live.aclp_addr.map_or(0, |addr| addr.port())
+            );
             let doc = discover(&url, DiscoverOptions::new())
                 .await
                 .unwrap_or_else(|error| panic!("{error}"));

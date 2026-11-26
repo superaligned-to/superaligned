@@ -1,11 +1,11 @@
 //! The local auth: every request on the loopback service is the local operator.
 
-use bfm_core::access::Capabilities;
+use bfm_core::access::{Capabilities, UserKind};
 use bfm_core::namespaces::NAMESPACE;
 
 use crate::pipeline::Head;
 use crate::reply::Reply;
-use crate::seam::{AccessRequest, Admitted, Auth, Fail, Fut, Grant};
+use crate::seam::{AccessRequest, Admitted, Auth, Fail, Fut, Grant, Identity, Me};
 use crate::transport::ParsedUrl;
 
 /// Admits every protected request as the local administrator.
@@ -17,33 +17,42 @@ impl LocalAuth {
     pub fn new() -> Self {
         Self
     }
+}
 
-    fn grant(&self, req: &AccessRequest<'_>) -> Result<Grant, Fail> {
-        let args = if req.rpc {
-            req.body
-                .get("params")
-                .and_then(|params| params.get("arguments"))
-        } else {
-            Some(req.body)
-        };
-        let named = req.url.get("namespace").is_some()
-            || args
-                .and_then(|args| args.get("namespace"))
-                .is_some_and(|ns| !ns.is_null());
-        if named {
-            return Err(Fail::range("namespaces were removed"));
-        }
-
-        Ok(self.admin("local"))
+pub(crate) fn refuse_namespace(req: &AccessRequest<'_>) -> Result<(), Fail> {
+    let args = if req.rpc {
+        req.body
+            .get("params")
+            .and_then(|params| params.get("arguments"))
+    } else {
+        Some(req.body)
+    };
+    let named = req.url.get("namespace").is_some()
+        || args
+            .and_then(|args| args.get("namespace"))
+            .is_some_and(|ns| !ns.is_null());
+    if named {
+        return Err(Fail::range("namespaces were removed"));
     }
+    Ok(())
+}
 
-    fn admin(&self, token_id: &str) -> Grant {
-        Grant {
-            token_id: token_id.to_owned(),
-            read_namespaces: vec![NAMESPACE.to_owned()],
-            write_namespace: NAMESPACE.to_owned(),
-            capabilities: Capabilities { admin: true },
-            agent: None,
+pub(crate) fn grant(token_id: &str, admin: bool) -> Grant {
+    Grant {
+        token_id: token_id.to_owned(),
+        read_namespaces: vec![NAMESPACE.to_owned()],
+        write_namespace: NAMESPACE.to_owned(),
+        capabilities: Capabilities { admin },
+        agent: None,
+    }
+}
+
+impl Identity for () {
+    fn me(&self) -> Me<'_> {
+        Me {
+            id: "local",
+            name: "local",
+            kind: UserKind::User,
         }
     }
 }
@@ -69,11 +78,14 @@ impl Auth for LocalAuth {
         _principal: &'a (),
         req: &'a AccessRequest<'a>,
     ) -> Fut<'a, Result<Grant, Fail>> {
-        Box::pin(async move { self.grant(req) })
+        Box::pin(async move {
+            refuse_namespace(req)?;
+            Ok(grant("local", true))
+        })
     }
 
     fn internal(&self, token_id: &str) -> Grant {
-        self.admin(token_id)
+        grant(token_id, true)
     }
 
     fn aclp_authorization(&self) -> Option<String> {
