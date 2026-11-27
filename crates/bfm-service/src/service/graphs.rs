@@ -194,7 +194,7 @@ impl GraphServices {
             .retain(|(g, _), _| g != name);
         let graph_dir = Path::new(&self.deps.cfg.data_dir).join("graphs").join(name);
         crate::embeddings::vector_store::evict_vector_stores(&graph_dir);
-        self.graphs.drop_graph(name).await.map_err(|err| {
+        let dropped = self.graphs.drop_graph(name).await.map_err(|err| {
             let msg = err.to_string();
             if msg.contains("default graph cannot be dropped") || msg.contains("Invalid graph name")
             {
@@ -202,7 +202,11 @@ impl GraphServices {
             } else {
                 Fault::from(err)
             }
-        })
+        })?;
+        if dropped {
+            bfm_core::metrics::remove_graph(name);
+        }
+        Ok(dropped)
     }
 
     async fn resolve_create_ontology(
@@ -708,6 +712,34 @@ mod tests {
             )
             .await
             .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn drop_graph_removes_graph_metric_series() {
+        let dir = temp_dir("memory-graph-drop-metrics-");
+        let (_graphs, name, services) = open(&dir, 64).await;
+        let named = service(&services, &name).await;
+        named
+            .storage()
+            .write_memory(mem("mem-0000009b", "metric graph node"))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(read(&named).await.bm25.size(), 1);
+        let needle = format!("graph=\"{name}\"");
+        assert!(bfm_core::metrics::render().contains(&needle));
+
+        assert!(
+            services
+                .drop_graph(&name)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+        );
+
+        let after = bfm_core::metrics::render();
+        assert!(
+            !after.contains(&needle),
+            "dropped graph metrics leaked after drop_graph:\n{after}"
         );
     }
 }

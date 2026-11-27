@@ -179,6 +179,37 @@ fn labels_of(labels: &[(&str, &str)]) -> String {
         .join(",")
 }
 
+fn has_label(labels: &str, target: &str) -> bool {
+    let mut start = 0usize;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (idx, ch) in labels.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => escaped = true,
+            '"' => in_quotes = !in_quotes,
+            ',' if !in_quotes => {
+                if &labels[start..idx] == target {
+                    return true;
+                }
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    &labels[start..] == target
+}
+
+/// Removes all metric series whose labels include `graph="<graph>"`.
+pub fn remove_graph(graph: &str) {
+    let Ok(mut reg) = REG.lock() else { return };
+    let target = format!("graph=\"{}\"", escape(graph));
+    reg.retain(|(_, labels), _| !has_label(labels, &target));
+}
+
 fn with_reg(name: &str, labels: &[(&str, &str)], f: impl FnOnce(Option<&mut Val>) -> Option<Val>) {
     let Some(fm) = family(name) else { return };
     let Ok(mut reg) = REG.lock() else { return };
@@ -417,5 +448,28 @@ mod tests {
         assert!((last.2 - count.2).abs() < f64::EPSILON);
         assert!(count.2 >= 5.0);
         Ok(())
+    }
+
+    #[test]
+    fn remove_graph_drops_only_target_graph_series() {
+        set("bfm_memories", &[("graph", "tenant-a")], 2.0);
+        add(
+            "bfm_projection_builds_total",
+            &[("graph", "tenant-a"), ("kind", "full")],
+            1.0,
+        );
+        observe(
+            "bfm_projection_build_duration_seconds",
+            &[("graph", "tenant-a"), ("kind", "full")],
+            0.05,
+        );
+        set("bfm_memories", &[("graph", "tenant-a-keep")], 5.0);
+
+        remove_graph("tenant-a");
+
+        let text = render();
+        assert!(!text.contains("graph=\"tenant-a\""), "{text}");
+        assert!(text.contains("graph=\"tenant-a-keep\""), "{text}");
+        remove_graph("tenant-a-keep");
     }
 }

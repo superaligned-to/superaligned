@@ -417,11 +417,17 @@ async fn assemble(
         Some(a) if cfg.auth_mode == AuthMode::None && !loopback(&a) => {
             return Err(open_network("BFM_METRICS_LISTEN", &a));
         }
-        Some(a) => Some(
-            TcpListener::bind(a.as_str())
+        Some(a) => {
+            let l = TcpListener::bind(a.as_str())
                 .await
-                .map_err(|e| fail(format!("BFM_METRICS_LISTEN {a}: {e}")))?,
-        ),
+                .map_err(|e| fail(format!("BFM_METRICS_LISTEN {a}: {e}")))?;
+            if cfg.auth_mode == AuthMode::None
+                && !l.local_addr().is_ok_and(|s| s.ip().is_loopback())
+            {
+                return Err(open_network("BFM_METRICS_LISTEN", &a));
+            }
+            Some(l)
+        }
         None => None,
     };
     let metrics_addr = metrics_listener
@@ -442,6 +448,10 @@ async fn assemble(
         worker: !opts.no_worker,
     };
     let (stop, rx) = watch::channel(false);
+    let metrics_auth = accounts.clone().map(|a| {
+        Arc::new(crate::metrics::AccountsMetricsAuth::new(a))
+            as Arc<dyn crate::metrics::MetricsAuthorizer>
+    });
     let mut tasks = match accounts {
         None => spawn_listeners(
             LocalAuth::new(),
@@ -466,6 +476,7 @@ async fn assemble(
         let scrape_svc = Arc::clone(&svc);
         tasks.push(tokio::spawn(crate::metrics::serve_metrics(
             listener,
+            metrics_auth,
             move || {
                 let svc = Arc::clone(&scrape_svc);
                 async move {
