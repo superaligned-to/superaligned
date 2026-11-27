@@ -202,7 +202,6 @@ pub(crate) fn no_store(at: &Path) -> String {
 }
 
 /// The store for one owner kind and space, shared for the life of the process.
-#[must_use]
 type StoreKey = (PathBuf, Owner, String);
 
 fn shared_stores() -> &'static Mutex<HashMap<StoreKey, Arc<VectorStore>>> {
@@ -210,6 +209,7 @@ fn shared_stores() -> &'static Mutex<HashMap<StoreKey, Arc<VectorStore>>> {
     STORES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[must_use]
 pub fn vector_store_for(data_dir: &Path, owner: Owner, space: &EmbeddingSpace) -> Arc<VectorStore> {
     let key = (data_dir.to_path_buf(), owner, space.id.clone());
     let mut held = match shared_stores().lock() {

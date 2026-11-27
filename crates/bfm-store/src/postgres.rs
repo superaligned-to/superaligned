@@ -866,7 +866,16 @@ impl Backend {
                 let value = work().await;
                 let flags = ACTIVE_TX.with(|slot| {
                     slot.borrow_mut().as_mut().map_or(
-                        (false, false, None, false, false, Vec::new(), Vec::new(), None),
+                        (
+                            false,
+                            false,
+                            None,
+                            false,
+                            false,
+                            Vec::new(),
+                            Vec::new(),
+                            None,
+                        ),
                         |tx| {
                             (
                                 tx.dirty,
@@ -891,9 +900,7 @@ impl Backend {
             if dirty {
                 let row = match (projection, &derived) {
                     (true, Some(mark)) => {
-                        client
-                            .query_one(UPDATE_REVISION_AND_DERIVED, &[mark])
-                            .await
+                        client.query_one(UPDATE_REVISION_AND_DERIVED, &[mark]).await
                     }
                     (true, None) => client.query_one(UPDATE_REVISION_AND_PROJECTION, &[]).await,
                     (false, _) => client.query_one(UPDATE_REVISION, &[]).await,
@@ -1300,6 +1307,10 @@ impl StorageLike for PostgresStorage {
 
     async fn erase_node(&self, id: &str) -> Result<bool, StoreError> {
         self.erase_node(id).await
+    }
+
+    async fn node_versions(&self, id: &str) -> Result<Vec<MemoryFile>, StoreError> {
+        self.node_versions(id).await
     }
 
     async fn invalidate_memory(&self, _id: &str) -> Result<(), StoreError> {

@@ -9,7 +9,9 @@ use std::path::Path;
 use bfm_store::backup::BackupSink;
 use bfm_store::ledger::first_since;
 use bfm_store::port::StoreError;
-use bfm_store::registry::{AnyStateStore, read_state, state_resource, write_state_file};
+use bfm_store::registry::{
+    AnyStateStore, read_state, state_resource, with_state_lock_result, write_state_file,
+};
 
 const PAGE: usize = 2_000;
 const BATCH_BYTES: usize = 8 * 1024 * 1024;
@@ -150,6 +152,56 @@ async fn watermark(mark: &Path) -> i64 {
         .unwrap_or(0)
 }
 
+static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Scrubs lines matching `rewrite` across either a single-document state
+/// payload (`lo == 0`) or streamed rows (`lo > 0`).
+pub(crate) async fn scrub_stream(
+    target: &Path,
+    rewrite: &(dyn Fn(&str) -> Verdict + Sync),
+) -> Result<(), StoreError> {
+    let _turn = GATE.lock().await;
+    let Ok((store, key)) = state_resource(target) else {
+        return Ok(());
+    };
+    let Some((lo, hi)) = store.stream_bounds(&key).await? else {
+        return Ok(());
+    };
+    if lo == 0 {
+        with_state_lock_result(target, || async {
+            let Some(raw) = read_state(target).await? else {
+                return Ok(());
+            };
+            let v = rewrite(&raw);
+            if v.stripped > 0 || v.removed > 0 {
+                write_state_file(target, &v.body).await?;
+            }
+            Ok(())
+        })
+        .await?;
+        return Ok(());
+    }
+    let plan = Plan {
+        text_cutoff_ms: 0.0,
+        drop_cutoff_ms: 0.0,
+        max_rows: u64::MAX,
+        full_scan_rows: FULL_SCAN_ROWS,
+        verdict: rewrite,
+        archive: None,
+    };
+    let mut run = Run {
+        store: &store,
+        key: &key,
+        plan: &plan,
+        part: 0,
+        counts: Counts::default(),
+        batch: Batch::default(),
+    };
+    run.range(lo, hi + 1, rewrite).await?;
+    run.flush().await?;
+    Ok(())
+}
+
 /// One retention pass over the stream at `target`. `mark` names where the
 /// pass keeps the sequence below which text is already stripped, so a pass
 /// only reads rows that crossed the text cutoff since the last one. Rows are
@@ -160,7 +212,6 @@ pub(crate) async fn sweep(
     mark: &Path,
     plan: &Plan<'_>,
 ) -> Result<Counts, StoreError> {
-    static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _turn = GATE.lock().await;
     let (store, key) = state_resource(target)?;
     let Some((lo, hi)) = store.stream_bounds(&key).await? else {

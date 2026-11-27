@@ -227,9 +227,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    pub(crate) async fn drop_orphan_turns(&self, namespace: &str, candidates: &HashSet<String>) {
+    pub(crate) async fn drop_orphan_turns(
+        &self,
+        namespace: &str,
+        candidates: &HashSet<String>,
+    ) -> (HashSet<String>, sources::RemovedTurns) {
         if candidates.is_empty() {
-            return;
+            return (HashSet::new(), sources::RemovedTurns::default());
         }
         let corpus = match self.storage.read_all_memories(Some(namespace)).await {
             Ok(corpus) => corpus,
@@ -242,7 +246,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         ("reason", Value::String(e.to_string())),
                     ],
                 );
-                return;
+                return (HashSet::new(), sources::RemovedTurns::default());
             }
         };
         let now_ms = (self.clock.wall_ms)();
@@ -253,27 +257,32 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .collect();
         let orphans: HashSet<String> = candidates.difference(&live).cloned().collect();
         if orphans.is_empty() {
-            return;
+            return (HashSet::new(), sources::RemovedTurns::default());
         }
-        let removed = sources::remove(
+        let removed = sources::remove_collecting_texts(
             &self.data_dir,
             self.embeddings.as_deref(),
             namespace,
             &orphans,
         )
         .await;
-        if let Err(e) = removed {
-            log::warn(
-                "service",
-                "source turns not removed",
-                &[
-                    ("namespace", Value::String(namespace.to_string())),
-                    ("reason", Value::String(e.to_string())),
-                ],
-            );
-            return;
+        match removed {
+            Err(e) => {
+                log::warn(
+                    "service",
+                    "source turns not removed",
+                    &[
+                        ("namespace", Value::String(namespace.to_string())),
+                        ("reason", Value::String(e.to_string())),
+                    ],
+                );
+                (HashSet::new(), sources::RemovedTurns::default())
+            }
+            Ok((_, details)) => {
+                self.sources.remove(namespace, &orphans);
+                (orphans, details)
+            }
         }
-        self.sources.remove(namespace, &orphans);
     }
 
     pub(crate) async fn turn_index(&self, set: &[String]) -> Option<Arc<TurnIndex>> {

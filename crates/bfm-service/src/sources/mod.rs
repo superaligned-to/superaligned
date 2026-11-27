@@ -4,5 +4,6 @@ pub mod backfill;
 mod store;
 
 pub use store::{
-    FILE, MAX_TURN_CHARS, append, clean, embed, link_turns, path_for, read, remove, turn_id,
+    FILE, MAX_TURN_CHARS, RemovedTurns, append, clean, embed, link_turns, path_for, read, remove,
+    remove_collecting_texts, turn_id,
 };

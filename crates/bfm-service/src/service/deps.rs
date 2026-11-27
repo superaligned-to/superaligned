@@ -1,7 +1,8 @@
 //! The service's dependencies and the `MemoryService` they open.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use bfm_core::access::GraphName;
 use bfm_core::log;
@@ -24,6 +25,8 @@ use crate::sanitize::NeverStoreRule;
 pub type LogSink =
     Arc<dyn Fn(LogEntry) -> TransportFuture<'static, Result<(), String>> + Send + Sync>;
 
+pub(crate) type SharedOntologyCache = Arc<RwLock<HashMap<(String, i64), Arc<CompiledOntology>>>>;
+
 pub struct ServiceDeps<S: StorageLike + 'static> {
     pub cfg: Config,
     pub profile_dir: Option<PathBuf>,
@@ -33,6 +36,7 @@ pub struct ServiceDeps<S: StorageLike + 'static> {
     pub log: Option<LogSink>,
     pub clock: Clock,
     pub ontology: Option<(Arc<CompiledOntology>, GraphOntology)>,
+    pub(crate) ontology_cache: Option<SharedOntologyCache>,
 }
 
 impl<S: StorageLike + 'static> ServiceDeps<S> {
@@ -47,6 +51,7 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
             log: None,
             clock: Clock::system(),
             ontology: None,
+            ontology_cache: None,
         }
     }
 }
@@ -65,6 +70,7 @@ impl<S: StorageLike + 'static> Clone for ServiceDeps<S> {
                 .ontology
                 .as_ref()
                 .map(|(compiled, binding)| (Arc::clone(compiled), binding.clone())),
+            ontology_cache: self.ontology_cache.as_ref().map(Arc::clone),
         }
     }
 }
@@ -83,6 +89,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) vocab: Arc<Vocabulary>,
     pub(crate) ontology: Arc<CompiledOntology>,
     pub(crate) ontology_binding: GraphOntology,
+    pub(crate) ontology_cache: Option<SharedOntologyCache>,
     profile: ProfileVocabulary,
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) sources: sources::SourceStore,
@@ -151,6 +158,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             vocab,
             ontology,
             ontology_binding,
+            ontology_cache: deps.ontology_cache,
             profile,
             sources: sources::SourceStore::default(),
             recorder,
@@ -167,6 +175,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     #[must_use]
     pub fn graph(&self) -> &GraphName {
         &self.graph
+    }
+
+    pub(crate) fn invalidate_ontology_cache(&self) {
+        if let Some(cache) = &self.ontology_cache {
+            let graph = self.graph.as_str();
+            cache
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|(g, _), _| g != graph);
+        }
     }
 
     #[must_use]

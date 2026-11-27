@@ -302,6 +302,18 @@ pub fn screen_edge_properties(
     screen_map(properties, never_store)
 }
 
+/// Returns true when `haystack` contains an erased node id or matches/contains
+/// a non-empty erased content/key needle (requiring exact equality for very
+/// short strings to avoid spurious redaction).
+pub(crate) fn text_matches_erased(haystack: &str, ids: &[String], needles: &[String]) -> bool {
+    ids.iter()
+        .any(|id| !id.is_empty() && haystack.contains(id.as_str()))
+        || needles.iter().any(|needle| {
+            !needle.is_empty()
+                && (haystack == needle || (needle.len() >= 4 && haystack.contains(needle.as_str())))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

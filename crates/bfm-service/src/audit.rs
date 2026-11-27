@@ -145,3 +145,112 @@ fn parse_iso_ms(value: &str) -> Option<f64> {
     let parsed = chrono::DateTime::parse_from_rfc3339(value).ok()?;
     Some(parsed.timestamp_millis() as f64)
 }
+
+fn scrub_audit_value(val: &mut Value, ids: &[String], needles: &[String]) -> bool {
+    match val {
+        Value::String(s) => {
+            if crate::sanitize::text_matches_erased(s, ids, needles) {
+                *s = "[erased]".to_owned();
+                return true;
+            }
+            false
+        }
+        Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+                changed |= scrub_audit_value(item, ids, needles);
+            }
+            changed
+        }
+        Value::Object(map) => {
+            let mut changed = false;
+            for v in map.values_mut() {
+                changed |= scrub_audit_value(v, ids, needles);
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+fn redact_audit_strings(val: &mut Value) {
+    match val {
+        Value::String(s) => *s = "[erased]".to_owned(),
+        Value::Array(items) => {
+            for item in items {
+                redact_audit_strings(item);
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values_mut() {
+                redact_audit_strings(v);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Redacts erased node ids and content needles inside prior `audit.jsonl`
+/// `from`/`to` payloads while keeping the audit envelope (`at`, `actor`, `key`).
+pub async fn scrub_audit(
+    data_dir: &str,
+    ids: &[String],
+    needles: &[String],
+) -> Result<usize, StoreError> {
+    if ids.is_empty() && needles.is_empty() {
+        return Ok(0);
+    }
+    let target = audit_path(data_dir);
+    with_state_lock(&target, || async {
+        let raw = match read_state(&target).await? {
+            Some(raw) => raw,
+            None => return Ok(0),
+        };
+        let mut lines: Vec<String> = Vec::new();
+        let mut scrubbed = 0_usize;
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(mut entry) = serde_json::from_str::<Value>(trimmed) else {
+                lines.push(trimmed.to_owned());
+                continue;
+            };
+            let mut changed = false;
+            if let Some(obj) = entry.as_object_mut() {
+                if let Some(from) = obj.get_mut("from") {
+                    changed |= scrub_audit_value(from, ids, needles);
+                }
+                if let Some(to) = obj.get_mut("to") {
+                    changed |= scrub_audit_value(to, ids, needles);
+                }
+                if changed {
+                    if let Some(from) = obj.get_mut("from") {
+                        redact_audit_strings(from);
+                    }
+                    if let Some(to) = obj.get_mut("to") {
+                        redact_audit_strings(to);
+                    }
+                }
+            }
+            if changed {
+                scrubbed += 1;
+                lines.push(entry.to_string());
+            } else {
+                lines.push(trimmed.to_owned());
+            }
+        }
+        if scrubbed == 0 {
+            return Ok(0);
+        }
+        let body = if lines.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", lines.join("\n"))
+        };
+        write_state_file(&target, &body).await?;
+        Ok(scrubbed)
+    })
+    .await
+}

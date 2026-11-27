@@ -2,6 +2,10 @@
 //! named and dated, which ones retention keeps, and when the last one landed.
 //! Days are local days in [`default_zone`], for the schedule and retention
 //! alike.
+//!
+//! Snapshots are point-in-time copies: backups taken before a memory is
+//! erased or purged still retain that memory's content until those snapshots
+//! expire or are deleted.
 
 pub mod allow;
 pub mod bundle;

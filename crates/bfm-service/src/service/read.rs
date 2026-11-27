@@ -143,7 +143,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         )
         .await?;
         let turns: HashSet<String> = linked_turn_ids(&file.frontmatter).into_iter().collect();
-        self.drop_orphan_turns(ns, &turns).await;
+        let _ = self.drop_orphan_turns(ns, &turns).await;
         self.reindex(ns);
         Ok(())
     }

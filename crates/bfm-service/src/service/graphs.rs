@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use super::batch::MutationBatchRequest;
+use super::deps::SharedOntologyCache;
 use super::projection::Budget;
 use super::{MemoryService, ServiceDeps};
 use crate::config::Config;
@@ -70,7 +71,7 @@ pub struct GraphServices {
     budget: Arc<Budget>,
     open: std::sync::Mutex<HashMap<String, Open>>,
     opening: Mutex<()>,
-    ontology_cache: RwLock<HashMap<(String, i64), Arc<CompiledOntology>>>,
+    ontology_cache: SharedOntologyCache,
 }
 
 impl GraphServices {
@@ -85,7 +86,7 @@ impl GraphServices {
             budget,
             open: std::sync::Mutex::default(),
             opening: Mutex::default(),
-            ontology_cache: RwLock::default(),
+            ontology_cache: Arc::new(RwLock::default()),
         }
     }
 
@@ -454,6 +455,7 @@ impl GraphServices {
             .await?
             .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
         let mut deps = self.deps.clone();
+        deps.ontology_cache = Some(Arc::clone(&self.ontology_cache));
         let mut root = None;
         if name != DEFAULT_GRAPH {
             let store = self
@@ -653,7 +655,7 @@ mod tests {
     #[tokio::test]
     async fn drop_graph_prevents_held_handles_from_falling_back_to_default() {
         let dir = temp_dir("memory-graph-drop-fallback-");
-        let (graphs, name, services) = open(&dir, 64).await;
+        let (_graphs, name, services) = open(&dir, 64).await;
         let default = service(&services, DEFAULT_GRAPH).await;
         let named = service(&services, &name).await;
         let named_dir = named.data_dir().to_path_buf();
