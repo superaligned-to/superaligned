@@ -134,6 +134,36 @@ async fn spawn_mock_engine() -> (String, MockState) {
             ),
         )
         .route(
+            "/v1/graphs/{graph}/ontology",
+            get(
+                |State(st): State<MockState>,
+                 Path(graph): Path<String>,
+                 headers: HeaderMap| async move {
+                    record(
+                        &st,
+                        "GET",
+                        format!("/v1/graphs/{graph}/ontology"),
+                        &headers,
+                        Value::Null,
+                    );
+                    if is_forbidden(&st, &headers) {
+                        return (
+                            StatusCode::FORBIDDEN,
+                            Json(json!({ "error": "origin token revoked" })),
+                        );
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "name": graph,
+                            "node_types": [],
+                            "edge_types": []
+                        })),
+                    )
+                },
+            ),
+        )
+        .route(
             "/v1/graphs/{graph}/extraction/snapshot",
             get(
                 |State(st): State<MockState>,
@@ -283,6 +313,7 @@ impl Extractor for RichExtractor {
                     same: true,
                     reason: Some("abbreviation".to_owned()),
                 }],
+                ..ExtractionPlan::default()
             })
         })
     }
@@ -462,18 +493,20 @@ async fn worker_completes_ingestion_via_sdk_with_on_behalf_of_and_handles_forbid
         .iter()
         .filter(|c| c.on_behalf_of.as_deref() == Some("tok-origin-ada"))
         .collect();
-    assert_eq!(ada_calls.len(), 5);
+    assert_eq!(ada_calls.len(), 6);
     assert_eq!(ada_calls[0].method, "POST");
     assert_eq!(ada_calls[0].path, "/v1/graphs/work/source-turns");
     assert_eq!(ada_calls[0].body["session_key"], "sess-1");
     assert_eq!(ada_calls[1].method, "GET");
-    assert_eq!(ada_calls[1].path, "/v1/graphs/work/extraction/snapshot");
-    assert_eq!(ada_calls[2].method, "POST");
-    assert_eq!(ada_calls[2].path, "/v1/graphs/work/mutate");
+    assert_eq!(ada_calls[1].path, "/v1/graphs/work/ontology");
+    assert_eq!(ada_calls[2].method, "GET");
+    assert_eq!(ada_calls[2].path, "/v1/graphs/work/extraction/snapshot");
     assert_eq!(ada_calls[3].method, "POST");
-    assert_eq!(ada_calls[3].path, "/v1/graphs/work/nodes/node-existing-1/recurrence");
+    assert_eq!(ada_calls[3].path, "/v1/graphs/work/mutate");
     assert_eq!(ada_calls[4].method, "POST");
-    assert_eq!(ada_calls[4].path, "/v1/graphs/work/aliases");
+    assert_eq!(ada_calls[4].path, "/v1/graphs/work/nodes/node-existing-1/recurrence");
+    assert_eq!(ada_calls[5].method, "POST");
+    assert_eq!(ada_calls[5].path, "/v1/graphs/work/aliases");
     for call in &ada_calls {
         assert_eq!(call.auth.as_deref(), Some("Bearer worker-non-admin-token"));
         assert_eq!(call.on_behalf_of.as_deref(), Some("tok-origin-ada"));

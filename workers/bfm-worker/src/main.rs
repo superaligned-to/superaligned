@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bfm::Client;
-use bfm_worker::config::{ParseOutcome, WorkerConfig, parse_args, usage};
-use bfm_worker::llm::{Extractor, OpenAiExtractor, PassthroughExtractor};
+use bfm_worker::config::{InferenceProvider, ParseOutcome, WorkerConfig, parse_args, usage};
+use bfm_worker::llm::{Extractor, HarnessExtractor, OpenAiExtractor, PassthroughExtractor};
 use bfm_worker::processor::Processor;
 use bfm_worker::queue::WorkerStore;
 
@@ -27,13 +27,22 @@ fn build_client(cfg: &WorkerConfig) -> Result<Client, String> {
 }
 
 fn build_extractor(cfg: &WorkerConfig) -> Result<Arc<dyn Extractor>, String> {
-    match (&cfg.llm_base_url, &cfg.llm_model) {
-        (Some(base), Some(model)) => Ok(Arc::new(OpenAiExtractor::new(
-            base,
+    match &cfg.provider {
+        InferenceProvider::Passthrough => Ok(Arc::new(PassthroughExtractor)),
+        InferenceProvider::OpenAi {
+            base_url,
             model,
-            cfg.llm_api_key.clone(),
+            api_key,
+        } => Ok(Arc::new(OpenAiExtractor::new(
+            base_url,
+            model,
+            api_key.clone(),
         )?)),
-        _ => Ok(Arc::new(PassthroughExtractor)),
+        InferenceProvider::Harness { kind, model, bin } => Ok(Arc::new(HarnessExtractor::new(
+            *kind,
+            model.clone(),
+            bin.clone(),
+        ))),
     }
 }
 
@@ -83,7 +92,8 @@ async fn run(cfg: WorkerConfig) -> Result<(), String> {
         cfg.max_attempts,
         cfg.lease_ms,
         cfg.retry_base_ms,
-    );
+    )
+    .with_graph_instructions(cfg.graph_instructions.clone());
 
     if cfg.once {
         let ts = now_ms();
