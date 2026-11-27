@@ -35,7 +35,7 @@ use bfm_service::ingest_log::{
 use bfm_service::persist::{
     Judge, PersistDeps, PersistLogRecord, PersistRequest, Provenance, persist_facts,
 };
-use bfm_service::sanitize::screen_content;
+use bfm_service::sanitize::{NeverStoreRule, screen_content};
 use bfm_service::sources;
 
 use super::queue::{MAX_ATTEMPTS, key_of};
@@ -228,12 +228,14 @@ impl<S: StorageLike + 'static> Worker<S> {
     ) -> Result<bool, Fault> {
         let has_text = !req.content.trim().is_empty();
         if has_text {
+            if !screen_content(&req.content, &policy.never_store).store {
+                return Ok(false);
+            }
             let turn_at = req.observed_at.clone().unwrap_or_else(|| self.now());
-            if screen_content(&req.content, &policy.never_store).store
-                && self
-                    .hold_turn(key, origin, req, observation_id, &turn_at)
-                    .await?
-                    .is_none()
+            if self
+                .hold_turn(key, origin, req, observation_id, &turn_at)
+                .await?
+                .is_none()
             {
                 return Ok(false);
             }
@@ -485,7 +487,13 @@ impl<S: StorageLike + 'static> Worker<S> {
         commit_alias_book(self.data_dir(), &namespace, &book).await?;
 
         let pending = self
-            .record_corrections(&namespace, &req.session_key, &turns, &output.corrections)
+            .record_corrections(
+                &namespace,
+                &req.session_key,
+                &turns,
+                &output.corrections,
+                &policy.never_store,
+            )
             .await?;
         let eff = self.settings();
         let applied = if (!pending.is_empty() || !id_corrections.is_empty())
@@ -532,13 +540,16 @@ impl<S: StorageLike + 'static> Worker<S> {
         session_key: &str,
         turns: &[Turn],
         emitted: &[ExtractedCorrection],
+        never_store: &[NeverStoreRule],
     ) -> Result<Vec<Pending>, Fault> {
         let mut detections = Vec::new();
         for turn in turns {
-            if turn.role != Role::User {
+            if turn.role != Role::User || !screen_content(&turn.content, never_store).store {
                 continue;
             }
-            if let Some(detected) = detect_correction(&turn.content) {
+            if let Some(detected) = detect_correction(&turn.content)
+                && screen_content(&detected.target_hint, never_store).store
+            {
                 detections.push((detected, turn.token_id.clone()));
             }
         }
@@ -550,7 +561,13 @@ impl<S: StorageLike + 'static> Worker<S> {
         } else {
             None
         }
-        .filter(|p| !p.is_empty());
+        .filter(|p| !p.is_empty() && screen_content(p, never_store).store);
+        let screened_emitted = proposal.as_ref().and_then(|_| {
+            emitted
+                .first()
+                .filter(|e| screen_content(&e.target_hint, never_store).store)
+                .cloned()
+        });
         for (detected, token_id) in &detections {
             let mut event = CorrectionEvent {
                 at: self.now(),
@@ -572,7 +589,7 @@ impl<S: StorageLike + 'static> Worker<S> {
             .into_iter()
             .map(|(detected, _)| Pending {
                 detected,
-                emitted: proposal.as_ref().and_then(|_| emitted.first().cloned()),
+                emitted: screened_emitted.clone(),
             })
             .collect())
     }
@@ -592,17 +609,32 @@ impl<S: StorageLike + 'static> Worker<S> {
         let read = [namespace.clone()];
         let token = p.actor().origin().token;
         let snap = snapshot(self.storage(), &read).await?;
+        let screened_pending: Vec<Pending> = pending
+            .iter()
+            .filter(|item| screen_content(&item.detected.target_hint, &policy.never_store).store)
+            .map(|item| Pending {
+                detected: item.detected.clone(),
+                emitted: item
+                    .emitted
+                    .as_ref()
+                    .filter(|e| {
+                        screen_content(&e.target_hint, &policy.never_store).store
+                            && screen_content(&e.corrected_assertion, &policy.never_store).store
+                    })
+                    .cloned(),
+            })
+            .collect();
         let mut vectors: HashMap<String, VectorHalf> = HashMap::new();
-        for item in pending {
+        for item in &screened_pending {
             let hint = item
                 .emitted
                 .as_ref()
                 .map_or(item.detected.target_hint.as_str(), |e| {
                     e.target_hint.as_str()
                 });
-            vectors.extend(
-                arm_one(self.data_dir(), self.embeddings(), hint, 5, None).await,
-            );
+            if screen_content(hint, &policy.never_store).store {
+                vectors.extend(arm_one(self.data_dir(), self.embeddings(), hint, 5, None).await);
+            }
         }
         let mut search = ArmedSearch::new(&snap, vectors);
         let wiring = match self.embeddings() {
@@ -686,7 +718,7 @@ impl<S: StorageLike + 'static> Worker<S> {
             persist_successor: &successor,
         };
         let mut mutated = false;
-        for item in pending {
+        for item in &screened_pending {
             let result = apply_detected_correction(
                 &mut deps,
                 &DetectedBatchCorrection {
@@ -707,6 +739,12 @@ impl<S: StorageLike + 'static> Worker<S> {
             }
         }
         for c in by_id {
+            if c.text
+                .as_deref()
+                .is_some_and(|text| !screen_content(text, &policy.never_store).store)
+            {
+                continue;
+            }
             let result = apply_note_correction(
                 &mut deps,
                 &NoteCorrectionInput {
@@ -736,4 +774,348 @@ fn extraction_fault(message: String) -> Fault {
         );
     }
     Fault::internal(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use bfm_core::access::{Access, GraphName, LOCAL};
+    use bfm_service::config::parse_config;
+    use bfm_service::correction::ledger::read_corrections;
+    use bfm_service::embeddings::{
+        EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space,
+    };
+    use bfm_service::sanitize::never_store_rule;
+    use bfm_service::service::{Clock, MemoryService, ServiceDeps};
+    use bfm_store::ingest_queue::IngestQueueStore as _;
+    use bfm_store::queue_any::queue_store;
+    use bfm_store::testing::temp_dir;
+
+    use super::*;
+    use crate::agent::{Event, Session, ToolReply};
+    use crate::llm::{
+        CompletionResult, LlmError, LlmOptions, SessionRequest, Transport, TransportRequest,
+        create_llm_client,
+    };
+
+    struct SpyTransport {
+        prompts: Arc<Mutex<Vec<String>>>,
+    }
+
+    struct SpySession(Arc<Mutex<Vec<String>>>);
+
+    impl Session for SpySession {
+        fn send<'a>(&'a mut self, prompt: String) -> TransportFuture<'a, Result<(), LlmError>> {
+            self.0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(prompt);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn next<'a>(&'a mut self) -> TransportFuture<'a, Result<Event, LlmError>> {
+            Box::pin(async { Ok(Event::Done) })
+        }
+
+        fn reply<'a>(
+            &'a mut self,
+            _id: &'a str,
+            _res: ToolReply,
+        ) -> TransportFuture<'a, Result<(), LlmError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn interrupt<'a>(&'a mut self) -> TransportFuture<'a, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    impl Transport for SpyTransport {
+        fn complete<'a>(
+            &'a self,
+            _request: TransportRequest,
+        ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
+            Box::pin(async {
+                Ok(CompletionResult {
+                    content: r#"{"facts":[],"corrections":[]}"#.to_owned(),
+                    usage: None,
+                })
+            })
+        }
+
+        fn session<'a>(
+            &'a self,
+            _request: SessionRequest,
+        ) -> TransportFuture<'a, Result<Box<dyn Session>, LlmError>> {
+            let prompts = Arc::clone(&self.prompts);
+            Box::pin(async move { Ok(Box::new(SpySession(prompts)) as Box<dyn Session>) })
+        }
+    }
+
+    struct SpyEmbeddings {
+        seen: Mutex<Vec<String>>,
+        calls: AtomicUsize,
+    }
+
+    impl Embeddings for SpyEmbeddings {
+        fn space(&self) -> Result<EmbeddingSpace, EmbeddingError> {
+            make_space("spy-model", 3.0, None).map_err(|e| EmbeddingError::rejected(e.message))
+        }
+
+        fn embed<'a>(
+            &'a self,
+            texts: &'a [String],
+            _opts: EmbedOpts,
+        ) -> TransportFuture<'a, Result<Vec<Vec<f64>>, EmbeddingError>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.seen
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend(texts.iter().cloned());
+            let vecs = texts.iter().map(|_| vec![1.0, 0.0, 0.0]).collect();
+            Box::pin(async move { Ok(vecs) })
+        }
+    }
+
+    fn worker_with(
+        dir: &std::path::Path,
+        storage: bfm_store::postgres::PostgresStorage,
+        rule: &str,
+        emb: Option<Arc<dyn Embeddings>>,
+    ) -> (
+        Worker<bfm_store::postgres::PostgresStorage>,
+        Arc<Mutex<Vec<String>>>,
+    ) {
+        let raw = serde_json::json!({
+            "data_dir": dir.display().to_string(),
+        });
+        let cfg = parse_config(&raw, &bfm_core::compat::Env::new(), "/nonexistent-home")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mut deps = ServiceDeps::new(cfg, Arc::new(storage));
+        deps.never_store = vec![never_store_rule(rule).unwrap_or_else(|e| panic!("{e}"))];
+        deps.embeddings = emb;
+        deps.clock = Clock::fixed("2026-06-01T00:00:00.000Z", 1_780_272_000_000.0);
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let client = create_llm_client(LlmOptions {
+            transport: Arc::new(SpyTransport {
+                prompts: Arc::clone(&prompts),
+            }),
+            max_in_flight: 4,
+            max_queue: 16,
+            models: Box::new(|| ("stub-fast".to_owned(), "stub-deep".to_owned())),
+        });
+        let origins: crate::service::Origins =
+            Arc::new(|_tok| Box::pin(async { Ok(Some(Access::full(LOCAL))) }));
+        let worker = Worker::new(
+            Arc::new(MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))),
+            crate::service::WorkerDeps::new(Arc::new(client), origins),
+        );
+        (worker, prompts)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn never_store_turn_never_reaches_hold_buffer_llm_or_embeddings() {
+        let dir = temp_dir("bfm-observe-ns-");
+        let storage = dir.storage();
+        storage
+            .ensure_directories()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let spy_emb = Arc::new(SpyEmbeddings {
+            seen: Mutex::new(Vec::new()),
+            calls: AtomicUsize::new(0),
+        });
+        let (worker, prompts) = worker_with(
+            dir.path(),
+            storage,
+            "TOP_SECRET_ALPHA",
+            Some(spy_emb.clone()),
+        );
+        let access = Access::full(LOCAL);
+        let graph = GraphName::default();
+        let p = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+
+        // Credential shape & never-store rule, both un-flushed and flushed.
+        for (content, flush) in [
+            ("Actually my api key is sk-proj-0123456789abcdefghij", false),
+            ("Actually use TOP_SECRET_ALPHA instead", true),
+        ] {
+            let n = worker
+                .observe(
+                    p,
+                    &ObserveRequest {
+                        session_key: "s1".to_owned(),
+                        role: Role::User,
+                        content: content.to_owned(),
+                        flush,
+                        agent: None,
+                        observed_at: None,
+                        turn_id: None,
+                        workspace: None,
+                    },
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(n, 0);
+        }
+
+        // Flushing afterwards must also find an empty TurnBuffer.
+        let flushed = worker
+            .observe(
+                p,
+                &ObserveRequest {
+                    session_key: "s1".to_owned(),
+                    role: Role::User,
+                    content: String::new(),
+                    flush: true,
+                    agent: None,
+                    observed_at: None,
+                    turn_id: None,
+                    workspace: None,
+                },
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(flushed, 0);
+
+        assert!(
+            prompts.lock().unwrap_or_else(|e| e.into_inner()).is_empty(),
+            "screened turn must never reach the LLM"
+        );
+        assert_eq!(
+            spy_emb.calls.load(Ordering::SeqCst),
+            0,
+            "screened turn must never reach embeddings"
+        );
+        let q = queue_store(dir.path()).unwrap_or_else(|e| panic!("{e}"));
+        let st = q.stats().await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            st.queued + st.claimed + st.done + st.failed,
+            0,
+            "screened turn must never reach hold_turn / ingest_queue"
+        );
+        let corrections = read_corrections(dir.path())
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            corrections.is_empty(),
+            "screened turn must never reach corrections.jsonl"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn record_and_apply_corrections_screen_target_hint_and_proposal() {
+        let dir = temp_dir("bfm-observe-corr-ns-");
+        let storage = dir.storage();
+        storage
+            .ensure_directories()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let spy_emb = Arc::new(SpyEmbeddings {
+            seen: Mutex::new(Vec::new()),
+            calls: AtomicUsize::new(0),
+        });
+        let (worker, _) = worker_with(
+            dir.path(),
+            storage,
+            "TOP_SECRET_ALPHA",
+            Some(spy_emb.clone()),
+        );
+        let policy = worker.ingest_policy().unwrap_or_else(|e| panic!("{e}"));
+        let access = Access::full(LOCAL);
+        let graph = GraphName::default();
+        let p = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+
+        // 1. A turn whose target_hint triggers screening must not write corrections.jsonl or call arm_one.
+        let bad_turn = Turn {
+            role: Role::User,
+            content: "That is wrong, TOP_SECRET_ALPHA is retired".to_owned(),
+            at: "2026-06-01T00:00:00.000Z".to_owned(),
+            token_id: Some(LOCAL.to_owned()),
+        };
+        assert!(
+            detect_correction(&bad_turn.content).is_some(),
+            "test fixture must trigger detect_correction"
+        );
+        let pending = worker
+            .record_corrections("default", "s1", &[bad_turn], &[], &policy.never_store)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            pending.is_empty(),
+            "screened target_hint must not become pending"
+        );
+
+        // 2. A clean turn with a screened LLM proposal/emitted target_hint must not write proposal or embed hint.
+        let clean_turn = Turn {
+            role: Role::User,
+            content: "Actually, the database host is db2".to_owned(),
+            at: "2026-06-01T00:00:00.000Z".to_owned(),
+            token_id: Some(LOCAL.to_owned()),
+        };
+        let emitted = vec![ExtractedCorrection {
+            target_hint: "sk-proj-0123456789abcdefghij".to_owned(),
+            corrected_assertion: "use TOP_SECRET_ALPHA".to_owned(),
+            polarity: "update".to_owned(),
+        }];
+        let pending = worker
+            .record_corrections(
+                "default",
+                "s1",
+                &[clean_turn.clone()],
+                &emitted,
+                &policy.never_store,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let recorded = read_corrections(dir.path())
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        for rec in &recorded {
+            assert!(
+                rec.target_hint
+                    .as_deref()
+                    .is_none_or(|h| !h.contains("TOP_SECRET_ALPHA") && !h.contains("sk-proj-")),
+                "secret target_hint leaked to corrections.jsonl: {rec:?}"
+            );
+            assert!(
+                rec.proposal
+                    .as_deref()
+                    .is_none_or(|pr| !pr.contains("TOP_SECRET_ALPHA") && !pr.contains("sk-proj-")),
+                "secret proposal leaked to corrections.jsonl: {rec:?}"
+            );
+        }
+
+        // Also ensure apply_corrections screens before arm_one even if handed an unscreened Pending.
+        let unscreened_pending = vec![Pending {
+            detected: detect_correction(&clean_turn.content).unwrap_or_else(|| panic!("detected")),
+            emitted: Some(emitted[0].clone()),
+        }];
+        let _ = worker
+            .apply_corrections(
+                p,
+                &policy,
+                "s1",
+                &[],
+                &unscreened_pending,
+                &[],
+                CORRECTION_CONFIDENCE_FLOOR,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            pending.iter().all(|item| item.emitted.is_none()),
+            "screened emitted correction must be dropped from pending"
+        );
+        let embedded = spy_emb.seen.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(
+            embedded
+                .iter()
+                .all(|t| !t.contains("sk-proj-") && !t.contains("TOP_SECRET_ALPHA")),
+            "screened hint reached embeddings via arm_one: {embedded:?}"
+        );
+    }
 }
