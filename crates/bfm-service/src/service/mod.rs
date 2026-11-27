@@ -55,11 +55,15 @@ pub use policy::IngestPolicy;
 pub(crate) use policy::{PolicyReader, SEMANTIC_DEDUP_THRESHOLD};
 pub use queue_admin::IngestQueueIn;
 pub use rank::{Laps, RankIn, RankOut, Stages, TurnHits};
-pub use read::{CountRequest, ListRequest, NodeQuery, NodeView};
+pub use read::{
+    CommunityQueryMember, CommunityQuerySummary, CountRequest, ListRequest, NodeQuery,
+    NodeQueryOutcome, NodeView,
+};
 pub(crate) use settings::Eff;
 pub use sources::{RecordTurnInput, RecordTurnOutcome, SourceTurnLookup, TurnIndex};
 pub use vectors::{
-    ArmedSearch, HybridQuery, Probe, Ranked, Ranking, VectorHalf, arm_one, node_vectors, snapshot,
+    ArmedSearch, CommunityRetrieval, HybridQuery, Probe, Ranked, Ranking, VectorHalf, arm_one,
+    node_vectors, snapshot,
 };
 pub use worker_ops::{
     ExtractionSnapshot, ProvenanceSearchRequest, ProvenanceSearchResult, SnapshotEntity,

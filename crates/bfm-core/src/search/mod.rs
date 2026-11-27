@@ -6,6 +6,7 @@
 
 pub mod bm25;
 pub mod collapse;
+pub mod community;
 pub mod hybrid;
 pub mod local;
 pub mod nodes;

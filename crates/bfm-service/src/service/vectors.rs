@@ -2,13 +2,16 @@
 //! vectors the caller computed itself.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use bfm_core::graph::types::Node;
 use bfm_core::namespaces::{namespace_set, namespace_set_key};
 use bfm_core::search::bm25::Bm25Index;
+use bfm_core::search::community::{
+    CommunityHitMeta, CommunityMap, CommunityMode, apply_community_retrieval,
+};
 use bfm_core::search::hybrid::fuse;
 use bfm_core::search::nodes::text_of;
 use bfm_core::search::port::{SearchBackend, SearchHit, SearchOk, SearchOutcome, SearchQuery};
@@ -165,6 +168,15 @@ pub enum Probe<'a> {
     Embedding { space: &'a str, vector: &'a [f64] },
 }
 
+/// Community retrieval options for search and query endpoints.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommunityRetrieval {
+    pub run_id: String,
+    pub level: i32,
+    pub mode: CommunityMode,
+    pub weight: Option<f64>,
+}
+
 /// Inputs for a hybrid lexical + vector search merged with reciprocal-rank fusion.
 #[derive(Clone, Copy, Debug)]
 pub struct HybridQuery<'a> {
@@ -172,6 +184,7 @@ pub struct HybridQuery<'a> {
     pub probe: Probe<'a>,
     pub lexical_weight: f64,
     pub vector_weight: f64,
+    pub community: Option<&'a CommunityRetrieval>,
 }
 
 /// One ranked node. The ranks say which arm found it.
@@ -181,6 +194,7 @@ pub struct Ranked {
     pub score: f64,
     pub lexical_rank: Option<usize>,
     pub vector_rank: Option<usize>,
+    pub community: Option<CommunityHitMeta>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -210,7 +224,95 @@ fn overfetch(limit: usize) -> usize {
     limit.saturating_mul(8).clamp(256, MAX_FETCH).max(limit)
 }
 
+fn seed_width_for(limit: usize, community: Option<&CommunityRetrieval>) -> usize {
+    match community {
+        Some(cr)
+            if !matches!(cr.mode, CommunityMode::Expand)
+                && cr.weight.is_some_and(|w| w.is_finite() && w > 0.0) =>
+        {
+            limit.saturating_mul(4).clamp(limit, 1000)
+        }
+        _ => limit,
+    }
+}
+
+fn finalize_ranked(
+    seed_ranked: Vec<Ranked>,
+    visible_nodes: &[Node],
+    community: Option<&CommunityRetrieval>,
+    map: Option<&CommunityMap>,
+    limit: usize,
+) -> Vec<Ranked> {
+    let (Some(cr), Some(map)) = (community, map) else {
+        return seed_ranked;
+    };
+    let seed_hits: Vec<SearchHit> = seed_ranked
+        .iter()
+        .map(|r| SearchHit {
+            id: r.node.id.clone(),
+            score: r.score,
+        })
+        .collect();
+    let seed_ranks: HashMap<String, (Option<usize>, Option<usize>)> = seed_ranked
+        .into_iter()
+        .map(|r| (r.node.id, (r.lexical_rank, r.vector_rank)))
+        .collect();
+    let visible_ids: HashSet<&str> = visible_nodes.iter().map(|n| n.id.as_str()).collect();
+    let node_by_id: HashMap<&str, &Node> =
+        visible_nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let scored = apply_community_retrieval(&seed_hits, &visible_ids, map, &cr.mode, cr.weight, limit);
+    scored
+        .into_iter()
+        .filter_map(|hit| {
+            let node = (*node_by_id.get(hit.id.as_str())?).clone();
+            let (lexical_rank, vector_rank) = seed_ranks
+                .get(&hit.id)
+                .copied()
+                .unwrap_or((None, None));
+            let meta = hit.community_id.map(|community_id| CommunityHitMeta {
+                run_id: cr.run_id.clone(),
+                level: cr.level,
+                community_id,
+                expanded: hit.expanded,
+                seed_node_id: hit.seed_node_id,
+            });
+            Some(Ranked {
+                node,
+                score: hit.score,
+                lexical_rank,
+                vector_rank,
+                community: meta,
+            })
+        })
+        .collect()
+}
+
 impl<S: StorageLike + 'static> MemoryService<S> {
+    pub(crate) async fn prepare_community(
+        &self,
+        community: Option<&CommunityRetrieval>,
+        mut nodes: Vec<Node>,
+    ) -> Result<(Vec<Node>, Option<CommunityMap>), Fault> {
+        let Some(cr) = community else {
+            return Ok((nodes, None));
+        };
+        if let Some(w) = cr.weight
+            && (!w.is_finite() || w < 0.0)
+        {
+            return Err(Fault::range(
+                "community.weight must be a finite non-negative number",
+            ));
+        }
+        let map = self.load_community_map(&cr.run_id, cr.level).await?;
+        if let CommunityMode::Filter(allowed) = &cr.mode {
+            nodes.retain(|n| {
+                map.community_of(&n.id)
+                    .is_some_and(|cid| allowed.contains(&cid))
+            });
+        }
+        Ok((nodes, Some(map)))
+    }
+
     /// BM25 over the text of the nodes visible at `view`, best first.
     ///
     /// # Errors
@@ -223,27 +325,32 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         view: NodeView,
         text: &str,
         limit: usize,
+        community: Option<&CommunityRetrieval>,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Ranking, Fault> {
         self.check_graph(p)?;
         let policy = self.ingest_policy()?;
         ensure_screened(screen_content(text, &policy.never_store))?;
         check_deadline(deadline)?;
+        let nodes = self.visible_nodes(view, deadline).await?;
+        let (nodes, map) = self.prepare_community(community, nodes).await?;
         if limit == 0 {
             return Ok(Ranking::default());
         }
-        let nodes = self.visible_nodes(view, deadline).await?;
+        let seed_limit = seed_width_for(limit, community);
+        let seeds: Vec<Ranked> = lexical_arm(&nodes, text, seed_limit, deadline)?
+            .into_iter()
+            .enumerate()
+            .map(|(i, (node, score))| Ranked {
+                node,
+                score,
+                lexical_rank: Some(i + 1),
+                vector_rank: None,
+                community: None,
+            })
+            .collect();
         Ok(Ranking {
-            hits: lexical_arm(&nodes, text, limit, deadline)?
-                .into_iter()
-                .enumerate()
-                .map(|(i, (node, score))| Ranked {
-                    node,
-                    score,
-                    lexical_rank: Some(i + 1),
-                    vector_rank: None,
-                })
-                .collect(),
+            hits: finalize_ranked(seeds, &nodes, community, map.as_ref(), limit),
             ..Ranking::default()
         })
     }
@@ -260,6 +367,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         view: NodeView,
         probe: Probe<'_>,
         limit: usize,
+        community: Option<&CommunityRetrieval>,
         deadline: tokio::time::Instant,
     ) -> Result<Ranking, Fault> {
         self.check_graph(p)?;
@@ -275,24 +383,28 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             self.resolve_probe(probe, deadline)
         );
         let nodes = nodes_res?;
+        let (nodes, map) = self.prepare_community(community, nodes).await?;
         let (space, query, space_required) = probe_res.map_err(|failure| match failure {
             ArmFailure::Embed(reason) => Fault::unavailable(reason),
             ArmFailure::Fault(fault) => fault,
         })?;
+        let seed_limit = seed_width_for(limit, community);
         let hits = self
-            .filter_nearest(p, &nodes, &space, &query, space_required, limit)
+            .filter_nearest(p, &nodes, &space, &query, space_required, seed_limit)
             .await?;
+        let seeds: Vec<Ranked> = hits
+            .into_iter()
+            .enumerate()
+            .map(|(i, (node, score))| Ranked {
+                node,
+                score,
+                lexical_rank: None,
+                vector_rank: Some(i + 1),
+                community: None,
+            })
+            .collect();
         Ok(Ranking {
-            hits: hits
-                .into_iter()
-                .enumerate()
-                .map(|(i, (node, score))| Ranked {
-                    node,
-                    score,
-                    lexical_rank: None,
-                    vector_rank: Some(i + 1),
-                })
-                .collect(),
+            hits: finalize_ranked(seeds, &nodes, community, map.as_ref(), limit),
             space: Some(space),
             degraded_reason: None,
         })
@@ -327,6 +439,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             self.resolve_probe(query.probe, deadline)
         );
         let nodes = nodes_res?;
+        let (nodes, map) = self.prepare_community(query.community, nodes).await?;
         let width = limit.saturating_mul(4).clamp(limit, 1000);
         let lexical = lexical_arm(&nodes, query.text, width, Some(deadline))?;
         let (space, vector, degraded_reason) = match probe_res {
@@ -347,30 +460,33 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 })
                 .collect()
         };
+        let fuse_limit = seed_width_for(limit, query.community);
         let fused = fuse(
             &rank(&lexical),
             &rank(&vector),
             query.lexical_weight,
             query.vector_weight,
-            limit,
+            fuse_limit,
         );
         let mut by_id: HashMap<String, Node> = lexical
             .into_iter()
             .chain(vector)
             .map(|(n, _)| (n.id.clone(), n))
             .collect();
-        Ok(Ranking {
-            hits: fused
-                .into_iter()
-                .filter_map(|f| {
-                    by_id.remove(&f.id).map(|node| Ranked {
-                        node,
-                        score: f.score,
-                        lexical_rank: f.lexical_rank,
-                        vector_rank: f.vector_rank,
-                    })
+        let seeds: Vec<Ranked> = fused
+            .into_iter()
+            .filter_map(|f| {
+                by_id.remove(&f.id).map(|node| Ranked {
+                    node,
+                    score: f.score,
+                    lexical_rank: f.lexical_rank,
+                    vector_rank: f.vector_rank,
+                    community: None,
                 })
-                .collect(),
+            })
+            .collect();
+        Ok(Ranking {
+            hits: finalize_ranked(seeds, &nodes, query.community, map.as_ref(), limit),
             space,
             degraded_reason,
         })

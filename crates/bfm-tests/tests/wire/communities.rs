@@ -586,3 +586,454 @@ async fn community_quotas_and_cooperative_cancellation() {
         "expected RateLimited on concurrency quota, got {err:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn community_retrieval_expand_filter_weight_across_search_and_query() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let (st, v, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "cm_ret", "ontology": "none"})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 201, "{v}");
+
+    // Build two disconnected 3-node cliques so Leiden assigns two clean communities at level 0.
+    // Clique A: a1, a2, a3. Clique B: b1, b2, b3.
+    let ops = vec![
+        json!({"op": "add_node", "ref_id": "a1", "type": "doc", "properties": {"name": "a1", "content": "quantum lattice primary reference"}}),
+        json!({"op": "add_node", "ref_id": "a2", "type": "doc", "properties": {"name": "a2", "content": "photon optics bench calibration"}}),
+        json!({"op": "add_node", "ref_id": "a3", "type": "doc", "properties": {"name": "a3", "content": "mirror alignment schedule"}}),
+        json!({"op": "add_node", "ref_id": "b1", "type": "doc", "properties": {"name": "b1", "content": "quantum finance ledger overview"}}),
+        json!({"op": "add_node", "ref_id": "b2", "type": "doc", "properties": {"name": "b2", "content": "treasury audit policy"}}),
+        json!({"op": "add_node", "ref_id": "b3", "type": "doc", "properties": {"name": "b3", "content": "settlement window checklist"}}),
+        json!({"op": "add_edge", "type": "relates", "from": "a1", "to": "a2"}),
+        json!({"op": "add_edge", "type": "relates", "from": "a2", "to": "a3"}),
+        json!({"op": "add_edge", "type": "relates", "from": "a1", "to": "a3"}),
+        json!({"op": "add_edge", "type": "relates", "from": "b1", "to": "b2"}),
+        json!({"op": "add_edge", "type": "relates", "from": "b2", "to": "b3"}),
+        json!({"op": "add_edge", "type": "relates", "from": "b1", "to": "b3"}),
+    ];
+    let (st, m, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_ret/mutate",
+        Some(&json!({"operations": ops})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{m}");
+    let id_of = |idx: usize| -> String {
+        m["results"][idx]["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let (a1, a2, a3, b1, b2, b3) = (id_of(0), id_of(1), id_of(2), id_of(3), id_of(4), id_of(5));
+
+    // Attach 3D caller-supplied vectors in space `v3`:
+    // Against probe [1, 0, 0]:
+    //   a1 = 1.0 (rank 1, comm_a)
+    //   b1 = 0.707 (rank 2, comm_b)
+    //   a3 = 0.600 (rank 3, comm_a)
+    //   a2 = 0.217 (rank 4, comm_a)
+    //   b2, b3 = 0.0 (comm_b)
+    for (nid, vec) in [
+        (&a1, json!([1.0, 0.0, 0.0])),
+        (&a2, json!([0.2, 0.9, 0.0])),
+        (&a3, json!([0.6, 0.8, 0.0])),
+        (&b1, json!([0.7, 0.7, 0.0])),
+        (&b2, json!([0.0, 0.0, 1.0])),
+        (&b3, json!([0.0, 0.1, 0.99])),
+    ] {
+        let (st, put, _) = req(
+            port,
+            "PUT",
+            &format!("/v1/graphs/cm_ret/nodes/{nid}/vectors"),
+            Some(&json!({
+                "space": {
+                    "id": "v3",
+                    "model": "test-v3",
+                    "dimensions": 3
+                },
+                "vector": vec
+            })),
+            None,
+        )
+        .await;
+        assert_eq!(st, 200, "{put}");
+    }
+
+    // Run community detection.
+    let (st, run, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_ret/communities/runs",
+        Some(&json!({"resolution": 1.0, "seed": 42})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 201, "{run}");
+    let run_id = run["id"].as_str().unwrap_or_default().to_owned();
+    assert!(run_id.starts_with("cmr_"), "{run}");
+
+    let (st, members, _) = req(
+        port,
+        "GET",
+        &format!("/v1/graphs/cm_ret/communities/runs/{run_id}/members?level=0"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{members}");
+    let comm_of = |nid: &str| -> i64 {
+        members["members"]
+            .as_array()
+            .and_then(|arr| {
+                arr.iter()
+                    .find(|m| m["node_id"].as_str() == Some(nid))
+                    .and_then(|m| m["community_id"].as_i64())
+            })
+            .unwrap_or_else(|| panic!("missing membership for {nid}: {members}"))
+    };
+    let comm_a = comm_of(&a1);
+    let comm_b = comm_of(&b1);
+    assert_ne!(comm_a, comm_b, "two disconnected cliques must separate");
+    assert_eq!(comm_of(&a2), comm_a);
+    assert_eq!(comm_of(&a3), comm_a);
+    assert_eq!(comm_of(&b2), comm_b);
+    assert_eq!(comm_of(&b3), comm_b);
+
+    // 1. Lexical search: expand recovers a2 and a3 from seed a1 ("lattice").
+    let (st, lex_exp, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_ret/search/lexical",
+        Some(&json!({
+            "text": "lattice",
+            "limit": 10,
+            "community": { "run_id": run_id, "level": 0, "expand": true }
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{lex_exp}");
+    let hits = lex_exp["hits"].as_array().unwrap_or_else(|| panic!("{lex_exp}"));
+    assert_eq!(hits.len(), 3, "{lex_exp}");
+    assert_eq!(hits[0]["id"], a1);
+    assert_eq!(hits[0]["community"]["expanded"], false);
+    assert_eq!(hits[0]["community"]["community_id"], comm_a);
+    assert_eq!(hits[0]["community"]["run_id"], run_id);
+    assert_eq!(hits[0]["community"]["level"], 0);
+    let expanded_ids: Vec<&str> = hits[1..]
+        .iter()
+        .map(|h| {
+            assert_eq!(h["community"]["expanded"], true, "{h}");
+            assert_eq!(h["community"]["community_id"], comm_a, "{h}");
+            assert_eq!(h["community"]["seed_node_id"], a1, "{h}");
+            h["id"].as_str().unwrap_or_default()
+        })
+        .collect();
+    assert!(expanded_ids.contains(&a2.as_str()));
+    assert!(expanded_ids.contains(&a3.as_str()));
+
+    // 2. Lexical search: filter to comm_b on "quantum" returns only b1 (drops a1).
+    let (st, lex_flt, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_ret/search/lexical",
+        Some(&json!({
+            "text": "quantum",
+            "limit": 10,
+            "community": { "run_id": run_id, "level": 0, "community_id": comm_b }
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{lex_flt}");
+    let flt_hits = lex_flt["hits"].as_array().unwrap_or_else(|| panic!("{lex_flt}"));
+    assert_eq!(flt_hits.len(), 1, "{lex_flt}");
+    assert_eq!(flt_hits[0]["id"], b1);
+    assert_eq!(flt_hits[0]["community"]["community_id"], comm_b);
+    assert_eq!(flt_hits[0]["community"]["expanded"], false);
+
+    // 3. Lexical search: filter by community_ids [comm_a, comm_b] returns both a1 and b1.
+    let (st, lex_multi, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_ret/search/lexical",
+        Some(&json!({
+            "text": "quantum",
+            "limit": 10,
+            "community": { "run_id": run_id, "level": 0, "community_ids": [comm_a, comm_b] }
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{lex_multi}");
+    assert_eq!(lex_multi["hits"].as_array().map(Vec::len), Some(2), "{lex_multi}");
+
+    // 4. Vector search: filter to comm_b drops comm_a nodes even though a1 is nearest.
+    let (st, vec_flt, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_ret/vectors/search",
+        Some(&json!({
+            "space": "v3",
+            "vector": [1.0, 0.0, 0.0],
+            "limit": 5,
+            "community": { "run_id": run_id, "level": 0, "community_id": comm_b }
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{vec_flt}");
+    let vhits = vec_flt["hits"].as_array().unwrap_or_else(|| panic!("{vec_flt}"));
+    assert!(!vhits.is_empty());
+    for h in vhits {
+        assert_eq!(h["community"]["community_id"], comm_b, "{h}");
+        assert_ne!(h["id"], a1);
+    }
+
+    // 5. Vector search: community.weight boosts a3 (comm_a peer of top seed a1) above b1.
+    let (st, vec_base, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_ret/vectors/search",
+        Some(&json!({
+            "space": "v3",
+            "vector": [1.0, 0.0, 0.0],
+            "limit": 3
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{vec_base}");
+    assert_eq!(vec_base["hits"][0]["id"], a1);
+    assert_eq!(vec_base["hits"][1]["id"], b1);
+    assert_eq!(vec_base["hits"][2]["id"], a3);
+
+    let (st, vec_boosted, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_ret/vectors/search",
+        Some(&json!({
+            "space": "v3",
+            "vector": [1.0, 0.0, 0.0],
+            "limit": 3,
+            "community": { "run_id": run_id, "level": 0, "weight": 0.5 }
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{vec_boosted}");
+    assert_eq!(vec_boosted["hits"][0]["id"], a1);
+    assert_eq!(
+        vec_boosted["hits"][1]["id"], a3,
+        "a3 shares comm_a with top seed a1 and should overtake b1: {vec_boosted}"
+    );
+
+    // 6. Hybrid search: weights.community boosts comm_a peers and expand pulls in community members.
+    let (st, hyb_boosted, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_ret/search/hybrid",
+        Some(&json!({
+            "text": "lattice",
+            "space": "v3",
+            "vector": [1.0, 0.0, 0.0],
+            "weights": { "lexical": 0.0, "vector": 1.0, "community": 0.5 },
+            "limit": 3,
+            "community": { "run_id": run_id, "level": 0 }
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{hyb_boosted}");
+    assert_eq!(hyb_boosted["hits"][0]["id"], a1);
+    assert_eq!(hyb_boosted["hits"][1]["id"], a3, "{hyb_boosted}");
+
+    let (st, hyb_exp, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_ret/search/hybrid",
+        Some(&json!({
+            "text": "lattice",
+            "space": "v3",
+            "vector": [1.0, 0.0, 0.0],
+            "weights": { "lexical": 1.0, "vector": 0.0, "community": 0.4 },
+            "limit": 6,
+            "community": { "run_id": run_id, "level": 0, "expand": true }
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{hyb_exp}");
+    let hhits = hyb_exp["hits"].as_array().unwrap_or_else(|| panic!("{hyb_exp}"));
+    assert_eq!(hhits.len(), 3, "{hyb_exp}");
+    assert_eq!(hhits[0]["id"], a1);
+    assert_eq!(hhits[0]["community"]["expanded"], false);
+    assert_eq!(hhits[1]["community"]["expanded"], true);
+    assert_eq!(hhits[2]["community"]["expanded"], true);
+
+    // 7. Structured /query: expand from a1 returns a1 + a2 + a3 with community summary.
+    let (st, q_exp, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_ret/query",
+        Some(&json!({
+            "type": "doc",
+            "where": { "name": "a1" },
+            "community": { "run_id": run_id, "level": 0, "expand": true }
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{q_exp}");
+    assert_eq!(q_exp["nodes"].as_array().map(Vec::len), Some(3), "{q_exp}");
+    assert_eq!(q_exp["community"]["mode"], "expand");
+    assert_eq!(q_exp["community"]["expanded_count"], 2);
+    assert_eq!(q_exp["community"]["run_id"], run_id);
+    assert_eq!(q_exp["community"]["level"], 0);
+
+    // 8. Structured /query: filter to comm_b returns only b1, b2, b3.
+    let (st, q_flt, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_ret/query",
+        Some(&json!({
+            "type": "doc",
+            "community": { "run_id": run_id, "level": 0, "community_id": comm_b }
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{q_flt}");
+    let q_nodes = q_flt["nodes"].as_array().unwrap_or_else(|| panic!("{q_flt}"));
+    assert_eq!(q_nodes.len(), 3, "{q_flt}");
+    let q_ids: Vec<&str> = q_nodes
+        .iter()
+        .filter_map(|n| n["id"].as_str())
+        .collect();
+    assert!(q_ids.contains(&b1.as_str()));
+    assert!(q_ids.contains(&b2.as_str()));
+    assert!(q_ids.contains(&b3.as_str()));
+    assert_eq!(q_flt["community"]["mode"], "filter");
+    assert_eq!(q_flt["community"]["expanded_count"], 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn community_retrieval_errors_and_per_graph_isolation() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    for name in ["cm_iso_a", "cm_iso_b"] {
+        let (st, v, _) = req(
+            port,
+            "POST",
+            "/v1/graphs",
+            Some(&json!({"name": name, "ontology": "none"})),
+            None,
+        )
+        .await;
+        assert_eq!(st, 201, "{v}");
+    }
+
+    let (st, m, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_iso_a/mutate",
+        Some(&json!({
+            "operations": [
+                {"op": "add_node", "ref_id": "x1", "type": "doc", "properties": {"content": "alpha token"}},
+                {"op": "add_node", "ref_id": "x2", "type": "doc", "properties": {"content": "beta token"}},
+                {"op": "add_edge", "type": "relates", "from": "x1", "to": "x2"}
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{m}");
+
+    let (st, run_a, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_iso_a/communities/runs",
+        Some(&json!({"seed": 1})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 201, "{run_a}");
+    let run_a_id = run_a["id"].as_str().unwrap_or_default().to_owned();
+    assert!(run_a_id.starts_with("cmr_"), "{run_a}");
+
+    // Missing run_id -> 404 across search and query.
+    for (path, body) in [
+        (
+            "/v1/graphs/cm_iso_a/search/lexical",
+            json!({"text": "alpha", "community": {"run_id": "cmr_missing", "level": 0}}),
+        ),
+        (
+            "/v1/graphs/cm_iso_a/query",
+            json!({"community": {"run_id": "cmr_missing", "level": 0}}),
+        ),
+    ] {
+        let (st, v, _) = req(port, "POST", path, Some(&body), None).await;
+        assert_eq!(st, 404, "{path}: {v}");
+    }
+
+    // Valid run_id + non-existent level -> 404.
+    let (st, v, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_iso_a/search/lexical",
+        Some(&json!({
+            "text": "alpha",
+            "community": { "run_id": run_a_id, "level": 99 }
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 404, "{v}");
+
+    // Per-graph isolation: run_a_id from cm_iso_a is 404 on cm_iso_b.
+    let (st, v, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/cm_iso_b/search/lexical",
+        Some(&json!({
+            "text": "alpha",
+            "community": { "run_id": run_a_id, "level": 0, "expand": true }
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 404, "cross-graph community run must not resolve: {v}");
+
+    // Invalid option combinations -> 400.
+    for (path, body) in [
+        (
+            "/v1/graphs/cm_iso_a/search/lexical",
+            json!({"text": "alpha", "community": {"run_id": run_a_id, "expand": true, "community_id": 0}}),
+        ),
+        (
+            "/v1/graphs/cm_iso_a/search/lexical",
+            json!({"text": "alpha", "community": {"run_id": run_a_id, "community_id": 0, "community_ids": [0]}}),
+        ),
+        (
+            "/v1/graphs/cm_iso_a/search/hybrid",
+            json!({"text": "alpha", "weights": {"community": 0.5}}),
+        ),
+        (
+            "/v1/graphs/cm_iso_a/search/hybrid",
+            json!({"text": "alpha", "weights": {"community": 0.5}, "community": {"run_id": run_a_id, "weight": 0.5}}),
+        ),
+    ] {
+        let (st, v, _) = req(port, "POST", path, Some(&body), None).await;
+        assert_eq!(st, 400, "{path}: {v}");
+    }
+}
