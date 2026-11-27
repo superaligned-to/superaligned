@@ -27,12 +27,32 @@ async fn pg_dump(cfg: &Config, run: Option<&Running>, out: &Path) -> Result<bool
     dump_url(raw, out).await.map(|()| true)
 }
 
+fn dump_schema_args(worker_schema_env: Option<&str>) -> Vec<String> {
+    let worker_schema = worker_schema_env
+        .map(str::trim)
+        .filter(|s| bfm_store::schema::schema_name_is_valid(s))
+        .unwrap_or(crate::commands::serve::WORKER_SCHEMA);
+    let graph_glob = format!("{}_g_*", bfm_store::schema::DEFAULT_SCHEMA);
+    vec![
+        "-Fc".to_owned(),
+        "-Z".to_owned(),
+        "6".to_owned(),
+        "-n".to_owned(),
+        bfm_store::schema::DEFAULT_SCHEMA.to_owned(),
+        "-n".to_owned(),
+        graph_glob,
+        "-n".to_owned(),
+        worker_schema.to_owned(),
+    ]
+}
+
 pub async fn dump_url(raw: &str, out: &Path) -> Result<(), String> {
     let mut url = url::Url::parse(raw).map_err(|e| format!("database_url: {e}"))?;
     let pass = url.password().map(str::to_owned);
     let _ = url.set_password(None);
     let mut cmd = tokio::process::Command::new("pg_dump");
-    cmd.args(["-Fc", "-Z", "6", "-n", bfm_store::schema::DEFAULT_SCHEMA])
+    let worker_env = std::env::var("BFM_WORKER_SCHEMA").ok();
+    cmd.args(dump_schema_args(worker_env.as_deref()))
         .arg(format!("--dbname={url}"));
     if let Some(p) = pass {
         cmd.env("PGPASSWORD", p);
@@ -78,4 +98,22 @@ pub async fn create_from(
         now,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dump_schema_args;
+
+    #[test]
+    fn dump_schema_args_cover_default_graphs_and_worker_schema() {
+        let args = dump_schema_args(None);
+        assert_eq!(
+            args,
+            vec!["-Fc", "-Z", "6", "-n", "bfm", "-n", "bfm_g_*", "-n", "bfm_worker"]
+        );
+        let custom = dump_schema_args(Some("bfm_worker_custom"));
+        assert_eq!(custom.last().map(String::as_str), Some("bfm_worker_custom"));
+        let invalid = dump_schema_args(Some("Bad-Schema;drop"));
+        assert_eq!(invalid.last().map(String::as_str), Some("bfm_worker"));
+    }
 }

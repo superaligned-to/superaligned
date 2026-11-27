@@ -1,0 +1,43 @@
+[package]
+name = "bfm-worker"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Standalone BFM ingestion worker binary with its own PostgreSQL schema and SDK-only engine access."
+license = "MIT"
+repository = "https://github.com/superaligned-to/bfm"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "bfm-worker"
+path = "src/main.rs"
+
+[dependencies]
+bfm = { path = "../../sdks/rust" }
+chrono = { version = "0.4", features = ["serde"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
+url = "2"
+uuid = { version = "1.28", features = ["v4"] }
+
+[dev-dependencies]
+axum = "0.8"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.dev]
+debug = 0
+incremental = false
+opt-level = "s"
+codegen-units = 1
