@@ -690,7 +690,6 @@ mod tests {
     use bfm_service::config::parse_config;
     use bfm_service::sanitize::never_store_rule;
     use bfm_service::service::{Clock, MemoryService, ServiceDeps};
-    use bfm_store::ingest_queue::IngestQueueStore as _;
     use bfm_store::queue_any::queue_store;
     use bfm_store::testing::temp_dir;
     use serde_json::json;

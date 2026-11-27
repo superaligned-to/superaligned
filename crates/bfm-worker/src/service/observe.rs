@@ -1064,7 +1064,7 @@ mod tests {
             .record_corrections(
                 "default",
                 "s1",
-                &[clean_turn.clone()],
+                std::slice::from_ref(&clean_turn),
                 &emitted,
                 &policy.never_store,
             )

@@ -500,45 +500,51 @@ async fn erase_node_scrubs_all_version_turns_vectors_ledgers_and_logs() {
     }
 
     // Seed corrections.jsonl with detected, unresolved, and applied rows mentioning id/secret.
-    let mut detected = CorrectionEvent::default();
-    detected.at = t0.clone();
-    detected.namespace = NS.to_owned();
-    detected.kind = "detected".to_owned();
-    detected.trigger = "explicit-correction".to_owned();
-    detected.session_key = Some("s-erase".to_owned());
-    detected.target_hint = Some(format!("Actually {secret}"));
-    detected.proposal = Some(format!("Use {secret}"));
+    let detected = CorrectionEvent {
+        at: t0.clone(),
+        namespace: NS.to_owned(),
+        kind: "detected".to_owned(),
+        trigger: "explicit-correction".to_owned(),
+        session_key: Some("s-erase".to_owned()),
+        target_hint: Some(format!("Actually {secret}")),
+        proposal: Some(format!("Use {secret}")),
+        ..CorrectionEvent::default()
+    };
     write_correction(dir.path(), &detected).await;
 
-    let mut unresolved = CorrectionEvent::default();
-    unresolved.at = t0.clone();
-    unresolved.namespace = NS.to_owned();
-    unresolved.kind = "unresolved".to_owned();
-    unresolved.trigger = "was-wrong".to_owned();
-    unresolved.target_hint = Some("unrelated text".to_owned());
-    unresolved.reason = Some(format!("matched {secret}"));
-    unresolved.target_key = Some(format!("{NS}\0ent\0{secret}"));
-    unresolved.previous = Some(CorrectionSnapshot {
-        status: Some("active".to_owned()),
-        superseded_by: Some(id.clone()),
-        ..CorrectionSnapshot::default()
-    });
+    let unresolved = CorrectionEvent {
+        at: t0.clone(),
+        namespace: NS.to_owned(),
+        kind: "unresolved".to_owned(),
+        trigger: "was-wrong".to_owned(),
+        target_hint: Some("unrelated text".to_owned()),
+        reason: Some(format!("matched {secret}")),
+        target_key: Some(format!("{NS}\0ent\0{secret}")),
+        previous: Some(CorrectionSnapshot {
+            status: Some("active".to_owned()),
+            superseded_by: Some(id.clone()),
+            ..CorrectionSnapshot::default()
+        }),
+        ..CorrectionEvent::default()
+    };
     write_correction(dir.path(), &unresolved).await;
 
-    let mut applied = CorrectionEvent::default();
-    applied.at = t0.clone();
-    applied.namespace = NS.to_owned();
-    applied.kind = "applied".to_owned();
-    applied.trigger = "explicit-correction".to_owned();
-    applied.superseded_id = Some(id.clone());
-    applied.target_hint = Some("applied hint".to_owned());
-    applied.proposal = Some("applied proposal".to_owned());
-    applied.reason = Some("applied reason".to_owned());
-    applied.target_key = Some(format!("{NS}\0k\0v"));
-    applied.previous = Some(CorrectionSnapshot {
-        status: Some("active".to_owned()),
-        ..CorrectionSnapshot::default()
-    });
+    let applied = CorrectionEvent {
+        at: t0.clone(),
+        namespace: NS.to_owned(),
+        kind: "applied".to_owned(),
+        trigger: "explicit-correction".to_owned(),
+        superseded_id: Some(id.clone()),
+        target_hint: Some("applied hint".to_owned()),
+        proposal: Some("applied proposal".to_owned()),
+        reason: Some("applied reason".to_owned()),
+        target_key: Some(format!("{NS}\0k\0v")),
+        previous: Some(CorrectionSnapshot {
+            status: Some("active".to_owned()),
+            ..CorrectionSnapshot::default()
+        }),
+        ..CorrectionEvent::default()
+    };
     write_correction(dir.path(), &applied).await;
 
     // Seed recall-log.jsonl, ingest-log.jsonl, and audit.jsonl referencing id and secret.
