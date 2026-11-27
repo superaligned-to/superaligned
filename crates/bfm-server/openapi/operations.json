@@ -557,5 +557,122 @@
     "body": { "ref": "OntologyImportRequest", "required": true },
     "responses": { "200": { "ref": "OntologyImportOutcome" } },
     "errors": [400, 401, 403, 404, 413]
+  },
+  "POST /v1/graphs/{graph}/traverse": {
+    "operationId": "graphs.traverse",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Best-first traversal from seed nodes with edge-type filters, per-type weights, and caps",
+    "description": "Walks the graph as of an instant or revision, honoring node and edge validity windows and read scope on the graph.",
+    "body": {
+      "ref": "GraphTraverseRequest",
+      "required": true,
+      "example": {
+        "seeds": ["node_1"],
+        "edge_types": ["works_on"],
+        "edge_weights": { "works_on": 0.9 },
+        "max_hops": 3,
+        "max_nodes": 100,
+        "max_edges": 1000
+      }
+    },
+    "responses": {
+      "200": {
+        "ref": "GraphTraverseResponse",
+        "example": {
+          "graph": "team_graph",
+          "revision": 1,
+          "as_of": "2026-11-27T10:00:00.000Z",
+          "hits": [
+            { "id": "node_1", "score": 1.0, "hops": 0 },
+            { "id": "node_2", "score": 0.72, "hops": 1, "via": "works_on", "from": "node_1" }
+          ],
+          "telemetry": {
+            "deepest_hop": 1,
+            "exhausted": true,
+            "nodes_visited": 2,
+            "edges_walked": 1,
+            "skipped_by_max_nodes": 0,
+            "capped_by_max_nodes": 0,
+            "stopped_by_max_edges": false,
+            "culled_by_score": [0, 0],
+            "evicted_by_beam": [0, 0]
+          }
+        }
+      }
+    },
+    "errors": [400, 401, 403, 404, 503]
+  },
+  "POST /v1/graphs/{graph}/paths": {
+    "operationId": "graphs.paths",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Find the shortest path between two nodes (fewest hops, then strongest edge weight product)",
+    "description": "Searches the graph as of an instant or revision, honoring validity windows, edge-type filters, per-type weights, and node/edge/hop caps.",
+    "body": {
+      "ref": "GraphPathRequest",
+      "required": true,
+      "example": {
+        "from": "node_1",
+        "to": "node_2",
+        "edge_types": ["knows", "works_on"],
+        "max_hops": 6,
+        "max_nodes": 500,
+        "max_edges": 5000
+      }
+    },
+    "responses": {
+      "200": {
+        "ref": "GraphPathResponse",
+        "example": {
+          "graph": "team_graph",
+          "revision": 1,
+          "as_of": "2026-11-27T10:00:00.000Z",
+          "found": true,
+          "path": {
+            "nodes": ["node_1", "node_2"],
+            "via": ["works_on"],
+            "hops": 1,
+            "score": 0.9
+          }
+        }
+      }
+    },
+    "errors": [400, 401, 403, 404, 503]
+  },
+  "POST /v1/graphs/{graph}/pagerank": {
+    "operationId": "graphs.pagerank",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Compute Personalized PageRank scores from seed nodes",
+    "description": "Propagates relevance from seeds over the graph as of an instant or revision, honoring validity windows, edge-type filters, per-type weights, and node/edge/iteration caps.",
+    "body": {
+      "ref": "GraphPageRankRequest",
+      "required": true,
+      "example": {
+        "seeds": [{ "id": "node_1", "score": 1.0 }],
+        "damping": 0.85,
+        "max_iters": 100,
+        "max_nodes": 5000,
+        "max_edges": 50000
+      }
+    },
+    "responses": {
+      "200": {
+        "ref": "GraphPageRankResponse",
+        "example": {
+          "graph": "team_graph",
+          "revision": 1,
+          "as_of": "2026-11-27T10:00:00.000Z",
+          "iterations": 12,
+          "converged": true,
+          "scores": [
+            { "id": "node_1", "score": 0.6 },
+            { "id": "node_2", "score": 0.4 }
+          ]
+        }
+      }
+    },
+    "errors": [400, 401, 403, 404, 503]
   }
 }

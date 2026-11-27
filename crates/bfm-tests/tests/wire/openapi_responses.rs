@@ -529,6 +529,10 @@ async fn real_responses_match_their_documented_schemas() {
         .as_str()
         .unwrap_or_else(|| panic!("node id: {:?}", mutated.body))
         .to_owned();
+    let node_b_id = mutated.body["results"][1]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("node b id: {:?}", mutated.body))
+        .to_owned();
     let edge_id = mutated.body["results"][2]["id"]
         .as_str()
         .unwrap_or_else(|| panic!("edge id: {:?}", mutated.body))
@@ -584,6 +588,39 @@ async fn real_responses_match_their_documented_schemas() {
             "POST",
             "/v1/graphs/data_oapi/vectors/search",
             Some(&json!({"space": "v1", "vector": [1.0, 0.0, 0.0], "limit": 5})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/traverse",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/traverse",
+            Some(&json!({"seeds": [node_id]})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/paths",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/paths",
+            Some(&json!({"from": node_id, "to": node_b_id})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/pagerank",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/pagerank",
+            Some(&json!({"seeds": [node_id]})),
         )
         .await,
         &d,

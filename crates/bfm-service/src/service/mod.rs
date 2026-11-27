@@ -6,6 +6,7 @@ mod batch;
 mod clock;
 mod deps;
 mod graph;
+pub mod graph_ops;
 mod graphs;
 mod ids;
 mod ops;
@@ -27,6 +28,10 @@ pub use admin_reads::{IngestLogIn, RecallLogIn};
 pub use agent::{OBSERVE_EVENTS, clamp};
 pub use clock::{Clock, MsFn, NowFn};
 pub use deps::{LogSink, MemoryService, ServiceDeps};
+pub use graph_ops::{
+    GraphPageRankOutcome, GraphPageRankRequest, GraphPageRankScore, GraphPathOutcome,
+    GraphPathReason, GraphPathRequest, GraphTraverseOutcome, GraphTraverseRequest,
+};
 pub use graphs::{GraphServices, OntologyImportOutcome, default_ontology_graph_name};
 pub use ids::{assert_safe_id, memory_id_shape, require_text};
 pub(crate) use ops::FeedbackWindows;

@@ -3,13 +3,68 @@
 //! The walk itself lives in `bfm-beam`; this adapter supplies edge validity,
 //! weights and the entity-node filter.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::graph::types::{GraphEdge, GraphNode, NodeInterval, NodeKind};
+use serde_json::Value;
+
+use crate::graph::types::{Edge, GraphEdge, GraphNode, Node, NodeInterval, NodeKind, SUPERSEDES};
 use crate::graph::validity::is_edge_valid_as_of;
+use crate::temporal::{
+    effective_invalid_at, effective_valid_at, is_current, is_interval_valid_as_of,
+};
+use crate::types::MemoryFrontmatter;
 
 pub type Seed = bfm_beam::Seed<String>;
 pub type TraversalTelemetry = bfm_beam::Telemetry;
+pub use bfm_beam::{Cancelled, NoPath, WalkSummary};
+
+/// Which direction stored edges are walked in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Direction {
+    #[default]
+    Outgoing,
+    Incoming,
+    Both,
+}
+
+/// Which edge types a walk may follow and what each is worth.
+///
+/// A type is matched by an edge's relation label when it has one, and by its
+/// kind otherwise (the same rule PageRank weights use).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EdgeRules {
+    /// Only these types are followed. `None` follows every type.
+    pub types: Option<BTreeSet<String>>,
+    /// Weight per type, replacing the edge's own weight. A type left out keeps
+    /// the edge's own. A weight of 0 takes the type out of the walk.
+    pub weights: BTreeMap<String, f64>,
+}
+
+impl EdgeRules {
+    fn type_of(edge: &GraphEdge) -> [Option<&str>; 2] {
+        [edge.label.as_deref(), Some(edge.kind.as_str())]
+    }
+
+    #[must_use]
+    pub fn admits(&self, edge: &GraphEdge) -> bool {
+        self.types.as_ref().is_none_or(|types| {
+            Self::type_of(edge)
+                .into_iter()
+                .flatten()
+                .any(|t| types.contains(t))
+        })
+    }
+
+    #[must_use]
+    pub fn weight_of(&self, edge: &GraphEdge) -> f64 {
+        Self::type_of(edge)
+            .into_iter()
+            .flatten()
+            .find_map(|t| self.weights.get(t))
+            .copied()
+            .unwrap_or_else(|| edge.weight_of())
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraversalOptions {
@@ -73,6 +128,7 @@ fn interval_of(view: &GraphView, id: &str) -> NodeInterval {
 struct AsOf<'a> {
     view: &'a GraphView,
     as_of_ms: f64,
+    rules: &'a EdgeRules,
 }
 
 impl bfm_beam::Graph for AsOf<'_> {
@@ -81,12 +137,14 @@ impl bfm_beam::Graph for AsOf<'_> {
 
     fn edges(&self, from: &String, out: &mut Vec<bfm_beam::Edge<String, String>>) {
         for edge in self.view.adjacency.get(from).map_or(&[][..], Vec::as_slice) {
-            if !is_edge_valid_as_of(
-                edge,
-                &interval_of(self.view, &edge.from),
-                &interval_of(self.view, &edge.to),
-                self.as_of_ms,
-            ) {
+            if !self.rules.admits(edge)
+                || !is_edge_valid_as_of(
+                    edge,
+                    &interval_of(self.view, &edge.from),
+                    &interval_of(self.view, &edge.to),
+                    self.as_of_ms,
+                )
+            {
                 continue;
             }
             let to = if edge.from == *from {
@@ -94,9 +152,13 @@ impl bfm_beam::Graph for AsOf<'_> {
             } else {
                 &edge.from
             };
+            let weight = self.rules.weight_of(edge) * edge.confidence;
+            if !(weight.is_finite() && weight > 0.0) {
+                continue;
+            }
             out.push(bfm_beam::Edge {
                 to: to.clone(),
-                weight: edge.weight_of() * edge.confidence,
+                weight,
                 label: edge.kind.clone(),
             });
         }
@@ -122,9 +184,48 @@ pub fn traverse(
     opts: &TraversalOptions,
     telemetry: Option<&mut TraversalTelemetry>,
 ) -> Vec<TraversalHit> {
+    traverse_with(view, seeds, opts, &EdgeRules::default(), telemetry, &|| {
+        false
+    })
+    .unwrap_or_default()
+}
+
+/// [`traverse`] over the edge types `rules` allow, weighted as `rules` say,
+/// polling `cancel` before each node is expanded.
+///
+/// # Errors
+///
+/// [`Cancelled`] when `cancel` answered true.
+pub fn traverse_with(
+    view: &GraphView,
+    seeds: &[Seed],
+    opts: &TraversalOptions,
+    rules: &EdgeRules,
+    telemetry: Option<&mut TraversalTelemetry>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<TraversalHit>, Cancelled> {
+    traverse_bounded(view, seeds, opts, rules, None, telemetry, cancel).map(|(hits, _)| hits)
+}
+
+/// [`traverse_with`] with an optional `max_edges` cap on edges examined across
+/// the entire walk.
+///
+/// # Errors
+///
+/// [`Cancelled`] when `cancel` answered true.
+pub fn traverse_bounded(
+    view: &GraphView,
+    seeds: &[Seed],
+    opts: &TraversalOptions,
+    rules: &EdgeRules,
+    max_edges: Option<usize>,
+    telemetry: Option<&mut TraversalTelemetry>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<(Vec<TraversalHit>, WalkSummary), Cancelled> {
     let g = AsOf {
         view,
         as_of_ms: opts.as_of_ms,
+        rules,
     };
     let beam = bfm_beam::Options {
         max_hops: usize::try_from(opts.max_hops).unwrap_or(0),
@@ -133,7 +234,8 @@ pub fn traverse(
         max_nodes: opts.max_nodes,
         hop_decay: opts.hop_decay,
     };
-    bfm_beam::search(&g, seeds, &beam, telemetry)
+    let (hits, summary) = bfm_beam::search_bounded(&g, seeds, &beam, max_edges, telemetry, cancel)?;
+    let hits = hits
         .into_iter()
         .map(|h| TraversalHit {
             id: h.id,
@@ -142,7 +244,241 @@ pub fn traverse(
             via: h.via,
             from: h.from,
         })
-        .collect()
+        .collect();
+    Ok((hits, summary))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PathOptions {
+    /// Longest path considered, in edges.
+    pub max_hops: usize,
+    /// Nodes settled before the search gives up.
+    pub max_nodes: usize,
+    /// Edges examined before the search gives up.
+    pub max_edges: usize,
+    pub as_of_ms: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphPath {
+    /// The nodes from the start to the target, both included.
+    pub nodes: Vec<String>,
+    /// The type of the edge taken into each node after the first.
+    pub via: Vec<String>,
+    /// The product of the edge weights along the path.
+    pub score: f64,
+}
+
+/// The path with the fewest edges from `from` to `to`, the strongest of them
+/// when several tie, over the edges valid at `opts.as_of_ms`.
+///
+/// # Errors
+///
+/// [`NoPath`] says why there is none.
+pub fn shortest_path(
+    view: &GraphView,
+    from: &str,
+    to: &str,
+    opts: &PathOptions,
+    rules: &EdgeRules,
+    cancel: &dyn Fn() -> bool,
+) -> Result<GraphPath, NoPath> {
+    if cancel() {
+        return Err(NoPath::Cancelled);
+    }
+    if !view.nodes.contains_key(from) || !view.nodes.contains_key(to) {
+        return Err(NoPath::Unreachable);
+    }
+    let g = AsOf {
+        view,
+        as_of_ms: opts.as_of_ms,
+        rules,
+    };
+    let limits = bfm_beam::PathLimits {
+        max_hops: opts.max_hops,
+        max_nodes: opts.max_nodes,
+        max_edges: opts.max_edges,
+    };
+    let path = bfm_beam::shortest_path(&g, &from.to_owned(), &to.to_owned(), &limits, cancel)?;
+    Ok(GraphPath {
+        nodes: path.nodes,
+        via: path.labels,
+        score: path.score,
+    })
+}
+
+/// Options controlling how a stored `(nodes, edges)` snapshot is projected into
+/// a [`GraphView`] at `as_of_ms`.
+#[derive(Clone, Debug)]
+pub struct ViewOptions<'a> {
+    pub as_of_ms: f64,
+    pub rules: &'a EdgeRules,
+    pub direction: Direction,
+    pub default_weights: Option<&'a BTreeMap<String, f64>>,
+    pub timeless_kinds: Option<&'a BTreeSet<String>>,
+}
+
+/// The view a stored graph presents as of an instant: nodes outside their
+/// validity window are gone, and so is every edge that is not valid then, that
+/// is not an allowed type, or that lost an end. Stored edges are directed.
+///
+/// Every node is walkable and returnable; a stored node has no entity role.
+#[must_use]
+pub fn view_as_of(nodes: &[Node], edges: &[Edge], as_of_ms: f64, rules: &EdgeRules) -> GraphView {
+    let opts = ViewOptions {
+        as_of_ms,
+        rules,
+        direction: Direction::Outgoing,
+        default_weights: None,
+        timeless_kinds: None,
+    };
+    view_as_of_with(nodes, edges, &opts, &|| false).unwrap_or_default()
+}
+
+fn node_valid_and_interval(node: &Node, as_of_ms: f64) -> Option<NodeInterval> {
+    if node.content.is_some() {
+        let mut fm = MemoryFrontmatter::from_entries(node.properties.clone());
+        if let Some(v) = &node.valid_at {
+            fm.set("valid_at", v.clone());
+        }
+        if let Some(v) = &node.invalid_at {
+            fm.set("invalid_at", v.clone());
+        }
+        if !is_current(&fm, as_of_ms) {
+            return None;
+        }
+        return Some(NodeInterval {
+            valid_at: effective_valid_at(&fm).map(str::to_owned),
+            invalid_at: effective_invalid_at(&fm).map(str::to_owned),
+        });
+    }
+    if !is_interval_valid_as_of(
+        node.valid_at.as_deref(),
+        node.invalid_at.as_deref(),
+        as_of_ms,
+    ) {
+        return None;
+    }
+    Some(NodeInterval {
+        valid_at: node.valid_at.clone(),
+        invalid_at: node.invalid_at.clone(),
+    })
+}
+
+/// [`view_as_of`] with direction, ontology defaults, and cooperative cancellation.
+///
+/// # Errors
+///
+/// [`Cancelled`] when `cancel` answered true while building the view.
+pub fn view_as_of_with(
+    nodes: &[Node],
+    edges: &[Edge],
+    opts: &ViewOptions<'_>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<GraphView, Cancelled> {
+    let mut intervals: BTreeMap<&str, NodeInterval> = BTreeMap::new();
+    let mut kept: BTreeMap<String, GraphNode> = BTreeMap::new();
+    for (idx, n) in nodes.iter().enumerate() {
+        if idx.is_multiple_of(1024) && cancel() {
+            return Err(Cancelled);
+        }
+        let Some(interval) = node_valid_and_interval(n, opts.as_of_ms) else {
+            continue;
+        };
+        intervals.insert(n.id.as_str(), interval.clone());
+        kept.insert(
+            n.id.clone(),
+            GraphNode {
+                id: n.id.clone(),
+                kind: NodeKind::Memory,
+                namespace: String::new(),
+                valid_at: interval.valid_at,
+                invalid_at: interval.invalid_at,
+                importance: 0.0,
+                subtype: Some(n.kind.clone()),
+            },
+        );
+    }
+
+    let mut live: Vec<GraphEdge> = Vec::new();
+    for (idx, e) in edges.iter().enumerate() {
+        if idx.is_multiple_of(1024) && cancel() {
+            return Err(Cancelled);
+        }
+        if !kept.contains_key(&e.from) || !kept.contains_key(&e.to) {
+            continue;
+        }
+        let label = e
+            .properties
+            .get("label")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let confidence = e
+            .properties
+            .get("confidence")
+            .and_then(Value::as_f64)
+            .filter(|c| c.is_finite() && *c >= 0.0)
+            .unwrap_or(1.0);
+        let weight = e
+            .properties
+            .get("weight")
+            .and_then(Value::as_f64)
+            .filter(|w| w.is_finite() && *w >= 0.0)
+            .or_else(|| {
+                let weights = opts.default_weights?;
+                label
+                    .as_deref()
+                    .and_then(|l| weights.get(l))
+                    .or_else(|| weights.get(&e.kind))
+                    .copied()
+            })
+            .unwrap_or(1.0);
+        let timeless = e
+            .properties
+            .get("timeless")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| {
+                e.kind == SUPERSEDES
+                    || opts.timeless_kinds.is_some_and(|kinds| {
+                        label.as_deref().is_some_and(|l| kinds.contains(l))
+                            || kinds.contains(&e.kind)
+                    })
+            });
+        let (from, to, bidirectional) = match opts.direction {
+            Direction::Outgoing => (
+                e.from.clone(),
+                e.to.clone(),
+                e.properties
+                    .get("bidirectional")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            ),
+            Direction::Incoming => (e.to.clone(), e.from.clone(), false),
+            Direction::Both => (e.from.clone(), e.to.clone(), true),
+        };
+        let mut edge = GraphEdge::new(from, to, &e.kind)
+            .confident(confidence)
+            .between(e.valid_at.clone(), e.invalid_at.clone());
+        edge.bidirectional = bidirectional;
+        edge.label = label;
+        edge.weight = Some(weight);
+        edge.timeless = Some(timeless);
+
+        if !opts.rules.admits(&edge) {
+            continue;
+        }
+        let end = |id: &str| intervals.get(id).cloned().unwrap_or_default();
+        if !is_edge_valid_as_of(&edge, &end(&edge.from), &end(&edge.to), opts.as_of_ms) {
+            continue;
+        }
+        live.push(edge);
+    }
+
+    Ok(GraphView {
+        nodes: kept,
+        adjacency: build_adjacency(&live),
+        thread_kind: None,
+    })
 }
 
 #[cfg(test)]
@@ -731,5 +1067,221 @@ mod tests {
         assert!((through_a_relation(Some(0.2)) - expected(0.2)).abs() < 1e-12);
         assert!((through_a_relation(None) - expected(0.5)).abs() < 1e-12);
         assert!(through_a_relation(Some(0.9)) > through_a_relation(None));
+    }
+
+    fn stored(id: &str) -> Node {
+        Node {
+            id: id.to_owned(),
+            kind: "note".to_owned(),
+            ..Node::default()
+        }
+    }
+
+    fn stored_edge(from: &str, to: &str, kind: &str) -> Edge {
+        Edge {
+            id: format!("{from}-{kind}-{to}"),
+            kind: kind.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+            ..Edge::default()
+        }
+    }
+
+    fn rules(types: &[&str], weights: &[(&str, f64)]) -> EdgeRules {
+        EdgeRules {
+            types: (!types.is_empty()).then(|| types.iter().map(|t| (*t).to_owned()).collect()),
+            weights: weights.iter().map(|(k, w)| ((*k).to_owned(), *w)).collect(),
+        }
+    }
+
+    fn reach(hits: &[TraversalHit], id: &str) -> Option<f64> {
+        hits.iter().find(|h| h.id == id).map(|h| h.score)
+    }
+
+    #[test]
+    fn an_edge_type_filter_walks_only_the_listed_types() {
+        let nodes = [stored("a"), stored("b"), stored("c")];
+        let edges = [
+            stored_edge("a", "b", "knows"),
+            stored_edge("a", "c", "owns"),
+        ];
+        let only = rules(&["knows"], &[]);
+        let v = view_as_of(&nodes, &edges, NOW, &only);
+        let hits = traverse_with(&v, &[seed("a", 1.0)], &opts(), &only, None, &|| false)
+            .unwrap_or_default();
+        assert!(reach(&hits, "b").is_some());
+        assert!(reach(&hits, "c").is_none());
+    }
+
+    #[test]
+    fn per_type_weights_reorder_what_the_walk_finds() {
+        let nodes = [stored("a"), stored("b"), stored("c")];
+        let edges = [
+            stored_edge("a", "b", "knows"),
+            stored_edge("a", "c", "owns"),
+        ];
+        let v = view_as_of(&nodes, &edges, NOW, &EdgeRules::default());
+        let run = |r: &EdgeRules| {
+            traverse_with(&v, &[seed("a", 1.0)], &opts(), r, None, &|| false).unwrap_or_default()
+        };
+        let even = run(&EdgeRules::default());
+        assert_eq!(reach(&even, "b"), reach(&even, "c"));
+        let tilted = run(&rules(&[], &[("owns", 0.2)]));
+        assert!(reach(&tilted, "b") > reach(&tilted, "c"));
+        let off = run(&rules(&[], &[("owns", 0.0)]));
+        assert!(reach(&off, "c").is_none());
+    }
+
+    #[test]
+    fn a_view_as_of_drops_what_is_not_valid_then() {
+        let mut gone = stored("gone");
+        gone.invalid_at = Some("2026-01-01T00:00:00.000Z".to_owned());
+        let nodes = [stored("a"), stored("b"), gone];
+        let mut late = stored_edge("a", "b", "knows");
+        late.valid_at = Some("2027-01-01T00:00:00.000Z".to_owned());
+        let edges = [late, stored_edge("a", "gone", "knows")];
+        let v = view_as_of(&nodes, &edges, NOW, &EdgeRules::default());
+        assert!(!v.nodes.contains_key("gone"));
+        assert!(v.adjacency.is_empty(), "{:?}", v.adjacency);
+        let earlier = view_as_of(&nodes, &edges, NOW - 2e10, &EdgeRules::default());
+        assert!(earlier.nodes.contains_key("gone"));
+        assert!(earlier.adjacency.contains_key("a"));
+    }
+
+    #[test]
+    fn stored_edges_are_directed() {
+        let nodes = [stored("a"), stored("b")];
+        let edges = [stored_edge("a", "b", "knows")];
+        let v = view_as_of(&nodes, &edges, NOW, &EdgeRules::default());
+        let back = traverse(&v, &[seed("b", 1.0)], &opts(), None);
+        assert!(reach(&back, "a").is_none());
+    }
+
+    #[test]
+    fn a_shortest_path_follows_valid_edges_of_allowed_types() {
+        let nodes = [stored("a"), stored("b"), stored("c"), stored("d")];
+        let mut stale = stored_edge("a", "d", "knows");
+        stale.invalid_at = Some("2026-01-01T00:00:00.000Z".to_owned());
+        let edges = [
+            stale,
+            stored_edge("a", "b", "knows"),
+            stored_edge("b", "d", "owns"),
+            stored_edge("a", "c", "knows"),
+            stored_edge("c", "d", "knows"),
+        ];
+        let po = PathOptions {
+            max_hops: 5,
+            max_nodes: 100,
+            max_edges: 1000,
+            as_of_ms: NOW,
+        };
+        let all = EdgeRules::default();
+        let v = view_as_of(&nodes, &edges, NOW, &all);
+        let path = shortest_path(&v, "a", "d", &po, &all, &|| false);
+        assert!(path.is_ok_and(|p| p.nodes.len() == 3 && p.via.len() == 2));
+        let knows = rules(&["knows"], &[]);
+        let v = view_as_of(&nodes, &edges, NOW, &knows);
+        let path = shortest_path(&v, "a", "d", &po, &knows, &|| false);
+        assert!(path.is_ok_and(|p| p.nodes == ["a", "c", "d"]));
+        assert_eq!(
+            shortest_path(&v, "d", "a", &po, &knows, &|| false),
+            Err(NoPath::Unreachable)
+        );
+    }
+
+    #[test]
+    fn cancellation_stops_a_traversal() {
+        let (v, ids) = chain(6);
+        let out = traverse_with(
+            &v,
+            &[seed(&ids[0], 1.0)],
+            &opts(),
+            &EdgeRules::default(),
+            None,
+            &|| true,
+        );
+        assert_eq!(out, Err(Cancelled));
+    }
+
+    #[test]
+    fn zero_weight_excludes_edge_type_even_when_min_score_is_zero() {
+        let nodes = [stored("a"), stored("b"), stored("c")];
+        let edges = [
+            stored_edge("a", "b", "knows"),
+            stored_edge("a", "c", "owns"),
+        ];
+        let v = view_as_of(&nodes, &edges, NOW, &EdgeRules::default());
+        let zero_floor = TraversalOptions {
+            min_score: 0.0,
+            ..opts()
+        };
+        let off = rules(&[], &[("owns", 0.0)]);
+        let hits = traverse_with(&v, &[seed("a", 1.0)], &zero_floor, &off, None, &|| false)
+            .unwrap_or_default();
+        assert!(reach(&hits, "b").is_some());
+        assert!(reach(&hits, "c").is_none());
+    }
+
+    #[test]
+    fn direction_and_edge_properties_and_memory_validity_work_in_view_as_of_with() {
+        let mut mem_node = stored("mem-1");
+        mem_node.content = Some("old fact".to_owned());
+        mem_node
+            .properties
+            .insert("status".to_owned(), Value::String("forgotten".to_owned()));
+        let mut active_mem = stored("mem-2");
+        active_mem.content = Some("active fact".to_owned());
+        active_mem.properties.insert(
+            "created".to_owned(),
+            Value::String("2026-05-01T00:00:00.000Z".to_owned()),
+        );
+        let nodes = [stored("a"), stored("b"), mem_node, active_mem];
+        let mut rel = stored_edge("a", "b", "relation");
+        rel.properties
+            .insert("label".to_owned(), Value::String("depends_on".to_owned()));
+        rel.properties.insert("weight".to_owned(), Value::from(0.6));
+        rel.properties
+            .insert("confidence".to_owned(), Value::from(0.5));
+        let edges = [rel, stored_edge("mem-1", "a", "about")];
+
+        let only_dep = rules(&["depends_on"], &[]);
+        let incoming = ViewOptions {
+            as_of_ms: NOW,
+            rules: &only_dep,
+            direction: Direction::Incoming,
+            default_weights: None,
+            timeless_kinds: None,
+        };
+        let v =
+            view_as_of_with(&nodes, &edges, &incoming, &|| false).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!v.nodes.contains_key("mem-1"));
+        assert!(v.nodes.contains_key("mem-2"));
+        let hits = traverse_with(&v, &[seed("b", 1.0)], &opts(), &only_dep, None, &|| false)
+            .unwrap_or_default();
+        let hit_a = reach(&hits, "a").unwrap_or(0.0);
+        assert!((hit_a - (0.6 * 0.5 * 0.8)).abs() < 1e-12, "hit_a={hit_a}");
+    }
+
+    #[test]
+    fn shortest_path_rejects_endpoints_absent_from_view() {
+        let nodes = [stored("a")];
+        let v = view_as_of(&nodes, &[], NOW, &EdgeRules::default());
+        let po = PathOptions {
+            max_hops: 4,
+            max_nodes: 10,
+            max_edges: 100,
+            as_of_ms: NOW,
+        };
+        assert_eq!(
+            shortest_path(
+                &v,
+                "missing",
+                "missing",
+                &po,
+                &EdgeRules::default(),
+                &|| false
+            ),
+            Err(NoPath::Unreachable)
+        );
     }
 }

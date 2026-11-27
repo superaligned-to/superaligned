@@ -2416,6 +2416,287 @@
         },
         "x-coverage": "full"
       }
+    },
+    "/v1/graphs/{graph}/traverse": {
+      "post": {
+        "operationId": "graphs.traverse",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Best-first traversal from seed nodes with edge-type filters, per-type weights, and caps",
+        "description": "Walks the graph as of an instant or revision, honoring node and edge validity windows and read scope on the graph.",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphTraverseRequest"
+              },
+              "example": {
+                "seeds": [
+                  "node_1"
+                ],
+                "edge_types": [
+                  "works_on"
+                ],
+                "edge_weights": {
+                  "works_on": 0.9
+                },
+                "max_hops": 3,
+                "max_nodes": 100,
+                "max_edges": 1000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphTraverseResponse"
+                },
+                "example": {
+                  "graph": "team_graph",
+                  "revision": 1,
+                  "as_of": "2026-11-27T10:00:00.000Z",
+                  "hits": [
+                    {
+                      "id": "node_1",
+                      "score": 1.0,
+                      "hops": 0
+                    },
+                    {
+                      "id": "node_2",
+                      "score": 0.72,
+                      "hops": 1,
+                      "via": "works_on",
+                      "from": "node_1"
+                    }
+                  ],
+                  "telemetry": {
+                    "deepest_hop": 1,
+                    "exhausted": true,
+                    "nodes_visited": 2,
+                    "edges_walked": 1,
+                    "skipped_by_max_nodes": 0,
+                    "capped_by_max_nodes": 0,
+                    "stopped_by_max_edges": false,
+                    "culled_by_score": [
+                      0,
+                      0
+                    ],
+                    "evicted_by_beam": [
+                      0,
+                      0
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/paths": {
+      "post": {
+        "operationId": "graphs.paths",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Find the shortest path between two nodes (fewest hops, then strongest edge weight product)",
+        "description": "Searches the graph as of an instant or revision, honoring validity windows, edge-type filters, per-type weights, and node/edge/hop caps.",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphPathRequest"
+              },
+              "example": {
+                "from": "node_1",
+                "to": "node_2",
+                "edge_types": [
+                  "knows",
+                  "works_on"
+                ],
+                "max_hops": 6,
+                "max_nodes": 500,
+                "max_edges": 5000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphPathResponse"
+                },
+                "example": {
+                  "graph": "team_graph",
+                  "revision": 1,
+                  "as_of": "2026-11-27T10:00:00.000Z",
+                  "found": true,
+                  "path": {
+                    "nodes": [
+                      "node_1",
+                      "node_2"
+                    ],
+                    "via": [
+                      "works_on"
+                    ],
+                    "hops": 1,
+                    "score": 0.9
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/pagerank": {
+      "post": {
+        "operationId": "graphs.pagerank",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Compute Personalized PageRank scores from seed nodes",
+        "description": "Propagates relevance from seeds over the graph as of an instant or revision, honoring validity windows, edge-type filters, per-type weights, and node/edge/iteration caps.",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphPageRankRequest"
+              },
+              "example": {
+                "seeds": [
+                  {
+                    "id": "node_1",
+                    "score": 1.0
+                  }
+                ],
+                "damping": 0.85,
+                "max_iters": 100,
+                "max_nodes": 5000,
+                "max_edges": 50000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphPageRankResponse"
+                },
+                "example": {
+                  "graph": "team_graph",
+                  "revision": 1,
+                  "as_of": "2026-11-27T10:00:00.000Z",
+                  "iterations": 12,
+                  "converged": true,
+                  "scores": [
+                    {
+                      "id": "node_1",
+                      "score": 0.6
+                    },
+                    {
+                      "id": "node_2",
+                      "score": 0.4
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-coverage": "full"
+      }
     }
   },
   "components": {
@@ -4924,6 +5205,433 @@
           },
           "edge_types": {
             "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphSeedInput": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "GraphTraverseRequest": {
+        "type": "object",
+        "required": [
+          "seeds"
+        ],
+        "properties": {
+          "seeds": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/GraphSeedInput"
+            }
+          },
+          "edge_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "edge_weights": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "outgoing",
+              "incoming",
+              "both"
+            ]
+          },
+          "max_hops": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "beam_width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "min_score": {
+            "type": "number",
+            "minimum": 0
+          },
+          "hop_decay": {
+            "type": "number"
+          },
+          "max_nodes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_edges": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "as_of": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphTraversalHit": {
+        "type": "object",
+        "required": [
+          "id",
+          "score",
+          "hops"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "hops": {
+            "type": "integer"
+          },
+          "via": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphTraversalTelemetry": {
+        "type": "object",
+        "required": [
+          "deepest_hop",
+          "exhausted",
+          "nodes_visited",
+          "edges_walked",
+          "skipped_by_max_nodes",
+          "capped_by_max_nodes",
+          "stopped_by_max_edges",
+          "culled_by_score",
+          "evicted_by_beam"
+        ],
+        "properties": {
+          "deepest_hop": {
+            "type": "integer"
+          },
+          "exhausted": {
+            "type": "boolean"
+          },
+          "nodes_visited": {
+            "type": "integer"
+          },
+          "edges_walked": {
+            "type": "integer"
+          },
+          "skipped_by_max_nodes": {
+            "type": "integer"
+          },
+          "capped_by_max_nodes": {
+            "type": "integer"
+          },
+          "stopped_by_max_edges": {
+            "type": "boolean"
+          },
+          "culled_by_score": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "evicted_by_beam": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphTraverseResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "revision",
+          "as_of",
+          "hits",
+          "telemetry"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "hits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphTraversalHit"
+            }
+          },
+          "telemetry": {
+            "$ref": "#/components/schemas/GraphTraversalTelemetry"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphPathRequest": {
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "edge_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "edge_weights": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "outgoing",
+              "incoming",
+              "both"
+            ]
+          },
+          "max_hops": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_nodes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_edges": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "as_of": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphPath": {
+        "type": "object",
+        "required": [
+          "nodes",
+          "via",
+          "hops",
+          "score"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "via": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "hops": {
+            "type": "integer"
+          },
+          "score": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphPathResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "revision",
+          "as_of",
+          "found"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "found": {
+            "type": "boolean"
+          },
+          "path": {
+            "$ref": "#/components/schemas/GraphPath"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "unreachable",
+              "budget_spent"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphPageRankRequest": {
+        "type": "object",
+        "required": [
+          "seeds"
+        ],
+        "properties": {
+          "seeds": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/GraphSeedInput"
+            }
+          },
+          "edge_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "edge_weights": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "outgoing",
+              "incoming",
+              "both"
+            ]
+          },
+          "damping": {
+            "type": "number"
+          },
+          "tolerance": {
+            "type": "number"
+          },
+          "max_iters": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_nodes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_edges": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "as_of": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphPageRankScore": {
+        "type": "object",
+        "required": [
+          "id",
+          "score"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphPageRankResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "revision",
+          "as_of",
+          "iterations",
+          "converged",
+          "scores"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "iterations": {
+            "type": "integer"
+          },
+          "converged": {
+            "type": "boolean"
+          },
+          "scores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphPageRankScore"
+            }
           }
         },
         "additionalProperties": false
