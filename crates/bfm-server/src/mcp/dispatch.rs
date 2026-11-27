@@ -1,21 +1,17 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bfm_service::service::OBSERVE_EVENTS;
+use bfm_core::access::GraphName;
+use bfm_core::json::obj;
 use serde_json::{Map, Value};
 
+use super::legacy::run_legacy;
 use super::tools::{
-    COUNT_GROUPINGS, GET_MANY_MAX, LIST_BUDGET_WINDOW_MS, LIST_PAGE_MAX, LIST_ROW_BUDGET,
-    find_tool, known_args, need_of, tools,
+    LIST_BUDGET_WINDOW_MS, LIST_ROW_BUDGET, find_tool, has_graph_arg, known_args, need_of, tools,
 };
-use super::{
-    ChangesReq, CountReq, Ctx, DiagnoseRecallReq, ErrKind, ImportReq, ListReq, McpBackend, McpError,
-    McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role, RouteCall, SearchReq, ServiceCode,
-    WriteReq,
-};
+use super::{Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode};
 use crate::routes::Need;
-use bfm_core::json::obj;
 
 const INVALID_PARAMS: i64 = -32602;
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -56,106 +52,345 @@ fn fail(id: &Value, code: i64, msg: &str, stable: &str) -> Value {
     ])
 }
 
-/// A tool that is a plain view of one HTTP route: `id` names the argument that
-/// fills `{id}`, `query` the arguments forwarded as query parameters, `body`
-/// the ones forwarded in the request body.
+/// A tool that is a plain view of one HTTP route: `graph` names the argument
+/// filling `{graph}`, `id` the argument filling `{id}`, `query` the arguments
+/// forwarded as query parameters, `body` the ones forwarded in the request body.
 struct RouteTool {
     name: &'static str,
     key: &'static str,
+    graph: Option<&'static str>,
     id: Option<&'static str>,
     query: &'static [&'static str],
     body: &'static [&'static str],
 }
 
-const ROUTE_TOOLS: [RouteTool; 12] = [
+const fn legacy_route(
+    name: &'static str,
+    key: &'static str,
+    id: Option<&'static str>,
+    query: &'static [&'static str],
+    body: &'static [&'static str],
+) -> RouteTool {
     RouteTool {
-        name: "system_health",
-        key: "GET /v1/health",
-        id: None,
-        query: &[],
-        body: &[],
-    },
+        name,
+        key,
+        graph: None,
+        id,
+        query,
+        body,
+    }
+}
+
+const fn graph_route(
+    name: &'static str,
+    key: &'static str,
+    id: Option<&'static str>,
+    query: &'static [&'static str],
+    body: &'static [&'static str],
+) -> RouteTool {
     RouteTool {
-        name: "system_diagnostics",
-        key: "GET /v1/diagnostics",
-        id: None,
-        query: &[],
-        body: &[],
-    },
-    RouteTool {
-        name: "settings_get",
-        key: "GET /v1/settings",
-        id: None,
-        query: &[],
-        body: &[],
-    },
-    RouteTool {
-        name: "ingest_health",
-        key: "GET /v1/ingest-log/health",
-        id: None,
-        query: &["windowHours"],
-        body: &[],
-    },
-    RouteTool {
-        name: "ingest_log",
-        key: "GET /v1/ingest-log",
-        id: None,
-        query: &[
+        name,
+        key,
+        graph: Some("graph"),
+        id,
+        query,
+        body,
+    }
+}
+
+const ROUTE_TOOLS: [RouteTool; 38] = [
+    legacy_route("system_health", "GET /v1/health", None, &[], &[]),
+    legacy_route("system_diagnostics", "GET /v1/diagnostics", None, &[], &[]),
+    legacy_route("settings_get", "GET /v1/settings", None, &[], &[]),
+    legacy_route(
+        "ingest_health",
+        "GET /v1/ingest-log/health",
+        None,
+        &["windowHours"],
+        &[],
+    ),
+    legacy_route(
+        "ingest_log",
+        "GET /v1/ingest-log",
+        None,
+        &[
             "cursor", "stage", "reason", "session", "limit", "since", "until",
         ],
-        body: &[],
-    },
-    RouteTool {
-        name: "ingest_queue_stats",
-        key: "GET /v1/ingest-queue/stats",
-        id: None,
-        query: &[],
-        body: &[],
-    },
-    RouteTool {
-        name: "ingest",
-        key: "POST /v1/ingest",
-        id: None,
-        query: &[],
-        body: &["items"],
-    },
-    RouteTool {
-        name: "recall_history",
-        key: "GET /v1/recalls",
-        id: None,
-        query: &["since", "until", "cursor", "limit"],
-        body: &[],
-    },
-    RouteTool {
-        name: "activity",
-        key: "GET /v1/activity",
-        id: None,
-        query: &[
+        &[],
+    ),
+    legacy_route(
+        "ingest_queue_stats",
+        "GET /v1/ingest-queue/stats",
+        None,
+        &[],
+        &[],
+    ),
+    legacy_route("ingest", "POST /v1/ingest", None, &[], &["items"]),
+    legacy_route(
+        "recall_history",
+        "GET /v1/recalls",
+        None,
+        &["since", "until", "cursor", "limit"],
+        &[],
+    ),
+    legacy_route(
+        "activity",
+        "GET /v1/activity",
+        None,
+        &[
             "since", "until", "kind", "unlinked", "session", "cursor", "limit",
         ],
-        body: &[],
-    },
-    RouteTool {
-        name: "document_list",
-        key: "GET /v1/documents",
-        id: None,
-        query: &["cursor", "limit"],
-        body: &[],
-    },
-    RouteTool {
-        name: "memory_update",
-        key: "PATCH /v1/memories/{id}",
-        id: Some("id"),
-        query: &[],
-        body: &["structuredAttributes"],
-    },
-    RouteTool {
-        name: "correction_undo",
-        key: "POST /v1/corrections/{id}/undo",
-        id: Some("id"),
-        query: &[],
-        body: &[],
-    },
+        &[],
+    ),
+    legacy_route(
+        "document_list",
+        "GET /v1/documents",
+        None,
+        &["cursor", "limit"],
+        &[],
+    ),
+    legacy_route(
+        "memory_update",
+        "PATCH /v1/memories/{id}",
+        Some("id"),
+        &[],
+        &["structuredAttributes"],
+    ),
+    legacy_route(
+        "correction_undo",
+        "POST /v1/corrections/{id}/undo",
+        Some("id"),
+        &[],
+        &[],
+    ),
+    // Generic graph-scoped API tools.
+    legacy_route("graph_list", "GET /v1/graphs", None, &[], &[]),
+    legacy_route(
+        "graph_create",
+        "POST /v1/graphs",
+        None,
+        &[],
+        &["name", "ontology"],
+    ),
+    graph_route("graph_get", "GET /v1/graphs/{graph}", None, &[], &[]),
+    graph_route("graph_delete", "DELETE /v1/graphs/{graph}", None, &[], &[]),
+    graph_route(
+        "graph_ontology_get",
+        "GET /v1/graphs/{graph}/ontology",
+        None,
+        &["revision", "format"],
+        &[],
+    ),
+    graph_route(
+        "graph_ontology_import",
+        "POST /v1/graphs/{graph}/ontology/import",
+        None,
+        &[],
+        &["format", "payload", "name", "node_types", "edge_types"],
+    ),
+    graph_route(
+        "graph_nodes_list",
+        "GET /v1/graphs/{graph}/nodes",
+        None,
+        &["type", "revision", "as_of", "limit"],
+        &[],
+    ),
+    graph_route(
+        "graph_node_get",
+        "GET /v1/graphs/{graph}/nodes/{id}",
+        Some("id"),
+        &["revision", "as_of"],
+        &[],
+    ),
+    graph_route(
+        "graph_node_erase",
+        "DELETE /v1/graphs/{graph}/nodes/{id}",
+        Some("id"),
+        &[],
+        &[],
+    ),
+    graph_route(
+        "graph_edges_list",
+        "GET /v1/graphs/{graph}/edges",
+        None,
+        &["type", "from", "to", "revision", "as_of", "limit"],
+        &[],
+    ),
+    graph_route(
+        "graph_edge_get",
+        "GET /v1/graphs/{graph}/edges/{id}",
+        Some("id"),
+        &["revision", "as_of"],
+        &[],
+    ),
+    graph_route(
+        "graph_mutate",
+        "POST /v1/graphs/{graph}/mutate",
+        None,
+        &[],
+        &["operations", "idempotency_key", "session_key"],
+    ),
+    graph_route(
+        "graph_node_vector_put",
+        "PUT /v1/graphs/{graph}/nodes/{id}/vectors",
+        Some("id"),
+        &[],
+        &["space", "vector"],
+    ),
+    graph_route(
+        "graph_vectors_search",
+        "POST /v1/graphs/{graph}/vectors/search",
+        None,
+        &[],
+        &[
+            "text",
+            "vector",
+            "space",
+            "limit",
+            "revision",
+            "as_of",
+            "timeout_ms",
+        ],
+    ),
+    graph_route(
+        "graph_search_lexical",
+        "POST /v1/graphs/{graph}/search/lexical",
+        None,
+        &[],
+        &["text", "limit", "revision", "as_of", "timeout_ms"],
+    ),
+    graph_route(
+        "graph_search_hybrid",
+        "POST /v1/graphs/{graph}/search/hybrid",
+        None,
+        &[],
+        &[
+            "text",
+            "vector",
+            "space",
+            "weights",
+            "limit",
+            "revision",
+            "as_of",
+            "timeout_ms",
+        ],
+    ),
+    graph_route(
+        "graph_query",
+        "POST /v1/graphs/{graph}/query",
+        None,
+        &[],
+        &[
+            "type",
+            "where",
+            "order_by",
+            "order",
+            "limit",
+            "revision",
+            "as_of",
+            "timeout_ms",
+        ],
+    ),
+    graph_route(
+        "graph_traverse",
+        "POST /v1/graphs/{graph}/traverse",
+        None,
+        &[],
+        &[
+            "seeds",
+            "edge_types",
+            "edge_weights",
+            "direction",
+            "max_hops",
+            "beam_width",
+            "min_score",
+            "hop_decay",
+            "max_nodes",
+            "max_edges",
+            "revision",
+            "as_of",
+        ],
+    ),
+    graph_route(
+        "graph_paths",
+        "POST /v1/graphs/{graph}/paths",
+        None,
+        &[],
+        &[
+            "from",
+            "to",
+            "edge_types",
+            "edge_weights",
+            "direction",
+            "max_hops",
+            "max_nodes",
+            "max_edges",
+            "revision",
+            "as_of",
+        ],
+    ),
+    graph_route(
+        "graph_pagerank",
+        "POST /v1/graphs/{graph}/pagerank",
+        None,
+        &[],
+        &[
+            "seeds",
+            "edge_types",
+            "edge_weights",
+            "direction",
+            "damping",
+            "tolerance",
+            "max_iters",
+            "max_nodes",
+            "max_edges",
+            "limit",
+            "revision",
+            "as_of",
+        ],
+    ),
+    graph_route(
+        "graph_projections_list",
+        "GET /v1/graphs/{graph}/projections",
+        None,
+        &[],
+        &[],
+    ),
+    graph_route(
+        "graph_projection_get",
+        "GET /v1/graphs/{graph}/projections/{id}",
+        Some("id"),
+        &["version"],
+        &[],
+    ),
+    graph_route(
+        "graph_projection_put",
+        "PUT /v1/graphs/{graph}/projections/{id}",
+        Some("id"),
+        &[],
+        &["definition"],
+    ),
+    graph_route(
+        "graph_projection_delete",
+        "DELETE /v1/graphs/{graph}/projections/{id}",
+        Some("id"),
+        &[],
+        &[],
+    ),
+    graph_route(
+        "graph_projection_versions",
+        "GET /v1/graphs/{graph}/projections/{id}/versions",
+        Some("id"),
+        &[],
+        &[],
+    ),
+    graph_route(
+        "graph_projection_resolve",
+        "GET /v1/graphs/{graph}/projections/{id}/resolve",
+        Some("id"),
+        &["version", "revision"],
+        &[],
+    ),
 ];
 
 async fn run_route<B: McpBackend>(
@@ -164,6 +399,14 @@ async fn run_route<B: McpBackend>(
     tool: &RouteTool,
     a: &Args<'_>,
 ) -> McpResult {
+    let graph = match tool.graph {
+        None => None,
+        Some(k) => Some(
+            a.s(k)
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| McpError::bad_request(format!("{k} must be a non-empty string")))?,
+        ),
+    };
     let id = match tool.id {
         None => None,
         Some(k) => Some(
@@ -176,7 +419,7 @@ async fn run_route<B: McpBackend>(
         .query
         .iter()
         .filter_map(|k| {
-            a.raw(k).map(|v| match v {
+            a.raw(k).filter(|v| !v.is_null()).map(|v| match v {
                 Value::String(s) => (*k, s.clone()),
                 other => (*k, other.to_string()),
             })
@@ -193,6 +436,7 @@ async fn run_route<B: McpBackend>(
             principal,
             &RouteCall {
                 key: tool.key,
+                graph: graph.as_deref(),
                 id: id.as_deref(),
                 query,
                 body,
@@ -223,7 +467,7 @@ fn error_code(err: &McpError) -> i64 {
     }
 }
 
-enum Args<'a> {
+pub(super) enum Args<'a> {
     Obj(&'a Map<String, Value>),
     Indexed(usize),
 }
@@ -245,56 +489,19 @@ impl<'a> Args<'a> {
         }
     }
 
-    fn raw(&self, key: &str) -> Option<&'a Value> {
+    pub(super) fn raw(&self, key: &str) -> Option<&'a Value> {
         match self {
             Args::Obj(entries) => entries.get(key),
             Args::Indexed(_) => None,
         }
     }
 
-    fn s(&self, key: &str) -> Option<String> {
+    pub(super) fn s(&self, key: &str) -> Option<String> {
         self.raw(key).and_then(Value::as_str).map(str::to_owned)
     }
 
-    fn n(&self, key: &str) -> Option<f64> {
+    pub(super) fn n(&self, key: &str) -> Option<f64> {
         self.raw(key).and_then(Value::as_f64)
-    }
-
-    fn b(&self, key: &str) -> Option<bool> {
-        self.raw(key).and_then(Value::as_bool)
-    }
-}
-
-fn pairs_of(v: &Value) -> Option<Vec<(String, String)>> {
-    v.as_object().map(|o| {
-        o.iter()
-            .map(|(k, i)| (k.clone(), i.as_str().unwrap_or_default().to_owned()))
-            .collect()
-    })
-}
-
-pub(crate) fn validate_semantic_budget(value: Option<&Value>) -> Result<(), McpError> {
-    if let Some(value) = value {
-        let valid = value
-            .as_f64()
-            .is_some_and(|n| n.is_finite() && n.fract() == 0.0 && (1.0..=30000.0).contains(&n));
-        if !valid {
-            return Err(McpError::bad_request(
-                "semanticBudgetMs must be an integer from 1 to 30000",
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn harness_event(a: &Args<'_>) -> Result<Option<String>, McpError> {
-    match a.raw("harnessEvent") {
-        None => Ok(None),
-        Some(Value::String(ev)) if OBSERVE_EVENTS.contains(&ev.as_str()) => Ok(Some(ev.clone())),
-        Some(_) => Err(McpError::bad_request(format!(
-            "harnessEvent must be one of {}",
-            OBSERVE_EVENTS.join(", ")
-        ))),
     }
 }
 
@@ -320,11 +527,40 @@ pub async fn dispatch_mcp<B: McpBackend>(
     }
     if method == "tools/list" {
         let access = principal.access;
+        let requested_graph = match params.and_then(|p| p.get("graph")).filter(|v| !v.is_null()) {
+            None => None,
+            Some(Value::String(raw)) => match GraphName::parse(raw) {
+                Some(parsed) => Some(parsed),
+                None => {
+                    return fail(
+                        id,
+                        INVALID_PARAMS,
+                        &format!("invalid graph name: {raw}"),
+                        "invalid_request",
+                    );
+                }
+            },
+            Some(_) => {
+                return fail(
+                    id,
+                    INVALID_PARAMS,
+                    "graph must be a non-empty string",
+                    "invalid_request",
+                );
+            }
+        };
         let listed: Vec<Value> = tools()
             .iter()
             .filter(|tool| match need_of(tool) {
                 Some(Need::Open) => true,
-                Some(Need::Graph(scope)) => access.grants.any().has(scope),
+                Some(Need::Graph(scope)) => {
+                    let target = if has_graph_arg(tool) {
+                        requested_graph.as_ref().unwrap_or(principal.graph)
+                    } else {
+                        principal.graph
+                    };
+                    access.grants.on(target).has(scope)
+                }
                 Some(Need::Catalog(scope)) => access.catalog.has(scope),
                 None => false,
             })
@@ -407,265 +643,35 @@ async fn run_tool<B: McpBackend>(
     name: &str,
     a: &Args<'_>,
 ) -> McpResult {
-    match name {
-        "recall_diagnose" => {
-            backend
-                .diagnose_recall(
-                    principal,
-                    &DiagnoseRecallReq {
-                        prompt: a.s("prompt"),
-                    },
-                )
-                .await
-        }
-        "document_import" => {
-            if let Some(job) = a.s("jobId") {
-                return backend.import_status(principal, Some(&job)).await;
+    if name == "system_diagnostics" {
+        let target = match a.s("section").as_deref() {
+            None | Some("diagnostics") => "system_diagnostics",
+            Some("health") => "system_health",
+            Some("ingest") => "ingest_health",
+            Some(_) => {
+                return Err(McpError::bad_request(
+                    "section must be one of diagnostics, health, ingest",
+                ));
             }
-            backend
-                .start_import(
-                    principal,
-                    &ImportReq {
-                        slug: a.s("slug"),
-                        text: a.s("text"),
-                        title: a.s("title"),
-                        max_chunks: a.n("maxChunks"),
-                    },
-                )
-                .await
-        }
-        "turn_observe" => {
-            let role = match a.s("role").as_deref() {
-                Some("user") => Role::User,
-                Some("assistant") => Role::Assistant,
-                _ => {
-                    return Err(McpError::bad_request(
-                        "role must be \"user\" or \"assistant\"",
-                    ));
-                }
-            };
-            backend
-                .observe(
-                    principal,
-                    &ObserveReq {
-                        session_key: a.s("sessionKey").unwrap_or_default(),
-                        role,
-                        content: a.s("content").unwrap_or_default(),
-                        flush: a.b("flush"),
-                        harness_event: harness_event(a)?,
-                        observed_at: a.s("observedAt"),
-                        turn_id: a.s("turnId"),
-                        workspace: a.s("workspace"),
-                    },
-                )
-                .await
-        }
-        "memory_write" => {
-            backend
-                .write(
-                    principal,
-                    &WriteReq {
-                        content: a.s("content").unwrap_or_default(),
-                        category: a.s("category").unwrap_or_default(),
-                        subject: a.s("subject"),
-                        session_key: a.s("sessionKey"),
-                        entity_ref: a.s("entityRef"),
-                        structured_attributes: a.raw("structuredAttributes").and_then(pairs_of),
-                        sources: a.raw("sources").cloned(),
-                        links: a.raw("links").cloned(),
-                        idempotency_key: a.s("idempotencyKey"),
-                    },
-                )
-                .await
-        }
-        "recall_run" => {
-            validate_semantic_budget(a.raw("semanticBudgetMs"))?;
-            backend
-                .recall(
-                    principal,
-                    &RecallReq {
-                        prompt: a.s("prompt").unwrap_or_default(),
-                        session_key: a.raw("sessionKey").cloned(),
-                        semantic_budget_ms: a.raw("semanticBudgetMs").cloned(),
-                        as_of: a.s("asOf"),
-                        limit: a.n("limit"),
-                        harness_event: harness_event(a)?,
-                        with_memories: a.b("withMemories") == Some(true),
-                        workspace: a.s("workspace"),
-                        include_source: a.b("includeSource"),
-                    },
-                )
-                .await
-        }
-        "recall_feedback" => {
-            backend
-                .recall_feedback(
-                    principal,
-                    &RecallFeedbackReq {
-                        memory_ids: a.raw("memoryIds").cloned(),
-                        verdict: a.raw("verdict").cloned(),
-                        session_key: a.s("sessionKey"),
-                    },
-                )
-                .await
-        }
-        "memory_search" => {
-            backend
-                .search_page(
-                    principal,
-                    &SearchReq {
-                        cursor: a.s("cursor"),
-                        text: a.s("text").unwrap_or_default(),
-                        limit: a.n("limit"),
-                        verbose: a.b("verbose"),
-                        entity_ref: a.s("entityRef"),
-                        category: a.s("category"),
-                        subject: a.s("subject"),
-                        thread_id: a.s("threadId"),
-                        since: a.s("since"),
-                        until: a.s("until"),
-                        sort: a.s("sort"),
-                    },
-                )
-                .await
-        }
-        "memory_list" if a.raw("groupBy").is_some() => count(backend, principal, a).await,
-        "memory_list" if a.raw("since").is_some() || a.raw("until").is_some() => {
-            backend
-                .changes(
-                    principal,
-                    &ChangesReq {
-                        since: a.s("since"),
-                        until: a.s("until"),
-                        cursor: a.s("cursor"),
-                        limit: a.n("limit"),
-                    },
-                )
-                .await
-        }
-        "memory_list" => {
-            let limit = a
-                .n("limit")
-                .map_or(LIST_PAGE_MAX as f64, |raw| raw.min(LIST_PAGE_MAX as f64));
-            let listing = backend
-                .list_memories(
-                    principal,
-                    &ListReq {
-                        limit,
-                        search: a.s("search"),
-                        cursor: a.s("cursor"),
-                    },
-                )
-                .await?;
-            let rows = listing.get("items").and_then(Value::as_array).map_or_else(
-                || {
-                    Err(McpError::internal(
-                        "Cannot read properties of undefined (reading 'length')",
-                    ))
-                },
-                |items| Ok(items.len()),
-            )?;
-            consume_list_budget(&principal.access.actor.origin().token, rows, now_ms())?;
-            Ok(listing)
-        }
-        "memory_get" => match (a.raw("id"), a.raw("ids")) {
-            (Some(_), Some(_)) => Err(McpError::bad_request("pass id or ids, not both")),
-            (_, Some(ids)) => get_many(backend, principal, Some(ids)).await,
-            (id, None) => backend.get(principal, id).await,
-        },
-        "memory_forget" => {
-            backend.forget(principal, a.raw("id")).await?;
-            Ok(obj(vec![("forgotten", Value::Bool(true))]))
-        }
-        "system_diagnostics" => {
-            let name = match a.s("section").as_deref() {
-                None | Some("diagnostics") => "system_diagnostics",
-                Some("health") => "system_health",
-                Some("ingest") => "ingest_health",
-                Some(_) => {
-                    return Err(McpError::bad_request(
-                        "section must be one of diagnostics, health, ingest",
-                    ));
-                }
-            };
-            match ROUTE_TOOLS.iter().find(|t| t.name == name) {
-                Some(tool) => run_route(backend, principal, tool, a).await,
-                None => Err(McpError::bad_request(format!("unknown tool: {name}"))),
-            }
-        }
-        _ => match ROUTE_TOOLS.iter().find(|t| t.name == name) {
-            Some(tool) => run_route(backend, principal, tool, a).await,
-            None => Err(McpError::bad_request(format!("unknown tool: {name}"))),
-        },
-    }
-}
-
-async fn count<B: McpBackend>(
-    backend: &B,
-    principal: &Ctx<'_>,
-    a: &Args<'_>,
-) -> McpResult {
-    let group_by = a.s("groupBy").unwrap_or_default();
-    if !COUNT_GROUPINGS.contains(&group_by.as_str()) {
-        return Err(McpError::bad_request(format!(
-            "groupBy must be one of {}",
-            COUNT_GROUPINGS.join(", ")
-        )));
-    }
-    backend
-        .count_memories(
-            principal,
-            &CountReq {
-                group_by,
-                category: a.s("category"),
-                entity_ref: a.s("entityRef"),
-                since: a.s("since"),
-                until: a.s("until"),
-            },
-        )
-        .await
-}
-
-async fn get_many<B: McpBackend>(
-    backend: &B,
-    principal: &Ctx<'_>,
-    raw: Option<&Value>,
-) -> McpResult {
-    let ids = match raw.and_then(Value::as_array) {
-        Some(ids) if !ids.is_empty() && ids.len() <= GET_MANY_MAX => ids,
-        _ => {
-            return Err(McpError::bad_request(format!(
-                "ids must hold 1 to {GET_MANY_MAX} memory ids"
-            )));
-        }
-    };
-    let mut items = Vec::new();
-    let mut missing = Vec::new();
-    let mut seen = HashSet::new();
-    for id in ids {
-        let Some(id) = id.as_str() else {
-            return Err(McpError::bad_request("ids must be strings"));
         };
-        if !seen.insert(id) {
-            continue;
-        }
-        match backend.get_projected(principal, id).await {
-            Ok(entry) => items.push(entry),
-            Err(err) if err.is_not_found() => missing.push(text(id)),
-            Err(err) => return Err(err),
-        }
+        return match ROUTE_TOOLS.iter().find(|t| t.name == target) {
+            Some(tool) => run_route(backend, principal, tool, a).await,
+            None => Err(McpError::bad_request(format!("unknown tool: {target}"))),
+        };
     }
-    Ok(obj(vec![
-        ("items", Value::Array(items)),
-        ("nextCursor", Value::Null),
-        ("missing", Value::Array(missing)),
-    ]))
+    if let Some(res) = run_legacy(backend, principal, name, a).await {
+        return res;
+    }
+    match ROUTE_TOOLS.iter().find(|t| t.name == name) {
+        Some(tool) => run_route(backend, principal, tool, a).await,
+        None => Err(McpError::bad_request(format!("unknown tool: {name}"))),
+    }
 }
 
 static WINDOWS: LazyLock<Mutex<HashMap<String, Vec<u64>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
@@ -777,6 +783,15 @@ pub async fn handle_body<B: McpBackend>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routes::ROUTES;
+    use bfm_core::access::{Access, Actor, CatalogScopes, Grants, Scope, Scopes};
+
+    struct DummyBackend;
+    impl McpBackend for DummyBackend {
+        async fn route(&self, _ctx: &Ctx<'_>, _call: &RouteCall<'_>) -> McpResult {
+            Ok(Value::Null)
+        }
+    }
 
     #[test]
     fn an_internal_failure_shows_the_fixed_text_and_a_deliberate_one_its_own() {
@@ -786,5 +801,124 @@ mod tests {
             shown(&McpError::bad_request("limit is too large")),
             "limit is too large"
         );
+    }
+
+    #[test]
+    fn every_route_tool_aligns_with_routes_and_schemas() {
+        let legacy_names = [
+            "recall_diagnose",
+            "document_import",
+            "turn_observe",
+            "memory_write",
+            "recall_run",
+            "recall_feedback",
+            "memory_search",
+            "memory_list",
+            "memory_get",
+            "memory_forget",
+        ];
+        for rt in &ROUTE_TOOLS {
+            let route = ROUTES
+                .iter()
+                .find(|r| r.key == rt.key)
+                .unwrap_or_else(|| panic!("missing route for {}: {}", rt.name, rt.key));
+            if matches!(
+                rt.name,
+                "system_health" | "ingest_health" | "system_diagnostics"
+            ) {
+                continue;
+            }
+            let tool = find_tool(rt.name)
+                .unwrap_or_else(|| panic!("missing tools.json entry for {}", rt.name));
+            assert_eq!(
+                need_of(tool),
+                Some(route.need),
+                "scope mismatch for {} vs {}",
+                rt.name,
+                rt.key
+            );
+            let known = known_args(tool);
+            for field in rt
+                .graph
+                .into_iter()
+                .chain(rt.id)
+                .chain(rt.query.iter().copied())
+                .chain(rt.body.iter().copied())
+            {
+                assert!(
+                    known.contains(&field),
+                    "tool {} RouteTool field `{field}` missing from tools.json",
+                    rt.name
+                );
+            }
+        }
+        for tool in tools() {
+            let name = tool["name"].as_str().unwrap_or_default();
+            assert!(
+                ROUTE_TOOLS.iter().any(|rt| rt.name == name) || legacy_names.contains(&name),
+                "tool {name} has no dispatcher"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn tools_list_filters_by_principals_graph_grants() {
+        let alpha = GraphName::parse("alpha").unwrap_or_else(|| panic!("alpha"));
+        let default = GraphName::default();
+        let access = Access {
+            actor: Actor {
+                principal: "bob".to_owned(),
+                token: "tok-alpha".to_owned(),
+                on_behalf_of: None,
+            },
+            grants: Grants::new(
+                Scopes::default(),
+                vec![(
+                    alpha,
+                    Scopes::default().with(Scope::Read).with(Scope::Write),
+                )],
+            ),
+            catalog: CatalogScopes::default(),
+            delegate: false,
+        };
+        let ctx = Ctx {
+            access: &access,
+            graph: &default,
+        };
+        let list_default =
+            dispatch_mcp(&DummyBackend, &ctx, &Value::from(1), "tools/list", None).await;
+        let names_default: Vec<&str> = list_default["result"]["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(names_default, vec!["system_diagnostics"]);
+
+        let params_alpha = obj(vec![("graph", text("alpha"))]);
+        let list_alpha = dispatch_mcp(
+            &DummyBackend,
+            &ctx,
+            &Value::from(2),
+            "tools/list",
+            Some(&params_alpha),
+        )
+        .await;
+        let names_alpha: Vec<&str> = list_alpha["result"]["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(names_alpha.contains(&"graph_nodes_list"));
+        assert!(names_alpha.contains(&"graph_mutate"));
+        assert!(!names_alpha.contains(&"memory_list"));
+        assert!(!names_alpha.contains(&"memory_write"));
+        assert!(!names_alpha.contains(&"graph_node_erase"));
+        assert!(!names_alpha.contains(&"graph_ontology_import"));
+        assert!(!names_alpha.contains(&"graph_projection_put"));
+        assert!(!names_alpha.contains(&"graph_list"));
+        assert!(!names_alpha.contains(&"graph_create"));
+        assert!(!names_alpha.contains(&"graph_delete"));
     }
 }

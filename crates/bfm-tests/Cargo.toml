@@ -264,3 +264,7 @@ path = "tests/wire/token_auth.rs"
 [[test]]
 name = "wire_worker_routes"
 path = "tests/wire/worker_routes.rs"
+
+[[test]]
+name = "wire_mcp_graph"
+path = "tests/wire/mcp_graph.rs"

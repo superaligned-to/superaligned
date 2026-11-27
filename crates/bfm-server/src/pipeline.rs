@@ -11,9 +11,9 @@ use hyper::body::Incoming;
 use serde_json::Map;
 use serde_json::Value;
 
-use crate::mcp::tools::{find_tool, need_of};
+use crate::mcp::tools::{find_tool, has_graph_arg, need_of};
 use crate::reply::{Reply, err_reply, fail_reply, internal_reply, not_found};
-use crate::routes::{HEALTHZ_PRODUCT, MAX_BODY, match_route};
+use crate::routes::{HEALTHZ_PRODUCT, MAX_BODY, Need, match_route};
 use crate::seam::{Admitted, Auth, Backend, Call, Fail, Fut, McpCall, Out};
 use bfm_core::log;
 
@@ -98,6 +98,24 @@ fn tool_of(rpc: &Value) -> Option<&'static Value> {
     }
     let name = rpc.get("params")?.get("name")?.as_str()?;
     find_tool(name)
+}
+
+/// Inspects `arguments.graph` for tools that accept a `graph` parameter:
+/// - `None` when the tool takes no `graph` argument or `arguments.graph` is omitted/`null`
+///   (caller scope is checked against the request's default `graph`),
+/// - `Some(Some(parsed))` when a valid graph name is provided,
+/// - `Some(None)` when `arguments.graph` is an invalid non-null value (deferred to MCP
+///   validation so JSON-RPC answers `-32602` rather than HTTP 403/400).
+fn requested_tool_graph(tool: &Value, rpc: &Value) -> Option<Option<GraphName>> {
+    if !has_graph_arg(tool) {
+        return None;
+    }
+    let raw = rpc
+        .get("params")
+        .and_then(|p| p.get("arguments"))
+        .and_then(|a| a.get("graph"))
+        .filter(|v| !v.is_null())?;
+    Some(raw.as_str().and_then(GraphName::parse))
 }
 
 fn refuse(rpc: bool, body: &Value, fail: &Fail) -> Reply {
@@ -375,7 +393,15 @@ impl<G: Auth> Server<G> {
     ) -> Result<Value, Fail> {
         if let Some(tool) = tool_of(body) {
             let need = need_of(tool).ok_or_else(|| Fail::new(403, "the tool declares no scope"))?;
-            need.check(&admitted.access, graph)?;
+            match requested_tool_graph(tool, body) {
+                Some(Some(target)) => need.check(&admitted.access, &target)?,
+                Some(None) => {
+                    if !matches!(need, Need::Graph(_)) {
+                        need.check(&admitted.access, graph)?;
+                    }
+                }
+                None => need.check(&admitted.access, graph)?,
+            }
         }
         let call = McpCall {
             principal: &admitted.principal,

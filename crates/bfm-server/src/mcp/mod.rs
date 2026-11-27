@@ -4,6 +4,7 @@ use bfm_core::access::{Access, Admin, CatalogPermit, Denied, GraphName, Need, Pe
 use serde_json::Value;
 
 pub mod dispatch;
+pub mod legacy;
 pub mod tools;
 
 pub use dispatch::{
@@ -89,10 +90,7 @@ impl std::error::Error for McpError {}
 
 impl From<Denied> for McpError {
     fn from(denied: Denied) -> Self {
-        Self::new(
-            ErrKind::Service(ServiceCode::Forbidden),
-            denied.to_string(),
-        )
+        Self::new(ErrKind::Service(ServiceCode::Forbidden), denied.to_string())
     }
 }
 
@@ -122,189 +120,15 @@ impl<'a> Ctx<'a> {
 
 pub type McpResult = Result<Value, McpError>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
-    User,
-    Assistant,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct DiagnoseRecallReq {
-    pub prompt: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ImportReq {
-    pub slug: Option<String>,
-    pub text: Option<String>,
-    pub title: Option<String>,
-    pub max_chunks: Option<f64>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ObserveReq {
-    pub session_key: String,
-    pub role: Role,
-    pub content: String,
-    pub flush: Option<bool>,
-    pub harness_event: Option<String>,
-    pub observed_at: Option<String>,
-    pub turn_id: Option<String>,
-    pub workspace: Option<String>,
-}
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct WriteReq {
-    pub content: String,
-    pub category: String,
-    pub subject: Option<String>,
-    pub session_key: Option<String>,
-    pub entity_ref: Option<String>,
-    pub structured_attributes: Option<Vec<(String, String)>>,
-    pub sources: Option<Value>,
-    pub links: Option<Value>,
-    pub idempotency_key: Option<String>,
-}
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct RecallReq {
-    pub prompt: String,
-    pub session_key: Option<Value>,
-    pub semantic_budget_ms: Option<Value>,
-    pub as_of: Option<String>,
-    pub limit: Option<f64>,
-    pub harness_event: Option<String>,
-    pub with_memories: bool,
-    pub workspace: Option<String>,
-    pub include_source: Option<bool>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct RecallFeedbackReq {
-    pub memory_ids: Option<Value>,
-    pub verdict: Option<Value>,
-    pub session_key: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SearchReq {
-    pub cursor: Option<String>,
-    pub text: String,
-    pub limit: Option<f64>,
-    pub verbose: Option<bool>,
-    pub entity_ref: Option<String>,
-    pub category: Option<String>,
-    pub subject: Option<String>,
-    pub thread_id: Option<String>,
-    pub since: Option<String>,
-    pub until: Option<String>,
-    pub sort: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ListReq {
-    pub limit: f64,
-    pub search: Option<String>,
-    pub cursor: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct CountReq {
-    pub group_by: String,
-    pub category: Option<String>,
-    pub entity_ref: Option<String>,
-    pub since: Option<String>,
-    pub until: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ChangesReq {
-    pub since: Option<String>,
-    pub until: Option<String>,
-    pub cursor: Option<String>,
-    pub limit: Option<f64>,
-}
-
 pub struct RouteCall<'a> {
     pub key: &'static str,
+    pub graph: Option<&'a str>,
     pub id: Option<&'a str>,
     pub query: Vec<(&'static str, String)>,
     pub body: Value,
 }
 
 pub trait McpBackend: Send + Sync {
-    fn diagnose_recall(
-        &self,
-        ctx: &Ctx<'_>,
-        req: &DiagnoseRecallReq,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn start_import(
-        &self,
-        ctx: &Ctx<'_>,
-        req: &ImportReq,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn import_status(
-        &self,
-        ctx: &Ctx<'_>,
-        job_id: Option<&str>,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn observe(
-        &self,
-        ctx: &Ctx<'_>,
-        req: &ObserveReq,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn write(
-        &self,
-        ctx: &Ctx<'_>,
-        req: &WriteReq,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn recall(
-        &self,
-        ctx: &Ctx<'_>,
-        req: &RecallReq,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn recall_feedback(
-        &self,
-        ctx: &Ctx<'_>,
-        req: &RecallFeedbackReq,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn search_page(
-        &self,
-        ctx: &Ctx<'_>,
-        req: &SearchReq,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn list_memories(
-        &self,
-        ctx: &Ctx<'_>,
-        req: &ListReq,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn get(
-        &self,
-        ctx: &Ctx<'_>,
-        id: Option<&Value>,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn get_projected(
-        &self,
-        ctx: &Ctx<'_>,
-        id: &str,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn forget(
-        &self,
-        ctx: &Ctx<'_>,
-        id: Option<&Value>,
-    ) -> impl Future<Output = Result<(), McpError>> + Send;
-    /// Runs one HTTP route for a tool that is a plain view of it.
-    fn route(
-        &self,
-        ctx: &Ctx<'_>,
-        call: &RouteCall<'_>,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn count_memories(
-        &self,
-        ctx: &Ctx<'_>,
-        req: &CountReq,
-    ) -> impl Future<Output = McpResult> + Send;
-    fn changes(
-        &self,
-        ctx: &Ctx<'_>,
-        req: &ChangesReq,
-    ) -> impl Future<Output = McpResult> + Send;
+    /// Runs one public HTTP route in `ROUTES`.
+    fn route(&self, ctx: &Ctx<'_>, call: &RouteCall<'_>) -> impl Future<Output = McpResult> + Send;
 }

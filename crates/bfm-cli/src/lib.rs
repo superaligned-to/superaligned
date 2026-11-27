@@ -26,9 +26,10 @@ use result::CommandResult;
 pub async fn run(argv: &[String]) -> i32 {
     bfm_service::tls::install_crypto_provider();
     let sys = sys::Sys::process();
-    if argv.len() == 1 && argv[0] == "mcp-bridge" {
+    if argv.first().map(String::as_str) == Some("mcp-bridge") {
         let mut stderr = std::io::stderr().lock();
-        return mcp_bridge::run(
+        return mcp_bridge::run_args(
+            &argv[1..],
             tokio::io::BufReader::new(tokio::io::stdin()),
             std::io::stdout(),
             &mut stderr,

@@ -643,5 +643,894 @@
         }
       }
     }
+  },
+  {
+    "name": "graph_list",
+    "scope": "admin",
+    "description": "List all graphs and their ontology bindings.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  },
+  {
+    "name": "graph_create",
+    "scope": "admin",
+    "description": "Create a new named graph, optionally binding it to a default, none, metamodel, or pinned ontology.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "ontology": {
+          "description": "ontology binding: \"default\", \"none\", \"metamodel\", or {\"graph\": \"<name>\", \"revision\"?: <integer>}"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_get",
+    "scope": "read",
+    "description": "Read metadata, ontology binding, and current revision of one graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_delete",
+    "scope": "admin",
+    "description": "Delete a named graph and all of its stored schema state.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_ontology_get",
+    "scope": "read",
+    "description": "Inspect the effective node and edge type definitions of a graph's ontology.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional non-negative ontology revision"
+        },
+        "format": {
+          "type": "string",
+          "enum": ["json", "toml"],
+          "description": "output format (default json)"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_ontology_import",
+    "scope": "ontology-admin",
+    "description": "Import node and edge type definitions into an ontology graph from JSON fields or a serialized payload.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "target ontology graph name"
+        },
+        "format": {
+          "type": "string",
+          "enum": ["json", "toml", "profile-toml"],
+          "description": "payload format when passing payload"
+        },
+        "payload": {
+          "type": "string",
+          "description": "serialized JSON or TOML ontology document"
+        },
+        "name": {
+          "type": "string",
+          "description": "optional ontology document name when passing inline node_types/edge_types"
+        },
+        "node_types": {
+          "type": "array",
+          "description": "inline JSON node type specifications"
+        },
+        "edge_types": {
+          "type": "array",
+          "description": "inline JSON edge type specifications"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_nodes_list",
+    "scope": "read",
+    "description": "List nodes in a graph, optionally filtered by type, revision, or validity instant.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "type": {
+          "type": "string",
+          "description": "filter by node type"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "optional ISO-8601 validity instant"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum number of nodes to return"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_node_get",
+    "scope": "read",
+    "description": "Read a single node by id in a graph, optionally at a specific revision or validity instant.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "node id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "optional ISO-8601 validity instant"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_node_erase",
+    "scope": "erase",
+    "description": "Permanently erase a node and its incident edges and vectors from a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "node id to erase"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_edges_list",
+    "scope": "read",
+    "description": "List edges in a graph, optionally filtered by type, endpoints, revision, or validity instant.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "type": {
+          "type": "string",
+          "description": "filter by edge type"
+        },
+        "from": {
+          "type": "string",
+          "description": "filter by source node id"
+        },
+        "to": {
+          "type": "string",
+          "description": "filter by target node id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "optional ISO-8601 validity instant"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum number of edges to return"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_edge_get",
+    "scope": "read",
+    "description": "Read a single edge by id in a graph, optionally at a specific revision or validity instant.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "edge id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "optional ISO-8601 validity instant"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_mutate",
+    "scope": "write",
+    "description": "Apply an atomic mutation batch (add_node, set_node, close_node, add_edge, set_edge, close_edge, write, retract, add_links, update_attributes) to a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "operations"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "operations": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "ordered list of mutation operations"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "optional batch idempotency key"
+        },
+        "session_key": {
+          "type": "string",
+          "description": "optional session key"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_node_vector_put",
+    "scope": "write",
+    "description": "Store an embedding vector for a node in the named vector space.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id", "space", "vector"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "node id"
+        },
+        "space": {
+          "type": "object",
+          "required": ["id"],
+          "properties": {
+            "id": { "type": "string" },
+            "model": { "type": "string" },
+            "dimensions": { "type": "integer", "minimum": 1 },
+            "revision": { "type": "string" }
+          },
+          "description": "embedding space descriptor"
+        },
+        "vector": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "embedding vector values"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_vectors_search",
+    "scope": "read",
+    "description": "Search a graph by vector similarity using either query text (server-embedded) or a caller-supplied vector and space.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "text": {
+          "type": "string",
+          "description": "query text to embed (mutually exclusive with vector/space)"
+        },
+        "vector": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "precomputed query vector (requires space)"
+        },
+        "space": {
+          "type": "string",
+          "description": "embedding space id matching vector"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "maximum results (default 10)"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "optional ISO-8601 validity instant"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30000,
+          "description": "query timeout in milliseconds"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_search_lexical",
+    "scope": "read",
+    "description": "Run a lexical BM25 search over nodes in a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "text": {
+          "type": "string",
+          "description": "query text"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "maximum results (default 10)"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "optional ISO-8601 validity instant"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30000,
+          "description": "query timeout in milliseconds"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_search_hybrid",
+    "scope": "read",
+    "description": "Run a hybrid lexical + vector search over nodes in a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "text": {
+          "type": "string",
+          "description": "query text"
+        },
+        "vector": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "optional precomputed query vector (requires space)"
+        },
+        "space": {
+          "type": "string",
+          "description": "embedding space id matching vector"
+        },
+        "weights": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "lexical": { "type": "number", "minimum": 0 },
+            "vector": { "type": "number", "minimum": 0 }
+          },
+          "description": "optional lexical and vector ranking weights"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "maximum results (default 10)"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "optional ISO-8601 validity instant"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30000,
+          "description": "query timeout in milliseconds"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_query",
+    "scope": "read",
+    "description": "Run a structured property query over nodes in a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "type": {
+          "type": "string",
+          "description": "optional node type filter"
+        },
+        "where": {
+          "type": "object",
+          "description": "property filter predicates"
+        },
+        "order_by": {
+          "type": "string",
+          "description": "property name to sort by"
+        },
+        "order": {
+          "type": "string",
+          "enum": ["asc", "desc"],
+          "description": "sort direction when order_by is set"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "maximum results (default 100)"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "optional ISO-8601 validity instant"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30000,
+          "description": "query timeout in milliseconds"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_traverse",
+    "scope": "read",
+    "description": "Traverse a bounded k-hop neighborhood from seed nodes in a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "seeds"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "seeds": {
+          "type": "array",
+          "description": "seed node ids or {\"id\", \"score\"?} objects"
+        },
+        "edge_types": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "optional allowed edge types"
+        },
+        "edge_weights": {
+          "type": "object",
+          "additionalProperties": { "type": "number" },
+          "description": "optional per-edge-type weight overrides"
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["outgoing", "incoming", "both"],
+          "description": "edge walk direction (default outgoing)"
+        },
+        "max_hops": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "maximum traversal depth"
+        },
+        "beam_width": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum frontier size per hop"
+        },
+        "min_score": {
+          "type": "number",
+          "description": "minimum propagated score threshold"
+        },
+        "hop_decay": {
+          "type": "number",
+          "description": "score decay multiplier per hop"
+        },
+        "max_nodes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum visited nodes"
+        },
+        "max_edges": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum traversed edges"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "optional ISO-8601 validity instant"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_paths",
+    "scope": "read",
+    "description": "Find shortest path between two nodes in a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "from", "to"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "from": {
+          "type": "string",
+          "description": "source node id"
+        },
+        "to": {
+          "type": "string",
+          "description": "target node id"
+        },
+        "edge_types": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "optional allowed edge types"
+        },
+        "edge_weights": {
+          "type": "object",
+          "additionalProperties": { "type": "number" },
+          "description": "optional per-edge-type weight overrides"
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["outgoing", "incoming", "both"],
+          "description": "edge walk direction (default outgoing)"
+        },
+        "max_hops": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "maximum path length in hops"
+        },
+        "max_nodes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum visited nodes"
+        },
+        "max_edges": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum examined edges"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "optional ISO-8601 validity instant"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_pagerank",
+    "scope": "read",
+    "description": "Compute personalized PageRank scores from seed nodes in a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "seeds"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "seeds": {
+          "type": "array",
+          "description": "seed node ids or {\"id\", \"score\"?} objects"
+        },
+        "edge_types": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "optional allowed edge types"
+        },
+        "edge_weights": {
+          "type": "object",
+          "additionalProperties": { "type": "number" },
+          "description": "optional per-edge-type weight overrides"
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["outgoing", "incoming", "both"],
+          "description": "edge walk direction (default outgoing)"
+        },
+        "damping": {
+          "type": "number",
+          "description": "damping factor (default 0.85)"
+        },
+        "tolerance": {
+          "type": "number",
+          "description": "convergence tolerance"
+        },
+        "max_iters": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum iterations"
+        },
+        "max_nodes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum visited nodes"
+        },
+        "max_edges": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum traversed edges"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum ranked nodes to return"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "optional ISO-8601 validity instant"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_projections_list",
+    "scope": "read",
+    "description": "List active projection definitions stored on a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_projection_get",
+    "scope": "read",
+    "description": "Read a projection definition on a graph, optionally at a specific version.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "projection name"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional projection version"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_projection_put",
+    "scope": "ontology-admin",
+    "description": "Create or update a named projection definition on a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id", "definition"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "projection name"
+        },
+        "definition": {
+          "type": "object",
+          "description": "projection definition object"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_projection_delete",
+    "scope": "ontology-admin",
+    "description": "Delete a projection definition from a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "projection name"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_projection_versions",
+    "scope": "read",
+    "description": "List all stored versions of a named projection definition.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "projection name"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_projection_resolve",
+    "scope": "read",
+    "description": "Resolve a named projection definition into its materialized subgraph and digest.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "projection name"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional projection version"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        }
+      }
+    }
   }
 ]
