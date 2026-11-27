@@ -423,6 +423,21 @@ async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
     .await;
     assert_eq!(st, 200);
 
+    let (st, vs_now, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/team_graph/vectors/search",
+        Some(&json!({
+            "space": "custom_3d",
+            "vector": [0.95, 0.05, 0.0],
+            "limit": 2
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{vs_now}");
+    assert_eq!(vs_now["hits"][0]["id"], pr1_id);
+
     let (st, vs, _) = req(
         port,
         "POST",
@@ -430,6 +445,7 @@ async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
         Some(&json!({
             "space": "custom_3d",
             "vector": [0.95, 0.05, 0.0],
+            "as_of": "2025-06-01T00:00:00Z",
             "limit": 2
         })),
         None,
@@ -467,6 +483,7 @@ async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
         Some(&json!({
             "space": "custom_3d",
             "vector": [1.0, 0.0, 0.0],
+            "as_of": "2025-06-01T00:00:00Z",
             "limit": 5
         })),
         None,

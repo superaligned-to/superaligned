@@ -17,7 +17,9 @@ const ID_RULE: &str =
 const TEXT_RULE: &str = "must be a non-empty string";
 const FLAG_RULE: &str = "must be a boolean";
 const USER_KEYS: [&str; 5] = ["id", "kind", "name", "email", "disabled"];
-const TOKEN_KEYS: [&str; 6] = ["id", "user", "hash", "catalog", "grants", "revoked"];
+const TOKEN_KEYS: [&str; 7] = [
+    "id", "user", "hash", "catalog", "grants", "revoked", "delegate",
+];
 
 fn is_id(val: &Value) -> bool {
     val.as_str().is_some_and(|id| {
@@ -209,6 +211,13 @@ pub(crate) fn validate_tokens(path: &mut Vec<String>, value: &Value, issues: &mu
             Value::is_boolean,
             issues,
         );
+        check(
+            path,
+            row,
+            ("delegate", false, FLAG_RULE),
+            Value::is_boolean,
+            issues,
+        );
         once(path, row, "id", &mut ids, issues);
         once(path, row, "hash", &mut hashes, issues);
     });
@@ -264,6 +273,7 @@ pub(super) fn tokens_of(object: &Map<String, Value>) -> Vec<Token> {
                 .fold(CatalogScopes::default(), CatalogScopes::with),
             grants: grants_of(row.get("grants")),
             revoked: flag(row, "revoked"),
+            delegate: flag(row, "delegate"),
         })
         .collect()
 }
@@ -341,6 +351,7 @@ pub(super) fn tokens_json(tokens: &[Token]) -> Value {
                     ("catalog", Value::Array(catalog)),
                     ("grants", grants_json(&t.grants)),
                     ("revoked", Value::Bool(t.revoked)),
+                    ("delegate", Value::Bool(t.delegate)),
                 ])
             })
             .collect(),
@@ -388,6 +399,7 @@ mod tests {
                 {"id": "ada-laptop", "user": "ada", "hash": HASH, "catalog": ["admin"]},
                 {
                     "id": "ci", "user": "ci-bot", "hash": HASH.replace('b', "c"), "revoked": true,
+                    "delegate": true,
                     "catalog": ["graph-create"],
                     "grants": {"*": ["read"], "default": ["write", "lifecycle"], "notes": ["erase"]}
                 }
@@ -400,8 +412,12 @@ mod tests {
         assert_eq!(users[0].kind, UserKind::User);
         assert_eq!(users[0].email.as_deref(), Some("ada@example.com"));
         assert!(users[1].disabled && users[1].kind == UserKind::Service);
-        assert!(tokens[0].catalog.has(CatalogScope::Admin) && !tokens[0].revoked);
-        assert!(!tokens[1].catalog.has(CatalogScope::Admin) && tokens[1].revoked);
+        assert!(
+            tokens[0].catalog.has(CatalogScope::Admin) && !tokens[0].revoked && !tokens[0].delegate
+        );
+        assert!(
+            !tokens[1].catalog.has(CatalogScope::Admin) && tokens[1].revoked && tokens[1].delegate
+        );
         assert!(tokens[1].catalog.has(CatalogScope::GraphCreate));
         assert_eq!(tokens[0].grants, Grants::default());
         let on = |graph: &str| {
@@ -449,7 +465,7 @@ mod tests {
         let tokens = json!([
             {"id": "t1", "user": "ada", "hash": secret},
             {"id": "t2", "hash": HASH, "catalog": ["root"]},
-            {"id": "t2", "user": "ada", "hash": HASH, "revoked": 1},
+            {"id": "t2", "user": "ada", "hash": HASH, "revoked": 1, "delegate": "yes"},
             {"id": "t3", "user": "ada", "hash": HASH.replace('b', "c"), "grants": {"default": ["admin"]}},
             {"id": "t4", "user": "ada", "hash": HASH.replace('b', "d"), "grants": {"Default": ["read"]}},
             {"id": "t5", "user": "ada", "hash": HASH.replace('b', "e"), "grants": {"default": []}},
@@ -461,6 +477,7 @@ mod tests {
             "tokens.1.user: Required",
             "tokens.1.catalog: must be a list of catalog scopes",
             "tokens.2.revoked: must be a boolean",
+            "tokens.2.delegate: must be a boolean",
             "tokens.2.id: is declared twice",
             "tokens.2.hash: is declared twice",
             "tokens.3.grants: must map a graph name or '*'",

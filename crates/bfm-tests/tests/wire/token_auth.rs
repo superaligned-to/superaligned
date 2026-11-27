@@ -80,6 +80,7 @@ fn declared(revoked: &[&str], disabled: &[&str]) -> (Vec<User>, Vec<Token>) {
             )
         },
         revoked: revoked.contains(&id),
+        delegate: false,
     };
     (
         vec![
@@ -632,7 +633,6 @@ async fn the_declared_accounts_replace_the_stored_ones_at_every_start() {
     live.stop().await;
 }
 
-
 #[tokio::test(flavor = "multi_thread")]
 async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surfaces() {
     let other_secret = "oth-3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3a5c7e9b1d";
@@ -719,8 +719,18 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
     assert_eq!(mcp_body["error"]["data"]["code"], "forbidden", "{mcp_body}");
 
     // 2. Read-only token on `default` can read, gets 403 on write/lifecycle/erase/admin.
-    assert_eq!(send(port, &get("/v1/memories"), &bearer(read_only_secret)).await.status, 200);
-    assert_eq!(send(port, &get("/v1/settings"), &bearer(read_only_secret)).await.status, 403);
+    assert_eq!(
+        send(port, &get("/v1/memories"), &bearer(read_only_secret))
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        send(port, &get("/v1/settings"), &bearer(read_only_secret))
+            .await
+            .status,
+        403
+    );
     assert_eq!(
         send(
             port,
@@ -758,7 +768,9 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
     .await;
     assert_eq!(write_res.status, 200, "{}", write_res.body);
     let written: Value = serde_json::from_str(&write_res.body).unwrap_or(Value::Null);
-    let id = written["id"].as_str().unwrap_or_else(|| panic!("{written}"));
+    let id = written["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{written}"));
     let read_back = send(
         port,
         &Req {

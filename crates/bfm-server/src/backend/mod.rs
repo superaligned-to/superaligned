@@ -5,8 +5,10 @@ pub mod agent_conv;
 pub mod agent_search;
 mod graph_algo;
 mod graphs;
+mod graphs_search;
 mod mcp;
 mod ops;
+mod worker_routes;
 
 use std::sync::Arc;
 
@@ -128,10 +130,16 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
                 body: call.body,
                 url: call.url,
             };
+            if let Some(r) = graphs_search::handle(self, call).await {
+                return r;
+            }
             if let Some(r) = graphs::handle(self, call).await {
                 return r;
             }
             if let Some(r) = graph_algo::handle(self, call).await {
+                return r;
+            }
+            if let Some(r) = worker_routes::handle(self, call).await {
                 return r;
             }
             if let Some(r) = agent::handle(self, call).await {
