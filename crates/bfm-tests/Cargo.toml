@@ -272,3 +272,7 @@ path = "tests/wire/mcp_graph.rs"
 [[test]]
 name = "wire_acceptance_isolation"
 path = "tests/wire/acceptance_isolation.rs"
+
+[[test]]
+name = "wire_communities"
+path = "tests/wire/communities.rs"

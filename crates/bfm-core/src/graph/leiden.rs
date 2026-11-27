@@ -16,6 +16,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const THETA: f64 = 0.01;
 const MOVE_EPS: f64 = 1e-12;
@@ -102,6 +103,7 @@ pub enum LeidenError {
     BadResolution {
         got: f64,
     },
+    Cancelled,
 }
 
 impl fmt::Display for LeidenError {
@@ -123,6 +125,7 @@ impl fmt::Display for LeidenError {
             LeidenError::BadResolution { got } => {
                 write!(f, "resolution must be finite and not negative (got: {got})")
             }
+            LeidenError::Cancelled => write!(f, "community detection was cancelled"),
         }
     }
 }
@@ -158,6 +161,20 @@ struct Scale {
 /// edge to an unlisted node and a weight or resolution that is negative or
 /// not finite.
 pub fn leiden(graph: &WeightedGraph, opts: &LeidenOptions) -> Result<Communities, LeidenError> {
+    let never = AtomicBool::new(false);
+    leiden_until(graph, opts, &never)
+}
+
+/// Leiden communities of `graph`, stopping cooperatively when `cancelled`
+/// becomes true.
+pub fn leiden_until(
+    graph: &WeightedGraph,
+    opts: &LeidenOptions,
+    cancelled: &AtomicBool,
+) -> Result<Communities, LeidenError> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err(LeidenError::Cancelled);
+    }
     if graph.nodes.len() > opts.max_nodes {
         return Err(LeidenError::TooManyNodes {
             got: graph.nodes.len(),
@@ -194,6 +211,9 @@ pub fn leiden(graph: &WeightedGraph, opts: &LeidenOptions) -> Result<Communities
             raw.push((a, b, e.weight));
         }
     }
+    if cancelled.load(Ordering::Acquire) {
+        return Err(LeidenError::Cancelled);
+    }
     let base = net(n, raw);
     let total: f64 = base.deg.iter().sum();
     let mut levels = vec![CommunityLevel {
@@ -217,8 +237,11 @@ pub fn leiden(graph: &WeightedGraph, opts: &LeidenOptions) -> Result<Communities
     let mut rng = opts.seed;
     let mut capped = true;
     for _ in 0..opts.max_iterations {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(LeidenError::Cancelled);
+        }
         let top = &levels[levels.len() - 1];
-        let cur = pass(&base, &top.membership, &sc, &mut rng);
+        let cur = pass(&base, &top.membership, &sc, &mut rng, cancelled)?;
         let better = cur
             .last()
             .is_some_and(|l| l.modularity > top.modularity + PASS_EPS);
@@ -296,17 +319,26 @@ fn quality(net: &Net, sc: &Scale) -> f64 {
         .sum()
 }
 
-fn pass(base: &Net, start: &[usize], sc: &Scale, rng: &mut u64) -> Vec<CommunityLevel> {
+fn pass(
+    base: &Net,
+    start: &[usize],
+    sc: &Scale,
+    rng: &mut u64,
+    cancelled: &AtomicBool,
+) -> Result<Vec<CommunityLevel>, LeidenError> {
     let mut levels: Vec<CommunityLevel> = Vec::new();
     let mut at: Vec<usize> = (0..start.len()).collect();
     let mut part: Vec<usize> = start.to_vec();
     let mut agg: Option<Net> = None;
     loop {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(LeidenError::Cancelled);
+        }
         let cur = agg.as_ref().unwrap_or(base);
-        move_nodes(cur, &mut part, sc, rng);
-        let (fine, cnt) = compact(&refine(cur, &part, sc, rng));
+        move_nodes(cur, &mut part, sc, rng, cancelled)?;
+        let (fine, cnt) = compact(&refine(cur, &part, sc, rng, cancelled)?);
         if cnt == fine.len() {
-            return levels;
+            return Ok(levels);
         }
         for x in &mut at {
             *x = fine[*x];
@@ -348,7 +380,13 @@ fn compact(ids: &[usize]) -> (Vec<usize>, usize) {
     (out, cnt)
 }
 
-fn move_nodes(net: &Net, part: &mut [usize], sc: &Scale, rng: &mut u64) {
+fn move_nodes(
+    net: &Net,
+    part: &mut [usize],
+    sc: &Scale,
+    rng: &mut u64,
+    cancelled: &AtomicBool,
+) -> Result<(), LeidenError> {
     let n = part.len();
     let mut tot = vec![0.0; n];
     let mut cnt = vec![0usize; n];
@@ -361,7 +399,12 @@ fn move_nodes(net: &Net, part: &mut [usize], sc: &Scale, rng: &mut u64) {
     let mut queued = vec![true; n];
     let mut kin = vec![0.0; n];
     let mut seen: Vec<usize> = Vec::new();
+    let mut steps = 0usize;
     while let Some(v) = queue.pop_front() {
+        steps = steps.wrapping_add(1);
+        if (steps & 255) == 0 && cancelled.load(Ordering::Acquire) {
+            return Err(LeidenError::Cancelled);
+        }
         queued[v] = false;
         let own = part[v];
         let k = net.deg[v];
@@ -411,9 +454,16 @@ fn move_nodes(net: &Net, part: &mut [usize], sc: &Scale, rng: &mut u64) {
             }
         }
     }
+    Ok(())
 }
 
-fn refine(net: &Net, part: &[usize], sc: &Scale, rng: &mut u64) -> Vec<usize> {
+fn refine(
+    net: &Net,
+    part: &[usize],
+    sc: &Scale,
+    rng: &mut u64,
+    cancelled: &AtomicBool,
+) -> Result<Vec<usize>, LeidenError> {
     let n = part.len();
     let mut fine: Vec<usize> = (0..n).collect();
     let mut tot: Vec<f64> = net.deg.clone();
@@ -431,7 +481,10 @@ fn refine(net: &Net, part: &[usize], sc: &Scale, rng: &mut u64) -> Vec<usize> {
     let mut kin = vec![0.0; n];
     let mut seen: Vec<usize> = Vec::new();
     let mut cand: Vec<(usize, f64)> = Vec::new();
-    for v in shuffled(n, rng) {
+    for (idx, v) in shuffled(n, rng).into_iter().enumerate() {
+        if (idx & 255) == 0 && cancelled.load(Ordering::Acquire) {
+            return Err(LeidenError::Cancelled);
+        }
         let p = part[v];
         let k = net.deg[v];
         if !alone[v] || ext[v] < k * (whole[p] - k) * sc.gamma {
@@ -471,7 +524,7 @@ fn refine(net: &Net, part: &[usize], sc: &Scale, rng: &mut u64) -> Vec<usize> {
         }
         seen.clear();
     }
-    fine
+    Ok(fine)
 }
 
 fn pick(cand: &mut [(usize, f64)], theta: f64, rng: &mut u64) -> usize {

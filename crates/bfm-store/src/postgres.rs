@@ -44,6 +44,9 @@ mod aliases_tests;
 mod chunk;
 #[cfg(test)]
 mod chunk_tests;
+mod communities;
+#[cfg(test)]
+mod communities_tests;
 mod derive;
 #[cfg(test)]
 mod derive_tests;
@@ -1461,6 +1464,60 @@ impl StorageLike for PostgresStorage {
 
     async fn delete_projection(&self, name: &str, actor: &str) -> Result<bool, StoreError> {
         self.delete_projection(name, actor).await
+    }
+
+    async fn get_community_run_by_key(
+        &self,
+        run_key: &str,
+    ) -> Result<Option<crate::port::StoredCommunityRun>, StoreError> {
+        self.get_community_run_by_key(run_key).await
+    }
+
+    async fn get_community_run(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::port::StoredCommunityRun>, StoreError> {
+        self.get_community_run(id).await
+    }
+
+    async fn list_community_runs(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<crate::port::StoredCommunityRun>, StoreError> {
+        self.list_community_runs(limit, offset).await
+    }
+
+    async fn save_community_run(
+        &self,
+        run: &crate::port::NewCommunityRun,
+    ) -> Result<(crate::port::StoredCommunityRun, bool), StoreError> {
+        self.save_community_run(run).await
+    }
+
+    async fn delete_community_run(&self, id: &str) -> Result<bool, StoreError> {
+        self.delete_community_run(id).await
+    }
+
+    async fn get_community_levels(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<crate::port::StoredCommunityLevel>, StoreError> {
+        self.get_community_levels(run_id).await
+    }
+
+    async fn get_community_members(
+        &self,
+        run_id: &str,
+        filter: &crate::port::CommunityMemberFilter,
+    ) -> Result<Vec<crate::port::StoredCommunityMember>, StoreError> {
+        self.get_community_members(run_id, filter).await
+    }
+
+    async fn community_storage_usage(
+        &self,
+    ) -> Result<crate::port::CommunityStorageUsage, StoreError> {
+        self.community_storage_usage().await
     }
 }
 

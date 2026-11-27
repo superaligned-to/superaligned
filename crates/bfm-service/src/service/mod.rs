@@ -4,6 +4,7 @@ mod admin_reads;
 mod agent;
 mod batch;
 mod clock;
+mod communities;
 mod deps;
 mod graph;
 pub mod graph_ops;
@@ -35,6 +36,11 @@ pub use batch::{
     WriteCondition, screen_edge_for_batch,
 };
 pub use clock::{Clock, MsFn, NowFn};
+pub use communities::{
+    CommunityEvolutionOutcome, CommunityEvolutionRequest, CommunityLevelDetail,
+    CommunityMembersOutcome, CommunityMembersRequest, CommunityQuotas, CommunityRunOutcome,
+    CommunityRunRequest, CommunitySummary, EvolutionRunRef,
+};
 pub use deps::{LogSink, MemoryService, ServiceDeps};
 pub use graph_ops::{
     GraphPageRankOutcome, GraphPageRankRequest, GraphPageRankScore, GraphPathOutcome,

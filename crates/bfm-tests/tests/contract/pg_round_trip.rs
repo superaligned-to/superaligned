@@ -82,6 +82,9 @@ fn before_the_graph(schema: &str) -> Vec<String> {
         ),
     ];
     for table in [
+        "community_memberships",
+        "community_levels",
+        "community_runs",
         "graph_projections",
         "vectors",
         "vector_spaces",

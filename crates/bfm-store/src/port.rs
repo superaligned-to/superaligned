@@ -552,6 +552,85 @@ pub trait StorageLike: Send + Sync {
             "graph projections are not supported by this backend",
         )))
     }
+
+    /// Looks up a stored derived community run by its canonical key.
+    fn get_community_run_by_key(
+        &self,
+        run_key: &str,
+    ) -> impl Future<Output = Result<Option<StoredCommunityRun>, StoreError>> + Send {
+        let _ = run_key;
+        std::future::ready(Ok(None))
+    }
+
+    /// Looks up a stored derived community run by its run id.
+    fn get_community_run(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = Result<Option<StoredCommunityRun>, StoreError>> + Send {
+        let _ = id;
+        std::future::ready(Ok(None))
+    }
+
+    /// Lists stored derived community runs, newest first.
+    fn list_community_runs(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> impl Future<Output = Result<Vec<StoredCommunityRun>, StoreError>> + Send {
+        let _ = (limit, offset);
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    /// Persists a derived community run, its hierarchy levels, and its
+    /// node memberships atomically. If a run with the same `run_key` already
+    /// exists, returns the existing run with `false`.
+    fn save_community_run(
+        &self,
+        run: &NewCommunityRun,
+    ) -> impl Future<Output = Result<(StoredCommunityRun, bool), StoreError>> + Send {
+        let _ = run;
+        std::future::ready(Err(StoreError::message(
+            "community runs are not supported by this backend",
+        )))
+    }
+
+    /// Deletes a stored derived community run and its cascaded levels and
+    /// memberships. Answers `false` when the run does not exist.
+    fn delete_community_run(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        let _ = id;
+        std::future::ready(Err(StoreError::message(
+            "community runs are not supported by this backend",
+        )))
+    }
+
+    /// Returns the stored hierarchy levels of a community run, finest first.
+    fn get_community_levels(
+        &self,
+        run_id: &str,
+    ) -> impl Future<Output = Result<Vec<StoredCommunityLevel>, StoreError>> + Send {
+        let _ = run_id;
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    /// Returns membership rows of a community run matching `filter`.
+    fn get_community_members(
+        &self,
+        run_id: &str,
+        filter: &CommunityMemberFilter,
+    ) -> impl Future<Output = Result<Vec<StoredCommunityMember>, StoreError>> + Send {
+        let _ = (run_id, filter);
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    /// Current derived community storage usage for this graph.
+    fn community_storage_usage(
+        &self,
+    ) -> impl Future<Output = Result<CommunityStorageUsage, StoreError>> + Send {
+        std::future::ready(Ok(CommunityStorageUsage::default()))
+    }
 }
 
 /// One stored version of a named projection of a graph.
@@ -564,6 +643,76 @@ pub struct StoredProjection {
     pub deleted: bool,
     pub created_at: String,
     pub created_by: Option<String>,
+}
+
+/// One stored derived community detection run pinned to a graph revision.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredCommunityRun {
+    pub id: String,
+    pub run_key: String,
+    pub revision: i64,
+    pub projection_name: Option<String>,
+    pub projection_version: Option<i64>,
+    pub parameters: Value,
+    pub seed: u64,
+    pub node_count: i32,
+    pub edge_count: i32,
+    pub level_count: i32,
+    pub capped: bool,
+    pub created_at: String,
+    pub created_by: Option<String>,
+}
+
+/// One hierarchy level of a stored community run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredCommunityLevel {
+    pub level: i32,
+    pub community_count: i32,
+    pub modularity: f64,
+}
+
+/// One node's membership in a community at one hierarchy level.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredCommunityMember {
+    pub level: i32,
+    pub node_id: String,
+    pub community_id: i32,
+}
+
+/// Input payload for persisting a new derived community run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewCommunityRun {
+    pub id: String,
+    pub run_key: String,
+    pub revision: i64,
+    pub projection_name: Option<String>,
+    pub projection_version: Option<i64>,
+    pub parameters: Value,
+    pub seed: u64,
+    pub node_count: i32,
+    pub edge_count: i32,
+    pub level_count: i32,
+    pub capped: bool,
+    pub created_by: Option<String>,
+    pub levels: Vec<StoredCommunityLevel>,
+    pub members: Vec<StoredCommunityMember>,
+}
+
+/// Filter for querying stored community memberships.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommunityMemberFilter {
+    pub level: Option<i32>,
+    pub community_id: Option<i32>,
+    pub node_id: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+/// Current derived community storage footprint for one graph.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CommunityStorageUsage {
+    pub runs: i64,
+    pub memberships: i64,
 }
 
 /// A frontmatter patch: explicit writes in order. `clear` on `update_memory`

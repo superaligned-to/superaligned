@@ -5,6 +5,7 @@
 //! out, and a walk over that view is deterministic.
 
 pub mod build;
+pub mod community;
 pub mod leiden;
 pub mod live;
 pub mod pagerank;
