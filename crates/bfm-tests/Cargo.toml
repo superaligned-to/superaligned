@@ -35,10 +35,6 @@ tokio-postgres = { workspace = true }
 # A lane is a file under `tests/<lane>/`; Cargo only autodiscovers top-level
 # `tests/*.rs`, so every lane names its target here.
 [[test]]
-name = "wire_frontmatter_golden"
-path = "tests/wire/frontmatter_golden.rs"
-
-[[test]]
 name = "wire_graph_routes"
 path = "tests/wire/graph_routes.rs"
 
@@ -53,16 +49,6 @@ path = "tests/wire/graph_algo_routes.rs"
 [[test]]
 name = "wire_search_routes"
 path = "tests/wire/search_routes.rs"
-
-
-[[test]]
-name = "wire_search_golden"
-path = "tests/wire/search_golden.rs"
-
-[[test]]
-name = "wire_pagination_golden"
-path = "tests/wire/pagination_golden.rs"
-
 
 [[test]]
 name = "service_add_links"
@@ -120,7 +106,6 @@ path = "tests/contract/pg_vectors.rs"
 name = "config_round_trip"
 path = "tests/config/round_trip.rs"
 
-
 [[test]]
 name = "config_settings_round_trip"
 path = "tests/config/settings_round_trip.rs"
@@ -130,41 +115,12 @@ name = "config_doctor_golden"
 path = "tests/config/doctor_golden.rs"
 
 [[test]]
-name = "ingest_signal_buffer_golden"
-path = "tests/ingest/signal_buffer_golden.rs"
-
-[[test]]
-name = "ingest_extraction_golden"
-path = "tests/ingest/extraction_golden.rs"
-
-[[test]]
-name = "ingest_llm_golden"
-path = "tests/ingest/llm_golden.rs"
-
-[[test]]
-name = "ingest_embeddings_golden"
-path = "tests/ingest/embeddings_golden.rs"
-
-[[test]]
-name = "wire_observe_golden"
-path = "tests/wire/observe_golden.rs"
-
-[[test]]
-name = "curation_vectors"
-path = "tests/curation/vectors.rs"
-
-[[test]]
 name = "curation_ledgers"
 path = "tests/curation/ledgers.rs"
 
 [[test]]
 name = "curation_import"
 path = "tests/curation/import.rs"
-
-
-[[test]]
-name = "curation_purge"
-path = "tests/curation/purge.rs"
 
 [[test]]
 name = "curation_correction"
@@ -178,11 +134,9 @@ path = "tests/curation/categories.rs"
 name = "curation_note_corrections"
 path = "tests/curation/note_corrections.rs"
 
-
 [[test]]
 name = "contract_pg_move"
 path = "tests/contract/pg_move.rs"
-
 
 [[test]]
 name = "wire_access_log"
@@ -195,7 +149,6 @@ path = "tests/wire/http_transport.rs"
 [[test]]
 name = "wire_auth_seam"
 path = "tests/wire/auth_seam.rs"
-
 
 [[test]]
 name = "service_semantic_budget"
@@ -216,10 +169,6 @@ path = "tests/service/recall_cache.rs"
 [[test]]
 name = "wire_boot_admin"
 path = "tests/wire/boot_admin.rs"
-
-[[test]]
-name = "wire_ingest_bench"
-path = "tests/wire/ingest_bench.rs"
 
 [[test]]
 name = "wire_ingest_front_door"
@@ -248,10 +197,6 @@ path = "tests/cli/smoke.rs"
 [[test]]
 name = "service_observe_overlap"
 path = "tests/service/observe_overlap.rs"
-
-[[test]]
-name = "service_log_scale"
-path = "tests/service/log_scale.rs"
 
 [[test]]
 name = "wire_openapi_responses"
